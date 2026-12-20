@@ -132,9 +132,10 @@ reviewers.
 Evidence supplied under an ID in the signed dependency inventory must have the
 inventory's exact SHA-256. Adjudication checks both the original review evidence
 and the adjudicators' evidence against that inventory. Application checks the
-evidence supplied for activation. A conflict blocks the corresponding
-prerequisite or activation and retains the signature and declaration results
-for inspection.
+evidence supplied for activation. A revision or source binding reconciles its
+own evidence against the same inventory before declaring the selected epoch
+or source tuple eligible. A conflict blocks the affected transition and
+retains the signature and declaration results for inspection.
 
 The existing `corpus_source_application` owner also accepts official V2
 adjudication. It regenerates the original population, verifies the exact

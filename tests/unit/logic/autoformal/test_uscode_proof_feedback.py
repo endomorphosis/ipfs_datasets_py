@@ -3819,3 +3819,206 @@ def test_printed_capture_recounts_native_cleanup_and_leader(monkeypatch,tmp_path
     else:
         with pytest.raises(ValueError):
             pr._check_printed_capture(tmp_path,receipt,unit,{},241)
+
+
+@pytest.mark.parametrize("change",["source","target","inverse","repeat","readback","namespace","link_count","train_slot"])
+def test_checked_site_contrast_stays_with_the_exact_tile(change):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    p = pr.pairs
+    heads = ("shall", "shall not", "may", "may not")
+    rows = [_citation_example(f"The clerk {heads[j%4]} record entry {j}.",j+1,finite=True)
+            for j in range(128)]
+    marks = deepcopy(p._finite_unit(rows,1)["locations"])
+    samples = [v for r in rows for pair in p._citation_segments(r,finite=True) for v in pair]
+    if change == "source":
+        samples[0]["source"] = samples[8]["source"]
+    elif change == "target":
+        samples[0]["target"] = samples[8]["target"]
+    elif change == "inverse":
+        samples[1]["target"] = samples[9]["target"]
+    elif change == "repeat":
+        samples[8] = samples[0].copy()
+    elif change == "readback":
+        marks[0]["readback_sha256"] = marks[4]["readback_sha256"]
+    elif change == "namespace":
+        marks[0]["namespace"] = marks[4]["namespace"]
+    elif change == "link_count":
+        marks[0]["links"] = True
+    elif change == "train_slot":
+        samples[0]["id"] = samples[8]["id"]
+        samples[8]["id"] = rows[0]["id"]+"/0/encode"
+    with pytest.raises(ValueError):
+        p._finite_responses(rows,samples,marks,contrast.finite_contrasts())
+
+
+def _exercise(index=0, verb="must not"):
+    p = pr.pairs
+    source = f"The kite keeper {verb} sign dispatch {index}."
+    return dict(source=source,term=p.finite_rule(source),id="fictional:"+p.sha(source.encode()),
+                split="train",fictional=True)
+
+
+def test_finite_exercise_distinguishes_a_drill_from_a_sourced_statute():
+    p = pr.pairs
+    obj = _exercise()
+    rows = p.finite_exercise_rows([obj])
+    unit = p._finite_exercise_unit(rows,2)
+    assert unit["module"]=="USCodeFiniteExercise0002" and len(unit["paths"])==3
+    assert rows[0]["modes"] == ["dutyNegative"] and rows[0]["fictional"] is True
+    assert "site" not in rows[0] and "parents" not in rows[0]
+    assert unit["expected"].split(b"\t")[0]==obj["id"].encode()
+    assert b"requiredOmission" in unit["expected"] and b"must not" in unit["expected"]
+    assert b"usc01.xml" not in unit["expected"]
+    with pytest.raises(ValueError):
+        p._finite_unit(rows,2)
+    with pytest.raises(ValueError):
+        p._finite_exercise_unit([_citation_example(finite=True)],1)
+    with pytest.raises(ValueError):
+        p._finite_exercise_unit([dict(rows[0],modes=["duty"])],2)
+    with pytest.raises(ValueError):
+        p._finite_exercise_unit([dict(rows[0],split="holdout")],2)
+    obj["term"]=obj["term"].replace(".dutyNegative",".duty")
+    assert p._finite_exercise_unit(rows,2)==unit
+
+
+@pytest.mark.parametrize("change",["truthy","scope","id","claim","term","polarity","letter","sourced","repeat"])
+def test_finite_exercise_refuses_out_of_scope_inputs(change):
+    p = pr.pairs
+    row = _exercise()
+    items = [row]
+    if change == "truthy":
+        row["fictional"]=1
+    elif change == "scope":
+        row["split"]="validation"
+    elif change == "id":
+        row["id"]="usc01.xml:1:0"
+    elif change == "claim":
+        row["approved"]=False
+    elif change == "term":
+        row["term"]=_exercise(1)["term"]
+    elif change == "polarity":
+        row["term"]=row["term"].replace(".dutyNegative",".duty")
+    elif change == "letter":
+        row["source"]=row["source"].replace("keeper","carrier")
+    elif change == "sourced":
+        items=[_citation_example(finite=True)]
+    elif change == "repeat":
+        items.append(dict(row))
+    with pytest.raises(ValueError):
+        p.finite_exercise_rows(items)
+
+
+@pytest.mark.parametrize("factored",[False,True])
+def test_finite_exercise_compares_polarity_and_force_in_active_cases(factored):
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    p = pr.pairs
+    verbs = ("must", "must not", "may", "may not", "must be deemed", "must not be deemed",
+             "may be deemed", "may not be deemed")
+    rows = p.finite_exercise_rows([_exercise(j,verbs[j%8]) for j in range(128)])
+    marks = p._finite_exercise_unit(rows,1)["locations"]
+    examples = [v for r in rows for pair in p._citation_segments(r,finite=True,factored=factored) for v in pair]
+    choices,proofs = p._finite_responses(rows,examples,marks,contrast.finite_contrasts(),
+                                        factored=factored,contrast_axes=True)
+    assert len(choices)==len(proofs)==128
+    for proof in proofs:
+        r = proof["role"]
+        sign, force = proof["rivals"]
+        assert sign["role"]==(r.removesuffix("Negative") if r.endswith("Negative") else r+"Negative")
+        assert force["role"]==(r.replace("duty","leave") if r.startswith("duty") else r.replace("leave","duty"))
+        assert all(x["changed"]!=x["kept"] for x in (sign,force))
+    with pytest.raises(ValueError):
+        p._finite_responses(rows,examples,marks,contrast.finite_contrasts(),
+                            factored=factored,contrast_axes=1)
+
+
+@pytest.mark.parametrize("change",["none","meaning","rows","answer","label","decision","location",
+                                    "elapsed","admitted","unused","axioms"])
+def test_reopened_training_comparison_uses_exact_typed_fields(tmp_path,monkeypatch,change):
+    """Only the saved join, with no native credit for this fabricated execution."""
+    from copy import deepcopy
+    files = {"templates":{"defs":[]}, "cases":{"values":[True]}, "index":[{"links":1}],
+             "choices":[{"reward":1.0}], "witnesses":[{"changed":[True]}]}
+    rows = [{"id":"row"}]
+    schema = "legal-uslm-finite-checks/v1"
+    def setup(*args,**kwargs):
+        units = [{"module":"USCodeFinite","records":files["templates"]},
+                 {"module":"USCodeFiniteCases"},{"module":"USCodeFinite0001","locations":files["index"]}]
+        return (rows,[],[],[],files["cases"],units,lambda *a:(files["choices"],files["witnesses"]),
+                (schema,"USCodeFinite","USCodeFiniteCases",17))
+    monkeypatch.setattr(pr,"_site_protocol",setup)
+    monkeypatch.setattr(pr,"_effect_local",lambda local:{"binaries":{},"inputs":{}})
+    monkeypatch.setattr(pr,"_reopen_effect_unit",lambda *a,**k:None)
+    monkeypatch.setattr(pr,"_check_printed_capture",lambda *a,**k:None)
+    local = dict(proof_sha256="a"*64,rebuilt_sha256="b"*64)
+    receipt = dict(schema=schema,manifest_sha256="c"*64,rows=1,controls=1,training_only=True,
+                   passed=True,meaning_selected=False,independent_review_required=False,seconds=0.1,
+                   reports=[{"axiom_reports":11},{"axiom_reports":6},{"axiom_reports":3}],
+                   inputs_sha256=pr.sha(pr.wire([])),excluded_sha256=pr.sha(pr.wire([])),
+                   train_sha256=pr.sha(pr.wire(rows[0])),development_sha256=pr.sha(b""),
+                   binaries_sha256=pr.sha(pr.wire({})),files={},**local)
+    stored = deepcopy(files)
+    if change=="meaning":
+        receipt["meaning_selected"]=0
+    elif change=="rows":
+        receipt["rows"]=True
+    elif change=="answer":
+        stored["witnesses"][0]["changed"]=[1]
+    elif change=="label":
+        stored["choices"][0]["reward"]=True
+    elif change=="decision":
+        receipt["controls"]=True
+    elif change=="location":
+        stored["index"][0]["links"]=True
+    elif change=="elapsed":
+        receipt["seconds"]=-0.1
+    elif change=="admitted":
+        receipt["admitted"]=True
+    elif change=="unused":
+        stored["extra"]={"consent":True}
+    elif change=="axioms":
+        receipt["reports"][0]["axiom_reports"]=11.0
+    for key,obj in stored.items():
+        name=key+".json"
+        (tmp_path/name).write_bytes(pr.wire(obj))
+        receipt["files"][name]=pr.sha(pr.wire(obj))
+    (tmp_path/"receipt.json").write_bytes(pr.wire(receipt))
+    def reopen():
+        return pr.reopen_finite_training(tmp_path,manifest_sha256="c"*64,partitions=None,
+                  release=tmp_path,local=local,cache_dir=tmp_path,cache_sha256=pr.sha(pr.wire(receipt)))
+    if change=="none":
+        assert reopen()[3]==files["choices"]
+    else:
+        with pytest.raises(ValueError):
+            reopen()
+
+
+@pytest.mark.parametrize("change",["none","spelling","duplicate","ambiguous","scope","pins","empty"])
+def test_training_exercise_requires_exact_fictional_roster(tmp_path,change):
+    rows=[_exercise(j,("must","must not","may","may not")[j%4])for j in range(128)]
+    if change=="duplicate":
+        rows[0]=rows[-1]
+    if change=="scope":
+        rows[0]["split"]="test"
+    data=b"".join(map(pr.wire,rows))
+    if change=="spelling":
+        data=data.replace(b"kite",b"lake",1)
+    if change=="ambiguous":
+        data=data.replace(b'"fictional":true',b'"fictional":false,"fictional":true',1)
+    if change=="empty":
+        data=b""
+    (tmp_path/"practice.jsonl").write_bytes(data)
+    digest=pr.sha(data) if change!="pins" else "f"*64
+    def prepare():
+        return pr._site_protocol(tmp_path,digest,None,tmp_path,True,exercises=True)
+    if change=="none":
+        train,dev,inputs,excluded,cases,units,responses,config=prepare()
+        assert len(train)==128 and not dev and len(inputs)==256 and not excluded
+        assert config[0]=="legal-fictional-finite-exercises/v1"
+        marks=pr.pairs._finite_exercise_unit(train,1)["locations"]
+        assert len(responses(train,inputs,marks,cases)[0])==128
+        with pytest.raises(ValueError):
+            pr._site_protocol(tmp_path,digest,{"anything":1},tmp_path,True,exercises=True)
+    else:
+        with pytest.raises(ValueError):
+            prepare()

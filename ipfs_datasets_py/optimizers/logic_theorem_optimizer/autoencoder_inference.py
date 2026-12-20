@@ -1356,7 +1356,7 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope, target_cod
         recipe_schemas = (worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA,)
     elif profiled_qwen:
         recipe_schemas = ("reviewed-local-decoder-recipe/v2", "reviewed-local-decoder-recipe/v3")
-    elif scope in ("v7", "v8", "v13", "v14"):
+    elif scope in ("v7", "v8", "v13", "v14", "v15"):
         recipe_schemas = ("reviewed-local-decoder-recipe/v2",)
     elif scope == "v11":
         recipe_schemas = (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,)

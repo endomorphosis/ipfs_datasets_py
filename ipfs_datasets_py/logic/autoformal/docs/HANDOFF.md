@@ -11,6 +11,29 @@ distinguishes rule recoveries, exact pairs and misleading cycles.
 Keep the 102,300 missing addresses separate from the 669,608 with
 a candidate. Neither figure measures interpretation of the law.
 
+## Checked finite comparisons and printed reference replay
+
+The [full citation check](guides/uscode_source_coordinates.md#check-printed-references-against-the-xml-and-lean)
+now has an independent replay on its producing checkout. Lean 4.34.1
+compiled all 18 modules, 16 readers recovered 1,755 passages and all
+7,036 axiom reports were empty. Twenty altered records were refused.
+The [portable evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/75d6e856c1a566f570c55b95378fdb6ec95ec9fb/releases/20261220-uslm-printed-references-e75ff5ed)
+contains sources, reader results and proof observations. Applicability,
+independent legal meaning and training eligibility remain unresolved.
+
+The [fictional exercise](guides/uscode_source_coordinates.md#compare-affirmative-and-negative-readings-with-lean)
+now rejects substitutions in the selected source, reverse pair, role,
+address, native reading and proof metadata. Both producer builds
+replayed on their own pins. They agreed on all six Lean sources,
+objects, reader output and 540 training choices. The original receipt
+was refused on the later checkout. Keep both records.
+
+The [matched learning experiment](TRAINING_HISTORY.md#negation-and-permission-in-finite-verb-phrases)
+improved training preferences with reward but lost seven exact new
+clauses relative to supervision alone. Keep all learned arms experimental.
+Next isolate cue prediction from copy addressing. Test the actor,
+scope and exception independently before any semantic use.
+
 ## Printed citations and finite verb readings
 
 The [occurrence check](guides/uscode_source_coordinates.md#check-printed-references-against-the-xml-and-lean)
@@ -16329,3 +16352,28 @@ search order, including a known user site ahead of the interpreter site.
 The updated owning check covers that sequence in both parent discovery and
 child setup, and retains refusal checks for duplicate and unknown roots.
 All 158 campaign process cases passed.
+
+### Bind signed evidence through source revisions and preserve qualifier attachment scope
+
+The current source revision and source binding checks now reconcile supplied evidence bytes against the signed dependency inventory. Conflicting bytes previously advanced both signed fictional stages even though their observed dependency digests matched. The new checks withhold the current answer references or binding declaration while retaining both authenticated claims and the original declaration. Exact evidence still advances. Signed fictional inputs still reached source-bound graph and preservation preparation with one definition and two distinct uses. The unsigned Title 10 material retains its existing producer identities and awaits independent review.
+
+The statutory scope binder now checks whether a recorded qualifier is local to a rule or attached to a statement. Identical affected-rule sets are insufficient to move a condition, exception or temporal qualifier from a rule to a statement around that single rule. Undetermined attachments retain their existing declaration-only status. The 210 local scope binder, canonical statement and bridge cases passed.
+
+V15 saved evaluation now reopens the v2 tokenizer recipe pinned by the managed CUDA SmolLM2 profile. The v1 recipe remains supported by the earlier V12 path. The pinned tokenizer replay covered three complete, target-free held-out inputs under both conditioning layouts. All six fit the 8,192-position input bound. The frozen D844 inputs record tokenizer preparation only. A future CUDA fit still requires a checkpoint and operator selection with the applicable source identities.
+
+### Reduce redundant scheduler reads during decoder supervision
+
+The existing scheduler now decodes a read-only observation once under its
+process lock when that lock already exists. It still validates the state
+before creating a missing lock. The reviewed parent checks cancellation
+before local work and again before acknowledgement, with an additional
+check immediately after an actual heartbeat. Both paths still observe
+newly revoked custody. The contention controls distinguish root preflight,
+which expires before a waiter exists, from child acquisition, which keeps
+an unresolved cleanup receipt. The combined 317 scheduler and callback
+tests passed locally. A matched six-pair private scheduler
+benchmark measured about 42 percent less CPU time per polling batch.
+Six matched pairs through the existing callback socket and authored
+scheduler state used about 30 percent less CPU time on the mixed sequence.
+The source passes and acknowledgements matched. GPU decoder wall time
+remains unmeasured for this change.

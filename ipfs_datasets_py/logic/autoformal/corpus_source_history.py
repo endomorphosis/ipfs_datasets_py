@@ -486,6 +486,8 @@ def _assess_revision(step, parent_report, projected, original_actors):
         blockers = []
         if not upstream['authority_prerequisites_satisfied_under_selected_trust']:
             blockers.append('current_original_and_adjudication_authority_prerequisites_unavailable')
+        if adjudication._dependency_evidence_differs(dependency, assessment['evidence_artifact_sha256s']):
+            blockers.append('revision_dependency_evidence_differs')
         if any(claim['principal_id'] in principals for claim in group['reviews']):
             blockers.append('revision_actor_is_a_supplied_historical_original_reviewer')
         if any(claim['signer_did'] in dids for claim in group['reviews']):

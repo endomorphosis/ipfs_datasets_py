@@ -7964,12 +7964,15 @@ def _citation_populations(directory,pin,partitions):
 _citation_responses = pairs._citation_responses
 
 
-def _finite_units(rows,release,cases,*,chunk=112,first=1,recipe="reuse"):
+def _finite_units(rows,release,cases,*,chunk=112,first=1,recipe="reuse",exercises=False):
     require(type(chunk) is int and 1<=chunk<=256,"invalid finite shard")
     yield pairs._finite_library(release)
     yield pairs._negative_frame_unit(cases,finite=True)
     for j in range(0,len(rows),chunk):
-        yield pairs._finite_unit(rows[j:j+chunk],first+j//chunk,recipe=recipe)
+        if exercises:
+            yield pairs._finite_exercise_unit(rows[j:j+chunk],first+j//chunk)
+        else:
+            yield pairs._finite_unit(rows[j:j+chunk],first+j//chunk,recipe=recipe)
 
 
 def _printed_ledger(joined,counts):
@@ -8122,9 +8125,30 @@ def _printed_finite_check(books,inventory,crosswalk,coverage,release,local,folde
     return report
 
 
-def _site_protocol(directory,pin,partitions,release,finite):
+def _exercise_file(directory, digest):
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    raw = custody._canonical(Path(directory)/"practice.jsonl").read_bytes()
+    require(sha(raw)==digest, "different fictional exercises")
+    entries = [json.loads(line) for line in raw.splitlines()]
+    require(b"".join(map(wire,entries))==raw, "ambiguous exercise input")
+    return pairs.finite_exercise_rows(entries)
+
+
+def _site_protocol(directory,pin,partitions,release,finite,*,exercises=False):
+    from functools import partial
     from . import legal_relational_contrast as contrast
-    if finite:
+    require(type(exercises) is bool, "invalid exercise setting")
+    if exercises:
+        require(finite and partitions is None and release is not None, "separate exercise source required")
+        train = _exercise_file(directory,pin)
+        dev, excluded = [], []
+        inputs = [v for r in train for pair in pairs._citation_segments(r,finite=True) for v in pair]
+        require(256<=len(inputs)<=8192, "bounded bidirectional exercise population required")
+        cases = contrast.finite_contrasts()
+        config = ("legal-fictional-finite-exercises/v1","USCodeFinite","USCodeFiniteCases",17)
+        units = _finite_units(train,release,cases,exercises=True)
+        responses = partial(pairs._finite_responses,contrast_axes=True)
+    elif finite:
         require(release is not None,"pinned finite template imports required")
         train,dev = pairs.finite_development_split(pairs.read_finite_pairs(directory,
                     manifest_sha256=pin,partitions=partitions,split="train",operation="training"))
@@ -8152,7 +8176,16 @@ def check_citation_training(directory, *, manifest_sha256, partitions, local, ou
     return _check_site_training(directory,manifest_sha256,partitions,None,local,out,finite=False)
 
 
-def _check_site_training(directory,manifest_sha256,partitions,release,local,out,*,finite):
+def check_finite_exercises(directory, *, exercises_sha256, release, local, out):
+    """Compile a pinned fictional practice.jsonl and check both contrast axes.
+
+    This is a lexical TRAIN exercise. Neither interpretation nor applicability
+    is selected. No statutory location, split or corpus admission is provided.
+    """
+    return _check_site_training(directory,exercises_sha256,None,release,local,out,finite=True,exercises=True)
+
+
+def _check_site_training(directory,manifest_sha256,partitions,release,local,out,*,finite,exercises=False):
     """Compile every TRAIN-fit occurrence and the common interpretation bank.
 
     Always reopen each local receipt before it may contribute to a gradient.
@@ -8162,7 +8195,7 @@ def _check_site_training(directory,manifest_sha256,partitions,release,local,out,
 
     started = time.monotonic()
     train,dev,inputs,excluded,cases,units,responses,config = _site_protocol(
-        directory,manifest_sha256,partitions,release,finite)
+        directory,manifest_sha256,partitions,release,finite,exercises=exercises)
     schema,library,probes,shared = config
     checked = _effect_local(local)
     out = _effect_destination(out,directory,local["proof"],local["rebuilt"],*([release] if finite else []))
@@ -8170,7 +8203,7 @@ def _check_site_training(directory,manifest_sha256,partitions,release,local,out,
     for unit in units:
         name = unit["module"]
         result,compiled = _check_group_unit(checked,imports,unit,out/name)
-        _reopen_effect_unit(out,result,unit,checked["binaries"])
+        _check_printed_capture(out,result,unit,checked["binaries"],len(imports))
         if name==library:
             imports.update(compiled)
             records = unit["records"]
@@ -8182,6 +8215,9 @@ def _check_site_training(directory,manifest_sha256,partitions,release,local,out,
             and all(file_sha(Path(k))==v for k,v in checked["binaries"].items()),
             "incomplete reference certificate inventory")
     choices,witnesses = responses(train,inputs,locations,cases)
+    if exercises:
+        require(len(choices)*2==len(inputs) and wire(_exercise_file(directory,manifest_sha256))==wire(train),
+                "incomplete or changed exercises")
     files = {key+".json":_reservation_write(out,key,value)
              for key,value in (("templates",records),("cases",cases),("index",locations),
                                ("choices",choices),("witnesses",witnesses))}
@@ -8204,20 +8240,35 @@ def reopen_finite_training(directory, *, manifest_sha256, partitions, release, l
     return _reopen_site_training(directory,manifest_sha256,partitions,release,local,cache_dir,cache_sha256,finite=True)
 
 
-def _reopen_site_training(directory,manifest_sha256,partitions,release,local,cache_dir,cache_sha256,*,finite):
+def reopen_finite_exercises(directory, *, exercises_sha256, release, local, cache_dir, cache_sha256):
+    """Return both directions and only reverified exercise choices. Never run archived objects."""
+    train, _, inputs, choices, _ = _reopen_site_training(
+        directory,exercises_sha256,None,release,local,cache_dir,cache_sha256,finite=True,exercises=True)
+    return train, inputs, choices
+
+
+def _reopen_site_training(directory,manifest_sha256,partitions,release,local,cache_dir,cache_sha256,*,
+                          finite,exercises=False):
+    from . import uscode_definitions as d
     from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
 
     train,dev,inputs,excluded,cases,units,responses,config = _site_protocol(
-        directory,manifest_sha256,partitions,release,finite)
+        directory,manifest_sha256,partitions,release,finite,exercises=exercises)
     schema,library,probes,shared = config
     checked = _effect_local(local)
     folder = custody._canonical(cache_dir,directory=True)
     report = _pinned(custody._canonical(folder/"receipt.json"),cache_sha256,canonical=True)
     def read(name):
         return _pinned(custody._canonical(folder/name),report["files"][name],canonical=True)
-    require(report["schema"]==schema and sum(r["axiom_reports"] for r in report["reports"])==shared+3*len(train)
+    d._replay_fields(report, "schema manifest_sha256 train_sha256 development_sha256 inputs_sha256 "
+                     "excluded_sha256 files rows controls reports binaries_sha256 proof_sha256 "
+                     "rebuilt_sha256 training_only independent_review_required passed meaning_selected seconds")
+    require(set(report["files"])=={"templates.json","cases.json","index.json","choices.json","witnesses.json"}
+            and type(report["controls"]) is int and type(report["reports"]) is list
+            and all(type(r.get("axiom_reports")) is int and r["axiom_reports"]>=0 for r in report["reports"])
+            and report["schema"]==schema and sum(r["axiom_reports"] for r in report["reports"])==shared+3*len(train)
             and report["independent_review_required"] is False and report["manifest_sha256"]==manifest_sha256
-            and report["passed"] is report["training_only"] is True and not report["meaning_selected"]
+            and report["passed"] is report["training_only"] is True and report["meaning_selected"] is False
             and report["rows"]==len(train) and report["inputs_sha256"]==sha(wire(inputs))
             and report["excluded_sha256"]==sha(wire(excluded))
             and report["train_sha256"]==sha(b"".join(map(wire,train)))
@@ -8226,16 +8277,25 @@ def _reopen_site_training(directory,manifest_sha256,partitions,release,local,cac
             and report["proof_sha256"]==local["proof_sha256"] and report["rebuilt_sha256"]==local["rebuilt_sha256"],
             "foreign reference evidence")
     locations = []
+    imports = len(checked["inputs"])
     for unit,record in zip(units,report["reports"],strict=True):
-        _reopen_effect_unit(folder,record,unit,checked["binaries"])
+        _check_printed_capture(folder,record,unit,checked["binaries"],imports)
         if unit["module"]==library:
+            imports += 1
             require(wire(unit["records"])==wire(read("templates.json")), "changed reference templates")
         elif unit["module"]!=probes:
             locations.extend(unit["locations"])
-    require(wire(cases)==wire(read("cases.json")) and locations==read("index.json"), "changed reference answers")
+    require(wire(cases)==wire(read("cases.json")) and wire(locations)==wire(read("index.json")),
+            "changed reference answers")
     choices,proofs = responses(train,inputs,locations,cases)
-    require(report["controls"]==len(choices) and choices==read("choices.json") and proofs==read("witnesses.json"),
+    require(report["controls"]==len(choices) and wire(choices)==wire(read("choices.json"))
+            and wire(proofs)==wire(read("witnesses.json"))
+            and file_sha(custody._canonical(folder/"receipt.json"))==cache_sha256
+            and all(file_sha(Path(k))==v for k,v in checked["binaries"].items()),
             "changed reference learning signal")
+    if exercises:
+        require(len(choices)*2==len(inputs) and wire(_exercise_file(directory,manifest_sha256))==wire(train),
+                "incomplete or changed exercises")
     return train,dev,inputs,choices,checked
 
 

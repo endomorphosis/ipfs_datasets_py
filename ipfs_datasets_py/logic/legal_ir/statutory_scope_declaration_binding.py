@@ -249,22 +249,23 @@ def _graph(declaration):
             for index, child in enumerate(node["children"]):
                 expression(child, f"{path}/children/{index}", facet, affected, group)
 
-    def qualifiers(value, path, affected):
+    def qualifiers(value, path, affected, attachment_class):
         for facet in recorder.QUALIFIERS:
             group = path + "/" + facet
             if value[facet] is not None:
-                groups[group] = {"facet": facet, "affected_rule_ids": affected}
+                groups[group] = {"facet": facet, "affected_rule_ids": affected,
+                                 "attachment_class": attachment_class}
                 expression(value[facet], group, facet, affected, group)
 
     for index, rule in enumerate(declaration["rules"]):
-        qualifiers(rule["qualifiers"], f"/rules/{index}/qualifiers", [rule["rule_id"]])
+        qualifiers(rule["qualifiers"], f"/rules/{index}/qualifiers", [rule["rule_id"]], "rule")
 
     def statement(node, path):
         if node["op"] == "rule":
             return [node["rule_id"]]
         if node["op"] == "attach":
             affected = statement(node["body"], path + "/body")
-            qualifiers(node["qualifiers"], path + "/qualifiers", affected)
+            qualifiers(node["qualifiers"], path + "/qualifiers", affected, "statement")
             return affected
         return [identity for index, child in enumerate(node["children"])
                 for identity in statement(child, f"{path}/children/{index}")]
@@ -337,6 +338,11 @@ def _join(sidecar, entry, item):
         _require(path in groups and groups[path]["facet"] == attachment["facet"], "mapped qualifier attachment path/facet differs")
         affected = [rule_ids[identity] for identity in groups[path]["affected_rule_ids"]]
         _require(set(affected) == set(attachment["affected_rule_indices"]), "mapped attachment affected rules differ")
+        kind = attachment["scope_kind"]
+        if kind != "undetermined":
+            expected_class = {"rule": "rule", "shared_rules": "statement"}[kind]
+            _require(groups[path]["attachment_class"] == expected_class,
+                     "qualifier attachment scope kind differs from recorded scope")
         mapped_anchors = {r["anchor_id"]: r["scope_occurrence_id"] for r in sidecar["anchor_bindings"]}
         members = {leaf["occurrence_id"] for leaf in leaves.values() if leaf["group_path"] == path}
         _require(all(mapped_anchors[identity] in members for identity in attachment["anchor_ids"]),

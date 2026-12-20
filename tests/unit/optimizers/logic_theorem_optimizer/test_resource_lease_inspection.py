@@ -409,3 +409,45 @@ def test_default_existing_facade_retains_explicit_persistence(private):
     assert saved["metrics"]["private_fixture_marker"] == "default writer preserved"
     assert saved["leases"] == private.state["leases"]
     assert saved["config"] == private.state["config"]
+
+
+@pytest.mark.parametrize("inspection_only", [False, True])
+def test_existing_facade_polls_once_under_lock_and_observes_new_cancellation(
+    private, monkeypatch, inspection_only,
+):
+    state_path = private.scheduler.state_path
+    facade = existing.open_existing_scheduler(
+        state_path, existing.policy_sha256(private.state["config"]),
+        inspection_only=inspection_only,
+    )
+    passes = []
+    read = existing._read
+
+    def observed(path, *, require_current=True):
+        if path == state_path:
+            passes.append(require_current)
+        return read(path, require_current=require_current)
+
+    monkeypatch.setattr(existing, "_read", observed)
+    assert facade.is_cancelled("child") is False
+    private.state["leases"]["owned"]["cancelled"] = True
+    replacement = state_path.with_suffix(".replacement")
+    replacement.write_text(json.dumps(private.state, sort_keys=True, separators=(",", ":")))
+    os.replace(replacement, state_path)
+    assert facade.is_cancelled("child") is True
+    assert passes == [True, True]
+
+
+def test_existing_facade_validates_state_before_recreating_missing_lock(private):
+    state_path = private.scheduler.state_path
+    facade = existing.open_existing_scheduler(
+        state_path, existing.policy_sha256(private.state["config"]),
+    )
+    facade.lock_path.unlink()
+    state_path.write_text("{")
+    with pytest.raises(existing.ExistingResourceSchedulerError, match="corrupt native scheduler JSON"):
+        facade.is_cancelled("child")
+    assert not facade.lock_path.exists()
+    save(private)
+    assert facade.is_cancelled("child") is False
+    assert facade.lock_path.is_file()
