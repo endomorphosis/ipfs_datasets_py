@@ -1576,6 +1576,49 @@ distinct. Source flags 32 and 64 stay attached, including their union.
 All unresolved links and profile restrictions still require review.
 
 
+## Compare readings before rewarding shorter proofs
+
+In “Nothing in this section shall be construed to prohibit filing.”
+a reference to each covered part can have a different effect from one
+to the whole section. [ConstructionPolicy.lean](../../lean/IPFSLogic/USCode/ConstructionPolicy.lean)
+gives a separating interpretation with a single world. It proves that
+two packets agree in all supplied models exactly when scope, level,
+verb, link and opaque effect coincide. The shared restriction semantics
+can give “shall” and “may” the same truth conditions. The inverse still
+has to reproduce the original wording. An equivalent reading that misses
+this distinction earns no credit.
+
+Build the library and run the [checker](../../lean/Tools/CheckConstruction.lean)
+inside the Lean project with a fresh output filename.
+
+```sh
+lake build IPFSLogic.USCode.ConstructionPolicy
+lake env lean --run Tools/CheckConstruction.lean score input.bin output.bin
+```
+
+Separate nonempty UTF-8 fields with one NUL between fields. The score
+command takes triples of original sentence, independently saved I1 code
+and proposed plan. It returns the verdict and the text recovered from
+the plan, or REFUSED when decoding fails. The mask and fill commands
+let a decoder carry an opaque effect through an explicit slot. They take
+a marker and original text, with a third prediction field for fill.
+
+For the fictional training exercise, supply a TRAIN key ending in three
+digits, TRAIN, the sentence and the reference code. The options command
+adds four plans and two proof bodies. The project command emits the
+source for checking these alternatives. Compile it and check the
+declarations, source, split and file identities independently before
+using price on the ten fields. Replay requires the exact training
+attempt. The two certified plans pay according to both proof and clause
+bytes. Scope and link changes have zero reward even if they save bytes.
+The checker cannot authenticate an external cache or authorize training.
+
+The test population has 96 invented training sentences. All twelve
+eight-row projects compiled with 672 empty axiom reports in total.
+A fresh process checked the saved projects and reproduced the rational
+prices. The exercise supplies no statutory interpretation or review.
+
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
