@@ -48,6 +48,7 @@ except ImportError:
 from ..formalization.compiler import FormalizationArtifact
 from ..ir_core.identity import cid_v1_from_digest
 from ..ir_core.claims import FrozenMap, IRClaim, stable_digest
+from ..ir_core.provenance import SourceReviewStatus
 from ..ir_core.protocols import (
     AuthorityKind,
     BackendAttempt,
@@ -503,9 +504,16 @@ def _binding_matches_compiler_request(binding: Mapping[str, Any]) -> bool:
 def _claim_covers_obligation_sources(
     binding: Mapping[str, Any], artifact: FormalizationArtifact, obligation_id: str,
 ) -> bool:
-    """Cover the selected obligation and every premise it names, within this artifact."""
+    """Cover the selected obligation and premises without widening fixture scope."""
     refs = set(binding["claim"].get("source_refs", ()))
-    if not refs or not refs.issubset(source.ref_id for source in artifact.source_map.sources):
+    source_by_ref = {source.ref_id: source for source in artifact.source_map.sources}
+    if not refs or not refs.issubset(source_by_ref):
+        return False
+    # Each caller has replayed the canonical receipt. A software observation
+    # is meaningful only within the declared fixture's source population.
+    identity = binding["result"]["payload"]["kernel_receipt"]["native_identity"]
+    if (identity["observation_kind"] == "trusted_fictional_identity_fixture"
+            and any(source_by_ref[ref].review_status is not SourceReviewStatus.TRUSTED_FIXTURE for ref in refs)):
         return False
     selected = next((item for item in artifact.proof_obligations if item.obligation_id == obligation_id), None)
     if selected is None:
@@ -589,12 +597,6 @@ def _validate_proof_binding(
     obligations = {item.obligation_id: item for item in artifact.proof_obligations}
     if receipt.obligation_id not in obligations:
         raise LegalProofIntegrityError("proved obligation is not declared by the artifact")
-    # Preserve historical chains for inspection. Current use checks the
-    # claim separately from the source refs on the individual obligations.
-    if not retain_archived_profile and not _claim_covers_obligation_sources(
-        binding, artifact, receipt.obligation_id,
-    ):
-        raise LegalProofIntegrityError("claim sources do not match the artifact, selected obligation and its premises")
     for item in claim.obligations:
         if (item.obligation_id not in obligations
                 or _canonical_bytes(item.to_dict()) != _canonical_bytes(obligations[item.obligation_id].to_dict())):
@@ -678,6 +680,14 @@ def _validate_proof_binding(
     )
     if kernel.compiled_source_digest != content_digest(compiled):
         raise LegalProofIntegrityError("instrumented compiler input identity differs")
+    # Historical chains remain inspectable. Bind current claims and their
+    # observation scope only after validating the native identity on the wire.
+    if not retain_archived_profile and not _claim_covers_obligation_sources(
+        binding, artifact, receipt.obligation_id,
+    ):
+        raise LegalProofIntegrityError(
+            "claim sources or observation scope do not match the artifact, selected obligation and its premises"
+        )
     binding["context"] = context
     return binding
 

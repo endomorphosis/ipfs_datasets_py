@@ -66,7 +66,9 @@ _UNREPRESENTED_CONDITION = re.compile(
     r"|\b(?P<fronted_restriction>whether\s+or\s+not|save\s+(?:if|when(?:ever)?|where)"
     r"|(?:barring|absent)(?=\s+\S))\b"
     rf"|\b(?P<save_for>{_SAVE_FOR_HEAD})"
-    r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise(?=[^\S\r\n]*,)"
+    # A comma is optional before a determiner-led subject in an alternative.
+    r"|(?:\A|(?<=[.!?;]))[^\S\r\n]*otherwise\b"
+    r"(?=[^\S\r\n]*,|[^\S\r\n]+(?:the|an?|any|each|every)\b)"
     rf"|(?P<necessity_tail>{_NECESSITY_TAIL})(?=[^\S\r\n]*(?:[,;.!?]|\Z))",
     re.IGNORECASE,
 )

@@ -3800,7 +3800,9 @@ def _replay_retained_checked_corpus_review(context, selection, current_review, a
 
 
 def _require_retained_checked_corpus_context(record, receipt, context):
+    """Rebind the retained application to the independently replayed component."""
     from ...utils.cid_utils import canonical_dag_json_bytes
+    from . import legal_corpus_shared_lake as shared, legal_native_ast_preservation as ast
 
     _need(receipt["toolchain"] == context["toolchain"],
           "retained checked corpus toolchain differs from the replayed physical request")
@@ -3809,7 +3811,22 @@ def _require_retained_checked_corpus_context(record, receipt, context):
     upstream = context["preparation"].to_dict()
     _need(canonical_dag_json_bytes(receipt["upstream_manifest"]) == canonical_dag_json_bytes(upstream),
           "retained checked corpus application belongs to a different preservation project")
-    return upstream
+    identity_profile = context["instance_identity_profile"]
+    application_profile = context["definition_application_profile"]
+    _need(receipt["instance_identity_profile"] == identity_profile
+          and receipt["definition_application_profile"] == application_profile,
+          "retained checked corpus proof profiles differ from the replayed selection")
+    multi_use = application_profile == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    selection = shared._reviewed_definition_realization_selection(
+        context["graph"], context["admission"], context["kwargs"], upstream, ast,
+        instance_identity_profile=identity_profile, physical_context=receipt["physical_context"],
+        nested=multi_use, multi_use=multi_use,
+        allow_modal=application_profile == shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE)
+    applications = shared._reviewed_definition_application_prepare_rows(
+        selection, upstream["units"], context["admission"], application_profile)
+    _need(_canonical([selection, applications])
+          == _canonical([receipt["selection"], receipt["definition_applications"]]),
+          "retained checked corpus application differs from the current signed source")
 
 
 def _retained_checked_corpus_observation(archived, report, review, retained_application_scope, *,
@@ -3876,11 +3893,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     inputs. The saved toolchain must match the independently replayed physical
     request, and formal assumptions must match the replayed admission.
     The archived realization must include the exact replayed upstream
-    preservation manifest.
-    For the grouped multi-use profile, the archived checked application
-    order and realization artifact
-    must also agree with the signed graph. The result records historical
-    conditional checks without running the compiler or issuing proof authority.
+    preservation manifest. Replay derives the selected occurrences and typed
+    definition applications from the signed graph. The grouped multi-use
+    profile also binds the checked application order and realization artifact.
+    The result records historical conditional checks without running the
+    compiler or issuing proof authority.
 
     With current review, checked_native may supply an original V5 handle and
     its exact planned whole-norm request, realization, packet and independent
@@ -4584,21 +4601,8 @@ def _reviewed_multi_use_application_artifact(application_scope, coverage):
 
 
 def _replay_retained_multi_use_application_scope(context, archived, review):
-    from . import legal_corpus_shared_lake as shared, legal_native_ast_preservation as ast
-
     record, historical_review, checked, _, (manifest, receipt) = archived
-    upstream = _require_retained_checked_corpus_context(record, receipt, context)
-    # Reuse the verified current admission to regenerate the selection and
-    # typed expansions, leaving the saved compiler and physical owner pins historical.
-    selection = shared._reviewed_definition_realization_selection(
-        context["graph"], context["admission"], {"preparation_inputs": context["kwargs"]["preparation_inputs"]},
-        upstream, ast, instance_identity_profile=context["instance_identity_profile"],
-        physical_context=manifest["physical_context"], nested=True, multi_use=True)
-    applications = shared._reviewed_definition_application_prepare_rows(
-        selection, upstream["units"], context["admission"], context["definition_application_profile"])
-    _need(_canonical([selection, applications])
-          == _canonical([manifest["selection"], manifest["definition_applications"]]),
-          "retained checked corpus application differs from the current signed source")
+    _require_retained_checked_corpus_context(record, receipt, context)
     scope = _reviewed_multi_use_component_application_scope(manifest, context["graph"], receipt, receipt)
     scope.update(fixture_only=context["admission"]["fixture_only"],
                  definition_application_compiled_artifact=_reviewed_multi_use_application_artifact(scope, checked))

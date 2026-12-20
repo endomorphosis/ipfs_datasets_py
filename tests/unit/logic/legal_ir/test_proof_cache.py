@@ -911,6 +911,60 @@ def _bound_record(*, extra_obligation: bool = False, native_resource_profile: di
     return record, artifact, receipt, binding, context
 
 
+@pytest.mark.parametrize("boundary", ("issue", "reuse", "projection", "migration"))
+def test_fictional_lean_observation_cannot_prove_a_nonfixture_source(tmp_path, boundary):
+    original = _legal_artifact()
+    selected, = original.source_map.sources
+    # This remains a software fixture. Exercise the nonfixture provenance branch
+    # without representing the authored compiler observation as actual Lean work.
+    source = replace(selected, review_status=SourceReviewStatus.UNREVIEWED)
+    artifact = replace(original, source_map=replace(original.source_map, sources=(source,)))
+    if boundary == "issue":
+        with pytest.raises(LegalProofIntegrityError, match="observation scope"):
+            _bound_fixture(artifact=artifact)
+        return
+    artifact, receipt, binding, context = _bound_fixture(artifact=artifact, retained_wire=True)
+    record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,))
+    if boundary == "migration":
+        from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
+            ProofCacheFamily, RawLegacyRecord, normalize_legacy_record,
+        )
+
+        migrated = normalize_legacy_record(
+            RawLegacyRecord(record_index=1, line_number=1, payload=record.to_dict()),
+            family=ProofCacheFamily.LEGAL_IR,
+        ).to_unified_entry(created_at=1.0)
+        assert migrated.status.value == "candidate"
+        assert migrated.result_payload["complete_proof_contexts"] == ()
+        return
+    cache = LegalProofCache(root=tmp_path / "proof-cache")
+    shadow = _ShadowObservation()
+    cache.bind_shadow_repository(shadow)
+    cache.put(record)
+    reopened = LegalProofCache.read_exact(cache.root, record.content_cid)
+    assert reopened.to_dict() == record.to_dict()
+    if boundary == "reuse":
+        with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+            reopened.theorem_receipt_results(expected_context=context)
+    else:
+        assert reopened._formal_obligation_coverage()["complete_proof_contexts"] == []
+        assert shadow.writes[-1]["status"] == "unknown"
+        assert shadow.writes[-1]["kernel_accepted"] is False
+
+
+def test_fictional_lean_observation_preserves_an_independent_fixture_scope():
+    artifact = _legal_artifact()
+    selected, = artifact.source_map.sources
+    other = replace(selected, ref_id="source:zz-unselected", source_id="unselected",
+        source_uri="fixture:unselected", review_status=SourceReviewStatus.UNREVIEWED)
+    artifact = replace(artifact, source_map=replace(artifact.source_map, sources=(selected, other)))
+    artifact, receipt, binding, context = _bound_fixture(artifact=artifact)
+    record = LegalProofRecord.build(artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,))
+    assert record.theorem_receipt_results(expected_context=context) == (receipt,)
+
+
 @pytest.mark.parametrize("configuration", ("missing", "other"))
 @pytest.mark.parametrize("boundary", ("new", "reopen", "coverage"))
 def test_legal_proof_requires_authority_for_the_selected_context(tmp_path, configuration, boundary):

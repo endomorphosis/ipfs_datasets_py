@@ -36,6 +36,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, ClassVar, Final
@@ -84,6 +85,11 @@ DEFAULT_SELECTION_BUDGET: Final = 64
 _ID_RE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$")
 _DIGEST_RE: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 _DATE_RE: Final = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DIGIT_SEQUENCE: Final = r"\d(?:_?\d)*"
+_THRESHOLD_NUMBER_RE: Final = re.compile(
+    rf"[+-]?(?:{_DIGIT_SEQUENCE}(?:\.(?:{_DIGIT_SEQUENCE})?)?|\.{_DIGIT_SEQUENCE})"
+    rf"(?:[eE][+-]?{_DIGIT_SEQUENCE})?"
+)
 _WILDCARDS: Final = frozenset({"*", "any", "all", ""})
 
 # Hard-filter dimensions (order is documentary; evaluation is independent).
@@ -1731,6 +1737,21 @@ def _build_query_selectors(query: LegalConstraintQuery) -> tuple[ApplicabilitySe
     )
 
 
+def _threshold_number(value: Any) -> int | Decimal:
+    """Keep integers and finite decimal inputs exact across threshold comparisons."""
+    if type(value) is int:
+        return value
+    if type(value) is float:
+        # JSON records carry the canonical decimal spelling of decoded floats.
+        value = str(value)
+    if type(value) is not str or _THRESHOLD_NUMBER_RE.fullmatch(value.strip()) is None:
+        raise ValueError("finite numeric threshold operand required")
+    number = Decimal(value)
+    if not number.is_finite():
+        raise ValueError("finite numeric threshold operand required")
+    return number
+
+
 def _threshold_match(
     record_thresholds: Mapping[str, Any],
     query_thresholds: Mapping[str, Any],
@@ -1745,16 +1766,15 @@ def _threshold_match(
         if key not in query_thresholds:
             return None, f"missing_threshold:{key}"
         actual = query_thresholds[key]
-        # Numeric comparison when both sides are numbers.
         if isinstance(expected, Mapping):
             op = str(expected.get("op", "eq")).lower()
             bound = expected.get("value", expected.get("bound"))
             if bound is None:
                 return False, f"malformed_threshold:{key}"
             try:
-                actual_num = float(actual)
-                bound_num = float(bound)
-            except (TypeError, ValueError):
+                actual_num = _threshold_number(actual)
+                bound_num = _threshold_number(bound)
+            except (InvalidOperation, ValueError):
                 return False, f"threshold_type_mismatch:{key}"
             ok = {
                 "eq": actual_num == bound_num,

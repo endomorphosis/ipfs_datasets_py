@@ -1,5 +1,21 @@
 # Current handoff
 
+## Preserve negation in suffix clauses
+
+The [paired experiment](TRAINING_HISTORY.md#suffix-clauses-with-and-without-checked-feedback)
+improved grammar ranking by nine of 161 projected terms. Eighteen of the
+19 remaining errors dropped negation. Free generation remained at 13
+exact pairs in both matched arms. Run a separate negation contrast before
+scaling. Retain the independent parser, the copy-disabled control and the
+fixed denominator.
+
+For the [guard projection](guides/uscode_source_coordinates.md#preserve-the-wording-of-a-trailing-guard),
+Lean 4.34.1 checked 1,132 declarations with empty axiom reports across the
+161 development cases and general statements. Two earlier builds had 486
+dependencies on `propext`. Enumerating all modal branches removed them.
+These are conditional checks on supplied syntax. No governing meaning,
+training approval or statutory review follows from them.
+
 ## Keep disputed guards conditional
 
 The [guard dispute comparison](guides/uscode_source_coordinates.md#compare-disputed-evidence-about-one-guard)
@@ -15190,6 +15206,12 @@ The release coordinator evaluates the current signed review at the selected cloc
 
 Local qualification covered 32 distinct cases, including signed fictional physical replay in both grouping orders, clock rollback, and archive pin and proof-profile checks. The fixture used an authored archive projection. Live Lean compilation and statutory review remain pending for this change.
 
+Plain and modal replay now use the same typed application check as grouped
+replay. The coordinator rederives each selected occurrence, replacement
+argument and expanded expression from the signed graph. The signed fictional
+regression compares the original application with a substituted occurrence
+and a changed replacement argument.
+
 ### Preserve role boundaries in admission, reconstruction and benchmark scoring
 
 A generated provision assembly can accompany independent review in V2 and V3. It cannot supply the independent process evidence required for the provision, its governing definition or a cross-reference use. The signed fictional controls also verify permitted-use dispatch, revocation and target-tamper refusal.
@@ -16511,3 +16533,153 @@ finite comparison checked all 4,096 loop-free four-vertex graphs under
 complete, preferred and stable semantics with a one-extension display
 limit. These results describe the selected argumentation semantics.
 [Source-coordinate guide](guides/uscode_source_coordinates.md#distinguish-a-question-from-an-argument)
+
+### Count the selected compact V12 target against the output budget
+
+The offline V12 audit opens the compact checkpoint's pinned tokenizer
+recipe and rebuilds the source inputs from the original receipt. It
+measures the selected source-context shared target wire with BOS and
+EOS. The audit records the codec and source context artifact and
+rejects a reference with different source custody. Full-format V12
+audits keep their existing wire and report shape.
+
+The original audit refused the pinned compact recipe in the
+source-only and physical-corpus fixtures. All 54 selected audit and
+downstream software checks passed after the fix. Capacity can now be
+compared with saved output completeness under the same emitted-token
+budget. Legal fidelity and cost per accepted output require their own
+evidence.
+
+### Compare lexical and raw GTE ranks on the fixed fictional split
+
+The ordinary CPU validation scheduler admitted six TRAIN source chunks
+and 92 complete formal chunks. The runs yielded six source and six
+formal vectors. Replay reused the three retained QUERY vectors under
+the exact matching GTE profile. The formal encoder processed 20,782
+tokens. Both leases released, and separately checked composition
+reproduced the exact stored vectors without new inference.
+
+BM25 and raw GTE each produced 18 scores over the same six candidates
+for three queries. They selected different top candidates on all three.
+The ranked comparison is retained under SHA-256
+`d0bbd23e5e44a0eefe7fde49695bf162c4e81bb0f68b459a48059fee77ddd568`.
+Independent pair review, relevance judgments and learned alignment
+remain open. The six case identities and holdout assignments are fixed.
+
+### Require CUDA for injected SmolLM2 training
+
+The generic reviewed backend now recognizes an injected SmolLM2 from its
+live model configuration, including the upstream Llama dimensions when the
+model ID is empty. Both the job dispatcher and direct training use the same
+classification. SmolLM2 updates require the existing managed CUDA loader,
+its selected GPU and a live resource reservation. The supported managed
+training profile remains the pinned 135M model. CPU checkpoint loading and
+inference remain available.
+
+### Avoid copying decoder admission inputs during custody-only checks
+
+Guard-only generation still obtains two live admission acknowledgements and
+reopens the exact signed-source artifacts between them. An internal role
+group can verify its retained commitments directly. Full replay and calls
+that consume the role values still get detached copies.
+
+On the compact V12 fixture, the median CPU cost of one measured guard fell
+from 207.76 ms to 123.04 ms over 12 counterbalanced observations per arm.
+Both arms ran the same live callbacks and hashed the same 116 artifact
+descriptors. All 100 selected software cases passed on the frozen GPU
+candidate. The current-main composition retained the separate CUDA guard
+for injected SmolLM2 training and passed 120 local cases.
+The one-step GB10 fit at `6a3c09b3cf56` matched all 109 prior
+model and optimizer tensors.
+At the work deadline, the managed CUDA replay stopped with a parent custody refusal.
+The three-row fixture kept the 1,536-token budget and the 580-second
+productive deadline. These runs qualify engineering behavior on signed
+fictional inputs. The [exact fitted checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/f9bf4bf0bf047d5a755428e99b31e9335e84bf77)
+and its optimizer state were read back after upload.
+
+### Keep fictional Lean observations within fixture sources
+
+New bindings, exact-context proof reuse and aggregate coverage now require
+every source cited by a fictional Lean observation to be explicitly
+marked as a trusted fixture. The selected obligation and premise lineage
+must still agree with the claim. Exact legacy records remain readable.
+Current aggregate version v15 requires reprojection from the retained
+records. v14 summaries alone cannot supply current proof authority.
+
+### Preserve exact numeric applicability thresholds
+
+The LegalIR constraint query compares integer and finite decimal operands
+without converting exact counts to binary floating point. A count one above
+a large integer cap and a decimal just above three previously matched
+their caps. Examples with boolean operands and textual infinity also
+matched before the fix. The evaluator now reports those invalid operand
+types separately from numeric values that fail the comparison.
+
+### Keep otherwise clauses out of unconditional duties
+
+When a separate clause starts with Otherwise before a determiner-led
+actor, the source compiler and semantic decompiler report unresolved
+scope. Explicit partial compilation retains the preceding duty and
+its exception. This software evidence does not select an interpretation
+for a statutory source.
+
+### Check single-run V12 parent wall time against child measurements
+
+The saved reference-capacity audit now checks the pinned evaluation
+artifact whenever the original parent reports elapsed time. The callback
+and comparison durations must sum to the recorded child duration, which
+must fit inside the parent wall time. The audit performs these checks
+before counting reference tokens. Older parent receipts without an
+elapsed field retain their existing report shape.
+
+The compact V12 audit replayed a retained three-case CUDA run from its
+original source checkout. It recovered 168.496 seconds of parent wall time
+and 36.261 seconds of callback and comparison time. All three generation
+outcomes were incomplete. No model executed during readback, and there
+is no cost per correctly accepted formalization for this run.
+
+### Count reported counterexample cases in external benchmark coverage
+
+The current external benchmark facet summary counts counterexample coverage
+only when both sides report a scenario collection and at least one side has
+a case. An explicit empty collection still disagrees with a nonempty one.
+The other facet counters and per-packet acceptance keep their scoring rules.
+Historical v1 summaries replay under their original counting rule.
+
+Replaying the retained two-packet fixture corrected counterexample coverage
+from two exact packets to one exact and one unavailable. Both benchmark
+packets kept their original acceptance. This measures reported cases
+on the existing fixture, without a new reviewed scenario or model run.
+
+### Prepare a target-free comparison of rich decoder inputs
+
+The fixed fictional panel has six TRAIN and three held-out source rows.
+The source-only control uses the same three queries as both rich-context
+conditions. The retained raw GTE top two already include the governing
+definition. The lexical top two require two definition additions. Both
+contexts carry complete typed TRAIN examples and exact source links.
+The pre-model guards refused a serialized query answer, a held-out unit
+used as TRAIN, and a substituted index digest. The context widths differ.
+The panel records construction only and still needs a selected tokenizer,
+checkpoint, live context-use policy and matched inference bounds.
+
+### Batch active sources during compact CUDA T5 decoding
+
+The explicit batched incremental profile groups up to four source rows.
+It masks right padding, preserves original output order, and removes a
+finished row from its encoder state and both decoder caches. All live
+checks still run on both sides of each model forward. The grouping
+threshold bounds a single eager encoder attention tensor. The existing
+allocator and resource owner still enforce the overall budget.
+A deadline crossed during the final Source observation now has the
+same typed timeout as a deadline crossed at callback entry.
+
+A CUDA control matched singleton and batched next-token choices on all
+54 sampled synthetic prefixes, with a maximum logit difference of
+1.55e-06. It retired the rows in a
+different order from their source order. The new fit matched all 109
+prior model and optimizer tensors, and 211 local cases passed.
+The managed three-row replay returned the typed work-deadline refusal and released its lease.
+The signed fictional replay used the same three rows, 1,536-token output
+limit and 580-second productive deadline. Its checkpoint and optimizer
+state were [verified after upload](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/08ac222e4b9893df6ab6ee257c3ab0ed0ddfe1ed).

@@ -2441,6 +2441,137 @@ def _direct_clause(wording):
     return defs.qualifier_fields({**record, "text": wording, "source_sha256": sha(wording.encode())})
 
 
+# A deliberately lossy *surface* projection of the suffix grammar. This keeps
+# every reading of the selected mode, including both readings of "shall not".
+_GUARD_MODALS = {"O": ("shall", "must"), "P": ("may", "is allowed to"),
+                 "ON": ("shall not", "must not")}
+
+
+def _guard_roles(value):
+    fields = parse_clause_term(value)
+    _, order, cue, _, _, modal, _, mode = fields
+    require(order in ("tail", "separated") and cue in ("if", "unless")
+            and modal in _GUARD_MODALS.get(mode, ()), "outside suffix guard profile")
+    # A literal may itself contain a comma or a modal. Accept only the exact
+    # boundaries recovered from the prose by the original, independent parser.
+    require(_direct_clause(clause_prose(value)) == fields, "different guard clause roles")
+    return fields
+
+
+def project_guard_clause(value):
+    """Remove separator choice and modal spelling from a suffix Clause.
+
+    Keep the original typed term separately for source fidelity. The shared
+    scope and role assumptions here do not establish legal equivalence.
+    """
+    fields = _guard_roles(value)
+    fields[1], fields[5] = "tail", _GUARD_MODALS[fields[-1]][0]
+    normal = clause_term(fields)
+    if normal != value:
+        require(_guard_roles(normal) == fields, "unrecoverable normalized roles")
+    return normal
+
+
+def guard_clause_wordings(normal):
+    """Reconstruct permissible spellings from a projected term alone.
+
+    The first is the canonical control. A caller with a separate spelling
+    index can restore exact wording, which must be scored independently.
+    """
+    require(project_guard_clause(normal) == normal, "expected a normalized guard term")
+    kind, _, cue, atom, subject, _, conduct, mode = parse_clause_term(normal)
+    options = []
+    for modal in _GUARD_MODALS[mode]:
+        for order in ("tail", "separated"):
+            fields = [kind, order, cue, atom, subject, modal, conduct, mode]
+            term = clause_term(fields)
+            if term != normal:
+                try:
+                    _guard_roles(term)
+                except ValueError:
+                    continue
+            options.append(clause_prose(term))
+    return tuple(options)
+
+
+def _guard_clause_language(value, direction, *, compact=True):
+    """Choose sense and polarity forward, or spelling in the reverse direction."""
+    stream, table = _clause_stream(value, direction, compact=compact)
+    if direction == "encode":
+        fields = _direct_clause(value)
+        direct = project_guard_clause(clause_term(fields))
+        _, _, _, atom, subject, _, conduct, _ = fields
+        proposals = []
+        for kind, cue in (("condition", "if"), ("exception", "unless")):
+            for mode, (modal, _) in _GUARD_MODALS.items():
+                proposal = clause_term([kind, "tail", cue, atom, subject, modal, conduct, mode])
+                try:
+                    _guard_roles(proposal)
+                except ValueError:
+                    continue
+                proposals.append(proposal)
+    else:
+        proposals = guard_clause_wordings(value)
+        direct = proposals[0]
+    options = set()
+    for proposal in proposals:
+        spelling = "decode" if direction == "encode" else "encode"
+        tokens, _ = _clause_stream(proposal, spelling, compact=compact,
+                                   inputs={v: k for k, v in table.items()})
+        require(_clause_output(tokens.split(), direction, table) == proposal, "lossy guard option")
+        options.add(tokens)
+    require(direct in proposals and len(options) == len(proposals), "incomplete guard language")
+    return stream, table, sorted(options), direct
+
+
+def rank_guard_clause(loaded, value, direction, *, compact=True, concise=False):
+    """Rank a finite grammar against a parser control, separate from free decoding.
+
+    Optional concise rendering charges one bit per excess word relative to
+    the shortest faithful spelling. No deletion or abbreviation of payload
+    words is offered. Retain the unadjusted EOS-inclusive scores for audit.
+    """
+    import math
+    from functools import partial
+
+    require(type(concise) is bool and (not concise or direction == "decode"),
+            "word cost is defined only for rendering")
+    candidates = {}
+
+    def language(v, d):
+        stream, table, options, direct = _guard_clause_language(v, d, compact=compact)
+        if concise:
+            for option in options:
+                tokens = option.split()
+                candidates[sha(option.encode())] = tokens, _clause_output(tokens, d, table)
+        return stream, table, options, direct
+
+    model, control = _constrained_local(
+        loaded, value, direction, language=language, stream_for=partial(_clause_stream, compact=compact),
+        emit=_clause_output, policy="normalized-suffix-guard/v1", observable_only=True)
+    if not concise or "search" not in model:
+        return model, control
+    search = model["search"]
+    minimum = min(len(text.split()) for _, text in candidates.values())
+    options = [candidates[key] for key in search["option_sha256"]]
+    costs = [(len(text.split()) - minimum)*math.log(2) for _, text in options]
+    scores = [None if score is None else score - cost
+              for score, cost in zip(search["log_probabilities"], costs, strict=True)]
+    ranked = sorted((i for i, score in enumerate(scores) if score is not None),
+                    key=lambda i: scores[i], reverse=True)
+    winner = ranked[0] if ranked and (len(ranked) == 1 or scores[ranked[0]] > scores[ranked[1]]) else None
+    model["length"] = dict(policy="excess-word-bit/v1", minimum_words=minimum,
+                           costs=costs, adjusted_log_scores=scores, winner=winner)
+    if winner is None:
+        model.pop("tokens", None)
+        model.pop("value", None)
+        model.update(generated=False, ended=False, status="tied_or_unavailable")
+    else:
+        tokens, text = options[winner]
+        model.update(generated=True, ended=True, tokens=tokens, status="constrained", value=text)
+    return model, control
+
+
 def _clause_language(value, direction, *, compact=False):
     """Leave qualifier sense, deontic cue and polarity open, even when spelled by the input.
 
@@ -2660,6 +2791,96 @@ def _clause_declaration(row, term, link, *, strategies=False, recipe="reuse"):
     lines.extend("#print axioms "+k for k in names)
     lines.append("end "+namespace+"\n")
     return "\n".join(lines), ["USCodeClauseDecoder."+namespace+"."+name for name in names], namespace+".emitted"
+
+
+# Spell out the residual modes. A wildcard here introduces propext in Lean 4.34.1.
+_GUARD_PROJECTION_LEAN = r'''
+def retell (k : Clause) (variant comma : Bool) : Clause :=
+  let spelling := match k.mode with
+    | .obligation => bif variant then "must" else "shall"
+    | .permission => bif variant then "is allowed to" else "may"
+    | .negObligationCue => bif variant then "must not" else "shall not"
+    | .negPermissionCue => k.modal
+    | .negativeMay => k.modal
+    | .negativeShall => k.modal
+    | .negativeMust => k.modal
+    | .negativeRequired => k.modal
+    | .unresolved => k.modal
+  { k with modal := spelling, order := bif comma then .separated else .tail }
+
+theorem sameReadings (k : Clause) (v p : Bool) :
+    (retell k v p).options = k.options := rfl
+
+theorem sameMeaning {E : Type} (k : Clause) (v p : Bool) (c : Context E)
+    (a : E → Nat → Prop) (e : E) (t : Nat) (s : Scope) (r : Reading) :
+    whenApplied (retell k v p) c a e t s r ↔ whenApplied k c a e t s r := Iff.rfl
+
+def first : Clause := tail .condition "The carrier" "shall" "act" "if" "it rains" .obligation
+def second : Clause := tail .condition "The carrier" "must" "act" "if" "it rains" .obligation
+
+theorem noUniqueRendering (render : Clause → List String) :
+    ¬ (render (retell first false false) = fragments first ∧
+       render (retell second false false) = fragments second) := by
+  intro h
+  have different : fragments first ≠ fragments second := by decide
+  exact different (h.1.symm.trans h.2)
+
+#print axioms sameReadings
+#print axioms sameMeaning
+#print axioms noUniqueRendering
+'''
+
+
+def prepare_guard_projection_unit(rows, projections, links):
+    """Prepare a Lean check for supplied, independently anchored suffix clauses.
+
+    The caller authenticates the original cohort and TSV links. Check every
+    row against those links and the supplied projection. This unit proves a
+    conditional statement about the selected syntax, with no model credit.
+    """
+    require(type(rows) is list and 1 <= len(rows) <= 256 and type(projections) is dict
+            and type(links) is dict and all(type(r) is dict and type(r.get("id")) is str
+                                           and source._clause_key(r["id"]) for r in rows),
+            "invalid guard batch")
+    keys = {r["id"] for r in rows}
+    require(len(keys) == len(rows) and keys == projections.keys() == links.keys(),
+            "guard occurrence mismatch")
+    module = "USCodeClauseDecoder"
+    base_names = ("associates", "inTable", "sameReadings", "sameMeaning", "noUniqueRendering")
+    paths = {module+"."+n: module+".lean" for n in base_names}
+    code = [_CLAUSE_LEAN, _GUARD_PROJECTION_LEAN]
+    for row in rows:
+        key = row["id"]
+        normal = projections[key]
+        require(type(normal) is str and type(row.get("term")) is str
+                and normal == project_guard_clause(row["term"]), "different guard projection")
+        kind, order, _, _, _, modal, _, mode = parse_clause_term(row["term"])
+        require((row.get("kind"), row.get("order"), row.get("mode")) == (kind, order, mode),
+                "guard tags differ from term")
+        original, names, ref = _clause_declaration(row, row["term"], links[key])
+        ns = ref.split(".")[0]
+        body = re.sub(r'"([^"]+)"', lambda m: _clause_const(m[1]), normal)
+        flags = " ".join(str(x).lower() for x in (modal != _GUARD_MODALS[mode][0], order == "separated"))
+        checks = ("canonical", "inverse", "applies")
+        names.extend(module+"."+ns+"."+n for n in checks)
+        require(not paths.keys() & set(names), "duplicate guard declaration")
+        paths.update({n: module+".lean" for n in names})
+        code.extend([original, f"""
+namespace {ns}
+def projected : Clause := {body}
+theorem canonical : retell emitted false false = projected := rfl
+theorem inverse : retell projected {flags} = emitted := rfl
+theorem applies {{E : Type}} (c : Context E) (a : E → Nat → Prop) (e : E)
+    (t : Nat) (s : Scope) (r : Reading) :
+    whenApplied projected c a e t s r ↔ whenApplied emitted c a e t s r :=
+  sameMeaning emitted false false c a e t s r
+#print axioms canonical
+#print axioms inverse
+#print axioms applies
+end {ns}
+"""])
+    code.append("end USCodeClauseDecoder\n")
+    return {"module": module, "source": "".join(code), "paths": paths}
 
 
 def _replay_clause_forecast(row, obs, *, compact=False):

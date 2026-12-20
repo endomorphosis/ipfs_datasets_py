@@ -4359,3 +4359,149 @@ def test_finite_printed_usc_escapes_reserved_lean_in_a_quoted_argument():
         p._finite_unit([row],3,bracketed_usc=1)
     with pytest.raises(ValueError,match="invalid site module"):
         p._site_unit([row],3,finite=False,strategies=False,recipe="reuse",bracketed_usc=True)
+
+
+@pytest.mark.parametrize("cue", ["if", "unless"])
+@pytest.mark.parametrize("modal,alternate", [("shall", "must"), ("shall not", "must not"),
+                                               ("may", "is allowed to")])
+def test_guard_clause_projection_forgets_two_spelling_choices_only(cue, modal, alternate):
+    actor, conduct, test = "The carrier", "deliver goods", "the office requests delivery"
+    texts = [f"{actor} {verb} {conduct}{comma} {cue} {test}."
+             for verb in (modal, alternate) for comma in ("", ",")]
+    terms = [p.clause_term(p._direct_clause(text)) for text in texts]
+    assert len(set(terms)) == 4 and [p.clause_prose(term) for term in terms] == texts
+    assert {p.project_guard_clause(term) for term in terms} == {terms[0]}
+    assert p.guard_clause_wordings(terms[0]) == tuple(texts)
+    for raw in terms[1:]:
+        with pytest.raises(ValueError, match="normalized"):
+            p.guard_clause_wordings(raw)
+    for text in texts:
+        pairs = p._clause_examples([dict(id="record", wording=text, term=terms[0])], compact=True)
+        for source, pair in zip((text, terms[0]), pairs):
+            stream, _, options, control = p._guard_clause_language(source, pair["direction"])
+            assert pair["source"] == stream and pair["target"] in options
+            assert options == sorted(set(options))
+            if pair["direction"] == "decode":
+                assert control == texts[0] and len(options) == 4
+            else:
+                assert control == terms[0] and len(options) == 6
+
+
+def test_guard_clause_projection_does_not_collapse_role_or_reading_changes():
+    sentence = "The carrier must send goods, unless the office requests delivery."
+    variants = [sentence, *(sentence.replace(a, b) for a, b in [
+        ("carrier", "buyer"), ("send", "return"), ("unless", "if"), ("office", "agent"),
+        ("must", "may"), ("must", "must not")])]
+    terms = [p.project_guard_clause(p.clause_term(p._direct_clause(s))) for s in variants]
+    assert len(set(terms)) == len(variants)
+    assert all(s in p.guard_clause_wordings(t) for s, t in zip(variants, terms))
+    assert sum((s in p.guard_clause_wordings(terms[0])) for s in variants) == 1
+
+
+@pytest.mark.parametrize("fields", [
+    ("condition", "lead", "If", "it rains", "the agency", "shall", "act", "O"),
+    ("condition", "tail", "when", "it rains", "The agency", "shall", "act", "O"),
+    ("condition", "tail", "if", "it rains", "No agency", "shall", "act", "NShall"),
+    ("condition", "tail", "if", "it rains", "The agency", "may not", "act", "PN"),
+    ("condition", "tail", "if", "it rains", "The agency", "shall", "act,", "O"),
+    ("condition", "tail", "if", "it rains", "The agency", "shall", "not act", "O"),
+    ("condition", "tail", "if", "it rains", "The agency", "shall", "act if ordered", "O"),
+    ("condition", "tail", "if", "it rains", "The agency", "shall", "act and may rest", "O"),
+])
+def test_guard_clause_projection_rejects_scope_or_literal_smuggling(fields):
+    term = p.clause_term(fields)
+    with pytest.raises(ValueError):
+        p.project_guard_clause(term)
+
+
+def test_guard_clause_ranking_declines_unprojected_input_even_with_a_parseable_term():
+    term = p.clause_term(p._direct_clause("The carrier must act, unless it rains."))
+    with pytest.raises(ValueError, match="normalized"):
+        p._guard_clause_language(term, "decode")
+    with pytest.raises(ValueError):
+        p._guard_clause_language("The carrier may act if it rains.", "join")
+
+
+@pytest.mark.parametrize("bonus,expected", [(0.25, "may"), (2.0, "is allowed to")])
+def test_guard_excess_word_cost_cannot_drop_a_literal_or_a_guard(monkeypatch, bonus, expected):
+    import math
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_grammar_search as search
+
+    prose = "The city may send the letter to a local office unless the road closes."
+    value = p.clause_term(p._direct_clause(prose))
+    stream, table, options, _ = p._guard_clause_language(value, "decode")
+    model = dict(config={"vocabulary": sorted(set(" ".join(options).split()))})
+
+    def score(loaded, source, direction, alternatives, **kwargs):
+        assert source == stream and direction == "decode" and alternatives == options
+        decoded = [p._clause_output(v.split(), "decode", table) for v in alternatives]
+        scores = [-9. + (bonus if "allowed to" in x else 0.) - (3. if ", unless" in x else 0.)
+                  for x in decoded]
+        return dict(option_sha256=[p.sha(v.encode()) for v in alternatives], log_probabilities=scores,
+                    winner=scores.index(max(scores)), reference_index_access=False, eos_included=True)
+
+    monkeypatch.setattr(search, "score_copy_language", score)
+    original, control = p.rank_guard_clause(model, value, "decode")
+    compact, again = p.rank_guard_clause(model, value, "decode", concise=True)
+    assert control == again and control["value"] == prose
+    assert original["value"] == prose.replace("may", "is allowed to")
+    assert compact["search"] == original["search"] and compact["generated"] and compact["ended"]
+    assert compact["value"] == prose.replace("may", expected)
+    assert p.project_guard_clause(p.clause_term(p._direct_clause(compact["value"]))) == value
+    assert sorted(compact["length"]["costs"]) == [0., 0., 2*math.log(2), 2*math.log(2)]
+    assert p._clause_output(compact["tokens"], "decode", table) == compact["value"]
+    with pytest.raises(ValueError):
+        p.rank_guard_clause(model, prose, "encode", concise=True)
+    with pytest.raises(ValueError):
+        p.rank_guard_clause(model, value, "decode", concise=1)
+
+@pytest.mark.parametrize("spelling,expected", [
+    ("shall", "false false"), ("must", "true false"),
+    ("must not", "true false"), ("is allowed to", "true false"),
+])
+def test_guard_lean_projection_carries_both_spelling_bits(spelling, expected):
+    row, link = _condition(f"The agency {spelling} notify the court if the box arrives.")
+    second, other = _condition("The carrier shall not act, unless it rains.", index=2)
+    batch = [row, second]
+    projections = {r["id"]: p.project_guard_clause(r["term"]) for r in batch}
+    links = {row["id"]: link, second["id"]: other}
+    saved = p.prepare_guard_projection_unit(batch, projections, links)
+    assert saved["module"] == "USCodeClauseDecoder"
+    assert len(saved["paths"]) == 2*7 + 5
+    assert saved["source"].count("#print axioms ") == len(saved["paths"])
+    assert saved["source"].count("theorem inverse ") == 2
+    assert "theorem noUniqueRendering " in saved["source"]
+    assert "theorem sameReadings " in saved["source"]
+    assert f"retell projected {expected} = emitted" in saved["source"]
+    assert "retell projected false true = emitted" in saved["source"]
+    assert "theorem allReadings : emitted.options = [.forbidden, .requiredOmission]" in saved["source"]
+    assert set(saved["paths"].values()) == {"USCodeClauseDecoder.lean"}
+
+
+@pytest.mark.parametrize("change", [
+    "duplicate", "term", "extra", "missing", "wording", "binding", "foreign", "alias", "force",
+])
+def test_guard_lean_projection_checks_exact_joins_before_emission(change):
+    row, link = _condition("The carrier must not act, unless it rains.")
+    key = row["id"]
+    rows, terms, links = [row], {key: p.project_guard_clause(row["term"])}, {key: link}
+    if change == "duplicate":
+        rows.append(dict(row))
+    elif change == "term":
+        terms[key] = terms[key].replace("rains", "snows")
+    elif change == "extra":
+        terms["foreign"] = terms[key]
+    elif change == "missing":
+        links.clear()
+    elif change == "wording":
+        row["wording"] = row["wording"].replace("must", "shall")
+    elif change == "binding":
+        link["record_sha256"] = "a"*64
+    elif change == "foreign":
+        links["foreign"] = link
+    elif change == "alias":
+        terms[key] = row["term"]
+    else:
+        row["mode"] = "O"
+    with pytest.raises(ValueError):
+        p.prepare_guard_projection_unit(rows, terms, links)

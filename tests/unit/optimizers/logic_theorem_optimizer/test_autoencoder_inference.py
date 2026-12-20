@@ -6542,8 +6542,10 @@ def v12_retained_role_group(tmp_path, monkeypatch):
         events.append(("reserve", size))
         return True
 
-    def prepare(*, cold_role=None, different_ack=False, different_reserve=False, packed=False):
+    def prepare(*, cold_role=None, different_ack=False, different_reserve=False, packed=False,
+                shared_leaf=False):
         providers, values, references = [], [], []
+        shared_reference = None
         for index, role in enumerate(roles):
             directory = tmp_path / role / "evidence"
             directory.mkdir(parents=True)
@@ -6552,9 +6554,15 @@ def v12_retained_role_group(tmp_path, monkeypatch):
             role_references = []
 
             def put(suffix, raw):
-                path = directory / ("role" + suffix)
-                path.write_bytes(raw)
-                descriptor = {"path": str(path), "sha256": _sha(path), "bytes": len(raw)}
+                nonlocal shared_reference
+                if shared_leaf and raw == b"leaf-two" and shared_reference is not None:
+                    descriptor = shared_reference
+                else:
+                    path = directory / ("role" + suffix)
+                    path.write_bytes(raw)
+                    descriptor = {"path": str(path), "sha256": _sha(path), "bytes": len(raw)}
+                    if shared_leaf and raw == b"leaf-two":
+                        shared_reference = descriptor
                 role_references.append(descriptor)
                 return descriptor
 
@@ -6609,6 +6617,50 @@ def test_v12_retained_group_checks_each_role_between_two_live_acknowledgements(v
     assert group.events == [("ack",), *expected_reads, ("ack",)]
 
 
+def test_v12_retained_group_authenticates_shared_leaf_once_per_bracket(v12_retained_role_group):
+    group = v12_retained_role_group(packed=True, shared_leaf=True)
+    read = inference._SourceBoundReplayRole.read_retained_group
+    shared = group.references[2]
+    assert sum(reference == shared for reference in group.references) == 4
+    distinct = {reference["path"]: reference for reference in group.references}
+    expected = [("ack",), *(("read", reference, False) for reference in distinct.values()), ("ack",)]
+    for _ in range(2):
+        group.events.clear()
+        assert read(group.providers) == group.values
+        assert group.events == expected
+
+    group.events.clear()
+    Path(shared["path"]).write_bytes(b"leaf-bad")
+    with pytest.raises(ValueError, match="artifact changed"):
+        read(group.providers)
+    assert group.events.count(("ack",)) == 1
+
+
+def test_v12_retained_guard_checks_selected_roles_without_copying_values(
+        v12_retained_role_group, monkeypatch):
+    group = v12_retained_role_group(packed=True)
+    expected = tuple(provider._expected for provider in group.providers)
+
+    def unexpected_copy(_):
+        pytest.fail("a guard-only call does not use detached role values")
+
+    monkeypatch.setattr(inference, "_copy_source_bound_replay_value", unexpected_copy)
+    read = inference._SourceBoundReplayRole.read_retained_group
+    assert read(group.providers, guard_digests=expected) is True
+    assert group.events == [("ack",), *(("read", reference, False)
+                                       for reference in group.references), ("ack",)]
+
+
+def test_v12_retained_guard_with_other_commitment_preserves_detached_validation(v12_retained_role_group):
+    group = v12_retained_role_group()
+    expected = ("0" * 64, *(provider._expected for provider in group.providers[1:]))
+    read = inference._SourceBoundReplayRole.read_retained_group
+    values = read(group.providers, guard_digests=expected)
+    assert values == group.values
+    assert not group.providers[0].matches_verified("query_admission", values[0], expected[0])
+    assert group.events.count(("ack",)) == 2
+
+
 @pytest.mark.parametrize("damage", ("trailing", "truncated", "changed-body", "expanded-bound", "wrong-role"))
 def test_v12_packed_bound_component_transport_rejects_nonidentical_decodes(tmp_path, damage):
     import zlib
@@ -6659,7 +6711,8 @@ def test_v12_retained_group_rejects_ineligible_providers_without_side_effects(v1
 
 
 @pytest.mark.parametrize("denied_ack", (1, 2))
-def test_v12_retained_group_refuses_original_parent_denial(v12_retained_role_group, denied_ack):
+@pytest.mark.parametrize("guard_only", (False, True))
+def test_v12_retained_group_refuses_original_parent_denial(v12_retained_role_group, denied_ack, guard_only):
     error = PermissionError("original parent denied the joint admission")
     group = v12_retained_role_group()
 
@@ -6668,16 +6721,18 @@ def test_v12_retained_group_refuses_original_parent_denial(v12_retained_role_gro
             raise error
 
     group.closing[0] = refuse
+    options = {"guard_digests": tuple(provider._expected for provider in group.providers)} if guard_only else {}
     with pytest.raises(PermissionError) as caught:
-        inference._SourceBoundReplayRole.read_retained_group(group.providers)
+        inference._SourceBoundReplayRole.read_retained_group(group.providers, **options)
     assert caught.value is error
     expected_reads = [("read", descriptor, False) for descriptor in group.references]
     assert group.events == ([("ack",)] if denied_ack == 1 else [("ack",), *expected_reads, ("ack",)])
 
 
 @pytest.mark.parametrize("change", ("transport", "byte-leaf", "ancestor", "packed-transport"))
+@pytest.mark.parametrize("guard_only", (False, True))
 def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
-        tmp_path, v12_retained_role_group, change):
+        tmp_path, v12_retained_role_group, change, guard_only):
     from os import utime
 
     packed = change == "packed-transport"
@@ -6712,8 +6767,9 @@ def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
         assert path.stat().st_size == len(raw) and path.stat().st_mtime_ns == observed.st_mtime_ns
 
     group.closing[0] = mutate_at_close
+    options = {"guard_digests": tuple(provider._expected for provider in group.providers)} if guard_only else {}
     with pytest.raises(ValueError, match="changed|differs"):
-        inference._SourceBoundReplayRole.read_retained_group(group.providers)
+        inference._SourceBoundReplayRole.read_retained_group(group.providers, **options)
     expected_reads = [("read", reference, False) for reference in group.references]
     assert group.events == [("ack",), *expected_reads, ("ack",)]
 
@@ -9384,18 +9440,39 @@ def test_reviewed_generation_tokenizer_preserves_scoped_recipe_versions(tmp_path
             inference._reviewed_generation_tokenizer(assets, expected, scope=scope)
 
 
-def _v12_incremental_t5_policy():
+def _v12_incremental_t5_policy(generation_profile="builtin-compact-t5-incremental/v1"):
     return {"schema": "reviewed-compact-t5-generation-policy/v1",
-            "generation_profile": "builtin-compact-t5-incremental/v1",
+            "generation_profile": generation_profile,
             "conditioning_profile": "raw-source-bos/v1", "max_generation_seconds": None}
 
 
-@pytest.mark.parametrize("case", ["t5", "gpt2", "cpu", "bad_conditioning", "extra", "row_time"])
-def test_v12_incremental_t5_request_binds_only_compact_cuda_t5(tmp_path, case):
+_V12_INCREMENTAL_T5_PROFILES = (
+    "builtin-compact-t5-incremental/v1",
+    "builtin-compact-t5-batched-incremental/v1",
+)
+
+
+@pytest.mark.parametrize("generation_profile", _V12_INCREMENTAL_T5_PROFILES, ids=("single", "batched"))
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("t5", None),
+    ("gpt2", "T5.*recipe"),
+    ("cpu", "explicit V12 CUDA request"),
+    ("v7", "generation policy version differs from request profile"),
+    ("codec", "CUDA requires the compact source-context objective"),
+    ("bad_conditioning", "closed compact T5 generation policy"),
+    ("extra", "closed compact T5 generation policy"),
+    ("row_time", "closed compact T5 generation policy"),
+])
+def test_v12_incremental_t5_request_binds_only_compact_cuda_t5(tmp_path, generation_profile, case, diagnostic):
     fixture = _compact_v12_cuda_request_fixture(tmp_path, model_type="gpt2" if case == "gpt2" else "t5")
-    policy = _v12_incremental_t5_policy()
+    policy = _v12_incremental_t5_policy(generation_profile)
     if case == "cpu":
         fixture.request["runtime_profile"] = "builtin-t5-gpt2-float32/v1"
+    elif case == "v7":
+        fixture.request.update(schema="reviewed-source-evaluation-request/v7", runtime_profile="builtin-llama-bfloat16/v1")
+        fixture.request.pop("source_bound_replay")
+    elif case == "codec":
+        fixture.request["backend_identity"]["target_codec"] = "complete-reviewed-norm-json/v2"
     elif case == "bad_conditioning":
         policy["conditioning_profile"] = "chatml-complete-legal-ir/v1"
     elif case == "extra":
@@ -9404,20 +9481,27 @@ def test_v12_incremental_t5_request_binds_only_compact_cuda_t5(tmp_path, case):
         policy["max_generation_seconds"] = 1
     fixture.request["generation_policy"] = policy
     artifact = fixture.write_request()
-    if case == "t5":
+    if diagnostic is None:
         assert inference._read_reviewed_evaluation_request(artifact)[2] == fixture.request
     else:
-        with pytest.raises(ValueError, match="incremental T5|compact T5"):
+        with pytest.raises(ValueError, match=diagnostic):
             inference._read_reviewed_evaluation_request(artifact)
+    assert not Path(fixture.request["output_directory"]).exists()
 
 
-def test_v12_incremental_t5_parent_binds_producer_policy_but_preserves_load_policy(tmp_path):
+@pytest.mark.parametrize("generation_profile", _V12_INCREMENTAL_T5_PROFILES, ids=("single", "batched"))
+def test_v12_incremental_t5_parent_binds_producer_policy_but_preserves_load_policy(tmp_path, generation_profile):
     fixture = _compact_v12_cuda_request_fixture(tmp_path)
     load, old_producer = _compact_v12_cuda_policies(fixture)
-    fixture.request["generation_policy"] = _v12_incremental_t5_policy()
+    fixture.request["generation_policy"] = _v12_incremental_t5_policy(generation_profile)
     _, producer = _compact_v12_cuda_policies(fixture)
     for policy in (load, producer):
         inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
-    for policy in (old_producer, dict(load, generation_policy=fixture.request["generation_policy"])):
+    other_profile, = (profile for profile in _V12_INCREMENTAL_T5_PROFILES if profile != generation_profile)
+    for policy in (
+        old_producer,
+        dict(load, generation_policy=fixture.request["generation_policy"]),
+        dict(producer, generation_policy=_v12_incremental_t5_policy(other_profile)),
+    ):
         with pytest.raises(ValueError, match="asset policy differs"):
             inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)

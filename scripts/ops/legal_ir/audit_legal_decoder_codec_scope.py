@@ -337,6 +337,23 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
 
     request, child, timing = _read_completed_reviewed_v12(request_artifact, parent_artifact)
 
+    elapsed = timing.get("original_parent_elapsed_seconds")
+    if elapsed is not None:
+        evaluation = _read_reviewed_v12_artifact(child["output_artifacts"]["evaluation"])
+        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        callback = payload.get("producer_callback_seconds")
+        comparison = payload.get("comparison_seconds")
+        combined = evaluation.get("metric_seconds")
+        try:
+            valid = all(type(seconds) in (int, float) and seconds >= 0 and math.isfinite(seconds)
+                        for seconds in (callback, comparison, combined))
+        except OverflowError:
+            valid = False
+        require(valid and callback + comparison == combined,
+                "V12 child timing differs from the saved callback and comparison")
+        require(elapsed >= combined,
+                "original V12 parent elapsed seconds cannot be shorter than the callback and comparison")
+
     # References can enter this offline calculation only after the original
     # source-only generation and its saved measurements have been checked.
     generation_artifact = child["output_artifacts"]["generation"]
@@ -344,14 +361,29 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
     call = generation["last_call"]
     contract = call["input_receipt"]["tokenizer_contract"]
     expected_tokens = {field: contract[field] for field in ("vocab_size", "bos_token_id", "eos_token_id")}
-    tokenizer = inference._reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12 capacity")
+    target_codec = request["backend_identity"]["target_codec"]
+    compact = target_codec == inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    references = _read_reviewed_v12_artifact(request["rows_artifact"])
+    source_records = None
+    if compact:
+        contexts = _read_reviewed_v12_artifact(request["source_contexts_artifact"], limit=4 * 1024**2)
+        tokenizer, source_records = inference._replay_saved_source_inputs(
+            call, request, references, contexts, generation["input_commitment"]["source_contexts_sha256"],
+            expected_tokens, scope="v12", include_records=True)
+    else:
+        tokenizer = inference._reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12 capacity")
     require(inputs._reviewed_decoder_tokenizer_contract(tokenizer) == contract,
             "reviewed V12 reference audit requires the exact generation tokenizer")
-    references = _read_reviewed_v12_artifact(request["rows_artifact"])
     budget = request["max_output_tokens"]
     measured = []
-    for row in references:
-        wire = inputs._reviewed_wire(row["canonical_ir"]).decode("utf-8")
+    for index, row in enumerate(references):
+        target = row["canonical_ir"]
+        if compact:
+            wire = inputs.encode_reviewed_decoder_source_context_shared_target(
+                target, target_codec=target_codec, source_wire=source_records[index]["source_wire"],
+                expected_source_wire_sha256=call["input_receipt"]["row_commitments"][index]["source_wire_sha256"])
+        else:
+            wire = inputs._reviewed_wire(target).decode("utf-8")
         tokens = inputs._reviewed_decoder_tokens(
             tokenizer, wire, contract, inputs.MAX_REVIEWED_ARTIFACT_BYTES, "target")
         measured.append({"id": row["id"], "reference_tokens_including_bos_eos": len(tokens),
@@ -366,6 +398,8 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
         "max_reference_tokens_including_bos_eos": max(row["reference_tokens_including_bos_eos"] for row in measured),
         "rows": measured, "model_execution_performed": False, "training_executed": False,
         "generation_observation": _reviewed_v12_generation_observation(references, call, generation_artifact),
+        **({"target_codec": target_codec, "source_contexts_artifact": request["source_contexts_artifact"]}
+           if compact else {}),
         **timing,
     }
 

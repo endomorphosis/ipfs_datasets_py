@@ -797,6 +797,26 @@ def test_reviewed_parent_callback_refuses_revocation_during_guard(reviewed_callb
     assert channel.owner._entered
 
 
+def test_reviewed_parent_callback_classifies_deadline_crossed_during_closing_source_check(
+        reviewed_callback_channel):
+    channel = reviewed_callback_channel
+
+    def check_source():
+        channel.events.append("source")
+        if channel.events.count("source") == 2:
+            channel.clock[0] = channel.server._deadline
+
+    channel.source[0] = check_source
+    acknowledged = channel.server.observation()["acknowledged_requests"]
+    channel.peer.sendall(module.canonical(_reviewed_callback_frame(channel)) + b"\n")
+    with pytest.raises(module.ReviewedParentCallbackDeadlineError, match="deadline"):
+        channel.server.poll()
+    assert channel.events.count("source") == 2
+    assert channel.server.observation()["acknowledged_requests"] == acknowledged
+    assert channel.peer.recv(1024) == b""
+    assert channel.owner._entered
+
+
 def test_reviewed_parent_callback_sdk_guard_and_local_check_never_request_global_census(reviewed_callback_channel, monkeypatch):
     channel = reviewed_callback_channel
     observed = []

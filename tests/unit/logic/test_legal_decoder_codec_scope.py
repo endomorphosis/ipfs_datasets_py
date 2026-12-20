@@ -108,7 +108,9 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
     from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_inference import _source_bound_v12_request_data
-    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import _CompleteReviewedSGDBackend
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _CompleteReviewedSGDBackend, _digest_omitted_small_generation_target,
+    )
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
 
     output_checks = {}
@@ -129,13 +131,17 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     monkeypatch.setattr(inference, "_check_source_bound_evaluation_outputs", check_selected_outputs)
     monkeypatch.setattr(worker, "_reviewed_decoder_artifact", observe_read)
 
-    def prepare(*, physical=False, handoff_sha256="1" * 64, evaluation=None, generation_failed=False):
+    def prepare(*, physical=False, handoff_sha256="1" * 64, evaluation=None, generation_failed=False, compact=False, different_compact_source=False):
         # Real request parsing, artifact fences and pinned byte tokenizer. The
         # final decoder-output comparison below is a test double for model I/O.
         backend = _CompleteReviewedSGDBackend()
         pins = worker._reviewed_decoder_source_pins(admission_profile=worker.REVIEWED_MIXED_ADMISSION_PROFILE,
                                                     source_bound=True)
         identity = dict(backend.identity(), implementation_sha256=pins["worker"])
+        if compact:
+            identity.update(target_codec=worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC,
+                backend_id="torch-source-context-shared-reviewed-decoder/v1:" + "a" * 64,
+                checkpoint_format="torch-weights-only-source-context-shared-reviewed-state-pair/v1")
         monkeypatch.setattr(backend, "identity", lambda: identity)
         fixture_root = tmp_path / f"saved-v12-{len(output_checks)}"
         fixture_root.mkdir()
@@ -153,6 +159,41 @@ def saved_v12_capacity(tmp_path, monkeypatch):
             payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
             rows = payload["reference_population"]
             budget = payload["configuration"]["input_profile"]["max_output_tokens"]
+        input_call = {"input_receipt": {
+            "tokenizer_contract": inputs._reviewed_decoder_tokenizer_contract(backend.tokenizer)}}
+        context_commitment = {}
+        expected_reference_tokens = None
+        if compact:
+            _, _, target = _digest_omitted_small_generation_target()
+            rows = [{"id": "compact-case", "unit_id": "fictional-unit",
+                     "source_text": "The agency must publish a notice.", "canonical_ir": target}]
+            arguments = [{"id": rows[0]["id"], "source_text": rows[0]["source_text"],
+                          "context": {"permitted": [], "retrieved": []}}]
+            contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+                "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+                    "interpretation_id": target["interpretation_id"], "selection_mode": "identifier_only"},
+                "rows": [{**{key: rows[0][key] for key in ("id", "unit_id")},
+                    **{key: target[key] for key in ("governing_context", "source_binding")}}]}
+            if different_compact_source:
+                contexts["rows"][0]["source_binding"] = dict(
+                    target["source_binding"], document_revision="fictional:unselected-revision")
+            context_ref = owner.put("capacity-source-contexts.json", inputs._reviewed_wire(contexts))
+            request["source_contexts_artifact"] = context_ref
+            context_commitment = {"input_commitment": {"source_contexts_sha256": context_ref["sha256"]}}
+            prepared = inputs.prepare_reviewed_decoder_generation_inputs(
+                arguments, source_contexts=contexts, expected_source_contexts_sha256=context_ref["sha256"],
+                tokenizer=backend.tokenizer, max_source_tokens=request["max_source_tokens"])
+            receipt = prepared["receipt"]
+            input_call = {"input_receipt": receipt, "source_arguments_sha256": receipt["source_arguments_sha256"],
+                          "source_records_sha256": receipt["prepared_records_sha256"]}
+            if not different_compact_source:
+                model_wire = inputs.encode_reviewed_decoder_source_context_shared_target(
+                    target, target_codec=identity["target_codec"], source_wire=prepared["records"][0]["source_wire"],
+                    expected_source_wire_sha256=receipt["row_commitments"][0]["source_wire_sha256"])
+                expected_reference_tokens = len(backend.tokenizer.encode(model_wire)) + 2
+                full_reference_tokens = len(backend.tokenizer.encode(inputs._reviewed_wire(target).decode("utf-8"))) + 2
+                assert full_reference_tokens != expected_reference_tokens
+                budget = expected_reference_tokens
         request.update(max_output_tokens=budget, rows_artifact=owner.put("capacity-rows.json", owner.worker._json_bytes(rows)))
         handoff = None
         if physical:
@@ -180,10 +221,10 @@ def saved_v12_capacity(tmp_path, monkeypatch):
             reason="output_limit_without_eos") for row in rows]
         traces[-1].update(outcome="abstained", generated_token_ids=[bos, eos],
                           generated_text=None, reason="empty_output")
-        generation = {"last_call": {"completed": not generation_failed,
+        generation = {**context_commitment, "last_call": {"completed": not generation_failed,
             "exception_type": "RuntimeError" if generation_failed else None,
             "raw_generation_outputs": None if generation_failed else traces,
-            "input_receipt": {"tokenizer_contract": tokenizer_contract}}}
+            **input_call}}
         evaluation = {} if evaluation is None else evaluation
         outputs = {
             "evaluation": save("evaluation.json", evaluation),
@@ -234,7 +275,7 @@ def saved_v12_capacity(tmp_path, monkeypatch):
         reference_events[request["rows_artifact"]["path"]] = events
         return SimpleNamespace(request_ref=request_ref, parent=parent, parent_ref=save("parent-cycle.json", parent),
                                child=child, generation=generation, save=save, budget=budget, events=events,
-                               request=request)
+                               request=request, expected_reference_tokens=expected_reference_tokens)
 
     return prepare
 
@@ -252,6 +293,30 @@ def test_v12_counts_exact_reference_fit_including_bos_and_eos(saved_v12_capacity
         {"id": "at-budget", "reference_tokens_including_bos_eos": fixture.budget, "fits_output_budget": True},
         {"id": "over-budget", "reference_tokens_including_bos_eos": fixture.budget + 1, "fits_output_budget": False},
     ]
+    assert fixture.events == ["checked outputs", "read references"]
+
+
+@pytest.mark.parametrize("physical", (False, True), ids=("source-only", "physical-corpus"))
+def test_v12_capacity_counts_the_selected_compact_wire(saved_v12_capacity, physical):
+    fixture = saved_v12_capacity(compact=True, physical=physical)
+
+    report = audit.audit_reviewed_v12(fixture.request_ref, fixture.parent_ref)
+
+    assert report["target_codec"] == fixture.request["backend_identity"]["target_codec"]
+    assert report["source_contexts_artifact"] == fixture.request["source_contexts_artifact"]
+    assert report["reference_fits_output_budget_count"] == 1
+    assert report["rows"] == [{"id": "compact-case",
+                               "reference_tokens_including_bos_eos": fixture.expected_reference_tokens,
+                               "fits_output_budget": True}]
+    assert fixture.events == ["checked outputs", "read references"]
+
+
+def test_v12_capacity_refuses_compact_reference_from_different_source(saved_v12_capacity):
+    fixture = saved_v12_capacity(compact=True, different_compact_source=True)
+
+    with pytest.raises(ValueError, match="independently selected source context differs from the canonical target"):
+        audit.audit_reviewed_v12(fixture.request_ref, fixture.parent_ref)
+
     assert fixture.events == ["checked outputs", "read references"]
 
 
@@ -417,14 +482,47 @@ def test_v12_paired_parent_retention_refuses_invalid_pair_before_comparison(
         audit.compare_reviewed_v12(before.request_ref, before.parent_ref, after.request_ref, after.parent_ref)
 
 
-def test_v12_capacity_reports_original_parent_elapsed(saved_v12_capacity):
-    fixture = saved_v12_capacity()
+def test_v12_capacity_reports_original_parent_elapsed(saved_v12_capacity, reviewed_retention_artifacts):
+    evaluation, _, _ = reviewed_retention_artifacts
+    fixture = saved_v12_capacity(evaluation=evaluation.to_dict())
     parent = fixture.save("parent-cycle.json", dict(fixture.parent, elapsed_seconds=110.82357720797881))
 
     report = audit.audit_reviewed_v12(fixture.request_ref, parent)
 
     assert report["parent_artifact"] == parent
     assert report["original_parent_elapsed_seconds"] == 110.82357720797881
+
+
+@pytest.mark.parametrize("physical", [False, True], ids=["source-only", "physical-corpus"])
+@pytest.mark.parametrize("case", ["exact", "shorter", "different_total", "boolean_callback"])
+def test_v12_capacity_joins_elapsed_to_verified_child_measurements(
+        saved_v12_capacity, reviewed_retention_artifacts, physical, case):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import stable_digest
+
+    evaluation = reviewed_retention_artifacts[0].to_dict()
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    # Use fixed software-fixture durations for precise boundary and type controls.
+    payload.update(producer_callback_seconds=1.0, comparison_seconds=0.25)
+    evaluation["metric_seconds"] = 1.25
+    elapsed = 1.0 if case == "shorter" else 1.25
+    if case == "different_total":
+        evaluation["metric_seconds"] = 1.0
+    elif case == "boolean_callback":
+        payload["producer_callback_seconds"] = True
+    evaluation["metadata"]["content_sha256"] = stable_digest(payload)
+    fixture = saved_v12_capacity(physical=physical, evaluation=evaluation)
+    parent = fixture.save("parent-cycle.json", dict(fixture.parent, elapsed_seconds=elapsed))
+
+    if case == "exact":
+        result = audit.audit_reviewed_v12(fixture.request_ref, parent)
+        assert result["original_parent_elapsed_seconds"] == elapsed
+        assert fixture.events == ["checked outputs", "read references"]
+    else:
+        message = ("original V12 parent elapsed seconds cannot be shorter than the callback and comparison"
+                   if case == "shorter" else "V12 child timing differs from the saved callback and comparison")
+        with pytest.raises(ValueError, match=message):
+            audit.audit_reviewed_v12(fixture.request_ref, parent)
+        assert fixture.events == ["checked outputs"]
 
 
 @pytest.mark.parametrize("measured_after", [True, False], ids=["exact-boundary", "legacy-no-measurement"])

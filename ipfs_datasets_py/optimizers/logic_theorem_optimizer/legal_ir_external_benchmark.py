@@ -36,6 +36,7 @@ from .legal_ir_eval_splits import (
 )
 from .legal_ir_family_evaluator import canonical_legal_ir_evaluation_family
 from .legal_ir_semantic_metrics import (
+    COUNTEREXAMPLE_EQUIVALENCE,
     LEGACY_REPORTED_SURFACE_PROFILE,
     PROOF_OBLIGATION_DELTA,
     SEMANTIC_EQUIVALENCE_METRICS,
@@ -49,6 +50,8 @@ LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION: Final = "legal-ir-external-be
 LEGAL_IR_EXTERNAL_BENCHMARK_MEASURED_VALIDITY_SCHEMA_VERSION: Final = (
     "legal-ir-external-benchmark-measured-validity/v1"
 )
+_LEGACY_SEMANTIC_FACET_COVERAGE_SCHEMA: Final = "legal-ir-external-benchmark-semantic-facet-coverage/v1"
+_SEMANTIC_FACET_COVERAGE_SCHEMA: Final = "legal-ir-external-benchmark-semantic-facet-coverage/v2"
 EXTERNAL_BENCHMARK_HARD_GUARDRAIL: Final = "external_benchmark_never_training_data"
 EXTERNAL_EVALUATION_OPERATION: Final = "external_evaluation"
 
@@ -1639,7 +1642,21 @@ def _measured_validity(
     }
 
 
-def _semantic_facet_coverage(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _has_reported_counterexample_cases(semantic: Mapping[str, Any]) -> bool:
+    detail = _mapping(semantic.get("detail"))
+    reported = _mapping(detail.get("counterexample_collections_reported"))
+    sizes = _mapping(detail.get("counterexample_signature_sizes"))
+    sides = ("reference", "candidate")
+    return (
+        all(reported.get(side) is True for side in sides)
+        and all(type(sizes.get(side)) is int and sizes[side] >= 0 for side in sides)
+        and any(sizes[side] > 0 for side in sides)
+    )
+
+
+def _semantic_facet_coverage(
+    rows: Sequence[Mapping[str, Any]], *, schema_version: str = _SEMANTIC_FACET_COVERAGE_SCHEMA,
+) -> dict[str, Any]:
     """Count each measured facet independently over the selected packet cohort."""
     measured = dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0)
     exact = dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0)
@@ -1654,6 +1671,9 @@ def _semantic_facet_coverage(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any
             continue
         scores = _mapping(semantic.get("scores"))
         for name in SEMANTIC_EQUIVALENCE_METRICS:
+            if (name == COUNTEREXAMPLE_EQUIVALENCE and schema_version == _SEMANTIC_FACET_COVERAGE_SCHEMA
+                    and not _has_reported_counterexample_cases(semantic)):
+                continue
             score = scores.get(name)
             if name not in missing and type(score) in (int, float) and 0 <= score <= 1:
                 measured[name] += 1
@@ -1661,7 +1681,7 @@ def _semantic_facet_coverage(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any
 
     total = len(rows)
     return {
-        "schema_version": "legal-ir-external-benchmark-semantic-facet-coverage/v1",
+        "schema_version": schema_version,
         "scope": "computed_reported_ir_pair_scores",
         "packet_count": total,
         "facets": {
@@ -1722,9 +1742,12 @@ def external_benchmark_measurement_mismatches(
     # requires prediction commitments for every result row.
     if "semantic_facet_coverage" in report:
         try:
-            matches = complete_commitments and _same_measurement_summary(
-                _snapshot_prediction(report["semantic_facet_coverage"], persisted=True),
-                _semantic_facet_coverage(rows),
+            observed = _snapshot_prediction(report["semantic_facet_coverage"], persisted=True)
+            schema_version = _mapping(observed).get("schema_version")
+            matches = (
+                complete_commitments
+                and schema_version in (_LEGACY_SEMANTIC_FACET_COVERAGE_SCHEMA, _SEMANTIC_FACET_COVERAGE_SCHEMA)
+                and _same_measurement_summary(observed, _semantic_facet_coverage(rows, schema_version=schema_version))
             )
         except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
             matches = False

@@ -6160,6 +6160,7 @@ def test_reviewed_smollm2_cuda_admission_requires_open_budget_before_device_quer
     ("cuda", None), ("unrelated_cpu", None), ("crossed_job", "exact V5 loader scope"),
     ("smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("smollm2_config_cpu", "SmolLM2 training requires its managed CUDA profile"),
+    ("injected_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("missing_uuid", "selected GPU UUID"), ("changed_visibility", "managed SmolLM2 CUDA device selection changed"),
 ])
 def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_path, monkeypatch, case, diagnostic):
@@ -6185,6 +6186,11 @@ def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_pa
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
     backend._optimizer_state_profile = profile
     backend._cuda_device_uuid = None if case == "missing_uuid" else uuid
+    if case == "injected_smollm2_cpu":
+        from types import SimpleNamespace
+
+        backend.model = SimpleNamespace(config=SimpleNamespace(
+            model_type="llama", name_or_path="HuggingFaceTB/SmolLM2-135M"))
     runtime = object.__new__(worker.ReviewedDecoderRuntime)
     events = []
     object.__setattr__(runtime, "backend", backend)
@@ -6242,6 +6248,32 @@ def test_reviewed_smollm2_direct_training_checks_the_live_loader_scope(case, mon
         with pytest.raises(worker.TrainingJobValidationError, match=message):
             backend.train_batch([])
         assert events == (["guard"] if case == "cuda_revoked" else [])
+
+
+@pytest.mark.parametrize(("shape", "name"), [
+    ((576, 1536, 30, 9, 3, 49152), ""),
+    ((960, 2560, 32, 15, 5, 49152), ""),
+    ((2048, 8192, 24, 32, 32, 49152), ""),
+    ((576, 1536, 30, 9, 3, 49153), "HuggingFaceTB/SmolLM2-135M-Instruct"),
+])
+def test_reviewed_injected_smollm2_requires_managed_cuda_before_training(monkeypatch, shape, name):
+    from types import SimpleNamespace
+
+    _, fixture, records = _torch_reviewed_backend_fixture("causal_lm")
+    fields = ("hidden_size", "intermediate_size", "num_hidden_layers",
+              "num_attention_heads", "num_key_value_heads", "vocab_size")
+    # Represent an injected configuration after local reserialization or loading
+    # from a renamed directory. No model weight files or config digests are used.
+    backend = worker.TorchReviewedDecoderBackend(
+        fixture.model, fixture.optimizer, fixture.tokenizer, architecture="causal_lm",
+        max_sequence_tokens=8192, pretrained=True)
+    backend.model.config = SimpleNamespace(model_type="llama", name_or_path=name,
+        **dict(zip(fields, shape)))
+    monkeypatch.setattr(backend, "_torch", lambda: pytest.fail("unmanaged SmolLM2 reached model work"))
+
+    with pytest.raises(worker.TrainingJobValidationError, match="SmolLM2 training requires its managed CUDA loader"):
+        backend.train_batch(records)
+    assert backend._optimizer_steps == 0 and not backend.model.calls and not backend.optimizer.state
 
 
 def test_reviewed_smollm2_direct_training_rechecks_live_scope_before_update(monkeypatch):
@@ -16502,3 +16534,105 @@ def test_compact_t5_incremental_propagates_post_forward_refusal(tmp_path):
         hook.remove()
     assert forwards == [True]
     assert backend.restored_checkpoint_matches(entry["model_state"], entry["optimizer_state"])
+
+
+def test_compact_t5_batched_matches_singletons_on_unequal_sources(tmp_path):
+    fixture, records, commitments = _compact_t5_incremental_case(tmp_path)
+    backend = fixture.backend
+    checkpoint = backend.snapshot_checkpoint()
+    options = dict(max_output_tokens=12, execution_guard=lambda: None, source_commitments=commitments)
+    expected = backend.generate_batch(records, generation_profile="builtin-compact-t5-incremental/v1", **options)
+    widths = [len(row["source_token_ids"]) for row in records]
+    assert len(set(widths)) == 2
+    forwards = []
+
+    def observe(_, args, kwargs):
+        forwards.append((kwargs["decoder_input_ids"].tolist(), kwargs["attention_mask"].tolist(),
+                         kwargs["past_key_values"], kwargs.get("encoder_outputs")))
+
+    hook = backend.model.register_forward_pre_hook(observe, with_kwargs=True)
+    try:
+        actual = backend.generate_batch(records, generation_profile="builtin-compact-t5-batched-incremental/v1",
+                                        **options)
+    finally:
+        hook.remove()
+
+    assert actual == expected
+    assert len(forwards) == 11
+    masks = [[1] * size + [0] * (max(widths) - size) for size in widths]
+    assert all(len(decoder) == 2 and all(len(row) == 1 for row in decoder) and mask == masks
+               for decoder, mask, _, _ in forwards)
+    assert forwards[0][3] is None
+    assert all(cache is forwards[0][2] and state is forwards[1][3]
+               for _, _, cache, state in forwards[1:])
+    assert backend.restored_checkpoint_matches(checkpoint["model_state"], checkpoint["optimizer_state"])
+
+
+def test_compact_t5_batched_removes_finished_row_from_next_forward(tmp_path):
+    fixture, records, commitments = _compact_t5_incremental_case(tmp_path)
+    backend, torch = fixture.backend, fixture.torch
+    bos, eos = backend.tokenizer.bos_token_id, backend.tokenizer.eos_token_id
+    body = next(token for token in records[1]["source_token_ids"] if token not in (bos, eos))
+    seen = []
+    survivor_cross = []
+
+    def check_forward(_, args, kwargs):
+        seen.append(kwargs["decoder_input_ids"].tolist())
+        if len(seen) == 2:
+            cache = kwargs["past_key_values"]
+            assert cache.get_seq_length() == 1
+            assert all(torch.equal(layer.keys, previous)
+                       for layer, previous in zip(cache.cross_attention_cache.layers, survivor_cross, strict=True))
+            assert kwargs["attention_mask"].shape[0] == 1
+            assert kwargs["encoder_outputs"].last_hidden_state.shape[0] == 1
+
+    def choose_tokens(_, args, output):
+        output.logits.zero_()
+        output.logits[0, -1, eos] = 1
+        if len(seen) == 1:
+            output.logits[1, -1, body] = 1
+            survivor_cross.extend(layer.keys[1:2].clone() for layer in output.past_key_values.cross_attention_cache.layers)
+
+    handles = (backend.model.register_forward_pre_hook(check_forward, with_kwargs=True),
+               backend.model.register_forward_hook(choose_tokens))
+    try:
+        actual = backend.generate_batch(records, max_output_tokens=8, execution_guard=lambda: None,
+            source_commitments=commitments, generation_profile="builtin-compact-t5-batched-incremental/v1")
+    finally:
+        for handle in handles:
+            handle.remove()
+
+    assert seen == [[[bos], [bos]], [[body]]]
+    assert [row["id"] for row in actual] == [row["id"] for row in records]
+    assert [row["generated_token_ids"] for row in actual] == [[bos, eos], [bos, body, eos]]
+    assert actual[0]["reason"] == "empty_output"
+
+
+def test_compact_t5_batched_post_forward_denial_aborts_every_row(tmp_path):
+    fixture, records, commitments = _compact_t5_incremental_case(tmp_path)
+    backend = fixture.backend
+    checkpoint = backend.snapshot_checkpoint()
+    forwards = []
+    denial = PermissionError("original parent revoked the batch")
+
+    def guard():
+        if forwards:
+            raise denial
+
+    hook = backend.model.register_forward_hook(lambda *args: forwards.append(True))
+    try:
+        with pytest.raises(PermissionError) as caught:
+            backend.generate_batch(records, max_output_tokens=8, execution_guard=guard,
+                source_commitments=commitments, generation_profile="builtin-compact-t5-batched-incremental/v1")
+        assert caught.value is denial
+    finally:
+        hook.remove()
+    assert forwards == [True]
+    assert backend.restored_checkpoint_matches(checkpoint["model_state"], checkpoint["optimizer_state"])
+
+
+def test_compact_t5_batched_partitions_large_sources_without_shortening_them():
+    lengths = [300] * 5 + [4096, 128, 311]
+    rows = [{"source_token_ids": [5] * length} for length in lengths]
+    assert list(worker._compact_t5_generation_groups(rows, heads=2)) == [[0, 1, 2, 3], [4], [5], [6, 7]]
+    assert [len(row["source_token_ids"]) for row in rows] == lengths
