@@ -427,13 +427,17 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
             component_spans.setdefault(version, []).append((occurrence["start_char"], occurrence["end_char"]))
     for row in nontraining:
         key = row["source_span_key"]
-        if key in component_spans:
-            return True
+        version = key.partition(":")[0]
+        if version not in component_spans:
+            continue
         interval = splits._source_interval(key)
-        if interval is not None:
-            version, start, end = interval
-            if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans.get(version, ())):
-                return True
+        # A document or named excerpt of this version does not establish
+        # disjointness. Only a complete interval for the same version can.
+        if interval is None or interval[0] != version:
+            return True
+        _, start, end = interval
+        if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans[version]):
+            return True
 
     metadata = split_manifest["metadata"]
     threshold = metadata.get("near_duplicate_jaccard_threshold")

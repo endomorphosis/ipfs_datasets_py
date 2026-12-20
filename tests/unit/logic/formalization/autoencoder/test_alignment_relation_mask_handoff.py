@@ -1187,6 +1187,8 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     "protected_dependency", "train_dependency", "unrelated_protected",
     "protected_dependency_alias", "train_dependency_alias",
     "protected_dependency_subspan", "train_dependency_subspan",
+    "protected_dependency_named_subspan", "train_dependency_named_subspan", "unrelated_named_subspan",
+    "protected_dependency_malformed_subspan",
 ])
 def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, version, enrollment):
     from dataclasses import replace
@@ -1213,8 +1215,13 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         view = entry["kwargs"]["preparation_inputs"]["source_inputs"][definition_id]["extracted_text"]
         source_text = view[start:end]
         assert source_text != definition["source_text"]
-        span = {"source_document_id": declared_definition["source_version"]["record_cid"],
-                "source_span": {"start": start, "end": end}}
+        version_cid = declared_definition["source_version"]["record_cid"]
+        if enrollment.endswith("_named_subspan"):
+            if enrollment == "unrelated_named_subspan":
+                version_cid = "fixture:independent-document"
+            span = {"source_document_id": version_cid, "source_span": {"span_id": "named-excerpt"}}
+        else:
+            span = {"source_document_id": version_cid, "source_span": {"start": start, "end": end}}
     if enrollment.endswith("_alias"):
         source_text += "!"
         metadata = {**manifest.metadata, "near_duplicate_jaccard_threshold": 0.82,
@@ -1235,6 +1242,8 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         "jurisdiction": definition["canonical_ir"]["governing_context"]["jurisdiction"],
         **span,
     })
+    if enrollment == "protected_dependency_malformed_subspan":
+        example = replace(example, source_span_key=f"{version_cid}:{end}:{start}")
     assert example.content_hash not in {sample.content_hash for sample in manifest.examples}
     partition = "train" if enrollment.startswith("train_dependency") else "holdout"
     manifest = replace(manifest, examples=(*manifest.examples, example),

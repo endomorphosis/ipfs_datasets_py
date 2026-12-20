@@ -17726,3 +17726,32 @@ The first native JUnit gate now checks declared suite totals against its
 recorded cases and preserves its nine selected test identities. Offline
 replay checked the retained Lean diagnostic against the current proof
 cache. Workflow checks used local software controls.
+
+### Bind reviewed masks, proof feedback and definition contrasts to their exact evidence
+
+Reviewed alignment refuses to form a TRAIN mask when a same-version named
+or unusable source range cannot be shown disjoint from held-out governing
+definition evidence. Existing valid numeric disjoint spans remain usable.
+The signed fictional V2, V3 and V4 fixtures reproduced six false accepts.
+All 37 focused alignment cases passed after the correction.
+
+Unsupported-translation and contract-failure feedback now checks the
+router's original statement, formula and returned goal before associating
+the result with a training example. A reused obligation ID cannot authorize
+feedback for a revised obligation. The exact baseline reproduced six
+false accepts and kept both matching controls. The corrected local feedback
+and routing selection passed all 352 cases.
+
+Governed-definition contrasts v3 require the definition-use unit and its
+source version, occurrence and revision to match the selected use before
+credit. Missing bindings lower measured coverage. Formula and complete
+typed-payload scores remain separate, and saved earlier reports retain
+their original formats. The exact baseline reproduced seven failures.
+All 54 focused definition and source contrast tests passed.
+
+SmolLM2 training must use the existing managed CUDA route. It requires a
+live CUDA grant for the selected physical GPU, native BF16, and
+trainable parameters on cuda:0. An unavailable or revoked CUDA device
+stops the run. CPU-only tokenizer and zero-step metadata checks are
+preparation evidence. Check the current Source frame, managed resource
+binding and pristine CUDA checkpoint pair before launching a fit.

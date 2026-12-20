@@ -1251,7 +1251,7 @@ def test_definition_contrast_measures_scope_with_same_formula(single_site):
     original = deepcopy(rows)
     report = _score_source_contrasts(owner, rows, pairs)
     pair, = report["pairs"]
-    assert report["schema"] == "complete-norm-source-contrast-metrics/v2"
+    assert report["schema"] == "complete-norm-source-contrast-metrics/v3"
     assert rows == original
     assert report["pair_denominator"] == 1 and report["typed_pair_denominator"] == 0
     assert all(value is None for value in report["rates"].values())
@@ -1308,11 +1308,34 @@ def test_definition_contrast_detects_missing_copied_and_conflicting_governors(ch
     assert report["governing_definition_use"]["pair_denominator"] == 1
     assert report["governing_definition_use"]["rates"]["both_follow_governing_definition_contrast"] == 0
     assert pair["right"]["definition_use_status"] == status
+    assert pair["both_definition_bindings_observed"] is (status == "available")
     assert not pair["right"]["definition_use_own_match"]
     assert pair["right"]["typed_own_match"] == (change != "abstained")
     assert pair["swapped_governing_definition_targets"] == (change == "swapped")
     assert pair["repeated_governing_definition_binding"] == (change == "copied")
     assert not pair["both_full_nine_payload_exact"]
+
+
+@pytest.mark.parametrize("field", ["use_unit_id", "occurrence_cid", "source_version_cid", "document_revision"])
+def test_definition_contrast_does_not_credit_a_binding_on_another_source_use(field):
+    owner, rows, pairs = _governing_definition_contrast()
+    candidate = rows[1]["candidate"]
+    use = candidate["definition_uses"][0]
+    if field == "use_unit_id":
+        use[field] = rows[0]["reference"]["definition_uses"][0][field]
+    else:
+        candidate["source_binding"][field] = "fixture:another-" + field
+        if field == "occurrence_cid":
+            use["use_occurrence_cid"] = candidate["source_binding"][field]
+
+    report = _score_source_contrasts(owner, rows, pairs)
+    pair, = report["pairs"]
+    assert pair["right"]["typed_own_match"]
+    assert pair["right"]["definition_use_status"] == "invalid"
+    assert not pair["right"]["definition_use_own_match"]
+    assert not pair["both_definition_bindings_observed"]
+    assert not pair["both_follow_governing_definition_contrast"]
+    assert report["governing_definition_use"]["pair_denominator"] == 1
 
 
 @pytest.mark.parametrize("change", [

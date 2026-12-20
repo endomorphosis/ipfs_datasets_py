@@ -2102,7 +2102,7 @@ def test_reviewed_source_contrast_joins_the_saved_rows_and_retains_unpaired_obse
     assert report["proof_authority"] is report["generator_invoked_by_scorer"] is False
 
 
-@pytest.mark.parametrize("decoded", ["own", "copied", "missing", "competing"])
+@pytest.mark.parametrize("decoded", ["own", "copied", "missing", "competing", "other-use"])
 def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors(decoded):
     from hashlib import sha256
 
@@ -2125,6 +2125,8 @@ def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors
             right["definition_uses"].clear()
         elif decoded == "competing":
             right["definition_uses"].append(dict(right["definition_uses"][0], definition_unit_id=second["unit_id"]))
+        elif decoded == "other-use":
+            right["definition_uses"][0]["use_unit_id"] = first["unit_id"]
 
     artifact = _saved_reviewed_source_contrast_controls(current=case, edit_outputs=alter,
         outcomes=("complete",))["complete"]
@@ -2142,7 +2144,7 @@ def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors
     report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs,
         expected_artifact_sha256=stable_digest(artifact.to_dict()),
         expected_pairs_sha256=sha256(_complete_norm_payload_wire(pairs)).hexdigest())
-    assert report["schema"] == "reviewed-source-contrast-evaluation/v2"
+    assert report["schema"] == "reviewed-source-contrast-evaluation/v3"
     assert report["observation_denominator"] == report["observation_outcome_counts"]["complete"] == 6
     assert report["unpaired_case_ids"] == [row["id"] for row in rows if row not in (left, right)]
     token_pairs = report["recorded_token_input_pairs"]
@@ -2154,8 +2156,10 @@ def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors
     assert pair["both_follow_governing_definition_contrast"] == (decoded == "own")
     assert pair["both_full_nine_payload_exact"] == (decoded == "own")
     assert pair["repeated_governing_definition_binding"] == (decoded == "copied")
+    assert pair["both_definition_bindings_observed"] == (decoded in {"own", "copied"})
     assert pair["right"]["definition_use_status"] == {
         "own": "available", "copied": "available", "missing": "missing", "competing": "invalid",
+        "other-use": "invalid",
     }[decoded]
     assert report["generator_invoked_by_scorer"] is report["causal_source_dependence_established"] is False
     assert report["heldout_generalization_established"] is report["proof_authority"] is False

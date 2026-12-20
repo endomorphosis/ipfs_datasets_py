@@ -2626,7 +2626,7 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
         "proof_authority": False,
     }
     if "governing_definition_use" in contrast:
-        result.update(schema="reviewed-source-contrast-evaluation/v2",
+        result.update(schema="reviewed-source-contrast-evaluation/v3",
             scope="saved_source_only_observation_and_declared_typed_and_governing_definition_contrasts")
         result["recorded_token_input_pairs"][
             "both_follow_governing_definition_contrast_with_distinct_inputs_count"

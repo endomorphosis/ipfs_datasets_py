@@ -4458,9 +4458,11 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
     pinned contrast_kind="governing_definition_use" keeps the typed structure,
     assumptions and governed predicate sites fixed and changes the declared
     definition unit. Each kind has its own denominator. Full-nine literal
-    equality and incomplete or invalid outcomes remain visible. The definition
-    comparison checks bindings. It does not resolve definition bodies or
-    establish legal applicability, source authenticity or causal fidelity.
+    equality and incomplete or invalid outcomes remain visible. A candidate
+    definition binding must belong to the selected use unit and source
+    occurrence, in the same source version and revision. Definition bodies,
+    legal applicability, source authenticity and causal fidelity are outside
+    this comparison.
     """
     if (type(examples) not in (list, tuple) or type(pairs) not in (list, tuple)
             or not 1 <= len(pairs) <= 2048 or len(examples) != 2 * len(pairs)):
@@ -4589,6 +4591,12 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
                 candidate = row["candidate"]
                 canonical_candidate = row["case_id"] in canonical
                 binding = _local_governing_definition_bindings(candidate) if canonical_candidate else None
+                if binding:
+                    reference = row["reference"]
+                    if (candidate["source_binding"] != reference["source_binding"]
+                            or candidate["definition_uses"][0]["use_unit_id"]
+                            != reference["definition_uses"][0]["use_unit_id"]):
+                        binding = None
                 if not canonical_candidate:
                     status = "not_measured"
                 elif binding is None:
@@ -4607,7 +4615,7 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
             left_observed, right_observed = observed
             detail.update(
                 contrast_kind=_GOVERNING_DEFINITION_CONTRAST,
-                both_definition_bindings_observed=left_observed is not None and right_observed is not None,
+                both_definition_bindings_observed=bool(left_observed) and bool(right_observed),
                 both_follow_governing_definition_contrast=all(
                     detail[side]["definition_use_own_match"] for side in ("left", "right")),
                 swapped_governing_definition_targets=all(
@@ -4645,7 +4653,7 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
                               "repeated_governing_definition_binding")
         definition_counts = {name: sum(pair[name] for pair in definition_pairs) for name in definition_metrics}
         result.update(
-            schema="complete-norm-source-contrast-metrics/v2",
+            schema="complete-norm-source-contrast-metrics/v3",
             scope="paired_canonical_typed_structure_and_declared_definition_bindings_with_separate_exact_payload",
             typed_pair_denominator=len(typed_pairs),
             governing_definition_use={

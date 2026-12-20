@@ -1261,6 +1261,57 @@ def test_mutating_routed_goal_cannot_relabel_a_proved_statement(field):
         build_legal_ir_proof_feedback_record(selected, route_result=route, versions=_versions())
 
 
+@pytest.mark.parametrize("case", ["matching", "statement", "changed_goal", "formula"])
+@pytest.mark.parametrize(
+    "route_outcome, label",
+    [
+        pytest.param(False, ProofFeedbackLabel.CONTRACT_FAILURE, id="contract-failure"),
+        pytest.param("unrepresentable", ProofFeedbackLabel.UNSUPPORTED_TRANSLATION, id="unsupported"),
+    ],
+)
+def test_negative_feedback_requires_selected_route_identity(case, route_outcome, label):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import LegalIRProofObligation
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackTrustError
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
+        LegalIRProofRouter,
+        ProofRoutingPolicy,
+    )
+
+    checked = LegalIRProofObligation(
+        "authored-policy", "Agency must file the notice.", "contract_preservation", "deontic.ir",
+        "deontic", formula_id="authored-formula",
+        metadata={
+            "contract_id": "fixture-notice-contract",
+            "deterministic_contract_valid": route_outcome,
+        },
+    )
+    router = LegalIRProofRouter(
+        object(),
+        policy=ProofRoutingPolicy(enabled_routes=("deterministic_contract",)),
+    )
+    route = router.route(checked, HammerGoal(checked.statement), ())
+    unchanged = build_legal_ir_proof_feedback_record(checked, route_result=route, versions=_versions())
+    assert unchanged.training_label is label
+    assert unchanged.eligible_for_training
+    assert LegalIRProofFeedbackRecord.from_json(unchanged.to_json()) == unchanged
+    if case == "matching":
+        return
+
+    if case == "formula":
+        revised = replace(checked, formula_id="revised-formula")
+        match = "routed proof formula"
+    else:
+        revised = replace(checked, statement="Agency may file the notice.")
+        if case == "changed_goal":
+            route.hammer_result.goal.statement = revised.statement
+        match = "routed proof statement"
+
+    with pytest.raises(ProofFeedbackTrustError, match=match):
+        build_legal_ir_proof_feedback_record(revised, route_result=route, versions=_versions())
+
+
 @pytest.mark.parametrize("typed", [False, True], ids=["mapping", "typed"])
 @pytest.mark.parametrize(
     "receipt_changes, error, eligible",

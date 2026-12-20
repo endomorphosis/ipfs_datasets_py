@@ -1425,9 +1425,9 @@ def build_legal_ir_proof_feedback_record(
     complete audit envelope without pre-filtering it.  Its value is
     intentionally ignored and cannot affect either content or record identity.
     A checked positive training target requires the exact protocol obligation.
-    Deterministic and reconstruction positives require the matching routed proof.
-    An explicit deterministic flag can suppress projection, but cannot supply
-    route authority.
+    Routed feedback is bound to the original statement and formula for both
+    positive and negative signals. An explicit deterministic flag can suppress
+    projection and leaves route authority to the router.
     """
 
     del unverified_leanstral_assertions
@@ -1497,17 +1497,30 @@ def build_legal_ir_proof_feedback_record(
             if slot_name in metadata and slot_name not in extracted_slots:
                 extracted_slots[slot_name] = metadata[slot_name]
 
-    if route_result is not None and route_result.obligation_id != obligation_id:
-        raise ProofFeedbackTrustError("route result obligation does not match selected obligation")
+    hammer_result = None
+    if route_result is not None:
+        if route_result.obligation_id != obligation_id:
+            raise ProofFeedbackTrustError("route result obligation does not match selected obligation")
+        hammer_result = route_result.hammer_result
+        goal = hammer_result.goal
+        if route_result.checked_statement != statement or goal.statement != statement:
+            raise ProofFeedbackTrustError("routed proof statement does not match selected statement")
+        if goal.metadata.get("obligation_id") not in (None, "", obligation_id):
+            raise ProofFeedbackTrustError("routed proof obligation does not match selected obligation")
+        if route_result.checked_formula_id not in (None, formula_id):
+            raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
+        if formula_id and any(
+            goal.metadata.get(field) not in (None, "", formula_id)
+            for field in ("input_formula_id", "formula_id")
+        ):
+            raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
+
     availability, route_statuses, route_deterministic = _route_features(route_result)
     if deterministic_trusted is not None:
         override = _trust_boolean(deterministic_trusted, "deterministic_trusted")
         if override and not route_deterministic:
             raise ProofFeedbackTrustError("deterministic feedback requires a proved route meeting the selected trust policy")
         route_deterministic = override
-    hammer_result = (
-        getattr(route_result, "hammer_result", None) if route_result is not None else None
-    )
     if not selected_premises and hammer_result is not None:
         selected_premises = tuple(hammer_result.premise_selection.selected)
     backend_outcomes = {
@@ -1529,21 +1542,8 @@ def build_legal_ir_proof_feedback_record(
             raise ProofFeedbackTrustError("receipt obligation does not match selected obligation")
         if formula_id and receipt_map.get("input_formula_id") != formula_id:
             raise ProofFeedbackTrustError("receipt formula does not match selected formula")
-    if kernel.verified or route_deterministic:
-        if hammer_result is None:
-            raise ProofFeedbackTrustError("positive feedback requires routed statement binding")
-        goal = hammer_result.goal
-        if route_result.checked_statement != statement or goal.statement != statement:
-            raise ProofFeedbackTrustError("routed proof statement does not match selected statement")
-        if goal.metadata.get("obligation_id") not in (None, "", obligation_id):
-            raise ProofFeedbackTrustError("routed proof obligation does not match selected obligation")
-        if route_result.checked_formula_id not in (None, formula_id):
-            raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
-        if formula_id and any(
-            goal.metadata.get(field) not in (None, "", formula_id)
-            for field in ("input_formula_id", "formula_id")
-        ):
-            raise ProofFeedbackTrustError("routed proof formula does not match selected formula")
+    if (kernel.verified or route_deterministic) and hammer_result is None:
+        raise ProofFeedbackTrustError("positive feedback requires routed statement binding")
     if kernel.verified:
         if not route_result.trust_satisfied:
             raise ProofFeedbackTrustError("positive reconstruction feedback requires verified routed proof")
