@@ -14200,6 +14200,35 @@ def load_chain_windows(directory, *, budget=None):
     return dict(models["short"],chain_windows=models,selection_sha256=_CHAIN_WINDOW_SELECTION)
 
 
+def _chain_width(count, direction):
+    """Whole short sequences and overlapping windows have different checkpoints."""
+    return 2 if direction=="decode" else (4 if count<=4 else 3)
+
+
+def _paired_state_matches(model, value, result, direction):
+    """Verify the producing checkpoint, including multi-head cycle batches."""
+    state = model
+    if "chain_windows" in model:
+        try:
+            raw = read_paired_term("chain",value) if direction=="decode" else value
+            text,_ = _chain_stream(raw,direction)
+        except ValueError:
+            if (result.get("generated") is not False or result["status"]!="unsupported_input"
+                    or "chain_arm" in result or "tile_status" in result):
+                return False
+        else:
+            count = sum(t.startswith("cue") for t in text.split())
+            width = _chain_width(count,direction)
+            name = "short" if count<=width else "windows-"+str(width)
+            if (result.get("chain_arm")!=name or result.get("selection_sha256")!=_CHAIN_WINDOW_SELECTION
+                    or model["selection_sha256"]!=_CHAIN_WINDOW_SELECTION
+                    or len(result.get("tile_status",()))!=(count+width-1)//width):
+                return False
+            state = model["chain_windows"][name]
+    return (result["state_sha256"]==state["training"]["final_state_sha256"]
+            and result["artifact_sha256"]==state["descriptor"]["sha256"])
+
+
 def _chain_windows(stream, width):
     """Split before a cue, with one shared cue and one whole-input spelling table.
 
@@ -14241,7 +14270,7 @@ def _chain_window_generation(loaded, requests, direction, maximum):
     stage = "windows-3" if direction=="encode" else "windows-2"
     def parts(text):
         count = sum(t.startswith("cue") for t in text.split())
-        width = 2 if direction=="decode" else (4 if count<=4 else 3)
+        width = _chain_width(count,direction)
         return _chain_windows(text,width)
     groups = [parts(text) for text in requests]
     def generate(multiple, name):
@@ -14333,6 +14362,121 @@ def replay_chain_windows(directory, *, out, budget, arm=None):
     return dict(selection_sha256=_CHAIN_WINDOW_SELECTION,stages=list(stages),trained=trained,
                 all_matched=len(trained)==len(stages) and all(v["matched"] for v in trained.values()),
                 meaning_selected=False)
+
+
+_CHAIN_DIAGNOSTIC = "8c97d9150f70f2715b4ba77f72d6208ff22266c2a3016e163d0d5dfff73fd4f2"
+_CHAIN_OBSERVATIONS = "423a79ae990e291e96e685550c98e56cdac05d861c4955ba3ab41d2fcff366b2"
+_CHAIN_DEVELOPMENT = {
+    "development": ("training/development.jsonl", "train",
+                    "8af4a712db20a208fc504a85cd378cfc602093c9cb733667258b375258e74062"),
+    "controls": ("training/synthetic/check.jsonl", "synthetic-check",
+                 "d3209af317499cc5e36cc2c1c511c5dcc84f4faec5442d841178f170c24a03a1"),
+}
+
+
+def _chain_diagnostic_groups(index):
+    """Restore the published order without joining any predictions to training inputs."""
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    root = Path(index).absolute()
+    manifest = json.loads(hub._group_bytes(root/"manifest.json",hub._SCOPE_CHAIN_PASSAGES))
+    groups = {k:[] for k in ("train","validation","holdout","canary",None)}
+    seen = set()
+    for member,info in sorted(manifest["books"].items()):
+        parts = hub._passage_lines(root,member,info)
+        terms = hub._group_bytes(root/"terms"/(member+".jsonl"),info["terms_sha256"])
+        for number,(line,raw) in enumerate(zip(parts,terms.splitlines(),strict=True),1):
+            part = hub._part_fields(line)
+            item = json.loads(raw)
+            key,split = item["id"],item["split"]
+            require(key==part["id"] and key not in seen and split in groups
+                    and part["records"]==str(number) and item["training_allowed"] is False
+                    and sha(item["text"].encode())==part["text_sha256"]
+                    and sha(item["lean"].encode())==item["term_sha256"],"different diagnostic input")
+            seen.add(key)
+            groups[split].append(dict(id=key,split=split,wording=item["text"],term=item["lean"],
+                                      arity=item["sites"],kind=part["kind"],proposal=item["proposal"]))
+    require(len(seen)==manifest["counts"]["declarations"]==88171,"incomplete chain diagnostic")
+    return list(groups.values())
+
+
+def _chain_diagnostic_score(model, groups, *, corpus):
+    """Compare free outputs after inference. Hash every observation, including errors."""
+    import hashlib
+    import time
+
+    start = time.monotonic()
+    counts = defaultdict(Counter)
+    digest = hashlib.sha256()
+    size = 512 if "cuda_inference" in model else 64
+    for rows in groups:
+        for offset in range(0,len(rows),size):
+            batch = rows[offset:offset+size]
+            forecasts = _paired_cycles(model,batch,profile="chain")
+            for row,obs in zip(batch,forecasts,strict=True):
+                enc,dec = obs["encode"],obs["decode"]
+                values = {k:v.get("value") for k,v in obs.items()}
+                forward = values["encode"]==row["term"]
+                reverse = values["decode"]==row["wording"]
+                left = values.get("through_lean")==row["wording"]
+                right = values.get("through_prose")==row["term"]
+                checks = dict(forward=forward,reverse=reverse,through_lean=left,through_prose=right)
+                status = ("match" if corpus else "exact") if forward else (
+                    enc["cue_check"]["status"] if enc["generated"] else enc["status"])
+                bits = dict(rows=1,both=forward and reverse,cycle_without_relation=left and not forward,**checks)
+                bits["status:"+status] = 1
+                if corpus:
+                    keys = ("all",str(row["split"]),row["proposal"],"arity:"+str(row["arity"]),row["kind"])
+                    bits["decode:"+dec["status"]] = 1
+                    bits["rechecks"] = sum(o.get("scalar_recheck",False) for o in (enc,dec))
+                    bits["changed"] = sum(o.get("scalar_changed",False) for o in (enc,dec))
+                    observation = [row["id"],status,dict(checks,both=forward and reverse),values]
+                else:
+                    keys = ("all",str(row["arity"]),"short" if row["arity"]<3 else "long")
+                    observation = [row["id"],sha(wire(row)),status,checks,values]
+                for key in keys:
+                    counts[key].update(bits)
+                digest.update(wire(observation))
+    return dict(counts=dict(counts),observations=digest.hexdigest(),batch_size=size,
+                generation_and_checks_seconds=time.monotonic()-start)
+
+
+def score_chain_windows(directory, *, budget=None, index=None):
+    """Score the released development and synthetic sets or the separate known passage corpus.
+
+    Matching counts alone do not establish replay. The observation digest commits to
+    each identifier, discrepancy status, directional checks and free cycle outputs.
+    CUDA uses the original 512-row schedule. CPU is a diagnostic with smaller batches.
+    """
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    root = Path(directory).absolute()
+    model = load_chain_windows(root,budget=budget)
+    scores = {}
+    corpus = index is not None
+    for name in (("diagnostic",) if corpus else _CHAIN_DEVELOPMENT):
+        if corpus:
+            pin = _CHAIN_DIAGNOSTIC
+            expected = json.loads(hub._group_bytes(root/"metrics/diagnostic.json",pin))
+            require(expected["weights"]==[model["chain_windows"][k]["training"]["final_state_sha256"]
+                                          for k in _CHAIN_ACTIVE],"different diagnostic checkpoints")
+            reference = _CHAIN_OBSERVATIONS
+            groups = _chain_diagnostic_groups(index)
+        else:
+            path,split,pin = _CHAIN_DEVELOPMENT[name]
+            expected = json.loads(hub._group_bytes(root/"experiments/routing"/name/"metrics.json",pin))
+            reference = expected["observations"]
+            rows = [json.loads(line) for line in hub._group_bytes(root/path,expected["population"]).splitlines()]
+            require(len(rows)==len({r["id"] for r in rows})==expected["rows"]
+                    and all(r["split"]==split for r in rows),"changed chain development population")
+            groups = [rows]
+        score = _chain_diagnostic_score(model,groups,corpus=corpus)
+        scores[name] = dict(score,reference_sha256=pin,expected_observations=reference,
+                            counts_matched=score["counts"]==expected["counts"],
+                            observations_matched=score["observations"]==reference)
+    return dict(scores=scores,selection_sha256=model["selection_sha256"],
+                all_matched=all(v["counts_matched"] and v["observations_matched"] for v in scores.values()),
+                blind=False,meaning_selected=False,training_allowed=False)
 
 
 def _single_input(path, digest):
@@ -14742,8 +14886,7 @@ def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
                    if profile=="finite" else
                    predict_paired_batch(model,profile,values,direction))
         require(len(results)==len(values) and all(v["profile"]==profile and v["direction"]==direction
-                and v["state_sha256"]==model["training"]["final_state_sha256"]
-                and v["artifact_sha256"]==model["descriptor"]["sha256"]
+                and _paired_state_matches(model,x,v,direction)
                 and v["target_access"] is v["teacher_forcing"] is v["fallback_used"] is False
                 and v["input_sha256"]==sha(x.encode()) for x,v in zip(values,results,strict=True)),
                 "changed provision inference")
@@ -17697,6 +17840,8 @@ def _paired_cli(argv=None):
     fit.add_argument("--batch-size", type=int, default=16)
     fit.add_argument("--seed", type=int, default=1729)
     fit.add_argument("--output", type=Path, required=True)
+    chain_score = sub.add_parser("score-chain", help="check chain development and controls, or the passage diagnostic")
+    chain_score.add_argument("--index",type=Path,help="chains/v1/passages for the separate 88,171-passage diagnostic")
     chain_replay = sub.add_parser("replay-chain", help="replay chains/v1 CUDA training, both branches by default")
     chain_replay.add_argument("--output",type=Path,required=True)
     chain_replay.add_argument("--arm",help="optional single overlay, including any required initial stage")
@@ -17710,10 +17855,11 @@ def _paired_cli(argv=None):
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
         single = args.single_arm is not None or args.action == "replay-single"
         train_chain = args.action=="replay-chain"
-        windows = args.chain_windows or train_chain
+        score_chain = args.action=="score-chain"
+        windows = args.chain_windows or train_chain or score_chain
         if windows:
             require(profile=="chain" and not single and extra is None
-                    and args.action in ("encode","decode","roundtrip","replay-chain")
+                    and args.action in ("encode","decode","roundtrip","replay-chain","score-chain")
                     and not getattr(args,"reading",None), "choose one chain window model and plain input")
         single_arm = None if args.single_arm == "selected" else args.single_arm
         if single:
@@ -17764,12 +17910,15 @@ def _paired_cli(argv=None):
         torch.set_num_threads(1)
         budget = None
         train_single = args.action == "replay-single"
-        use_gpu = _select_device(args.device, "fit" if train_single or train_chain else args.action, torch)
+        device_action = "fit" if train_single or train_chain else "score" if score_chain else args.action
+        use_gpu = _select_device(args.device, device_action, torch)
         require(not train_chain or use_gpu, "replay-chain requires CUDA")
         require(not train_single or use_gpu, "replay-single requires CUDA")
         if use_gpu:
             lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch, memory_mb=512 if single or windows else 2048)
-        if train_chain:
+        if score_chain:
+            result = score_chain_windows(directory,budget=budget,index=args.index)
+        elif train_chain:
             result = replay_chain_windows(directory,out=args.output,budget=budget,arm=args.arm)
         elif train_single:
             result = replay_single_modal_training(directory,out=args.output,budget=budget,arm=single_arm)
@@ -17903,7 +18052,7 @@ def _paired_cli(argv=None):
         return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
                      and result.get("all_matched",True) and result.get("roundtrip_and_cues",True)
                      and (saved_citation is saved_finite is None or result.get("saved_wording_exact",False))
-                     and (not windows or train_chain or result.get("cue_check",{}).get("supported",False))
+                     and (not windows or train_chain or score_chain or result.get("cue_check",{}).get("supported",False))
                      and (not single or train_single or result["cue_check"]["supported"])
                      and (profile not in ("citation","finite") or result.get("cue_check",{}).get("supported",True))) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:

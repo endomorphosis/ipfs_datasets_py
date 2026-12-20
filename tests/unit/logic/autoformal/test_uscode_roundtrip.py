@@ -2247,6 +2247,72 @@ def test_chain_windows_use_the_actual_directional_overlay_and_never_fix_bad_wind
         p._chain_window_generation(dict(active,chain_windows={}),items,"encode",192)
 
 
+def test_chain_cycles_bind_model_by_input_and_direction(monkeypatch):
+    def checkpoint(name):
+        return dict(training={"final_state_sha256":p.sha((name+"-state").encode())},
+                    descriptor={"sha256":p.sha(name.encode())})
+    arms = {name:checkpoint(name) for name in p._CHAIN_ACTIVE}
+    model = dict(arms["short"],chain_windows=arms,selection_sha256=p._CHAIN_WINDOW_SELECTION)
+    words = "The clerk shall record a date and may sign a copy and shall send a notice."
+    term = p.chain_term(p._chain_fields(words,p._chain_rule(words,container="content",grouped=False)))
+    row = dict(wording=words,term=term,split="train",arity=3,id="a")
+    wrong = False
+    def generate(state,profile,values,direction):
+        assert state is model and profile=="chain" and len(values)==1
+        name = "short" if direction=="encode" or wrong else "windows-2"
+        return [dict(profile=profile,direction=direction,input_sha256=p.sha(values[0].encode()),
+                     target_access=False,teacher_forcing=False,fallback_used=False,
+                     generated=True,status="generated",value=term if direction=="encode" else words,
+                     chain_arm=name,artifact_sha256=arms[name]["descriptor"]["sha256"],
+                     state_sha256=arms[name]["training"]["final_state_sha256"],
+                     selection_sha256=p._CHAIN_WINDOW_SELECTION,
+                     tile_status=["generated"]*(1 if direction=="encode" else 2))]
+    monkeypatch.setattr(p,"predict_paired_batch",generate)
+    result = p._paired_cycles(model,[row],profile="chain")[0]
+    assert result["through_lean"]["chain_arm"]=="windows-2"
+    assert result["through_prose"]["chain_arm"]=="short"
+    for change in (dict(selection_sha256="0"*64),dict(tile_status=["generated"]),dict(artifact_sha256="0"*64)):
+        assert not p._paired_state_matches(model,term,dict(result["decode"],**change),"decode")
+    wrong = True
+    with pytest.raises(ValueError,match="changed provision inference"):
+        p._paired_cycles(model,[row],profile="chain")
+
+
+def test_chain_score_preserves_misleading_cycles_and_failed_terms(monkeypatch):
+    row = dict(id="a",arity=2,split="train",proposal="original",kind="s",term="term",wording="text")
+    obs = dict(encode=dict(value="changed",generated=True,cue_check={"status":"supported"}),
+               decode=dict(value="text",status="generated"),through_lean=dict(value="text"),
+               through_prose=dict(value="changed"))
+    failure = dict(encode=dict(generated=False,status="tile_invalid"),
+                   decode=dict(status="tile_incomplete"))
+    monkeypatch.setattr(p,"_paired_cycles",lambda *a,**k:[obs,failure])
+    def score(corpus):
+        return p._chain_diagnostic_score({},[[row,dict(row,id="b")]],corpus=corpus)
+    first = score(True)
+    counts = first["counts"]["all"]
+    assert counts["rows"]==2 and counts["both"]==0 and counts["reverse"]==1
+    assert counts["through_lean"]==counts["cycle_without_relation"]==counts["status:supported"]==1
+    assert counts["status:tile_invalid"]==counts["decode:tile_incomplete"]==1
+    obs["encode"]["value"]="another"
+    second = score(True)
+    assert first["counts"]==second["counts"] and first["observations"]!=second["observations"]
+    assert score(False)["counts"]["short"]["both"]==0
+
+
+def test_chain_score_refuses_changed_inputs_and_wrong_profile(tmp_path,monkeypatch):
+    (tmp_path/"manifest.json").write_text("{}")
+    with pytest.raises(ValueError,match="SHA256"):
+        p._chain_diagnostic_groups(tmp_path)
+    with pytest.raises(SystemExit):
+        p._paired_cli(["--model-dir",str(tmp_path),"--profile","effect","score-chain"])
+    monkeypatch.setattr(p,"load_chain_windows",lambda *a,**k:{})
+    metrics = tmp_path/"metrics/diagnostic.json"
+    metrics.parent.mkdir()
+    metrics.write_text("{}")
+    with pytest.raises(ValueError,match="SHA256"):
+        p.score_chain_windows(tmp_path,index=tmp_path)
+
+
 def test_chain_windows_refuse_changed_selection_training_and_profile(tmp_path):
     (tmp_path/"selection.json").write_text("{}")
     with pytest.raises(ValueError,match="selection"):
