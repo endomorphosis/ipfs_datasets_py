@@ -9676,7 +9676,7 @@ def test_reviewed_heldout_screen_matches_alpha_aliases_and_keeps_distinct_readin
             heldout_evaluation=heldout, reference_rows=references)
 
 
-def _expression_with_changed_used_declaration(reference):
+def _expression_with_changed_used_declaration(reference, *, metadata_only=False):
     from ipfs_datasets_py.logic.syntax_core.ast import NodeKind, TypedExpression
 
     candidate = _reidentify_heldout_expression(reference)
@@ -9684,24 +9684,46 @@ def _expression_with_changed_used_declaration(reference):
     used = {node.symbol for node in TypedExpression.from_dict(candidate).root.walk()
             if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
     declaration = next(symbol for symbol in candidate["signature"]["symbols"] if symbol["name"] in used)
-    declaration["metadata"]["context"] = "independent fixture material"
+    if metadata_only:
+        declaration["metadata"]["context"] = "independent fixture material"
+    else:
+        old_name = declaration["name"]
+        new_name = "IndependentContext_" + old_name
+        assert all(symbol["name"] != new_name for symbol in candidate["signature"]["symbols"])
+        declaration["name"] = new_name
+        nodes = [candidate["root"]]
+        while nodes:
+            node = nodes.pop()
+            if node.get("symbol") == old_name:
+                node["symbol"] = new_name
+            nodes.extend(node["arguments"])
+            if node.get("extension") is not None:
+                nodes.extend(node["extension"]["children"])
     return TypedExpression.from_dict(candidate)
 
 
 @pytest.mark.parametrize("wrapped", [False, True], ids=["root", "child"])
-def test_reviewed_heldout_screen_keeps_envelope_with_a_distinct_vocabulary(
-        reviewed_rich_JSON_screen_inputs, wrapped):
+@pytest.mark.parametrize("metadata_only", [False, True], ids=["distinct-vocabulary", "metadata-only"])
+def test_reviewed_heldout_screen_distinguishes_vocabulary_from_metadata_changes(
+        reviewed_rich_JSON_screen_inputs, wrapped, metadata_only):
     from dataclasses import replace
 
     from ipfs_datasets_py.logic.syntax_core.ast import mk_not
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
 
     heldout, references = reviewed_rich_JSON_screen_inputs
-    decoded = _expression_with_changed_used_declaration(references[-1]["canonical_ir"]["typed_expression"])
+    decoded = _expression_with_changed_used_declaration(
+        references[-1]["canonical_ir"]["typed_expression"], metadata_only=metadata_only)
     if wrapped:
         decoded = replace(decoded, root=mk_not("context:wrapper", decoded.root), content_digest="")
-    structured._screen_reviewed_heldout_context(decoded.to_dict(),
-        heldout_evaluation=heldout, reference_rows=references)
+    context = decoded.to_dict()
+    if metadata_only:
+        with pytest.raises(ValueError, match="alpha-equivalent query target subtree"):
+            structured._screen_reviewed_heldout_context(
+                context, heldout_evaluation=heldout, reference_rows=references)
+    else:
+        structured._screen_reviewed_heldout_context(
+            context, heldout_evaluation=heldout, reference_rows=references)
 
 
 def test_reviewed_heldout_screen_detects_detached_root_in_ignored_ast_annotation(
@@ -9713,6 +9735,8 @@ def test_reviewed_heldout_screen_detects_detached_root_in_ignored_ast_annotation
     reference = references[-1]["canonical_ir"]["typed_expression"]
     carrier = _expression_with_changed_used_declaration(reference)
     annotated = carrier.to_dict()
+    structured._screen_reviewed_heldout_context(
+        annotated, heldout_evaluation=heldout, reference_rows=references)
     annotated["root"]["children"] = [_reidentify_heldout_expression(reference)["root"]]
     assert TypedExpression.from_dict(annotated) == carrier
     with pytest.raises(ValueError, match="alpha-equivalent query target subtree"):
