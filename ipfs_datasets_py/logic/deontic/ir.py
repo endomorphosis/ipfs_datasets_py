@@ -11,6 +11,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     DEADLINE_ATTACHMENT_UNREPRESENTED,
     DURATION_REASONS,
+    NESTED_MODAL_PREDICATE_UNREPRESENTED,
     _local_span,
     unresolved_duration_spans,
     within_event_spans,
@@ -18,6 +19,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     subject_exception_spans,
     _opaque_quoted_view,
     approval_requirement_markers,
+    modal_predicate_blockers,
     _quoted_mask,
 )
 
@@ -3627,6 +3629,18 @@ class LegalNormIR:
         )
 
     @property
+    def has_unresolved_nested_modal_predicate(self) -> bool:
+        return NESTED_MODAL_PREDICATE_UNREPRESENTED in self.unresolved_modal_predicate_blockers
+
+    @property
+    def unresolved_modal_predicate_blockers(self) -> tuple[str, ...]:
+        operative = self.canonical_modality in {"O", "P", "F"}
+        return modal_predicate_blockers(
+            self.source_text if operative else None, field_spans=self.field_spans,
+            action=self.action if operative else None, warnings=self.quality.parser_warnings,
+        )
+
+    @property
     def unresolved_duration_blockers(self) -> tuple[str, ...]:
         source = self.source_text if self.canonical_modality in {"O", "P", "F"} else None
         return duration_blockers(
@@ -3689,6 +3703,7 @@ class LegalNormIR:
             bool(self.quality.promotable_to_theorem)
             and not self.has_unrepresented_action_upper_bound
             and not self.has_unresolved_approval_necessity
+            and not self.unresolved_modal_predicate_blockers
             and not self.has_unresolved_purpose
             and not self.has_unresolved_typed_modality
             and not self.has_unresolved_inverted_modal
@@ -3703,6 +3718,7 @@ class LegalNormIR:
         readiness = self.quality.export_readiness or {}
         blockers = readiness.get("blockers")
         result = _list_of_strings(blockers) if isinstance(blockers, list) else list(self.quality.parser_warnings)
+        result.extend(reason for reason in self.unresolved_modal_predicate_blockers if reason not in result)
         if self.has_unresolved_purpose and PURPOSE_ADJUNCT_UNREPRESENTED not in result:
             result.append(PURPOSE_ADJUNCT_UNREPRESENTED)
         if self.has_unresolved_typed_modality and TYPED_MODALITY_UNRESOLVED not in result:
@@ -3721,6 +3737,7 @@ class LegalNormIR:
         return (
             self.has_unrepresented_action_upper_bound
             or self.has_unresolved_approval_necessity
+            or bool(self.unresolved_modal_predicate_blockers)
             or self.has_unresolved_purpose
             or self.has_unresolved_typed_modality
             or self.has_unresolved_inverted_modal

@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check each logic family in Lean](docs/guides/uscode_source_coordinates.md#test-each-catalog-family-through-the-lean-entry-point) with a named example for each of 40 catalog IDs. The guide lists the assumptions and limits of each fragment.
+
 [Use IPFSLogic directly in Lean](docs/guides/uscode_source_coordinates.md#import-the-shared-logic-directly-in-lean) for explicit TDFOL, DCEC, frame, action and Datalog readings. The checked examples distinguish matching the words from satisfying the conditions of a rule.
 
 [Generate Lean on CUDA and reconstruct the wording](docs/guides/uscode_source_coordinates.md#preserve-the-boundaries-of-adjacent-modal-cues) for single cues and modal sequences. The public examples include the wrong readings that still reconstruct every word.

@@ -85,6 +85,45 @@ def test_compare_penalizes_consistently_wrong_round_trip() -> None:
     assert forward["facet_survival"]["exceptions"] == 0.0
 
 
+@pytest.mark.parametrize(
+    ("field", "changed"),
+    [
+        ("modality", "P"),
+        ("actor", "court"),
+        ("action", "delete"),
+        ("object", "record"),
+        ("conditions", ["emergency"]),
+        ("exceptions", []),
+        ("temporal", ["within_10_days"]),
+    ],
+)
+def test_facet_accuracy_detects_each_changed_rule_field(field: str, changed: object) -> None:
+    reference = _case()["gold_ir"]
+    candidate = deepcopy(reference)
+    candidate["rules"][0][field] = changed
+
+    comparison = benchmark.compare_semantic_ir(reference, candidate)
+
+    assert comparison["facet_accuracy"] == {
+        name: float(name != field) for name in benchmark.RULE_FIELDS
+    }
+
+
+@pytest.mark.parametrize(
+    ("reference_count", "candidate_count", "accuracy"),
+    [(2, 1, 0.5), (1, 2, 0.5), (1, 0, 0.0), (0, 0, 0.0)],
+)
+def test_facet_accuracy_counts_unmatched_rules(
+    reference_count: int, candidate_count: int, accuracy: float,
+) -> None:
+    rule = _case()["gold_ir"]["rules"][0]
+    comparison = benchmark.compare_semantic_ir(
+        {"rules": [rule] * reference_count}, {"rules": [rule] * candidate_count},
+    )
+
+    assert comparison["facet_accuracy"] == dict.fromkeys(benchmark.RULE_FIELDS, accuracy)
+
+
 def test_maximum_weight_rule_matching_avoids_greedy_local_optimum() -> None:
     assignment = benchmark._maximum_weight_assignment([[0.90, 0.80], [0.85, 0.0]])
 
@@ -137,6 +176,136 @@ def test_aggregation_separates_execution_and_roundtrip_coverage() -> None:
     assert aggregate["conditional_mean_forward_semantic_score"] == 1.0
     assert aggregate["mean_total_seconds"] == pytest.approx(2.5 / 3)
     assert aggregate["timed_case_count"] == 3
+
+
+def test_roundtrip_report_aggregates_facet_accuracy_over_selected_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture_cases = []
+    for case_id in ("complete", "partial", "unsupported", "failed"):
+        case = _case()
+        case["id"] = case_id
+        case["gold_ir"]["rules"].append({
+            **case["gold_ir"]["rules"][0],
+            "modality": "P", "actor": "court", "action": "delete",
+            "object": "record", "exceptions": [],
+        })
+        fixture_cases.append(case)
+    fixture = tmp_path / "cases.json"
+    fixture.write_text(json.dumps(fixture_cases), encoding="utf-8")
+
+    def execute_arm(_runner: object, case: dict, **_options: object) -> dict:
+        if case["id"] in {"unsupported", "failed"}:
+            return {"status": case["id"]}
+        gold = case["gold_ir"]
+        l1 = deepcopy(gold)
+        if case["id"] == "complete":
+            l1["rules"][0]["actor"] = "court"
+            l2 = deepcopy(l1)
+            l2["rules"][0]["object"] = "record"
+        else:
+            l1["rules"].pop()
+            l2 = {"rules": []}
+        return {
+            "status": "success",
+            "l1": l1,
+            "l2": l2,
+            "forward_vs_gold": benchmark.compare_semantic_ir(gold, l1),
+            "cycle_l1_vs_l2": benchmark.compare_semantic_ir(l1, l2),
+            "end_to_end_vs_gold": benchmark.compare_semantic_ir(gold, l2),
+        }
+
+    monkeypatch.setattr(benchmark, "capability_inventory", lambda **_options: {"lean": {}})
+    monkeypatch.setattr(benchmark, "_git_state", lambda: {})
+    monkeypatch.setattr(benchmark, "_safe_arm", execute_arm)
+    output = tmp_path / "report"
+    args = benchmark._parser().parse_args([
+        "--fixture", str(fixture), "--output-directory", str(output),
+        "--mode", "deterministic", "--skip-validation",
+    ])
+
+    report = benchmark.run_benchmark(args)
+    outputs = benchmark.write_report(report, output)
+    saved = json.loads(Path(outputs["report_path"]).read_bytes())
+    summary = saved["summary"]["typed_deontic"]
+
+    assert summary["case_count"] == 4
+    assert summary["mean_facet_accuracy"] == {
+        "forward_vs_gold": {**dict.fromkeys(benchmark.RULE_FIELDS, 0.375), "actor": 0.25},
+        "cycle_l1_vs_l2": {**dict.fromkeys(benchmark.RULE_FIELDS, 0.25), "object": 0.125},
+        "end_to_end_vs_gold": {
+            **dict.fromkeys(benchmark.RULE_FIELDS, 0.25), "actor": 0.125, "object": 0.125,
+        },
+    }
+    markdown = Path(outputs["summary_path"]).read_text(encoding="utf-8")
+    assert "| typed_deontic | Forward | 0.375 | 0.250 | 0.375 | 0.375 |" in markdown
+    assert "| typed_deontic | Cycle | 0.250 | 0.250 | 0.250 | 0.125 |" in markdown
+    assert "| typed_deontic | End-to-end | 0.250 | 0.125 | 0.250 | 0.125 |" in markdown
+
+
+@pytest.mark.parametrize("oracle_arm", ["leanstral_oracle_reverse", "symai_oracle_reverse"])
+def test_oracle_reverse_coverage_does_not_count_as_source_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, oracle_arm: str,
+) -> None:
+    realization = "The agency must file notice except during emergencies."
+    encodings = []
+
+    def encode(_client: object, case: dict, text: str, **_options: object) -> object:
+        encodings.append(text)
+        ir = {"rules": []} if case["id"] == "empty-recompile" else case["gold_ir"]
+        return benchmark.TimedResult(ir, 0.0, {})
+
+    def realize(*_args: object, **_options: object) -> object:
+        return benchmark.TimedResult(realization, 0.0, {})
+
+    monkeypatch.setattr(benchmark, "_leanstral_encode", encode)
+    monkeypatch.setattr(benchmark, "_leanstral_realize", realize)
+    case = _case()
+    empty_recompile = {**case, "id": "empty-recompile"}
+
+    def oracle(selected_case: dict) -> dict:
+        if oracle_arm == "symai_oracle_reverse":
+            return benchmark.run_symai_oracle_reverse_cycle(
+                selected_case, SimpleNamespace(realize=realize), object(), run_id="fixture",
+            )
+        return benchmark.run_leanstral_cycle(selected_case, object(), oracle_l1=True)
+
+    complete_oracle = oracle(case)
+    partial_oracle = oracle(empty_recompile)
+    assert encodings == [realization, realization]
+    complete_source = benchmark.run_leanstral_cycle(case, object())
+    assert encodings[2:] == [case["source_text"], realization]
+    failed = {"status": "failed"}
+    cases = [
+        {"arms": {oracle_arm: complete_oracle, "leanstral_direct": complete_source}},
+        {"arms": {oracle_arm: partial_oracle, "leanstral_direct": failed}},
+        {"arms": {oracle_arm: failed, "leanstral_direct": failed}},
+    ]
+    report = {
+        "run_id": "fixture",
+        "corpus": {"case_count": 3, "gold_rule_count": 3, "cid": "fixture"},
+        "cases": cases,
+        "summary": benchmark.summarize_cases(cases),
+    }
+    outputs = benchmark.write_report(report, tmp_path / "artifacts")
+    summary = json.loads(Path(outputs["report_path"]).read_bytes())["summary"]
+    oracle_summary = summary[oracle_arm]
+    source_summary = summary["leanstral_direct"]
+
+    assert oracle_summary["case_count"] == 3
+    assert oracle_summary["forward_semantic_coverage_count"] == 0
+    assert oracle_summary["full_roundtrip_coverage_count"] == 0
+    assert oracle_summary["semantic_coverage_count"] == 0
+    assert oracle_summary["oracle_l1_case_count"] == 2
+    assert oracle_summary["oracle_reverse_coverage_count"] == 1
+    assert oracle_summary["oracle_reverse_coverage_rate"] == pytest.approx(1 / 3)
+    assert oracle_summary["mean_cycle_semantic_score"] == pytest.approx(1 / 3)
+    assert source_summary["forward_semantic_coverage_count"] == 1
+    assert source_summary["full_roundtrip_coverage_count"] == 1
+    assert source_summary["oracle_reverse_coverage_count"] == 0
+    markdown = Path(outputs["summary_path"]).read_text(encoding="utf-8")
+    assert f"| {oracle_arm} | 2/3 | 0/3 | 0/3 | 1/3 |" in markdown
+    assert "| leanstral_direct | 1/3 | 1/3 | 1/3 | 0/3 |" in markdown
 
 
 @pytest.mark.parametrize("arm_id", ["typed_deontic", "symai_forward"])

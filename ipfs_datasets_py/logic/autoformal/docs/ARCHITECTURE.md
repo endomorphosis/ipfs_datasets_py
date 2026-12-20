@@ -1388,6 +1388,15 @@ IDs and ambiguous or unbound captures have separate diagnostics. A
 document that finished capture can still have a failed round trip.
 A clause that rendered successfully cannot cover an unrendered neighbor.
 
+The semantic round-trip report measures modality, actor, action, object,
+conditions, exceptions and time separately at the forward, cycle and
+end-to-end stages. Each case contributes equally. Unmatched rules and
+missing comparisons contribute zero. The earlier matched-rule diagnostic
+still answers how much of the meaning survived among rules that aligned.
+Gold-seeded controls measure realization and inverse compilation. Their
+successful cases contribute to oracle reverse coverage. Source coverage
+requires a first logic result produced from the source text.
+
 The [router](../autoencoder_router.py) also checks all components before
 recording agreement. It can compare a span without any hints and can
 read legacy hints without a text field. A hint with a different text or
@@ -1404,7 +1413,7 @@ statutory use and proof eligibility to the independent review path.
 ## Preserve role order and clause boundaries
 
 For LIR-07 and LIR-23 the [typed compiler](../../legal_ir/canonical_compiler.py)
-uses projection revision v42. Ordered words distinguish an actor or
+uses projection revision v44. Ordered words distinguish an actor or
 object from a permutation with the same vocabulary. The flat profile
 declines coordinated participants and detected multiple predicates
 under one modal when it cannot preserve their roles. It can retain an
@@ -1436,6 +1445,22 @@ alternatives. `Unless A and B` requires conjunctive exception scope, so
 the compiler withholds that rule and reports
 `typed_deontic.unrepresented_exception_connective`. Quoted words such as
 `or` inside a literal title remain part of the title.
+
+In “must not be required to file”, the prohibition applies to a requirement.
+The flat representation has one modality. Parser quality and formula
+readiness keep such nested scope unresolved, and both the compiler and
+source-withheld renderer report `unrepresented_nested_modal_predicate`.
+An independently supported neighboring rule can still compile in partial
+mode. Ordinary passive actions and direct prohibitions keep their existing
+readiness checks.
+
+The proof-readiness checks also preserve prior completion and deeming as
+unresolved semantics, including for historical parser records with
+retained action text. “May have filed” still needs an interpretation of
+the earlier event. “Is deemed to have filed” can express a legal fiction.
+The parser and formula exporter use the same scope checks as the flat
+compilers. Ordinary possession, as in “must have signed copies”, keeps
+its existing treatment.
 
 An attached scope limit can follow the action, as in ‘file notice to the
 extent practicable’. The compiler and renderer withhold the flat rule
@@ -2497,6 +2522,13 @@ ledger and at least one independent record. Each positive or incompatible
 relationship must use independent evidence for every nominated reference.
 Any failed check leaves both training masks empty. Unknown pairs remain
 excluded and analogies retain their separate retrieval role.
+
+Saved retrieval comparisons keep relevance and legal applicability in
+separate ledgers. When reported TRAIN links distinguish two candidates with
+identical formal payloads, each role needs its own judgment. A sparse link
+that could belong to either role also needs a separate judgment. Verified
+index handoffs still supply the role directly. Reported links carry only
+the evidence present in the saved rankings.
 
 ## Durable operation recovery in the existing supervisor
 

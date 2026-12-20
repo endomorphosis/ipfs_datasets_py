@@ -216,3 +216,253 @@ open IPFSLogic.USCode.Ground IPFSLogic.USCode.Fiscal
 #guard (readTerm (bytes "P \"The Council\" \"file\" \"a notice")).isNone
 #guard (readTerm (bytes "O \"The Council\" \"file\" \"a notice\"\n#check Prop")).isNone
 end
+#print axioms IPFSLogic.Propositional.implication
+#print axioms IPFSLogic.Propositional.truth_and
+#print axioms IPFSLogic.Propositional.truth_or
+#print axioms IPFSLogic.Propositional.reflect
+#print axioms IPFSLogic.Propositional.exact_embedding
+#print axioms IPFSLogic.Propositional.exact_counterexample
+#print axioms IPFSLogic.Propositional.preserved_consequence
+#print axioms IPFSLogic.Attitudes.belief_frame
+#print axioms IPFSLogic.Attitudes.possible_five
+#print axioms IPFSLogic.Attitudes.ignorance
+#print axioms IPFSLogic.Attitudes.agrees_with_itself
+#print axioms IPFSLogic.Attitudes.false_beliefs_are_possible
+#print axioms IPFSLogic.Attitudes.persistent_forecast
+#print axioms IPFSLogic.Attitudes.one_step_memory
+#print axioms IPFSLogic.Attitudes.forgetting
+#print axioms IPFSLogic.Attitudes.after_public_evidence
+#print axioms IPFSLogic.Attitudes.truthful_update
+#print axioms IPFSLogic.Attitudes.observed_by_survivors
+#print axioms IPFSLogic.Attitudes.stable_motives
+#print axioms IPFSLogic.Attitudes.desire_without_intent
+#print axioms IPFSLogic.Agency.own_branch
+#print axioms IPFSLogic.Agency.result
+#print axioms IPFSLogic.Agency.robust
+#print axioms IPFSLogic.Agency.alternatives_required
+#print axioms IPFSLogic.Agency.no_automatic_credit
+#print axioms IPFSLogic.Agency.feasible_intention
+#print axioms IPFSLogic.Agency.unrealized
+#print axioms IPFSLogic.Agency.real_difference
+#print axioms IPFSLogic.Situation.executable_prefix
+#print axioms IPFSLogic.Situation.successor_law
+#print axioms IPFSLogic.Situation.across_steps
+#print axioms IPFSLogic.Norms.positive_guard
+#print axioms IPFSLogic.Norms.requires_absence
+#print axioms IPFSLogic.Norms.detach
+#print axioms IPFSLogic.Norms.material_trap
+#print axioms IPFSLogic.Norms.outranked
+#print axioms IPFSLogic.Norms.stronger_suppresses
+#print axioms IPFSLogic.Norms.single_winner
+#print axioms IPFSLogic.Norms.no_priority_loop
+#print axioms IPFSLogic.Norms.secondary_only_on_violation
+#print axioms IPFSLogic.Norms.explicit_defeat
+#print axioms IPFSLogic.Norms.unknown_is_not_absence
+#print axioms IPFSLogic.Norms.defeasible_withdrawal
+#print axioms IPFSLogic.Norms.opposite_readings
+#print axioms IPFSLogic.FixedPoint.induct
+#print axioms IPFSLogic.FixedPoint.coinduct
+#print axioms IPFSLogic.FixedPoint.fold_mu
+#print axioms IPFSLogic.FixedPoint.unfold_mu
+#print axioms IPFSLogic.FixedPoint.unfold_nu
+#print axioms IPFSLogic.FixedPoint.fold_nu
+#print axioms IPFSLogic.FixedPoint.least_below_greatest
+#print axioms IPFSLogic.FixedPoint.finite_witness
+#print axioms IPFSLogic.FixedPoint.invariant_on_path
+#print axioms IPFSLogic.FixedPoint.all_paths
+#print axioms IPFSLogic.FixedPoint.dead_end
+#print axioms IPFSLogic.Argumentation.grounded_is_complete
+#print axioms IPFSLogic.Argumentation.skeptical
+#print axioms IPFSLogic.Argumentation.maximal_cover
+#print axioms IPFSLogic.Argumentation.both_choices
+#print axioms IPFSLogic.Argumentation.neither_decided
+#print axioms IPFSLogic.Argumentation.no_stable_self_attack
+#print axioms IPFSLogic.Horn.proof_model
+#print axioms IPFSLogic.Horn.sound
+#print axioms IPFSLogic.Horn.all_models
+#print axioms IPFSLogic.Horn.exact_grounding
+#print axioms IPFSLogic.Horn.no_lost_clause
+#print axioms IPFSLogic.Horn.from_datalog
+#print axioms IPFSLogic.Horn.at_saturation
+#print axioms IPFSLogic.Horn.typed_answer
+#print axioms IPFSLogic.Horn.bound_exact
+#print axioms IPFSLogic.Authority.depth_zero
+#print axioms IPFSLogic.Authority.grounded
+#print axioms IPFSLogic.Authority.cycles_cannot_originate
+#print axioms IPFSLogic.Authority.no_override
+#print axioms IPFSLogic.Authority.relax_bound
+#print axioms IPFSLogic.Authority.one_hop
+#print axioms IPFSLogic.Authority.limited_statement
+#print axioms IPFSLogic.Defaults.no_empty_approval
+#print axioms IPFSLogic.Defaults.stable_has_facts
+#print axioms IPFSLogic.Defaults.antitone
+#print axioms IPFSLogic.Defaults.no_strictly_larger_stable_set
+#print axioms IPFSLogic.Defaults.no_negative_self_edge
+#print axioms IPFSLogic.Defaults.unsupported
+#print axioms IPFSLogic.Information.involution
+#print axioms IPFSLogic.Information.de_morgan
+#print axioms IPFSLogic.Information.pool_least
+#print axioms IPFSLogic.Information.no_explosion
+#print axioms IPFSLogic.Information.no_excluded_middle
+#print axioms IPFSLogic.Description.transitive
+#print axioms IPFSLogic.Description.disjoint_subclass
+#print axioms IPFSLogic.Description.all_lift
+#print axioms IPFSLogic.Description.some_lift
+#print axioms IPFSLogic.Description.cardinal_lift
+#print axioms IPFSLogic.Description.upper_antitone
+#print axioms IPFSLogic.Description.zero_count
+#print axioms IPFSLogic.Description.empty_role
+#print axioms IPFSLogic.Description.method_range
+#print axioms IPFSLogic.Description.hierarchy
+#print axioms IPFSLogic.Program.assignment
+#print axioms IPFSLogic.Program.seq_box
+#print axioms IPFSLogic.Program.seq
+#print axioms IPFSLogic.Program.both_choices
+#print axioms IPFSLogic.Program.while_invariant
+#print axioms IPFSLogic.Program.terminating
+#print axioms IPFSLogic.Program.empty_not_progress
+#print axioms IPFSLogic.Program.transport
+#print axioms IPFSLogic.Program.mismatch
+#print axioms IPFSLogic.Resources.residuation
+#print axioms IPFSLogic.Resources.additive_choice
+#print axioms IPFSLogic.Resources.can_offer_both
+#print axioms IPFSLogic.Resources.duplicate_persistent
+#print axioms IPFSLogic.Resources.frame_rule
+#print axioms IPFSLogic.Resources.local_sequence
+#print axioms IPFSLogic.Resources.symmetry
+#print axioms IPFSLogic.Resources.read_owned
+#print axioms IPFSLogic.Resources.exclusive
+#print axioms IPFSLogic.Resources.independent
+#print axioms IPFSLogic.Resources.owned_write
+#print axioms IPFSLogic.Resources.consume_one
+#print axioms IPFSLogic.Resources.no_copy
+#print axioms IPFSLogic.Parallel.stability
+#print axioms IPFSLogic.Parallel.any_schedule
+#print axioms IPFSLogic.Parallel.mutex
+#print axioms IPFSLogic.Hyper.representation
+#print axioms IPFSLogic.Hyper.compose
+#print axioms IPFSLogic.Hyper.lockstep
+#print axioms IPFSLogic.Hyper.local_success_is_insufficient
+#print axioms IPFSLogic.Sessions.involution
+#print axioms IPFSLogic.Sessions.binary_progress
+#print axioms IPFSLogic.Sessions.complete_protocol
+#print axioms IPFSLogic.Sessions.different_channels
+#print axioms IPFSLogic.Provenance.audit
+#print axioms IPFSLogic.Provenance.version_exact
+#print axioms IPFSLogic.Provenance.no_repeat
+#print axioms IPFSLogic.Provenance.no_duplicates
+#print axioms IPFSLogic.Provenance.scope_required
+#print axioms IPFSLogic.Measure.subevent
+#print axioms IPFSLogic.Measure.bounded
+#print axioms IPFSLogic.Measure.add_disjoint
+#print axioms IPFSLogic.Measure.partition
+#print axioms IPFSLogic.Measure.undefined_empty
+#print axioms IPFSLogic.Grades.fire_safe
+#print axioms IPFSLogic.Grades.alternative
+#print axioms IPFSLogic.Grades.duplicates_do_not_boost
+#print axioms IPFSLogic.Dependent.newest
+#print axioms IPFSLogic.Dependent.substitution
+#print axioms IPFSLogic.Dependent.beta
+#print axioms IPFSLogic.Dependent.eta
+#print axioms IPFSLogic.Dependent.second
+#print axioms IPFSLogic.Dependent.certificate_bound
+#print axioms IPFSLogic.HigherOrder.every_upward
+#print axioms IPFSLogic.HigherOrder.some_upward
+#print axioms IPFSLogic.HigherOrder.subject_contravariance
+#print axioms IPFSLogic.HigherOrder.leibniz
+#print axioms IPFSLogic.HigherOrder.witness_needed
+#print axioms IPFSLogic.Finite.exact
+#print axioms IPFSLogic.Finite.additive_cancellation
+#print axioms IPFSLogic.Finite.different_inputs_rejected
+#print axioms IPFSLogic.USCode.Feedback.Tokens
+#print axioms IPFSLogic.USCode.Feedback.Output
+#print axioms IPFSLogic.USCode.Feedback.Run
+#print axioms IPFSLogic.USCode.Feedback.codeTokens
+#print axioms IPFSLogic.USCode.Feedback.textTokens
+#print axioms IPFSLogic.USCode.Feedback.reference
+#print axioms IPFSLogic.USCode.Feedback.mismatches
+#print axioms IPFSLogic.USCode.Feedback.distance
+#print axioms IPFSLogic.USCode.Feedback.loss
+#print axioms IPFSLogic.USCode.Feedback.token_identity
+#print axioms IPFSLogic.USCode.Feedback.complete_match
+#print axioms IPFSLogic.USCode.Feedback.exact_run
+#print axioms IPFSLogic.USCode.Feedback.assess
+#print axioms IPFSLogic.USCode.Feedback.aligned
+#print axioms IPFSLogic.USCode.Feedback.attainable
+#print axioms IPFSLogic.USCode.Feedback.numerator
+#print axioms IPFSLogic.USCode.Feedback.denominator
+#print axioms IPFSLogic.USCode.Feedback.length_gate
+#print axioms IPFSLogic.USCode.Feedback.no_repair_by_compression
+#print axioms IPFSLogic.USCode.Feedback.prefers_shorter
+
+/- Saved predictions must complete both directions and both cycles.
+   Removing text or reaching another exact but different rule cannot earn
+   length credit. The tags, keys and candidate bodies here are fictional. -/
+namespace IPFSLogic.Tests.FourWay
+open USCode.Fiscal USCode.Ground USCode.Feedback
+private def duty := O "The Registrar" "publish" "a notice"
+private def source := bytes "The Registrar shall publish a notice."
+private def target := encode duty
+private def base := reference duty
+private def altered := reference (P "The Registrar" "publish" "a notice")
+private def unfinished := { base with decode := { base.decode with complete := false } }
+private def extra := { base with viaTerm := { base.viaTerm with tokens := base.viaTerm.tokens ++ [bytes "more"] } }
+private def omitted := { base with viaText := { base.viaText with tokens := base.viaText.tokens.dropLast } }
+private def rat (t : Run) (k : Nat) (b : Octets) := denominator 1 k source target t b
+#guard codeTokens duty == [[79], [34], bytes "The", bytes "Registrar", [34], [34], bytes "publish",
+                           [34], [34], bytes "a", bytes "notice", [34]]
+#guard textTokens duty == [bytes "The", bytes "Registrar", bytes "must", bytes "publish",
+                           bytes "a", bytes "notice", [46]]
+#guard loss duty base == 0
+#guard loss duty altered == 4
+#guard loss duty unfinished == 1
+#guard loss duty omitted == 1
+#guard loss duty extra == 2
+#guard (assess source (encode (P "The Registrar" "publish" "a notice")) altered).isNone
+#guard (assess (bytes "The Registrar shall file a notice.") target base).isNone
+#guard (assess (bytes "The Registrar shall publish a notice unless excused.") target base).isNone
+#guard rat base 1 (bytes "rfl") == some 1027
+#guard rat base 1 (bytes "⟨rfl⟩") == some 1033
+#guard (rat base 1 []).isNone
+#guard (rat base 0 (bytes "rfl")).isNone
+#guard (rat altered 1 [32]).isNone
+#guard (rat unfinished 1 [32]).isNone
+#guard (rat extra 1 [32]).isNone
+#guard (rat omitted 1 [32]).isNone
+end IPFSLogic.Tests.FourWay
+#print axioms IPFSLogic.Description.distinct_succ
+#print axioms IPFSLogic.Description.distinct_congr
+#print axioms IPFSLogic.Description.Symbol
+#print axioms IPFSLogic.Description.language
+#print axioms IPFSLogic.Description.Scene
+#print axioms IPFSLogic.Description.Var
+#print axioms IPFSLogic.Description.Env
+#print axioms IPFSLogic.Description.interpret
+#print axioms IPFSLogic.Description.member
+#print axioms IPFSLogic.Description.link
+#print axioms IPFSLogic.Description.apart
+#print axioms IPFSLogic.Description.liftVars
+#print axioms IPFSLogic.Description.avoids
+#print axioms IPFSLogic.Description.avoids_lift
+#print axioms IPFSLogic.Description.apart_iff
+#print axioms IPFSLogic.Description.Qualifier
+#print axioms IPFSLogic.Description.count
+#print axioms IPFSLogic.Description.count_iff
+#print axioms IPFSLogic.Description.translate
+#print axioms IPFSLogic.Description.qualify
+#print axioms IPFSLogic.Description.translation_iff
+#print axioms IPFSLogic.Description.inclusion
+#print axioms IPFSLogic.Description.definition
+#print axioms IPFSLogic.Description.inclusion_iff
+#print axioms IPFSLogic.Description.definition_iff
+#print axioms IPFSLogic.Description.standing_inclusion
+#print axioms IPFSLogic.Description.frame_signature
+#print axioms IPFSLogic.Description.two_fillers
+#print axioms IPFSLogic.Description.at_most_one
+#print axioms IPFSLogic.Description.repeated_recipient
+#print axioms IPFSLogic.Description.qualify_before_counting
+#print axioms IPFSLogic.Description.exclusion
+#print axioms IPFSLogic.Description.exclusion_iff
+#print axioms IPFSLogic.Description.at_most_one_eq
+#print axioms IPFSLogic.Description.inclusion_alone
+#print axioms IPFSLogic.Description.open_range

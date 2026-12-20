@@ -62,6 +62,11 @@ RULE_FIELDS = (
     "temporal",
 )
 LIST_FIELDS = ("conditions", "exceptions", "temporal")
+COMPARISON_LABELS = {
+    "forward_vs_gold": "Forward",
+    "cycle_l1_vs_l2": "Cycle",
+    "end_to_end_vs_gold": "End-to-end",
+}
 MODALITIES = frozenset({"O", "P", "F"})
 TOKEN_RE = re.compile(r"[a-z0-9]+")
 DEFAULT_FIXTURE = REPO_ROOT / "tests/fixtures/semantic_roundtrip/pilot_cases.json"
@@ -396,19 +401,21 @@ def compare_semantic_ir(
                 "candidate_index": ri,
                 "score": score,
                 "exact": left[li] == right[ri],
-                "modality_preserved": (left[li].get("modality") == right[ri].get("modality")),
-                "condition_preserved": (
-                    set(left[li].get("conditions") or ()) == set(right[ri].get("conditions") or ())
-                ),
-                "exception_preserved": (
-                    set(left[li].get("exceptions") or ()) == set(right[ri].get("exceptions") or ())
-                ),
-                "temporal_preserved": (
-                    set(left[li].get("temporal") or ()) == set(right[ri].get("temporal") or ())
-                ),
+                **{
+                    f"{field.removesuffix('s')}_preserved": (
+                        set(left[li].get(field) or ()) == set(right[ri].get(field) or ())
+                        if field in LIST_FIELDS
+                        else left[li].get(field) == right[ri].get(field)
+                    )
+                    for field in RULE_FIELDS
+                },
             }
         )
     denominator = max(len(left), len(right), 1)
+    facet_matches = {
+        field: sum(match[f"{field.removesuffix('s')}_preserved"] for match in matches)
+        for field in RULE_FIELDS
+    }
     semantic_score = sum(item["score"] for item in matches) / denominator
     exact_count = sum(bool(item["exact"]) for item in matches)
     exact_precision = exact_count / len(right) if right else 0.0
@@ -433,19 +440,12 @@ def compare_semantic_ir(
         "extra_rule_count": max(0, len(right) - len(matches)),
         "matches": matches,
         "facet_survival": {
-            field: round(
-                (
-                    sum(
-                        bool(item[f"{field[:-1] if field.endswith('s') else field}_preserved"])
-                        for item in matches
-                    )
-                    / len(matches)
-                )
-                if matches
-                else 0.0,
-                9,
-            )
+            field: round(facet_matches[field] / len(matches), 9) if matches else 0.0
             for field in ("modality", "conditions", "exceptions", "temporal")
+        },
+        # Use the same rule slots as semantic_score, including unmatched rules.
+        "facet_accuracy": {
+            field: round(count / denominator, 9) for field, count in facet_matches.items()
         },
     }
 
@@ -2303,16 +2303,19 @@ def _observed_arm_wall_time(records: Sequence[Mapping[str, Any]]) -> dict[str, A
 
 def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     successful = [record for record in records if record.get("status") == "success"]
-    forward_covered = [
+    l1_covered = [
         record
         for record in successful
         if isinstance(record.get("l1"), Mapping) and bool(record["l1"].get("rules"))
     ]
-    roundtrip_covered = [
+    l1_and_l2_covered = [
         record
-        for record in forward_covered
+        for record in l1_covered
         if isinstance(record.get("l2"), Mapping) and bool(record["l2"].get("rules"))
     ]
+    forward_count = sum(record.get("oracle_l1") is not True for record in l1_covered)
+    oracle_reverse_count = sum(record.get("oracle_l1") is True for record in l1_and_l2_covered)
+    roundtrip_count = len(l1_and_l2_covered) - oracle_reverse_count
 
     def values(
         source: Sequence[Mapping[str, Any]],
@@ -2349,18 +2352,22 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         "case_count": len(records),
         "success_count": len(successful),
         "execution_rate": round(len(successful) / len(records) if records else 0.0, 9),
-        "forward_semantic_coverage_count": len(forward_covered),
+        "forward_semantic_coverage_count": forward_count,
         "forward_semantic_coverage_rate": round(
-            len(forward_covered) / len(records) if records else 0.0, 9
+            forward_count / len(records) if records else 0.0, 9
         ),
-        "full_roundtrip_coverage_count": len(roundtrip_covered),
+        "full_roundtrip_coverage_count": roundtrip_count,
         "full_roundtrip_coverage_rate": round(
-            len(roundtrip_covered) / len(records) if records else 0.0, 9
+            roundtrip_count / len(records) if records else 0.0, 9
         ),
-        # Backward-compatible aliases now use the stricter full-roundtrip
-        # definition rather than merely checking for a non-empty L1.
-        "semantic_coverage_count": len(roundtrip_covered),
-        "coverage_rate": round(len(roundtrip_covered) / len(records) if records else 0.0, 9),
+        "oracle_l1_case_count": sum(record.get("oracle_l1") is True for record in successful),
+        "oracle_reverse_coverage_count": oracle_reverse_count,
+        "oracle_reverse_coverage_rate": round(
+            oracle_reverse_count / len(records) if records else 0.0, 9
+        ),
+        # Legacy aliases use the source-generated full-roundtrip definition.
+        "semantic_coverage_count": roundtrip_count,
+        "coverage_rate": round(roundtrip_count / len(records) if records else 0.0, 9),
         "mean_forward_semantic_score": all_case_mean(
             ("forward_vs_gold", "semantic_score"), missing_value=0.0
         ),
@@ -2370,6 +2377,13 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         "mean_end_to_end_semantic_score": all_case_mean(
             ("end_to_end_vs_gold", "semantic_score"), missing_value=0.0
         ),
+        "mean_facet_accuracy": {
+            comparison: {
+                field: all_case_mean((comparison, "facet_accuracy", field), missing_value=0.0)
+                for field in RULE_FIELDS
+            }
+            for comparison in COMPARISON_LABELS
+        },
         "mean_forward_semantic_loss": all_case_mean(
             ("forward_vs_gold", "semantic_loss"), missing_value=1.0
         ),
@@ -2459,17 +2473,20 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
         ),
         "",
         (
-            "Scores distinguish source→logic fidelity, logic→text→logic "
-            "cycle consistency, and end-to-end fidelity. These are all-case "
-            "means: failed or missing cases score zero. Higher is better."
+            "The scores average comparisons over all cases, with zero for "
+            "failed or missing cases. Source coverage uses L1 translated from "
+            "the source. Oracle reverse coverage uses supplied gold L1 and a "
+            "nonempty L2."
         ),
         "",
         (
-            "| Arm | Succeeded | L1 coverage | L1+L2 coverage | Forward | "
-            "Cycle | End-to-end | Arm-reported s | Timed cases |"
+            "| Arm | Succeeded | Source L1 coverage | Source L1+L2 coverage | "
+            "Oracle reverse coverage | Gold vs L1 | L1 vs L2 | Gold vs L2 | "
+            "Arm-reported s | Timed cases |"
         ),
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
+    facet_rows = []
     for arm_id, values in summary.items():
         timing_columns = (
             f"{show(values.get('mean_total_seconds'))} | {values.get('timed_case_count', 'n/a')} |"
@@ -2477,13 +2494,15 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
         if values.get("roundtrip_supported") is False:
             lines.append(
                 f"| {arm_id} | {values['success_count']}/"
-                f"{values['case_count']} | forward evidence | unsupported | "
+                f"{values['case_count']} | forward evidence | unsupported | n/a | "
                 f"{show(values.get('mean_gold_atom_lexical_recall'))} "
                 "lexical recall | n/a | n/a | "
                 f"{timing_columns}"
             )
             continue
 
+        oracle_count = values.get("oracle_reverse_coverage_count")
+        oracle_coverage = "n/a" if oracle_count is None else f"{oracle_count}/{values['case_count']}"
         lines.append(
             f"| {arm_id} | {values['success_count']}/"
             f"{values['case_count']} | "
@@ -2491,10 +2510,28 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
             f"{values['case_count']} | "
             f"{values['full_roundtrip_coverage_count']}/"
             f"{values['case_count']} | "
+            f"{oracle_coverage} | "
             f"{show(values.get('mean_forward_semantic_score'))} | "
             f"{show(values.get('mean_cycle_semantic_score'))} | "
             f"{show(values.get('mean_end_to_end_semantic_score'))} | "
             f"{timing_columns}"
+        )
+        for comparison, label in COMPARISON_LABELS.items():
+            facets = values.get("mean_facet_accuracy", {}).get(comparison)
+            if facets:
+                columns = " | ".join(show(facets.get(field)) for field in RULE_FIELDS)
+                facet_rows.append(f"| {arm_id} | {label} | {columns} |")
+    if facet_rows:
+        lines.extend(
+            [
+                "",
+                "Facet accuracy gives equal weight to each case. Unmatched rules "
+                "and missing comparisons earn zero credit.",
+                "",
+                "| Arm | Comparison | " + " | ".join(field.title() for field in RULE_FIELDS) + " |",
+                "|---|---|" + "---:|" * len(RULE_FIELDS),
+                *facet_rows,
+            ]
         )
     lines.extend(
         [

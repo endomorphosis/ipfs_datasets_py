@@ -1,5 +1,64 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Test each catalog family through the Lean entry point
+
+Import `IPFSLogic` for the version 0.2 definitions. The examples in
+[Tests/Catalog.lean](../../lean/Tests/Catalog.lean) use exact family IDs as
+theorem names. Run the [source checks](#import-the-shared-logic-directly-in-lean)
+and then run `lake env lean Tests/Catalog.lean` from the same project.
+Check for 40 unique empty dependency reports and a successful exit.
+The original qualification used serial calls to Lean 4.34.1, including
+fresh imports of the compiled modules.
+
+| Family IDs | Module and checked scope |
+| --- | --- |
+| `propositional`, `first_order`, `tdfol` | `Propositional` embeds Boolean syntax as closed nullary predicates in sorted `TDFOL`. The translation preserves truth and counterexamples. The fiscal example also uses sorted open terms. |
+| `modal`, `temporal` | `Core` uses accessible histories and discrete time. Consistency and introspection need explicit assumptions. Quantifying at each position need not give one constant witness. |
+| `dcec`, `event_calculus`, `situation_calculus` | `DCEC` and `Agency` connect successor effects to action histories. The single-action projection requires consistent effects. Executability is a separate condition. |
+| `doxastic`, `epistemic`, `epistemic_temporal`, `bdi` | `Attitudes` proves consequences under KD45, S4 or S5 conditions. Belief updates preserve other attitudes. S5 alone allows forgetting. |
+| `agency`, `intention_agency` | `Agency` separates choice, possible outcomes, deliberate achievement and declared intention. |
+| `deontic`, `defeasible_logic` | `Norms` evaluates conditional duties, exceptions, supplied priorities and reparation. Missing facts stay undecided in the open profile. Ranks and applicable competitors must be supplied. |
+| `argumentation`, `mu_calculus` | `Argumentation` defines complete, preferred, stable and grounded sets. `FixedPoint` proves least and greatest fixed-point laws for monotone operators and interprets EF and AG. |
+| `nonmonotonic_logic`, `relevance_paraconsistent` | `Defaults` uses a normal-program reduct and requires a stable set for cautious acceptance. `Information` preserves evidence on both sides without explosion. Full relevance logic is outside this fragment. |
+| `datalog`, `horn_chc` | `Horn` preserves positive ground Datalog derivations in constrained Horn semantics. General valuations need an exact grounding proof for finite evaluation. |
+| `authorization` | `Authority` carries a scoped statement through a depth-bounded delegation chain. Cycles alone cannot originate a statement. |
+| `frame_logic`, `description_logic` | `Description` interprets open-world concepts, roles and qualified counts. A range restriction over the union of scalar and set fields agrees with a frame signature. |
+| `transition_system`, `refinement`, `hyperproperty` | `Actions` and `Parallel` use Temporal Logic of Actions behaviors, relational simulation, paired observations and explicit trace quantifier order. |
+| `program`, `separation_logic`, `linear_logic`, `concurrency` | `Program`, `Resources` and `Parallel` cover Hoare reasoning, loop variants, disjoint heap writes, resource splitting, linear consumption and rely-guarantee invariants. |
+| `session_process`, `process_calculus` | `Sessions` checks typed synchronous communication, duality and completion of compatible finite binary sessions. |
+| `cryptographic_protocol` | `Provenance` checks statement scope and duplicate suppression under an explicit authenticity premise. Signature verification is external. |
+| `dependent_type`, `higher_order` | `Dependent` uses Lean dependent products, sums, substitution and proof-bearing results. `HigherOrder` quantifies over predicates and checks variance. |
+| `probabilistic`, `fuzzy_weighted` | `Measures` separates exact weighted counts with positive denominators from min/max grades indexed by calibration. |
+| `finite_field_constraint` | `Finite` checks equations against a complete supplied assignment. The concrete instance is parity over two elements. |
+
+The [earlier proof cache and source](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b74849198f5616fb081af8cec8058ff8af60e688/experiments/20261220-ipfs-uscode-logic-library-v2)
+include the exact family list and profiles observed at
+`8445514eccfcbcafcdf9701062dce8a292df8b50`. The catalog identity is
+`sha256:b31b7cb296ca33cf8b60dc1b8ddf65a166ae404f45b30b0b708db66044012df5`.
+The SHA-256 of the new index is
+`17ace5b41dc087a550650bda69071c9f0bde4bcf17a4bab76350fe78cd9c1ca5`.
+The verifier digest is
+`54cdc9d5d8707d3c0373faaf01e20cde70a04131486fe447a2ae0f126d92ad90`.
+
+That archive predates the Notice integration. It covers 536 theorems.
+The merged project retains Notice, Ground, the DCEC interval laws,
+the Datalog closures and the TDFOL deadline work. Ground includes a
+private proof of mode separation used in the fidelity theorem. Its
+dependencies are checked through that theorem. The direct queries cover 286
+public theorems and 52 other declarations. Together with 40 catalog examples,
+15 fixture theorems and 225 sample obligations, that gives 566 distinct
+theorems. Each of the 618 declarations reported empty axiom dependencies.
+The 1,709 executable controls passed and the fiscal outputs reproduced
+the earlier sample byte for byte. These totals include previous checks.
+
+The loader in `legal_source_family_lake.lean_logic_sources()` supplies
+the pinned library, its project files and `Tests/Axioms.lean`. Run the
+other examples from the packaged source tree. The owning test compares
+the catalog names and dependency queries with the current catalog.
+Family membership here means a checked fragment for each catalog ID. It does
+not entail profile parity, production registration, syntax translation
+of arbitrary text or validation of any statutory interpretation.
+
 ## Import the shared logic directly in Lean
 
 [IPFSLogic](../../lean/IPFSLogic.lean) is a Lean 4.34.1 library. From the
@@ -135,6 +194,88 @@ in all such two-history tests. A single interpretation may still identify
 different names. For a learned candidate, compare it to an independently
 grounded target before using proof length. A candidate's own successful
 inverse alone gives no evidence that it conveyed the source rule.
+
+### Replay the four model outputs in Lean
+
+[USCode.Feedback](../../lean/IPFSLogic/USCode/Feedback.lean) compares
+the forward and reverse outputs and the two cycles. Use the existing
+paired-copy runner and independently checked prediction files. From
+the pinned Lean project directory run these local commands.
+
+```sh
+lake build IPFSLogic
+lake env lean --run Tools/ScoreGround.lean predictions.tsv
+```
+
+Give [ScoreGround](../../lean/Tools/ScoreGround.lean) one LF-terminated
+line per example, no header. Separate these seven fields with tabs.
+
+1. The zero-based row number in canonical decimal.
+2. The full source sentence.
+3. The independently selected quoted constructor term.
+4. Term predicted from the source.
+5. Normalized sentence predicted from the target term alone.
+6. Sentence predicted from the run in field 4.
+7. Term predicted from the run in field 5.
+
+Each of the four output fields starts with `1` for complete or `0` for
+absent or incomplete. Follow it with up to 48 single-space-delimited
+tokens, including the individual double quotes or the final period.
+Use `0` alone for an uncalled direction. Keep incomplete model output.
+A scored row returns its position, `scored`, the four distances in order,
+their sum, the exact four-way result and two separate original-wording
+checks for the direct and cycle prose. Preserve `unsupported` and
+`target-mismatch` in the denominator. Require exit zero and the final
+`complete` line with the expected row count before using any results.
+
+Position errors cost one each. Excess tokens cost another point and an
+unfinished output adds one. Read `exact_run` for the zero-loss condition.
+The rule fingerprint, data split, and proof receipt must be established
+externally before comparing proof bodies. After exact cache replay,
+`denominator` checks the comparison key, nonempty body, complete source,
+target and all four outputs. Its numerator is 1024. Supply only the
+UTF-8 bytes of the checked proof body. A larger denominator decreases
+reward. Passing this diagnostic grants no proof or training authority.
+
+## Translate description logic to sorted first-order formulas
+
+[DescriptionTDFOL](../../lean/IPFSLogic/DescriptionTDFOL.lean) translates
+every constructor of [Description.Concept](../../lean/IPFSLogic/Description.lean).
+Supply a description model at each history and time and the accessibility
+relation for normative operators. The object domain stays fixed. Role
+arguments keep their source and target positions.
+
+For example, the following schematic rule requires two distinct eligible
+recipients for each dispatch in a class. It makes no assertion about
+which statute or date would impose that rule.
+
+```lean
+import IPFSLogic
+open IPFSLogic IPFSLogic.Description
+
+def dispatch : Concept String String := .name "dispatch"
+def recipients : Concept String String :=
+  .atLeast 2 "sent to" (.name "eligible")
+def rule : TDFOL.Sentence (language String String) :=
+  inclusion dispatch recipients
+```
+
+Use `translation_iff` to transfer truth of an open concept at any variable.
+Use `inclusion_iff` for one-way membership, `definition_iff` for both
+directions and `exclusion_iff` for disjointness. For an inclusive definition
+put the included class first. For a frame signature, `frame_signature`
+relates the formula to the range of both scalar and set-valued slots.
+A scalar and a set slot can refer to one object. Repeating a name cannot
+supply a second witness.
+
+Counting uses nested existential quantifiers with all pairwise inequalities.
+The upper bound excludes one extra qualifying object. `standing_inclusion`
+explains the time and history of each membership check under an always
+obligatory rule. `at_most_one_eq` requires decidable equality to turn
+double negation into equality. The translation itself requires neither
+decidable equality nor a finite domain. Its output grows with the expanded
+count and nested qualifications. Keep large inputs behind the existing
+project limits.
 
 ## Bind ground projections to the original sentence
 

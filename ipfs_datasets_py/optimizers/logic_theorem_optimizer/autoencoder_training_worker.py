@@ -6040,11 +6040,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     def context_inputs():
         value = current_context_inputs_provider()
         context_state["provider_checks"] += 1
-        fields = ({"schema", "components", "split_manifest", "query_rows", "retrieval_rows"} if aggregate_context else
-                  {"binding", "training_rows", "split_manifest", "admission_inputs", "exposure_records", "query_rows", "retrieval_rows"})
-        need(type(value) is dict and set(value) == fields,
-             "closed fresh TRAIN context consumer inputs required")
+        need(type(value) is dict, "closed fresh TRAIN context consumer inputs required")
         if aggregate_context:
+            need(set(value) == {"schema", "components", "split_manifest", "query_rows", "retrieval_rows"},
+                 "closed fresh TRAIN context consumer inputs required")
             need(value["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
                  and type(value["components"]) is list and 1 <= len(value["components"]) <= 32,
                  "explicit complete aggregate TRAIN component contract required")
@@ -6070,8 +6069,18 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                     "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(component["admission_inputs"]),
                     "exposure_records_sha256": _digest(wire(component["exposure_records"]))})
         else:
-            need(type(value["binding"]) is consumer.ReviewedSourceSpanConsumerBinding,
+            fields = {"binding", "training_rows", "split_manifest", "admission_inputs", "exposure_records",
+                      "query_rows", "retrieval_rows"}
+            need(type(value.get("binding")) is consumer.ReviewedSourceSpanConsumerBinding,
                  "existing complete TRAIN consumer binding required")
+            receipt = value["binding"].receipt()
+            source_sha256 = receipt.get("bound_component_inputs_sha256") if _admission_version == "v3" else None
+            if source_sha256 is not None:
+                fields |= structured._RICH_SOURCE_REPLAY_FIELDS
+            need(set(value) == fields, "closed fresh TRAIN context consumer inputs required")
+            if source_sha256 is not None:
+                structured._check_rich_source_replay(consumer, value["bound_component_inputs"],
+                    value["expected_bound_component_inputs_sha256"], source_sha256)
         queries = [{"id": row["id"], "source_text": row["source_text"]} for row in row_copy]
         need(wire(value["query_rows"]) == wire(queries),
              "rich context query/source/order differs from producer population")
@@ -6089,7 +6098,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         else:
             commitment = {"schema": "reviewed-decoder-rich-context-inputs/v1",
                 "profile": context_profile,
-                "binding_receipt_sha256": _digest(wire(value["binding"].receipt())),
+                "binding_receipt_sha256": _digest(wire(receipt)),
                 "training_rows_sha256": _digest(wire(value["training_rows"])),
                 "split_manifest_sha256": _digest(wire(value["split_manifest"])),
                 "admission_inputs_sha256": consumer.reviewed_admission_inputs_sha256(value["admission_inputs"]),
@@ -6120,6 +6129,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             else:
                 heldout_context = {"heldout_evaluation": first_review["heldout_evaluation"],
                                    "_admission_version": _admission_version} if rich_heldout else {}
+                source_replay = {key: value[key] for key in structured._RICH_SOURCE_REPLAY_FIELDS if key in value}
                 consume_context = structured._consume_reviewed_contexts if rich_heldout else structured.consume_reviewed_contexts_v2
                 payload = consume_context(value["binding"], value["training_rows"],
                     split_manifest=value["split_manifest"], admission_inputs=value["admission_inputs"],
@@ -6128,7 +6138,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                     expected_query_rows_sha256=commitment["query_rows_sha256"],
                     expected_retrieval_rows_sha256=commitment["retrieval_rows_sha256"],
                     consumer=lambda complete: complete,
-                    max_context_bytes=logical_context_bytes, **heldout_context)
+                    max_context_bytes=logical_context_bytes, **heldout_context, **source_replay)
                 need(payload["binding_receipt"]["status"] == "ready"
                      and payload["binding_receipt"]["operation"] == "training",
                      "fresh complete TRAIN context review required")

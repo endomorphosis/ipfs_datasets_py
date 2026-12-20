@@ -4181,6 +4181,157 @@ def test_perfect_predicate_partial_diagnostic_cannot_promote_or_remove_the_indep
     }
 
 
+@pytest.mark.parametrize(("modal", "predicate"), [
+    ("shall", "be required to file notice"),
+    ("may", "be prohibited from filing notice"),
+    ("must not", "be required to file notice"),
+    ("must", "be under an obligation to file notice"),
+    ("may", "be independently authorized to file notice"),
+])
+def test_nested_modal_predicate_cannot_be_promoted_to_a_flat_proof(modal, predicate):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = f"The agency {modal} {predicate}."
+    element, = extract_normative_elements(source)
+    reason = "unrepresented_nested_modal_predicate"
+    assert element["action"] == [predicate]
+    assert element["promotable_to_theorem"] is False
+    assert reason in element["parser_warnings"]
+    norm = LegalNormIR.from_parser_element(element)
+    # Earlier saved rows can carry positive parser status and omit field offsets.
+    old_norm = replace(norm, field_spans={}, quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True, export_readiness={},
+    ))
+    for candidate in (norm, old_norm):
+        assert candidate.decoder_requires_validation
+        assert candidate.proof_ready is False
+        record = build_deontic_formula_record_from_ir(candidate)
+        assert record["proof_ready"] is False
+        assert reason in record["blockers"]
+
+
+@pytest.mark.parametrize(("modal", "operator", "action"), [
+    ("must", "O", "be_required_to_file"),
+    ("may", "P", "be_prohibited_from_filing"),
+    ("must not", "F", "be_required_to_file"),
+])
+@pytest.mark.parametrize("owner", ["typed", "explicit", "render"])
+def test_flat_routes_report_nested_modal_predicates(modal, operator, action, owner):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    source = f"The agency {modal} {action.replace('_', ' ')} notice."
+    vocabulary = _vocabulary(actions=(action, "withdraw"))
+    reason = "unrepresented_nested_modal_predicate"
+    if owner == "render":
+        result = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(
+            CanonicalRoundTripIR((CanonicalRule(operator, "agency", action, "notice"),)),
+            "nested-modal-scope",
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.text is None
+        assert result.error.details == {"facet": "action", "delimiter": reason}
+    elif owner == "explicit":
+        result = ExplicitQualifierCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [f"explicit_qualifier.{reason}"]
+    else:
+        text = f"{source} Company A must withdraw notice."
+        compiler = TypedDeonticCanonicalCompiler()
+        strict = compiler.compile(_request(text, vocabulary=vocabulary))
+        assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+        partial = compiler.compile(_request(text, vocabulary=vocabulary, allow_explicit_partial=True))
+        assert partial.status is OperationStatus.SUCCESS
+        assert partial.canonical_ir.rules == (CanonicalRule("O", "company_a", "withdraw", "notice"),)
+        issue, = partial.unsupported_semantics
+        assert issue.code == f"typed_deontic.{reason}"
+        assert text[issue.start:issue.end].rstrip(".") == source[:-1]
+
+
+@pytest.mark.parametrize("source", [
+    "The agency is required to file notice.",
+    "The agency is prohibited from filing notice.",
+    "The agency must be reviewed before the hearing.",
+    'The agency must file notice titled "Be required to file".',
+])
+def test_nested_modal_guard_preserves_direct_modalities_ordinary_passives_and_titles(source):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    element, = extract_normative_elements(source)
+    assert element["promotable_to_theorem"] is True
+    norm = LegalNormIR.from_parser_element(element)
+    assert build_deontic_formula_record_from_ir(norm)["proof_ready"] is True
+
+
+@pytest.mark.parametrize(("predicate", "reason"), [
+    ("may have filed the notice", "unrepresented_perfect_modal_predicate"),
+    ("must have already filed notice", "unrepresented_perfect_modal_predicate"),
+    ("shall have been certified as compliant", "unrepresented_perfect_modal_predicate"),
+    ("must be deemed to have filed notice", "unrepresented_deemed_predicate"),
+])
+def test_modal_completion_and_deeming_are_unresolved_at_proof_preparation(predicate, reason):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = f"The agency {predicate}."
+    element, = extract_normative_elements(source)
+    assert element["text"] == source[:-1]
+    assert element["promotable_to_theorem"] is False
+    assert reason in element["parser_warnings"]
+    current = LegalNormIR.from_parser_element(element)
+    old = replace(current, field_spans={}, quality=replace(
+        current.quality, parser_warnings=[], promotable_to_theorem=True, export_readiness={},
+    ))
+    for norm in (current, old):
+        assert norm.decoder_requires_validation
+        assert norm.proof_ready is False
+        record = build_deontic_formula_record_from_ir(norm)
+        assert record["proof_ready"] is False
+        assert reason in record["blockers"]
+        assert record["requires_validation"] is True
+
+
+def test_explicit_qualifier_route_withholds_deeming_scope():
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
+
+    vocabulary = _vocabulary(actions=("be_deemed_to_have_filed",))
+    result = ExplicitQualifierCanonicalCompiler().compile(_request(
+        "Agency must be deemed to have filed notice.", vocabulary=vocabulary,
+    ))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == ()
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "explicit_qualifier.unrepresented_deemed_predicate",
+    ]
+
+
+@pytest.mark.parametrize("source", [
+    "The agency must have signed copies.",
+    "The agency must have an approved permit.",
+    'The agency must file notice titled "Must have filed the notice".',
+    'The agency must file notice titled "Be deemed to have paid".',
+])
+def test_modal_completion_guard_preserves_ordinary_possession_and_quoted_text(source):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    element, = extract_normative_elements(source)
+    assert element["promotable_to_theorem"] is True
+    norm = LegalNormIR.from_parser_element(element)
+    assert build_deontic_formula_record_from_ir(norm)["proof_ready"] is True
+
+
 @pytest.mark.parametrize("restricted", [
     "Save for reports involving juveniles, the agency must file notice.",
     "Save for reports involving juveniles,\n  the agency must file notice.",

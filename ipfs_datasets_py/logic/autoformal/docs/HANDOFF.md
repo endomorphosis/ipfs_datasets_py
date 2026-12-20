@@ -1,5 +1,70 @@
 # Current handoff
 
+## Preserve counted class restrictions across logics
+
+[The Lean translation](guides/uscode_source_coordinates.md#translate-description-logic-to-sorted-first-order-formulas)
+takes the existing open-world description logic into the sorted TDFOL
+language. The preservation theorem covers every constructor, arbitrary
+finite bounds, nested restrictions, and models that vary across times
+and histories. The frame-signature theorem links the same translation
+back to F-logic.
+
+Use `repeated_recipient` to check counting across scalar and set links.
+`qualify_before_counting` distinguishes two recipients from two eligible
+recipients. `inclusion_alone` separates an inclusion from a definition
+and from disjointness. `open_range` separates a vacuous range restriction
+from existence. The local library audit checks 394 declarations with no
+reported axiom dependencies.
+
+The translation takes an explicit concept. Selecting a statutory class,
+resolving the governing scope and validating its reading remain separate
+tasks. No new review, training example or model result is claimed.
+
+## Check proof feedback against both model cycles in Lean
+
+[Replay the four outputs](guides/uscode_source_coordinates.md#replay-the-four-model-outputs-in-lean)
+on the archived ground pilot. The Lean checker matched all four
+directional counts for 400 saved runs. Each of the four models contributed
+76 TRAIN, eight exposed validation and two eight-row ablations.
+The 152 extra controls inserted a repeated phrase or changed modality
+in a real training prediction. None passed. Both direct outputs and both cycles must be complete and exact before length can shape a reward.
+
+| Frozen arm | Four exact outputs on validation | Total position, excess and completion loss | Exact original wording from term alone |
+| --- | ---: | ---: | ---: |
+| Parent | 7/8 | 17 | 3/8 |
+| Supervised | 8/8 | 0 | 3/8 |
+| Proof feedback | 7/8 | 3 | 3/8 |
+| Weight midpoint | 7/8 | 3 | 3/8 |
+
+All 64 ablations failed the four-output check. The original spelling
+bit was withheld. The normalized target uses `must` where the source
+can use `shall`. Exact cache replay on the 76 training sources gave
+proof lengths of 33 and 128 UTF-8 bytes. Lean matched both rewards on
+each pair, with empty dependencies on all 358 audited declarations.
+The local measurements are conditional on the earlier fixed syntax
+hypotheses. No new optimizer step, independent review or held-out
+accuracy is reported.
+
+Apply the same separation to longer clauses. In particular, inspect
+whether qualifiers and multiple actor roles survive jointly before
+considering an increase in model width.
+
+## Check coverage by logic family
+
+[IPFSLogic version 0.2](guides/uscode_source_coordinates.md#test-each-catalog-family-through-the-lean-entry-point)
+adds 18 Lean modules and a checked example for every family ID in the
+40-family catalog snapshot. The combined entry point retains Notice and Ground.
+The pinned project contains 32 modules. Lean checked 286 public library
+theorems, 40 catalog examples, 15 fixtures and 225 sample obligations.
+The dependency audit covered those 566 names and 52 additional declarations.
+All had empty axiom lists. The earlier fiscal outputs
+are identical, so the new checks add no statutory occurrences.
+
+For a new reading, choose a family and supply its declared premises.
+Keep exceptions, source keys, edition, scope and conflicts visible. A
+valid term or a matching word sequence cannot settle a disputed premise.
+Use the guide to check the fragment limits before selecting any profile.
+
 ## Lean ground clauses and source-withheld reconstruction
 
 `IPFSLogic.USCode.Ground` now reads restricted source sentences and
@@ -17222,3 +17287,56 @@ Five integrated cases passed, including exact retention through an
 amendment and refusal of mismatched V4 and V5 preparation records.
 These cases verify stage and receipt handling. They use no numerical
 checkpoint restoration or training.
+
+### Preserve nested modality and measure the complete population
+
+In “must not be required to file”, the outer prohibition qualifies
+a requirement. The parser and formula readiness checks retain that
+unresolved scope instead of promoting an opaque predicate. Both flat
+compilers and the source-withheld renderer report it explicitly.
+A supported neighboring rule remains available in partial mode.
+Direct prohibitions, ordinary passive actions and literal titles
+keep their existing treatment. Projection v43 identifies this boundary.
+
+The round-trip benchmark measures all seven facets in the forward,
+cycle and end-to-end comparisons. It includes cases that omit a rule,
+abstain or never reach a comparison. The retrieval scorer separates
+judgments for distinct reported TRAIN roles even when two payloads
+have identical bytes. Sparse links cannot choose an evidenced role.
+
+All 2,622 selected integrated tests passed. The saved three-arm
+panel still agrees on the first candidate across lexical, raw GTE
+and learned alignment. Raw GTE reverses the last two positions.
+Those observations compare saved rankings. Independent relevance
+and applicability judgments for that panel remain unset.
+
+### Keep prior completion, deeming and oracle coverage separate
+
+The parser and formula exporter now withhold proof readiness for the
+same completion and deeming predicates already withheld by the flat
+compiler. Retained action text still triggers the check on older
+records with saved positive readiness. Ordinary possession and quoted
+titles retain their earlier treatment. Projection v44 also rejects
+opaque deeming in the explicit qualifier route.
+
+Gold-seeded round-trip controls now report reverse coverage. Source
+coverage requires a first logic record produced from source. The
+benchmark retains the per-case comparisons and facet scores. Both
+old coverage errors reproduced on pinned local fixtures. The combined
+compiler, readiness and round-trip suite passed all 2,255 cases.
+
+### Replay source-bound TRAIN context in the V3 decoder producer
+
+The single-component V3 producer now reads both bound replay fields
+from its current TRAIN context provider. It checks the independent
+digest against the consumer binding before handing the complete
+selected examples to the decoder. The context consumer replays the
+same source at its existing boundaries. An unbound provider retains
+its earlier seven fields.
+
+The healthy signed fictional binding previously stopped before
+decoding. The integrated run covers the signed handoff, the unbound
+case, missing and changed replay, policy changes and the existing
+CUDA-only SmolLM2 dispatch controls. The physical V8 aggregate
+request keeps its separate parent acknowledgement and can carry a
+bound component. These local fixtures used an inert decoder.

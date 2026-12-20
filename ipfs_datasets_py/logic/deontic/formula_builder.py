@@ -2552,6 +2552,7 @@ def build_deontic_formula_record_from_ir(norm: LegalNormIR) -> Dict[str, Any]:
         hard_blockers.append(PURPOSE_ADJUNCT_UNREPRESENTED)
     if norm.has_unresolved_typed_modality:
         hard_blockers.append(TYPED_MODALITY_UNRESOLVED)
+    hard_blockers.extend(norm.unresolved_modal_predicate_blockers)
     if norm.has_unresolved_inverted_modal:
         hard_blockers.append(INVERTED_MODAL_UNRESOLVED)
     if norm.has_unresolved_subject_exception:

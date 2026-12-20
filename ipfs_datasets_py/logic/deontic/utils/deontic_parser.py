@@ -31,6 +31,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     SPELLED_SMALL_NUMBER as _SPELLED_SMALL,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     _opaque_quoted_view,
+    modal_predicate_blockers,
     subject_exception_boundary_view,
     subject_exception_spans,
 )
@@ -6728,6 +6729,9 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
     if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
         warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
     if norm_type in {"obligation", "permission", "prohibition"}:
+        warnings.extend(modal_predicate_blockers(
+            element.get("text"), field_spans=element.get("field_spans"), action=element.get("action"),
+        ))
         warnings.extend(duration_blockers(
             element.get("text"), element.get("support_span"), element.get("field_spans"),
             element.get("temporal_constraint_details"),
