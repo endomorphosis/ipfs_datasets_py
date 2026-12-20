@@ -9871,7 +9871,7 @@ def test_aggregate_v4_structural_factory_refuses_before_backend_on_invalid_custo
     assert fixture.backend.calls==[]
 
 
-def _aggregate_v4_existing_public_fast_tokenizer():
+def _aggregate_v4_existing_public_fast_tokenizer(*, require_frozen_pipeline=True):
     """Restore the frozen public mapping; current wrapper provenance stays fresh."""
     from tokenizers import Tokenizer
     from transformers import PreTrainedTokenizerFast
@@ -9890,11 +9890,148 @@ def _aggregate_v4_existing_public_fast_tokenizer():
     tokenizer=worker.ReviewedPretrainedTokenizer(frontend,bos_token_id=257,eos_token_id=0,vocab_size=53549)
     # Compare all observed mapping/frontend options. The complete current
     # pipeline also binds this worker and runtime; never reuse its old digest.
-    pipeline=json.loads(tokenizer.pipeline_serialization())
-    assert pipeline["backend"]==frozen["backend"]
-    assert {key:pipeline["frontend"][key] for key in frozen["frontend"]}==frozen["frontend"]
-    assert pipeline["transport"]==frozen["transport"]
+    if require_frozen_pipeline:
+        pipeline=json.loads(tokenizer.pipeline_serialization())
+        assert pipeline["backend"]==frozen["backend"]
+        assert {key:pipeline["frontend"][key] for key in frozen["frontend"]}==frozen["frontend"]
+        assert pipeline["transport"]==frozen["transport"]
     return tokenizer
+
+
+def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    tokenizer = _aggregate_v4_existing_public_fast_tokenizer(require_frozen_pipeline=False)
+    fixture = _aggregate_v4_structural_factory_case(
+        tmp_path, tokenizer=tokenizer, context_transport="shared_json_v4")
+    options = dict(fixture.kwargs, max_source_tokens=8192)
+    digest = consumer.reviewed_admission_inputs_sha256
+    query_replay = {"fixture:query": {"current": "query source"}}
+    checkpoint_replay = {"fixture:checkpoint": {"current": "checkpoint source"}}
+    checkpoint_admission = {"fixture:checkpoint": {"current": "checkpoint admission"}}
+    query_binding = options["binding"]
+    # The aggregate fixture replays the actual signed TRAIN and heldout review.
+    # Stub the separate source custody handoffs, without changing those rows.
+    original_receipt = consumer.ReviewedSourceSpanConsumerBinding.receipt
+    original_validate = consumer.validate_reviewed_source_span_consumer_binding_v3
+    bound_receipt = {"bound_component_inputs_sha256": digest(query_replay),
+                     "bound_component_identity": {"fictional": "query source"}}
+
+    def receipt(binding):
+        value = original_receipt(binding)
+        return {**value, **bound_receipt} if binding is query_binding else value
+
+    def validate(binding, rows, *, bound_component_inputs=None, **kwargs):
+        if binding is query_binding:
+            assert bound_component_inputs == query_replay
+            return {**original_validate(binding, rows, **kwargs), **bound_receipt}
+        return original_validate(binding, rows, bound_component_inputs=bound_component_inputs, **kwargs)
+
+    monkeypatch.setattr(consumer.ReviewedSourceSpanConsumerBinding, "receipt", receipt)
+    monkeypatch.setattr(consumer, "validate_reviewed_source_span_consumer_binding_v3", validate)
+
+    class AdamW:
+        state = {}
+
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model = type("LlamaForCausalLM", (), {"__module__": "transformers.models.llama.modeling_llama"})()
+    parameter = SimpleNamespace(device=SimpleNamespace(type="cuda", index=0), dtype="bf16",
+                                requires_grad=True, numel=lambda: 134_515_008)
+    backend.model.parameters = lambda: iter((parameter,))
+    backend.optimizer = AdamW()
+    backend._torch = lambda: SimpleNamespace(bfloat16="bf16", optim=SimpleNamespace(AdamW=AdamW))
+    backend.architecture, backend.model_profile, backend.max_sequence_tokens = "causal_lm", None, 8192
+    backend.target_codec, backend.pretrained, backend._optimizer_steps = "complete-reviewed-norm-json/v2", True, 0
+    backend.training_conditioning_profile = None
+    backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+    backend._cuda_device_uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+    backend.tokenizer = tokenizer
+    backend.identity = lambda: dict(fixture.backend.identity(), pretrained=True)
+    backend.restored_checkpoint_matches = fixture.backend.restored_checkpoint_matches
+    events = []
+    live = lambda: events.append("live CUDA guard")
+    scope = worker._ReviewedCudaCheckpointScope(live, backend._cuda_device_uuid, 2 * 1024**3,
+        128 * 1024**2, (12, 1), "13.0", "pristine", 0)
+    backend._loaded_cuda_checkpoint_scope = scope
+    policies = []
+    runtime = worker.ReviewedDecoderRuntime(fixture.runtime.registry, backend, tokenizer,
+        lambda: checkpoint_admission, live, policies.append,
+        current_bound_component_inputs_provider=lambda: checkpoint_replay)
+    model, optimizer = options["model_checkpoint"], options["optimizer_checkpoint"]
+    checkpoint_admission_pin, checkpoint_pin = digest(checkpoint_admission), digest(checkpoint_replay)
+    job_sha = "a" * 64
+    object.__setattr__(runtime, "_loaded_checkpoint_source_anchor", (
+        (model.sha256, model.bytes), (optimizer.sha256, optimizer.bytes),
+        checkpoint_admission_pin, checkpoint_pin))
+    object.__setattr__(runtime, "_loaded_optimizer_state_scope", (backend._optimizer_state_profile, job_sha))
+    object.__setattr__(runtime, "_loaded_cuda_checkpoint_scope", scope)
+    options.update(backend_identity=backend.identity(),
+        current_query_admission_provider=fixture.runtime.current_admission_provider,
+        current_query_bound_component_inputs_provider=lambda: query_replay,
+        expected_query_bound_component_inputs_sha256=digest(query_replay),
+        expected_checkpoint_admission_inputs_sha256=checkpoint_admission_pin,
+        expected_checkpoint_bound_component_inputs_sha256=checkpoint_pin,
+        expected_checkpoint_job_sha256=job_sha, cuda_checkpoint_phase="pristine",
+        generation_policy={"schema": "reviewed-decoder-generation-policy/v1",
+            "generation_profile": worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
+            "conditioning_profile": "chatml-complete-legal-ir/v1", "max_generation_seconds": 20.0})
+    arguments = tuple({"id": row["id"], "source_text": row["source_text"], "context": {
+        "permitted": [], "retrieved": fixture.options["retrieved_examples"][row["id"]]}}
+        for row in options["rows"])
+
+    def generate(records, *, execution_guard, max_output_tokens, **generation):
+        proof = generation["_cuda_rich_context_input"]
+        assert proof.checkpoint_scope is scope
+        assert proof.execution_guard is execution_guard
+        assert proof.records_sha256 == hashlib.sha256(inputs._reviewed_wire(records)).hexdigest()
+        phases = generation["_row_phase_observations"]
+        for record, argument in zip(records, arguments, strict=True):
+            assert set(record) == {"id", "unit_id", "source_wire", "source_token_ids"}
+            source = json.loads(record["source_wire"])
+            assert source["profile"] == worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4
+            assert inputs.unpack_reviewed_context_json_v4(source["context"]) == argument["context"]
+            assert source["source_text"] == argument["source_text"]
+            assert tokenizer.decode(record["source_token_ids"][1:-1]) == record["source_wire"]
+        def stop_before_torch():
+            raise RuntimeError("validated rich DATA reached the Torch boundary")
+        with monkeypatch.context() as local:
+            local.setattr(backend, "_torch", stop_before_torch)
+            with pytest.raises(RuntimeError, match="validated rich DATA"):
+                worker.TorchReviewedDecoderBackend.generate_batch(backend, records,
+                    execution_guard=execution_guard, max_output_tokens=max_output_tokens, **generation)
+            altered = [{**records[0], "source_wire": "{}"}, *records[1:]]
+            with pytest.raises(ValueError, match="differ from the reviewed batch"):
+                worker.TorchReviewedDecoderBackend.generate_batch(backend, altered,
+                    execution_guard=execution_guard, max_output_tokens=max_output_tokens, **generation)
+            with pytest.raises(ValueError, match="exact reviewed batch and live guard"):
+                worker.TorchReviewedDecoderBackend.generate_batch(backend, records,
+                    execution_guard=lambda: None, max_output_tokens=max_output_tokens, **generation)
+        for record in records:
+            phases.append({"id": record["id"], "prompt_tokens": len(record["source_token_ids"]),
+                           "prefill_tokens": 0, "decode_started": False, "deadline_phase": None})
+        return fixture.backend.generate_batch(records, execution_guard=execution_guard,
+                                              max_output_tokens=max_output_tokens)
+
+    backend.generate_batch = generate
+    with pytest.raises(ValueError, match="exact V5 job"):
+        worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
+    producer = worker.make_reviewed_decoder_source_producer_v3(runtime, cuda_rich_context=True, **options)
+    assert all(result["outcome"] == "abstained" for result in producer(arguments))
+    commitment = producer.observation()["input_commitment"]
+    assert commitment["cuda_rich_context"] is True
+    assert commitment["context_transport"] == "shared_json_v4"
+    assert all(policy["cuda_rich_context"] is True for policy in policies)
+    assert events and len(fixture.backend.calls) == 1
+    changed = [dict(argument) for argument in arguments]
+    changed[0]["context"] = {"permitted": [], "retrieved": []}
+    with pytest.raises(ValueError, match="explicitly bound supplied context"):
+        producer(tuple(changed))
+    fixture.state["policy_revoked"] = True
+    with pytest.raises(PermissionError, match="aggregate context policy revoked"):
+        producer(arguments)
+    assert len(fixture.backend.calls) == 1
 
 
 @pytest.fixture(scope="module")

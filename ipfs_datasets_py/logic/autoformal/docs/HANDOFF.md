@@ -16919,3 +16919,23 @@ binding, each selected provision must identify an eligible law version.
 The same 77 local software tests ran in the same order. The published
 implementation with the final tests passed 61 and failed 16. The candidate
 passed all 77. These are software fixture results.
+
+### Evaluate complete TRAIN context with the managed CUDA decoder
+
+The opt-in `reviewed-source-evaluation-request/v16` uses the same owned CUDA
+reservation and exact pristine or fitted V5 SmolLM2 checkpoint selection as
+V15. It accepts complete aggregate V4 TRAIN examples over `shared_json_v4`.
+The evaluator replays the signed TRAIN components against the complete held-out
+split and checks the checkpoint's retained source and dependency history. Query
+reference targets stay separate from the producer's source arguments.
+
+After the child exits, the parent rechecks current admission, the approved
+context selection, the saved source wires and tokens, and the evaluation cache
+identity. The fixed context, model, and execution budgets still apply. V15
+remains available for the source-only evaluation baseline. This is an
+evaluation route. SmolLM2 optimization still requires its managed CUDA loader.
+
+Local qualification uses fictional signed admissions and an inert model with
+the pinned tokenizer. It exercises the evidence joins and counts abstentions.
+Numerical quality, current statutory meaning, and corpus admission require
+their own evidence.

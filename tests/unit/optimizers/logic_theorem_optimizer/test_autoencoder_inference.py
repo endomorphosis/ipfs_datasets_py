@@ -9031,7 +9031,76 @@ def test_reviewed_pristine_llama_v14_request_requires_exact_zero_step_pair(tmp_p
     assert not Path(request["output_directory"]).exists()
 
 
-def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, live_damage=None, cuda=False):
+def _smollm2_rich_context_fixture(fixture, query_rows):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legal_ir_eval_splits as splits, legal_structured_retrieval as structured,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer import (
+        test_autoencoder_training_worker as training_fixtures,
+        test_legal_ir_evaluation_artifacts as evaluation_fixtures,
+    )
+
+    request, worker, consumer = fixture.request, fixture.worker, fixture.consumer
+    _, options, _ = evaluation_fixtures._aggregate_v4_heldout_case()
+    source = options["reviewed_training_context"]
+    query_only = splits.LegalIRSplitManifest.from_mapping(
+        worker._parse_json(Path(request["split_manifest_artifact"]["path"]).read_bytes()))
+    training_split = splits.LegalIRSplitManifest.from_mapping(source["split_manifest"])
+    training_ids = tuple(training_split.samples_by_split[splits.TRAIN_SPLIT])
+    split = replace(query_only,
+        examples=(*query_only.examples, *(example for example in training_split.examples
+                                         if example.sample_id in training_ids)),
+        assignments={**query_only.assignments, **dict.fromkeys(training_ids, splits.TRAIN_SPLIT)}).to_dict()
+    request["split_manifest_artifact"] = fixture.put("v16-rich-split.json", inputs._reviewed_wire(split))
+    request["heldout_evaluation_purpose"] = consumer.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
+    digest = consumer.reviewed_admission_inputs_sha256
+    wire_sha = lambda value: worker._digest(inputs._reviewed_wire(value))
+
+    components, component_refs, live = [], [], {}
+    for source_component in source["components"]:
+        identity, rows, admission, exposure = (source_component[key] for key in
+            ("admission_id", "training_rows", "admission_inputs", "exposure_records"))
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, expected_rows_sha256=wire_sha(rows), split_manifest=split, expected_split_manifest_sha256=wire_sha(split),
+            admission_inputs=admission, expected_admission_inputs_sha256=digest(admission),
+            exposure_records=exposure, expected_exposure_sha256=wire_sha(exposure),
+            operation="training", allow_fictional_fixture=True)
+        assert binding.receipt()["status"] == "ready"
+        components.append(dict(admission_id=identity, binding=binding, training_rows=rows,
+                               admission_inputs=admission, exposure_records=exposure))
+        prefix = f"rich-train-{len(components)}"
+        ref = _v12_fixture_transport(admission, lambda name, raw: fixture.put(prefix + name, raw))
+        component_refs.append(dict(admission_id=identity, admission_inputs_sha256=digest(admission),
+            admission_transport_artifact=ref, rows_artifact=fixture.put(prefix + "-rows.json", inputs._reviewed_wire(rows)),
+            exposure_artifact=fixture.put(prefix + "-exposure.json", inputs._reviewed_wire(exposure))))
+        live[identity] = {"admission_inputs": admission}
+
+    queries = [{key: row[key] for key in ("id", "source_text")} for row in query_rows]
+    index_pin = structured.reviewed_context_inputs_sha256(structured._aggregate_training_index(components))
+    selections = [
+        dict(id=query["id"], source_sha256=hashlib.sha256(query["source_text"].encode()).hexdigest(),
+             index_sha256=index_pin, retrieved_refs=[
+                 dict(admission_id=component["admission_id"],
+                      id=component["training_rows"][1 if i < 2 else 2]["id"]) for component in components])
+        for i, query in enumerate(queries)
+    ]
+    profile = structured.AGGREGATE_CONTEXT_V4_PROFILE
+    aggregate = dict(schema=structured.AGGREGATE_CONTEXT_V4_SCHEMA, components=components,
+                     split_manifest=split, query_rows=queries, retrieval_rows=selections)
+    commitment = training_fixtures._aggregate_v4_context_commitment_fixture(aggregate, profile)
+    request["training_context"] = dict(profile=profile, transport="shared_json_v4", components=component_refs,
+        admission_inputs_sha256=digest(live), context_inputs_sha256=wire_sha(commitment),
+        retrieval_rows_artifact=fixture.put("v16-retrieval.json", inputs._reviewed_wire(selections)))
+    expected_ids = [[ref["id"] for ref in choice["retrieved_refs"]] +
+                    [component["training_rows"][0]["id"] for component in components] for choice in selections]
+    return SimpleNamespace(live=live, commitment=commitment, expected_ids=expected_ids)
+
+
+def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, live_damage=None, cuda=False,
+                                  rich_case=None):
     from copy import deepcopy
 
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
@@ -9044,6 +9113,12 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     if cuda:
         _select_cuda_smollm2_heldout(fixture, "pristine" if pristine else "fitted")
         grant, budget, budget_events = _mock_smollm2_cuda_grant(monkeypatch, request)
+    rich = None
+    if rich_case is not None:
+        rich = _smollm2_rich_context_fixture(fixture, retained.query_rows)
+        request["schema"] = "reviewed-source-evaluation-request/v16"
+        request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+            **inference._reviewed_evaluation_lifecycle_options(request))
     replay = request["source_bound_replay"]
     selected = inference._source_bound_evaluation_commitment(request, retained.live)
     calls = []
@@ -9059,8 +9134,28 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     parent = SimpleNamespace(execution_guard=lambda: None, current_admission_digest=acknowledge,
         asset_policy_guard=lambda policy: inference._check_source_bound_asset_policy(request, spec, policy),
         observation=lambda: {"fixture": "in-process callback"})
+    training_replays, approved_context, saved_payloads = [], [], []
+    if rich is not None:
+        context = request["training_context"]
+        if rich_case == "crossed-train":
+            first, second = rich.live
+            rich.live[first] = rich.live[second]
+
+        def acknowledge_training(offered):
+            assert offered == context["admission_inputs_sha256"]
+            training_replays.append(offered)
+            return fixture.consumer.reviewed_admission_inputs_sha256(rich.live)
+
+        def approve_context(policy):
+            inference._check_reviewed_context_transport_policy(context, policy)
+            approved_context.append(deepcopy(policy))
+
+        parent.current_training_admission_digest = acknowledge_training
+        parent.context_policy_guard = approve_context
 
     def loader(**options):
+        if rich is not None:
+            assert training_replays
         assert options["spec"] == spec and spec.continuation_profile is None
         profile = "builtin-llama-bfloat16/v1" if pristine else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
         if cuda:
@@ -9145,6 +9240,64 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
         assert options["expected_checkpoint_bound_component_inputs_sha256"] == replay["checkpoint_bound_component_inputs_sha256"]
         assert asdict(options["model_checkpoint"]) == request["assets"]["model_checkpoint"]
         assert asdict(options["optimizer_checkpoint"]) == request["assets"]["optimizer_checkpoint"]
+        if rich is not None:
+            from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+            from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as training_fixtures
+
+            assert options["context_profile"] == structured.AGGREGATE_CONTEXT_V4_PROFILE
+            assert options["context_transport"] == "shared_json_v4"
+            assert options["cuda_rich_context"] is True
+            assert options["expected_context_inputs_sha256"] == context["context_inputs_sha256"]
+            live_context = options["current_context_inputs_provider"]()
+            assert training_fixtures._aggregate_v4_context_commitment_fixture(
+                live_context, options["context_profile"]) == rich.commitment
+            wire_sha = lambda value: worker._digest(inputs._reviewed_wire(value))
+            heldout = options["binding"].receipt()["heldout_evaluation"]
+            assert heldout["purpose"] == fixture.consumer.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
+            payload = structured.consume_reviewed_contexts_v4(**live_context,
+                expected_query_rows_sha256=wire_sha(live_context["query_rows"]),
+                expected_retrieval_rows_sha256=wire_sha(live_context["retrieval_rows"]),
+                heldout_evaluation=heldout, consumer=lambda value: value)
+            assert payload["examples_are_complete"] and not payload["query_target_access"]
+            assert [[example["id"] for example in row["examples"]] for row in payload["rows"]] == rich.expected_ids
+            query_ids = {value for row in retained.query_rows for value in (row["id"], row["unit_id"])}
+            population = []
+            for row, source in zip(payload["rows"], options["source_contexts"]["rows"], strict=True):
+                assert row["id"] == source["id"]
+                body = {"permitted": [], "retrieved": [{"id": example["id"], "content": example}
+                                                       for example in row["examples"]]}
+                assert {entry["id"] for entry in body["retrieved"]}.isdisjoint(query_ids)
+                packed = inputs.pack_reviewed_context_json_v4(body)
+                wire = dict(profile=worker.REVIEWED_GENERATION_SHARED_CONTEXT_SOURCE_PROFILE_V4,
+                    source_text=row["source_text"], governing_context=source["governing_context"],
+                    source_binding=source["source_binding"],
+                    selection_context=options["source_contexts"]["selection_context"], context=packed)
+                assert worker._reviewed_generation_context_wire(wire, query_ids) == inputs._reviewed_wire(packed).decode()
+                assert inputs.unpack_reviewed_context_json_v4(packed) == body
+                population.append(dict(id=row["id"], context=body))
+            _, rich_policy = _reviewed_frontend_selected_shared_policy(4096, "shared_json_v4")
+            rich_arguments = [dict(id=row["id"], source_text=row["source_text"], context=item["context"])
+                              for row, item in zip(payload["rows"], population, strict=True)]
+            source_names = {"legal_structured_retrieval.py", "legal_joint_retrieval.py", "legal_formula_codec.py",
+                            "legal_ir_grammar_decoder.py", "legal_ir_evaluation_artifacts.py", "canonical_contracts.py"}
+            context_pins = {Path(path).name: pin for path, pin in request["lifecycle_source_sha256"].items()
+                            if Path(path).name in source_names}
+            rich_policy.update(context_record_population_sha256=wire_sha(population),
+                rich_payload_sha256=wire_sha(payload), operation=request["operation"],
+                context_profile=context["profile"], context_inputs_sha256=context["context_inputs_sha256"],
+                query_binding_receipt_sha256=wire_sha(options["binding"].receipt()),
+                query_source_population_sha256=wire_sha(live_context["query_rows"]),
+                split_manifest_sha256=wire_sha(live_context["split_manifest"]),
+                training_admission_inputs_sha256=rich.commitment["admission_inputs_sha256"],
+                context_source_sha256=context_pins, max_source_tokens=request["max_source_tokens"],
+                max_output_tokens=request["max_output_tokens"], training_requested=False, heldout_requested=True,
+                heldout_dependency_group_sha256=heldout["dependency_group_sha256"],
+                training_dependency_manifest_sha256=payload["training_dependency_manifest_sha256"])
+            assert options["context_policy_guard"](rich_policy) is None
+            saved_payloads.append(dict(producer_arguments=rich_arguments, reference_population=retained.query_rows,
+                admission_before=options["binding"].receipt(), empty_context_enforced_at_argument_boundary=False,
+                native_proof_verified=False, source_fidelity_proved=False, semantic_equivalence_proved=False,
+                corpus_admitted=False))
         contexts = options["source_contexts"]
         assets = request["assets"]
         policy = dict(schema="reviewed-decoder-source-producer-policy/v3",
@@ -9162,6 +9315,8 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
         if cuda:
             policy.update({key: request[key] for key in
                 ("cuda_checkpoint_phase", "cuda_device_budget", "cuda_device", "runtime_profile")})
+        if rich is not None:
+            policy["cuda_rich_context"] = True
         parent.asset_policy_guard(policy)
         commitment = dict(policy, source_sha256=request["source_sha256"],
             exposure_sha256=worker._digest(inputs._reviewed_wire(options["exposure_records"])),
@@ -9169,6 +9324,14 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             bound_component_inputs_sha256=selected["query_bound_component_inputs"],
             checkpoint_admission_inputs_sha256=selected["checkpoint_admission"],
             checkpoint_bound_component_inputs_sha256=selected["checkpoint_bound_component_inputs"])
+        if rich is not None:
+            commitment.update(context_profile=context["profile"], context_transport=context["transport"],
+                context_inputs_sha256=context["context_inputs_sha256"], context_records_sha256=wire_sha(population),
+                rich_payload_sha256=wire_sha(payload), max_context_tokens=4096,
+                max_context_bytes=worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
+                context_source_sha256=context_pins, shared_context_schema=rich_policy["shared_context_schema"],
+                max_expanded_context_bytes=rich_policy["max_expanded_context_bytes"],
+                supplied_context_supported="complete_replayed_TRAIN_rich_examples")
         digest = worker._digest(inputs._reviewed_wire(commitment))
         prefix = ("reviewed-decoder-smollm2-cuda-producer/v1:" if cuda
                   else "reviewed-decoder-profiled-producer/v1:" if pristine
@@ -9177,6 +9340,13 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             admission_profile=request["admission_profile"], training_or_restore_performed=False,
             resource_authority_granted=False, pretrained_quality_verified=False, process_sandbox=False,
             input_commitment=commitment, input_commitment_sha256=digest, input_profile_id=prefix+digest)
+        if rich is not None:
+            generation["context"] = dict(profile=context["profile"],
+                inputs_sha256=context["context_inputs_sha256"], rich_payload_sha256=wire_sha(payload),
+                context_records_sha256=wire_sha(population), context_source_sha256=context_pins,
+                full_replays=len(saved_payloads), provider_checks=len(training_replays),
+                policy_checks=len(approved_context), context_permission_source="trusted_caller_callback_only",
+                heldout_context_supported=True, context_policy_certified=False)
         evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metadata=dict(
             source_generation_observation=deepcopy(generation), source_generation_input_commitment_sha256=digest))
         calls.append("profiled heldout producer")
@@ -9190,6 +9360,12 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", loader)
     monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", producer)
     input_artifact = fixture.write_request()
+    if rich_case == "crossed-train":
+        with pytest.raises(ValueError, match="original parent current aggregate TRAIN replay differs"):
+            inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
+        assert len(training_replays) == 1 and calls == budget_events == []
+        assert not Path(request["output_directory"]).exists()
+        return
     if live_damage:
         with pytest.raises(ValueError, match="zero optimizer steps and empty AdamW state"):
             inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
@@ -9204,6 +9380,26 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
         assert cycle["cuda_validation_grant"] == grant
     else:
         assert "cuda_validation_grant" not in cycle
+    if rich is not None:
+        assert len(training_replays) >= 2
+        assert cycle["current_training_admission_sha256"] == context["admission_inputs_sha256"]
+        assert cycle["context_inputs_sha256"] == context["context_inputs_sha256"]
+        assert cycle["current_training_policy_admission_sha256"] == rich.commitment["admission_inputs_sha256"]
+        assert cycle["current_training_policy_admission_sha256"] != cycle["current_training_admission_sha256"]
+        assert len(saved_payloads) == len(approved_context) == 1
+        generation = worker._parse_json(worker._reviewed_decoder_artifact(
+            worker.CheckpointArtifact.from_dict(cycle["output_artifacts"]["generation"])))
+        manifest = worker._parse_json(Path(request["split_manifest_artifact"]["path"]).read_bytes())
+        restored = inference._check_saved_cuda_rich_context(
+            cycle, request, generation, saved_payloads[0], manifest, approved_context[0])
+        assert restored["profile"] == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
+        assert list(restored["retrieved_examples"]) == [row["id"] for row in retained.query_rows]
+        crossed = deepcopy(generation)
+        crossed["input_commitment"]["context_records_sha256"] = "f" * 64
+        with pytest.raises(ValueError, match="saved TRAIN context differs from the original parent policy"):
+            inference._check_saved_cuda_rich_context(
+                cycle, request, crossed, saved_payloads[0], manifest, approved_context[0])
+        return
     outputs = {key: worker._parse_json(worker._reviewed_decoder_artifact(
         worker.CheckpointArtifact.from_dict(descriptor)))
         for key, descriptor in cycle["output_artifacts"].items()}
@@ -9332,6 +9528,15 @@ def _mock_smollm2_cuda_grant(monkeypatch, request, *, wrong_budget=False):
 @pytest.mark.parametrize("pristine", [True, False])
 def test_reviewed_smollm2_v15_child_keeps_cuda_budget_open_through_evaluation(tmp_path, monkeypatch, pristine):
     _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=pristine, cuda=True)
+
+
+@pytest.mark.parametrize("pristine", [True, False], ids=["pristine", "fitted"])
+def test_reviewed_smollm2_v16_child_composes_signed_train_with_owned_cuda(tmp_path, monkeypatch, pristine):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=pristine, cuda=True, rich_case="accepted")
+
+
+def test_reviewed_smollm2_v16_child_refuses_crossed_live_train_before_cuda(tmp_path, monkeypatch):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, cuda=True, rich_case="crossed-train")
 
 
 @pytest.mark.parametrize("damage", ["original-grant", "allocator", "scratch"])
