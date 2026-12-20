@@ -1032,24 +1032,69 @@ _FRONTED_TEMPORAL_ANCHOR = re.compile(
 )
 
 
-def unresolved_fronted_temporal_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
-    """Locate fronted event clauses with separate anchor and operative modals."""
-    if not re.search(r"\b(?:after|before)\b", source, re.I):
+_FRONTED_CIVIL_DATE = re.compile(
+    r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*"
+    r"(?P<cue>(?P<effective>effective\s+(?:as\s+of|from|through|on))|"
+    r"(?:on\s+or\s+)?(?:before|after))\s+"
+    r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2}|"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"
+    r"[0-9]{1,2}(?:,\s*|\s+)[0-9]{4})\s*,\s*",
+    re.IGNORECASE,
+)
+
+
+def unresolved_fronted_temporal_modal_spans(
+    source: str, *, preserves_civil_date=None,
+) -> tuple[tuple[int, int], ...] | None:
+    """Locate fronted temporal claims the selected flat projection cannot preserve."""
+    dates = tuple(_FRONTED_CIVIL_DATE.finditer(source))
+    if not dates and not re.search(r"\b(?:after|before)\b", source, re.I):
         return ()
 
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         _duty_top_level_offsets, _EXPLICIT_MODAL_HEAD_RE, _legal_sentence_spans,
     )
 
+    view = source
+    if dates:
+        # Keep the original coordinates. A period in an abbreviated month
+        # must not separate the date from the clause that it restricts.
+        quoted = _quoted_mask(source)
+        characters = list(source)
+        for match in dates:
+            start, end = match.span()
+            if not any(quoted[start:end]):
+                for position in range(start, end):
+                    if characters[position] == ".":
+                        characters[position] = " "
+        view = "".join(characters)
+
     scopes: list[tuple[int, int]] = []
-    for _, sentence_start, sentence_end in _legal_sentence_spans(source):
+    for _, sentence_start, sentence_end in _legal_sentence_spans(view):
         raw = source[sentence_start:sentence_end]
         cues = list(_FRONTED_TEMPORAL_ANCHOR.finditer(raw))
-        if not cues:
+        date_cues = list(_FRONTED_CIVIL_DATE.finditer(raw))
+        if not cues and not date_cues:
             continue
         top_level = _duty_top_level_offsets(raw)
         boundaries = [index for index, char in enumerate(raw) if char == ";" and index in top_level]
         boundaries.append(len(raw))
+        for cue in date_cues:
+            start = cue.start("cue")
+            if start not in top_level:
+                continue
+            end = boundaries[bisect_right(boundaries, start)]
+            operative = _EXPLICIT_MODAL_HEAD_RE.match(raw, cue.end(), end)
+            if (operative is not None and operative.start("modal") in top_level
+                    and raw[operative.end():end].strip()):
+                scope = (sentence_start + start, sentence_start + end)
+                if (cue["effective"] is None and preserves_civil_date is not None
+                        and preserves_civil_date(scope, raw[start:cue.end("date")])):
+                    continue
+                if len(scopes) == MAX_DIAGNOSTICS:
+                    return None
+                scopes.append(scope)
         for cue in cues:
             start = cue.start("cue")
             if start not in top_level:
@@ -1072,7 +1117,7 @@ def unresolved_fronted_temporal_modal_spans(source: str) -> tuple[tuple[int, int
             if len(scopes) == MAX_DIAGNOSTICS:
                 return None
             scopes.append((sentence_start + start, sentence_start + end))
-    return tuple(scopes)
+    return tuple(sorted(scopes))
 
 
 def analyze_canonical_source(source_text: str) -> dict:

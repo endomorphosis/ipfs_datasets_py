@@ -17600,3 +17600,16 @@ A competing report in a top-level or nested metadata name now invalidates
 the selected report, just as it does in a metadata value. Local tests use
 controlled compiler output. The combined replay, trainer and parser suite
 passed 633 software cases. No installed Lean or model ran for this change.
+
+### Keep fronted civil dates attached to their rules
+
+The flat compiler now withholds a rule when projection would drop a complete
+fronted effective date or before/after date. The diagnostic preserves the
+original span through the operative clause. In explicit partial mode an
+independent neighboring rule can still be returned. A before/after rule with
+its exact calendar qualifier remains supported, as do relative time clauses.
+
+This is projection v47. Eight original false outputs reproduced across
+the two controlled regression stages. The local compiler, source guard,
+decompiler, reconstruction, and typed calendar tests passed. Installed Lean
+was outside this qualification.

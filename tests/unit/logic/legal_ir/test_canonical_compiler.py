@@ -2583,6 +2583,77 @@ def test_fronted_temporal_modal_anchors_cannot_become_flat_duties(connector, sep
         assert source[issue.start:issue.end] == affected
 
 
+@pytest.mark.parametrize("prefix", [
+    "Effective as of Jan. 1, 2030",
+    "Effective from January 1, 2030",
+    "Effective through 2030-01-01",
+    "Effective on 2030-01-01",
+])
+def test_complete_fronted_effective_dates_cannot_become_unconditional_permissions(prefix):
+    restricted = f"{prefix}, the agency may file notice"
+    source = f"Résumé. {restricted}. The clerk must retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED, strict.canonical_ir
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    for result in (strict, partial):
+        issue, = [row for row in result.unsupported_semantics
+                  if row.code == "source.unrepresented_fronted_temporal_modal_scope"]
+        assert source[issue.start:issue.end] == restricted
+
+
+@pytest.mark.parametrize("prefix", [
+    "Before Jan. 1, 2030",
+    "After Feb. 10, 2030",
+    "Before January 1, 2030",
+    "After 2030-02-10",
+])
+def test_complete_fronted_bound_dates_require_retention_in_partial_mode(prefix):
+    restricted = f"{prefix}, the agency may file notice"
+    source = f"{restricted}. The clerk must retain record."
+    vocabulary = _vocabulary(actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"))
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED, strict.canonical_ir
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    issue, = [row for row in partial.unsupported_semantics
+              if row.code == "source.unrepresented_fronted_temporal_modal_scope"]
+    assert source[issue.start:issue.end] == restricted
+
+
+@pytest.mark.parametrize("prefix, qualifier", [
+    ("Before January 1, 2030", "before January 1 2030"),
+    ("After May 5", "after May 5"),
+])
+def test_fronted_date_with_exact_retained_qualifier_preserves_scope(prefix, qualifier):
+    compiler = TypedDeonticCanonicalCompiler()
+    vocabulary = _vocabulary(actors=("agency",), actions=("file",), objects=("notice",),
+                             qualifiers=(prefix, qualifier))
+    result = compiler.compile(_request(f"{prefix}, the agency may file notice.", vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert rule.temporal == (prefix,)
+    assert result.unsupported_semantics == ()
+
+
+def test_quoted_effective_date_prose_stays_literal():
+    title = '"Effective from January 1, 2030, the agency may file notice"'
+    source = f"The clerk must retain {title}."
+    vocabulary = _vocabulary(actors=("clerk",), actions=("retain",), objects=(title,))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", title),)
+    assert result.unsupported_semantics == ()
+
+
 @pytest.mark.parametrize("source", [
     "The clerk shall sign the notice within five days.",
     "After May 5, the bureau shall post a copy.",

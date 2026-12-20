@@ -42759,6 +42759,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-14, LIR-22 and LIR-23. Exact selected Lean diagnostic observations and retained measured compiler families in feedback comparisons. Local software evidence.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 792,
+      "id": "legalir-fronted-civil-date-scope-20261220",
+      "observed_bytes": 1930,
+      "observed_sha256": "a059e5157b60761ae5ba5e1b5390a070c7336c9744308170f7362ef79d538e9c",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase36-count-scope-9f6a-IQqjNdri/boundary-successor/publication-after-7106/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-23. Complete civil-date qualifiers in flat LegalIR and safe withholding when unsupported. Local software evidence.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

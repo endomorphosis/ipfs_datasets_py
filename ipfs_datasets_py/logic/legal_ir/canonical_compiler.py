@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v46"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v47"
 """Require a complete controlled parse for Boolean condition clauses."""
 
 
@@ -1521,14 +1521,6 @@ def _project_source_legal_norms(
             norm=None, norm_index=None, source_span=(0, len(source)),
         ),)
     disjunction_ends = [end for _, end in disjunctions]
-    fronted_temporal_scopes = unresolved_fronted_temporal_modal_spans(source)
-    if fronted_temporal_scopes is None:
-        return (), (_UnsupportedProjection(
-            code="source.fronted_temporal_modal_scope_overflow",
-            message="Fronted temporal modal scopes exceed the source diagnostic bound.",
-            norm=None, norm_index=None, source_span=(0, len(source)),
-        ),)
-    fronted_temporal_ends = [end for _, end in fronted_temporal_scopes]
     modifier_spans = unresolved_duration_spans(source)
     if len(modifier_spans) > MAX_DIAGNOSTICS:
         return (), (_UnsupportedProjection(
@@ -1539,17 +1531,18 @@ def _project_source_legal_norms(
     modifier_ends = [end for _, end, _ in modifier_spans]
     modified_norms: set[int] = set()
     disjunctive_norms: set[int] = set()
-    fronted_temporal_norms: set[int] = set()
+    norm_spans: list[tuple[int, int]] = []
     # A wrapped name can start a new parser segment after its exclusion
     # cue. Bind through the original operator, never the surname alone.
     excluded_modals = {span[2] for span in subject_exception_spans(source).values()}
     excluded_norms: set[int] = set()
     quoted_norms: dict[int, tuple[int, int]] = {}
     wrapped_scope_norms: dict[int, tuple[int, int]] = {}
-    owned = [*disjunctions, *fronted_temporal_scopes]
+    owned = list(disjunctions)
     for index, norm in enumerate(norms):
         data = _norm_data(norm)
         record_span = _local_span(data.get("source_span"), len(source))
+        norm_spans.append(record_span or (0, len(source)))
         if modifier_spans:
             begin, finish = record_span or (0, len(source))
             first = bisect_right(modifier_ends, begin)
@@ -1562,11 +1555,6 @@ def _project_source_legal_norms(
             first = bisect_right(disjunction_ends, begin)
             if first < len(disjunctions) and disjunctions[first][0] < finish:
                 disjunctive_norms.add(index)
-        if fronted_temporal_scopes:
-            begin, finish = record_span or (0, len(source))
-            first = bisect_right(fronted_temporal_ends, begin)
-            if first < len(fronted_temporal_scopes) and fronted_temporal_scopes[first][0] < finish:
-                fronted_temporal_norms.add(index)
         local_source = data.get("source_text")
         if record_span is None or not isinstance(local_source, str) or not local_source:
             continue
@@ -1611,6 +1599,39 @@ def _project_source_legal_norms(
     projected, existing = _project_legal_norms(
         norms, vocabulary, source_exclusions=frozenset(excluded_norms),
     )
+
+    def preserves_civil_date(scope, surface):
+        # Explicit partial mode may return a rule after dropping an unmapped
+        # facet. Allow a source date only when every remaining rule it governs
+        # actually retained the complete qualifier.
+        qualifier = _readable_atom_key(surface.replace(",", " "))
+        matching_rules = []
+        for item in projected:
+            start, end = norm_spans[item.norm_index]
+            if start < scope[1] and scope[0] < end:
+                matching_rules.append(item.rule)
+        return bool(matching_rules) and all(
+            any(_readable_atom_key(atom.replace(",", " ")) == qualifier
+                for atom in (*rule.conditions, *rule.temporal)) for rule in matching_rules
+        )
+
+    fronted_temporal_scopes = unresolved_fronted_temporal_modal_spans(
+        source, preserves_civil_date=preserves_civil_date,
+    )
+    if fronted_temporal_scopes is None:
+        return (), (_UnsupportedProjection(
+            code="source.fronted_temporal_modal_scope_overflow",
+            message="Fronted temporal modal scopes exceed the source diagnostic bound.",
+            norm=None, norm_index=None, source_span=(0, len(source)),
+        ),)
+    fronted_temporal_ends = [end for _, end in fronted_temporal_scopes]
+    fronted_temporal_norms: set[int] = set()
+    if fronted_temporal_scopes:
+        owned.extend(fronted_temporal_scopes)
+        for index, (begin, finish) in enumerate(norm_spans):
+            first = bisect_right(fronted_temporal_ends, begin)
+            if first < len(fronted_temporal_scopes) and fronted_temporal_scopes[first][0] < finish:
+                fronted_temporal_norms.add(index)
     observations = [
         _UnsupportedProjection(
             code="source.quoted_deontic_operator",
@@ -1638,7 +1659,7 @@ def _project_source_legal_norms(
     observations.extend(
         _UnsupportedProjection(
             code="source.unrepresented_fronted_temporal_modal_scope",
-            message="The flat IR cannot preserve a fronted event anchor and its operative duty.",
+            message="The flat IR cannot preserve this fronted temporal scope and its operative rule.",
             norm=None, norm_index=None, source_span=span,
         )
         for span in fronted_temporal_scopes
