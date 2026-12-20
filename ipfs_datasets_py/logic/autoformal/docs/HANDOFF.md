@@ -15697,3 +15697,23 @@ The prepared CPU one-step recipe remains historical. The current SmolLM2
 loader and state-pair checks require CPU, while the paired-copy CUDA worker
 owns a different objective. A managed SmolLM2 fit needs GPU admission and
 device-bound checkpoint and RNG restoration before it can run.
+
+### 2026-12-20 — LIR-02 direct official source region replay
+
+The bound-component owner replays the original markup of a direct official
+source and verifies that the normalized text matches the selected coordinate
+view. Both existing official markup profiles share this check. Editorial,
+source-credit, and historical-revision blocks conflict with a declared
+operative role, including footnotes inside those fields. Statute text after
+an editorial heading remains eligible for the existing review and
+preparation checks.
+
+Signed fictional §101, §7213, and §7214 fixtures reproduced two ordinary
+editorial admissions and two enclosed editorial footnote admissions. The
+final 15 software controls passed, including the existing aligned and
+markup controls. All 149 exercised base code roles matched the selected
+integration tree. These checks establish markup consistency. Independent
+statutory meaning and checked corpus eligibility remain pending.
+
+The [LIR-02 qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase2-direct-official-region-d09-jvY6PU5c/CLOSED-private-Title10-direct-official-region-d09-v2.json) is indexed as
+legalir-direct-official-markup-region-20261220.

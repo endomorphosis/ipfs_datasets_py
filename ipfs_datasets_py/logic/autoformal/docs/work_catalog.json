@@ -42540,6 +42540,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Matched managed zero-step SmolLM2 source-only envelope and typed-record observations. Fictional held-out population."
+    },
+    {
+      "evidence_ordinal": 773,
+      "id": "legalir-direct-official-markup-region-20261220",
+      "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase2-direct-official-region-d09-jvY6PU5c/CLOSED-private-Title10-direct-official-region-d09-v2.json",
+      "observed_bytes": 16484,
+      "observed_sha256": "ef8d68feda630ea3cbbb03cb04b0667141351ebd2df138c6bc76d02c62f0329e",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "LIR-02 direct official normalized markup region replay. Signed fictional source and meaning fixtures."
     }
   ]
 }
