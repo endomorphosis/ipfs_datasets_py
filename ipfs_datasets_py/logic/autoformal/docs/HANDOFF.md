@@ -16407,3 +16407,7 @@ remains unmeasured for this change.
 ### Keep fixture premises out of human-reviewed proof feedback
 
 Positive feedback now rejects a selected proof whose bound source closure mixes human-reviewed sources and trusted fixtures. The check applies to newly projected feedback and to an older saved positive record when its current target is replayed. A fixture source outside the checked claim does not affect eligibility. All-fixture engineering replay retains its existing scope. Four focused controls reproduced the previous promotion, and all 619 projection, replay and weight-update software cases passed locally. These are fictional binding controls.
+
+### Bind retained Lean premises to exact qualified names
+
+The definition-use preservation reader now matches the kernel Name components of each premise against the qualified declaration in the original source. A single component containing a literal dot cannot stand in for a namespace and declaration with the same displayed text. The existing physical FOL and TDFOL name checks use the same constructor. The 59 physical sibling cases passed locally. The retained-packet tests cover both ordinary telescopes and rejection of the flattened name, using saved structured captures and fictional inputs.

@@ -185,7 +185,7 @@ def _premise_domain(domain, qualified_target, rows, index):
         arguments.insert(0, head["arg"])
         head = head["fn"]
     _need(type(head) is dict and set(head) == {"kind", "name", "levels"} and head["kind"] == "const"
-          and _name(head["name"]) == qualified_target and head["levels"] == [],
+          and head["name"] == _lean_name_from_segments(*qualified_target.split(".")) and head["levels"] == [],
           "explicit proposition binder must target the exact original formula declaration")
     positions = {row["binder_name"]: row["binder_index"] for row in rows[:index]}
     _need(all(name in positions for name in ("Entity", "Agent", "i", "t")),
@@ -506,7 +506,7 @@ def validate_definition_use_preservation_kernel_claims_v2(
     return regenerated
 
 
-def _physical_fol_lean_name(*segments):
+def _lean_name_from_segments(*segments):
     value = {"kind": "anonymous"}
     for segment in segments:
         value = {"kind": "str", "parent": value, "value": segment}
@@ -514,7 +514,7 @@ def _physical_fol_lean_name(*segments):
 
 
 def _physical_fol_const(*segments, levels=()):
-    return {"kind": "const", "name": _physical_fol_lean_name(*segments), "levels": list(levels)}
+    return {"kind": "const", "name": _lean_name_from_segments(*segments), "levels": list(levels)}
 
 
 def _physical_fol_app(function, *arguments):
@@ -623,7 +623,7 @@ def _fol_kernel_statement(capture, definition_instance_module, norm_instance_mod
     if modal:
         telescope.append(("hModalCongruence", "default"))
     for name, info in telescope:
-        _need(current["kind"] == "forallE" and current["binder_name"] == _physical_fol_lean_name(name)
+        _need(current["kind"] == "forallE" and current["binder_name"] == _lean_name_from_segments(name)
               and current["binder_info"] == info,
               "exact ordered original FOL telescope required")
         rows.append({"binder_name_json": current["binder_name"], "binder_info": current["binder_info"],
@@ -727,7 +727,7 @@ def _mixed_kernel_statement(capture, definition_instance_module, norm_instance_m
     if modal:
         telescope.append(("hModalCongruence", "default"))
     for name, info in telescope:
-        _need(current["kind"] == "forallE" and current["binder_name"] == _physical_fol_lean_name(name)
+        _need(current["kind"] == "forallE" and current["binder_name"] == _lean_name_from_segments(name)
               and current["binder_info"] == info, "exact ordered original TDFOL telescope required")
         rows.append({"binder_name_json": current["binder_name"], "binder_info": current["binder_info"],
                      "binder_type": current["binder_type"]})

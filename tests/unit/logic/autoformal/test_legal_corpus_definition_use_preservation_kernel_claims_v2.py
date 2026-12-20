@@ -168,7 +168,7 @@ class SyntheticElaborationPacket:
     files: tuple
 
 
-def synthetic_elaboration_packet(family):
+def synthetic_elaboration_packet(family, *, transform_types=None):
     original = _OLD.synthetic_packet(family)
     old_arguments = _OLD.arguments(original) | {
         "expected_packet_observation_sha256": sha(_OLD.read(original).observation_json.encode()),
@@ -180,6 +180,8 @@ def synthetic_elaboration_packet(family):
         expected_lineage_sha256=lineage_owner.lineage_sha256(lineage), **old_arguments)
     manifest = preparation.to_dict()
     types = captures(lineage, preparation)
+    if transform_types is not None:
+        transform_types(lineage, types)
     type_raw, compact = native._type_capture_payload(types)
     source_files = {name: text.encode() for name, text in preparation.files}
     artifact_files = {
@@ -525,6 +527,30 @@ def test_transient_historical_run_changes_do_not_change_kernel_claim_identity(
     projected = prepare(changed, arguments | {"expected_elaboration_observation_sha256": sha(observation.observation_json.encode())})
     assert projected.projection_json != projections["fol"].projection_json
     assert projected.claims == projections["fol"].claims
+
+
+def test_legacy_kernel_premise_requires_exact_qualified_name_components(no_execution):
+    def collapse_namespace(lineage, types):
+        entry = next(row for row in lineage.to_dict()["entries"] if row["proposition_premises"])
+        premise = entry["proposition_premises"][0]
+        qualified = premise["qualified_target"]
+        assert "." in qualified
+        capture = types[entry["theorem_name"]]
+        binder = capture["original_type"]
+        while binder["binder_name"] != lean_name(premise["binder_name"]):
+            binder = binder["body"]
+        head = binder["binder_type"]
+        while head["kind"] == "app":
+            head = head["fn"]
+        assert head == const(qualified)
+        head["name"] = {"kind": "str", "parent": {"kind": "anonymous"}, "value": qualified}
+        capture["alias_type"] = deepcopy(capture["original_type"])
+
+    base = synthetic_elaboration_packet("fol", transform_types=collapse_namespace)
+    arguments = reader_arguments(base)
+    observation = read(base, arguments)
+    with pytest.raises(ValueError, match="exact original formula declaration"):
+        prepare(base, arguments | {"expected_elaboration_observation_sha256": sha(observation.observation_json.encode())})
 
 
 @pytest.mark.parametrize("field", (
