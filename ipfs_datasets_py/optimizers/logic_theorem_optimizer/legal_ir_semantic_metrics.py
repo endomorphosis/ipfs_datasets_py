@@ -4506,10 +4506,10 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
     assumptions and governed predicate sites fixed and changes the declared
     definition unit. Each kind has its own denominator. Full-nine literal
     equality and incomplete or invalid outcomes remain visible. A candidate
-    definition binding must belong to the selected use unit and source
-    occurrence, in the same source version and revision. Definition bodies,
-    legal applicability, source authenticity and causal fidelity are outside
-    this comparison.
+    definition binding must belong to the selected interpretation, use unit
+    and source occurrence, in the same source version and revision. Definition
+    bodies, legal applicability, source authenticity and causal fidelity are
+    outside this comparison.
     """
     if (type(examples) not in (list, tuple) or type(pairs) not in (list, tuple)
             or not 1 <= len(pairs) <= 2048 or len(examples) != 2 * len(pairs)):
@@ -4640,7 +4640,8 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
                 binding = _local_governing_definition_bindings(candidate) if canonical_candidate else None
                 if binding:
                     reference = row["reference"]
-                    if (candidate["source_binding"] != reference["source_binding"]
+                    if (candidate["interpretation_id"] != reference["interpretation_id"]
+                            or candidate["source_binding"] != reference["source_binding"]
                             or candidate["definition_uses"][0]["use_unit_id"]
                             != reference["definition_uses"][0]["use_unit_id"]):
                         binding = None
