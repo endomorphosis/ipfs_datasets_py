@@ -16293,3 +16293,11 @@ EOS, and require a recorded decode rejection to stop at the first EOS.
 Established historical receipts and rows without a recorded trace remain
 readable. All 216 owning and downstream checks passed, including seven
 focused controls of which four reproduced the defect.
+
+### Bind cited dependencies and preserve qualifier and retrieval fidelity
+
+Source adjudication now compares supplied evidence against the exact SHA-256 in the signed dependency inventory whenever the IDs match. The check covers the original reviewers' evidence and the adjudicators' evidence. Source application makes the same check before it activates a candidate answer snapshot. In three signed fictional cases, conflicting bytes had previously passed with matching dependency observations. All three now block the transition and retain the authenticated claim and declaration records. The matching-byte controls, 486 adjudication and application tests, and 17 downstream official history and binding tests passed locally. The existing Title 10 kit retained all 32 producer pins and nine archive entries. Its 54 active answers remain blank, and independently signed statutory reviews are still pending.
+
+The canonical compiler now rechecks explicit condition and exception boundaries with reversible spellings for space-spelled vocabulary atoms. The result retains the original atoms and keeps conditions and exceptions in their separate typed slots. Ambiguous vocabulary spellings still cause abstention. All 1,392 local compiler, decompiler and reconstruction cases passed.
+
+The saved V4 retrieval evaluator now requires each protected split sample to appear once in the eligibility population. A second transport ID for the same sample previously inflated the denominator. Distinct samples may share an exposure group. The saved actual GTE panel replayed with the same lexical, raw and joint ranking orders. The retained rich-context projection still lacks two governing-definition bodies, so eligibility for that richer input remains pending.

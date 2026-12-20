@@ -129,6 +129,13 @@ Adjudication, application and history compare later signers against both the
 claimed identities and the pinned registry identities of the supplied source
 reviewers.
 
+Evidence supplied under an ID in the signed dependency inventory must have the
+inventory's exact SHA-256. Adjudication checks both the original review evidence
+and the adjudicators' evidence against that inventory. Application checks the
+evidence supplied for activation. A conflict blocks the corresponding
+prerequisite or activation and retains the signature and declaration results
+for inspection.
+
 The existing `corpus_source_application` owner also accepts official V2
 adjudication. It regenerates the original population, verifies the exact
 adjudication and an independently pinned application policy and reviews, and

@@ -3114,6 +3114,7 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
     profiled = any(key in population.metadata for key in (
         "near_duplicate_jaccard_threshold", "campaign_split_profile", "unicode_data_version"))
     expected = {}
+    selected_samples = set()
     for query, row in zip(payload["query_rows"], lane["rows"], strict=True):
         if (type(query) is not dict or set(query) != {"id", "source_text", "split_sample_id"}
                 or row["id"] != query["id"] or row["id"] not in query_ids or row["id"] in expected
@@ -3128,6 +3129,9 @@ def _replay_retrieval_eligibility(evidence, index, query_ids, depth):
         if (sample is None or not sample.lineage_group_id
                 or population.assignments.get(sample.sample_id) != evidence["expected_query_split"]):
             raise ValueError("query sample is outside the retained protected split")
+        if sample.sample_id in selected_samples:
+            raise ValueError("unique protected split sample IDs required for retained ranking replay")
+        selected_samples.add(sample.sample_id)
         if profiled:
             content, tokens = splits.legal_ir_split_source_fingerprint(text, metadata=population.metadata)
             if tokens != sample.token_fingerprint:
@@ -3723,8 +3727,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     availability is measured relative to the supplied candidate bank.
     By default exclusions are producer reports. Supply the independently
     pinned V4 preparation, split and dependency manifests, expected query
-    split and query payload as eligibility_evidence to recompute them. This
-    checks consistency, without authenticating the original review or run.
+    split and query payload as eligibility_evidence to recompute them and
+    count each selected protected split sample once. This checks consistency,
+    without authenticating the original review or run.
     Recorded scores must agree with rank order and weights. With the
     retained formal vectors the selected context must match their weighted
     mixture. To reproduce lexical rankings, include both formal_lane and

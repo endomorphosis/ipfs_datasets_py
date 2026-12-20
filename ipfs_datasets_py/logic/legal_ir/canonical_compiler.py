@@ -544,10 +544,32 @@ def _check_explicit_qualifier_boundaries(
     source = data.get("source_text")
     if not isinstance(source, str):
         return None
+    # The controlled parser uses underscore identifiers, while canonical
+    # vocabulary atoms may use spaces. Give it a reversible spelling map.
+    spellings: dict[str, dict[str, str]] = {}
+    for slot in ("actors", "actions", "objects", "qualifiers"):
+        atoms = getattr(vocabulary, slot)
+        by_identifier = {atom.replace(" ", "_"): atom for atom in atoms}
+        if len(by_identifier) != len(atoms):
+            return None
+        spellings[slot] = by_identifier
+    controlled_vocabulary = CanonicalAtomVocabulary(
+        **{slot: tuple(by_identifier) for slot, by_identifier in spellings.items()}
+    )
     try:
-        parsed = _parse(source, vocabulary, _MODALS)
+        controlled = _parse(source, controlled_vocabulary, _MODALS)
     except _ParseError:
         return None
+    qualifiers = spellings["qualifiers"]
+    parsed = CanonicalRule(
+        modality=controlled.modality,
+        actor=spellings["actors"][controlled.actor],
+        action=spellings["actions"][controlled.action],
+        object=spellings["objects"][controlled.object] if controlled.object else "",
+        conditions=tuple(qualifiers[atom] for atom in controlled.conditions),
+        exceptions=tuple(qualifiers[atom] for atom in controlled.exceptions),
+        temporal=tuple(qualifiers[atom] for atom in controlled.temporal),
+    )
     if any(
         getattr(parsed, field) != getattr(projected, field)
         for field in ("modality", "actor", "action", "object", "temporal")
