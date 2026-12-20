@@ -17982,3 +17982,18 @@ action and object and a numeric deadline embedded in a longer phrase.
 Both flat profiles keep quoted dates literal and preserve separately
 typed timing. All ten focused cases and the 968-case local selection
 passed on authored fixtures.
+
+### Replay the first training enrollment during checkpoint continuation
+
+Reviewed V4 and V5 continuation now checks the archived bootstrap
+transition against all of its staged rows. Each initial row needs an
+added-record entry. An explicit trained successor can still be the
+continuation anchor and retains its existing history checks.
+
+Two authored fixtures reproduced an omitted enrollment record despite
+complete reviewed rows and matching descendant references. All 15
+selected continuation tests passed after the correction. The fixtures
+exercise stage and checkpoint lineage metadata.
+
+V5 receipts retain their original producer bindings. Prepare a fresh
+stage/binding pair for a continuation under the updated owner.

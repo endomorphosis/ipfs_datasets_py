@@ -3600,6 +3600,9 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                      "continuation ancestor genesis history differs")
                 replay_history = dict(history, split_manifests=[])
             guarded, records, guard = _reviewed_history(replay_history, manifest, rows, config, None, splits)
+            if stage["transition_kind"] == "bootstrap":
+                _reviewed_transition(stage["transition"], [], rows, records, {}, registry,
+                                     read_reason=read_raw if source_bound else None)
         else:
             parent_ref, parent_stage, parent_rows, parent_history, parent_records = parent_entry
             need(stage["parent_artifact"] == parent_ref

@@ -5195,6 +5195,23 @@ def _reviewed_stage_ancestry_kwargs(data, parent, current):
         split_config=data.options["split_config"], expected_split_config_sha256=data.options["expected_split_config_sha256"])
 
 
+def _omit_archived_bootstrap_enrollment(data, options, parent, directory):
+    """Repoint the same two-stage fixture to an incomplete enrollment."""
+    bootstrap = _reviewed_doc(data.registry, parent)
+    assert bootstrap["transition_kind"] == "bootstrap"
+    omitted = bootstrap["transition"]["added"].pop()
+    assert omitted in options["parent_training_binding"]["training_record_ids"]
+    revised_parent = _reviewed_decoder_put_json(data.registry, directory / "bootstrap.json", bootstrap)
+    successor = _reviewed_doc(data.registry, options["stage_artifact"])
+    successor["parent_artifact"] = revised_parent
+    revised_successor = _reviewed_decoder_put_json(data.registry, directory / "successor.json", successor)
+    options.update(stage_artifact=revised_successor, expected_stage_sha256=revised_successor["sha256"])
+    for endpoint, reference in (("parent", revised_parent), ("current", revised_successor)):
+        binding = options[f"{endpoint}_training_binding"]
+        binding["stage_artifact_sha256"] = reference["sha256"]
+        options[f"expected_{endpoint}_training_binding_sha256"] = data.fixtures.digest(binding)
+
+
 def _source_bound_ancestry_prepare(data, reference, *, exposures=None):
     options = dict(data.kwargs, stage_artifact=reference, expected_stage_sha256=reference["sha256"])
     if exposures is not None:
@@ -5309,6 +5326,18 @@ def test_reviewed_v5_ancestry_matches_retained_row_preparation(_source_bound_ret
             options[endpoint + "_training_binding"])
         with pytest.raises(ValueError, match="retained continuation row preparation differs"):
             verify(data.registry, **options, expected_source_sha256=pins)
+    assert data.registry.stage_calls == writes
+
+
+def test_reviewed_v5_ancestry_replays_bootstrap_enrollment(_source_bound_retained_row_ancestry, tmp_path):
+    data, original, pins = _source_bound_retained_row_ancestry
+    options = data.deepcopy(original)
+    parent = _reviewed_doc(data.registry, options["stage_artifact"])["parent_artifact"]
+    _omit_archived_bootstrap_enrollment(data, options, parent, tmp_path)
+    writes = data.registry.stage_calls
+    with pytest.raises(ValueError, match="transition membership must exhaustively partition"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
+            data.registry, **options, expected_source_sha256=pins)
     assert data.registry.stage_calls == writes
 
 
@@ -5486,7 +5515,7 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
 
 @pytest.mark.parametrize("changed_endpoint", [
     None, "parent", "current", "staged", "intermediate", "intermediate-row-order",
-    "missing-parent-pin", "missing-current-pin", "retained-target-tokens",
+    "missing-parent-pin", "missing-current-pin", "retained-target-tokens", "bootstrap-enrollment",
 ])
 def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_endpoint):
     data = _reviewed_mixed_cycle_fixture(tmp_path)
@@ -5498,6 +5527,13 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
     current_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
         **dict(data.kwargs, stage_artifact=current, expected_stage_sha256=current["sha256"]))["receipt"]
     args = _reviewed_stage_ancestry_kwargs(data, original, (current, current_receipt))
+    if changed_endpoint == "bootstrap-enrollment":
+        _omit_archived_bootstrap_enrollment(data, args, first, tmp_path)
+        writes = data.registry.stage_calls
+        with pytest.raises(ValueError, match="transition membership must exhaustively partition"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+        assert data.registry.stage_calls == writes
+        return
     if changed_endpoint == "retained-target-tokens":
         binding = args["parent_training_binding"]
         row = binding["row_commitments"][0]
