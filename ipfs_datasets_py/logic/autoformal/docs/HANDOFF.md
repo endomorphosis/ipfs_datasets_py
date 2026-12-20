@@ -14,6 +14,13 @@ including a second import while a caller waited and a valid record
 placed in the wrong slot. These software checks confer no new Lean or
 statutory authority. A managed SQL replay remains separate.
 
+A second DQK-025 case involved a worker already waiting for a result.
+Deleting the row and importing one with different premises changed a
+shared answer from `satisfiable` to `proved` after invalidation, clearing,
+eviction or expiry. All nine local cases now pass. On a changed key,
+start a fresh lookup with the original premises. Replacing the value
+under the same full key remains supported.
+
 ## Recover a saved proof without losing evidence
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) used
