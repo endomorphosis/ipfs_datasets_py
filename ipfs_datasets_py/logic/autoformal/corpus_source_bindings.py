@@ -768,6 +768,8 @@ def _observed_nonoperative_region(block):
     if (block['note_group_observation'] == 'Editorial Notes'
             and ('notes' in fields or any(field.endswith('-note') for field in fields))):
         return 'editorial_notes'
+    if 'head' in fields or 'section-head' in block['classes']:
+        return 'section_heading'
     return None
 
 

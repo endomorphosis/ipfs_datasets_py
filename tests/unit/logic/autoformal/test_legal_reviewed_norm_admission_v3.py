@@ -3087,7 +3087,8 @@ def test_direct_release_closure_report_requires_independent_meaning_evidence(
 
 @pytest.mark.parametrize("source_profile", ["aligned-producer", "worksheet-producer"])
 @pytest.mark.parametrize("region", ["statute", "editorial_notes", "editorial_footnote", "statute_after_editorial",
-                                     "section_heading", "statute_subheading"])
+                                     "section_heading", "statute_subheading",
+                                     "heading_field_footnote", "heading_class_footnote", "statute_footnote"])
 def test_direct_official_bound_component_respects_original_markup_region(sibling, mixed_case, region, source_profile):
     from html import escape
 
@@ -3105,12 +3106,18 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
         statute, notes, prefix = paragraph, None, None
         observed_region = "statute"
         heading = f"§{section}. Fictional provision"
-        if section == "7214" and region == "section_heading":
+        if section == "7214" and region in ("section_heading", "heading_class_footnote"):
             heading = f"§{section}. {escape(text)}"
             statute = "<p>A separate clause in the fictional statute.</p>"
-            observed_region = "section_heading"
+            observed_region = "footnote" if region == "heading_class_footnote" else "section_heading"
         elif section == "7214" and region == "statute_subheading":
             statute = '<h4 class="subsection-head">' + escape(text) + '</h4><p>Visible continuation.</p>'
+        if section == "7214" and region in ("heading_field_footnote", "statute_footnote"):
+            footnote = '<p class="footnote">' + escape(text) + '</p>'
+            statute = "<p>A separate clause in the fictional statute.</p>"
+            if region == "statute_footnote":
+                statute += footnote
+            observed_region = "footnote"
         editorial_heading = '<!-- field-start:notes --><h4 class="note-head">Editorial Notes</h4>'
         if section == "7214" and region in ("editorial_notes", "editorial_footnote"):
             statute = "<p>A separate clause in the fictional statute.</p>"
@@ -3120,8 +3127,16 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
             observed_region = "footnote" if region == "editorial_footnote" else "editorial_notes"
         elif section == "7214" and region == "statute_after_editorial":
             prefix = editorial_heading + '<p>Editorial material only.</p><!-- field-end:notes -->'
-        raw = markup.html(heading=heading,
-                          statute=statute, notes=notes, prefix=prefix).encode()
+        markup_text = markup.html(heading=heading, statute=statute, notes=notes, prefix=prefix)
+        if section == "7214" and region == "heading_field_footnote":
+            heading_end = '<!-- field-end:head -->'
+            assert markup_text.count(heading_end) == 1
+            markup_text = markup_text.replace(heading_end, footnote + heading_end)
+        elif section == "7214" and region == "heading_class_footnote":
+            markup_text = markup_text.replace('class="section-head"', 'class="section-head footnote"')
+            for end in ("start", "end"):
+                markup_text = markup_text.replace(f"<!-- field-{end}:head -->", "")
+        raw = markup_text.encode()
         descriptor = markup.inputs(raw, legal_id=f"usc:us:10:{section}")
         if source_profile == "worksheet-producer":
             sampled = sampling.prepare_source_sampling(raw, **descriptor)
@@ -3132,9 +3147,15 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
             view = views.prepare_official_document_view(raw, **descriptor)
             version, extracted = alignment._comparison_source_version(raw, view["descriptor"], view)
             assert version["extracted_view"]["extraction_profile"] == views.PARSER_PROFILE
-        selected_block_text = f"§{section}. {text}" if observed_region == "section_heading" else text
+        is_section_label = section == "7214" and region in ("section_heading", "heading_class_footnote")
+        selected_block_text = f"§{section}. {text}" if is_section_label else text
         block, = [row for row in view["document"]["blocks"] if row["text"] == selected_block_text]
         assert block["region_kind"] == observed_region
+        if section == "7214" and region in ("heading_field_footnote", "statute_footnote"):
+            assert block["field_regions"] == ["head" if region == "heading_field_footnote" else "statute"]
+        if section == "7214" and region == "heading_class_footnote":
+            assert block["field_regions"] == []
+            assert block["classes"] == ["section-head", "footnote"]
         if section == "7214" and region in ("section_heading", "statute_subheading"):
             assert block["block_kind"] == "heading"
         start = block["char_start"] + len(selected_block_text) - len(text)
@@ -3161,8 +3182,9 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
     assert selected["structured_source_binding_declared_under_selected_profile"] is True
     assert selected["binding_declaration_record"]["choice"]["declared_region_role"] == "operative_body"
     assert "document_observation_ref" not in selected["binding_declaration_record"]["choice"]
-    if region in ("editorial_notes", "editorial_footnote", "section_heading"):
-        conflict = "section heading" if region == "section_heading" else "editorial notes"
+    heading_regions = ("section_heading", "heading_field_footnote", "heading_class_footnote")
+    if region in ("editorial_notes", "editorial_footnote", *heading_regions):
+        conflict = "section heading" if region in heading_regions else "editorial notes"
         with pytest.raises(ValueError, match=f"operative source role conflicts with replayed block region: {conflict}"):
             bindings.prepare_bound_norm_component_v2(**inputs)
     else:
