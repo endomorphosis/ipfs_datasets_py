@@ -3939,7 +3939,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 1652 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 1657 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3997,6 +3997,13 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/DesignationRollout", "return (p,p.eligible x c)", "return (p,true)"),
+    ("USCode/DesignationRollout", "parsed : readPlan tokens = some p", "parsed : readPlan (tokens ++ [32]) = some p"),
+    ("USCode/DesignationRollout", "replay : p.format true = tokens", "replay : p.format false = tokens"),
+    ("USCode/DesignationRollout", "self : p.restore x.key = some (x.key,p.choice,render p.packet)", "self : p.restore x.key = some (x.key,c,render p.packet)"),
+    ("USCode/DesignationRollout", "agreement : Aligned x c p ↔ accepted = true", "agreement : Aligned x c p ↔ accepted = false"),
+    ("USCode/DesignationRollout", "matched : normalized (some tokens) = some (tagged c x.special)", "matched : normalized (some tokens) = some (tagged (swapMode c) x.special)"),
+    ("USCode/DesignationRollout", "(h : Observation x c tokens p false) : ¬ Aligned", "(h : Observation x c tokens p true) : ¬ Aligned"),
     ("Constitution/Archives", "if edition p raw = window then readPage p raw", "if (edition p raw).length = window.length then readPage p raw"),
     ("Constitution/Archives", "else if a = seat 19 0 2 then some (direct 19)", "else if a = seat 19 0 2 then some (direct 13)"),
     ("Constitution/Archives", "if g.target ≠ .article ∨ g.means ≠ .appropriateLegislation then none", "if g.target ≠ .article then none"),
@@ -4096,7 +4103,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 1652, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 1657, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

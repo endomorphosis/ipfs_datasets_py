@@ -1,5 +1,17 @@
 # Current handoff
 
+## Preserve the model's chosen wording in the proof
+
+The [naming experiment](TRAINING_HISTORY.md#naming-and-conditional-proof-feedback)
+selected width 32 on development. Its 43/48 fictional forward matches
+fell to 20/48 on the prose cycle. All 52 in-profile conditional statutory
+outputs failed forward agreement. Use the
+[witness command](guides/uscode_source_coordinates.md#check-the-terms-a-naming-model-actually-emitted)
+on the original generated tokens. In particular, none of the 44 compiled
+statutory disagreements can enter positive feedback. Keep the eight
+unreadable outputs and the 15 out-of-profile sentences visible in
+comparisons. No governing interpretation or review was selected.
+
 ## Keep constitutional occurrences separate from legal effect
 
 [Reopen the three Archives transcripts](guides/uscode_source_coordinates.md#locate-a-constitutional-provision-before-interpreting-it)

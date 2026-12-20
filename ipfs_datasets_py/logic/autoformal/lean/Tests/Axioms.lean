@@ -1724,3 +1724,8 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.Constitution.Archives.concurrency_matters
 #print axioms IPFSLogic.Constitution.Archives.means_matter
 #print axioms IPFSLogic.Constitution.Archives.competence_is_not_performance
+#print axioms IPFSLogic.USCode.Designation.observe
+#print axioms IPFSLogic.USCode.Designation.Observation
+#print axioms IPFSLogic.USCode.Designation.observed
+#print axioms IPFSLogic.USCode.Designation.declined
+#print axioms IPFSLogic.USCode.Designation.restored_source
