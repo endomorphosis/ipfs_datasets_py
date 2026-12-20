@@ -18563,3 +18563,23 @@ The pilot, qualified and calendar builders require the selected command, an obse
 ### Measure sensitivity to tied retrieval scores
 
 The optional query-ranking control enumerates each stored-score tie crossing a selected rank cutoff. Each donor ranking uses one shared choice across recipients. Replaying the retained V3 fictional panel of three protected queries and four eligible training views reproduced the original point results. At rank three the lexical own-query pattern-hit advantage ranges from 33⅓ to 50 percentage points over the saved ties. The raw and learned rate differences stay fixed. The 621 software cases passed locally. The comparison measures structural patterns in saved rankings.
+
+### Require independent meaning review alongside candidate graphs
+
+The V2 and V3 admission owners recognize generated V2, V3 and
+source-bound V4 candidate graphs as supplemental attachments. Each
+graph may accompany the review. It cannot supply the independent
+examination of meaning or governing-definition use on its own.
+Twelve authored cases reproduced false readiness from those graphs.
+All 18 targeted cases passed after the correction, including the
+six supplemental controls. The statutory pilot still awaits review.
+
+### Bind both reported IR aliases before external scoring
+
+The external benchmark resolves both `candidate_ir` and `predicted_ir`
+before it attaches proof or semantic scores to a complete output.
+An explicit null or an empty object still means absence. A boolean,
+zero, empty string or empty list alongside a competing result now
+causes a refusal. Eight cases reproduced measured acceptance from
+those conflicting inputs. All 681 external benchmark and promotion
+cases passed locally after the correction.

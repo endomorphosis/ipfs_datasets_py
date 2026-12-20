@@ -2526,6 +2526,50 @@ def test_corpus_handoffs_require_separate_review_process_evidence(
     _assess_review_attachment(sibling, case, domain, "corpus-handoff", raw, placement, blocker)
 
 
+@pytest.fixture(scope="module", params=("v2", "v3", "v4"))
+def reviewed_candidate_graph_document(request, sibling, v2_saved, mixed_base):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+
+    domain = request.param
+    owner, case = (legacy, v2_saved[0]) if domain == "v2" else (sibling, mixed_base)
+    args, options = fixture.reviewed_assessment_arguments_v2(owner, case)
+    if domain == "v2":
+        admission = legacy.assess_reviewed_norm_admission_v2(*args, **options)
+        build_graph = graphs.build_reviewed_norm_graph_v2
+    else:
+        admission = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+        build_graph = graphs.build_reviewed_norm_graph_v3
+    options["expected_admission_sha256"] = norm.norm_review_sha256(admission)
+    if domain == "v4":
+        from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+        inputs, _ = request.getfixturevalue("custody_bound_mixed_case")
+        prepared = bindings.prepare_bound_norm_component_v2(**inputs)
+        handoff = {"report": prepared, "expected_report_sha256": norm.norm_review_sha256(prepared),
+                   "preparation_inputs": inputs}
+        options.update(bound_component_inputs=handoff,
+                       expected_bound_component_inputs_sha256=bindings.bound_norm_component_inputs_sha256(handoff))
+        build_graph = graphs.build_reviewed_source_bound_norm_graph_v4
+    graph = build_graph(admission, *args, **options)
+    assert graph["schema"] == f"legal-corpus-reviewed-norm-candidate-graph/{domain}"
+    assert graph["graph"]["admitted"] is graph["graph"]["formalized"] is False
+    return json.dumps(graph, ensure_ascii=False, indent=1).encode("utf-8-sig")
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("placement", "blocker"), (
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+))
+def test_candidate_graph_requires_separate_meaning_review_evidence(
+        sibling, v2_saved, mixed_case, reviewed_candidate_graph_document, domain, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, "candidate-graph", reviewed_candidate_graph_document,
+                              placement, blocker)
+
+
 @pytest.fixture(scope="module")
 def structural_review_intake_documents(tmp_path_factory):
     from tests.unit.logic.autoformal import test_legal_review_admission as intake_fixture

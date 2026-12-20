@@ -1655,6 +1655,12 @@ The saved packet result carries those observations for the promotion
 gate to check. Legacy predictions without these fields retain their
 existing evidence requirements.
 
+Before scoring a complete prediction, the evaluator reconciles the
+`candidate_ir` and `predicted_ir` fields. Null and an empty object
+retain their meaning as absence. Any other supplied value participates
+in the comparison. Conflicting payloads stop scoring before proof or
+semantic results are attached to the selected output.
+
 For exact result replay, call `report.promotion_selection()` on the original
 trusted evaluation and keep its return value independently. Supply that
 value as `expected_external_benchmark` to the gate. Its optional
@@ -1737,6 +1743,10 @@ The check recognizes top-level declaration schemas and compares whole
 documents by canonical hash, including differently formatted JSON copies. A separate review record
 can still cite those inputs. Opaque attachments retain their existing
 identity checks. A passing check alone cannot establish legal accuracy.
+
+Generated V2, V3 and source-bound V4 candidate graphs are supplemental
+attachments in this check. Independent examination of meaning and
+governing-definition use still needs its own evidence.
 
 Source review establishes what was submitted about the source. The V2
 and V3 norm checks require separate evidence of the review of meaning.

@@ -394,6 +394,27 @@ def test_external_benchmark_requires_one_unambiguous_predicted_ir(alias):
         assert evaluate_external_legal_expert_benchmark((packet,), [prediction]).accepted
 
 
+@pytest.mark.parametrize("valid_field", ["candidate_ir", "predicted_ir"])
+@pytest.mark.parametrize("malformed", [False, 0, "", []],
+                         ids=["boolean", "zero", "string", "list"])
+def test_external_benchmark_rejects_malformed_ir_alias_next_to_valid_output(valid_field, malformed):
+    packet = _packets()[0]
+    prediction = _prediction(packet)
+    authored = prediction.pop("candidate_ir")
+    other_field = "predicted_ir" if valid_field == "candidate_ir" else "candidate_ir"
+    prediction[valid_field] = authored
+
+    for absent in (None, {}):
+        assert evaluate_external_legal_expert_benchmark(
+            [packet], [{**prediction, other_field: absent}]
+        ).accepted
+
+    with pytest.raises(LegalIRExternalBenchmarkError, match="conflicting predicted IR aliases"):
+        evaluate_external_legal_expert_benchmark(
+            [packet], [{**prediction, other_field: malformed}]
+        )
+
+
 def test_external_benchmark_selection_distinguishes_equal_scores_for_different_outputs():
     import hashlib
     import json

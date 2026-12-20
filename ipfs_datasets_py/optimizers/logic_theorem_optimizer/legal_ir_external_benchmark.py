@@ -988,10 +988,14 @@ def _evaluate_packet(
             prediction_digest=prediction_digest,
         )
 
-    primary_ir, alternate_ir = prediction.get("candidate_ir"), prediction.get("predicted_ir")
-    if primary_ir and alternate_ir and _stable_digest(primary_ir) != _stable_digest(alternate_ir):
+    candidate_ir = prediction.get("candidate_ir")
+    alternate_ir = prediction.get("predicted_ir")
+    # Null and an empty object are the legacy absence markers for these aliases.
+    if candidate_ir is None or candidate_ir == {}:
+        candidate_ir = alternate_ir
+    elif (alternate_ir is not None and alternate_ir != {}
+            and _stable_digest(candidate_ir) != _stable_digest(alternate_ir)):
         raise LegalIRExternalBenchmarkError("conflicting predicted IR aliases")
-    candidate_ir = primary_ir or alternate_ir
     family_score, family_detail, family_blocks = _family_score(packet, prediction)
     proof_score, proof_detail, proof_blocks = _proof_score(packet, prediction, candidate_ir)
     decompiler_score, decompiler_detail, decompiler_blocks = _decompiler_score(packet, prediction)
