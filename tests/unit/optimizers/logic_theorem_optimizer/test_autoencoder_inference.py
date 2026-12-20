@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+# Load the callback owner's reservation type before any test replaces the host type.
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_candidate_qualification as qualification
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_training_worker import SampleRecord
@@ -1190,7 +1192,6 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
     import stat
     import time
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_invocation_contracts as contracts
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
 
     facts = reviewed_physical_owner
     cli = _reviewed_physical_cli(monkeypatch)
@@ -1297,7 +1298,6 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
 
 
 def test_reviewed_inference_scheduled_parent_check_also_covers_its_source_tick(reviewed_physical_owner, monkeypatch):
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
 
     facts = reviewed_physical_owner
     cli = _reviewed_physical_cli(monkeypatch)
@@ -1329,7 +1329,6 @@ def test_reviewed_inference_scheduled_parent_check_also_covers_its_source_tick(r
 
 @pytest.mark.parametrize("observed", [True, False])
 def test_reviewed_inference_retains_typed_cuda_pressure_after_reaping(reviewed_physical_owner, monkeypatch, observed):
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
 
     facts = reviewed_physical_owner
     cli = _reviewed_physical_cli(monkeypatch)
@@ -1360,7 +1359,6 @@ def test_reviewed_inference_retains_typed_cuda_pressure_after_reaping(reviewed_p
 
 
 def test_reviewed_inference_original_private_native_cancellation_stops_before_asset_ack(reviewed_physical_owner, monkeypatch):
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
     facts = reviewed_physical_owner
     cli = _reviewed_physical_cli(monkeypatch)
     packet = _reviewed_physical_packet(facts)
@@ -5574,7 +5572,6 @@ def test_reviewed_v12_parent_uses_selected_cuda_spawn_and_ready_contract(tmp_pat
     import subprocess
     import time
     from dataclasses import asdict
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process_worker as bootstrap
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_invocation as invocation
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_resources as resources
