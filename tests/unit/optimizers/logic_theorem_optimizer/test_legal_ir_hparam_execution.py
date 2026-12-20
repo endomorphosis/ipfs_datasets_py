@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import sys
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +33,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_hparam_executi
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_hparam_scheduler import (
     DEFAULT_REQUIRED_FAMILIES,
 )
+from ipfs_datasets_py.optimizers.logic_theorem_optimizer import uscode_modal_daemon_runner as daemon
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.uscode_modal_daemon_runner import (
     _configured_validation_canary_indices,
     build_uscode_modal_daemon_arg_parser as build_daemon_parser,
@@ -211,7 +214,8 @@ def test_seed_confidence_is_conservative_and_baseline_bound() -> None:
     assert confidence["ir_cross_entropy_loss"]["baseline_lower_bound"] == 0.5
 
 
-def test_trial_command_is_cuda_only_seeded_and_warm_started(tmp_path: Path) -> None:
+@pytest.fixture
+def cuda_trial_command(tmp_path: Path) -> list[str]:
     profile = FidelityProfile(
         rung_index=0,
         name="unit",
@@ -220,7 +224,7 @@ def test_trial_command_is_cuda_only_seeded_and_warm_started(tmp_path: Path) -> N
         validation_count=1,
         max_sample_text_chars=600,
     )
-    command = _trial_command(
+    return _trial_command(
         python=Path("/venv/python"),
         run_id="candidate-r0-s7",
         seed=7,
@@ -237,8 +241,13 @@ def test_trial_command_is_cuda_only_seeded_and_warm_started(tmp_path: Path) -> N
         warm_state=tmp_path / "baseline.state.json",
         fidelity_profile=profile,
     )
+
+
+def test_trial_command_is_cuda_only_seeded_and_warm_started(cuda_trial_command: list[str]) -> None:
+    command = cuda_trial_command
     joined = " ".join(command)
     assert "--autoencoder-device cuda" in joined
+    assert "--autoencoder-require-cuda" in command
     assert "--sampling-seed 7" in joined
     assert "--duration-seconds 900" in joined
     assert "--max-cycles 1" in joined
@@ -252,6 +261,91 @@ def test_trial_command_is_cuda_only_seeded_and_warm_started(tmp_path: Path) -> N
     assert "--warm-start-state" in command
     assert "--autoencoder-canonical-warm-start off" in joined
     assert "--bridge-loss-adapters modal_frame_logic,deontic_norms" in joined
+
+
+@pytest.mark.parametrize("cuda_available", [False, True])
+def test_trial_child_checks_cuda_before_opening_a_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cuda_trial_command: list[str], cuda_available: bool,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: cuda_available), device=lambda name: name,
+    ))
+
+    class WriterReached(Exception):
+        pass
+
+    def stop_at_writer(*args, **kwargs):
+        raise WriterReached
+
+    monkeypatch.setattr(daemon, "AsyncArtifactWriter", stop_at_writer)
+    if cuda_available:
+        with pytest.raises(WriterReached):
+            daemon.main(cuda_trial_command[3:])
+    else:
+        with pytest.raises(RuntimeError, match="CUDA-only autoencoder device unavailable"):
+            daemon.main(cuda_trial_command[3:])
+        assert not (tmp_path / "workspace").exists()
+
+
+def test_trial_child_refuses_a_cpu_backend_after_cuda_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cuda_trial_command: list[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: True), device=lambda name: name,
+    ))
+    cuda_trial_command = cuda_trial_command[3:]
+    warm_start = cuda_trial_command.index("--warm-start-state")
+    del cuda_trial_command[warm_start:warm_start + 2]
+    writer_closed = []
+    previous_writer = object()
+    previous_signals = {signum: object() for signum in (daemon.signal.SIGINT, daemon.signal.SIGTERM)}
+    signals = previous_signals.copy()
+
+    monkeypatch.setattr(daemon, "AsyncArtifactWriter", lambda *args, **kwargs: SimpleNamespace(
+        replay_crash_artifacts=lambda: [], summary=lambda: {}, close=lambda **options: writer_closed.append(options),
+    ))
+    monkeypatch.setattr(daemon._ASYNC_SUMMARY_WRITER, "writer", previous_writer, raising=False)
+    monkeypatch.setattr(daemon.signal, "getsignal", signals.__getitem__)
+    monkeypatch.setattr(daemon.signal, "signal", signals.__setitem__)
+    monkeypatch.setattr(daemon, "save_summary", lambda *args, **kwargs: None)
+    monkeypatch.setattr(daemon, "_compiler_commit", lambda root: "fixture:compiler")
+
+    def construct(*, state, compute_device, **kwargs):
+        assert compute_device == "cuda"
+        return SimpleNamespace(state=state, compute_backend="python_cuda_unavailable")
+
+    def stop_at_cycle_setup(*args, **kwargs):
+        raise AssertionError("CPU backend reached cycle setup")
+
+    monkeypatch.setattr(daemon, "AdaptiveModalAutoencoder", construct)
+    monkeypatch.setattr(daemon, "SnapshotEvaluator", stop_at_cycle_setup)
+    with pytest.raises(RuntimeError, match="CUDA-only autoencoder did not start on CUDA"):
+        daemon.main(cuda_trial_command)
+    assert writer_closed == [{"wait": True, "cancel_pending": True}]
+    assert daemon._ASYNC_SUMMARY_WRITER.writer is previous_writer
+    assert signals == previous_signals
+
+
+@pytest.mark.parametrize("device", ["auto", "python"])
+def test_ordinary_daemon_does_not_require_cuda(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, device: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    class WriterReached(Exception):
+        pass
+
+    def stop_at_writer(*args, **kwargs):
+        raise WriterReached
+
+    monkeypatch.setattr(daemon, "AsyncArtifactWriter", stop_at_writer)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: pytest.fail("ordinary startup queried CUDA")),
+    ))
+    with pytest.raises(WriterReached):
+        daemon.main(["--run-id", "ordinary-backend", "--autoencoder-device", device])
 
 
 def test_fidelity_profiles_are_nested_and_finish_on_full_task117_holdout() -> None:

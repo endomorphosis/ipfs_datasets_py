@@ -793,6 +793,7 @@ def _trial_command(
         "0",
         "--autoencoder-device",
         "cuda",
+        "--autoencoder-require-cuda",
         "--autoencoder-bridge-workers",
         "2",
         "--autoencoder-metric-bridge-adapters",
