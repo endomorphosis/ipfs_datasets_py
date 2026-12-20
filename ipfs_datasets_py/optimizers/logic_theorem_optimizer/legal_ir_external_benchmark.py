@@ -1659,8 +1659,16 @@ def _measured_validity(
             outcomes[unavailable] += 1
         elif (semantic.get("complete") is True and semantic.get("missing_metrics") == []
               and semantic.get("evidence_sources") == ["computed_ir_pair"]):
+            facets = _mapping(semantic.get("scores"))
+            if set(facets) != set(SEMANTIC_EQUIVALENCE_METRICS) or any(
+                    type(value) not in (int, float) or not 0 <= value <= 1 for value in facets.values()):
+                raise LegalIRExternalBenchmarkError("complete semantic pair requires every measured facet score")
+            score = min(facets.values())
+            reported = (semantic.get("minimum_score"), _mapping(row.get("scores")).get("semantic_equivalence"))
+            if any(type(value) not in (int, float) or value != score for value in reported):
+                raise LegalIRExternalBenchmarkError("complete semantic pair scores disagree with the measured facet minimum")
             outcomes["complete_measurement"] += 1
-            semantic_scores.append(row["scores"]["semantic_equivalence"])
+            semantic_scores.append(score)
             accepted += int(external_benchmark_acceptance_consistent(row))
         else:
             outcomes["semantic_facets_unmeasured"] += 1

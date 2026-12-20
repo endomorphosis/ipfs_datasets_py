@@ -2672,6 +2672,9 @@ class LeanKernelBackend:
         if not deadline_expired and cancellation is not None:
             cancelled = _tool_is_cancelled(cancellation)
             deadline_expired = time.monotonic() >= request_deadline
+        if not deadline_expired and not cancelled:
+            require_current_policy()
+            deadline_expired = time.monotonic() >= request_deadline
         if deadline_expired:
             status = ResultStatus.TIMEOUT
             reason = "backend request deadline exhausted during final evidence validation"
@@ -2679,7 +2682,6 @@ class LeanKernelBackend:
             status = ResultStatus.ERROR
             reason = "backend request cancelled during final evidence validation"
         else:
-            require_current_policy()
             return outcome
 
         diagnostics.append(reason)

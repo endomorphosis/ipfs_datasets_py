@@ -404,8 +404,14 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
     # Different raw encodings and nonoverlapping spans can still belong to
     # the same reviewed document. Keep the complete extracted view together.
     training_views = {unit["source_version"]["extracted_view"]["sha256"] for unit in training_units}
-    require(training_views.isdisjoint(unit["source_extracted_sha256"] for unit in group["source_units"]),
+    heldout_views = {unit["source_extracted_sha256"] for unit in group["source_units"]}
+    require(training_views.isdisjoint(heldout_views),
              "heldout and TRAIN share a reviewed extracted source view")
+    # An extracted document can also be archived directly as another raw source.
+    heldout_raw = {unit["source_raw_sha256"] for unit in group["source_units"]}
+    require(source_identities["source_raw_sha256"].isdisjoint(heldout_views)
+            and training_views.isdisjoint(heldout_raw),
+            "heldout and TRAIN share reviewed source bytes across raw and extracted views")
 
 
 def _require_disjoint_reviewed_checkpoint_sources_v12(query_receipt, query_admission_inputs,

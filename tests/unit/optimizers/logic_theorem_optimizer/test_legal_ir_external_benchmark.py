@@ -834,6 +834,38 @@ def test_measured_validity_has_no_conditional_rate_without_measured_pairs() -> N
     assert measured["measured_pair_coverage"] == measured["fixed_cohort_validity_score"] == 0
 
 
+@pytest.mark.parametrize("changed", ["headline", "facet_minimum", "missing_facet"])
+def test_saved_measured_validity_requires_consistent_complete_pair_scores(changed):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    selected, control = _packets()
+    prediction = _prediction(selected)
+    candidate = selected.to_dict()["reference_ir"]
+    candidate["rules"][0]["action"] = "withhold notice"
+    prediction["candidate_ir"] = candidate
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, control], [prediction, _prediction(control)],
+    ).to_dict()
+    rows = report["external_validity"]["packet_results"]
+    assert external_benchmark_measurement_mismatches(rows, report) == ()
+
+    changed_row = rows[0]
+    assert not changed_row["accepted"]
+    semantic = changed_row["detail"]["semantic_equivalence"]
+    assert changed_row["scores"]["semantic_equivalence"] == semantic["minimum_score"] < 1
+    if changed == "headline":
+        changed_row["scores"]["semantic_equivalence"] = 1
+        report["measured_validity"]["measured_pair_mean_semantic_score"] = 1
+    elif changed == "facet_minimum":
+        semantic["minimum_score"] = 1
+    else:
+        del semantic["scores"]["obligation_equivalence"]
+
+    assert "measured_validity" in external_benchmark_measurement_mismatches(rows, report)
+
+
 def test_required_round_trip_needs_observation() -> None:
     from dataclasses import replace
 

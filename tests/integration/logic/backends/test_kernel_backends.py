@@ -3471,7 +3471,7 @@ def test_lean_native_result_requires_the_selected_compiler_command(monkeypatch, 
         assert "returned Lean command differs from the selected compiler command" in outcome.receipt.diagnostics
 
 
-@pytest.mark.parametrize("stage", ["receipt", "result", "outcome"])
+@pytest.mark.parametrize("stage", ["receipt", "result", "outcome", "policy"])
 def test_lean_deadline_during_final_evidence_construction_never_grants_proof(monkeypatch, stage):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.backends.kernel import lean
@@ -3502,7 +3502,7 @@ def test_lean_deadline_during_final_evidence_construction_never_grants_proof(mon
             return result
 
         monkeypatch.setattr(lean.LeanKernelBackend, "_build_result", finish_result)
-    else:
+    elif stage == "outcome":
         original = lean.LeanKernelOutcome.__post_init__
 
         def finish_outcome(outcome):
@@ -3512,12 +3512,31 @@ def test_lean_deadline_during_final_evidence_construction_never_grants_proof(mon
                 clock.now = 0.25
 
         monkeypatch.setattr(lean.LeanKernelOutcome, "__post_init__", finish_outcome)
+    else:
+        validate_outcome = lean.LeanKernelOutcome.__post_init__
+        read_policy = lean.LeanKernelBackend.__getattribute__
+        ready_to_publish = False
+
+        def finish_outcome(outcome):
+            nonlocal ready_to_publish
+            validate_outcome(outcome)
+            ready_to_publish = outcome.receipt.accepted
+
+        def finish_policy(backend, name):
+            value = read_policy(backend, name)
+            if name == "axiom_policy_digest" and ready_to_publish and not constructed:
+                constructed.append("policy")
+                clock.now = 0.25
+            return value
+
+        monkeypatch.setattr(lean.LeanKernelOutcome, "__post_init__", finish_outcome)
+        monkeypatch.setattr(lean.LeanKernelBackend, "__getattribute__", finish_policy)
 
     outcome, calls, request = _bound_lean_outcome()
     assert constructed == [stage]
     assert len(calls) == 1  # Existing modeled compiler, never a native process.
     assert request.bounds.timeout_ms == 250
-    assert outcome.result.status is ResultStatus.TIMEOUT
+    assert outcome.result.status is ResultStatus.TIMEOUT, outcome.result.status.value
     assert outcome.receipt.accepted is False
     assert outcome.result.translation_ceiling.value == "bounded"
     assert outcome.result.usage.elapsed_ms >= request.bounds.timeout_ms

@@ -18270,3 +18270,27 @@ Different spans or supplemental metadata still fail validation.
 
 The current-base software regression suites passed 1486 distinct
 cases. The proof and semantic checks use authored or fictional inputs.
+
+### Tie proof and evaluation outcomes to their selected evidence
+
+The Lean adapter samples the effective deadline again after the final
+compiler-policy read. The regression returned a checked proof after that
+read crossed the deadline. It now returns an unaccepted timeout. The
+pinned AArch64 Lean 4.34.1 cache round trip still completes one version
+query and two compilations, with zero native calls for reuse and refusal.
+
+The reviewed corpus consumer rejects a foreign source-version CID in a
+document-only or single-segment named-span split key. Compound historical
+group keys retain their existing interpretation because the legacy wire
+can encode a compound group and a colon-containing span name identically.
+Four signed fictional admission controls cover the newly rejected keys.
+
+Reviewed retrieval keeps identical document bytes on one side of the
+TRAIN and held-out boundary, including when one side cites the raw
+document and the other cites its extracted view.
+
+Saved benchmark replay requires every facet on a complete measured pair.
+The row score and saved semantic minimum must equal the minimum of those
+facets. This also checks rows without accepted output. Three malformed
+saved reports reproduced the mismatch; the external promotion gate uses
+the same replay. Independent statutory review remains pending.

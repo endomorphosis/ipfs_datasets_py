@@ -2345,6 +2345,80 @@ def test_reviewed_producer_screens_detached_formula_with_default_schema(monkeypa
     _check_reviewed_producer_train_annotation(monkeypatch, json.dumps(payload), unrelated=unrelated)
 
 
+@pytest.mark.parametrize("raw_partition", ("train", "holdout", None),
+                         ids=("train-raw", "holdout-raw", "disjoint"))
+def test_reviewed_rich_context_separates_document_bytes_across_source_views(monkeypatch, raw_partition):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    original = mixed.fixture.reviewed_norm_fixture_v2
+    partitions = {"rich-mixed-t": "train", "rich-mixed-q": "holdout"}
+    passages = {
+        "train": "TRAIN officers may record coastal inspections after arrival.",
+        "holdout": "QUERY inspectors must submit a yearly inventory to the inland council.",
+    }
+    shared_document = passages["train"] + "\n§\n" + passages["holdout"]
+
+    def signed_sources(*args, **kwargs):
+        namespace = kwargs["fixture_namespace"]
+        partition = partitions[namespace]
+        texts = [*kwargs["source_texts"][:2], passages[partition]]
+        instrument = "fixture:" + namespace
+        bindings = {}
+        for index, text in enumerate(texts):
+            unit_id = f"{instrument}/unit-{index + 1}"
+            if index != 2 or raw_partition is None:
+                raw, view, profile = text.encode("utf-8"), text, "identity/v1"
+            elif partition == raw_partition:
+                raw, view = shared_document.encode("utf-8"), text
+                profile = "fixture:select-passage/v1"
+            else:
+                raw, view = shared_document.encode("utf-8-sig"), shared_document
+                profile = "fixture:utf8-sig/v1"
+            assert text in raw.decode("utf-8-sig")
+            start = view.index(text)
+            end = start + len(text)
+            raw_sha = hashlib.sha256(raw).hexdigest()
+            view_sha = hashlib.sha256(view.encode("utf-8")).hexdigest()
+            version = corpus_source.build_source_version(
+                source_id=unit_id, release_id=instrument, edition="fictional-edition-1",
+                provision_id=unit_id, raw_bytes=raw, expected_raw_sha256=raw_sha,
+                extracted_text=view, expected_extracted_sha256=view_sha,
+                extraction_profile=profile, normalization_profile="identity/v1", media_type="text/plain")
+            occurrence = corpus_source.build_source_occurrence(
+                version, expected_raw_sha256=raw_sha, extracted_text=view,
+                expected_extracted_sha256=view_sha, start_char=start, end_char=end,
+                start_utf8=len(view[:start].encode("utf-8")), end_utf8=len(view[:end].encode("utf-8")))
+            bindings[unit_id] = dict(source_version=version, occurrence=occurrence,
+                                    raw_bytes=raw, extracted_text=view)
+        return original(*args, **dict(kwargs, source_texts=texts, source_bindings=bindings))
+
+    monkeypatch.setattr(mixed.fixture, "reviewed_norm_fixture_v2", signed_sources)
+    _, options, populations, _, components = evaluation._rich_v3_heldout_case(defer_heldout_check=True)
+    train, heldout = (components[key]["declaration"]["units"][2]["source_version"]
+                      for key in ("train", "holdout"))
+    train_raw, heldout_raw = (source["raw_artifact"]["sha256"] for source in (train, heldout))
+    train_view, heldout_view = (source["extracted_view"]["sha256"] for source in (train, heldout))
+    assert train_raw != heldout_raw and train_view != heldout_view
+    assert (train_raw == heldout_view) is (raw_partition == "train")
+    assert (heldout_raw == train_view) is (raw_partition == "holdout")
+    assert populations["train"][2]["source_text"] != populations["holdout"][2]["source_text"]
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    if raw_partition is None:
+        evaluation._producer_evaluate(options, producer)
+        assert len(calls) == 1
+    else:
+        with pytest.raises(ValueError, match="heldout and TRAIN share reviewed source bytes across raw and extracted views"):
+            evaluation._producer_evaluate(options, producer)
+        assert calls == []
+
+
 def _check_reviewed_producer_train_annotation(monkeypatch, text, *, unrelated):
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
