@@ -80,3 +80,4 @@ import IPFSLogic.Constitution.Concordance
 import IPFSLogic.Constitution.Ratification
 import IPFSLogic.Constitution.Repeal
 import IPFSLogic.Constitution.Archives
+import IPFSLogic.Constitution.Ballot
