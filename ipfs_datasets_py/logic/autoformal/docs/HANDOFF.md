@@ -16349,3 +16349,20 @@ The current source revision and source binding checks now reconcile supplied evi
 The statutory scope binder now checks whether a recorded qualifier is local to a rule or attached to a statement. Identical affected-rule sets are insufficient to move a condition, exception or temporal qualifier from a rule to a statement around that single rule. Undetermined attachments retain their existing declaration-only status. The 210 local scope binder, canonical statement and bridge cases passed.
 
 V15 saved evaluation now reopens the v2 tokenizer recipe pinned by the managed CUDA SmolLM2 profile. The v1 recipe remains supported by the earlier V12 path. The pinned tokenizer replay covered three complete, target-free held-out inputs under both conditioning layouts. All six fit the 8,192-position input bound. The frozen D844 inputs record tokenizer preparation only. A future CUDA fit still requires a checkpoint and operator selection with the applicable source identities.
+
+### Reduce redundant scheduler reads during decoder supervision
+
+The existing scheduler now decodes a read-only observation once under its
+process lock when that lock already exists. It still validates the state
+before creating a missing lock. The reviewed parent checks cancellation
+before local work and again before acknowledgement, with an additional
+check immediately after an actual heartbeat. Both paths still observe
+newly revoked custody. The contention controls distinguish root preflight,
+which expires before a waiter exists, from child acquisition, which keeps
+an unresolved cleanup receipt. The combined 317 scheduler and callback
+tests passed locally. A matched six-pair private scheduler
+benchmark measured about 42 percent less CPU time per polling batch.
+Six matched pairs through the existing callback socket and authored
+scheduler state used about 30 percent less CPU time on the mixed sequence.
+The source passes and acknowledgements matched. GPU decoder wall time
+remains unmeasured for this change.

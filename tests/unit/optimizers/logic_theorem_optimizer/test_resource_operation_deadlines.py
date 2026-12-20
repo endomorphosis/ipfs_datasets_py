@@ -133,23 +133,48 @@ def test_try_acquire_keeps_legacy_timeout_none(tmp_path):
         occupied.release()
 
 
-def test_real_contended_try_acquire_preserves_pending_cleanup(tmp_path):
-    current=scheduler(tmp_path)
+def test_real_contended_root_preflight_expires_before_a_waiter_exists(tmp_path):
+    current = scheduler(tmp_path)
+    original = current.state_path.read_bytes()
     with current.lock_path.open('a+') as blocker:
-        fcntl.flock(blocker,fcntl.LOCK_EX)
-        now=time.monotonic()
+        fcntl.flock(blocker, fcntl.LOCK_EX)
+        now = time.monotonic()
         try:
             with pytest.raises(sdk.ResourceAdmissionDeadlineError) as caught:
-                with sdk.resource_admission_deadline(work_deadline_monotonic=now+0.04,native_deadline_monotonic=now+0.10):
-                    current.try_acquire('proof',memory_mb=1)
-            assert caught.value.resource_admission_cleanup_pending is True
-            assert caught.value.resource_admission_scheduler is current
-            assert caught.value.resource_admission_waiter_id
+                with sdk.resource_admission_deadline(
+                    work_deadline_monotonic=now + 0.04, native_deadline_monotonic=now + 0.10,
+                ):
+                    current.try_acquire('proof', memory_mb=1)
+            assert not hasattr(caught.value, 'resource_admission_waiter_id')
         finally:
-            fcntl.flock(blocker,fcntl.LOCK_UN)
+            fcntl.flock(blocker, fcntl.LOCK_UN)
+    assert current.state_path.read_bytes() == original
+    assert current.active_leases() == []
+
+
+def test_real_contended_child_try_acquire_preserves_pending_cleanup(tmp_path):
+    current = scheduler(tmp_path)
+    parent = current.acquire('proof', memory_mb=1, timeout=0)
+    try:
+        with current.lock_path.open('a+') as blocker:
+            fcntl.flock(blocker, fcntl.LOCK_EX)
+            now = time.monotonic()
+            try:
+                with pytest.raises(sdk.ResourceAdmissionDeadlineError) as caught:
+                    with sdk.resource_admission_deadline(
+                        work_deadline_monotonic=now + 0.04, native_deadline_monotonic=now + 0.10,
+                    ):
+                        current.try_acquire('proof', memory_mb=1, parent_lease=parent)
+                assert caught.value.resource_admission_cleanup_pending is True
+                assert caught.value.resource_admission_scheduler is current
+                assert caught.value.resource_admission_waiter_id
+            finally:
+                fcntl.flock(blocker, fcntl.LOCK_UN)
+    finally:
+        assert parent.release()
     # A fresh read does not retroactively reclassify the retained unknown error.
     assert caught.value.resource_admission_cleanup_pending is True
-    assert current.active_leases()==[]
+    assert current.active_leases() == []
 
 
 def test_heartbeat_start_failure_retains_unknown_thread_custody(tmp_path,monkeypatch):

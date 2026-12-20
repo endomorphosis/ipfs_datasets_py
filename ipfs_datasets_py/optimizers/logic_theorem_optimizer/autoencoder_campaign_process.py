@@ -619,7 +619,7 @@ class _ReviewedParentCallbackServer:
         if time.monotonic() >= self._next_heartbeat:
             _require(owner.heartbeat(), "original reviewed callback heartbeat lost")
             self._next_heartbeat = time.monotonic() + 1.0
-        _require(not owner.cancelled, "original reviewed callback native custody cancelled after heartbeat")
+            _require(not owner.cancelled, "original reviewed callback native custody cancelled after heartbeat")
         local_check = getattr(owner, "check_limits", None)
         if self._cuda_observer is not None:
             # The SDK observer continues sampling when a parent callback blocks.

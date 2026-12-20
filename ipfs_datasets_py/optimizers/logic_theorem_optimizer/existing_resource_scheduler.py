@@ -149,12 +149,21 @@ class _PinnedGlobalResourceScheduler(native.GlobalResourceScheduler):
             _need(_parents(self.state_path) == self._parents, "native scheduler directory identity changed")
             _need(all(hashlib.sha256(path.read_bytes()).hexdigest() == digest
                       for path, digest in self._sources.items()), "native scheduler producer source changed")
-            # Read before opening the lock so missing state never creates a
-            # directory or lock. Read again while holding the native lock.
-            _read(self.state_path, require_current=False)
             flags = os.O_NOFOLLOW | os.O_NONBLOCK
-            flags |= os.O_RDONLY if strict_existing else os.O_CREAT | os.O_RDWR
-            descriptor = os.open(self.lock_path, flags, 0o600)
+            flags |= os.O_RDONLY if strict_existing else os.O_RDWR
+            if persist:
+                # Validate state before any lock creation on the write path.
+                _read(self.state_path, require_current=False)
+                descriptor = os.open(self.lock_path, flags | os.O_CREAT, 0o600)
+            else:
+                try:
+                    descriptor = os.open(self.lock_path, flags)
+                except FileNotFoundError:
+                    if strict_existing:
+                        raise
+                    # Validate state before creating a missing sibling lock.
+                    _read(self.state_path, require_current=False)
+                    descriptor = os.open(self.lock_path, flags | os.O_CREAT, 0o600)
             try:
                 info = os.fstat(descriptor)
                 _need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "unaliased native scheduler lock required")

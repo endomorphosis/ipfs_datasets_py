@@ -734,6 +734,69 @@ def test_reviewed_parent_callback_checks_cancel_every_request_while_heartbeat_is
     assert channel.server.observation()["acknowledged_requests"] == 2
 
 
+def test_reviewed_parent_callback_checks_cancel_around_actual_heartbeats(reviewed_callback_channel, monkeypatch):
+    channel = reviewed_callback_channel
+    original_cancelled = type(channel.owner).cancelled.fget
+
+    def observed_cancelled(owner):
+        channel.events.append("cancel")
+        return original_cancelled(owner)
+
+    monkeypatch.setattr(type(channel.owner), "cancelled", property(observed_cancelled))
+    channel.owner.check_limits = lambda *, full: channel.events.append("local")
+    with_heartbeat = ["source", "cancel", "heartbeat", "cancel", "local", "source", "cancel"]
+    without_heartbeat = ["source", "cancel", "local", "source", "cancel"]
+
+    _reviewed_callback_roundtrip(channel)
+    assert channel.events == with_heartbeat
+    channel.events.clear()
+    _reviewed_callback_roundtrip(channel)
+    assert channel.events == without_heartbeat
+
+    channel.clock[0] += 1
+    channel.events.clear()
+    _reviewed_callback_roundtrip(channel)
+    assert channel.events == with_heartbeat
+
+
+@pytest.mark.parametrize("boundary", ["heartbeat", "local", "source"])
+def test_reviewed_parent_callback_refuses_revocation_during_guard(reviewed_callback_channel, boundary):
+    channel = reviewed_callback_channel
+
+    def revoke():
+        channel.owner._lease.cancelled = True
+
+    if boundary == "heartbeat":
+        def heartbeat():
+            revoke()
+            return True
+
+        channel.owner.heartbeat = heartbeat
+        channel.owner.check_limits = lambda *, full: pytest.fail("checked limits after heartbeat revocation")
+        match = "cancelled after heartbeat"
+    else:
+        _reviewed_callback_roundtrip(channel)
+        channel.events.clear()
+        if boundary == "local":
+            channel.owner.check_limits = lambda *, full: revoke()
+        else:
+            def check_source():
+                channel.events.append("source")
+                if channel.events.count("source") == 2:
+                    revoke()
+
+            channel.source[0] = check_source
+        match = "custody changed after local checks"
+
+    acknowledged = channel.server.observation()["acknowledged_requests"]
+    channel.peer.sendall(module.canonical(_reviewed_callback_frame(channel)) + b"\n")
+    with pytest.raises(RuntimeError, match=match):
+        channel.server.poll()
+    assert channel.server.observation()["acknowledged_requests"] == acknowledged
+    assert channel.peer.recv(1024) == b""
+    assert channel.owner._entered
+
+
 def test_reviewed_parent_callback_sdk_guard_and_local_check_never_request_global_census(reviewed_callback_channel, monkeypatch):
     channel = reviewed_callback_channel
     observed = []
