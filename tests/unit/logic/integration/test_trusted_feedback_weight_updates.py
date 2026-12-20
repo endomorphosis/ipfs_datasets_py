@@ -3412,6 +3412,84 @@ def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, s
     assert target.matches(offered) is allowed
 
 
+@pytest.mark.parametrize("fixture_sources", [True, False], ids=["fixture-source", "reviewed-source"])
+@pytest.mark.parametrize("entrypoint", ["project", "saved"])
+def test_checked_feedback_keeps_explicit_fixture_result_out_of_reviewed_source_use(
+    samples, monkeypatch, fixture_sources, entrypoint,
+):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrustError,
+        build_legal_ir_proof_feedback_record,
+    )
+    from ipfs_datasets_py.logic.ir_core.provenance import SourceReviewStatus
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
+    from tests.unit.logic.legal_ir import test_proof_cache as proof_fixture
+
+    # Exercise the saved wire shape of a native identity without running Lean.
+    # The result itself is still explicitly marked fixture-only.
+    original_identity = proof_fixture._fictional_native_identity
+    monkeypatch.setattr(proof_fixture, "_fictional_native_identity", lambda **options: replace(
+        original_identity(**options), observation_kind="bounded_native_version_probe",
+    ))
+    original_toolchain = proof_fixture._fictional_cache_toolchain
+    monkeypatch.setattr(proof_fixture, "_fictional_cache_toolchain", lambda: replace(
+        original_toolchain(), command_template="{lean} --json {source_file}",
+    ))
+    sample, _ = samples
+    versions = _versions()
+    template, target = _current_feedback_fixture(sample, versions)
+    artifact = proof_fixture._legal_artifact(sample)
+    if not fixture_sources:
+        source_map = replace(artifact.source_map, sources=tuple(
+            replace(source, review_status=SourceReviewStatus.HUMAN_REVIEWED)
+            for source in artifact.source_map.sources
+        ))
+        artifact = replace(artifact, source_map=source_map)
+    artifact, receipt, binding, context = proof_fixture._bound_fixture(
+        sample=sample, artifact=artifact, obligation_id=target.obligation_id,
+    )
+    proof = LegalProofRecord.build(
+        artifact, profile="fictional-bound", jurisdiction="fictional",
+        theorem_receipts=(receipt,), proof_bindings=(binding,),
+    )
+    payload = binding["result"]["payload"]
+    assert payload["fixture_only"] is True
+    assert payload["kernel_receipt"]["native_identity"]["observation_kind"] == "bounded_native_version_probe"
+    obligation, = artifact.proof_obligations
+    assert proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id) == (receipt,)
+    target = replace(target, legal_proof_record=proof, formal_obligation_sha256=obligation.digest,
+                     expected_legal_proof_digest=proof.content_digest, expected_artifact_digest=artifact.digest,
+                     expected_proof_receipt_digest=receipt.digest, expected_feedback_record_id="")
+
+    # A positive record may have been retained before the current use check.
+    receipt_id = "protocol-proof-sha256:" + receipt.digest
+    offered = replace(
+        template, record_id="", receipt_ids=(receipt_id,), obligation_digest=target.obligation_digest,
+        kernel_reconstruction=replace(template.kernel_reconstruction, receipt_id=receipt_id),
+    )
+    offered = LegalIRProofFeedbackRecord.from_dict(
+        replace(offered, record_id=offered.expected_record_id).to_dict(),
+    )
+    target = replace(target, expected_feedback_record_id=offered.record_id)
+
+    def project():
+        return build_legal_ir_proof_feedback_record(
+            obligation, training_target=target, semantic_slots={"exception": "present"},
+            evidence_ids=("proof-feedback-evidence",), versions=versions,
+            partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
+        )
+
+    if entrypoint == "saved":
+        assert target.matches(offered) is fixture_sources
+    elif fixture_sources:
+        assert project() == offered
+    else:
+        with pytest.raises(ProofFeedbackTrustError, match="fixture-only"):
+            project()
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 def test_checked_feedback_uses_claim_on_selected_receipt_only(samples, reverse):
     """Two claims can have the same artifact, obligation, source and display ID."""

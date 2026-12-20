@@ -16173,3 +16173,31 @@ precedent out of the existing retrieval selection at its recorded effective
 boundary. Local controls cover both dates before, on and after the transition,
 with existing conservative handling for undated links. The cases use
 fictional records.
+
+### Rebind an explicitly selected recreated validation storage root
+
+The existing storage administrator can now plan an inode rebind for a
+recreated directory on the same path and device. An explicit apply checks
+the old and replacement pins, the idle scheduler and stopped owner groups.
+It saves the exact original ledger before changing the single root identity.
+All reservations and attempt history remain charged. Remaining capacity
+shortfalls are reported and still prevent ordinary admission. The local
+storage cohorts passed 316 checks. A read-only check on the current host
+refused while the scheduler was active and left the ledger byte-identical.
+
+Four existing local workflow cases passed on installed AArch64 Lean 4.34.1.
+The owner recorded five version queries and ten compiler calls, six accepted
+axiom-free propositions, three expected type errors and a proof-dependency
+refusal after compilation. The compiler processes and Source lease closed.
+The run used fictional fixtures.
+
+Positive proof feedback for a human-reviewed source now refuses an explicitly
+fixture-only result even when the receipt has a Native toolchain identity.
+The focused tests cover both initial projection and matching an older saved
+positive record. They use fictional packets and preserve the all-fixture path.
+
+A model-free replay matched all 34 retained fields of the saved Qwen
+comparison. Each arm kept three enrolled cases and reproduced zero complete
+exact outputs. Source-only rows stopped at the output limit, and rows with
+reviewed TRAIN context stopped at the time limit. The retained cohort is
+fictional. This adds no new model run or checkpoint transition.

@@ -187,6 +187,131 @@ def test_normal_native_reader_refuses_old_limit_then_accepts_explicit_successor(
     assert not helper._entered
 
 
+@pytest.fixture
+def recreated_root(case):
+    target = case["roots"][0]
+    old_root = case["data"]["roots"][0]
+    archived = case["root"] / "earlier-scratch-evidence"
+    target.rename(archived)
+    target.mkdir()
+    new_root = resources._root_identity(target)
+    assert old_root["device"] == new_root["device"] and old_root["inode"] != new_root["inode"]
+    case["rebind"] = dict(
+        roots=case["roots"], recorded_root=old_root, replacement_root=new_root,
+        expected_ledger_sha256=case["args"]["expected_ledger_sha256"],
+        expected_limit_bytes=case["data"]["limit_bytes"],
+        scheduler_state_path=case["args"]["scheduler_state_path"],
+        expected_scheduler_policy_sha256=case["args"]["expected_scheduler_policy_sha256"],
+        expected_source_pins=case["args"]["expected_source_pins"])
+    case["archived_root"] = archived
+    return case
+
+
+def rebind(case, **changes):
+    args = dict(case["rebind"])
+    args.update(changes)
+    return capacity.rebind_recreated_storage_root(case["ledger"], **args)
+
+
+def test_recreated_root_plan_and_exact_apply_preserve_all_outstanding_claims(recreated_root, monkeypatch):
+    case = recreated_root
+    old_bytes = case["ledger"].read_bytes()
+    helper = resources.DaemonResourceReservation(case["ledger"], roots=case["roots"],
+        storage_bytes=1, memory_mb=1, require_existing_ledger=True,
+        storage_limit_bytes=case["rebind"]["expected_limit_bytes"])
+    with pytest.raises(resources.DaemonResourceError, match="storage scope differs"):
+        helper._read()
+    no_authority(monkeypatch)
+    plan = rebind(case)
+    assert plan["applied"] is False and plan["admitted"] is False
+    assert plan["final_prewrite_accounting"]["outstanding_full_reservations_bytes"] == 1200
+    assert case["ledger"].read_bytes() == old_bytes and not case["backup"].exists()
+    applied = rebind(case, apply=True, backup_path=case["backup"])
+    assert applied["applied"] is True and applied["admitted"] is False
+    assert applied["successor_ledger_sha256"] == plan["successor_ledger_sha256"]
+    expected = copy.deepcopy(case["data"])
+    expected["roots"][0] = case["rebind"]["replacement_root"]
+    assert helper._read() == expected
+    assert case["backup"].read_bytes() == old_bytes
+    assert case["scheduler"].state_path.read_bytes() == case["scheduler_bytes"]
+    assert (case["archived_root"] / "ordinary.txt").read_bytes() == b"first"
+
+
+def test_recreated_root_rebind_keeps_the_physical_capacity_refusal(recreated_root, monkeypatch):
+    case = recreated_root
+    monkeypatch.setattr(resources.shutil, "disk_usage",
+        lambda _: SimpleNamespace(free=1000))
+    result = rebind(case, apply=True, backup_path=case["backup"])
+    assert result["applied"] is True
+    assert result["final_prewrite_accounting"]["filesystem_free_insufficient"] is True
+    assert result["final_prewrite_accounting"]["filesystem_free_deficit_bytes"] == 200
+    assert result["admitted"] is False
+    successor = json.loads(case["ledger"].read_bytes())
+    assert successor["reservations"] == case["data"]["reservations"]
+    assert successor["limit_bytes"] == case["data"]["limit_bytes"]
+    holder = resources.DaemonResourceReservation(case["ledger"], roots=case["roots"],
+        storage_bytes=1, memory_mb=1, require_existing_ledger=True,
+        storage_limit_bytes=case["rebind"]["expected_limit_bytes"])
+    with pytest.raises(resources.DaemonResourceError, match="storage reservation capacity exceeded"):
+        holder._account(holder._read(), additional=1)
+
+
+@pytest.mark.parametrize(("damage", "reason"), [
+    ("wrong_recorded", "ledger_scope"), ("wrong_replacement", "replacement_root_changed"),
+    ("different_path", "same_root_path_and_device"), ("different_device", "same_root_path_and_device"),
+    ("additional_root_drift", "ledger_scope"), ("live_owner", "original_owner_present"),
+    ("live_scheduler", "idle_scheduler"),
+])
+def test_recreated_root_refuses_uncertain_identity_or_activity(recreated_root, monkeypatch, damage, reason):
+    case = recreated_root
+    changes = {}
+    if damage == "wrong_recorded":
+        changes["recorded_root"] = {**case["rebind"]["recorded_root"], "inode": 999_999_998}
+    elif damage == "wrong_replacement":
+        changes["replacement_root"] = {**case["rebind"]["replacement_root"], "inode": 999_999_999}
+    elif damage == "different_path":
+        changes["replacement_root"] = resources._root_identity(case["roots"][1])
+    elif damage == "different_device":
+        changes["replacement_root"] = {**case["rebind"]["replacement_root"], "device": 99_999}
+    elif damage == "additional_root_drift":
+        other = case["roots"][1]
+        other.rename(case["root"] / "other-old")
+        other.mkdir()
+    elif damage == "live_owner":
+        owner = next(iter(case["data"]["reservations"].values()))["owner_pid"]
+        monkeypatch.setattr(resources, "_process", lambda pid: {} if pid == owner else None)
+    elif damage == "live_scheduler":
+        path = case["scheduler"].state_path
+        state = json.loads(path.read_bytes())
+        state["leases"]["synthetic-running"] = {"owner_pid": os.getpid(), "lane": "orchestration",
+                                                 "cpu_slots": 1, "memory_mb": 1, "child_process_slots": 1}
+        save(path, state)
+    previous_ledger = case["ledger"].read_bytes()
+    previous_scheduler = case["scheduler"].state_path.read_bytes()
+    with pytest.raises(capacity.StorageCapacityExpansionError, match=reason):
+        rebind(case, backup_path=case["backup"], apply=True, **changes)
+    assert case["ledger"].read_bytes() == previous_ledger and not case["backup"].exists()
+    assert case["scheduler"].state_path.read_bytes() == previous_scheduler
+
+
+def test_recreated_root_changed_during_inventory_refuses_before_backup(recreated_root, monkeypatch):
+    case = recreated_root
+    inventory = resources._inventory
+    selected = case["roots"][0]
+    before = case["ledger"].read_bytes()
+
+    def changed_during_inventory(paths):
+        result = inventory(paths)
+        selected.rename(case["root"] / "replaced-again")
+        selected.mkdir()
+        return result
+
+    monkeypatch.setattr(resources, "_inventory", changed_during_inventory)
+    with pytest.raises(capacity.StorageCapacityExpansionError, match="roots_changed"):
+        rebind(case, apply=True, backup_path=case["backup"])
+    assert case["ledger"].read_bytes() == before and not case["backup"].exists()
+
+
 def test_genuine_native_prior_child_metadata_is_preserved_and_group_checked(case, monkeypatch):
     historical = {"pid": 99_999_990, "birth": "123", "group_observed_dead_at": 1234.5}
     case["data"]["reservations"]["1" * 32]["prior_children"] = [historical]
