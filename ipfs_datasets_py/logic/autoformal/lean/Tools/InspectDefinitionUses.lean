@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.DefinitionUse
+import IPFSLogic.USCode.DefinitionRevision
 
 /- Read the P and C projection of an existing term-applications table.
    Q adds explicit applicability and permits missing observations. Only
@@ -123,6 +123,55 @@ private def explain (rs : List Link) (full : Bool) : Option String := do
     | .undetermined => "open"
   return String.ofList (support.map sign) ++ "\t" ++ tag
 
+/- R checks a complete sequence before emitting any of its answers.
+   Slot identity and body interpretation do not change within a run.
+   The revision counter records changes in the evidence supplied here. -/
+open IPFSLogic.USCode
+
+private def edit (s : String) : Option DefinitionRevision.Edit := do
+  let [v,k,b,a] := s.splitOn ":" | none
+  let [prior] := b.toList | none
+  let [next] := a.toList | none
+  return ⟨← readIndex v, ← readIndex k, ← observation prior, ← observation next⟩
+
+private def issue (s : DefinitionRevision.State) (links : List Link) (scope : Nat)
+    (prior : List DefinitionRevision.Checked) : Option DefinitionRevision.Checked := do
+  let c ← DefinitionRevision.check s links scope 3 <|>
+    DefinitionRevision.check s links scope (3 * links.length + 2)
+  guard (DefinitionRevision.reuse s links scope c == some c.result)
+  guard (c.result == enumerate (DefinitionRevision.reading s links) scope)
+  for old in prior do
+    guard (old.scope == scope && old.revision < s.revision)
+    guard (DefinitionRevision.reuse s links scope old).isNone
+  return c
+
+private def timeline (rs : List Link) (operations : String) : Option String := do
+  let edits ← (operations.splitOn ",").mapM edit
+  guard (0 < edits.length && edits.length ≤ 12)
+  let init := DefinitionRevision.start (rs.map Link.active)
+  let last ← DefinitionRevision.finish init edits
+  let common := rs.map fun r => {r with scope := 0}
+  let scopes := (rs.map Link.scope).eraseDups
+  let mut s := init
+  let mut issued : List (List DefinitionRevision.Checked) := List.replicate scopes.length []
+  let mut shared : List DefinitionRevision.Checked := []
+  let mut log := #[]
+  for transition in none :: edits.map some do
+    if let some e := transition then
+      s ← DefinitionRevision.write s e
+      guard (DefinitionRevision.write s e).isNone
+    let localProofs ← (scopes.zip issued).mapM fun (k,old) => issue s rs k old
+    guard (localProofs.length == scopes.length)
+    let globalProof ← issue s common 0 shared
+    let values := String.ofList (localProofs.map fun c => sign c.result)
+    log := log.push (toString s.revision ++ ":" ++ values ++ ":" ++
+      String.singleton (sign globalProof.result))
+    issued := (localProofs.zip issued).map fun (c,old) => c :: old
+    shared := globalProof :: shared
+  guard (s.revision == last.revision && s.size == last.size && s.revision == edits.length)
+  guard ((List.range s.size).all fun k => s.current k == last.current k)
+  return String.intercalate "," log.toList
+
 private def result (profiles : Array Profile) (line : List String) : Option String := do
   match line with
   | ["C",i,mode,bits] =>
@@ -131,6 +180,9 @@ private def result (profiles : Array Profile) (line : List String) : Option Stri
   | ["Q",i,mode,bits,on] =>
     let p ← profiles[← readIndex i]?
     explain (← instantiate p mode bits on false) false
+  | ["R",i,mode,bits,on,edits] =>
+    let p ← profiles[← readIndex i]?
+    timeline (← instantiate p mode bits on false) edits
   | _ => none
 
 def main (args : List String) : IO Unit := do
@@ -163,3 +215,8 @@ def main (args : List String) : IO Unit := do
 #guard (profile "0:0:1:0").isNone
 #guard (profile "3:0:0:0").isNone
 #guard (profile "0:0:0:0,1:1:1:0").isSome
+
+#guard (edit "0:1:?:1").isSome
+#guard (edit "0:01:1:?").isNone
+#guard (edit "0:1:1:??").isNone
+#guard (edit "0:1:0:1:1").isNone

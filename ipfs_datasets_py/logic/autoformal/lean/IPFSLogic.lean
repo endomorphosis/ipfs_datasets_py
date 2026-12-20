@@ -46,3 +46,4 @@ import IPFSLogic.USCode.Choice
 import IPFSLogic.USCode.Reward
 import IPFSLogic.USCode.DefinitionRollout
 import IPFSLogic.USCode.DefinitionUse
+import IPFSLogic.USCode.DefinitionRevision

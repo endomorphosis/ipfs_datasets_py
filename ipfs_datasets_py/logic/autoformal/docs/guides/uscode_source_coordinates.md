@@ -577,6 +577,64 @@ possible answer. These are sensitivity tests on selected profiles. The
 77,098 unresolved mentions remain outside the query set. There are
 no decisions here about statutory conflict or governing meaning.
 
+## Recheck a definition after evidence changes
+
+[DefinitionRevision](../../lean/IPFSLogic/USCode/DefinitionRevision.lean)
+describes changes in what is known about applicability. Time counts
+changes in supplied evidence. It has no built-in mapping to statutory
+effective dates. The subject, body observations, identity convention and
+ordered clauses stay fixed for a run.
+
+For example, assume the body of an inclusion holds. Start with the
+inclusion active, withdraw that observation, record the inclusion as
+inactive, then restore it. From the Lean project run
+
+```sh
+printf 'P\t0\t2:0:0:0\nR\t0\tendpoint\t1\t1\t0:0:1:?,1:0:?:0,2:0:0:1\n' > change.tsv
+lake env lean --run Tools/InspectDefinitionUses.lean change.tsv
+```
+
+The final column is `0:+:+,1:?:?,2:?:?,3:+:+`. The inclusion forces
+membership at revisions 0 and 3. Without an applicable inclusion
+either membership value is possible here. Withdrawal differs from a
+negative observation in the event history even though the membership
+answers in this case coincide.
+
+An `R` row extends the fields of [a Q row](#query-a-definition-under-partial-evidence)
+with a comma-separated sequence of one to twelve edits of the form
+`revision:slot:before:after`. Revision and slot start at zero. Both
+values must be single characters drawn from `0`, `1` and `?`. The checker
+refuses a mismatched revision, missing slot, incorrect old value or
+unchanged value. Each answer records the current revision, the answers
+by scope and the shared-head answer, separated by colons. Check the
+whole run including the closing count before consuming any rows.
+
+In Lean, `execution` extends a successful finite edit history into a
+TLA behavior that stutters after the final edit. The theorem `dynamics`
+proves the DCEC rule of inertia for both positive and negative
+observations. Withdrawing an observation terminates its fluent without
+establishing its opposite. `known_update` transfers knowledge of an
+event to knowledge of its next-state effect under the supplied
+accessibility relation. It makes no assumption that all agents see it.
+
+The in-memory `Checked` value contains a proof that the exact premises
+gave the answer. Reuse compares those premises, the queried scope,
+slot coverage and the revision. `reuse_valid` proves the current answer.
+`expires_on_change` excludes the old value at all later revisions,
+even after restoring identical premises. This calculation has no
+authority over a durable proof cache, a legal review or a change
+of governing law.
+
+For the 62 archived profiles we took every complete control and
+edited each slot in a separate run. Each of **43,742** runs checked
+the initial answers, withdrawal, inactivation and restoration. All
+174,968 observations matched the earlier Q answers. Lean also compared
+each fresh answer with finite enumeration and checked that each
+earlier proof for that question was refused. This gave 356,304
+current proof checks and 534,456 refusals of earlier proofs. The native command
+reproduced all 5,586 complete controls and refused 36 malformed tables.
+These are hypothetical changes under fixed identity assumptions.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
