@@ -719,6 +719,50 @@ def test_bounded_profile_refuses_unsupported_document_family_or_self_binding(
         prepare(owner, case)
 
 
+@pytest.mark.parametrize("provenance", ["matching", "omitted", "other-definition", "second-use", "extra-span"])
+def test_representative_reference_provenance_agrees_with_first_use(owner, case, provenance):
+    args = case["lookup_inputs"]
+    registry = json.loads(args["registry_raw"])
+    query = json.loads(args["query_raw"])
+    reference = query["reference"]
+    consumer = case["consumer"]["candidate"]
+    first_use, second_use = (
+        row["source_occurrence_cid"]
+        for row in consumer["source_bindings"]
+        if row["role"].startswith("definition_body/")
+    )
+    assert first_use != second_use
+    assert query["source_occurrence_cid"] == first_use
+    if provenance == "omitted":
+        reference.update(source_node_ids=[], span_ids=[])
+    elif provenance == "other-definition":
+        reference["source_node_ids"] = [case["donor"]["candidate"]["definition_record"]["record_cid"]]
+    elif provenance == "second-use":
+        reference["span_ids"] = [second_use]
+    elif provenance == "extra-span":
+        reference["span_ids"].append(second_use)
+    query_raw = wire(query)
+    lookup = resolver.resolve_definition_lookup(registry, query_raw, sha(query_raw))
+    assert lookup["status"] == "resolved"
+    assert lookup["selected_symbol_id"] == case["request"]["donor_symbol"]
+    lookup_raw = wire(lookup)
+    case["lookup_inputs"] = args | {
+        "query_raw": query_raw,
+        "expected_query_sha256": sha(query_raw),
+        "lookup_raw": lookup_raw,
+        "expected_lookup_sha256": sha(lookup_raw),
+        "expected_lookup_cid": lookup["record_cid"],
+    }
+    if provenance in {"matching", "omitted"}:
+        result = prepare(owner, case)
+        assert result["binding_record"]["lookup_cid"] == lookup["record_cid"]
+        assert result["binding_record"]["lookup_source_occurrence_cid"] == first_use
+        assert all(result[key] is False for key in owner.FALSE_FLAGS)
+        return
+    with pytest.raises(ValueError, match="representative reference source provenance"):
+        prepare(owner, case)
+
+
 @pytest.mark.parametrize(
     "damage",
     ["preparation_cid", "omitted_context", "context_transport", "original_ast"],

@@ -171,3 +171,25 @@ direct native-TDFOL AST roundtrip is a specific interface boundary. Its existing
 sorted Lean renderer remains available. Earlier frozen supervisor preparation
 reports retain their original producer bytes and observations; the corrected
 capability map does not rewrite or newly qualify that historical evidence.
+
+
+## Check the preservation of a native TDFOL fragment
+
+For a native fragment with ordered predicates over Object, Agent, Event and
+Time, select `sorted_carriers=True` in `legal_family_routes.prepare_native_fragment`.
+Save the complete returned fragment bytes and record their SHA-256. Pass the
+bytes and that pin to `legal_native_ast_preservation.prepare_native_ast_preservation`
+with the installed Lean toolchain version.
+
+The preparation regenerates the original fragment and emits three kernel
+obligations. They compare the complete native AST value, check that bound
+variables have their declared sorts, and compare the independent denotation
+against the original Lean formula. The quantifiers range over the declared
+carriers, including empty types. The evaluation clock uses Nat. Predicate
+arguments retain their order and explicit term annotations.
+
+The existing `legal_native_ast_preservation_native.build_native_ast_preservation`
+entry point uses the independently pinned preparation and fragment with the
+installed Lake binary. Its receipt covers that formula and the specified
+interpretation. It complements the separate source-evidence and review steps
+required for statutory admission.

@@ -18,6 +18,9 @@ import re
 
 SCHEMA = "legal-native-ast-preservation-preparation/v1"
 PROFILE = "native-unary-boolean-fol-json-value-preservation/v1"
+SORTED_NATIVE_PROFILE = "native-many-sorted-tdfol-json-value-preservation/v1"
+_SORTED_ROUTE_PROFILE = "tdfol-variables-four-sort-deontic/v1"
+_NATIVE_SORT_NAMES = {"Object": "object", "Agent": "agent", "Event": "event", "Time": "time"}
 RELATIONAL_PROFILE = "typed-relational-deontic-native-preservation/v1"
 REVIEWED_SOURCE_USE_BINDING_SCHEMA = "legal-native-reviewed-source-use-binding/v1"
 REVIEWED_SOURCE_USE_IDENTITY_PROFILE = "reviewed-source-use/v1"
@@ -273,14 +276,20 @@ def _preflight(fragment_raw, expected_fragment_file_sha256, toolchain):
     _need(type(value["formula"]) is str and 0 < len(value["formula"].encode()) <= 262144
           and type(value["lean_body"]) is str,
           "exact original native formula and Lean body required")
-    typed, count, symbols = _typed_ast(value["native_ast"])
+    details = value["lowering_details"]
+    sorted_native = type(details) is dict and details.get("profile") == _SORTED_ROUTE_PROFILE
+    if sorted_native:
+        _need(value["family"] == "tdfol", "sorted native preservation requires TDFOL")
+        typed, count, symbols = _relational_native_syntax(value["native_ast"], sorted_native=True)
+    else:
+        typed, count, symbols = _typed_ast(value["native_ast"])
     _pin(value["native_ast_sha256"], "original native AST")
     _need(_sha(_wire(value["native_ast"], MAX_RECORD_BYTES)) == value["native_ast_sha256"],
           "original complete native AST pin differs")
     _pin(value["formula_sha256"], "original native formula")
     _need(_sha(value["formula"].encode()) == value["formula_sha256"],
           "original native formula pin differs")
-    return value, typed, count, symbols
+    return value, typed, count, symbols, sorted_native
 
 
 def _owners():
@@ -431,39 +440,55 @@ def _file(module, imports, body):
 def prepare_native_ast_preservation(fragment_raw: bytes, *,
         expected_fragment_file_sha256, toolchain):
     """Replay the whole original fragment and prepare three kernel obligations."""
-    fragment, typed, count, symbols = _preflight(
+    fragment, typed, count, symbols, sorted_native = _preflight(
         fragment_raw, expected_fragment_file_sha256, toolchain)
     owners = _owners()
     routes, emitter, contracts = owners
     producers = _pins(owners)
     original = routes.prepare_native_fragment(
         family=fragment["family"], formula=fragment["formula"],
-        expected_ast=fragment["native_ast"])
+        expected_ast=fragment["native_ast"],
+        **({"sorted_carriers": True} if sorted_native else {}))
     _need(_wire(original, MAX_FRAGMENT_BYTES) == _wire(fragment, MAX_FRAGMENT_BYTES),
           "entire original native fragment differs from authoritative regeneration")
     actual = _native_value(fragment["native_ast"])
     canonical_fragment = _wire(fragment, MAX_FRAGMENT_BYTES)
+    profile = SORTED_NATIVE_PROFILE if sorted_native else PROFILE
+    semantics = SORTED_NATIVE_SEMANTICS if sorted_native else SEMANTICS
     instance = PROJECT_ROOT + ".Instance" + _sha(_wire({
-        "profile": PROFILE, "original_fragment_file_sha256": expected_fragment_file_sha256,
-        "semantics_sha256": _sha(SEMANTICS.encode()),
+        "profile": profile, "original_fragment_file_sha256": expected_fragment_file_sha256,
+        "semantics_sha256": _sha(semantics.encode()),
     }, MAX_RECORD_BYTES))
     modules = [PROJECT_ROOT + ".Prelude", PROJECT_ROOT + ".Semantics", instance, PROJECT_ROOT]
     imports = {modules[0]: [], modules[1]: [modules[0]],
                instance: [modules[1]], PROJECT_ROOT: [instance]}
     theorems = [instance + "." + name for name in (
         "native_value_exact", "native_ast_closed", "denotation_matches_native")]
+    witness_type = "SortedNativeFormula" if sorted_native else "UnaryFOL"
+    reconstruction = "sortedNativeValue" if sorted_native else "toNativeValue"
+    closed = "sortedNativeClosed" if sorted_native else "closed"
+    if sorted_native:
+        denotation = (
+            "{Object Agent Event Time : Type} "
+            "(i : Interpretation (SortedWitnessEntity Object Agent Event Time) Unit) (t : Nat) :\n"
+            "    sortedNativeDenote i typedNativeAst emptyEnvironment t ↔ formula_0 i t"
+        )
+    else:
+        denotation = (
+            "{Entity Agent : Type} (i : Interpretation Entity Agent) (t : Nat) :\n"
+            "    denote i typedNativeAst emptyEnvironment t ↔ formula_0 i t"
+        )
     body = (fragment["lean_body"]
             + "\n\ndef actualNativeValue : NativeValue := " + actual
-            + "\ndef typedNativeAst : UnaryFOL := " + typed
-            + "\ntheorem native_value_exact : toNativeValue typedNativeAst = actualNativeValue := by\n  rfl\n"
+            + "\ndef typedNativeAst : " + witness_type + " := " + typed
+            + "\ntheorem native_value_exact : " + reconstruction + " typedNativeAst = actualNativeValue := by\n  rfl\n"
             + "#print axioms native_value_exact\n"
-            + "theorem native_ast_closed : closed [] typedNativeAst = true := by\n  decide\n"
+            + "theorem native_ast_closed : " + closed + " [] typedNativeAst = true := by\n  decide\n"
             + "#print axioms native_ast_closed\n"
-            + "theorem denotation_matches_native {Entity Agent : Type} (i : Interpretation Entity Agent) (t : Nat) :\n"
-            + "    denote i typedNativeAst emptyEnvironment t ↔ formula_0 i t := by\n  rfl\n"
+            + "theorem denotation_matches_native " + denotation + " := by\n  rfl\n"
             + "#print axioms denotation_matches_native\n")
     inputs = {
-        "schema": INPUT_SCHEMA, "profile": PROFILE,
+        "schema": INPUT_SCHEMA, "profile": profile,
         "original_fragment_file_sha256": expected_fragment_file_sha256,
         "original_fragment_file_bytes": len(fragment_raw),
         "original_fragment_canonical_sha256": _sha(canonical_fragment),
@@ -475,7 +500,7 @@ def prepare_native_ast_preservation(fragment_raw: bytes, *,
         "lean-toolchain": toolchain + "\n",
         "preservation-inputs.json": _wire(inputs, 4 * MAX_RECORD_BYTES).decode() + "\n",
         modules[0].replace(".", "/") + ".lean": _file(PROJECT_ROOT, [], emitter.PRELUDE),
-        modules[1].replace(".", "/") + ".lean": _file(PROJECT_ROOT, imports[modules[1]], SEMANTICS),
+        modules[1].replace(".", "/") + ".lean": _file(PROJECT_ROOT, imports[modules[1]], semantics),
         instance.replace(".", "/") + ".lean": _file(instance, imports[instance], body),
         PROJECT_ROOT + ".lean": "import " + instance + "\n",
     }
@@ -487,7 +512,7 @@ def prepare_native_ast_preservation(fragment_raw: bytes, *,
                          files[module.replace(".", "/") + ".lean"]) == imports[module],
               "exact closed preservation module imports required")
     manifest = contracts.seal_record({
-        "schema": SCHEMA, "profile": PROFILE, "toolchain": toolchain, "target": "legal",
+        "schema": SCHEMA, "profile": profile, "toolchain": toolchain, "target": "legal",
         "family": fragment["family"],
         "original_fragment_file_sha256": expected_fragment_file_sha256,
         "original_fragment_file_bytes": len(fragment_raw),
@@ -496,23 +521,29 @@ def prepare_native_ast_preservation(fragment_raw: bytes, *,
         "lean_body_sha256": _sha(fragment["lean_body"].encode()),
         "actual_native_lean_value_sha256": _sha(actual.encode()),
         "typed_native_lean_value_sha256": _sha(typed.encode()),
-        "semantics_sha256": _sha(SEMANTICS.encode()),
+        "semantics_sha256": _sha(semantics.encode()),
         "prelude_sha256": _sha(emitter.PRELUDE.encode()),
         "native_ast_node_count": count, "native_predicates": symbols,
         "expected_modules": modules, "module_imports": imports,
         "file_sha256": {name: _sha(text.encode()) for name, text in sorted(files.items())},
         "theorems": theorems,
         "theorem_assumptions": [
-            "Entity and Agent are arbitrary Type carriers; Entity need not be inhabited.",
-            "Predicate meaning is supplied by the unchanged Interpretation.atom parameter at Nat time.",
+            ("Object, Agent, Event and Time are independent arbitrary Type carriers, including empty carriers."
+             if sorted_native else "Entity and Agent are arbitrary Type carriers; Entity need not be inhabited."),
+            ("Predicate argument order, the Nat clock and the O/P/F interpretation are preserved."
+             if sorted_native else "Predicate meaning is supplied by the unchanged Interpretation.atom parameter at Nat time."),
             "The three generated obligations have not been executed or kernel checked during preparation.",
         ],
         "support_profile": {
-            "families": ["fol", "tdfol"], "sort": "null_only",
-            "terms": ["unary_Predicate_argument_Variable"],
-            "formula_nodes": ["Predicate", "UnaryFormula", "BinaryFormula", "QuantifiedFormula"],
-            "operators": ["¬", "∧", "∨", "→", "↔"], "quantifiers": ["∀"],
-            "closed_only": True, "named_lexical_shadowing": True,
+            "families": ["tdfol"] if sorted_native else ["fol", "tdfol"],
+            "sort": list(_NATIVE_SORT_NAMES) if sorted_native else "null_only",
+            "terms": ["ordered_bound_Predicate_argument_Variable"] if sorted_native
+                     else ["unary_Predicate_argument_Variable"],
+            "formula_nodes": ["Predicate", "UnaryFormula", "BinaryFormula", "QuantifiedFormula"]
+                             + (["DeonticFormula"] if sorted_native else []),
+            "operators": ["¬", "∧", "∨", "→", "↔"] + (["O", "P", "F"] if sorted_native else []),
+            "quantifiers": ["∀", "∃"] if sorted_native else ["∀"],
+            "closed_only": True, "named_lexical_shadowing": not sorted_native,
             "ordered_children_preserved": True, "duplicate_subformulas_preserved": True,
             "max_ast_nodes": MAX_AST_NODES, "max_ast_depth": MAX_AST_DEPTH,
         },
@@ -698,9 +729,24 @@ def _lean_list(values):
     return "[" + ", ".join(_string(value) for value in values) + "]"
 
 
-def _relational_native_syntax(value):
+def _relational_native_syntax(value, *, sorted_native=False):
     """Reify the complete supported native value, independently of the emitter."""
     count, predicates = 0, {}
+    binder_sorts = {}
+
+    def identifier(value):
+        if not sorted_native:
+            return _name(value)
+        _need(type(value) is str and 0 < len(value) <= 64 and value.isprintable(),
+              "bounded sorted native identifier required")
+        return value
+
+    def sorted_variable(node):
+        _keys(node, {"node_type", "name", "sort"}, "sorted native variable")
+        _need(node["node_type"] == "Variable", "sorted native Variable required")
+        sort = node["sort"]
+        return identifier(node["name"]), (
+            None if sort is None else _enum(sort, "Sort", _NATIVE_SORT_NAMES))
 
     def visit(node, environment, depth):
         nonlocal count
@@ -711,17 +757,32 @@ def _relational_native_syntax(value):
         kind = node.get("node_type")
         if kind == "Predicate":
             _keys(node, {"node_type", "name", "arguments"}, "relational native predicate")
-            name = _name(node["name"])
+            name = identifier(node["name"])
             arguments = node["arguments"]
             _need(type(arguments) is list and 1 <= len(arguments) <= 8,
                   "bounded ordered native variable arguments required")
-            variables = [_variable(argument) for argument in arguments]
+            if sorted_native:
+                terms = [sorted_variable(argument) for argument in arguments]
+                variables = [name for name, _ in terms]
+            else:
+                variables = [_variable(argument) for argument in arguments]
             count += len(variables)
             _need(count <= MAX_AST_NODES and all(v in environment for v in variables),
                   "free or unbounded relational native variables refused")
-            _need(name not in predicates or predicates[name] == len(variables),
+            if sorted_native:
+                domain = tuple(binder_sorts[variable] for variable in variables)
+                _need(all(sort is None or sort == expected
+                          for (_, sort), expected in zip(terms, domain)),
+                      "sorted native term annotation differs from its binder")
+                _need(predicates.setdefault(name, domain) == domain,
+                      "ordered native predicate sort signature differs")
+                arguments = ", ".join(
+                    "(" + _string(variable) + ", " +
+                    ("none" if sort is None else "some ." + _NATIVE_SORT_NAMES[sort]) + ")"
+                    for variable, sort in terms)
+                return "(.predicate " + _string(name) + " [" + arguments + "])"
+            _need(predicates.setdefault(name, len(variables)) == len(variables),
                   "inconsistent relational predicate arity")
-            predicates[name] = len(variables)
             return "(.predicate " + _string(name) + " " + _lean_list(variables) + ")"
         if kind == "UnaryFormula":
             _keys(node, {"node_type", "operator", "formula"}, "relational native negation")
@@ -736,11 +797,19 @@ def _relational_native_syntax(value):
         if kind == "QuantifiedFormula":
             _keys(node, {"node_type", "quantifier", "variable", "formula"}, "relational native quantifier")
             op = _enum(node["quantifier"], "Quantifier", {"∀", "∃"})
-            name = _variable(node["variable"])
-            _need(name not in environment, "relational binder shadowing refused")
+            if sorted_native:
+                name, sort = sorted_variable(node["variable"])
+                _need(sort is not None and name not in binder_sorts,
+                      "distinct explicitly sorted native binder required")
+                binder_sorts[name] = sort
+                binding = _string(name) + " ." + _NATIVE_SORT_NAMES[sort]
+            else:
+                name = _variable(node["variable"])
+                _need(name not in environment, "relational binder shadowing refused")
+                binding = _string(name)
             count += 1
             _need(count <= MAX_AST_NODES, "bounded relational native AST required")
-            return "(." + ("universal" if op == "∀" else "existential") + " " + _string(name) + " " + visit(
+            return "(." + ("universal" if op == "∀" else "existential") + " " + binding + " " + visit(
                 node["formula"], (name, *environment), depth + 1) + ")"
         if kind == "DeonticFormula":
             _keys(node, {"node_type", "operator", "formula", "agent", "context"}, "relational native modality")
@@ -752,6 +821,120 @@ def _relational_native_syntax(value):
 
     typed = visit(value, (), 0)
     return typed, count, sorted(predicates)
+
+
+SORTED_NATIVE_SEMANTICS = RELATIONAL_SEMANTICS + '''
+
+inductive NativeBinderSort where
+  | object | agent | event | time
+  deriving BEq
+
+def nativeBinderSortName : NativeBinderSort → String
+  | .object => "Object"
+  | .agent => "Agent"
+  | .event => "Event"
+  | .time => "Time"
+
+abbrev NativeWitnessTerm := String × Option NativeBinderSort
+
+inductive SortedNativeFormula where
+  | predicate (name : String) (arguments : List NativeWitnessTerm)
+  | negation (body : SortedNativeFormula)
+  | conjunction (left right : SortedNativeFormula)
+  | disjunction (left right : SortedNativeFormula)
+  | implication (left right : SortedNativeFormula)
+  | equivalence (left right : SortedNativeFormula)
+  | universal (name : String) (sort : NativeBinderSort) (body : SortedNativeFormula)
+  | existential (name : String) (sort : NativeBinderSort) (body : SortedNativeFormula)
+  | modal (operator : String) (body : SortedNativeFormula)
+
+def sortedTermValue (term : NativeWitnessTerm) : NativeValue :=
+  .object [("name", .string term.1), ("node_type", .string "Variable"),
+    ("sort", match term.2 with
+      | none => .null
+      | some sort => enumValue "Sort" (nativeBinderSortName sort))]
+
+def sortedQuantifierValue (operator name : String) (sort : NativeBinderSort)
+    (body : NativeValue) : NativeValue :=
+  .object [("formula", body), ("node_type", .string "QuantifiedFormula"),
+    ("quantifier", enumValue "Quantifier" operator), ("variable", sortedTermValue (name, some sort))]
+
+def sortedNativeValue : SortedNativeFormula → NativeValue
+  | .predicate name terms => .object [("arguments", .array (terms.map sortedTermValue)),
+      ("name", .string name), ("node_type", .string "Predicate")]
+  | .negation body => .object [("formula", sortedNativeValue body),
+      ("node_type", .string "UnaryFormula"), ("operator", enumValue "LogicOperator" "¬")]
+  | .conjunction left right => binaryValue "∧" (sortedNativeValue left) (sortedNativeValue right)
+  | .disjunction left right => binaryValue "∨" (sortedNativeValue left) (sortedNativeValue right)
+  | .implication left right => binaryValue "→" (sortedNativeValue left) (sortedNativeValue right)
+  | .equivalence left right => binaryValue "↔" (sortedNativeValue left) (sortedNativeValue right)
+  | .universal name sort body => sortedQuantifierValue "∀" name sort (sortedNativeValue body)
+  | .existential name sort body => sortedQuantifierValue "∃" name sort (sortedNativeValue body)
+  | .modal operator body => .object [("agent", .null), ("context", .null),
+      ("formula", sortedNativeValue body), ("node_type", .string "DeonticFormula"),
+      ("operator", enumValue "DeonticOperator" operator)]
+
+def nativeWitnessSort (scope : List (String × NativeBinderSort)) (name : String) :
+    Option NativeBinderSort :=
+  (scope.find? (fun entry => entry.1 == name)).map Prod.snd
+
+def sortedNativeClosed (scope : List (String × NativeBinderSort)) : SortedNativeFormula → Bool
+  | .predicate _ terms => terms.all (fun term =>
+      match nativeWitnessSort scope term.1 with
+      | none => false
+      | some sort => term.2.isNone || term.2 == some sort)
+  | .negation body => sortedNativeClosed scope body
+  | .conjunction left right | .disjunction left right | .implication left right | .equivalence left right =>
+      sortedNativeClosed scope left && sortedNativeClosed scope right
+  | .universal name sort body | .existential name sort body =>
+      (nativeWitnessSort scope name).isNone && sortedNativeClosed ((name, sort) :: scope) body
+  | .modal operator body =>
+      (relationalNativeModalKey operator).isSome && sortedNativeClosed scope body
+
+abbrev SortedWitnessEntity (Object Agent Event Time : Type) :=
+  Sum Unit (Sum Object (Sum Agent (Sum Event Time)))
+
+def sortedWitnessDomain (Object Agent Event Time : Type) : NativeBinderSort → Type
+  | .object => Object
+  | .agent => Agent
+  | .event => Event
+  | .time => Time
+
+def sortedWitnessTag {Object Agent Event Time : Type} (sort : NativeBinderSort) :
+    sortedWitnessDomain Object Agent Event Time sort → SortedWitnessEntity Object Agent Event Time :=
+  match sort with
+  | .object => fun value => .inr (.inl value)
+  | .agent => fun value => .inr (.inr (.inl value))
+  | .event => fun value => .inr (.inr (.inr (.inl value)))
+  | .time => fun value => .inr (.inr (.inr (.inr value)))
+
+def sortedNativeDenote {Object Agent Event Time : Type}
+    (i : Interpretation (SortedWitnessEntity Object Agent Event Time) Unit) :
+    SortedNativeFormula → (String → Option (SortedWitnessEntity Object Agent Event Time)) → Nat → Prop
+  | .predicate name terms, environment, t =>
+      match resolveArguments environment (terms.map Prod.fst) with
+      | none => False
+      | some values => i.atom name values t
+  | .negation body, environment, t => ¬ sortedNativeDenote i body environment t
+  | .conjunction left right, environment, t =>
+      sortedNativeDenote i left environment t ∧ sortedNativeDenote i right environment t
+  | .disjunction left right, environment, t =>
+      sortedNativeDenote i left environment t ∨ sortedNativeDenote i right environment t
+  | .implication left right, environment, t =>
+      sortedNativeDenote i left environment t → sortedNativeDenote i right environment t
+  | .equivalence left right, environment, t =>
+      sortedNativeDenote i left environment t ↔ sortedNativeDenote i right environment t
+  | .universal name sort body, environment, t =>
+      ∀ value : sortedWitnessDomain Object Agent Event Time sort,
+        sortedNativeDenote i body (updateEnvironment environment name (sortedWitnessTag sort value)) t
+  | .existential name sort body, environment, t =>
+      ∃ value : sortedWitnessDomain Object Agent Event Time sort,
+        sortedNativeDenote i body (updateEnvironment environment name (sortedWitnessTag sort value)) t
+  | .modal operator body, environment, t =>
+      match relationalNativeModalKey operator with
+      | none => False
+      | some key => i.modal key [] none (fun u => sortedNativeDenote i body environment u) t
+'''
 
 
 def _relational_source_syntax(root, roles):

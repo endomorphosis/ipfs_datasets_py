@@ -18230,3 +18230,29 @@ The dispatch regression previously reached the generic CPU path. All
 34 local policy checks passed after the correction. The selected CUDA
 Python can see one device, but an operator binding for a managed
 SmolLM2 training job is still missing.
+
+
+### Check sorted native TDFOL and keep exact source provenance
+
+The existing native AST preservation entry point now accepts exact
+sorted-carrier TDFOL fragments. A separate Lean witness reconstructs the
+serialized binder and term sorts, checks typed closedness, and compares its
+denotation with the original formula. Bound Object, Agent, Event and Time
+variables and ordered predicate arguments retain their types. O/P/F use the
+interpretation at Nat time. See the sorted native TDFOL section in the
+[relational guide](guides/legal_relational_norm_v1.md#check-the-preservation-of-a-native-tdfol-fragment).
+
+The installed Lean 4.34.1 campaign checked three sorted instances and a
+legacy unary instance. All twelve named obligations had empty axiom
+dependencies. Three additional builds rejected changes to quantifier choice,
+modality and argument order with the original witness intact. The pinned
+native workflow collects exactly 30 cases, including six new cases.
+
+The official and plaintext definition-use paths now check optional reference
+provenance against the selected consumer definition and first-use occurrence.
+External benchmark JSONL intake accepts equivalent coordinate aliases for a
+complete citation span, preserving its selected wire and packet digest.
+Different spans or supplemental metadata still fail validation.
+
+The current-base software regression suites passed 1486 distinct
+cases. The proof and semantic checks use authored or fictional inputs.

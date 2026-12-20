@@ -1276,6 +1276,12 @@ jobs:
 
         preservation_names = {
             "test_installed_lean_legacy_unary_preservation",
+            "test_installed_lean_sorted_native_preservation[deadline]",
+            "test_installed_lean_sorted_native_preservation[event-permission]",
+            "test_installed_lean_sorted_native_preservation[four-carriers]",
+            "test_installed_lean_rejects_sorted_native_meaning_mutation[quantifier]",
+            "test_installed_lean_rejects_sorted_native_meaning_mutation[modality]",
+            "test_installed_lean_rejects_sorted_native_meaning_mutation[argument_order]",
             "test_installed_lean_pointwise_relation_preservation",
             "test_installed_lean_rejects_pointwise_witness_drift[ordered_roles-pointwiseSourceRoles]",
             "test_installed_lean_rejects_pointwise_witness_drift[actor_binder-pointwiseSourceRoot]",

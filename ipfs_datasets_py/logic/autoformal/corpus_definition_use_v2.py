@@ -486,6 +486,7 @@ def _selected_binding(request, donor, consumer, registry, lookup, parent_prepara
     donor_document = donor["source_version"]["source_id"]
     consumer_document = consumer["source_version"]["source_id"]
     target_scope = "document:" + donor_document
+    first_use_occurrence = body[0]["source_occurrence_cid"]
     _need(
         reference["name"] == symbol["source_literal"]
         and reference["symbol_kind"] == "defined_term"
@@ -493,9 +494,14 @@ def _selected_binding(request, donor, consumer, registry, lookup, parent_prepara
         and reference["scope_id"] == "document:" + consumer_document
         and reference["explicit_target_document_id"] == donor_document
         and reference["explicit_scope_id"] == target_scope
-        and lookup["source_occurrence_cid"] == body[0]["source_occurrence_cid"]
+        and lookup["source_occurrence_cid"] == first_use_occurrence
         and lookup["interpretation_cid"] == consumer["report_record"]["record_cid"],
         "representative query must bind exact first use, interpretation and explicit target",
+    )
+    _need(
+        reference["source_node_ids"] in ([], [consumer["definition_record"]["record_cid"]])
+        and reference["span_ids"] in ([], [first_use_occurrence]),
+        "representative reference source provenance differs from the consumer definition or first use",
     )
     table = contracts.load_record_bytes(
         target["table_json"].encode(), expected_sha256=target["table_sha256"]

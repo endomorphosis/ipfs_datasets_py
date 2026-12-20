@@ -53,6 +53,23 @@ def fragment_data(family="fol", formula=None):
             "toolchain": TOOLCHAIN}
 
 
+SORTED_NATIVE_FORMULAS = (
+    "forall officer:Agent, due:Time. Approved(officer, due) -> O(File(officer, due))",
+    "forall officer:Agent. exists decision:Event. Approved(officer, decision) -> P(File(officer, decision))",
+    "forall item:Object. exists actor:Agent. forall event:Event. exists due:Time. "
+    "Record(item, actor:Agent, event, due) -> ¬F(Withhold(due:Time, event, actor, item))",
+)
+
+
+def sorted_native_data(formula):
+    ast = _ast(family_qualification._strict_tdfol(formula)[0])
+    fragment = routes.prepare_native_fragment(
+        family="tdfol", formula=formula, expected_ast=ast, sorted_carriers=True,
+    )
+    return {"fragment": fragment, "fragment_raw": canonical(fragment),
+            "toolchain": TOOLCHAIN}
+
+
 def prepare(data, **overrides):
     return owner.prepare_native_ast_preservation(
         data["fragment_raw"], **({
@@ -74,6 +91,35 @@ def validate(data, preparation, **overrides):
 
 def manifest(preparation):
     return json.loads(preparation.manifest_json)
+
+
+@pytest.mark.parametrize("formula", SORTED_NATIVE_FORMULAS)
+def test_sorted_native_preparation_replays_exact_fragment(formula):
+    data = sorted_native_data(formula)
+    preparation = prepare(data)
+    report = manifest(preparation)
+    assert report["profile"] == "native-many-sorted-tdfol-json-value-preservation/v1"
+    assert report["native_ast_sha256"] == data["fragment"]["native_ast_sha256"]
+    assert report["lean_body_sha256"] == sha(data["fragment"]["lean_body"].encode())
+    assert [name.rsplit(".", 1)[1] for name in report["theorems"]] == [
+        "native_value_exact", "native_ast_closed", "denotation_matches_native",
+    ]
+    assert report["proof_checked"] is False
+    assert validate(data, preparation) == preparation
+    instance = dict(preparation.files)[report["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert data["fragment"]["lean_body"] in instance
+    assert "sortedNativeDenote i typedNativeAst" in instance
+
+
+@pytest.mark.parametrize("field", ["formula", "lean_body", "lowering_details"])
+def test_sorted_native_preparation_refuses_resealed_foreign_field(field):
+    data = sorted_native_data(SORTED_NATIVE_FORMULAS[0])
+    other = sorted_native_data(SORTED_NATIVE_FORMULAS[1])
+    data["fragment"][field] = other["fragment"][field]
+    data["fragment"]["formula_sha256"] = sha(data["fragment"]["formula"].encode())
+    data["fragment_raw"] = canonical(data["fragment"])
+    with pytest.raises(ValueError):
+        prepare(data)
 
 
 @pytest.fixture(scope="module")

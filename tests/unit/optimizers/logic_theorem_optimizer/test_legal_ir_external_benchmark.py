@@ -2652,3 +2652,58 @@ def test_external_benchmark_preserves_legacy_physical_citation_range(surface, sp
     assert coverage["required_anchor_count"] == 2
     assert coverage["reference_span_count"] == 1 + int(valid)
     assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == int(valid) / 2
+
+
+@pytest.mark.parametrize(("primary", "alias", "agrees"), [
+    pytest.param({"start": 0, "end": 17}, {"start": 0, "end": 17}, True, id="identical"),
+    pytest.param({"start": 0, "end": 17}, {"char_start": 0, "char_end": 17}, True, id="legacy-alias"),
+    pytest.param({"start": 0, "end": 17}, {"start": 0, "char_end": 17}, True, id="mixed-alias"),
+    pytest.param({"char_start": 0, "char_end": 17}, {"start": 0, "end": 17}, True, id="legacy-primary"),
+    pytest.param({"start": 0, "end": 17}, {"char_start": 1, "char_end": 17}, False, id="different-range"),
+    pytest.param({"start": 0, "end": 17}, {"char_start": False, "char_end": 17}, False, id="boolean-offset"),
+    pytest.param({"start": 0, "end": 17}, {"char_start": 0, "char_end": 17, "span_id": "other"},
+                 False, id="different-span-id"),
+    pytest.param({"start": 0, "end": 17}, {"start": 0, "char_start": 1, "char_end": 17},
+                 False, id="conflicting-nested-alias"),
+])
+def test_persisted_external_citation_aliases_join_split_and_scored_report(tmp_path, primary, alias, agrees):
+    import json
+
+    packet, control = _packets()
+    primary = {"span_id": "fixture-span", **primary}
+    alias = {"span_id": "fixture-span", **alias}
+    selected = replace(packet, citations=(replace(packet.citations[0], span=primary),))
+    record = selected.to_dict()
+    record["citations"][0]["source_span"] = alias
+    fixture = tmp_path / "benchmarks.jsonl"
+    fixture.write_text(
+        "\n".join(json.dumps(row) for row in (record, control.to_dict())) + "\n",
+        encoding="utf-8",
+    )
+
+    if not agrees:
+        with pytest.raises(LegalIRExternalBenchmarkError, match=r"benchmarks[.]jsonl:1: .*span and source_span"):
+            load_external_expert_benchmark_packets(fixture)
+        return
+
+    loaded, retained = load_external_expert_benchmark_packets(fixture)
+    assert loaded.digest == selected.digest == record["packet_digest"]
+    assert retained.digest == control.digest
+    assert loaded.citations[0].span == primary
+    manifest = external_benchmark_split_manifest([loaded, retained])
+    split_example = next(row for row in manifest.examples if row.sample_id == loaded.packet_id)
+    assert split_example.source_span_key == f"{loaded.source_document_id}:0:17"
+    assert manifest.assignments == {loaded.packet_id: EXTERNAL_TEST_SPLIT, retained.packet_id: EXTERNAL_TEST_SPLIT}
+
+    claim = loaded.citations[0].to_dict()
+    prediction = {**_prediction(loaded), "packet_digest": loaded.digest, "citations": [claim]}
+    report = evaluate_external_legal_expert_benchmark([loaded, retained], [prediction, _prediction(retained)])
+    assert report.benchmark_digest == manifest.config_digest
+    assert report.accepted and [row.packet_id for row in report.packet_results] == [
+        loaded.packet_id, retained.packet_id,
+    ]
+    first, second = [row.to_dict()["source_anchor_counts"] for row in report.packet_results]
+    assert first == {"required_anchor_count": 1, "reference_span_count": 1, "matched_anchor_count": 1}
+    assert second == {"required_anchor_count": 1, "reference_span_count": 1, "matched_anchor_count": 0}
+    coverage = report.to_dict()["source_anchor_coverage"]
+    assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == 0.5

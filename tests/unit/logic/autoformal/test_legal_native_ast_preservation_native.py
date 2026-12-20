@@ -987,11 +987,37 @@ def _assert_installed_lean_preservation(receipt, preparation, executable, binari
     assert observed["compiled_modules"] == manifest["expected_modules"]
     assert len(observed["artifact_sha256"]) == 4 and all(observed["artifact_bytes"].values())
     assert len(observed["executed_project_sha256"]) == 7
-    assert len(manifest["theorems"]) == (3 if profile == native.PROFILE else 8 if profile == native.QUANTITY_PROFILE else 4 if profile == native.THRESHOLD_PROFILE else 1 if profile == native.POINTWISE_RELATION_PROFILE else 5)
+    assert len(manifest["theorems"]) == (3 if profile in (native.PROFILE, native.SORTED_NATIVE_PROFILE) else 8 if profile == native.QUANTITY_PROFILE else 4 if profile == native.THRESHOLD_PROFILE else 1 if profile == native.POINTWISE_RELATION_PROFILE else 5)
     assert observed["theorem_axiom_dependencies"] == {name: [] for name in manifest["theorems"]}
     assert observed["axiom_observations_passed"] is True
     assert observed["axiom_observation_errors"] == []
     assert_no_authority(receipt)
+
+
+def test_sorted_native_preparation_uses_existing_executor_dispatch(synthetic_compiler, tmp_path):
+    data = _FIXTURE.sorted_native_data(_FIXTURE.SORTED_NATIVE_FORMULAS[0])
+    preparation = _FIXTURE.prepare(data)
+    executable, calls = synthetic_compiler(preparation)
+    receipt = build(data, preparation, executable, tmp_path / "sorted-dispatch")
+    assert len(calls) == 1
+    assert receipt["profile"] == native.SORTED_NATIVE_PROFILE
+    assert receipt["native_observations"]["theorem_axiom_dependencies"] == {
+        name: [] for name in meta(preparation)["theorems"]
+    }
+    assert_no_authority(receipt)
+
+
+@pytest.mark.parametrize(
+    "formula", _FIXTURE.SORTED_NATIVE_FORMULAS, ids=("deadline", "event-permission", "four-carriers"),
+)
+def test_installed_lean_sorted_native_preservation(formula, tmp_path):
+    executable, binaries = _installed_lean_campaign_binaries()
+    data = _FIXTURE.sorted_native_data(formula)
+    preparation = _FIXTURE.prepare(data)
+    receipt = build(data, preparation, executable, tmp_path / "sorted-native")
+    _assert_installed_lean_preservation(
+        receipt, preparation, executable, binaries, native.SORTED_NATIVE_PROFILE)
+    assert receipt["native_ast_value_preservation_proved"] is True
 
 
 @pytest.fixture(scope="module")
@@ -1888,6 +1914,33 @@ def _run_installed_preservation_mutation(files, instance, executable, binaries):
     assert native._binary_recheck(binaries)
     assert run.output_files == {instance: files[instance].encode("utf-8")}
     return run, diagnostics
+
+
+@pytest.mark.parametrize("mutation", ["quantifier", "modality", "argument_order"])
+def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_path):
+    executable, binaries = _installed_lean_campaign_binaries()
+    data = _FIXTURE.sorted_native_data(_FIXTURE.SORTED_NATIVE_FORMULAS[0])
+    preparation = _FIXTURE.prepare(data)
+    files = dict(preparation.files)
+    instance = meta(preparation)["expected_modules"][2].replace(".", "/") + ".lean"
+    lowering, boundary, witness = files[instance].partition("\n\ndef actualNativeValue")
+    assert boundary
+    approved = '"File" [(Sum.inr (Sum.inr (Sum.inl v0))), (Sum.inr (Sum.inr (Sum.inr (Sum.inr v1))))]'
+    altered = '"File" [(Sum.inr (Sum.inr (Sum.inr (Sum.inr v1)))), (Sum.inr (Sum.inr (Sum.inl v0)))]'
+    before, after = {
+        "quantifier": ("∀ v1 : Time", "∃ v1 : Time"),
+        "modality": ('"deontic:O"', '"deontic:P"'),
+        "argument_order": (approved, altered),
+    }[mutation]
+    assert lowering.count(before) == 1
+    files[instance] = lowering.replace(before, after, 1) + boundary + witness
+    run, diagnostics = _run_installed_preservation_mutation(files, instance, executable, binaries)
+    assert len(diagnostics) == 1
+    log = run.stdout + "\n" + run.stderr
+    for suffix in ("native_value_exact", "native_ast_closed"):
+        assert suffix + "' does not depend on any axioms" in log
+    assert "denotation_matches_native' does not depend on any axioms" not in log
+    (tmp_path / "sorted-mutation.log").write_text(log, encoding="utf-8")
 
 
 def assert_installed_counted_collision_mutation_fails(preparation, executable, binaries, output):

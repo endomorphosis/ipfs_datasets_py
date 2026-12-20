@@ -22,6 +22,7 @@ import re
 
 BUILD_SCHEMA = "legal-native-ast-preservation-native-build/v1"
 PROFILE = "replayed-unary-definition-native-ast-concrete-preservation/v1"
+SORTED_NATIVE_PROFILE = "replayed-many-sorted-tdfol-native-ast-concrete-preservation/v1"
 RELATIONAL_PROFILE = "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1"
 COUNTED_PROFILE = "replayed-typed-many-sorted-fixed-three-counted-preservation/v1"
 MIXED_PROFILE = "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1"
@@ -29,6 +30,7 @@ QUANTITY_PROFILE = "replayed-typed-many-sorted-positive-quantity-preservation/v4
 THRESHOLD_PROFILE = "replayed-typed-many-sorted-parametric-counted-preservation/v3"
 POINTWISE_RELATION_PROFILE = "replayed-typed-same-frame-counted-relation-preservation/v1"
 _PREPARATION_PROFILE = "native-unary-boolean-fol-json-value-preservation/v1"
+_SORTED_NATIVE_PREPARATION_PROFILE = "native-many-sorted-tdfol-json-value-preservation/v1"
 _RELATIONAL_PREPARATION_PROFILE = "typed-relational-deontic-native-preservation/v1"
 _COUNTED_PREPARATION_PROFILE = "typed-many-sorted-fixed-three-counted-preservation/v1"
 _MIXED_PREPARATION_PROFILE = "typed-many-sorted-relational-deontic-renderer-preservation/v1"
@@ -242,14 +244,14 @@ def preparation_sha256(preparation):
 
 
 def _preparation_preflight(preparation, expected_preparation_sha256,
-                           toolchain, expected_profile):
+                           toolchain, *expected_profiles):
     _pin(expected_preparation_sha256, "complete native AST preservation preparation")
     _need(type(toolchain) is str and len(toolchain) <= 128 and _TOOLCHAIN.fullmatch(toolchain),
           "explicit version-pinned Lean toolchain required")
     _need(preparation_sha256(preparation) == expected_preparation_sha256,
           "independent complete preservation preparation pin differs")
     manifest = _preparation_document(preparation)["manifest"]
-    _need(manifest.get("profile") == expected_profile,
+    _need(manifest.get("profile") in expected_profiles,
           "explicit native preservation preparation profile differs")
     _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN,
           "native AST preservation executor changed since import")
@@ -258,7 +260,7 @@ def _preparation_preflight(preparation, expected_preparation_sha256,
 def _preflight(preparation, fragment_raw, expected_preparation_sha256,
                expected_fragment_file_sha256, toolchain):
     _preparation_preflight(preparation, expected_preparation_sha256,
-                           toolchain, _PREPARATION_PROFILE)
+                           toolchain, _PREPARATION_PROFILE, _SORTED_NATIVE_PREPARATION_PROFILE)
     _pin(expected_fragment_file_sha256, "original native fragment file")
     _parse(fragment_raw, MAX_FRAGMENT_BYTES)
     _need(_sha(fragment_raw) == expected_fragment_file_sha256,
@@ -297,7 +299,8 @@ def _profile(manifest):
            _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE,
            _QUANTITY_PREPARATION_PROFILE, _THRESHOLD_PREPARATION_PROFILE,
            _THRESHOLD_EXPANDED_CAPACITY, POINTWISE_RELATION_PROFILE,
-           _POINTWISE_RELATION_PREPARATION_PROFILE) == (
+           _POINTWISE_RELATION_PREPARATION_PROFILE,
+           SORTED_NATIVE_PROFILE, _SORTED_NATIVE_PREPARATION_PROFILE) == (
         "replayed-unary-definition-native-ast-concrete-preservation/v1",
         "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1",
         "replayed-typed-many-sorted-fixed-three-counted-preservation/v1",
@@ -312,7 +315,9 @@ def _profile(manifest):
         "typed-many-sorted-parametric-counted-preservation/v3",
         "counted-nat-expanded-capacity/v1",
         "replayed-typed-same-frame-counted-relation-preservation/v1",
-        "typed-same-frame-counted-relation-preservation/v1"),
+        "typed-same-frame-counted-relation-preservation/v1",
+        "replayed-many-sorted-tdfol-native-ast-concrete-preservation/v1",
+        "native-many-sorted-tdfol-json-value-preservation/v1"),
         "native preservation proof-domain policy changed")
     _need(_QUANTITY_THEOREM_SUFFIXES == (
         "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
@@ -331,6 +336,8 @@ def _profile(manifest):
         return POINTWISE_RELATION_PROFILE, _POINTWISE_RELATION_THEOREMS
     if selected == _PREPARATION_PROFILE:
         return PROFILE, _THEOREM_SUFFIXES
+    if selected == _SORTED_NATIVE_PREPARATION_PROFILE:
+        return SORTED_NATIVE_PROFILE, _THEOREM_SUFFIXES
     if selected == _RELATIONAL_PREPARATION_PROFILE:
         return RELATIONAL_PROFILE, _RELATIONAL_THEOREM_SUFFIXES
     if selected == _MIXED_PREPARATION_PROFILE:
@@ -788,7 +795,7 @@ def _build_ast_preservation(preparation, replay, *,
     threshold_domain = preparation_domain == _THRESHOLD_PREPARATION_PROFILE
     pointwise_domain = preparation_domain == _POINTWISE_RELATION_PREPARATION_PROFILE
     native_ast_domain = preparation_domain in (
-        _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE)
+        _PREPARATION_PROFILE, _SORTED_NATIVE_PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE)
     if threshold_domain:
         source_bindings = {name: manifest[name] for name in (
             "counted_report_sha256", "original_request_sha256", "typed_expression_sha256",
@@ -1025,6 +1032,8 @@ def _build_ast_preservation(preparation, replay, *,
             if counted_domain else
             "Five exact concrete checks: complete native JSON value mirror, typed AST closedness, independent AST denotation versus the unchanged native formula_0, exact typed-source lowering, and independent ordered-role denotation versus the unchanged native formula_0. Python JSON parsing/reification, original source interpretation and universal compiler correctness remain outside the theorems."
             if profile == RELATIONAL_PROFILE else
+            "Three exact concrete sorted native checks: complete native TDFOL JSON value, typed closedness, and independent denotation versus the original formula_0 over four arbitrary carriers. The checked instance preserves ordered arguments, binder and term sorts, and interpretation of O/P/F at Nat time."
+            if profile == SORTED_NATIVE_PROFILE else
             "Three exact concrete checks: complete native JSON value mirror, typed AST closedness, and independent AST denotation versus the unchanged existing native formula_0. Python JSON parsing/reification and original source interpretation remain outside the theorem."
         ),
         **(FALSE_FLAGS | {

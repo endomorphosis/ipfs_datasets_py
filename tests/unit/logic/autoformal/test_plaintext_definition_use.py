@@ -90,7 +90,9 @@ def endpoint(fixtures, parent, *, family, index):
             "evidence": evidence, "preparation": preparation}
 
 
-def lookup_inputs(data, *, status="resolved", partition_change=None, table_change=None):
+def lookup_inputs(
+    data, *, status="resolved", partition_change=None, table_change=None, reference_change=None
+):
     donor, consumer = (data[key]["candidate"] for key in ("donor", "consumer"))
     donor_id, consumer_id = (row["source_version"]["source_id"] for row in (donor, consumer))
     partitions = []
@@ -138,6 +140,8 @@ def lookup_inputs(data, *, status="resolved", partition_change=None, table_chang
         explicit_target_document_id=donor_id, explicit_scope_id="document:" + donor_id,
         source_node_ids=(consumer["definition_record"]["record_cid"],),
         span_ids=(body["source_occurrence_cid"],)).to_dict()
+    if reference_change:
+        reference.update(reference_change)
     query_raw = wire(dict(reference=reference, partition_ids=["local", "donor"],
         source_occurrence_cid=body["source_occurrence_cid"],
         interpretation_cid=consumer["report_record"]["record_cid"]))
@@ -294,6 +298,22 @@ def test_parent_lookup_preserves_nonpositive_outcomes_without_candidate_promotio
 def test_donor_table_must_bind_the_actual_definition_and_head_occurrences(case):
     case["lookup_inputs"] = lookup_inputs(case, table_change={"span_ids": [cid("foreign-head")]})
     with pytest.raises(ValueError):
+        prepare(case)
+
+
+def test_parent_reference_provenance_cannot_name_the_donor_at_the_consumer_use(case):
+    donor = case["donor"]["candidate"]
+    first_use = next(
+        row["source_occurrence_cid"] for row in case["consumer"]["candidate"]["source_bindings"]
+        if row["role"] == "definition_body/0000"
+    )
+    case["lookup_inputs"] = lookup_inputs(
+        case, reference_change={"source_node_ids": [donor["definition_record"]["record_cid"]]}
+    )
+    lookup = json.loads(case["lookup_inputs"]["lookup_raw"])
+    assert lookup["status"] == "resolved"
+    assert lookup["source_occurrence_cid"] == first_use
+    with pytest.raises(ValueError, match="representative reference source provenance"):
         prepare(case)
 
 

@@ -145,6 +145,31 @@ def _reference_text_alias(
     return primary if raw else alternative
 
 
+def _reference_spans_agree(span: Any, source_span: Any) -> bool:
+    if not isinstance(span, Mapping) or not isinstance(source_span, Mapping):
+        return False
+    primary, alternate = _json_value(span), _json_value(source_span)
+    if _citation_value_key(primary) == _citation_value_key(alternate):
+        return True
+
+    # Compare complete physical ranges across the two coordinate spellings
+    # without rewriting the selected span or dropping supplemental metadata.
+    for coordinates in (primary, alternate):
+        for direct, legacy in (("start", "char_start"), ("end", "char_end")):
+            if legacy in coordinates:
+                value = coordinates.pop(legacy)
+                if direct in coordinates and _citation_value_key(coordinates[direct]) != _citation_value_key(value):
+                    return False
+                coordinates[direct] = value
+    if _citation_value_key(primary) != _citation_value_key(alternate):
+        return False
+    try:
+        _, start, _, _ = _source_span({"source_span": primary})
+    except ValueError:
+        return False
+    return start is not None
+
+
 def _strings(value: Any) -> tuple[str, ...]:
     if value is None:
         return ()
@@ -245,10 +270,7 @@ class ExternalBenchmarkCitation:
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ExternalBenchmarkCitation":
         span, source_span = value.get("span"), value.get("source_span")
-        if span and source_span and (
-            not isinstance(span, Mapping) or not isinstance(source_span, Mapping)
-            or _citation_value_key(_json_value(span)) != _citation_value_key(_json_value(source_span))
-        ):
+        if span and source_span and not _reference_spans_agree(span, source_span):
             raise LegalIRExternalBenchmarkError("conflicting benchmark reference fields span and source_span")
         return cls(
             citation=_reference_text_alias(
