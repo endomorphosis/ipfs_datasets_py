@@ -35,3 +35,4 @@ import IPFSLogic.USCode.Feedback
 import IPFSLogic.DescriptionTDFOL
 import IPFSLogic.USCode.Definition
 import IPFSLogic.USCode.DefinitionText
+import IPFSLogic.USCode.DefinitionRoles

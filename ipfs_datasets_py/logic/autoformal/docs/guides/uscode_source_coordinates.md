@@ -323,6 +323,50 @@ extracted wordings differ in 68 cases. This measures the codec on the
 extracted text. Scope, surrounding clauses, version applicability,
 selection among competing readings and statutory approval stay external.
 
+## Match a definition to an archived UnaryFOL declaration
+
+A formula can recover its own prose after a role reversal. To check the
+translation against a particular graph, use an independent occurrence
+index and the original compiled project's source files. Select the graph,
+role keys and declaration using that index before examining a prediction.
+
+```sh
+lake build IPFSLogic
+lake env lean --run Tools/CheckDefinitions.lean input.tsv --roles roles.tsv
+```
+
+Pair the five-column input described above with a second UTF-8 file.
+Use LF termination, no header and tabs between fields. In each role row
+supply the same zero-based index, then all of the following in order.
+
+1. One space-separated field giving `equivalence`, `inclusion` or
+   `exclusion`, then `atom`, `all` or `any`, then the head key and the
+   ordered operand keys. Each key is D followed by 64 lowercase hex digits.
+2. The exact right-hand side of `def typedNativeAst : UnaryFOL := …`.
+   This field is compared as data and never elaborated.
+3. Two or three pairs of fields, one per role starting with the head.
+   Each pair gives the literal text followed by its graph key.
+
+Require successful exit, `role-match` at each index and the matching
+`complete` count. [DefinitionRoles](../../lean/IPFSLogic/USCode/DefinitionRoles.lean)
+checks both directions of the table. It preserves repeated identical
+pairs, rejects conflicting labels and recovers both wordings from the
+sorted formula. Its `graph_sound` theorem states these conditions together.
+Keep independent pins for the passage, graph occurrence, names and compiled
+proofs. Coordinated replacements of all inputs can describe a different
+internally consistent occurrence.
+
+The optional [cross-project proofs](../../lean/Tests/DefinitionNative.lean)
+use the original `LegalNativeAstPreservation.Prelude` and `.Semantics`
+modules. Use the pinned pair from the same definition archive in an
+isolated Lake project alongside this library. Import the test from a
+separate audit file. For each instance pass its `typedNativeAst`,
+a proof of structural equality and `denotation_matches_native` to
+`IPFSLogic.Tests.DefinitionNative.compose`. This proves equivalence for
+every interpretation and time. The archive's hypotheses and the choice
+of reading remain explicit.
+
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

@@ -1,5 +1,20 @@
 # Current handoff
 
+## Match role names and archived definition formulas in Lean
+
+[Replay with roles](guides/uscode_source_coordinates.md#match-a-definition-to-an-archived-unaryfol-declaration)
+checked all 6,044 TRAIN readings across 136 saved modules. It refused
+1,352 alternate readings with checked counterexamples, 676 key swaps and
+676 connective substitutions. The original 62,674 dependency observations
+were reread from the pinned log. In a fresh Lean 4.34.1 cross-project
+build, one exact instance per operator and phrase shape (nine total)
+connected the sorted interpretation with the original generated formula.
+The 43 dependency checks were empty. An earlier string concatenation in
+the test used propositional extensionality. Direct byte construction
+removed that dependency. The work checks supplied readings only. No
+selection of legal meaning, model update or held-out evaluation occurred.
+
+
 ## Replay the definition readings in Lean
 
 [Definition replay](guides/uscode_source_coordinates.md#recover-a-definition-from-a-sorted-formula)
