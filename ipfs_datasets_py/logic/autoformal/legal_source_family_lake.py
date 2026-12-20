@@ -4752,7 +4752,7 @@ def _with_independent_views(primary, pins):
 # These bytes are an importable, offline Lake project. Keep legacy source-family
 # request bodies distinct from the library until a producer explicitly imports it.
 _LEAN_LOGIC_SOURCES = (
-    ("IPFSLogic.lean", 1470, "bfc83f58139417b3432b6334f09b724f96bdc389748ac45cb390b4eead8f6a60"),
+    ("IPFSLogic.lean", 1508, "7ccd329aac67a79a7c77159f80511c365cc19e96806177742acbc90fa3440d9c"),
     ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
     ("IPFSLogic/Agency.lean", 6335, "4fa8189985fea3c7b0ff967ffa60a9bd4479b3a9ce23e7b084006770fe008713"),
     ("IPFSLogic/Argumentation.lean", 3516, "7d8fc5defd7551c9cdaec72bcf4a899fc40bfceed054e169a87785cd85005c1b"),
@@ -4786,6 +4786,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/DefinitionRoles.lean", 8201, "768ec4cd148fd8a329694c3e6d52398047e288d7cde28a71aa05cdb1688d8c6f"),
     ("IPFSLogic/USCode/DefinitionRollout.lean", 6844, "7bd2ac593729467d8b2888b5a94405192b55759ff3267d3e15cd091037d4763f"),
     ("IPFSLogic/USCode/DefinitionText.lean", 11579, "df8b6da5b90c4a6d835dccbfcda6e80a7a4cef82d924eb9587144c54a10c1b63"),
+    ("IPFSLogic/USCode/DefinitionUse.lean", 13271, "b5e44b56d91703463a7e7f1328f2b2f497ac1d7ad57201e2a385492df27a5c95"),
     ("IPFSLogic/USCode/Feedback.lean", 7097, "3e054f5eaceedb1d44b1cd9232a7a9156d5e13c7bedb5f5c4e7b7acde9f28ce0"),
     ("IPFSLogic/USCode/Fiscal.lean", 9243, "37daa9b6db6296a3f45a7cdbc6ad1b047e6e103936ade73544b9d9d5e8739485"),
     ("IPFSLogic/USCode/Ground.lean", 12683, "ccdf0b6ae98223b4b9277ef873907edbaa9d6ff460ffe047e7664bb1ab39fe3b"),
@@ -4798,7 +4799,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/StatusMeaning.lean", 9041, "a4d82e110ec14923bccb40539ce5c5556e913764a6cfc48f809c520a4f89778f"),
     ("IPFSLogic/USCode/Surface.lean", 2052, "3f2dcc9a79b1ff1f095217abd4812d6ced621f6b7099a76bae144a3e00a2b7e3"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 33800, "dbddf87934f8ff1bd62752284b966645799329974d492b6182d3eef3218356e1"),
+    ("Tests/Axioms.lean", 35509, "d898ad7eaa4efcaf0f9b338cc09aa276968a18bcecdf39e8967885de49b19a3a"),
     ("lakefile.toml", 101, "d3e741f22c59eea570af6412dffa64280447c0139fd736c195f383e32a01e745"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
 )

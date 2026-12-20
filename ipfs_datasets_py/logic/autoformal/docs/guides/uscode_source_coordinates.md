@@ -501,6 +501,82 @@ directions and both cycles before using the separately checked TRAIN
 menu. Translation matches alone grant no proof status. See the
 [matched model measurements](../TRAINING_HISTORY.md#conditional-definitions-with-lean-feedback).
 
+## Query a definition under partial evidence
+
+[DefinitionUse](../../lean/IPFSLogic/USCode/DefinitionUse.lean) asks
+about one individual at a time. A link identifies the candidate clause,
+the meaning of its body and the scope of its head. It has two separate
+observations. One says whether the clause governs, the other whether the
+individual satisfies the body. Both can be unknown.
+
+A definition links membership in both directions. An inclusion forces
+membership when its body holds. An exclusion rules membership out when
+its body holds. Neither one-way rule settles membership from a false
+body. The Lean compiler encodes these implications in positive Datalog
+with a forbidden conflict atom. To prove exclusion it adds membership
+and derives a conflict. An undetermined answer has two witness models.
+A failure to close the search returns no answer.
+
+The theorem `correspondence` proves the two directions of the compiler
+contract. `exact_frames` characterizes the same local assignments using
+F-Logic membership and quantified TDFOL rules under the supplied
+applicability conditions. It uses no extra frame axioms. A body key
+stands for the extension of the selected phrase. Establishing that key
+from the actual text and choosing governing authority are separate tasks.
+
+Run the following from the [Lean project](../../lean). The input is a
+tab-separated file with LF endings. The first command creates a small
+example.
+
+```sh
+printf 'P\t0\t0:0:0:0,1:0:1:0\nQ\t0\tphrase\t??\t11\nQ\t0\tindependent\t??\t11\n' > use.tsv
+lake env lean --run Tools/InspectDefinitionUses.lean use.tsv
+```
+
+The two lines ask about an equivalence and an exclusion. Both clauses
+apply. Sharing one body makes membership impossible. Keeping two
+independent bodies allows either answer. The tool appends `-\t-` to
+the first query and `?\t?` to the second.
+
+* `P` takes a consecutive zero-based profile index and a comma-separated
+  list of one to twelve slots. Each slot uses
+  `direction:scope:endpoint:phrase`. Direction codes 0, 1 and 2 denote
+  equivalence, exclusion and inclusion. Number each identity column in
+  order of first occurrence, starting at zero. An endpoint has a fixed
+  direction and phrase.
+* `C` takes a profile index, a body identity convention (`independent`,
+  `endpoint` or `phrase`) and one truth bit per slot. All clauses apply.
+  Equal keys require matching truth. Use the P and C projection of the
+  [term application table](#comparing-definitions-at-actual-uses) to
+  recover its support strings and conflict tags.
+* `Q` takes those fields plus an applicability string, with `0`, `1`
+  and `?` allowed in both strings. Clause positions have independent
+  applicability. A known body observation stays evidence about that
+  body even if the clause does not govern. The first output column
+  reports each head in order of scope. The second asks what happens
+  when all heads are identified. Each column uses `+` for required,
+  `-` for excluded, `?` for both possible and `!` for inconsistent
+  assumptions. Every Q answer is compared in Lean with enumeration of
+  head assignments and both possible values of each shared body.
+  Enumeration can take an unobserved clause to be inactive because
+  activation only adds constraints here.
+
+Require successful exit, the exact input keys in order and the final
+`complete` line with profile and query counts. This tool checks hypotheses.
+It consumes no legal reviews, source text or release manifests.
+
+For release 119-102 the pinned tables associated 392,477 archived queries
+with 20,896 sets of candidates and 62 profiles. The 5,586 complete controls
+matched the earlier native output byte for byte. We compared 120,898
+distinct Q inputs, reusing answers across 147,728 changes of evidence.
+Withholding a single governing observation changed a scoped answer in
+2,661 of 43,742 comparisons. Withholding one body key changed a scoped
+answer in 2,657 of 43,158. Withholding just the first of two or more
+equal observations changed none of 328. No relaxation removed a previously
+possible answer. These are sensitivity tests on selected profiles. The
+77,098 unresolved mentions remain outside the query set. There are
+no decisions here about statutory conflict or governing meaning.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

@@ -3913,7 +3913,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 604 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 635 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3957,6 +3957,11 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/DefinitionRollout", "miss o.viaProse code", "miss o.term code"),
     ("USCode/DefinitionRollout", "p.statement p.reading p.source c p.normalized = true", "(unaryForm printed p.rule) p.reading p.source c p.normalized = true"),
     ("USCode/DefinitionRollout", "if aligned p verified.direct.clause o", "if true"),
+    ("USCode/DefinitionUse", "⟨h, [a,b]⟩, ⟨b, [a,h]⟩", "⟨h, [a,b]⟩"),
+    ("USCode/DefinitionUse", "| .exclusion => [⟨.conflict, [a,b,h]⟩]", "| .exclusion => [⟨.conflict, [a,b]⟩]"),
+    ("USCode/DefinitionUse", "| .inclusion => [⟨h, [a,b]⟩]", "| .inclusion => [⟨h, [b]⟩]"),
+    ("USCode/DefinitionUse", "query db [x] fuel .conflict", "query db [] fuel .conflict"),
+    ("USCode/DefinitionUse", "Definition.Phrase.literal (Atom.body r.meaning)", "Definition.Phrase.literal (Atom.body r.scope)"),
     ("USCode/Ground", "| .permission => .permissible", "| .permission => .obligatory"),
     ("USCode/Ground", "then some (render r shall) else none", "then some (render r false) else none"),
     ("TDFOL", "offset ≤ n ∧ p w", "offset < n ∧ p w"),
@@ -4000,7 +4005,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 604, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 635, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

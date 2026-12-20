@@ -1,5 +1,18 @@
 # Current handoff
 
+## Query definition use with missing evidence
+
+The [Lean membership solver](guides/uscode_source_coordinates.md#query-a-definition-under-partial-evidence)
+implements conditional definition use through Datalog, F-Logic and
+sorted TDFOL. Two Lean methods agreed on 120,898 queries over 62
+archived profiles. The 5,586 complete controls also matched the prior
+native results. With no applicability decisions all complete controls
+became or remained open. Keep answers for separate scopes distinct
+from the stronger assumption of one shared head. The archive contains
+392,477 candidate uses and 77,098 unresolved mentions. No individual
+was classified and no governing choice was made. A next check can
+ask how a newly effective or withdrawn rule changes a saved answer.
+
 The [definition comparison](guides/uscode_source_coordinates.md#check-a-model-in-both-directions)
 now runs in Lean over both directions and both free cycles. The [matched
 CPU fits](TRAINING_HISTORY.md#conditional-definitions-with-lean-feedback)
