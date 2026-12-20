@@ -173,6 +173,13 @@ _NAMED_CALENDAR_DATE = (
     r"(?:(?:,\s*|\s+)(?P<calendar_year>\d+)(?P<calendar_year_tail>\w*))?"
 )
 _PARENTHETICAL_LABEL = r"(?:\s*\([A-Za-z0-9]+\))*"
+# This surface records the cadence without choosing its first occurrence or calendar.
+_EXPLICIT_RECURRENCE = (
+    r"every\s+(?:day|week|month|year|[1-9][0-9]{0,6}\s+(?:days?|weeks?|months?|years?))"
+)
+_RECURRENCE_END = (
+    r"(?=\s*(?:[.;!?]|$)|,?\s+(?:if|when|where|provided\s+that|unless|except|without|subject\s+to)\b)"
+)
 _ACTION_TEMPORAL_CUT = (
     # Cut only a complete calendar or hearing phrase. A medial date
     # (e.g. "file by June 1 and retain a copy") must not hide later words.
@@ -181,6 +188,7 @@ _ACTION_TEMPORAL_CUT = (
     r"|after\s+(?:public\s+)?notice\s+and\s+hearing)"
     r"(?=\s*(?:[.;]|$)|,?\s+(?:if|when|where|provided\s+that|unless|except|without|subject\s+to)\b)"
     r"|after\s+consultation"
+    rf"|{_EXPLICIT_RECURRENCE}{_RECURRENCE_END}"
     rf"|within\s+(?:{_DIGIT_DURATION}|every\s+subsequent\s+term\s+of\s+{_SPELLED_DURATION}|{_SPELLED_DURATION})"
 )
 _MODAL_RE = re.compile(
@@ -570,6 +578,7 @@ _TEMPORAL_PATTERNS = [
         rf"\b(after\s+consultation\s+with\s+(?:the\s+)?"
         rf"{_CONSULTATION_TARGET_WORD}(?:\s+{_CONSULTATION_TARGET_WORD}){{0,6}})\b",
     ),
+    ("period", "explicit_recurrence", rf"\b({_EXPLICIT_RECURRENCE}){_RECURRENCE_END}"),
     ("period", "annually", r"\b(annually)\b"),
     ("period", "monthly", r"\b(monthly)\b"),
     ("period", "weekly", r"\b(weekly)\b"),

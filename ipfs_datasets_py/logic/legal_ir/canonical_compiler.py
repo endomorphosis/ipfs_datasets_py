@@ -82,8 +82,8 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v49"
-"""Require a complete controlled parse for Boolean condition clauses."""
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v50"
+"""Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
 def _compiler_configuration_payload() -> dict[str, object]:
@@ -1303,6 +1303,26 @@ def _project_legal_norms(
 
         facet_issue_index = len(unsupported)
         source_object_text = _clean_text(" ".join(_flatten_strings(object_text)))
+
+        # A medial calendar or hearing phrase leaves unresolved words in
+        # the action. A close lexical object match cannot discard them.
+        temporal_matches = [
+            (item, "" if temporal_boundary_splits_action(data.get("field_spans"), item)
+             else _temporal_atom(item, vocabulary.qualifiers))
+            for item in temporal
+            if _clean_text(" ".join(_flatten_strings(item)))
+        ]
+        if any(isinstance(item, Mapping) and item.get("temporal_kind") == "explicit_recurrence"
+               and not (atom and source_object and object_atom) for item, atom in temporal_matches):
+            # With no distinct object, "record every month" can take every
+            # month as the object. The offered vocabulary cannot decide that.
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unmapped_temporal",
+                message="The explicit cadence requires a distinct object and a matching temporal atom.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
         if source_object_text and not object_atom:
             unsupported.append(
                 _UnsupportedProjection(
@@ -1316,14 +1336,6 @@ def _project_legal_norms(
                 )
             )
 
-        # A medial calendar or hearing phrase leaves unresolved words in
-        # the action. A close lexical object match cannot discard them.
-        temporal_matches = [
-            (item, "" if temporal_boundary_splits_action(data.get("field_spans"), item)
-             else _temporal_atom(item, vocabulary.qualifiers))
-            for item in temporal
-            if _clean_text(" ".join(_flatten_strings(item)))
-        ]
         temporal_atoms = [atom for _, atom in temporal_matches]
         conditions, unmapped_conditions, compound_condition = _project_qualifiers(
             data.get("conditions"), vocabulary.qualifiers,

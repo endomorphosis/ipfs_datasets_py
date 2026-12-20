@@ -1618,6 +1618,8 @@ def test_typed_qualifier_cannot_introduce_a_clause_in_another_facet(
     pytest.param("monthly", "retain_files_monthly", "", id="opaque-monthly-action"),
     pytest.param("weekly", "retain", "files_weekly", id="opaque-weekly"),
     pytest.param("daily", "retain", "files_daily", id="opaque-daily"),
+    pytest.param("every_month", "retain", "files_every_month", id="opaque-monthly-recurrence"),
+    pytest.param("every_10_days", "retain_files_every", "10_days", id="cross-role-counted-recurrence"),
     pytest.param("by_01/15/2027", "retain", "files_by_01/15/2027", id="opaque-numeric-date"),
 ])
 def test_opaque_timing_suffix_cannot_become_a_typed_temporal_facet(
@@ -1635,15 +1637,6 @@ def test_opaque_timing_suffix_cannot_become_a_typed_temporal_facet(
     accepted = owner.decompile(typed_request)
     assert accepted.status is OperationStatus.SUCCESS
     assert accepted.text == "Clerk must retain files " + qualifier.replace("_", " ") + "."
-    vocabulary = CanonicalAtomVocabulary(
-        actors=("clerk",), actions=("retain",), objects=("files",), qualifiers=(qualifier,),
-    )
-    replay = TypedDeonticCanonicalCompiler().compile(
-        CompilerRequest(accepted.text, "typed-timing-suffix", vocabulary)
-    )
-    assert replay.status is OperationStatus.SUCCESS
-    assert replay.canonical_ir == typed_ir
-
     request = _calendar_request(CanonicalRoundTripIR((opaque,))) if calendar_profile else _request(opaque)
     refused, receipt = owner.decompile_with_receipt(request)
     if refused.status is OperationStatus.SUCCESS:
@@ -1654,6 +1647,15 @@ def test_opaque_timing_suffix_cannot_become_a_typed_temporal_facet(
     assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_temporal_suffix"}
     assert refused.text is None and refused.text_cid is None
     assert refused.component_trace == () and receipt is None
+
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("clerk",), actions=("retain",), objects=("files",), qualifiers=(qualifier,),
+    )
+    replay = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(accepted.text, "typed-timing-suffix", vocabulary)
+    )
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == typed_ir
 
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
@@ -2106,6 +2108,24 @@ def test_attached_necessity_tail_preserves_quoted_condition_titles():
     assert result.status is OperationStatus.SUCCESS
     assert result.text == 'Agency may file notice if event titled "only then".'
     assert result.text_cid is not None and receipt is not None
+
+
+@pytest.mark.parametrize("action", ["record", "keep_records"])
+def test_recurrence_without_a_distinct_predicate_object_abstains(action):
+    rule = CanonicalRule("O", "clerk", action, temporal=("every_month",))
+    result = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.error.details == {"facet": "temporal", "delimiter": "unresolved_recurrence_attachment"}
+    assert decompile_rule(CanonicalRule("O", "clerk", "report", temporal=("monthly",))) == "Clerk must report monthly."
+
+
+@pytest.mark.parametrize(("object_atom", "expected"), (
+    ('notice_titled_"Every_Month"', 'Clerk must file notice titled "Every Month".'),
+    ("monthly_report", "Clerk must file monthly report."),
+))
+def test_recurrence_keeps_quoted_or_adjectival_object_words(object_atom, expected):
+    assert decompile_rule(CanonicalRule("O", "clerk", "file", object_atom)) == expected
 
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))

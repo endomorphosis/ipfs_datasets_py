@@ -96,8 +96,9 @@ _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
 UNREPRESENTED_DEEMED_PREDICATE = "unrepresented_deemed_predicate"
 NESTED_MODAL_PREDICATE_UNREPRESENTED = "unrepresented_nested_modal_predicate"
 _NESTED_MODAL_PREDICATE = re.compile(
-    r"\s*(?:(?:not|[a-z]+ly)\s+){0,3}be\s+(?:(?:not|[a-z]+ly)\s+){0,3}"
-    r"(?:(?:required|obligated|compelled|authorized|entitled|allowed|permitted|forbidden)\s+to"
+    r"\s*(?:(?:not|[a-z]+ly)\s+){0,3}(?:be|become|remain)\s+(?:(?:not|[a-z]+ly)\s+){0,3}"
+    r"(?:(?:required|obligated|compelled|authorized|entitled|allowed|permitted|forbidden"
+    r"|able|unable|eligible|ineligible)\s+to"
     r"|(?:prohibited|forbidden|excused|exempt(?:ed)?)\s+from"
     r"|(?:under|subject\s+to)\s+(?:an?|the|no)\s+(?:obligation|duty)\s+to)\b",
     re.IGNORECASE,

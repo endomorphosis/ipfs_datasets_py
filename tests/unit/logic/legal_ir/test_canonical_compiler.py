@@ -2329,7 +2329,6 @@ def test_complete_whether_or_not_reporting_object_remains_literal():
     ("The agency must file a final notice.", _vocabulary(objects=("draft_notice",)), "predicate"),
     ("The agency must file notice in Oregon.", _vocabulary(), "predicate"),
     ("The agency must file notice only once.", _vocabulary(), "predicate"),
-    ("The agency must file notice every month.", _vocabulary(), "predicate"),
     ("The agency must file notice in triplicate.", _vocabulary(), "predicate"),
     ("The agency must file notice in writing.", _vocabulary(), "predicate"),
     ("The agency must send notice.", _vocabulary(actions=("file_notice",)), "predicate"),
@@ -2367,8 +2366,6 @@ def test_core_role_loss_requires_an_explicit_partial_disposition(source, vocabul
      "agency", "file", "notice_and_submit_backup_report"),
     ("The agency must apply for a permit.", _vocabulary(actions=("apply_for",), objects=("permit",)),
      "agency", "apply_for", "permit"),
-    ("The agency must file notice every month.", _vocabulary(objects=("notice_every_month",)),
-     "agency", "file", "notice_every_month"),
 ])
 def test_core_role_surface_retains_exact_atoms_and_controlled_spacing(
         source, vocabulary, actor, action, object_atom):
@@ -2376,6 +2373,77 @@ def test_core_role_surface_retains_exact_atoms_and_controlled_spacing(
     assert result.status is OperationStatus.SUCCESS
     assert not result.unsupported_semantics
     assert result.canonical_ir.rules == (CanonicalRule("O", actor, action, object_atom),)
+
+
+@pytest.mark.parametrize("cadence", ("every_month", "every_10_days"))
+def test_explicit_recurrence_remains_temporal_through_ordinary_compilation(cadence):
+    source = f"The agency must file notice {cadence.replace('_', ' ')}."
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=_vocabulary(objects=("notice", f"notice_{cadence}"), qualifiers=(cadence,)),
+    ))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert not result.unsupported_semantics
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice", temporal=(cadence,)),)
+
+
+@pytest.mark.parametrize("qualifiers", [(), ("every_11_days",)])
+def test_fused_object_cannot_authorize_ordinary_recurrence(qualifiers):
+    source = "The agency must file notice every 10 days."
+    vocabulary = _vocabulary(objects=("notice", "notice_every_10_days", "backup_report"), qualifiers=qualifiers)
+    compiler = TypedDeonticCanonicalCompiler()
+
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert [issue.code for issue in strict.unsupported_semantics] == ["typed_deontic.unmapped_temporal"]
+
+    partial = compiler.compile(_request(
+        source + " Company A must submit backup report.", vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "company_a", "submit", "backup_report"),)
+    assert [issue.code for issue in partial.unsupported_semantics] == ["typed_deontic.unmapped_temporal"]
+
+
+@pytest.mark.parametrize(("source_tail", "facets"), (
+    ("if the clerk submits report every month", {"conditions": ("the_clerk_submits_report_every_month",)}),
+    ("unless the clerk submits report every month", {"exceptions": ("the_clerk_submits_report_every_month",)}),
+    ("every month if the clerk consents", {"conditions": ("the_clerk_consents",), "temporal": ("every_month",)}),
+))
+def test_explicit_recurrence_retains_its_owning_clause(source_tail, facets):
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"Agency must file notice {source_tail}.",
+        vocabulary=_vocabulary(qualifiers=("the_clerk_submits_report_every_month", "the_clerk_consents", "every_month")),
+    ))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert not result.unsupported_semantics
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice", **facets),)
+
+
+def test_direct_temporal_noun_does_not_force_a_recurrence_attachment():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "Agency must record every month.",
+        vocabulary=_vocabulary(actions=("record",), objects=("every_month",), qualifiers=("every_month",)),
+    ))
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == ["typed_deontic.unmapped_temporal"]
+
+
+def test_recurrence_requires_a_mapped_object_even_with_a_complete_action_atom():
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        "Agency must keep records every month. Company A must submit backup report.",
+        vocabulary=_vocabulary(actions=("keep_records", "submit"), objects=("backup_report",),
+                               qualifiers=("every_month",)),
+        allow_explicit_partial=True,
+    ))
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "company_a", "submit", "backup_report"),)
+    assert [issue.code for issue in result.unsupported_semantics] == ["typed_deontic.unmapped_temporal"]
 
 
 def test_source_bound_quote_cannot_be_replaced_by_its_parser_cut():
@@ -4331,6 +4399,10 @@ def test_perfect_predicate_partial_diagnostic_cannot_promote_or_remove_the_indep
     ("must not", "be required to file notice"),
     ("must", "be under an obligation to file notice"),
     ("may", "be independently authorized to file notice"),
+    ("may", "be able to file notice"),
+    ("may not", "be able to file notice"),
+    ("must", "remain eligible to file notice"),
+    ("must not", "become entitled to file notice"),
 ])
 def test_nested_modal_predicate_cannot_be_promoted_to_a_flat_proof(modal, predicate):
     from dataclasses import replace
@@ -4362,6 +4434,11 @@ def test_nested_modal_predicate_cannot_be_promoted_to_a_flat_proof(modal, predic
     ("must", "O", "be_required_to_file"),
     ("may", "P", "be_prohibited_from_filing"),
     ("must not", "F", "be_required_to_file"),
+    ("may", "P", "be_able_to_file"),
+    ("must", "O", "be_unable_to_file"),
+    ("must", "O", "remain_eligible_to_file"),
+    ("may", "P", "become_ineligible_to_file"),
+    ("must not", "F", "become_entitled_to_file"),
 ])
 @pytest.mark.parametrize("owner", ["typed", "explicit", "render"])
 def test_flat_routes_report_nested_modal_predicates(modal, operator, action, owner):
@@ -4402,6 +4479,8 @@ def test_flat_routes_report_nested_modal_predicates(modal, operator, action, own
     "The agency is prohibited from filing notice.",
     "The agency must be reviewed before the hearing.",
     'The agency must file notice titled "Be required to file".',
+    'The agency must publish a notice titled "Be able to file".',
+    "The agency must notify eligible applicants.",
 ])
 def test_nested_modal_guard_preserves_direct_modalities_ordinary_passives_and_titles(source):
     from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir

@@ -4269,3 +4269,39 @@ def test_unrecognized_temporal_period_modifiers_remain_unmeasured(period):
     reference["rules"][0]["temporal_window"] = {"duration": period}
     result = evaluate_legal_ir_semantic_equivalence(reference, reference, family="deontic")
     assert TEMPORAL_WINDOW_AGREEMENT in result.missing_metrics
+
+
+@pytest.mark.parametrize(
+    "field,opening,closing,literal",
+    [
+        ("condition", '"', '"', r'Alpha\"  Beta\\'),
+        ("if", "“", "”", "Alpha  Beta"),
+        ("exception", "'", "'", "Alpha  Beta"),
+        ("unless", "‘", "’", "Alpha  Beta"),
+    ],
+    ids=("condition-escaped", "if-curly-double", "exception-single", "unless-curly-single"),
+)
+@pytest.mark.parametrize("change", ["unchanged", "outside-format", "literal-case", "literal-spacing"])
+def test_reported_qualifier_preserves_quoted_values(field, opening, closing, literal, change):
+    reference = _exception_scope_raw_pair()
+    rule = reference["rules"][0]
+    del rule["condition"], rule["exception"]
+    rule[field] = f"when the board's code isn't equal to {opening}{literal}{closing} in the registry"
+    candidate = deepcopy(reference)
+    text = rule[field]
+    if change == "outside-format":
+        text = f"  WHEN  THE BOARD'S CODE ISN'T EQUAL TO {opening}{literal}{closing} IN   THE REGISTRY  "
+    elif change == "literal-case":
+        text = text.replace(literal, literal.lower())
+    elif change == "literal-spacing":
+        text = text.replace(literal, literal.replace("  ", " "))
+    candidate["rules"][0][field] = text
+
+    result, gate = _exception_scope_compare(reference, candidate)
+    if change in {"unchanged", "outside-format"}:
+        assert all(score == 1.0 for score in result.scores.values())
+        assert gate.accepted is True
+    else:
+        assert gate.accepted is False, result.scores
+        assert result.scores[STRUCTURAL_EQUIVALENCE] < 1.0
+        assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0

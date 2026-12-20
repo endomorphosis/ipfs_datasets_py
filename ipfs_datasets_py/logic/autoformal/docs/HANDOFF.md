@@ -17853,3 +17853,26 @@ refused the current tokenizer. After incorporating concurrent source-interval
 and retrieval receipt changes, 73 focused review cases and
 636 proof feedback cases passed on the publication base. The Title 10
 reviewer returns and managed CUDA comparison remain pending.
+
+### Preserve modal states, recurrence and quoted qualifier values
+
+The flat compiler, reverse renderer and proof-readiness check treat embedded
+ability, eligibility and entitlement as unresolved modality. For example,
+“may not be able to file” can express inability and does not supply a flat
+prohibition. Ordinary permissions and duties still compile, and partial
+mode retains independent rules.
+
+Explicit recurring phrases such as “every month” and “every 10 days” can
+round-trip in the temporal field when the typed compiler maps a distinct
+object and an exact temporal atom. The flat grammar abstains on ambiguous
+attachment or missing temporal vocabulary. A recurrence stays inside a
+condition or exception when the source places it there. The cadence does
+not specify an inferred start, legal edition or choice of calendar.
+
+The legacy semantic scorer keeps case and whitespace inside complete
+quoted condition and exception values. Ordinary formatting outside quotes
+still normalizes. Changed values can no longer earn a perfect match.
+
+Local integration passed 2082 compiler, parser and reconstruction tests
+and 86 scoped scorer and external benchmark tests on authored fixtures.
+Independent review and actual statutory admission remain pending.

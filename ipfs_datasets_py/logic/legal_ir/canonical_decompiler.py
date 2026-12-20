@@ -417,6 +417,16 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
         extract_temporal_constraint_details,
     )
 
+    if not rendered_object and any(
+        timing["temporal_kind"] == "explicit_recurrence"
+        for atom in rule.temporal
+        for timing in extract_temporal_constraint_details(_readable_atom(atom))
+    ):
+        raise _UnsupportedQualifierSurface(
+            "temporal", "unresolved_recurrence_attachment",
+            message="An explicit cadence requires a distinct object in the flat prose grammar.",
+        )
+
     comparative_deadlines = {
         "no_later_than": "opaque_later_than_deadline",
         "not_later_than": "opaque_later_than_deadline",

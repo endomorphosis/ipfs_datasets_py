@@ -28,6 +28,8 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from itertools import groupby
+from operator import itemgetter
 from typing import Any, Final, Optional
 
 from .legal_ir_family_evaluator import (
@@ -158,6 +160,7 @@ _MODALITY_WORDS: Final[Mapping[str, tuple[str, ...]]] = {
     "permission": ("may", "permitted", "authorized", "can"),
     "prohibition": ("shall not", "must not", "prohibited", "forbidden"),
 }
+_REPORTED_QUALIFIER_FIELDS: Final = frozenset(("condition", "if", "exception", "unless"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1132,7 +1135,13 @@ def _structural_signature(value: Any) -> frozenset[str]:
             for child in item:
                 visit(child, path + ("[]",))
             return
-        scalar = _normalize_scalar(item)
+        if (
+            path and path[-1] in _REPORTED_QUALIFIER_FIELDS
+            and path[:-1] in ((), ("rules", "[]"))
+        ):
+            scalar = _normalize_reported_qualifier(item)
+        else:
+            scalar = _normalize_scalar(item)
         if (
             path
             and path[-1] in {"from", "source", "subject", "target", "to"}
@@ -1182,7 +1191,7 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                     or keys.get("obligation")
                     or ""
                 )
-                condition = _normalize_scalar(
+                condition = _normalize_reported_qualifier(
                     keys.get("condition")
                     or keys.get("unless")
                     or keys.get("if")
@@ -1229,8 +1238,7 @@ def _obligation_signature(value: Any) -> frozenset[str]:
             "modality", "type", "norm_type", "obligation_type",
             "subject", "actor", "agent", "party",
             "action", "predicate", "verb", "duty", "obligation",
-            "condition", "unless", "if", "exception",
-        }
+        } | _REPORTED_QUALIFIER_FIELDS
         counts: dict[str, int] = {}
         for rule in rules:
             if not isinstance(rule, Mapping):
@@ -1668,6 +1676,21 @@ def _normalize_scalar(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     return _normalize_text(value)
+
+
+def _normalize_reported_qualifier(value: Any) -> str:
+    """Normalize prose outside complete literals and preserve quoted values."""
+    if type(value) is not str or not any(mark in value for mark in ('"', "'", "“", "‘")):
+        return _normalize_scalar(value)
+
+    from ...logic.legal_ir.canonical_source_guards import _quoted_mask
+
+    quoted = _quoted_mask(value, include_unclosed=False)
+    normalized = []
+    for inside, span in groupby(zip(value, quoted, strict=True), key=itemgetter(1)):
+        text = "".join(character for character, _ in span)
+        normalized.append(text if inside else re.sub(r"\s+", " ", text.lower()))
+    return "".join(normalized).strip()
 
 
 def _canonical_family_or_empty(value: str) -> str:
