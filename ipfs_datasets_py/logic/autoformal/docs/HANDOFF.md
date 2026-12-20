@@ -1,5 +1,28 @@
 # Current handoff
 
+## Checked finite comparisons and printed reference replay
+
+The [full citation check](guides/uscode_source_coordinates.md#check-printed-references-against-the-xml-and-lean)
+now has an independent replay on its producing checkout. Lean 4.34.1
+compiled all 18 modules, 16 readers recovered 1,755 passages and all
+7,036 axiom reports were empty. Twenty altered records were refused.
+The [portable evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/75d6e856c1a566f570c55b95378fdb6ec95ec9fb/releases/20261220-uslm-printed-references-e75ff5ed)
+contains sources, reader results and proof observations. Applicability,
+independent legal meaning and training eligibility remain unresolved.
+
+The [fictional exercise](guides/uscode_source_coordinates.md#compare-affirmative-and-negative-readings-with-lean)
+now rejects substitutions in the selected source, reverse pair, role,
+address, native reading and proof metadata. Both producer builds
+replayed on their own pins. They agreed on all six Lean sources,
+objects, reader output and 540 training choices. The original receipt
+was refused on the later checkout. Keep both records.
+
+The [matched learning experiment](TRAINING_HISTORY.md#negation-and-permission-in-finite-verb-phrases)
+improved training preferences with reward but lost seven exact new
+clauses relative to supervision alone. Keep all learned arms experimental.
+Next isolate cue prediction from copy addressing. Test the actor,
+scope and exception independently before any semantic use.
+
 ## Printed citations and finite verb readings
 
 The [occurrence check](guides/uscode_source_coordinates.md#check-printed-references-against-the-xml-and-lean)

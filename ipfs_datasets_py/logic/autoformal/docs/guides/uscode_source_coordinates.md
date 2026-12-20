@@ -1098,6 +1098,55 @@ reload checked the outputs. Keep the `paired_cuda_v1` entry with
 legal interpretation. At `usc02.xml:1977:222` the wording still
 reconstructs exactly while the formal relation fails.
 
+## Compare affirmative and negative readings with Lean
+
+A copy decoder can reproduce “must not” while predicting the role
+for an affirmative duty. Check both the source words and the typed
+operator. Use `uscode_roundtrip.finite_exercise_rows` on an authored
+list with exactly five fields per row. Supply `source`, the canonical
+`term`, `fictional=True`, `split="train"` and `id` equal to
+`fictional:` followed by the SHA-256 of the UTF-8 wording. The reader
+rejects repeats, contradictory terms and any other split. These
+exercises have no statutory coordinates or admission rights.
+
+Save the records as canonical JSON lines in `practice.jsonl`. Keep its
+independent SHA-256. With the pinned finite release, the same local
+rebuilt library configuration as the printed reference check below,
+and an admitted Lean runner, use the existing proof feedback owner.
+
+```python
+from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as feedback
+
+receipt = feedback.check_finite_exercises(
+    directory, exercises_sha256=input_sha, release=release,
+    local=local, out=cache_dir,
+)
+```
+
+Retain an independent SHA-256 of `cache_dir / "receipt.json"` and
+reopen in a new process under the same producer.
+
+```python
+rows, inputs, choices = feedback.reopen_finite_exercises(
+    directory, exercises_sha256=input_sha, release=release,
+    local=local, cache_dir=cache_dir, cache_sha256=cache_sha,
+)
+```
+
+The exercise must provide enough supported comparisons. Each selected
+site gets one change of polarity and one change of duty or permission.
+A separating world must activate the relevant assumptions. Both
+directions and the exact typed readback must match the planned row
+before use. A difference in a finite model demonstrates a consequence
+of the supplied interpretation. It cannot determine which reading a
+statute requires. The [measured experiment](../TRAINING_HISTORY.md#negation-and-permission-in-finite-verb-phrases)
+keeps these comparisons separate from free generation.
+
+Retain earlier receipts unmodified if a producer changes. Even a
+checkout relocation can affect the path pins in a reference report.
+Rebuild and compare the generated Lean, compiled objects and choices
+before using the new record.
+
 ## Check printed references against the XML and Lean
 
 A passage can spell out a longer section number than the XML link
