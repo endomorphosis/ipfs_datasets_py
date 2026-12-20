@@ -5833,6 +5833,8 @@ def _compact_v12_cuda_policies(fixture):
         admission_inputs_sha256=request["admission_inputs_sha256"],
         max_source_tokens=request["max_source_tokens"], max_output_tokens=request["max_output_tokens"],
         operation="heldout_evaluation", restore_requested=False)
+    if "generation_policy" in request:
+        producer["generation_policy"] = request["generation_policy"]
     return load, producer
 
 
@@ -5857,12 +5859,17 @@ def test_reviewed_v12_compact_cuda_policy_binds_device_in_both_callbacks(tmp_pat
     ("loader-limit", "CUDA loader differs"),
     ("producer-device", "asset policy differs"),
     ("producer-missing-dtype", "saved generation differs from independent source-bound replay roles"),
+    ("incremental", None),
+    ("incremental-omitted", "saved generation differs from independent source-bound replay roles"),
+    ("incremental-substituted", "asset policy differs"),
 ])
 def test_reviewed_v12_saved_compact_cuda_replays_runtime_profile(tmp_path, monkeypatch, changed, diagnostic):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
 
     fixture = _compact_v12_cuda_request_fixture(tmp_path)
     request, worker = fixture.request, fixture.worker
+    if changed is not None and changed.startswith("incremental"):
+        request["generation_policy"] = _v12_incremental_t5_policy()
     request["exposure_artifact"] = fixture.put("cuda-query-exposure.json", b"[]")
     request["rows_artifact"] = fixture.put("cuda-query-rows.json", b"[]")
     request["split_manifest_artifact"] = fixture.put("cuda-query-split.json", b"{}")
@@ -5898,6 +5905,10 @@ def test_reviewed_v12_saved_compact_cuda_replays_runtime_profile(tmp_path, monke
         commitment["device"] = "cpu"
     elif changed == "producer-missing-dtype":
         commitment.pop("dtype")
+    elif changed == "incremental-omitted":
+        commitment.pop("generation_policy")
+    elif changed == "incremental-substituted":
+        commitment["generation_policy"] = dict(request["generation_policy"], generation_profile="full-prefix/v1")
     digest = worker._digest(inputs._reviewed_wire(commitment))
     generation = dict(schema="reviewed-decoder-source-producer-observation/v2", calls=1,
         admission_profile=request["admission_profile"], input_commitment=commitment,
@@ -9371,3 +9382,42 @@ def test_reviewed_generation_tokenizer_preserves_scoped_recipe_versions(tmp_path
     else:
         with pytest.raises(ValueError, match=f"{scope} requires the request-pinned lossless tokenizer recipe"):
             inference._reviewed_generation_tokenizer(assets, expected, scope=scope)
+
+
+def _v12_incremental_t5_policy():
+    return {"schema": "reviewed-compact-t5-generation-policy/v1",
+            "generation_profile": "builtin-compact-t5-incremental/v1",
+            "conditioning_profile": "raw-source-bos/v1", "max_generation_seconds": None}
+
+
+@pytest.mark.parametrize("case", ["t5", "gpt2", "cpu", "bad_conditioning", "extra", "row_time"])
+def test_v12_incremental_t5_request_binds_only_compact_cuda_t5(tmp_path, case):
+    fixture = _compact_v12_cuda_request_fixture(tmp_path, model_type="gpt2" if case == "gpt2" else "t5")
+    policy = _v12_incremental_t5_policy()
+    if case == "cpu":
+        fixture.request["runtime_profile"] = "builtin-t5-gpt2-float32/v1"
+    elif case == "bad_conditioning":
+        policy["conditioning_profile"] = "chatml-complete-legal-ir/v1"
+    elif case == "extra":
+        policy["cache"] = []
+    elif case == "row_time":
+        policy["max_generation_seconds"] = 1
+    fixture.request["generation_policy"] = policy
+    artifact = fixture.write_request()
+    if case == "t5":
+        assert inference._read_reviewed_evaluation_request(artifact)[2] == fixture.request
+    else:
+        with pytest.raises(ValueError, match="incremental T5|compact T5"):
+            inference._read_reviewed_evaluation_request(artifact)
+
+
+def test_v12_incremental_t5_parent_binds_producer_policy_but_preserves_load_policy(tmp_path):
+    fixture = _compact_v12_cuda_request_fixture(tmp_path)
+    load, old_producer = _compact_v12_cuda_policies(fixture)
+    fixture.request["generation_policy"] = _v12_incremental_t5_policy()
+    _, producer = _compact_v12_cuda_policies(fixture)
+    for policy in (load, producer):
+        inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
+    for policy in (old_producer, dict(load, generation_policy=fixture.request["generation_policy"])):
+        with pytest.raises(ValueError, match="asset policy differs"):
+            inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
