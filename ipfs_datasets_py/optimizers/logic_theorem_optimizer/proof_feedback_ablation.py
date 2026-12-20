@@ -552,24 +552,26 @@ def _summarize_trial(
         compiler_origins == {"family_mean"}
         and _same_compiler_loss_support(all_results, require_sample_counts=True)
     )
-    primary_comparable = primary_metric != _COMPILER_LOSS or compiler_comparable
-    baseline_values = [
-        _metric_value(
-            by_repeat_arm[(repeat, NO_FEEDBACK_ARM)].holdout_metrics,
-            primary_metric,
-        )
-        for repeat in range(int(cfg.repeat_count))
-    ]
-    candidate_values = [
-        _metric_value(
-            by_repeat_arm[(repeat, candidate_arm)].holdout_metrics,
-            primary_metric,
-        )
-        for repeat in range(int(cfg.repeat_count))
-    ]
+    primary_observed = bool(primary_metric) and all(
+        primary_metric in result.holdout_metrics for result in all_results
+    )
+    primary_support_matches = primary_metric != _COMPILER_LOSS or compiler_comparable
+    primary_comparable = primary_observed and primary_support_matches
+    repeats = range(int(cfg.repeat_count))
+
+    def primary_mean(arm: str) -> float:
+        measurements = [by_repeat_arm[(repeat, arm)].holdout_metrics for repeat in repeats]
+        if any(primary_metric not in metrics for metrics in measurements):
+            # The blocked report keeps its existing numeric summary shape.
+            # Unavailable observations remain absent from the arm records.
+            return 0.0
+        return _mean_finite(metrics[primary_metric] for metrics in measurements)
+
+    baseline_mean = primary_mean(NO_FEEDBACK_ARM)
+    candidate_mean = primary_mean(candidate_arm)
     repeat_margins: list[Mapping[str, float]] = []
     repeat_improvements: list[float] = []
-    comparable_repeats = range(int(cfg.repeat_count)) if primary_comparable else ()
+    comparable_repeats = repeats if primary_comparable else ()
     for repeat in comparable_repeats:
         candidate = by_repeat_arm[(repeat, candidate_arm)]
         margins = {}
@@ -587,8 +589,6 @@ def _summarize_trial(
                 repeat_improvements.append(margin)
         repeat_margins.append(margins)
 
-    baseline_mean = _mean_finite(baseline_values)
-    candidate_mean = _mean_finite(candidate_values)
     conservative_improvement = min(repeat_improvements) if repeat_improvements else 0.0
     metric_deltas = _aggregate_metric_deltas(
         [result for result in all_results if result.arm == NO_FEEDBACK_ARM],
@@ -596,6 +596,8 @@ def _summarize_trial(
     )
     if not compiler_comparable:
         metric_deltas.pop(_COMPILER_LOSS, None)
+    if not primary_observed:
+        metric_deltas.pop(primary_metric, None)
     per_family_deltas = {}
     for arm in arms:
         if arm == NO_FEEDBACK_ARM:
@@ -627,7 +629,7 @@ def _summarize_trial(
         compare_family_sample_counts=report_schema_version != _LEGACY_ABLATION_REPORT_SCHEMA_VERSION,
         require_retained_family_observations=report_schema_version == PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION,
     )
-    if not primary_comparable:
+    if not primary_support_matches:
         reasons += ("compiler_ir_primary_support_mismatch",)
     if typed:
         reasons += (_TYPED_RESEARCH_ONLY,)

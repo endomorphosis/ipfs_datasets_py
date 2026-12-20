@@ -1,5 +1,14 @@
 # Current handoff
 
+## Require a primary measurement for every proof-feedback arm
+
+A proof-feedback ablation now reports a primary benefit and control margins
+only when every arm in every repeat supplies the selected held-out metric.
+An omitted or non-finite value leaves the trial blocked and contributes no
+primary delta. The report keeps measured secondary metrics and its original
+arm observations. Valid matched trials and the existing checks on writes
+retain their behavior.
+
 ## Close the current whole-project Lean artifact selection
 
 The physical V4 replay retains the independent map of compiled artifacts it

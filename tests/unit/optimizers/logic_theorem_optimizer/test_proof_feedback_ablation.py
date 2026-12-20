@@ -1004,15 +1004,50 @@ def test_feedback_comparison_cannot_claim_gain_without_any_updates():
     assert not report.production_writes_allowed
 
 
-def test_feedback_comparison_requires_observed_primary_metric_in_every_arm():
-    def missing(*args):
-        metrics = _evaluator(*args)
-        if args[2] == VERIFIED_LEANSTRAL_HAMMER_ARM:
-            del metrics["legal_ir_view_cross_entropy_loss"]
-            del metrics["view_family_metrics"]
+@pytest.mark.parametrize(
+    "omission",
+    ("matched", "candidate", "last-candidate-repeat", "nonfinite-candidate", "last-control-repeat", "baseline"),
+)
+def test_feedback_comparison_requires_observed_primary_metric_in_every_arm(omission):
+    metric = "legal_ir_view_cross_entropy_loss"
+
+    def observe(*args):
+        metrics = dict(_evaluator(*args))
+        arm, repeat = args[2:]
+        if (
+            (arm == VERIFIED_LEANSTRAL_HAMMER_ARM and omission == "candidate")
+            or (arm == VERIFIED_LEANSTRAL_HAMMER_ARM and repeat == 1 and omission == "last-candidate-repeat")
+            or (arm == HAMMER_ONLY_ARM and repeat == 1 and omission == "last-control-repeat")
+            or (arm == NO_FEEDBACK_ARM and omission == "baseline")
+        ):
+            del metrics[metric]
+        elif arm == VERIFIED_LEANSTRAL_HAMMER_ARM and omission == "nonfinite-candidate":
+            metrics[metric] = float("nan")
         return metrics
-    _, _, _, report = _measured_feedback_trial(evaluator=missing)
+
+    _, _, _, report = _measured_feedback_trial(evaluator=observe)
+    saved = json.loads(json.dumps(report.to_dict(), allow_nan=False))
+    assert saved["primary_metric"] == metric
+    assert saved["metric_deltas"]["autoencoder_cross_entropy_loss"] == pytest.approx(0.27)
+    if omission == "matched":
+        assert report.production_writes_allowed and report.heldout_benefit
+        assert report.heldout_improvement == pytest.approx(0.27)
+        assert len(report.repeat_control_margins) == 2
+        assert saved["metric_deltas"][metric] == pytest.approx(0.27)
+        return
+
     assert not report.production_writes_allowed
+    assert "primary_metric_missing" in report.block_reasons
+    assert not report.heldout_benefit
+    assert not saved["heldout_benefit"]
+    assert not saved["trusted_feedback_ablation_evidence"]["heldout_benefit"]
+    assert saved["heldout_improvement"] == 0.0
+    assert saved["repeat_control_margins"] == []
+    assert metric not in saved["metric_deltas"]
+    baseline_missing = omission == "baseline"
+    candidate_missing = omission in {"candidate", "last-candidate-repeat", "nonfinite-candidate"}
+    assert report.baseline_primary_value == pytest.approx(0.0 if baseline_missing else 0.825)
+    assert report.candidate_primary_value == pytest.approx(0.0 if candidate_missing else 0.555)
 
 
 @pytest.mark.parametrize("change", [
