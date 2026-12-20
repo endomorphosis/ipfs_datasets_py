@@ -335,6 +335,54 @@ def _validate_sample_accounting(document: Mapping[str, Any]) -> None:
     ):
         raise BaselineEvidenceError("cycle sample accounting does not match the sample and observation manifests")
 
+    _validate_cycle_timing(cycle)
+
+
+def _validate_cycle_timing(cycle: Mapping[str, Any]) -> None:
+    """Check the elapsed/rate relationships at the stored wire precision."""
+    intervals: dict[str, tuple[float, float]] = {}
+    for name in (
+        "total_seconds", "mean_seconds", "minimum_seconds", "maximum_seconds",
+        "samples_per_second", "samples_per_hour",
+    ):
+        raw = cycle.get(name)
+        value = _finite(raw) if type(raw) in (int, float) else None
+        if value is None or value < 0:
+            raise BaselineEvidenceError("invalid cycle timing accounting measurement")
+        # The producer rounds seconds and hourly rates to nine decimal
+        # places and per-second rates to twelve. Preserve the uncertainty
+        # before comparing rates, including a positive duration rounded to zero.
+        places = 12 if name == "samples_per_second" else 9
+        radius = 0.5 * 10.0 ** -places + 2 * math.ulp(value)
+        intervals[name] = max(0.0, value - radius), value + radius
+
+    count = cycle["cycle_count"]
+    samples = cycle["sample_count"]
+    min_low, min_high = intervals["minimum_seconds"]
+    max_low, max_high = intervals["maximum_seconds"]
+    if min_low > max_high:
+        raise BaselineEvidenceError("cycle timing accounting has inconsistent extrema")
+
+    mean_low, mean_high = intervals["mean_seconds"]
+    elapsed_low, elapsed_high = intervals["total_seconds"]
+    if count == 1:
+        elapsed_low = max(elapsed_low, mean_low, min_low, max_low)
+        elapsed_high = min(elapsed_high, mean_high, min_high, max_high)
+    else:
+        # An observed range includes at least one minimum and one maximum.
+        elapsed_low = max(elapsed_low, count * mean_low, (count - 1) * min_low + max_low)
+        elapsed_high = min(elapsed_high, count * mean_high, min_high + (count - 1) * max_high)
+    if elapsed_high <= 0 or elapsed_low > elapsed_high:
+        raise BaselineEvidenceError("cycle timing accounting disagrees with the elapsed observations")
+
+    second_low, second_high = intervals["samples_per_second"]
+    hour_low, hour_high = intervals["samples_per_hour"]
+    rate_low = max(samples / elapsed_high, second_low, hour_low / 3600)
+    elapsed_rate_high = samples / elapsed_low if elapsed_low > 0 else math.inf
+    rate_high = min(elapsed_rate_high, second_high, hour_high / 3600)
+    if rate_low > rate_high:
+        raise BaselineEvidenceError("cycle timing accounting disagrees with throughput")
+
 
 def _runtime_block(summary: Mapping[str, Any]) -> Mapping[str, Any]:
     for key in ("runtime_telemetry", "latest_runtime_phase_telemetry"):

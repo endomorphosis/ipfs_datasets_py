@@ -3812,6 +3812,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     payload must already be outside the replayed eligible TRAIN population.
     This checks consistency,
     without authenticating the original review or run.
+    A reported V4 candidate shortage must agree with the fixed depth and
+    eligible count even when eligibility replay is unavailable.
     Recorded scores must agree with rank order and weights. With the
     retained formal vectors the selected context must match their weighted
     mixture. To reproduce lexical rankings, include both formal_lane and
@@ -4172,6 +4174,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 need(row.get("abstention_reasons") == reasons and (status == "abstained") == bool(reasons)
                      and (inputs == observed_inputs or (bool(reasons) and not inputs)),
                      "query eligibility, inputs or abstention differs from replay")
+            elif v4 and "abstention_reasons" in row:
+                need(("insufficient_permitted_training_examples" in reasons) == (row["eligible_rows"] < ranking_depth),
+                     "reported candidate insufficiency differs from fixed ranking depth")
             links=row.get('retrieved_endpoint_refs',[])
             need(type(links) is list and len(links)==len(chosen),'complete ranked producer endpoint links required')
             for key,link in zip(chosen,links,strict=True):

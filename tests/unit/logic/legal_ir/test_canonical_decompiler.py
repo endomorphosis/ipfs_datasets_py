@@ -2478,3 +2478,56 @@ def test_quoted_numeric_date_remains_literal_in_the_predicate(calendar_profile):
         result.text, "quoted-numeric-date", vocabulary,
     ))
     assert restored.status is OperationStatus.SUCCESS and restored.canonical_ir == ir
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("spans_predicate_boundary", [False, True], ids=("object", "action-and-object"))
+@pytest.mark.parametrize("relation", ["by", "on"])
+def test_named_deadline_requires_a_typed_temporal_facet(calendar_profile, spans_predicate_boundary, relation):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    deadline = f"{relation}_january_15_2027"
+    explicit = CanonicalRule("O", "clerk", "file", "notice", temporal=(deadline,))
+    if spans_predicate_boundary:
+        opaque = CanonicalRule("O", "clerk", f"file_notice_{relation}", "january_15_2027")
+        expected_detail = {"facet": "temporal", "delimiter": "opaque_action_timing"}
+    else:
+        opaque = CanonicalRule("O", "clerk", "file", f"notice_{deadline}")
+        expected_detail = ({"facet": "object", "delimiter": "opaque_calendar_date"} if calendar_profile else
+                           {"facet": "temporal", "delimiter": "opaque_object_timing"})
+    typed_request = _calendar_request(CanonicalRoundTripIR((explicit,))) if calendar_profile else _request(explicit)
+    opaque_request = _calendar_request(CanonicalRoundTripIR((opaque,))) if calendar_profile else _request(opaque)
+    decompiler = SourceWithheldCanonicalDecompiler(profile=typed_request.profile)
+    rendered, typed_receipt = decompiler.decompile_with_receipt(typed_request)
+    assert rendered.status is OperationStatus.SUCCESS and typed_receipt is not None
+    assert rendered.text == f"Clerk must file notice {relation} january 15 2027."
+    vocabulary = CanonicalAtomVocabulary(
+        ("clerk",), tuple(sorted({"file", opaque.action})), ("notice", opaque.object), (deadline,),
+    )
+    forward = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(rendered.text, "named-deadline-reparse", vocabulary),
+    )
+    assert forward.status is OperationStatus.SUCCESS and forward.canonical_ir.rules == (explicit,)
+    assert forward.canonical_ir.rules != (opaque,)
+
+    refused, receipt = decompiler.decompile_with_receipt(opaque_request)
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == expected_detail
+    assert refused.request_cid == opaque_request.request_cid
+    assert refused.text is None and refused.text_cid is None and refused.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+def test_named_deadline_words_in_a_quoted_title_keep_the_literal_object(calendar_profile):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", 'notice_titled_"Submit_by_January_15_2027"')
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    output, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert output.status is OperationStatus.SUCCESS and receipt is not None
+    assert output.text == 'Clerk must file notice titled "Submit by January 15 2027".'
+    vocabulary = CanonicalAtomVocabulary((rule.actor,), (rule.action,), (rule.object,), ("by_january_15_2027",))
+    restored = TypedDeonticCanonicalCompiler().compile(CompilerRequest(output.text, "quoted-named-date", vocabulary))
+    assert restored.status is OperationStatus.SUCCESS and restored.canonical_ir == ir

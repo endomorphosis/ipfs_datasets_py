@@ -6161,6 +6161,8 @@ def test_reviewed_smollm2_cuda_admission_requires_open_budget_before_device_quer
     ("smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("smollm2_config_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("injected_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
+    ("wrapped_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
+    ("wrapped_other_model_cpu", None),
     ("missing_uuid", "selected GPU UUID"), ("changed_visibility", "managed SmolLM2 CUDA device selection changed"),
 ])
 def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_path, monkeypatch, case, diagnostic):
@@ -6186,11 +6188,16 @@ def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_pa
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
     backend._optimizer_state_profile = profile
     backend._cuda_device_uuid = None if case == "missing_uuid" else uuid
-    if case == "injected_smollm2_cpu":
+    if case in {"injected_smollm2_cpu", "wrapped_smollm2_cpu", "wrapped_other_model_cpu"}:
         from types import SimpleNamespace
 
-        backend.model = SimpleNamespace(config=SimpleNamespace(
-            model_type="llama", name_or_path="HuggingFaceTB/SmolLM2-135M"))
+        config = SimpleNamespace(model_type="llama",
+            name_or_path="HuggingFaceTB/SmolLM2-135M" if case != "wrapped_other_model_cpu" else "local-llama")
+        model = SimpleNamespace(config=config)
+        if case == "injected_smollm2_cpu":
+            backend.model = model
+        else:
+            backend = SimpleNamespace(model=model)
     runtime = object.__new__(worker.ReviewedDecoderRuntime)
     events = []
     object.__setattr__(runtime, "backend", backend)

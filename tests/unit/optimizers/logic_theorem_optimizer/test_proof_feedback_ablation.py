@@ -453,6 +453,80 @@ def test_saved_compiler_primary_requires_comparable_family_support(case):
         ) is (case == "matched")
 
 
+@pytest.mark.parametrize("missing_family", [False, True], ids=["matched-panel", "lost-family-in-second-repeat"])
+def test_saved_ablation_requires_retained_symbolic_validity_family_observations(missing_family):
+    train = {"sample_id": "training", "source_text": "An agency must file a notice."}
+    holdout = ({"sample_id": "heldout", "source_text": "A clerk may retain a record."},)
+    cfg = ProofFeedbackAblationConfig(holdout_id="symbolic-validity-coverage", repeat_count=2)
+    versions = _versions()
+    items = [_hammer("training", versions), _leanstral("training", versions)]
+    trial = {
+        "training_inputs": _bound_cohort(_cohort_source_identity((train,)), _cohort_input_digests((train,))),
+        "holdout_inputs": _bound_cohort(_cohort_source_identity(holdout), _cohort_input_digests(holdout)),
+        "hammer_count": 1,
+        "verified_count": 2,
+        "feedback_sha256": proof_feedback_content_digest(items),
+        "version_fingerprint": versions.fingerprint,
+        "repeat_count": cfg.repeat_count,
+        "learning_rate": cfg.learning_rate,
+        "minimum_improvement": cfg.minimum_improvement,
+        "metric_tolerance": cfg.metric_tolerance,
+    }
+
+    def observe(_model, rows, arm, repeat):
+        metrics = _evaluator(None, rows, arm, repeat)
+        del metrics["symbolic_validity_success_rate"]
+        families = {"deontic": {"symbolic_validity_success_rate": 0.98, "sample_count": 1}}
+        if not (missing_family and arm == VERIFIED_LEANSTRAL_HAMMER_ARM and repeat == 1):
+            families["decompiler"] = {"symbolic_validity_success_rate": 0.6, "sample_count": 1}
+        metrics["view_family_metrics"] = families
+        return metrics
+
+    results = []
+    for repeat in range(cfg.repeat_count):
+        for arm, count in zip(PROOF_FEEDBACK_ABLATION_ARMS, (0, 1, 2, 2), strict=True):
+            metrics, families, compiler_loss_origin = _evaluate_holdout(
+                None, holdout, arm=arm, repeat_index=repeat, config=cfg, evaluator=observe,
+            )
+            applied = {} if not count else {
+                "candidate_count": count, "accounted_count": count, "applied_count": count,
+                "applied_feedback_ids": [f"fictional-{index}" for index in range(count)],
+                "write_to_autoencoder_weights": True,
+            }
+            results.append(ProofFeedbackAblationArmResult(
+                arm, repeat, ("training",), ("heldout",), metrics, families, applied,
+                compiler_loss_origin=compiler_loss_origin,
+            ))
+
+    def summarize(**kwargs):
+        return _summarize_trial(
+            results, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+            fixed_sample_set=True, holdout_overlap=False, **kwargs,
+        )
+
+    def permits_replay(report):
+        return _replay_for_update(
+            json.loads(json.dumps(report.to_dict())), items, {"training": train},
+            learning_rate=cfg.learning_rate, version_fingerprint=versions.fingerprint,
+        )
+
+    report = summarize()
+    assert report.heldout_improvement > cfg.minimum_improvement
+    baseline, _, candidate, _ = report.arm_results[4:]
+    assert baseline.holdout_metrics["symbolic_validity_success_rate"] == pytest.approx(0.79)
+    assert candidate.holdout_metrics["symbolic_validity_success_rate"] == pytest.approx(
+        0.98 if missing_family else 0.79
+    )
+    assert (report.symbolic_validity_guard_passed, report.production_writes_allowed, permits_replay(report)) == (
+        not missing_family,
+    ) * 3
+    assert ("symbolic_validity_family_support_mismatch" in report.block_reasons) is missing_family
+    for schema in ("legal-ir-proof-feedback-causal-ablation-v2", "legal-ir-proof-feedback-causal-ablation-v3"):
+        historical = summarize(report_schema_version=schema)
+        assert historical.production_writes_allowed
+        assert permits_replay(historical) is not missing_family
+
+
 def test_ablation_runs_all_matched_arms_without_authorizing_legacy_writes() -> None:
     train, holdout = _samples()
     versions = _versions()

@@ -455,11 +455,9 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
                 message="opaque timing suffix requires a separate typed temporal facet",
             )
         # The inverse can find timing anywhere in the predicate, including a
-        # duration spanning the action/object boundary. Adjectival periods
-        # such as "weekly schedule" retain their existing opaque behavior.
-        predicate_timing = timing["type"] == "duration" or kind in {
-            "annually", "by_numeric_date", "unsupported_numeric_date",
-        }
+        # duration or a named date spanning the action/object boundary.
+        # Adjectival periods such as "weekly schedule" stay opaque.
+        predicate_timing = timing["type"] == "duration" or kind == "annually" or kind.endswith("_date")
         if predicate_timing and not any(quoted[start:end]):
             delimiter = "opaque_action_timing" if start < object_start else "opaque_object_timing"
             raise _UnsupportedQualifierSurface(

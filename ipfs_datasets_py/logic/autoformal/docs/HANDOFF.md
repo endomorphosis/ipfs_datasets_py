@@ -18195,3 +18195,38 @@ multiplication and backpropagation in the existing CUDA 13.0 environment.
 The managed decoder's binding-status check reported missing configuration
 before resource admission. Its next run needs the operator-selected
 validation binding and independent digest.
+
+### Preserve deadline, ranking, feedback, and throughput evidence
+
+Source-withheld rendering abstains when a named date embedded in an
+opaque predicate would move into the temporal field on reparse. This
+includes a date spanning the action and object. Separately typed
+deadlines and quoted titles still round-trip. Six authored regressions
+reproduced, and all 2,203 local compiler and reconstruction checks passed.
+
+The saved V4 retrieval comparison rejects candidate-shortage reports
+that contradict the declared comparison depth. Both incompatible
+depths reproduced in the fixed-vector controls. A shortage compatible
+with several depths does not establish which depth the producer used.
+
+Proof-feedback replay requires each baseline symbolic-validity family
+and its observed sample count in the corresponding candidate repeat.
+Dropping one measured family previously increased the apparent
+validity from 0.79 to 0.98 and retained update eligibility. Historical
+report summaries remain readable.
+
+Saved cycle benchmarks now check elapsed totals, means, extrema, and
+throughput against their recorded sample and observation counts at the
+existing numerical precision. Seven inconsistent timing records
+reproduced, and all 127 local tests passed. These results qualify
+software evidence. Monetary cost, learned quality, native proof, and
+independently reviewed statutory meaning retain separate requirements.
+
+### Require CUDA for SmolLM2 training dispatch
+
+The reviewed training worker recognizes SmolLM2 model configurations
+exposed through custom wrappers and requires its managed CUDA loader.
+The dispatch regression previously reached the generic CPU path. All
+34 local policy checks passed after the correction. The selected CUDA
+Python can see one device, but an operator binding for a managed
+SmolLM2 training job is still missing.

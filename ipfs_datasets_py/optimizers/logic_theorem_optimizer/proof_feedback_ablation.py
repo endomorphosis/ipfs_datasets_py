@@ -78,6 +78,7 @@ _TYPED_RESEARCH_ONLY: Final = "typed_ablation_research_only"
 _COMPILER_LOSS: Final = "compiler_ir_cross_entropy_loss"
 _FAMILY_COMPILER_LOSS: Final = "ir_cross_entropy_loss"
 _COMPILER_FAMILY_SUPPORT_MISMATCH: Final = "compiler_ir_family_support_mismatch"
+_SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH: Final = "symbolic_validity_family_support_mismatch"
 
 _PRIMARY_METRIC_CANDIDATES: Final = (
     "legal_ir_view_cross_entropy_loss",
@@ -679,6 +680,7 @@ def _summarize_trial(
         symbolic_validity_guard_passed=(
             "symbolic_validity_guardrail_evidence_missing" not in reasons
             and "symbolic_validity_guardrail_regression" not in reasons
+            and _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH not in reasons
         ),
         metric_guardrails_passed=not (
             {"heldout_metric_regression", _COMPILER_FAMILY_SUPPORT_MISMATCH}.intersection(reasons)
@@ -809,7 +811,8 @@ def _replay_for_update(
     ):
         return False
     if report_schema_version != PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION and (
-        _COMPILER_FAMILY_SUPPORT_MISMATCH in _compiler_ir_family_guard_reasons(
+        not _retains_symbolic_validity_family_support(results, VERIFIED_LEANSTRAL_HAMMER_ARM)
+        or _COMPILER_FAMILY_SUPPORT_MISMATCH in _compiler_ir_family_guard_reasons(
             results, VERIFIED_LEANSTRAL_HAMMER_ARM, trial["metric_tolerance"],
             compare_sample_counts=True, require_retained_observations=True,
         )
@@ -1108,6 +1111,28 @@ def _matching_family_sample_counts(before: Mapping[str, Any], after: Mapping[str
     return (left is None and right is None) or (type(left) is int and type(right) is int and left == right)
 
 
+def _retains_symbolic_validity_family_support(
+    results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str,
+) -> bool:
+    """Require the candidate to retain each repeat's measured baseline families."""
+    metric = "symbolic_validity_success_rate"
+
+    def measured(row):
+        value = row.get(metric)
+        return metric in (row.get("observed_metrics") or ()) and type(value) in (int, float) and math.isfinite(value)
+
+    baselines = {row.repeat_index: row.view_family_metrics for row in results if row.arm == NO_FEEDBACK_ARM}
+    for candidate in results:
+        if candidate.arm != candidate_arm:
+            continue
+        for family, baseline in baselines[candidate.repeat_index].items():
+            if measured(baseline):
+                current = candidate.view_family_metrics.get(family, {})
+                if not measured(current) or not _matching_family_sample_counts(baseline, current):
+                    return False
+    return True
+
+
 def _compiler_ir_family_guard_reasons(
     results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
     *, compare_sample_counts: bool, require_retained_observations: bool,
@@ -1186,6 +1211,8 @@ def _block_reasons(
         for result in results
     ):
         reasons.append("symbolic_validity_guardrail_evidence_missing")
+    if require_retained_family_observations and not _retains_symbolic_validity_family_support(results, candidate_arm):
+        reasons.append(_SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH)
     control_names = {NO_FEEDBACK_ARM: "no_feedback", HAMMER_ONLY_ARM: "hammer_only",
                      SHUFFLED_LABEL_CONTROL_ARM: "shuffled_control"}
     for margins in repeat_margins:

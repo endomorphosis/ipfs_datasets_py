@@ -842,3 +842,32 @@ def test_saved_cycle_replays_source_free_manifest_shapes(case):
     document["evidence_digest"] = content_digest(document)
     with pytest.raises(BaselineEvidenceError):
         CycleThroughputBaseline.from_dict(document)
+
+
+
+@pytest.mark.parametrize(("field", "replacement"), [
+    ("total_seconds", 100.0),
+    ("mean_seconds", 37.0),
+    ("samples_per_second", 99.0),
+    ("samples_per_hour", 99.0),
+    ("minimum_seconds", 1001.0),
+    ("maximum_seconds", 1.0),
+    ("samples_per_hour", True),
+])
+def test_saved_cycle_refuses_inconsistent_elapsed_and_rates(field, replacement):
+    observed = build_cycle_throughput_baseline([_summary("cold")] * 2, cache_state="cold").to_dict()
+    observed["measurements"]["cycle"][field] = replacement
+    observed.pop("evidence_digest")
+    observed["evidence_digest"] = content_digest(observed)
+
+    with pytest.raises(BaselineEvidenceError, match="cycle timing accounting"):
+        CycleThroughputBaseline.from_dict(observed)
+
+
+@pytest.mark.parametrize("elapsed", [(500.125, 501.3712), (1.00000000045, 2.00000000045), (4e-10,)])
+def test_saved_cycle_timing_preserves_producer_rounding(elapsed):
+    summaries = [_summary("cold") for _ in elapsed]
+    for summary, seconds in zip(summaries, elapsed, strict=True):
+        summary["latest_cycle_seconds"] = seconds
+    result = build_cycle_throughput_baseline(summaries, cache_state="cold")
+    assert CycleThroughputBaseline.from_dict(result.to_dict()).to_dict() == result.to_dict()

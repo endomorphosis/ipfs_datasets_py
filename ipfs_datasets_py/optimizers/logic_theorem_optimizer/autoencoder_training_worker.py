@@ -2787,30 +2787,30 @@ def _execute_training_job(spec: TrainingJobSpec, *, trainer: Callable[..., Mappi
         raise TrainingJobValidationError("only one training job may run per worker process")
     try:
         cuda_device_uuid = None
-        if (reviewed_runtime is not None and type(reviewed_runtime.backend) is TorchReviewedDecoderBackend
-                and reviewed_runtime.backend._optimizer_state_profile == REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE):
+        backend = reviewed_runtime.backend if reviewed_runtime is not None else None
+        if (type(backend) is TorchReviewedDecoderBackend
+                and backend._optimizer_state_profile == REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE):
             if (type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec
                     or reviewed_runtime._loaded_optimizer_state_scope
                         != (REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE, spec.canonical_sha256)):
                 raise TrainingJobValidationError("SmolLM2 CUDA training requires its exact V5 loader scope")
-            cuda_device_uuid = reviewed_runtime.backend._cuda_device_uuid
+            cuda_device_uuid = backend._cuda_device_uuid
             if not _reviewed_cuda_device_uuid(cuda_device_uuid):
                 raise TrainingJobValidationError("SmolLM2 CUDA training requires its selected GPU UUID")
             reviewed_runtime.execution_guard()
         elif reviewed_runtime is not None and (
-                (type(reviewed_runtime.backend) is TorchReviewedDecoderBackend
-                 and reviewed_runtime.backend._requires_smollm2_cuda())
+                (type(backend) is TorchReviewedDecoderBackend and backend._requires_smollm2_cuda())
+                or _is_smollm2_configuration(getattr(getattr(backend, "model", None), "config", None))
                 or any(asset.sha256 == _REVIEWED_SMOLLM2_135M_CONFIG_SHA256 for asset in spec.backend_artifacts)):
-            # Generic Llama loading can restore the same pinned model configuration.
-            # Apply the device requirement at training dispatch for either loader.
+            # Custom wrappers and generic Llama loaders can expose the same model.
             raise TrainingJobValidationError("SmolLM2 training requires its managed CUDA profile")
         elif reviewed_runtime is not None and reviewed_runtime._loaded_cuda_job_sha256 is not None:
             if (type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec
                     or spec.canonical_sha256 != reviewed_runtime._loaded_cuda_job_sha256
-                    or type(reviewed_runtime.backend) is not TorchReviewedDecoderBackend
-                    or reviewed_runtime.backend.target_codec != REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC):
+                    or type(backend) is not TorchReviewedDecoderBackend
+                    or backend.target_codec != REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC):
                 raise TrainingJobValidationError("reviewed CUDA runtime must match the exact loaded V5 job")
-            cuda_device_uuid = reviewed_runtime.backend._cuda_device_uuid
+            cuda_device_uuid = backend._cuda_device_uuid
             if not _reviewed_cuda_device_uuid(cuda_device_uuid):
                 raise TrainingJobValidationError("compact decoder CUDA training requires its selected GPU UUID")
             reviewed_runtime.execution_guard()

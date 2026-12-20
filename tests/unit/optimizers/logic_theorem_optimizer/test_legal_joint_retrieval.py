@@ -2140,6 +2140,41 @@ def test_reviewed_v4_fixed_comparison_retains_attempts_when_all_modes_abstain(re
             assert cutoff["conditional_exact_match_rates"]["full_nine_payload_exact"] == 0
 
 
+@pytest.mark.parametrize("depth,raw_depth,available", [
+    pytest.param(2, 5, True, id="raw-shortage-at-deeper-depth"),
+    pytest.param(5, 2, False, id="raw-omits-shortage-at-shallower-depth"),
+    pytest.param(2, 2, False, id="matched-vector-abstention"),
+    pytest.param(5, 5, True, id="matched-candidate-shortage"),
+])
+def test_reviewed_v4_fixed_comparison_keeps_reported_shortage_bound_to_depth(depth, raw_depth, available):
+    retrieve, references, candidates, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, query_vector_available=available)
+    rankings = {**retrieve(("lexical",), depth), **retrieve(("raw",), raw_depth)}
+    raw, = rankings["raw"]["rows"]
+    lexical, = rankings["lexical"]["rows"]
+    assert raw["eligible_rows"] == lexical["eligible_rows"] == 4
+    assert raw["excluded_examples"] == lexical["excluded_examples"]
+    shortage = "insufficient_permitted_training_examples"
+    assert (shortage in raw["abstention_reasons"]) is (raw_depth > raw["eligible_rows"])
+    assert (shortage in lexical["abstention_reasons"]) is (depth > lexical["eligible_rows"])
+    assert all(not panel["model_forward_executed"] for panel in rankings.values())
+
+    def compare():
+        return _score_v4_fixed_comparison(
+            rankings, references, candidates, ranking_depth=depth,
+            current_index_handoff=index, expected_current_index_handoff_sha256=retrieval.checkpoint_digest(index))
+
+    if depth != raw_depth:
+        with pytest.raises(ValueError, match="reported candidate insufficiency differs from fixed ranking depth"):
+            compare()
+    else:
+        report = compare()
+        assert report["ranking_depth"] == depth
+        assert report["eligibility_evidence_replayed"] is False
+        assert report["methods"]["raw"]["abstention_count"] == 1
+        assert report["methods"]["lexical"]["abstention_count"] == int(depth > lexical["eligible_rows"])
+
+
 @pytest.mark.parametrize("available", (True, False), ids=("insufficient-index", "unavailable-vector"))
 def test_reviewed_v4_abstention_binds_the_protected_source_for_judgment_scoring(available):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
