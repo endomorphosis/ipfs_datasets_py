@@ -183,6 +183,12 @@ continues to receive source and permitted context. The attachment records
 conditional checks of the reviewed references, and candidate proof status
 remains a separate measurement.
 
+Saved physical handoff checks require one repository revision, release point
+and manifest. Each Parquet path identifies one shard digest, and each corpus
+entry identifies one source row. Distinct reviewed occurrences can refer to
+the same physical row when its entry, record and shard identities agree.
+The current producer's physical replay establishes the source evidence.
+
 The bound-source replay envelope can carry an independently selected
 `current_source_binding_trust` object with `registry`, `policy`,
 `expected_registry_sha256` and `expected_policy_sha256`. The source owner

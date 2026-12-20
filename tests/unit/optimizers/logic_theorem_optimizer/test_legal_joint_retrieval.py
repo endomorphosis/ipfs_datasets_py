@@ -1684,6 +1684,27 @@ def test_reviewed_training_preserves_fp32_under_cpu_autocast(version, steps, mon
         assert observed["report"][name] == baseline["report"][name]
 
 
+@pytest.mark.parametrize("mode", ["no_grad", "inference_mode"])
+def test_reviewed_v4_one_step_fit_owns_autograd_without_changing_caller_mode(mode):
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    case = owner.fixtures.reviewed_pair_fixture_v4()
+    args, options = owner.reviewed_mask_arguments_v2(case)
+    fit = retrieval.train_reviewed_retriever_v4
+    baseline = fit(*args, **options, steps=1, joint_dimension=8)
+    with getattr(torch, mode)():
+        observed = fit(*args, **options, steps=1, joint_dimension=8)
+        assert not torch.is_grad_enabled()
+        assert torch.is_inference_mode_enabled() is (mode == "inference_mode")
+
+    assert observed["checkpoint"] == baseline["checkpoint"]
+    report = observed["report"]
+    assert report["optimizer_steps"] == 1 and report["changed_parameter_names"]
+    assert report["losses"] == baseline["report"]["losses"]
+    assert report["unknown_pair_count"] > 0 and report["analogy_retrieval_only_pair_count"] > 0
+    assert report["legal_applicability_verified"] is report["controlling_authority"] is False
+
+
 def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_out=None,
                                   split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
                                   random_checkpoint_out=None, joint_checkpoint_out=None,

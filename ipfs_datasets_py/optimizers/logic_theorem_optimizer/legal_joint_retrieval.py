@@ -719,8 +719,10 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     import torch
     config = _reviewed_config(torch, _admission_version=_admission_version, seed=seed, joint_dimension=joint_dimension,
         learning_rate=learning_rate, temperature=temperature)
-    # Keep the reviewed input check, fit and recall on the same float32 path.
-    with torch.autocast(device_type="cpu", enabled=False):
+    # Keep the reviewed numerical path in float32 and enable autograd for
+    # requested updates even inside a caller's inference context.
+    with (torch.inference_mode(False), torch.set_grad_enabled(steps > 0),
+          torch.autocast(device_type="cpu", enabled=False)):
         source, formal = _reviewed_input_tensors(
             torch, source_rows, formal_rows, positive_rows, negative_rows, check_labels=bool(steps))
         with torch.device("cpu"):

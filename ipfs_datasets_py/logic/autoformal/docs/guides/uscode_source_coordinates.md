@@ -1,5 +1,28 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Bind ground projections to the original sentence
+
+The ground projection reader recomputes the UTF-8 digest of every source,
+including unsuccessful attempts. For a successful prediction it also checks
+the unassisted token stream, a Boolean end marker and the complete controlled
+sentence. A term with quoted arguments remains readable as data even if it
+cannot be projected. For example, “The Office may not file the report.”
+cannot enter this profile as permission to perform the verb “not”. A second
+modal in the actor, a coordinated verb or an adverb in the object also
+requires a different analysis.
+
+The stored prediction stays in the denominator when its argument boundary
+is wrong. A claim that a mismatched source or incomplete prediction was
+verified makes the input inconsistent and stops projection. The separate
+occurrence reader still checks the block and its source coordinates. Only
+the latter can link this sentence to a selected physical source.
+
+Replaying 76 training and eight validation predictions with their original
+proof evidence reproduced all eleven request groups. The six frozen arms on
+the 36 fictional modal examples retained their earlier forward scores.
+The malformed actor prediction still failed to bind.
+This check cannot establish legal applicability or source interpretation.
+
 ## Check an action report against one ground reading
 
 Use this comparison for one active, unqualified norm with an explicit actor,
