@@ -4752,7 +4752,7 @@ def _with_independent_views(primary, pins):
 # These bytes are an importable, offline Lake project. Keep legacy source-family
 # request bodies distinct from the library until a producer explicitly imports it.
 _LEAN_LOGIC_SOURCES = (
-    ("IPFSLogic.lean", 470, "1543dfb591dd4ac053c57bddc8d08a804b466dd1ac1b5800a68e95b38c41b355"),
+    ("IPFSLogic.lean", 501, "08cd6ace8d64647eb406b298499b7a5e618fffa15a13098ba419719a8856751a"),
     ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
     ("IPFSLogic/Core.lean", 5319, "0e0dc01f7b479f2c79cc1131946c7825bcb02b5bb4542ff4e7d7c188d7ed9f1d"),
     ("IPFSLogic/DCEC.lean", 8215, "543c907aef8ffdb1959455aea88759dbbe6c1d32df9cf1f24202131a734e12fb"),
@@ -4761,11 +4761,12 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/Native.lean", 1401, "7e9b8145bedad531aa6d8bc72f95f127c39d733fe67bd69142d372a4af696d05"),
     ("IPFSLogic/TDFOL.lean", 8471, "9bef907d868799aac6efa002c00877aefd25396e5f66b4762b27c18724ac835f"),
     ("IPFSLogic/USCode/Fiscal.lean", 9243, "37daa9b6db6296a3f45a7cdbc6ad1b047e6e103936ade73544b9d9d5e8739485"),
+    ("IPFSLogic/USCode/Ground.lean", 12678, "01ac9cec8a45cd35dde05244c047f8a54aa955d967241aadc8c3348179180e38"),
     ("IPFSLogic/USCode/Notice.lean", 7595, "d98d8c9868a509e7b7c1df936639dfaeff9a81c85c18dd31e6a9660b779e2f1d"),
     ("IPFSLogic/USCode/Reading.lean", 5814, "6938fad2b19d0dd82ec0dea13753e66ed41a7f7f624e09e82625939b587691af"),
     ("IPFSLogic/USCode/Scope.lean", 5264, "a93ea3fd327d418fcc00c05f84248fed1ba60905f270620e2047e7cf8ff55d0f"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 6979, "a6c375f5bfe68b6363928a8a1744748e1505fda79f0f36997c58a7f2c36c6302"),
+    ("Tests/Axioms.lean", 10510, "e70f5b790613fbf16b2effd53415c51a9708d8ae9d237271e09268661e8942e0"),
     ("lakefile.toml", 101, "38bfa516e1cd3f5dd9e64dec834899004a533509729cd53eca45c71396632a5f"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
 )
