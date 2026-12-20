@@ -458,6 +458,49 @@ terms recover the same complete canonical clause. Deleting information
 fails reconstruction before length can help.
 
 
+## Check a model in both directions
+
+Preserve every attempted reading, including failures. Start one model
+call from the definition and its supplied reading. Start a separate
+call from the term alone. Run the opposite decoder on each generated
+value without substituting a reference for an error. Seal both sets
+of predictions before opening the comparison targets.
+
+```sh
+lake env lean --run Tools/CheckDefinitions.lean input.tsv --roles roles.tsv --measure traces.tsv
+```
+
+The two reference tables use the same format as the graph comparison.
+Each line of `traces.tsv` contains five tab-separated fields in this order.
+
+1. Supply the same zero-based index as the two tables.
+2. Record the term predicted from the source.
+3. Record the prose predicted from the reference term.
+4. Record the prose predicted from field 2.
+5. Record the term predicted from field 3 with the specified reading.
+
+Leave a failed field empty. End every row with a line feed. A malformed
+table or mismatched reference graph invalidates the run. Require exit
+zero, every expected index exactly once and the final `complete` count.
+An ordinary prediction mistake remains in the denominator.
+
+After each row index the tool prints four zero-or-one losses in the same
+order, their sum and a bit indicating all four exact with the graph
+checked. Term targets are the checked definition bytes. Prose targets
+use the normalized cue. The next two losses compare fields 3 and 4
+with original bytes. The last two numbers are the observed spelling bit
+and the loss after reconstructing the original text **in Lean** using
+field 2 and that bit alone. This last measure belongs to the codec.
+
+[DefinitionRollout](../../lean/IPFSLogic/USCode/DefinitionRollout.lean)
+proves that missing observations cannot earn a zero loss. The normalized
+term alone loses a distinction between “shall mean” and “means”. The
+proof of `spelling_sufficient` covers each supported reading with its cue
+bit. The optional `priceObserved` policy requires agreement in both
+directions and both cycles before using the separately checked TRAIN
+menu. Translation matches alone grant no proof status. See the
+[matched model measurements](../TRAINING_HISTORY.md#conditional-definitions-with-lean-feedback).
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

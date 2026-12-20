@@ -1,5 +1,15 @@
 # Current handoff
 
+The [definition comparison](guides/uscode_source_coordinates.md#check-a-model-in-both-directions)
+now runs in Lean over both directions and both free cycles. The [matched
+CPU fits](TRAINING_HISTORY.md#conditional-definitions-with-lean-feedback)
+changed TRAIN proof length substantially with no gain in four-way
+agreement at width 8. Frozen width 32 recovered 434 of 434 normalized
+validation readings, 429 original strings and 434 with the separate
+spelling bit. Reading choice was supplied. Keep reconstruction,
+proof eligibility and applicability separate. A useful next test varies
+the governing context while holding the extracted definition fixed.
+
 ## Score a replayed definition comparison in Lean
 
 [Compact rewards](guides/uscode_source_coordinates.md#compute-compact-proof-rewards-in-lean)
