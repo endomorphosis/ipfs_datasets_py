@@ -149,6 +149,10 @@ def _parts(el, inventory):
 
 def parse_member(raw: bytes, *, member: str, release: str, inventory: Counter):
     """Emit alternating outline and body records in original document order."""
+    yield from _member_rows(_member_body(raw, member=member, release=release), inventory)
+
+
+def _member_body(raw, *, member, release):
     from lxml import etree
 
     require(member in member_names(), "unexpected USLM member name")
@@ -168,6 +172,12 @@ def parse_member(raw: bytes, *, member: str, release: str, inventory: Counter):
     for field, expected in (("docNumber", number), ("docPublicationName", "Online@"+release)):
         require([e.text for e in meta.findall(NS+field)] == [expected], "wrong " + field)
     require(doc.get("identifier") in (None, "/us/usc/t"+number), "title identifier mismatch")
+    return doc.find(NS+kind)
+
+
+def _member_rows(body, inventory):
+    from lxml import etree
+
     node_id = block_id = char = byte = 0
 
     def walk(el, parent, owner, inherited):
@@ -236,7 +246,7 @@ def parse_member(raw: bytes, *, member: str, release: str, inventory: Counter):
             else:
                 yield from walk(child, node, owner, blocked)
             require(not (child.tail or "").strip(), "unassigned outline tail")
-    yield from walk(doc.find(NS+kind), None, None, None)
+    yield from walk(body, None, None, None)
 
 
 def ingest(archive: Path, *, expected_sha256: str, release: str, out: Path) -> dict:
@@ -1372,6 +1382,263 @@ def published_body_block(directory, member, block):
                           text_sha256=sha(text.encode()), books_sha256=_PUBLIC_BOOKS_SHA256)
     require(result is not None, "missing USLM block")
     return result
+
+
+# A book keeps certain adjacent XHTML tables in a single normalized block.
+# Keep that block and its original disposition. Reading its table coordinates
+# does not make an individual fee, note, or eligibility condition operative.
+_TABLE_NS = "{http://www.w3.org/1999/xhtml}"
+
+
+def _table_groups(content):
+    """Partition table groups with optional plain paragraph leads, as in _parts."""
+    def structural(node):
+        require(not (node.text or "").strip() and all(not (v.tail or "").strip() for v in node),
+                "unassigned table text")
+
+    structural(content)
+    groups, pending = [], []
+    for j, child in enumerate(content):
+        if child.tag == _TABLE_NS + "table":
+            pending.append(([j], child))
+            continue
+        if pending:
+            groups.append(("content", "", pending))
+            pending = []
+        require(child.tag == NS + "p" and len(child) and
+                all(x.tag == _TABLE_NS+"table" for x in child), "not a table-only block")
+        require(all(not (x.tail or "").strip() for x in child), "unassigned paragraph tail")
+        lead = " ".join((child.text or "").split())
+        groups.append(("p", lead, [([j, k], t) for k, t in enumerate(child)]))
+    if pending:
+        groups.append(("content", "", pending))
+    return groups
+
+
+def _table_skeleton(table):
+    """Accept explicit grids. Retain source order, including notes before data."""
+    def structural(node):
+        require(not (node.text or "").strip() and all(not (x.tail or "").strip() for x in node),
+                "unassigned table structure text")
+
+    ns = _TABLE_NS
+    require([e.tag for e in table] == [ns+k for k in ("colgroup", "thead", "tfoot", "tbody")],
+            "unsupported table group order")
+    structural(table)
+    cols = table[0]
+    width = len(cols)
+    require(0 < width <= 64 and "span" not in cols.attrib and
+            all(c.tag == ns+"col" and not len(c) and not (c.text or "").strip() and
+                "span" not in c.attrib for c in cols), "unsupported colgroup")
+    structural(cols)
+    for g, group in enumerate(list(table)[1:], 1):
+        structural(group)
+        require(len(group) > 0, "empty table group")
+        for i, row in enumerate(group):
+            require(row.tag == ns+"tr" and len(row) > 0, "missing table row")
+            structural(row)
+            cells = []
+            column = 0
+            for j, cell in enumerate(row):
+                require(cell.tag == ns+("th" if g == 1 else "td") and
+                        "rowspan" not in cell.attrib and len(cell) and
+                        all(p.tag == ns+"p" for p in cell), "unsupported table cell")
+                structural(cell)
+                span = cell.get("colspan", "1")
+                require(re.fullmatch("[1-9][0-9]?", span) and column+int(span) <= width,
+                        "invalid table column span")
+                anchors = []
+                for p in cell:
+                    for element in p.iterdescendants():
+                        require(element.tag in (ns+"a", ns+"b", ns+"sub"),
+                                "unsupported table inline markup")
+                        if element.tag == ns+"a":
+                            name, ref = element.get("name"), element.get("href")
+                            require(bool(name) != bool(ref) and
+                                    set(element.attrib) == ({"name"} if name else {"href"}),
+                                    "ambiguous table anchor")
+                            anchors.append(dict(name=name, href=ref, label=_head_text(element)))
+                # Reuse the normalized USLM reader even inside multi-paragraph cells.
+                values = list(_parts(cell, Counter()))
+                text = " ".join(t for _, _, t, _, _ in values if t)
+                require(bool(text), "blank table cell")
+                cells.append(dict(index=j, column=column, colspan=int(span), text=text, anchors=anchors))
+                column += int(span)
+            require(column == width, "incomplete table width")
+            yield dict(group=_tag(group), indexes=[g, i], row_class=row.get("class"),
+                       columns=width, cells=cells)
+
+
+def _table_book_parts(rows, block, number, char, byte, text):
+    """Require the original occurrence and carry every booked warning forward."""
+    offset = 0
+    original = []
+    for row in rows:
+        require(row[:6] == (number, block["node"], block["owner"], char+offset, byte, offset),
+                "inconsistent table source coordinates")
+        flags, kind = row[6:8]
+        require(0 <= flags < 1 << len(_BODY_FLAGS), "unknown table flags")
+        segment = "".join(row[8:11])
+        reasons = [label for i, label in enumerate(_BODY_FLAGS) if flags & (1 << i)]
+        original.append(dict(char=char+offset, utf8=byte, offset=offset,
+                             kind=kind, flags=flags, reasons=reasons))
+        offset += len(segment)
+        byte += len(segment.encode())
+    require(original and offset == len(text), "incomplete book part coverage")
+    return dict(block=number, parts=original)
+
+
+def _table_context(directory, member, element, groups, block):
+    """Retain introductions across adjacent pieces of the same content element."""
+    parts = list(_parts(element, Counter()))
+    require(len(groups) == len(parts) and block["piece"] < len(groups), "table grouping differs")
+    start = block["block"] - block["piece"]
+    expected = range(start, start+len(parts))
+    books = {i: (text, rows) for _, i, text, rows in published_body_blocks(directory, member=member)
+             if i in expected}
+    before = [s for _, _, s, _, _ in parts[:block["piece"]]]
+    char = block["char"] - sum(len(s)+1 for s in before)
+    byte = block["utf8"] - sum(len(s.encode())+1 for s in before)
+    context, original = [], []
+    for piece, ((kind, lead, tables), (part, _, text, _, _)) in enumerate(zip(groups, parts, strict=True)):
+        number = start+piece
+        require(kind == part and number in books and text == books[number][0] and
+                (not lead or text.startswith(lead+" ")), "inconsistent table context")
+        original.append(_table_book_parts(books[number][1], block, number, char, byte, text))
+        char += len(text)+1
+        byte += len(text.encode())+1
+        context.append(dict(block=number, piece=piece, part=part, sha256=sha(text.encode()),
+                            count=len(tables), lead=lead, lead_span=[0, len(lead), 0, len(lead.encode())]))
+    require(context[block["piece"]]["part"] == block["part"], "wrong table part")
+    return context, original
+
+
+def _table_positions(tables, block, lead):
+    text = block["text"]
+    offset, byte = len(lead), len(lead.encode())
+    result, links = [], []
+    for path, table in tables:
+        rows = []
+        for r in _table_skeleton(table):
+            for cell in r["cells"]:
+                if offset:
+                    require(text[offset:offset+1] == " ", "missing table separator")
+                    offset += 1
+                    byte += 1
+                value = cell["text"]
+                stop, limit = offset + len(value), byte + len(value.encode())
+                require(text[offset:stop] == value, "table source changed")
+                cell["span"] = [offset, stop, byte, limit]
+                for anchor in cell["anchors"]:
+                    require(len(links) < len(block["links"]), "unaccounted table anchor")
+                    tag, target, label, left, right = block["links"][len(links)]
+                    require(tag == "a" and (anchor["href"] or "") == target and label == anchor["label"]
+                            and type(left) is int and type(right) is int and
+                            offset <= left <= right <= stop and text[left:right] == label, "table anchor drift")
+                    anchor.update(index=len(links), span=[left, right])
+                    links.append(anchor)
+                offset, byte = stop, limit
+            r["span"] = r["cells"][0]["span"][:1] + [offset, r["cells"][0]["span"][2], byte]
+            rows.append(r)
+        result.append(dict(path=path, xml_id=table.get("id"), rows=rows,
+                           span=[rows[0]["span"][0], offset, rows[0]["span"][2], byte]))
+    require(offset == len(text) and byte == len(text.encode()) and len(links) == len(block["links"]),
+            "incomplete table coverage")
+    return result
+
+
+def _table_readings(block, tables, *, member, revision):
+    from . import legal_source_representability as legal
+
+    # The complete owner remains the document. Table boundaries come from
+    # the XML, without extending a proposal bound or dropping a failed row.
+    doc = f"{member}:{block['block']}"
+    text = block["text"]
+    for i, table in enumerate(tables):
+        a, b = table["span"][:2]
+        table["sha256"] = sha(text[a:b].encode())
+        table["occurrence"] = f"{doc}:table:{i}"
+        try:
+            unit = legal.bind_source_unit(text, document_id=doc, document_revision=revision,
+                    occurrence_id=table["occurrence"], char_start=a, char_end=b, region_kind="codified_body")
+            observation = legal.propose_source_representability(unit, text, requires_context_resolution=True)
+        except legal.RepresentabilityError as error:
+            table["proposal"] = {"error": str(error), "status": "unresolved"}
+            continue
+        table["proposal"] = dict(status="proposed", unit_sha256=unit["unit_sha256"],
+                sha256=observation["proposal_sha256"], evidence_items=len(observation["evidence"]),
+                disposition=observation["disposition"], labels=observation["labels"],
+                dependencies=observation["context"]["reasons"],
+                blockers=observation["selected_flat_profile_blockers"])
+
+
+def published_table_rows(directory, archive, *, member, block):
+    """Recover one whole tabular content piece in the pinned 119-102 books.
+
+    Zero-based [start, end, byte_start, byte_end] intervals address the normalized
+    block. Anchor spans use code points. Child paths start in the USLM content
+    element. Each context lead is relative to its own block, even when it
+    introduces a different piece. This relationship records adjacency only.
+    Original part offsets are block-relative. Their char and utf8 coordinates
+    address the normalized title including line separators. Their flags
+    remain in effect even when an individual table receives a proposal.
+    Keep identifiers, linked text and unresolved notes as observations.
+    No printed amount, cross reference or legal effect is inferred.
+    """
+    book = published_body_block(directory, member, block)
+    raw = (Path(directory) / "corpus/books.json").read_bytes()
+    require(sha(raw) == book["books_sha256"], "book receipt changed")
+    index = json.loads(raw)
+    entry, = [e for e in index["members"] if e["member"] == member]
+    with Path(archive).open("rb") as fp:
+        data = fp.read(MAX_ARCHIVE + 1)
+    require(len(data) <= MAX_ARCHIVE and sha(data) == index["archive_sha256"], "wrong USLM archive")
+    with zipfile.ZipFile(io.BytesIO(data)) as packed:
+        require(tuple(sorted(packed.namelist())) == member_names() and
+                0 < packed.getinfo(member).file_size <= MAX_MEMBER, "unexpected USLM membership")
+        xml = packed.read(member)
+    require(sha(xml) == entry["xml_sha256"], "wrong table member")
+    body = _member_body(xml, member=member, release="119-102")
+    nodes = {}
+    for row in _member_rows(body, Counter()):
+        if "supplement" in row:
+            continue
+        if "block" not in row:
+            nodes[row["node"]] = row
+        elif row["block"] == block:
+            break
+    else:
+        raise ValueError("missing table block")
+    require(row["text"] == book["text"] and row["container"] == "content" and
+            "table" in row["flags"] and not row["status_in_path"] and row["owner"],
+            "expected matching table content and owner")
+    parent = nodes[row["node"]]
+    xml_id = parent["xml_id"]
+    require(bool(xml_id), "missing table parent id")
+    found = [n for n in body.iter() if n.get("id") == xml_id]
+    require(len(found) == 1 and found[0].tag == NS+parent["type"], "ambiguous table parent")
+    element = found[0][row["ordinal"]]
+    require(element.tag == NS+"content", "wrong table element")
+    groups = _table_groups(element)
+    context, original = _table_context(directory, member, element, groups, row)
+    _, lead, tables = groups[row["piece"]]
+    values = _table_positions(tables, row, lead)
+    _table_readings(row, values, member=member, revision=index["archive_sha256"])
+    result = dict(schema="uslm-published-table-rows/v1", member=member, block=block,
+                  books_sha256=book["books_sha256"], source_sha256=book["text_sha256"],
+                  archive_sha256=index["archive_sha256"], member_sha256=entry["xml_sha256"],
+                  node=parent, owner=nodes[row["owner"]], ordinal=row["ordinal"], piece=row["piece"],
+                  content_pieces=context, original_book_parts=original, tables=values,
+                  original_block_replaced=False, dependencies_resolved=False,
+                  training_qualified=False, model_executed=False, **_AUTHORITY)
+    return {**result, "projection_sha256": sha(wire(result))}
+
+
+def validate_published_table_rows(result, directory, archive, *, member, block):
+    """Rebuild the entire projection from a fresh read of both recorded inputs."""
+    expected = published_table_rows(directory, archive, member=member, block=block)
+    require(type(result) is dict and wire(result) == wire(expected), "table projection changed")
+    return expected
 
 
 def body_blocks(directory, report):

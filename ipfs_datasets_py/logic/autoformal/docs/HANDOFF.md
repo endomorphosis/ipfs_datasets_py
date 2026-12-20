@@ -16683,3 +16683,16 @@ The managed three-row replay returned the typed work-deadline refusal and releas
 The signed fictional replay used the same three rows, 1,536-token output
 limit and 580-second productive deadline. Its checkpoint and optimizer
 state were [verified after upload](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/08ac222e4b9893df6ab6ee257c3ab0ed0ddfe1ed).
+
+## Reading grouped USLM tables without losing their qualifications
+
+`uscode_uslm.published_table_rows` and `validate_published_table_rows` now preserve the
+original body flags, the introductory text and printed row order for supported grids.
+See the [source coordinates guide](guides/uscode_source_coordinates.md#grouped-source-tables)
+for the exact inputs and the [independently retrieved proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/92a90fb36813c1febc9327e97f000d6b51114963/experiments/20261220-ipfs-uscode-title-seven-grids-v1).
+
+The 465 local reader tests include the earlier 460. The two Title 7 blocks round-trip
+through Lean with 125 empty named axiom reports. Preserve the failed whole-block
+reading of block 3657. Each of the 19 smaller readings still requires context.
+Future work must resolve the introduction, paragraph (6) and references before
+accepting a legal interpretation. Keep the fee observations out of training.
