@@ -1,5 +1,62 @@
 # Training and experiment history
 
+## Negation and permission in finite verb phrases
+
+The explicit grammar matched 336 of 336 new fictional readings.
+None of the learned arms reached that baseline. The supervised
+decoder recovered the wording 291 times, yet 106 of those readings
+changed the typed analysis. In 47 generated rows the first negative
+reading lost its negative tag. A further 28 gained one incorrectly.
+
+The training set contained 360 invented clauses in twelve groups.
+Each combines shall, must or may with five predicate forms and
+one or two clauses. The eight new groups used different subjects,
+actions, a different conjunction and two extra forms with “considered”.
+The labels are authored lexical readings constrained by the same
+grammar. This is a controlled test of composition. There are no
+independent statutory labels.
+
+Lean 4.34.1 checked 1,097 declarations across six modules without
+axiom dependencies. Five readers recovered 360 clauses and 182
+scenarios. A cold replay supplied 540 checked sites with two rivals
+per site. Training mixed these with 1,508 prior verified TRAIN sites.
+Both directions gave 4,096 examples. The warm width-64 continuation
+used 64 Adam updates. From these same weights, both arms used seed
+1729, learning rate 0.0005, fresh Adam and the same four epochs of
+64 updates. One added expected reward with weight 0.5. All alternatives
+used the same number of operator slots. This run did not estimate a
+separate proof or clause length effect. The midpoint averaged the
+two trained weight sets with no updates.
+
+| Model | Exact of 336 | Wording | Both signs of 192 pairs | All three auxiliaries of 112 | Earlier 144 | TRAIN development of 1,074 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Starting weights | 49 | 190 | 8 | 3 | 38 | 1,050 |
+| Warm | 112 | 252 | 40 | 11 | 67 | 1,045 |
+| Supervised | 185 | 291 | 85 | 25 | 93 | 1,045 |
+| Rewarded | 178 | 278 | 75 | 23 | 86 | 1,039 |
+| Midpoint | 183 | 285 | 81 | 23 | 86 | 1,041 |
+
+The new predictions were sealed before opening their authored key.
+Exactness requires the full lexical Lean term and byte-identical
+wording decoded from that prediction. Invalid or incomplete rows stay
+in the denominator. The sign pairs reuse the affirmative member for
+“not” and “never”. Independent generation from supplied Lean terms
+recovered all 336 wordings in every unmodified model. Those terms
+carry copy spans. Translating the recovered wording back to Lean
+gave the same exact counts in the first column.
+
+Reward increased the preferred TRAIN comparisons from 999 to 1,024
+of 1,080. It fixed eleven new clauses relative to supervision but
+lost eighteen others. Shifting copy addresses by 347 changed 156
+supervised outputs and 168 rewarded outputs. Temporarily averaging
+only the 1,024 input address embeddings removed the measured shift
+sensitivity. The resulting exact counts were 182 supervised, 181
+rewarded and 184 midpoint. Each original weight digest was restored.
+On the previously examined 2,195 printed passages, supervised and
+rewarded outputs matched 1,714 and 1,711 lexical readings. This
+denominator includes 440 unsupported passages without an answer key.
+No trained or edited arm was promoted.
+
 ## Renumbering copied words
 
 The CPU finite decoder assigns words and phrases copy IDs from a

@@ -12960,7 +12960,55 @@ def _finite_unit(rows,number,*,strategies=False,recipe="reuse",bracketed_usc=Fal
     return _site_unit(rows,number,strategies=strategies,recipe=recipe,finite=True,bracketed_usc=bracketed_usc)
 
 
-def _site_unit(rows,number,*,strategies,recipe,finite,bracketed_usc=False):
+def finite_exercise_rows(records):
+    """Read fictional TRAIN exercises without inventing USLM locations or review.
+
+    The author supplies both sides. Only exact word and cue recovery permits
+    a local comparison of offered readings. This checks no legal decision.
+    """
+    require(type(records) is list and 0 < len(records) <= 4096, "bounded exercises required")
+    rows, seen = [], set()
+    for item in records:
+        require(type(item) is dict and set(item)=={"id","source","term","fictional","split"}
+                and item["fictional"] is True and item["split"]=="train"
+                and all(type(item[k]) is str for k in ("id","source","term")), "fictional TRAIN exercises only")
+        text, term, key = item["source"], item["term"], item["id"]
+        digest = sha(text.encode())
+        require(key=="fictional:"+digest and key not in seen and term==finite_rule(text)
+                and finite_prose(term)==text, "unbound or repeated exercise")
+        seen.add(key)
+        modes = [part[3] for part in parse_finite_term(term)[0]]
+        rows.append(dict(id=key,wording=text,source_sha256=digest,term=term,split="train",
+                         fictional=True,modes=modes,arity=len(modes)))
+    return rows
+
+
+def _exercise_snapshot(rows):
+    require(type(rows) is list and all(type(r) is dict and
+            {"wording","term","id","split","fictional"} <= r.keys() for r in rows),
+            "expected fictional training rows")
+    checked = finite_exercise_rows([dict(source=r["wording"],term=r["term"],id=r["id"],
+                                        split=r["split"],fictional=r["fictional"]) for r in rows])
+    require(wire(checked)==wire(rows), "changed fictional row")
+    return checked
+
+
+def _finite_exercise_unit(rows, number):
+    """Use the finite reader and theorem templates with a disjoint name and key space."""
+    return _site_unit(_exercise_snapshot(rows),number,strategies=False,recipe="reuse",
+                      finite=True,exercise=True)
+
+
+def _site_columns(key, entries, choices):
+    cells, options = [key], []
+    for entry in entries:
+        views = choices[entry[3]]
+        cells.extend((*entry,",".join(views)))
+        options.append("["+", ".join("."+x for x in views)+"]")
+    return cells, options
+
+
+def _site_unit(rows,number,*,strategies,recipe,finite,bracketed_usc=False,exercise=False):
     """The reading families and applicability hypotheses remain indexed by use.
 
     The only unconditional statement about the source here is preservation
@@ -12992,7 +13040,9 @@ def _site_unit(rows,number,*,strategies,recipe,finite,bracketed_usc=False):
                   "  lifted emitted j l v i t"]
     require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 256
             and recipe in bodies and type(strategies) is bool, "invalid site module")
-    suffix = "Printed" if bracketed_usc else ""
+    require(type(exercise) is bool and (not exercise or (finite and not bracketed_usc)),
+            "invalid exercise profile")
+    suffix = "Exercise" if exercise else "Printed" if bracketed_usc else ""
     module = f"{base}{suffix}{number:04d}"
     extra_import = ["import USCodePrinted"] if bracketed_usc else []
     lines = ["import USCode","import "+base,*extra_import,"namespace "+module,
@@ -13000,33 +13050,36 @@ def _site_unit(rows,number,*,strategies,recipe,finite,bracketed_usc=False):
              "set_option autoImplicit false"]
     seen, paths, packets, locs, observed = set(), {}, [], [], []
     for row in rows:
-        key, text, term, site = row["id"],row["wording"],row["term"],row["site"]
-        analysis = sites(text,kind=site["kind"],flags=site["flags"])
-        require(key == site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
-                and site["member"] in source.member_names() and key not in seen
-                and re.fullmatch(r"usc[0-9]{2}[aA]?\.xml:[0-9]+:[0-9]+",key)
-                and site["owner"] and site["text_sha256"]==row["source_sha256"]==sha(text.encode())
-                and site["stop"] == site["offset"]+len(text) and text==site["text"]
-                and analysis==site["analysis"] and (not bracketed_usc or wire(analysis)==wire(site["analysis"]))
-                and inspect(text,term)["supported"], "unbound "+profile+" declaration")
+        key, text, term = row["id"],row["wording"],row["term"]
+        if exercise:
+            require(key == "fictional:"+sha(text.encode()) and row.get("fictional") is True
+                    and row["split"] == "train" and row["source_sha256"]==sha(text.encode())
+                    and key not in seen and inspect(text,term)["supported"], "unbound exercise")
+        else:
+            require("site" in row, "physical site required")
+            site = row["site"]
+            analysis = sites(text,kind=site["kind"],flags=site["flags"])
+            require(key == site["id"] == f'{site["member"]}:{site["block"]}:{site["offset"]}'
+                    and site["member"] in source.member_names() and key not in seen
+                    and re.fullmatch(r"usc[0-9]{2}[aA]?\.xml:[0-9]+:[0-9]+",key)
+                    and site["owner"] and site["text_sha256"]==row["source_sha256"]==sha(text.encode())
+                    and site["stop"] == site["offset"]+len(text) and text==site["text"]
+                    and analysis==site["analysis"] and (not bracketed_usc or wire(analysis)==wire(site["analysis"]))
+                    and inspect(text,term)["supported"], "unbound "+profile+" declaration")
         seen.add(key)
         ns = "Local"+sha(wire([key,term]))
         declaration = "def emitted : Packet := "+re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
         require(_emitted_term(profile,declaration)==term,"changed reference spelling")
         lines.extend(["namespace "+ns,declaration])
-        cells, options = [key], []
         entries,tail = parse(term)
-        for e in entries:
-            views = choices[e[3]]
-            cells.extend((*e,",".join(views)))
-            options.append("["+", ".join("."+x for x in views)+"]")
+        cells, options = _site_columns(key,entries,choices)
         if bracketed_usc:
             refs = analysis["references"]
             marks, printed, fields = _printed_usc_marks(text, refs)
             cells.extend(fields)
         expected = d._tsv(*cells,tail,text)
         observed.append(expected)
-        locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=site["text_sha256"],
+        locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=row["source_sha256"],
                          term_sha256=sha(term.encode()),readback_sha256=sha(expected),links=len(entries),
                          views=sum(len(choices[e[3]]) for e in entries)))
         lines.extend(["theorem options : emitted.links.map (fun l => l.role.views) = ["+", ".join(options)+"] := rfl",
@@ -15052,11 +15105,49 @@ def _citation_responses(train,examples,marks,cases):
     return _site_responses(train,examples,marks,cases,finite=False,factored=False)
 
 
-def _finite_responses(train,examples,marks,cases,*,factored=False):
-    return _site_responses(train,examples,marks,cases,finite=True,factored=factored)
+def _finite_responses(train,examples,marks,cases,*,factored=False,contrast_axes=False):
+    return _site_responses(train,examples,marks,cases,finite=True,factored=factored,
+                           contrast_axes=contrast_axes)
 
 
-def _site_responses(train,examples,marks,cases,*,finite,factored):
+def _site_response_inputs(train, examples, marks, alternatives, parse, *, finite, factored):
+    """Join selected tiles and readback fields before any proof comparisons.
+
+    The caller separately opens the pinned native reports. The key and
+    role on a tile cannot by themselves establish what the model saw.
+    """
+    from . import uscode_definitions as d
+
+    received = {r["id"]:r for r in examples}
+    require(len(received)==len(examples), "repeated training tile")
+    for row, mark in zip(train,marks,strict=True):
+        key, text, term = row["id"],row["wording"],row["term"]
+        entries, tail = parse(term)
+        columns, _ = _site_columns(key,entries,alternatives)
+        require(key == mark["id"] and row["split"]=="train"
+                and mark["source_sha256"] == sha(text.encode())
+                and mark["term_sha256"] == sha(term.encode())
+                and mark["namespace"] == "Local"+sha(wire([key,term]))
+                and type(mark["links"]) is int and mark["links"] == len(entries)
+                and row["modes"] == [e[3] for e in entries]
+                and mark["readback_sha256"] == sha(d._tsv(*columns,tail,text)),
+                "different site readback")
+        for pair in _citation_segments(row,finite=finite,factored=factored):
+            for expected in pair:
+                if expected["id"] in received:
+                    require(expected==received.pop(expected["id"]), "different training tile")
+    require(not received, "unmatched training tiles")
+
+
+def _exercise_rivals(role):
+    """Test one changed polarity and one changed modality within the same syntactic class."""
+    require(re.fullmatch(r"(duty|leave)(Status)?(Negative)?",role), "unsupported contrast role")
+    negative = role.removesuffix("Negative") if role.endswith("Negative") else role+"Negative"
+    other = role.replace("duty","leave") if role.startswith("duty") else role.replace("leave","duty")
+    return negative, other
+
+
+def _site_responses(train,examples,marks,cases,*,finite,factored,contrast_axes=False):
     """Use active separation witnesses for changing the printed role.
 
     This is not a preference between readings *within* a role. Reject only
@@ -15066,6 +15157,9 @@ def _site_responses(train,examples,marks,cases,*,finite,factored):
     """
     from . import legal_relational_contrast as contrast
 
+    require(type(contrast_axes) is bool and (not contrast_axes or finite), "invalid contrast mode")
+    if contrast_axes:
+        train = _exercise_snapshot(train)
     if finite:
         alternatives = contrast._FINITE_CHOICES
         names = cases["views"]
@@ -15099,6 +15193,8 @@ def _site_responses(train,examples,marks,cases,*,finite,factored):
     def table(role):
         labels = alternatives[role]
         return {key:sorted({v[names.index(n)] for n in labels}) for key,v in worlds.items()}
+    require(len(train)==len(marks), "different TRAIN population")
+    _site_response_inputs(train,examples,marks,alternatives,parse,finite=finite,factored=factored)
     roles = sorted({role_of(r) for r in examples if r["direction"]=="encode"})
     tables = {r:table(r) for r in roles}
     # Exclude empty pointer-only alternatives. No course of action is
@@ -15124,7 +15220,10 @@ def _site_responses(train,examples,marks,cases,*,finite,factored):
         if role not in supported:
             continue
         bad, evidence = [], []
-        for rival in sorted(supported,key=lambda r:sha(wire([entry["id"],r]))):
+        rivals = (_exercise_rivals(role) if contrast_axes else
+                  sorted(supported,key=lambda r:sha(wire([entry["id"],r]))))
+        for rival in rivals:
+            require(rival in tables, "missing contrast role")
             witness = next((k for k,t in tables[role].items() if t!=tables[rival][k]),None)
             if not witness:
                 continue
