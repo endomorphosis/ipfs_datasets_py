@@ -115,6 +115,47 @@ def test_increment_reader_keeps_relation_failure_even_when_prose_recovers(tmp_pa
         hub.read_passage(root,key)
 
 
+def test_only_single_site_index_may_cover_an_earlier_only_occurrence(tmp_path,monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci,uscode_roundtrip as rt,uscode_uslm as u
+    root,key,_ = _passage_sample(tmp_path,monkeypatch)
+    member = "usc01.xml"
+    template = {}
+    text = "No clerk is required to stamp the ticket."
+    term = rt.single_modal_hypothesis(text)["term"]
+    prose, digest = ci._passage_constructor("single_modal",term,template)
+    assert prose==text and template["single_modal"]["profile"]=="chain"
+    record = dict(id=key,route="single_modal",profile="chain",text=text,lean=term,origin="prediction",
+                  forward_exact=True,reverse_exact=True,through_lean=True,cycle_without_relation=False,
+                  text_sha256=u.sha(text.encode()),term_sha256=u.sha(term.encode()),standalone_sha256=digest,
+                  binding_resolved=False,training_allowed=False,meaning_selected=False,
+                  status="supported",sites=1,alternatives=1,readings=["noDuty"],
+                  checkpoint_sha256=hub._SINGLE_MODAL_SELECTED)
+    table, terms = root/"parts"/(member+".tsv"), root/"terms"/(member+".jsonl")
+    hit = dict(zip(hub._PASSAGE_FIELDS,[key,str(len(text)),"s","0",record["text_sha256"],"direct",
+                                       "","","1","available"],strict=True))
+    table.write_text("\t".join(hit)+"\n"+"\t".join(hit.values())+"\n")
+    terms.write_bytes(u.wire(record))
+    path = root/"manifest.json"
+    index = json.loads(path.read_bytes())
+    index.update(subset="single_modal",prior_index_sha256=hub._FINITE_PASSAGES,templates=template,
+                 checkpoints={"single_modal":hub._SINGLE_MODAL_SELECTED})
+    index["books"][member].update(parts_sha256=u.file_sha(table),terms_sha256=u.file_sha(terms))
+    path.write_bytes(u.wire(index))
+    monkeypatch.setattr(hub,"_SINGLE_MODAL_PASSAGES",u.file_sha(path))
+    data = hub.read_passage(root,key,record=1)
+    assert rt.read_paired_term("chain",data["selected"]["document"]) == term
+    orig = dict(hit,records="",status="earlier_only")
+    tables = [("base",hub._PASSAGE_INDEX,{}),("other",hub._FINITE_PASSAGES,{}),
+              ("new",hub._SINGLE_MODAL_PASSAGES,{})]
+    assert hub._passage_choice(tables,orig,[None,hit])==(tables[-1],hit)
+    with pytest.raises(ValueError):
+        hub._passage_choice(tables,orig,[hit,None])
+    with pytest.raises(ValueError):
+        hub._passage_choice(tables,dict(orig,status="open"),[None,hit])
+    with pytest.raises(ValueError):
+        hub._passage_choice(tables,orig,[None,dict(hit,flags="32")])
+
+
 def _passage_release(tmp_path, monkeypatch, *, fault=None):
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
 

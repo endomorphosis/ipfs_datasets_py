@@ -181,6 +181,30 @@ def test_passage_index_keeps_both_branch_origins_and_the_nearest_failure():
         ci._passage_links(row,text,raw,saved,delta)
 
 
+def test_single_modal_passage_needs_source_slots_and_original_native_readback():
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+    r = rt.single_modal_grammar_examples()[0]
+    identifier = "usc01.xml:1:0"
+    r = dict(r,member="usc01.xml",id=identifier)
+    unit = rt._single_modal_unit([r],1)
+    obs = unit["expected"]
+    checks = dict(forward=False,reverse=True,both=False,through_lean=True,through_prose=False,
+                  cycle_without_force=True)
+    link = dict(id=identifier,checks=checks,alternatives=r["choices"][0],text_sha256=r["source_sha256"],
+                term_sha256=u.sha(r["term"].encode()),origin="rule",status="different_scope",split="train",
+                group="train",decision="selected",assumptions=["bearer_mapping"],meaning_selected=False,
+                training_allowed=False,source_semantics_verified=False)
+    def read(rec=link,data=obs):
+        return ci._single_modal_passage(r["term"],rec,data,{},r["part"],{})
+    assert read()["cycle_without_relation"] and not read()["forward_exact"]
+    with pytest.raises(ValueError):
+        read(data=obs.replace(b":1:0",b":2:0"))
+    with pytest.raises(ValueError):
+        read(dict(link,origin="prediction"))
+    with pytest.raises(ValueError):
+        read(dict(link,alternatives=["allowed"]))
+
+
 def test_passage_open_and_earlier_only_do_not_get_a_declaration(tmp_path):
     from io import BytesIO
     from ipfs_datasets_py.logic.autoformal.uscode_definitions import _tsv

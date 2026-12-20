@@ -1916,11 +1916,13 @@ def fetch_paired_files(manifest, *, sha256, profile, out, training=False, librar
 _PASSAGE_INDEX = "a2402327959bb14789b4924da2d28cf3075d75bcdeda1bb98b4fe9996d3a2582"
 _REFERENCE_INDEX = "ebbaa109327d2fe25a2cbe129040457e77f3f4bf697f5db717233dd4893ac29e"
 _FINITE_PASSAGES = "d076216af5e70b57b40831b336f2b2d1084ec67e4c1b0d7b11e176eeb8d74f8a"
+_SINGLE_MODAL_PASSAGES = "df6b2f54c7f9b02ff5fd3fe8c3dd8833b181420c22455d5ae37d17cdd329b093"
+_SINGLE_MODAL_SELECTED = "3e1b081e31a0fad6b0c01259df2025a388c0c7b4080668424474e26f789086af"
 _PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "groups",
                    "contexts", "records", "status")
 
 
-_PASSAGE_REVISION = "ac5a7a84def22d3ef67f7d00f0b486e017cffd84"
+_PASSAGE_REVISION = "d95efd5e472693243efc1653d2cacb3cce848b39"
 
 
 def _passage_indexes():
@@ -1929,6 +1931,7 @@ def _passage_indexes():
         ("passages/v1", _PASSAGE_INDEX, 45936),
         ("references/v1/passages", _REFERENCE_INDEX, 25219),
         ("finite/v1/passages", _FINITE_PASSAGES, 26832),
+        ("single-modal/v1/passages", _SINGLE_MODAL_PASSAGES, 26023),
     )
 
 
@@ -1985,7 +1988,7 @@ def _passage_choice(tables, original, increments):
         if hit is None:
             continue
         _require(
-            original["status"] == "open"
+            original["status"] == ("earlier_only" if table[1] == _SINGLE_MODAL_PASSAGES else "open")
             and not original["records"]
             and hit["status"] == "available"
             and hit["records"]
@@ -2009,9 +2012,9 @@ def _passage_reader(directory, member, fetch, download):
 
 
 def resolve_passage(directory, identifier, *, record=None, fetch=False, download=None):
-    """Find one occurrence across the pinned base and both increments.
+    """Find one occurrence across the pinned base and its increments.
 
-    Use the root containing passages/, references/ and finite/. Offline by
+    Include passages/, references/, finite/ and single-modal/. Offline by
     default. If fetch=True, add only verified per-title files as needed.
     Never infer an open address from a missing file or select a reading.
     """
@@ -2126,11 +2129,13 @@ def read_passage(directory, identifier, *, record=None):
     base = Path(directory).absolute()
     raw = _group_bytes(base / "manifest.json")
     pin = hashlib.sha256(raw).hexdigest()
-    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES), "passage manifest SHA256 mismatch")
+    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES, _SINGLE_MODAL_PASSAGES),
+             "passage manifest SHA256 mismatch")
     index = json.loads(raw)
     subset = {
         _REFERENCE_INDEX: ("citation", _PASSAGE_INDEX, _CITATION_CHECKPOINT),
         _FINITE_PASSAGES: ("finite", _REFERENCE_INDEX, _FINITE_SELECTED),
+        _SINGLE_MODAL_PASSAGES: ("single_modal", _FINITE_PASSAGES, _SINGLE_MODAL_SELECTED),
     }.get(pin)
     if subset is None:
         _require("subset" not in index, "different passage index")
@@ -2186,7 +2191,11 @@ def read_passage(directory, identifier, *, record=None):
                      and entry["cycle_without_relation"] == (entry["through_lean"] and not entry["forward_exact"])
                      and source["stop"] == int(identifier.rsplit(":", 1)[-1])+len(text),
                      "changed "+route_name+" result")
-        if route in ("effect", "negative", "citation", "finite"):
+        if route == "single_modal":
+            _require(pin == _SINGLE_MODAL_PASSAGES and entry["profile"] == "chain"
+                     and entry["sites"] == 1 and entry["alternatives"] == len(entry["readings"]) > 0
+                     and entry["forward_exact"] is (entry["status"] == "supported"), "changed single modal result")
+        if route in ("effect", "negative", "citation", "finite", "single_modal"):
             _require(entry["id"] == identifier, "different single-part address")
             piece = text
         else:
@@ -2214,7 +2223,7 @@ def _passage_cli(argv):
     scope = p.add_mutually_exclusive_group(required=True)
     scope.add_argument("--index", type=Path, help="one folder containing a passage manifest")
     scope.add_argument(
-        "--release", type=Path, help="resolve across the base and both increments in this directory"
+        "--release", type=Path, help="resolve across the base and all increments in this directory"
     )
     p.add_argument(
         "--fetch", action="store_true", help="fetch missing title files from the pinned public revision"

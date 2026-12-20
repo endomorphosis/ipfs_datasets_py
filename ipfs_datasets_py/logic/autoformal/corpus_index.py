@@ -3828,6 +3828,8 @@ def _passage_constructor(route, term, templates):
     from .uscode_uslm import require, sha
 
     profile = "collection" if route in ("reading", "recovery", "branch") else route
+    if route == "single_modal":
+        profile = "chain"
     if route == "branch":
         lean = rt.standalone_branch(term)
         text = rt.branch_prose(term)
@@ -3837,7 +3839,7 @@ def _passage_constructor(route, term, templates):
             text = rt.list_prose(term, enumeration=profile == "enumeration")
         else:
             text = {"collection": rt.collection_prose, "tree": rt.tree_prose,
-                    "effect": rt.effect_prose, "negative": rt.chain_prose,
+                    "effect": rt.effect_prose, "negative": rt.chain_prose, "chain": rt.chain_prose,
                     "citation": rt.citation_prose, "finite": rt.finite_prose}[profile](term)
     marker = "\ndef candidate := "
     before, sep, rest = lean.partition(marker)
@@ -3883,6 +3885,149 @@ def _citation_passage(site, joined, term, location, templates, *, finite=False):
                 through_prose=checks["through_prose"], cycle_without_relation=checks["cycle_without_relation"],
                 sites=declared["links"], alternatives=declared["views"], graph_sha256=joined["graph_sha256"],
                 readback_sha256=declared["readback_sha256"])
+
+
+_SINGLE_MODAL_FILES = "60a2597ef5d59e7e27faa315a0767f6d7a739a5a911b7ed85ed0dc0a3450ff77"
+_SINGLE_MODAL_CHECKPOINT = "3e1b081e31a0fad6b0c01259df2025a388c0c7b4080668424474e26f789086af"
+
+
+def _single_modal_declarations(root):
+    """Stream in source order. Bind the emitted line, all fields read by Lean and the original outcome."""
+    import json
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require, sha
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    base = "single-modal/v1/proofs/"
+    table = json.loads(hub._group_bytes(root/base/"files.json", _SINGLE_MODAL_FILES))
+    def read(path, expected=None):
+        item = table["files"][path]
+        data = hub._group_bytes(root/base/path,item["sha256"])
+        require(len(data)==item["bytes"] and (expected is None or item["sha256"]==expected),
+                "different single modal file")
+        return data
+    receipt = json.loads(read("receipt.json",table["receipt"]))
+    ordered = json.loads(read("ordered.json",receipt["ordered"]))
+    require(receipt["passed"] and not receipt["meaning_selected"] and receipt["lock"]==ordered["lock"]
+            and ordered["rows"]==receipt["rows"]==99921 and len(receipt["modules"])==196,
+            "different single modal inventory")
+    count = 0
+    for i,(name,meta) in enumerate(sorted(receipt["modules"].items()),1):
+        batch = json.loads(read("reports/"+name+".json",meta["sha256"]))
+        report = batch["report"]
+        require(batch["number"]==i and name==report["module"]==f"USCodeSingleModal{i:04d}"
+                and batch["ordered"]==receipt["ordered"] and batch["lock"]==receipt["lock"]
+                and batch["source_batch"]==ordered["batches"][str(i)]["sha256"]
+                and report["axiom_reports"]==meta["axioms"]==3*report["rows"]==3*meta["rows"],
+                "different single modal shard")
+        path = "lean/"+name+".lean"
+        source = read(path,report["source_sha256"]).decode().split("\n")
+        observed = read("observed/"+name+".tsv",report["readback_sha256"]).splitlines(keepends=True)
+        links = read("bindings/"+name+".jsonl",batch["bindings"]).splitlines()
+        require(len(observed)==report["rows"]==len(links), "different single modal readback")
+        for raw,obs in zip(links,observed,strict=True):
+            data = json.loads(raw)
+            loc,link = data["declaration"],data["link"]
+            line = loc["line"]
+            require(loc["module"]==name and 1<line<=len(source)
+                    and source[line-2]=="namespace "+loc["namespace"] and loc["id"]==link["id"]
+                    and loc["readback_sha256"]==sha(obs), "different single modal address")
+            term = rt._emitted_term("chain",source[line-1])
+            require(sha(term.encode())==loc["term_sha256"]==link["term_sha256"]
+                    and loc["source_sha256"]==link["text_sha256"], "different single modal declaration")
+            count += 1
+            yield term,link,obs,dict(path=base+path,line=line,module_sha256=report["source_sha256"])
+    require(count==receipt["rows"], "missing single modal declaration")
+
+
+def _single_modal_passage(term, link, observed, location, part, templates):
+    from . import uscode_roundtrip as rt, uscode_definitions as d
+    from .uscode_uslm import require, sha
+
+    key, checks = link["id"], link["checks"]
+    text, digest = _passage_constructor("single_modal",term,templates)
+    fields = rt.parse_chain_term(term)
+    lead,subject,cue,act = (v[0] for v in fields[:4])
+    check = rt.inspect_single_modal_prediction(text,term,flags=part[6])
+    require(len(part)==12 and part[7]=="s" and check["supported"] and check["codes"]==[part[11]]
+            and check["readings"]==[link["alternatives"]] and sha(text.encode())==link["text_sha256"]
+            and text=="".join(part[8:11]) and lead+subject==part[8] and cue==part[9] and act+fields[-1]==part[10]
+            and observed==d._tsv(key,*part[1:5],part[6],lead,subject,cue,act,fields[-1],part[11],
+                                 ",".join(link["alternatives"]),text), "changed single modal slots")
+    require(link["origin"]==("prediction" if checks["forward"] else "rule")
+            and checks["both"] is (checks["forward"] and checks["reverse"])
+            and checks["cycle_without_force"] is (checks["through_lean"] and not checks["forward"])
+            and link["meaning_selected"] is link["training_allowed"] is link["source_semantics_verified"] is False,
+            "changed single modal outcome")
+    return dict(id=key,route="single_modal",profile="chain",text=text,lean=term,text_sha256=link["text_sha256"],
+                term_sha256=link["term_sha256"],standalone_sha256=digest,readback_sha256=sha(observed),
+                checkpoint_sha256=_SINGLE_MODAL_CHECKPOINT,origin=link["origin"],status=link["status"],
+                split=link["split"],group=link["group"],decision=link["decision"],assumptions=link["assumptions"],
+                mode=part[11],readings=link["alternatives"],sites=1,alternatives=len(link["alternatives"]),
+                forward_exact=checks["forward"],reverse_exact=checks["reverse"],through_lean=checks["through_lean"],
+                through_prose=checks["through_prose"],cycle_without_relation=checks["cycle_without_force"],
+                training_allowed=False,binding_resolved=False,meaning_selected=False,**location)
+
+
+def export_single_modal_passages(directory, *, out):
+    """Restore one declaration per checked earlier-only site using the published source and proof bytes."""
+    import json
+    from collections import Counter
+    from pathlib import Path
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, sha, wire
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    root,out = Path(directory).absolute(),Path(out).absolute()
+    require(root.resolve()==root and out.resolve()==out and root not in out.parents and not out.exists(),
+            "fresh external passage output required")
+    original = root/"passages/v1"
+    prior = json.loads(hub._group_bytes(original/"manifest.json",hub._PASSAGE_INDEX))
+    require(prior["books_sha256"]==u._PUBLIC_BOOKS_SHA256,"different passage books")
+    out.mkdir(parents=True)
+    entries = _single_modal_declarations(root)
+    current = next(entries,None)
+    templates, books, totals = {},{},Counter()
+    for member in u.member_names():
+        table = hub._passage_lines(original,member,prior["books"][member])
+        parts = bytearray(d._tsv(*hub._PASSAGE_FIELDS))
+        records, counts = bytearray(),Counter()
+        for book,block,body,pieces in u.published_body_blocks(root,member=member):
+            for part in pieces:
+                if part[7] in ("b","g"):
+                    continue
+                key = f"{book}:{block}:{part[5]}"
+                addr = hub._part_fields(next(table,b""))
+                require(addr["id"]==key,"changed passage order")
+                if current is None or current[1]["id"]!=key:
+                    continue
+                term,link,observed,location = current
+                row = _single_modal_passage(term,link,observed,location,part,templates)
+                stop = part[5]+len(row["text"])
+                require(addr["status"]=="earlier_only" and not addr["records"] and addr["id"]==key
+                        and addr["kind"]==part[7] and addr["text_sha256"]==row["text_sha256"]
+                        and int(addr["flags"])==part[6] and int(addr["stop"])==stop
+                        and body[part[5]:stop]==row["text"], "changed earlier passage")
+                counts.update(("declarations","origin:"+row["origin"]))
+                counts.update({k:int(row[k]) for k in ("forward_exact","reverse_exact","through_lean","through_prose",
+                                                       "cycle_without_relation","sites","alternatives")})
+                records.extend(wire(row))
+                parts.extend(d._tsv(*(addr[k] for k in hub._PASSAGE_FIELDS[:8]),counts["declarations"],"available"))
+                current = next(entries,None)
+        require(not table.readline(), "extra earlier passage")
+        u._snapshot_write(out/"parts"/(member+".tsv"),parts)
+        u._snapshot_write(out/"terms"/(member+".jsonl"),records)
+        books[member] = dict(counts=dict(counts),parts_sha256=sha(parts),terms_sha256=sha(records),
+                             parts_bytes=len(parts),terms_bytes=len(records))
+        totals.update(counts)
+    require(current is None and totals["declarations"]==99921,"missing single modal address")
+    result = dict(schema="legal-uslm-passage-index/v1",release="119-102",subset="single_modal",counts=dict(totals),
+                  books=books,templates=templates,checkpoints={"single_modal":_SINGLE_MODAL_CHECKPOINT},
+                  flags=prior["flags"],prior_index_sha256=hub._FINITE_PASSAGES,proof_files_sha256=_SINGLE_MODAL_FILES,
+                  books_sha256=u._PUBLIC_BOOKS_SHA256,edition_admitted=False,legal_meaning_verified=False,
+                  training_allowed=False,independent_review_required=False,model_invoked=False,lean_executed=False)
+    u._snapshot_write(out/"manifest.json",wire(result))
+    return result
 
 
 def export_finite_passages(directory, *, out):
