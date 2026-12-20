@@ -1115,6 +1115,59 @@ the nine subject-dependent answers. An anonymous download of all
 running Lean. This adds no coverage and leaves interpretation open.
 See `public_group_build_v9` for the file commitments and toolchain.
 
+## Generate and test two readings of a quoted definition
+
+The [CUDA checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/7667149dc2760469aa3337ad91ec703cc746b6b9/releases/uslm-119-102-files-v1/definitions/v1)
+and [readable Lean files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/cbb94b293cc7631799e78af4d9a713332eeab9ab/releases/uslm-119-102-files-v1/definitions/v1)
+share a paired copy model and a fixed set of proof choices. Point
+`M` at the downloaded `definitions/v1` directory. In this checkout
+use a CUDA-enabled PyTorch and expose one device. Run from a directory
+with no existing `Fruit.lean` or `fit` output.
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 CUBLAS_WORKSPACE_CONFIG=:4096:8
+run_definition() {
+  python -m ipfs_datasets_py.logic.autoformal.uscode_roundtrip \
+    --model-dir "$M" --profile definition --definition-arm selected \
+    --device cuda --cuda-lock-dir "$PWD" "$@"
+}
+run_definition roundtrip --reading coordinated --input '“fruit” includes a pear or an apple.' --lean-out Fruit.lean
+run_definition decode --input-file Fruit.lean
+run_definition encode --reading opaque --input '“fruit” includes a pear or an apple.'
+run_definition score-definition
+run_definition score-definition --exhaustive
+run_definition replay-definition --output "$PWD/fit"
+```
+
+The first reading has two operand slots and an explicit disjunction.
+The second preserves the body as a single literal. Both verbalize
+the same example. Only the requested reading is scored. No claim about
+the classification of fruit follows from the round trip. `shall mean`,
+`shall include` and `shall not include` normalize to `means`, `includes`
+and `does not include` respectively. Preserve the original cue separately
+when its wording matters. The input splitter is deterministic. The model
+emits the operator, structure, references to literal slots and a strategy.
+It never receives a source ID or the other direction's answer.
+
+`predict_definition_batch` accepts up to 512 examples per CUDA call,
+or 64 on CPU. A reverse request takes the term or the generated
+one-declaration file with no hint. A malformed prediction remains a
+refusal. A wrong supported prediction remains in the scoring log.
+The CLI writes a new Lean file only for matching roles and, if requested,
+a matching normalized cycle. The standalone file contains candidate data.
+The checked theorem files separately bind the emitted roles to graph
+declarations. See the [training comparison](../TRAINING_HISTORY.md#definition-reconstruction-and-proof-choice-on-cuda)
+for scores, including the unsuccessful arms.
+
+Use `uscode_proof_feedback.check_definition_strategies` to check the two
+proof programs after `prove_definition_controls`. Reopen the two local
+receipts with `definition_strategy_examples` and the original partition
+authorizer. This regenerates the fixed training deck from source-bound
+controls. The numerical replay reads cached choices and never executes
+downloaded object files. `definition_prediction_unit` reconstructs the
+checked source and declaration joins from complete, matching observations.
+Preserve the full scoring log separately.
+
 ## Preserve the boundaries of adjacent modal cues
 
 Start with the [one-cue model](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/42bbdeab90cc3b5e15667f6dcdb1618b0d83893f/releases/uslm-119-102-files-v1/single-modal/v1/README.md)

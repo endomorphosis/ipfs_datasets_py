@@ -1220,6 +1220,239 @@ def _replay_contrasts(train, manifest, manifest_sha256, *, library, evidence, ev
     return {c["id"]: c for c in checks}
 
 
+def _definition_strategies(records):
+    """Both proofs share one proposition, one source binding and one interpretation."""
+    import re
+
+    module = "USCodeDefinitionDirect"
+    text = [
+        "import USCode\nimport USCodeContrasts\nnamespace LegalNativeAstPreservation.DefinitionDecoder\nset_option autoImplicit false\n"
+    ]
+    paths = {}
+    wanted = {}
+    for rec in records:
+        require(
+            len(rec["obligations"]) == 8 and rec["obligations"][3].endswith(".denotes"), "missing proof controls"
+        )
+        prefix = rec["obligations"][3].removesuffix(".denotes")
+        tag = prefix.split(".")[-1]
+        require(
+            prefix == "LegalNativeAstPreservation.DefinitionDecoder." + tag
+            and re.fullmatch(r"Prediction[a-f0-9]{64}", tag),
+            "invalid contrast label",
+        )
+        z = rec["instance"]
+        text.append(f"namespace {tag}\n")
+        goal = f"{{E A : Type}} (i : Interpretation E A) (t : Nat) :\n    means i mapping emitted t ↔ {z}.formula_0 i t"
+        bodies = {strategy: pairs._definition_proof(z, strategy) for strategy in pairs._PROOF_CHOICES}
+        for key in pairs._PROOF_CHOICES:
+            name = "denotes_" + key
+            paths[prefix + "." + name] = module + ".lean"
+            text.append("theorem " + name + " " + goal + " := " + bodies[key] + "\n#print axioms " + name + "\n")
+        text.append(f"end {tag}\n")
+        wanted[rec["id"]] = dict(
+            parent=rec["row_sha256"], scope=sha(wire([rec, goal])), prefix=prefix, goal=goal, bodies=bodies
+        )
+    text.append("end LegalNativeAstPreservation.DefinitionDecoder\n")
+    require(
+        records and len(paths) == 2 * len(records) and len(wanted) == len(records), "invalid proof population"
+    )
+    return dict(module=module, source="".join(text), paths=paths), wanted
+
+
+def check_definition_strategies(
+    directory, *, manifest_sha256, partitions, library, evidence, evidence_sha256, lake_executable, toolchain, out
+):
+    """Compile alternatives using only a local, reopened graph library and its checked TRAIN controls."""
+    from . import uscode_definitions as defs, uscode_uslm as u
+
+    train, manifest = _definition_training(directory, manifest_sha256, partitions)
+    report, _, imports, exe = defs.local_library(
+        library,
+        manifest["library_sha256"],
+        graphs_sha256=manifest["graphs_sha256"],
+        lake_executable=lake_executable,
+        toolchain=toolchain,
+    )
+    controls = _replay_contrasts(
+        train, manifest, manifest_sha256, library=library, evidence=evidence, evidence_sha256=evidence_sha256
+    )
+    archive = _pinned(evidence / "receipt.json", evidence_sha256)
+    require(set(archive["compiled"]) == {"USCodeContrasts.olean"}, "unexpected contrast imports")
+    verified = u._stage_checked_files(evidence, archive["compiled"])
+    require(not verified.keys() & imports.keys(), "shadowed contrast import")
+    unit, bindings = _definition_strategies(list(controls.values()))
+    checked = dict(executable=exe, binaries=report["binaries"])
+    result, _ = _check_group_unit(checked, {**imports, **verified}, unit, out)
+    require(result["axiom_reports"] == 2 * len(controls), "incomplete proof alternatives")
+    u._snapshot_write(out / "bindings.json", wire(bindings))
+    receipt = dict(
+        report=result,
+        prior=evidence_sha256,
+        manifest=manifest_sha256,
+        bindings=sha(wire(bindings)),
+        n=len(controls),
+    )
+    u._snapshot_write(out / "receipt.json", wire(receipt))
+    return receipt
+
+
+def definition_strategy_examples(
+    directory,
+    *,
+    manifest_sha256,
+    partitions,
+    library,
+    evidence,
+    evidence_sha256,
+    alternatives,
+    alternatives_sha256,
+):
+    """Reopen native checks, rebuild targets from TRAIN alone, and restrict policy credit to those proofs."""
+    from . import uscode_definitions as defs
+
+    train, manifest = _definition_training(directory, manifest_sha256, partitions)
+    controls = _replay_contrasts(
+        train, manifest, manifest_sha256, library=library, evidence=evidence, evidence_sha256=evidence_sha256
+    )
+    archive = _pinned(evidence / "receipt.json", evidence_sha256)
+    capture = _pinned(alternatives / "receipt.json", alternatives_sha256, canonical=True)
+    require(
+        capture["manifest"] == manifest_sha256
+        and capture["prior"] == evidence_sha256
+        and capture["n"] == len(controls) > 0,
+        "wrong comparison provenance",
+    )
+    unit, bindings = _definition_strategies(list(controls.values()))
+    report = capture["report"]
+    built = _pinned(alternatives / "build.json", report["build_sha256"], canonical=True)
+    require(
+        report["module"] == built["module"] == unit["module"]
+        and report["source_sha256"] == built["source_sha256"] == sha(unit["source"].encode())
+        and built["theorems_sha256"] == report["paths_sha256"] == sha(wire(unit["paths"]))
+        and report["axiom_reports"] == built["axiom_reports"] == len(controls) * 2
+        and built["imported_objects"] == archive["imported_objects"] + 1
+        and _pinned(alternatives / "bindings.json", capture["bindings"], canonical=True) == bindings,
+        "different proof alternative or bindings",
+    )
+    defs._checked_module(alternatives, built, archive["binaries"])
+    return _definition_deck(train, controls, bindings)
+
+
+def _definition_deck(rows, by_id, bindings, *, limit=4096):
+    """Keep all checked comparisons, pair data and proof rewards by source, never grant a partial proof."""
+    require(
+        type(limit) is int
+        and len(by_id) <= limit <= 4096
+        and len(rows) >= limit
+        and by_id.keys() == bindings.keys(),
+        "missing strategy record or training example",
+    )
+    require(
+        all(row["split"] == "train" for row in rows) and len({r["id"] for r in rows}) == len(rows),
+        "only unique TRAIN readings are allowed",
+    )
+    population = sorted(
+        rows,
+        key=lambda r: (
+            r["id"] not in by_id,
+            r["operator"] == "equivalence",
+            not pairs._DEF_WORDING.fullmatch(r["wording"])[2].startswith("shall"),
+            sha(r["id"].encode()),
+        ),
+    )[:limit]
+    examples, graded = [], []
+    cases = set()
+    for row in population:
+        r = by_id.get(row["id"])
+        actual = row["term"]
+        if r is not None:
+            require(
+                sha(wire(row)) == r["row_sha256"] == bindings[row["id"]]["parent"]
+                and r["instance"] == row["instance"]
+                and len(r["obligations"]) == 8
+                and r["id"] == row["id"]
+                and list(_rivals(row)) == r["rivals"],
+                "different bound contrast",
+            )
+            cases.add(r["id"])
+        else:
+            require(row["mode"] == "atom", "missing checked comparison")
+        for forward in (True, False):
+            key = "encode" if forward else "decode"
+            src, table = pairs._definition_channels(
+                row["wording"] if forward else actual, key, row["reading"] if forward else None
+            )
+            use = pairs._PROOF_CHOICES[int(sha(src.encode())[:4], 16) % 2] if r else "data"
+            goal = pairs._definition_template(actual, key, table, use if forward else None)
+            pair = dict(id=row["id"] + "/" + key, source=src, target=goal, direction=key)
+            examples.append(pair)
+            if r and forward:
+                obs = bindings[r["id"]]
+                arms = []
+                for name in pairs._PROOF_CHOICES:
+                    target = pairs._definition_template(actual, key, table, name)
+                    support = dict(scope_sha256=obs["scope"], proof=obs["bodies"][name], clause=actual)
+                    arms.append(dict(target=target, evidence_sha256=sha(wire([obs, name])), support=support))
+                for alt in r["rivals"]:
+                    target = pairs._definition_template(alt["term"], key, table, "direct")
+                    arms.append(dict(target=target, evidence_sha256=sha(wire([r, alt])), support=None))
+                graded.append(dict(id=pair["id"], scope_sha256=obs["scope"], alternatives=arms))
+    require(cases == set(by_id), "incomplete TRAIN comparisons")
+    return examples, graded, population
+
+
+def definition_prediction_unit(rows, index):
+    """Join frozen two-way observations and proof choices to their original graph declarations.
+
+    Complete matches only. Keep attempted and refused observations in the scoring ledger.
+    """
+    bindings = {v["id"]: v for v in index["bindings"]}
+    require(len(bindings) == len(index["bindings"]), "duplicate definition declaration")
+    name = "USCodeDefinitionSelected"
+    pre = "LegalNativeAstPreservation.DefinitionDecoder."
+    code = [pairs._DEFINITION_LEAN]
+    targets = {pre + k: name + ".lean" for k in ("semantic_roundtrip", "well_scoped")}
+    joins = []
+    for row, result in rows:
+        roles = result["roles"]
+        require(
+            row["split"] in ("validation", "canary", "holdout")
+            and row["id"] == result["id"]
+            and roles == [row["term"], row["normalized"], row["normalized"], row["term"]],
+            "mismatched prediction or free cycle",
+        )
+        item = bindings[row["source"]]
+        require(
+            item["hypothesis_sha256"] == row["hypothesis_sha256"]
+            and {"instance": row["instance"], "name": row["reading"], "graph_cid": row["graph_cid"]}
+            in item["readings"],
+            "wrong prediction graph",
+        )
+        proof = result["proof"]
+        require(proof in (("data",) if row["mode"] == "atom" else pairs._PROOF_CHOICES), "unbound proof choice")
+        body, names = pairs._definition_term_check(
+            row, roles[0], recovered=roles[1], strategy="bridge" if proof == "data" else proof
+        )
+        require(not set(targets).intersection(names), "duplicate emitted prediction")
+        targets.update({k: name + ".lean" for k in names})
+        code.append(body)
+        joins.append(
+            dict(
+                id=row["id"],
+                split=row["split"],
+                instance=row["instance"],
+                graph_cid=row["graph_cid"],
+                prediction_sha256=sha(wire(result)),
+                proof=proof,
+                paths=names,
+            )
+        )
+    require(joins and len({r["id"] for r in joins}) == len(joins), "empty or duplicate prediction records")
+    code.append("end LegalNativeAstPreservation.DefinitionDecoder\n")
+    return dict(module=name, paths=targets, source="".join(code)), joins
+
+
 def _definition_choices(stage, contrasts):
     """Reconstruct contrast streams in the *original* local alphabet, once per train ID."""
     choices = []

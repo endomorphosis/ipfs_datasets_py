@@ -1,5 +1,50 @@
 # Training and experiment history
 
+## Definition reconstruction and proof choice on CUDA
+
+The [definition release](guides/uscode_source_coordinates.md#generate-and-test-two-readings-of-a-quoted-definition)
+compares three widths on the same 4,096 training readings and 434
+development readings. Each local handle names a complete literal.
+A direction-specific copy table has 16 names and at most three distinct
+values. The caller specifies whether the body should stay opaque or use
+the corpus splitter's simple coordination. The widths below are GRU
+hidden and embedding sizes, independent of the LegalIR latent profiles.
+
+| Width | Reconstruction and alignment | Checked choices | Checked choices with length penalty |
+| --- | ---: | ---: | ---: |
+| 8 | 342 | 342 | 342 |
+| 16 | 395 | 395 | 395 |
+| 32 | 434 | 434 | 434 |
+
+Counts require both free predictions to match the conditional term and
+its normalized prose. Each CUDA fit uses 8,192 directed examples over
+12 epochs, 1,536 updates and the same minibatch schedule. The nine
+training clocks ranged from 32.11 to 45.57 seconds on a GB10. These
+are single-seed comparisons on previously exposed material. The choice
+of width stopped at 32. Width 32 also passed every combination of
+handle names, cue spelling and supported shape in 50,688 synthetic rows
+for all three arms. That tests a finite channel, including repeated names.
+
+For 676 coordinated training readings with distinct roles, the proof
+cache has two proofs of one proposition and checked controls that change
+the connective or direction. The checked objectives sum over four
+complete sequence choices. Changed claims earn zero. On supported
+choices the compact objective divides two by the sum of relative
+proof and clause byte lengths within the same goal. A shorter proof
+cannot offset a changed claim. The clause is identical for the two
+supported choices. Proof lengths distinguish them. The compact arm used
+`Iff.rfl` on all 49,152 coordinated synthetic cases, while the other
+two used the longer bridge. Reconstruction at width 32 tied.
+
+The fixed compact model recovered both directions and both cycles
+on validation (434), canary (250) and holdout (248). Lean checked
+3,730 named statements against the original graph library. That includes
+two shared theorems and four per reading. The 842 opaque bodies used a
+fixed bridge, and 90 coordinated outputs selected the direct proof.
+These are conditional statements with source-derived targets. The
+deterministic comparison also recovers all 932. No decision about the
+appropriate legal interpretation, source edition or effect follows.
+
 ## Modal reconstruction on CUDA
 
 The [single-cue study](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/42bbdeab90cc3b5e15667f6dcdb1618b0d83893f/releases/uslm-119-102-files-v1/single-modal/v1/README.md)

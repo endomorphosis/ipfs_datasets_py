@@ -55,6 +55,14 @@ A useful next check is whether a competing exception actually defeats
 the rule for the same occurrence. Keep missing exceptions, contrary
 evidence and absent evidence separate.
 
+## Reproduce the CUDA definition comparison
+
+Start with [the paired definition example](guides/uscode_source_coordinates.md#generate-and-test-two-readings-of-a-quoted-definition).
+The frozen checkpoint and both proof choices can be replayed from local
+inputs. Its [training record](TRAINING_HISTORY.md#definition-reconstruction-and-proof-choice-on-cuda)
+separates strategy choice from spelling and legal interpretation.
+Keep the finite synthetic comparison separate from source coverage.
+
 ## Read or reproduce the CUDA modal releases
 
 The [passage guide](guides/uscode_source_coordinates.md#preserve-the-boundaries-of-adjacent-modal-cues)

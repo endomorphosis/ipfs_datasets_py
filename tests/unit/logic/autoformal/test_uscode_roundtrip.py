@@ -1343,6 +1343,148 @@ def test_definition_term_is_closed(term):
         p.parse_definition_term(term)
 
 
+@pytest.mark.parametrize("op", ["equivalence", "inclusion", "exclusion"])
+@pytest.mark.parametrize("mode", ["atom", "all", "any"])
+def test_factored_definition_uses_exact_roles_and_one_name_per_literal(op, mode):
+    parts = ["the red fruit", "the blue fruit"][: 1 if mode == "atom" else 2]
+    row = _sample(op=op, mode=mode, parts=parts)
+    for direction, value, hint in (("encode", row["wording"], row["reading"]), ("decode", row["term"], None)):
+        source, table = p._definition_channels(value, direction, hint)
+        assert len(table) == len(parts) + 1 and all(x in source.split() for x in table)
+        assert "fruit" not in source and ("shall" in source) == (op == "equivalence" and direction == "encode")
+        choices = [None] if direction == "decode" else (["data"] if mode == "atom" else ["bridge", "direct"])
+        for choice in choices:
+            tokens = p._definition_template(row["term"], direction, table, choice).split()
+            expected = row["term"] if direction == "encode" else row["normalized"]
+            assert p._definition_render(tokens, direction, table) == (expected, choice)
+            for bad in (tokens[:-1], tokens + ["extra"], ["w999" if v in table else v for v in tokens]):
+                with pytest.raises(ValueError):
+                    p._definition_render(bad, direction, table)
+            with pytest.raises(ValueError):
+                p._definition_render(tokens, direction, {})
+            first = next(i for i, v in enumerate(tokens) if v in table)
+            tokens.insert(first, tokens[first])
+            with pytest.raises(ValueError):
+                p._definition_render(tokens, direction, table)
+
+
+def test_factored_definition_collisions_repeated_values_and_unsupported_cues():
+    by_key = {}
+    for i in range(17):
+        word = f"sample {i}"
+        key = p._definition_slots([word, word])[0][word]
+        if key in by_key:
+            break
+        by_key[key] = word
+    original = by_key[key]
+    assert original != word
+    table, back = p._definition_slots([original, word, original])
+    assert len(back) == 2 and back[table[original]] == original and back[table[word]] == word
+    for size in (1, 0, -1, True, 1025):
+        with pytest.raises(ValueError):
+            p._literal_map(["x", "y"], slot_count=size)
+    for value in ("“a” means b.", "“a” means b or c or d.", "“a” means b or not c.", "“a” is b or c."):
+        with pytest.raises(ValueError):
+            p._definition_channels(value, "encode", "coordinated")
+    text = "“fruit” means tomato or apple."
+    _, a = p._definition_channels(text, "encode", "coordinated")
+    _, b = p._definition_channels(text, "encode", "opaque")
+    assert set(a.values()) == {"fruit", "tomato", "apple"} and set(b.values()) == {"fruit", "tomato or apple"}
+    with pytest.raises(ValueError):
+        p._definition_channels('equivalent "a" (literal "b")', "decode", "opaque")
+    with pytest.raises(ValueError):
+        p._definition_channels("“a” means b\nc.", "encode", "opaque")
+
+
+def test_definition_wrong_role_is_returned_and_visible_in_cycle_metrics(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    row = _sample(mode="atom", parts=["an apple"])
+    model = {"definition_arm": "fixture"}
+
+    def wrong(model, sources, direction, max_new_tokens):
+        assert len(sources) == 1 and max_new_tokens == 24
+        names = [v for v in sources[0].split() if v.startswith("w")]
+        if direction == "encode":
+            result = ["includesClass", '"', names[0], '"', "(", "literal", '"', names[1], '"', ")", "<data>"]
+        else:
+            result = ["“", names[0], "”", "means", names[1], "."]
+        return [dict(status="generated", tokens=result)]
+
+    monkeypatch.setattr(search, "infer_paired_copy_batch", wrong)
+    result, logs = p.score_definition_batch(model, [row])
+    assert result["counts"]["misleading"] == 1 and not result["counts"]["operator"]
+    assert logs[0]["roles"][0].startswith("includesClass") and logs[0]["roles"][2] == row["normalized"]
+    assert (
+        p.predict_definition_batch(model, [("unsupported", "opaque")], "encode")[0]["status"]
+        == "unsupported_input"
+    )
+    with pytest.raises(ValueError):
+        p.predict_definition_batch(model, [("unsupported", "opaque")] * 65, "encode")
+    with pytest.raises(ValueError):
+        p.predict_definition_batch({}, [("unsupported", "opaque")], "encode")
+
+
+def test_definition_training_and_emitted_proofs_bind_the_same_conditional_statement():
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
+
+    row = dict(_sample(parts=["red fruit", "blue fruit"]), hypothesis_sha256="d" * 64, graph_cid="graph")
+    idx = dict(
+        bindings=[
+            dict(
+                id=row["source"],
+                hypothesis_sha256=row["hypothesis_sha256"],
+                readings=[dict(instance=row["instance"], name=row["reading"], graph_cid="graph")],
+            )
+        ]
+    )
+    _, _, controls = pr._contrast_module([row], idx)
+    unit, bindings = pr._definition_strategies(controls)
+    assert len(unit["paths"]) == 2 and unit["source"].count(bindings[row["id"]]["goal"]) == 2
+    assert len(bindings[row["id"]]["bodies"]["direct"]) < len(bindings[row["id"]]["bodies"]["bridge"])
+    chosen = {row["id"]: controls[0]}
+    examples, comparisons, population = pr._definition_deck([row], chosen, bindings, limit=1)
+    assert len(examples) == 2 and population == [row] and len(comparisons) == 1
+    a, b, c, d = comparisons[0]["alternatives"]
+    assert a["support"]["scope_sha256"] == b["support"]["scope_sha256"] == comparisons[0]["scope_sha256"]
+    assert (
+        c["support"] is d["support"] is None and a["support"]["clause"] == b["support"]["clause"] == row["term"]
+    )
+    with pytest.raises(ValueError):
+        pr._definition_strategies([*controls, *controls])
+    with pytest.raises(ValueError):
+        pr._definition_strategies([dict(controls[0], instance="x\naxiom arbitrary : False")])
+    with pytest.raises(ValueError):
+        pr._definition_deck([dict(row, split="validation")], chosen, bindings, limit=1)
+    with pytest.raises(ValueError):
+        pr._definition_deck([row], {row["id"]: dict(controls[0], rivals=[])}, bindings, limit=1)
+    with pytest.raises(ValueError):
+        p._definition_term_check(row, row["term"], strategy="sorry")
+    check = dict(row, split="holdout", link=dict(row["link"], split="holdout"))
+    result = dict(
+        id=row["id"], proof="direct", roles=[row["term"], row["normalized"], row["normalized"], row["term"]]
+    )
+    unit, joins = pr.definition_prediction_unit([(check, result)], idx)
+    assert len(unit["paths"]) == 6 and len(joins) == 1 and ".formula_0 i t := Iff.rfl" in unit["source"]
+    for bad in (
+        dict(result, proof="data"),
+        dict(result, roles=result["roles"][:-1]),
+        dict(result, id="different"),
+    ):
+        with pytest.raises(ValueError):
+            pr.definition_prediction_unit([(check, bad)], idx)
+    with pytest.raises(ValueError):
+        pr.definition_prediction_unit([(dict(check, graph_cid="other"), result)], idx)
+
+
+def test_definition_checkpoint_catalog_must_match_even_for_cpu(tmp_path):
+    (tmp_path / "selection.json").write_bytes(p.wire(dict(arms={}, selected="bad")))
+    with pytest.raises(ValueError):
+        p.load_definition_checkpoint(tmp_path)
+    with pytest.raises(ValueError):
+        p._definition_release_rows(tmp_path / "selection.json", "0" * 64)
+
+
 def test_protect_all_roles_and_readings():
     other = _sample(source="usc01.xml:1:1", split="validation")
     original = _sample()
