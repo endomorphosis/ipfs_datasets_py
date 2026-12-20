@@ -4003,10 +4003,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 "fitted Llama retention requires bounded-prefill row observations")
         require(not pristine_llama or call.get("completed") is not True or row_phase is not None,
                 "pristine Llama retention requires bounded-prefill row observations")
-        if cuda_rich and row_phase is not None:
+        # The managed CUDA worker reserves the full output budget before
+        # generation, even if the saved row stopped at its first token.
+        if cuda_llama and row_phase is not None:
             require(all(row["prompt_tokens"] + profile["max_output_tokens"] - 1 <= 8192
                         for row in row_phase["rows"]),
-                    "CUDA rich retention exceeds the complete ChatML and output position budget")
+                    "CUDA retention exceeds the complete ChatML and output position budget")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
@@ -4038,10 +4040,6 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     "CUDA context comparison requires source-only and complete aggregate TRAIN observations in order")
             require(prior_generation["checkpoint_selection"] == next_generation["checkpoint_selection"],
                     "CUDA context comparison requires the same checkpoint selection")
-            if prior_row_phase is not None:
-                require(all(row["prompt_tokens"] + prior_config["input_profile"]["max_output_tokens"] - 1 <= 8192
-                            for row in prior_row_phase["rows"]),
-                        "CUDA context comparison exceeds the complete ChatML and output position budget")
         else:
             require(phases == ("pristine", "fitted") and not other_comparison
                     and all("context_projection" not in item["fixed_commitment"]

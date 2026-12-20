@@ -6,6 +6,21 @@ ordered batch against independently supplied canonical SHA256 pins, then invoke
 its consumer through `consume_source_span_binding`. The adapter checks the
 original inputs again before calling the consumer with detached rows.
 
+New split rows with a document ID carry a `source_span_identity` object
+alongside the legacy `source_span_key`. It records the document ID and a
+half-open range or a span label. A label such as `chapter:2:6` keeps its
+literal spelling through serialization. Source-based selection compares
+the structured identity, and a named span without coordinates stays
+grouped with the possible excerpts of its own document.
+
+For reviewed rows the consumer binds a source-version CID from that
+identity to the admitted occurrence. It compares coordinates when they
+are present and still checks the exact source text. Saved rows with only
+the legacy key retain their wire and replay behavior. An older compound
+key cannot establish whether the producer supplied a named span or a
+document group and offset range. Build and pin a new manifest when the
+structured identity is needed.
+
 The input populations are:
 
 | Input | Required contract |

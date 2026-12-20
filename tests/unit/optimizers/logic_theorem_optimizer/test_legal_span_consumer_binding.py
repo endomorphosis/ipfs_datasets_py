@@ -1772,7 +1772,8 @@ def current_mixed_source_handoff(tmp_path_factory):
 @pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
 @pytest.mark.parametrize("coordinates", ("exact", "shifted", "other_version", "reversed", "empty", "nonnumeric",
                                           "foreign_revision", "foreign_document", "foreign_named",
-                                          "foreign_grouping_interval", "document", "named", "grouping",
+                                          "foreign_grouping_interval", "foreign_named_compound",
+                                          "admitted_named_compound", "document", "named", "grouping",
                                           "grouping_interval"))
 def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
         current_mixed_source_handoff, operation, coordinates):
@@ -1794,7 +1795,8 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
                           if unit["source_version"]["record_cid"] != version), None)
     assert other_version is not None or coordinates != "other_version"
     foreign_revision = None
-    if coordinates in {"foreign_revision", "foreign_document", "foreign_named", "foreign_grouping_interval"}:
+    if coordinates in {"foreign_revision", "foreign_document", "foreign_named",
+                       "foreign_grouping_interval", "foreign_named_compound"}:
         from ipfs_datasets_py.logic.autoformal import corpus_source
 
         source_version = unit["source_version"]
@@ -1819,6 +1821,8 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
         "foreign_document": foreign_revision,
         "foreign_named": f"{foreign_revision}:fixture-named-span",
         "foreign_grouping_interval": f"{foreign_revision}:external-group:{start}:{end}",
+        "foreign_named_compound": f"{foreign_revision}:external-group:{start}:{end}",
+        "admitted_named_compound": f"{version}:external-group:{start}:{end}",
         "reversed": f"{version}:{end}:{start}",
         "empty": f"{version}:{start}:{start}",
         "nonnumeric": f"{version}:not-a-coordinate:{end}",
@@ -1832,9 +1836,23 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
         if coordinates == "foreign_named":
             sample["source_span"] = "fixture-named-span"
         assert splits.LegalIRSplitExample.from_sample(sample).source_span_key == key
+    source_fields = {"source_span_key": key}
+    if coordinates in {"admitted_named_compound", "foreign_named_compound"}:
+        produced = splits.LegalIRSplitExample.from_sample({
+            "sample_id": row["id"], "text": row["source_text"],
+            "source_document_id": version if coordinates == "admitted_named_compound" else foreign_revision,
+            "source_span": f"external-group:{start}:{end}",
+        })
+        assert produced.source_span_key == key
+        source_fields = {name: value for name, value in produced.to_dict().items()
+                         if name in {"source_span_key", "source_span_identity"}}
     original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
     offered = replace(original, examples=tuple(
-        replace(example, source_span_key=key) if example.sample_id == row["id"] else example
+        splits.LegalIRSplitExample.from_mapping({
+            **{name: value for name, value in example.to_dict().items() if name != "source_span_identity"},
+            **source_fields,
+        })
+        if example.sample_id == row["id"] else example
         for example in original.examples))
     assert offered.guard_result().passed
     manifest = offered.to_dict()
@@ -1844,7 +1862,7 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
         return owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
 
     if coordinates in {"shifted", "other_version", "foreign_revision", "foreign_document",
-                        "foreign_named", "reversed", "empty", "nonnumeric"}:
+                        "foreign_named", "foreign_named_compound", "reversed", "empty", "nonnumeric"}:
         with pytest.raises(owner.SourceSpanConsumerBindingError, match="split source coordinates differ"):
             prepare()
     else:

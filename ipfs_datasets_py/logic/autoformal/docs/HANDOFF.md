@@ -18351,3 +18351,27 @@ proof-feedback ablation tests.
 
 All 257 selected cases passed locally. Title 10 independent review
 and production model quality remain separate from this fixture evidence.
+
+### Retain source span identity and separate the two clocks
+
+New evaluation splits record the document and range or named span as
+structured identity. Two references can have the same historical key
+and still name different sources. Source lookup and reviewed occurrence
+admission now distinguish them. Named spans without coordinates group
+with possible excerpts of their own document. Historical split snapshots
+keep their existing wire and digest.
+
+Sorted native TDFOL now preserves unannotated next-step X through the
+existing lowering and independent Lean witness. The witness advances the
+ambient Nat clock by one tick and leaves the bound Time value unchanged.
+Three installed Lean 4.34.1 cases cover Next inside duty, duty inside
+Next, and an inclusive one-tick expression. Removing the clock advance
+while retaining the witness fails the denotation theorem. All 34 planned
+native preservation cases collect on the pinned workflow roster.
+
+Saved managed-CUDA SmolLM2 comparisons enforce the live worker's 8192
+position limit on the full ChatML prompt and reserved output, including
+source-only checkpoint pairs. 8192 remains eligible and 8193 is refused
+before scoring even if both recorded prompts match. This validates saved
+evidence. A managed CUDA dispatch selection and independent statutory
+review are still pending.

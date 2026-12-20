@@ -111,6 +111,71 @@ def test_sorted_native_preparation_replays_exact_fragment(formula):
     assert "sortedNativeDenote i typedNativeAst" in instance
 
 
+_NEXT_PREDICATE = '(.predicate "File" [("officer", none), ("due", some .time)])'
+_SORTED_NEXT_CASES = (
+    (
+        "O(X(File(officer, due:Time)))",
+        '(.modal "O" (.next ' + _NEXT_PREDICATE + '))',
+        '(i.modal "deontic:O" [] none (nextTime ',
+    ),
+    (
+        "X(O(File(officer, due:Time)))",
+        '(.next (.modal "O" ' + _NEXT_PREDICATE + '))',
+        '(nextTime (i.modal "deontic:O" [] none ',
+    ),
+    (
+        "O(File(officer, due:Time) ∨ X(File(officer, due:Time)))",
+        '(.modal "O" (.disjunction ' + _NEXT_PREDICATE + ' (.next ' + _NEXT_PREDICATE + ')))',
+        '(i.modal "deontic:O" [] none (fun t => ',
+    ),
+)
+
+
+@pytest.mark.parametrize(("consequent", "witness", "lowering"), _SORTED_NEXT_CASES,
+                         ids=("duty-next", "next-duty", "inclusive-one-tick"))
+def test_sorted_native_next_preserves_clock_and_modal_scope(consequent, witness, lowering):
+    formula = "forall officer:Agent, due:Time. Approved(officer, due) -> " + consequent
+    data = sorted_native_data(formula)
+    fragment = data["fragment"]
+    preparation = prepare(data)
+    report = manifest(preparation)
+    files = dict(preparation.files)
+    instance = files[report["expected_modules"][2].replace(".", "/") + ".lean"]
+    semantics = files[report["expected_modules"][1].replace(".", "/") + ".lean"]
+    assert fragment["lowering_details"]["predicate_sorts"]["File"] == ["Agent", "Time"]
+    assert fragment["lean_body"] in instance
+    assert lowering in fragment["lean_body"] and "(nextTime " in fragment["lean_body"]
+    assert witness in instance
+    assert '("operator", enumValue "TemporalOperator" "X"), ("time_bound", .null)' in semantics
+    assert "sortedNativeDenote i body environment (t + 1)" in semantics
+    assert "TemporalFormula" in report["support_profile"]["formula_nodes"]
+    assert "X" in report["support_profile"]["operators"]
+    assert validate(data, preparation) == preparation
+
+
+def test_sorted_native_next_refuses_other_temporal_operators():
+    formula = "forall officer:Agent, due:Time. O(G(File(officer, due)))"
+    with pytest.raises(ValueError, match="unannotated native sorted next"):
+        sorted_native_data(formula)
+
+
+@pytest.mark.parametrize("changed", ["annotation", "clock_scope"])
+def test_sorted_native_next_refuses_resealed_temporal_change(changed):
+    data = sorted_native_data("forall officer:Agent, due:Time. O(X(File(officer, due)))")
+    def mutate(ast):
+        body = ast["formula"]
+        modal = body["formula"]
+        tick = modal["formula"]
+        assert modal["node_type"] == "DeonticFormula" and tick["node_type"] == "TemporalFormula"
+        if changed == "annotation":
+            tick["time_bound"] = 1
+        else:
+            body["formula"] = {**tick, "formula": {**modal, "formula": tick["formula"]}}
+    offered = change_ast(data, mutate)
+    with pytest.raises(ValueError, match="unannotated sorted native next|full native AST differs"):
+        prepare(offered)
+
+
 @pytest.mark.parametrize("field", ["formula", "lean_body", "lowering_details"])
 def test_sorted_native_preparation_refuses_resealed_foreign_field(field):
     data = sorted_native_data(SORTED_NATIVE_FORMULAS[0])

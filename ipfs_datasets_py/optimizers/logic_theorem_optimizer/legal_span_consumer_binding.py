@@ -187,27 +187,32 @@ def _check_split_example_source(example, source_text, metadata, *, reviewed=Fals
 
 
 def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
-    """Check explicit CID-qualified source keys and preserve opaque grouping keys."""
-    version, separator, suffix = example.source_span_key.partition(":")
-    if version not in admitted_versions:
+    """Bind explicit source versions without inferring coordinates from a span label."""
+    identity = example.source_span_identity
+    if identity is not None:
+        version = identity.document_id
+        if version in admitted_versions:
+            return version == occurrence[0] and (identity.interval is None or identity.interval == occurrence)
+    else:
+        version, separator, suffix = example.source_span_key.partition(":")
+        if version in admitted_versions:
+            if version != occurrence[0]:
+                return False
+            if separator and (not suffix or ":" in suffix):
+                return splits._source_interval(example.source_span_key) == occurrence
+            return True
         interval = splits._source_interval(example.source_span_key)
         if interval is not None:
             version = interval[0]
         elif ":" in suffix:
             return True
-        from ipfs_datasets_py.logic.autoformal import corpus_contracts
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts
 
-        try:
-            corpus_contracts.require_cid(version, "split source version", codecs=("dag-json",))
-        except corpus_contracts.CorpusContractError:
-            return True
-        # The split producer also emits document-only keys and named spans.
-        return False
-    if version != occurrence[0]:
-        return False
-    if separator and (not suffix or ":" in suffix):
-        return splits._source_interval(example.source_span_key) == occurrence
-    return True
+    try:
+        corpus_contracts.require_cid(version, "split source version", codecs=("dag-json",))
+    except corpus_contracts.CorpusContractError:
+        return True
+    return False
 
 
 @dataclass(frozen=True, slots=True, init=False)

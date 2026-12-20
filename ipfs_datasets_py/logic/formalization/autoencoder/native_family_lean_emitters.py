@@ -480,6 +480,13 @@ def _native_sorted_tdfol_document(native_ast):
             require(node['agent'] is None and node['context'] is None, 'unannotated sorted O/P/F required')
             return {'node_type': kind, 'operator': {'value': node['operator']['value']}, 'agent': None,
                     'context': None, 'formula': visit(node['formula'], scope, depth + 1)}
+        if kind == 'TemporalFormula':
+            require(set(node) == {'node_type', 'operator', 'formula', 'time_bound'}
+                    and node['operator'] == {'enum': 'TemporalOperator', 'value': 'X'}
+                    and node['time_bound'] is None,
+                    'unannotated native sorted next operator required')
+            return {'node_type': kind, 'operator': {'value': 'X'}, 'time_bound': None,
+                    'formula': visit(node['formula'], scope, depth + 1)}
         raise UnsupportedNativeLean('unsupported native sorted formula: ' + kind)
 
     root = visit(native_ast, {}, 0)
@@ -639,6 +646,10 @@ class SortedFormulaRenderer(FormulaRenderer):
                     and node['operator']['value'] in ('O', 'P', 'F')
                     and node['agent'] is None and node['context'] is None,
                     'closed_sorted_deontic_operator_required')
+        elif kind == 'TemporalFormula' and self.sorts == NATIVE_TDFOL_SORTS:
+            require(set(node) == {'node_type', 'operator', 'formula', 'time_bound'}
+                    and node['operator'] == {'value': 'X'} and node['time_bound'] is None,
+                    'closed_sorted_next_operator_required')
         else:
             raise UnsupportedNativeLean('unsupported_sorted_formula:'+kind)
         # Every child re-enters this strict profile through self.formula/term.

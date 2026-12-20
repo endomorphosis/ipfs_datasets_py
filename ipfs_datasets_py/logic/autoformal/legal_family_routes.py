@@ -114,7 +114,7 @@ def prepare_native_fragment(*, family, formula, expected_ast, dcec_literal_guard
     This result is a syntax and declared-structure receipt. It is not a learned
     decoder result, a legal-source join, or evidence of cross-family equivalence.
     The returned Lean body still needs an actual native Lake build.
-    Explicit sorted_carriers selects the TDFOL variables-only O/P/F fragment.
+    Explicit sorted_carriers selects the TDFOL variables-only O/P/F/next fragment.
     """
     pins = producer_pins()
     if type(family) is not str or family not in _FAMILIES:
@@ -180,7 +180,7 @@ def capability_matrix():
             "deontic_fol": "Same plus parameterized O/P/F; no temporal operators.",
             "temporal_fol": "Same plus unbounded discrete Nat temporal operators; no deontic operators.",
             "tdfol": ("Combined quantified/deontic/unbounded-temporal typed AST with exact parse/print/reparse. "
-                "The explicit sorted_carriers profile supports bound Object, Agent, Event and Time variables in Boolean/O/P/F formulas."),
+                "The explicit sorted_carriers profile supports bound Object, Agent, Event and Time variables in Boolean, O/P/F and unannotated next formulas."),
             "dcec": ("Ground Object predicate or O/P/F over it. Explicit dcec_literal_guard additionally "
                      "requires a single unary guard on a binary norm. Both use strict independent parses.")},
         "unsupported_routes": ["calendar_to_FOL_or_LTL_without_clock_translation", "bounded_native_temporal_annotations",

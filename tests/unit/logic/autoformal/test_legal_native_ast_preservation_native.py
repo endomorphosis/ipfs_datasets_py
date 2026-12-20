@@ -1007,8 +1007,16 @@ def test_sorted_native_preparation_uses_existing_executor_dispatch(synthetic_com
     assert_no_authority(receipt)
 
 
+_SORTED_NEXT_FORMULAS = tuple(
+    "forall officer:Agent, due:Time. Approved(officer, due) -> " + consequent
+    for consequent, _, _ in _FIXTURE._SORTED_NEXT_CASES
+)
+
+
 @pytest.mark.parametrize(
-    "formula", _FIXTURE.SORTED_NATIVE_FORMULAS, ids=("deadline", "event-permission", "four-carriers"),
+    "formula", _FIXTURE.SORTED_NATIVE_FORMULAS + _SORTED_NEXT_FORMULAS,
+    ids=("deadline", "event-permission", "four-carriers",
+         "next-under-duty", "next-outside-duty", "next-inclusive-boundary"),
 )
 def test_installed_lean_sorted_native_preservation(formula, tmp_path):
     executable, binaries = _installed_lean_campaign_binaries()
@@ -1916,10 +1924,11 @@ def _run_installed_preservation_mutation(files, instance, executable, binaries):
     return run, diagnostics
 
 
-@pytest.mark.parametrize("mutation", ["quantifier", "modality", "argument_order"])
+@pytest.mark.parametrize("mutation", ["quantifier", "modality", "argument_order", "same_clock"])
 def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_path):
     executable, binaries = _installed_lean_campaign_binaries()
-    data = _FIXTURE.sorted_native_data(_FIXTURE.SORTED_NATIVE_FORMULAS[0])
+    formula = _SORTED_NEXT_FORMULAS[0] if mutation == "same_clock" else _FIXTURE.SORTED_NATIVE_FORMULAS[0]
+    data = _FIXTURE.sorted_native_data(formula)
     preparation = _FIXTURE.prepare(data)
     files = dict(preparation.files)
     instance = meta(preparation)["expected_modules"][2].replace(".", "/") + ".lean"
@@ -1931,11 +1940,18 @@ def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_pat
         "quantifier": ("∀ v1 : Time", "∃ v1 : Time"),
         "modality": ('"deontic:O"', '"deontic:P"'),
         "argument_order": (approved, altered),
+        "same_clock": ("nextTime ", "id "),
     }[mutation]
     assert lowering.count(before) == 1
     files[instance] = lowering.replace(before, after, 1) + boundary + witness
     run, diagnostics = _run_installed_preservation_mutation(files, instance, executable, binaries)
     assert len(diagnostics) == 1
+    if mutation == "same_clock":
+        lines = files[instance].splitlines()
+        theorem = next(index for index, line in enumerate(lines) if line.startswith("theorem denotation_matches_native "))
+        proof = next(index for index in range(theorem + 1, len(lines)) if lines[index].strip() == "rfl")
+        assert diagnostics[0].startswith(f"error: {instance}:{proof + 1}:")
+        assert "Tactic `rfl` failed" in diagnostics[0]
     log = run.stdout + "\n" + run.stderr
     for suffix in ("native_value_exact", "native_ast_closed"):
         assert suffix + "' does not depend on any axioms" in log

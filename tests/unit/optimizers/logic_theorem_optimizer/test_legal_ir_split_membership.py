@@ -71,6 +71,79 @@ def policy_error(manifest, operation, items):
     return caught.value.disallowed
 
 
+@pytest.mark.parametrize("selected_kind", ("interval", "named"))
+def test_source_lookup_distinguishes_colliding_document_and_span_keys(selected_kind):
+    interval = {"source_document_id": "fictional:chapter", "span_start": 2, "span_end": 6}
+    named = {"source_document_id": "fictional", "source_span": "chapter:2:6"}
+    selected, absent = (interval, named) if selected_kind == "interval" else (named, interval)
+    example = splits.LegalIRSplitExample.from_sample({
+        "sample_id": "selected", "source_text": "A fictional official files a notice.", **selected,
+    })
+    assert example.source_span_key == splits.LegalIRSplitExample.from_sample(absent).source_span_key
+    prepared = splits.LegalIRSplitManifest(
+        examples=(example,), assignments={"selected": splits.TRAIN_SPLIT}, config_digest="fictional",
+    )
+    replayed = splits.LegalIRSplitManifest.from_mapping(prepared.to_dict())
+    assert splits.authorize_legal_ir_split_use(replayed, operation=splits.TRAINING_OPERATION, items=[selected]).passed
+    assert policy_error(replayed, splits.TRAINING_OPERATION, [absent]) == (
+        {"reason": "sample_not_resolved_in_split_manifest", "item_index": 0},
+    )
+
+
+def test_source_grouping_keeps_unlocated_named_spans_with_their_own_document():
+    examples = tuple(splits.LegalIRSplitExample.from_sample(sample) for sample in (
+        {"sample_id": "named", "source_document_id": "fictional:doc", "source_span": "chapter:2:6",
+         "text": "An officer sends a notice."},
+        {"sample_id": "located", "source_document_id": "fictional:doc", "span_start": 0, "span_end": 5,
+         "text": "Terms include inspectors."},
+        {"sample_id": "unrelated", "source_document_id": "fictional:doc:chapter",
+         "span_start": 4, "span_end": 9, "text": "The clerk approves a petition."},
+    ))
+    manifest = splits.LegalIRSplitManifest(
+        examples=examples,
+        assignments={"named": splits.TRAIN_SPLIT, "located": splits.HOLDOUT_SPLIT, "unrelated": splits.HOLDOUT_SPLIT},
+        config_digest="fictional",
+    )
+    result = manifest.guard_result()
+    assert not result.passed
+    assert [(item.kind, item.key, item.sample_ids_by_split) for item in result.violations] == [
+        ("source_span", "fictional:doc", {"holdout": ("located",), "train": ("named",)}),
+    ]
+
+
+def test_projected_split_can_distinguish_identical_keys_from_distinct_sources():
+    examples = tuple(splits.LegalIRSplitExample.from_sample(sample) for sample in (
+        {"sample_id": "named", "source_document_id": "fictional", "source_span": "chapter:2:6",
+         "text": "An officer sends a notice."},
+        {"sample_id": "located", "source_document_id": "fictional:chapter", "span_start": 2, "span_end": 6,
+         "text": "Terms include inspectors."},
+    ))
+    assert examples[0].source_span_key == examples[1].source_span_key
+    manifest = splits.LegalIRSplitManifest(
+        examples=examples, assignments={"named": splits.TRAIN_SPLIT, "located": splits.HOLDOUT_SPLIT},
+        config_digest="fictional",
+    )
+    assert splits.LegalIRSplitManifest.from_mapping(manifest.to_dict()).guard_result().passed
+
+
+@pytest.mark.parametrize("revision", ({"document_id": "another"}, {"start": True}, {"span_id": "named"}))
+def test_structured_source_span_must_match_its_legacy_projection(revision):
+    example = splits.LegalIRSplitExample.from_sample({
+        "sample_id": "located", "source_document_id": "fictional:chapter", "span_start": 2, "span_end": 6,
+    })
+    wire = example.to_dict()
+    assert splits.LegalIRSplitExample.from_mapping(wire) == example
+    wire["source_span_identity"].update(revision)
+    with pytest.raises(ValueError, match="source span identity"):
+        splits.LegalIRSplitExample.from_mapping(wire)
+
+
+def test_legacy_manifest_keeps_exact_committed_wire(manifest):
+    wire = manifest.to_dict()
+    assert all("source_span_identity" not in row for row in wire["examples"])
+    assert splits.LegalIRSplitManifest.from_mapping(wire).to_dict() == wire
+
+
 @pytest.mark.parametrize("operation", OPERATIONS)
 def test_empty_items_preserve_manifest_only_validation(manifest, operation):
     expected = splits.validate_legal_ir_eval_splits(manifest)

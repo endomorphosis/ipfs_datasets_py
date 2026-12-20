@@ -14,7 +14,7 @@ import math
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any, Final
@@ -384,13 +384,54 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
     return source_id, resolved_start, resolved_end, span_id
 
 
-def _source_span_key(sample: Any) -> str:
+@dataclass(frozen=True, slots=True)
+class LegalIRSourceSpanIdentity:
+    """An explicit document and either a half-open range or a span label."""
+
+    document_id: str
+    start: int | None = None
+    end: int | None = None
+    span_id: str = ""
+
+    def __post_init__(self) -> None:
+        if (type(self.document_id) is not str or not self.document_id
+                or self.document_id != self.document_id.strip()
+                or type(self.span_id) is not str or self.span_id != self.span_id.strip()):
+            raise ValueError("invalid source span identity document or label")
+        if self.start is None and self.end is None:
+            return
+        if (type(self.start) is not int or type(self.end) is not int
+                or not 0 <= self.start < self.end or self.span_id):
+            raise ValueError("source span identity requires a half-open range or a span label")
+
+    @property
+    def interval(self) -> tuple[str, int, int] | None:
+        if self.start is None or self.end is None:
+            return None
+        return self.document_id, self.start, self.end
+
+    @property
+    def legacy_key(self) -> str:
+        if self.interval is not None:
+            return f"{self.document_id}:{self.start}:{self.end}"
+        return f"{self.document_id}:{self.span_id}" if self.span_id else self.document_id
+
+    @classmethod
+    def from_mapping(cls, value: Any) -> "LegalIRSourceSpanIdentity":
+        if not isinstance(value, Mapping) or set(value) != {"document_id", "start", "end", "span_id"}:
+            raise ValueError("invalid source span identity fields")
+        return cls(value["document_id"], value["start"], value["end"], value["span_id"])
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"document_id": self.document_id, "start": self.start, "end": self.end, "span_id": self.span_id}
+
+
+def _source_reference(sample: Any) -> tuple[str, LegalIRSourceSpanIdentity | None]:
     source_id, start, end, span_id = _source_span(sample)
-    if source_id and start is not None and end is not None:
-        return f"{source_id}:{start}:{end}"
-    if span_id:
-        return f"{source_id}:{span_id}"
-    return source_id
+    if not source_id:
+        return (f":{span_id}" if span_id else ""), None
+    identity = LegalIRSourceSpanIdentity(source_id, start, end, span_id if start is None else "")
+    return identity.legacy_key, identity
 
 
 @dataclass(frozen=True, slots=True)
@@ -497,6 +538,13 @@ class LegalIRSplitExample:
     lineage_group_id: str = ""
     derivation_kind: str = ""
     sibling_keys: tuple[str, ...] = ()
+    source_span_identity: LegalIRSourceSpanIdentity | None = None
+
+    def __post_init__(self) -> None:
+        identity = self.source_span_identity
+        if identity is not None and (type(identity) is not LegalIRSourceSpanIdentity
+                                     or self.source_span_key != identity.legacy_key):
+            raise ValueError("source span identity disagrees with the serialized source span key")
 
     @classmethod
     def from_sample(
@@ -515,7 +563,7 @@ class LegalIRSplitExample:
         clusters = tuple(filter(None, dict.fromkeys(
             _citation_cluster(item, policy=citation_grouping_policy) for item in citations
         )))
-        source_span_key = _source_span_key(sample)
+        source_span_key, source_span_identity = _source_reference(sample)
         raw_amendment = _string(
             _get(
                 sample,
@@ -577,6 +625,7 @@ class LegalIRSplitExample:
             lineage_group_id=lineage_group_id,
             derivation_kind=derivation_kind,
             sibling_keys=tuple(dict.fromkeys(siblings)),
+            source_span_identity=source_span_identity,
         )
 
     @classmethod
@@ -602,6 +651,8 @@ class LegalIRSplitExample:
             sibling_keys=tuple(
                 _string(item) for item in value.get("sibling_keys", ()) if _string(item)
             ),
+            source_span_identity=(LegalIRSourceSpanIdentity.from_mapping(value["source_span_identity"])
+                                  if "source_span_identity" in value else None),
         )
 
     def with_near_duplicate_key(self, key: str) -> "LegalIRSplitExample":
@@ -620,6 +671,7 @@ class LegalIRSplitExample:
             lineage_group_id=self.lineage_group_id,
             derivation_kind=self.derivation_kind,
             sibling_keys=self.sibling_keys,
+            source_span_identity=self.source_span_identity,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -638,6 +690,8 @@ class LegalIRSplitExample:
             "lineage_group_id": self.lineage_group_id,
             "derivation_kind": self.derivation_kind,
             "sibling_keys": list(self.sibling_keys),
+            **({"source_span_identity": self.source_span_identity.to_dict()}
+               if self.source_span_identity is not None else {}),
         }
 
 
@@ -852,7 +906,7 @@ def build_legal_ir_eval_splits(
 
     Opt in with US_CODE_SECTION_CITATION_GROUPING_POLICY for canonical U.S. Code
     section keys, or UNICODE_CITATION_GROUPING_POLICY to also retain NFC opaque
-    citation labels in their original script. The default reproduces legacy manifests.
+    citation labels in their original script. The default retains legacy citation grouping.
     """
 
     cfg = config or LegalIREvalSplitConfig()
@@ -887,7 +941,9 @@ def _build_eval_splits(
     _union_by_key(uf, examples, lambda item: item.content_hash)
     _union_by_key(uf, examples, lambda item: item.near_duplicate_key)
     _union_by_key(uf, examples, lambda item: item.amendment_key)
-    _union_by_key(uf, examples, lambda item: item.source_span_key)
+    for _, (first, *others) in _source_span_groups(examples):
+        for member in others:
+            uf.union(first, member)
     _union_by_key(uf, examples, lambda item: item.lineage_group_id)
     _union_sibling_groups(uf, examples)
     _union_citation_clusters(uf, examples)
@@ -1023,19 +1079,46 @@ def _source_interval(key: str) -> tuple[str, int, int] | None:
     return (match[1], start, end) if start < end else None
 
 
-def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[str]]:
-    """Join exact document keys to their recorded half-open excerpt ranges."""
-    excerpts: dict[str, list[str]] = defaultdict(list)
-    for item in examples:
-        interval = _source_interval(item.source_span_key)
-        if interval is not None:
-            excerpts[interval[0]].append(item.sample_id)
+def _example_source_interval(example: LegalIRSplitExample) -> tuple[str, int, int] | None:
+    identity = example.source_span_identity
+    if identity is not None:
+        return identity.interval
+    return _source_interval(example.source_span_key)
 
+
+def _source_span_groups(examples: Sequence[LegalIRSplitExample]) -> Iterator[tuple[str, list[str]]]:
+    by_key: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
+    for item in examples:
+        if item.source_span_key:
+            by_key[item.source_span_key].append(item)
+    for key, items in by_key.items():
+        if any(item.source_span_identity is None for item in items):
+            # Keep the conservative match when any record has only a legacy key.
+            yield key, [item.sample_id for item in items]
+        else:
+            by_identity: dict[LegalIRSourceSpanIdentity | None, list[str]] = defaultdict(list)
+            for item in items:
+                by_identity[item.source_span_identity].append(item.sample_id)
+            for members in by_identity.values():
+                yield key, members
+
+
+def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str, list[str]]:
+    """Keep whole documents and unlocated named spans with their possible excerpts."""
+    excerpts: dict[str, list[str]] = defaultdict(list)
     documents: dict[str, list[str]] = defaultdict(list)
     for item in examples:
-        if item.source_span_key in excerpts:
+        interval = _example_source_interval(item)
+        if interval is not None:
+            excerpts[interval[0]].append(item.sample_id)
+        elif item.source_span_identity is not None:
+            documents[item.source_span_identity.document_id].append(item.sample_id)
+
+    for item in examples:
+        if (item.source_span_identity is None
+                and (item.source_span_key in excerpts or item.source_span_key in documents)):
             documents[item.source_span_key].append(item.sample_id)
-    return {source: members + excerpts[source] for source, members in documents.items()}
+    return {source: list(dict.fromkeys(members + excerpts.get(source, []))) for source, members in documents.items()}
 
 
 def _union_source_documents(uf: _UnionFind, examples: Sequence[LegalIRSplitExample]) -> None:
@@ -1050,7 +1133,7 @@ def _union_overlapping_source_spans(
 ) -> None:
     spans: list[tuple[str, int, int, str]] = []
     for item in examples:
-        interval = _source_interval(item.source_span_key)
+        interval = _example_source_interval(item)
         if interval is not None:
             spans.append((*interval, item.sample_id))
     spans.sort()
@@ -1198,8 +1281,6 @@ def validate_legal_ir_eval_splits(
     for item in examples:
         add_map[("example", item.sample_id)].append(item.sample_id)
         add_map[("content", item.content_hash)].append(item.sample_id)
-        if item.source_span_key:
-            add_map[("source_span", item.source_span_key)].append(item.sample_id)
         if item.amendment_key:
             add_map[("amendment", item.amendment_key)].append(item.sample_id)
         if item.near_duplicate_key:
@@ -1219,8 +1300,12 @@ def validate_legal_ir_eval_splits(
     for sibling, members in _sibling_groups(examples).items():
         role = sibling.partition(":")[0]
         add_map[(sibling_kinds.get(role, "lineage_group"), sibling)].extend(members)
-    for source, members in _source_document_groups(examples).items():
-        add_map[("source_span", source)] = members
+    document_groups = _source_document_groups(examples)
+    for source, members in _source_span_groups(examples):
+        if not set(members).issubset(document_groups.get(source, ())):
+            add("source_span", source, members)
+    for source, members in document_groups.items():
+        add("source_span", source, members)
     for (kind, key), sample_ids in sorted(add_map.items()):
         add(kind, key, sample_ids)
     for violation in _source_overlap_violations(examples, assignments, protected):
@@ -1277,7 +1362,7 @@ def _source_overlap_violations(
 ) -> tuple[LegalIRLeakageViolation, ...]:
     by_source: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
     for item in examples:
-        interval = _source_interval(item.source_span_key)
+        interval = _example_source_interval(item)
         if interval is not None:
             source, start, end = interval
             by_source[source].append((start, end, item.sample_id))
@@ -1395,14 +1480,15 @@ def authorize_legal_ir_split_use(
                         continue
         if not sample_ids:
             try:
-                source_key = _source_span_key(item)
+                source_key, identity = _source_reference(item)
             except ValueError:
                 disallowed.append({"reason": "invalid_source_span", "item_index": item_index})
                 continue
             sample_ids = tuple(
                 example.sample_id
                 for example in resolved.examples
-                if example.source_span_key == source_key and source_key
+                if source_key and example.source_span_key == source_key
+                and (example.source_span_identity is None or example.source_span_identity == identity)
             )
         if not sample_ids:
             disallowed.append({"reason": "sample_not_resolved_in_split_manifest", "item_index": item_index})
@@ -1914,6 +2000,7 @@ __all__ = [
     "VALIDATION_SPLIT",
     "LegalIREvalSplitConfig",
     "LegalIRLeakageViolation",
+    "LegalIRSourceSpanIdentity",
     "LegalIRSplitError",
     "LegalIRSplitExample",
     "LegalIRSplitGuardResult",

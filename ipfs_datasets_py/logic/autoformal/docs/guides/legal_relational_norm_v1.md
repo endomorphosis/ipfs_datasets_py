@@ -186,7 +186,12 @@ obligations. They compare the complete native AST value, check that bound
 variables have their declared sorts, and compare the independent denotation
 against the original Lean formula. The quantifiers range over the declared
 carriers, including empty types. The evaluation clock uses Nat. Predicate
-arguments retain their order and explicit term annotations.
+arguments retain their order and explicit term annotations. The unannotated
+`X` operator advances that clock by one and leaves the bound variables unchanged.
+In `O(action ∨ X(action))`, the action can hold now or on the next tick within
+the obligation. `X(O(action))` instead evaluates the whole obligation one tick
+later. This route requires separate support for other temporal operators and
+explicit time annotations.
 
 The existing `legal_native_ast_preservation_native.build_native_ast_preservation`
 entry point uses the independently pinned preparation and fragment with the

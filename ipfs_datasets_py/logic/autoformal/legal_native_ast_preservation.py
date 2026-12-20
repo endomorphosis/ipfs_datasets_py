@@ -530,7 +530,7 @@ def prepare_native_ast_preservation(fragment_raw: bytes, *,
         "theorem_assumptions": [
             ("Object, Agent, Event and Time are independent arbitrary Type carriers, including empty carriers."
              if sorted_native else "Entity and Agent are arbitrary Type carriers; Entity need not be inhabited."),
-            ("Predicate argument order, the Nat clock and the O/P/F interpretation are preserved."
+            ("Predicate argument order, next on the Nat clock and the O/P/F interpretation are preserved."
              if sorted_native else "Predicate meaning is supplied by the unchanged Interpretation.atom parameter at Nat time."),
             "The three generated obligations have not been executed or kernel checked during preparation.",
         ],
@@ -540,8 +540,8 @@ def prepare_native_ast_preservation(fragment_raw: bytes, *,
             "terms": ["ordered_bound_Predicate_argument_Variable"] if sorted_native
                      else ["unary_Predicate_argument_Variable"],
             "formula_nodes": ["Predicate", "UnaryFormula", "BinaryFormula", "QuantifiedFormula"]
-                             + (["DeonticFormula"] if sorted_native else []),
-            "operators": ["¬", "∧", "∨", "→", "↔"] + (["O", "P", "F"] if sorted_native else []),
+                             + (["DeonticFormula", "TemporalFormula"] if sorted_native else []),
+            "operators": ["¬", "∧", "∨", "→", "↔"] + (["O", "P", "F", "X"] if sorted_native else []),
             "quantifiers": ["∀", "∃"] if sorted_native else ["∀"],
             "closed_only": True, "named_lexical_shadowing": not sorted_native,
             "ordered_children_preserved": True, "duplicate_subformulas_preserved": True,
@@ -817,6 +817,11 @@ def _relational_native_syntax(value, *, sorted_native=False):
             _need(node["agent"] is None and node["context"] is None,
                   "annotated native modality requires another preservation profile")
             return "(.modal " + _string(op) + " " + visit(node["formula"], environment, depth + 1) + ")"
+        if sorted_native and kind == "TemporalFormula":
+            _keys(node, {"node_type", "operator", "formula", "time_bound"}, "sorted native next")
+            _enum(node["operator"], "TemporalOperator", {"X"})
+            _need(node["time_bound"] is None, "unannotated sorted native next required")
+            return "(.next " + visit(node["formula"], environment, depth + 1) + ")"
         raise ValueError("unsupported relational native preservation constructor: " + str(kind))
 
     typed = visit(value, (), 0)
@@ -847,6 +852,7 @@ inductive SortedNativeFormula where
   | universal (name : String) (sort : NativeBinderSort) (body : SortedNativeFormula)
   | existential (name : String) (sort : NativeBinderSort) (body : SortedNativeFormula)
   | modal (operator : String) (body : SortedNativeFormula)
+  | next (body : SortedNativeFormula)
 
 def sortedTermValue (term : NativeWitnessTerm) : NativeValue :=
   .object [("name", .string term.1), ("node_type", .string "Variable"),
@@ -873,6 +879,8 @@ def sortedNativeValue : SortedNativeFormula → NativeValue
   | .modal operator body => .object [("agent", .null), ("context", .null),
       ("formula", sortedNativeValue body), ("node_type", .string "DeonticFormula"),
       ("operator", enumValue "DeonticOperator" operator)]
+  | .next body => .object [("formula", sortedNativeValue body), ("node_type", .string "TemporalFormula"),
+      ("operator", enumValue "TemporalOperator" "X"), ("time_bound", .null)]
 
 def nativeWitnessSort (scope : List (String × NativeBinderSort)) (name : String) :
     Option NativeBinderSort :=
@@ -883,7 +891,7 @@ def sortedNativeClosed (scope : List (String × NativeBinderSort)) : SortedNativ
       match nativeWitnessSort scope term.1 with
       | none => false
       | some sort => term.2.isNone || term.2 == some sort)
-  | .negation body => sortedNativeClosed scope body
+  | .negation body | .next body => sortedNativeClosed scope body
   | .conjunction left right | .disjunction left right | .implication left right | .equivalence left right =>
       sortedNativeClosed scope left && sortedNativeClosed scope right
   | .universal name sort body | .existential name sort body =>
@@ -934,6 +942,7 @@ def sortedNativeDenote {Object Agent Event Time : Type}
       match relationalNativeModalKey operator with
       | none => False
       | some key => i.modal key [] none (fun u => sortedNativeDenote i body environment u) t
+  | .next body, environment, t => sortedNativeDenote i body environment (t + 1)
 '''
 
 

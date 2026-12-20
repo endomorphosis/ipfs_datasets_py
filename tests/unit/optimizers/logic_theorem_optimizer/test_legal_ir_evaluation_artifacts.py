@@ -4529,8 +4529,11 @@ def test_reviewed_saved_cuda_retention_rejects_rich_marker_on_source_only_pair(r
 
 
 @pytest.mark.parametrize("cuda", [True, False], ids=["cuda", "cpu"])
-def test_reviewed_saved_cuda_retention_compares_exact_checkpoint_lineage(reviewed_source_contrast_controls, cuda):
-    artifact = reviewed_source_contrast_controls["incomplete"]
+def test_reviewed_saved_cuda_retention_compares_exact_checkpoint_lineage(request, cuda):
+    if cuda:
+        artifact = request.getfixturevalue("reviewed_cuda_context_replay_panels").pair[0]
+    else:
+        artifact = request.getfixturevalue("reviewed_source_contrast_controls")["incomplete"]
     left, left_policy, left_marker, _ = _cuda_saved_retention_wire(artifact, "pristine")
     right, right_policy, right_marker, _ = _cuda_saved_retention_wire(artifact, "fitted")
     assert left_policy["model_checkpoint"] == right_policy["model_checkpoint"]
@@ -4556,6 +4559,36 @@ def test_reviewed_saved_cuda_retention_compares_exact_checkpoint_lineage(reviewe
     assert report["after_source_generation"]["fixed_commitment"].get("cuda_device") == right_policy.get("cuda_device")
     assert report["current_admission_replayed"] is report["loaded_checkpoint_identity_verified"] is False
     assert report["heldout_generalization_established"] is report["proof_authority"] is False
+
+
+@pytest.mark.parametrize("total_positions", (8192, 8193), ids=("at-limit", "over-limit"))
+def test_reviewed_saved_cuda_retention_checks_matched_source_only_position_budget(
+        reviewed_cuda_context_replay_panels, total_positions, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    artifact = reviewed_cuda_context_replay_panels.pair[0]
+    arms = []
+    for phase in ("pristine", "fitted"):
+        offered, _, _, call = _cuda_saved_retention_wire(artifact, phase)
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        reserve = payload["configuration"]["input_profile"]["max_output_tokens"] - 1
+        prompt_tokens = total_positions - reserve
+        assert 0 < prompt_tokens <= 8192
+        row = call["row_phase_observation"]["rows"][0]
+        row.update(prompt_tokens=prompt_tokens, prefill_tokens=prompt_tokens)
+        arms.append(_recommit_profiled_retention(artifact, offered, prefix=_CUDA_SAVED_PRODUCER_PREFIX))
+
+    if total_positions == 8192:
+        report = _compare_reviewed_retention(*arms)
+        assert report["denominator"] == 3
+        assert all(report["row_phase_observations"][arm]["rows"][0]["prompt_tokens"] + reserve == 8192
+                   for arm in ("before", "after"))
+    else:
+        monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                            lambda *_: pytest.fail("unadmittable source-only pair reached scoring"))
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError,
+                           match="complete ChatML and output position budget"):
+            _compare_reviewed_retention(*arms)
 
 
 @pytest.mark.parametrize(("section", "field", "value"), [
@@ -4615,10 +4648,10 @@ def test_reviewed_saved_cuda_retention_rejects_matching_unadmittable_device_valu
     ("prefix_downgrade", "source-generation commitment or derived profile differs"),
 ])
 def test_reviewed_saved_cuda_retention_rejects_resealed_incompatible_inputs(
-        reviewed_source_contrast_controls, damage, message, monkeypatch):
+        reviewed_cuda_context_replay_panels, damage, message, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
 
-    artifact = reviewed_source_contrast_controls["incomplete"]
+    artifact = reviewed_cuda_context_replay_panels.pair[0]
     left, _, _, left_call = _cuda_saved_retention_wire(artifact, "pristine")
     right, commitment, marker, call = _cuda_saved_retention_wire(
         artifact, "pristine" if damage == "same_phase" else "fitted")
