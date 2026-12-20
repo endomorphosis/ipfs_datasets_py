@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Use IPFSLogic directly in Lean](docs/guides/uscode_source_coordinates.md#import-the-shared-logic-directly-in-lean) for explicit TDFOL, DCEC, frame, action and Datalog readings. The checked examples distinguish matching the words from satisfying the conditions of a rule.
+
 [Generate Lean on CUDA and reconstruct the wording](docs/guides/uscode_source_coordinates.md#preserve-the-boundaries-of-adjacent-modal-cues) for single cues and modal sequences. The public examples include the wrong readings that still reconstruct every word.
 
 [Preserve a space before a final period](docs/guides/uscode_source_coordinates.md#preserving-a-space-before-a-final-period) when decoding a literal span. The [proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef720c5604bac2876afbeff31a3b5fcc167977f0/experiments/20261219-ipfs-uscode-period-proofs-v1) includes both punctuation choices, refusal records and an offline verifier.

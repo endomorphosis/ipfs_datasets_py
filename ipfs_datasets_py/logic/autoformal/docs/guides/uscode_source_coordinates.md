@@ -1,5 +1,62 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Import the shared logic directly in Lean
+
+[IPFSLogic](../../lean/IPFSLogic.lean) is a Lean 4.34.1 library. From the
+`logic/autoformal/lean` directory of a source checkout, use the pinned
+toolchain. Run each command locally and check the exit status.
+
+```sh
+lake build
+lake env lean Tests/Axioms.lean
+lake env lean Tests/Contracts.lean
+lake env lean --run Tests/Run.lean
+```
+
+Use `import IPFSLogic` from a client. The library depends only on Lean's
+standard distribution. Existing generated projects can continue to embed
+their original prelude. The body of `IPFSLogic.Native` reproduces the
+interpretation contract in `native_family_lean_emitters.PRELUDE`. Its
+functions are namespaced to avoid shadowing legacy declarations.
+
+| Lean module | What the first version checks | Assumptions and limits |
+| --- | --- | --- |
+| `Core`, `TDFOL` | Time and modal operators, typed terms, binders and deontic formulas | Discrete time, constant domains, explicit accessibility |
+| `DCEC` | Agent attitudes, norms and event effects, including inertia | Initiation and termination require a consistent history with a successor law |
+| `FrameLogic` | Class membership, inheritance, scalar and set-valued fields | Positive fragment with explicit interpretation requirements |
+| `Actions` | Temporal Logic of Actions behaviors, stuttering, fairness, invariants and refinement | User-supplied states, actions and observations |
+| `Datalog` | Horn rule execution and a certificate of closure | Positive ground rules. An arbitrary number of rounds need not suffice |
+| `USCode` modules | Reversible fiscal wording, typed queries, countermodels and an example review policy | One controlled sentence grammar. Evidence about authority, scope and consequences remains separate |
+
+See [the checked example](../../lean/Tests/Contracts.lean). Replacing
+“2021 and 2024” by “2021 through 2024” changes the answer to the 2022
+query. Both readings preserve the amount. A frame query and a Datalog
+derivation characterize the same wording test. Even in the presence of
+interpretation evidence, two models can agree on the wording and disagree
+about funding. The action model proves a property of an explicit review
+protocol. It supplies none of the premises needed to use that protocol.
+
+The [first proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b91fb078040314587e63dbef6ac8fc2c2fee75bb/experiments/20261220-ipfs-uscode-logic-library-v1)
+has an offline verification guide, sources, compiler receipts, original
+position keys, prefixes and example terms. The SHA-256 of `index.json` is
+`ce22ad911cb53f04039bb2311ac3323929403771a1d68bc30d36e21662807771`.
+The verifier digest is
+`e73a39c595fc90953f1ae3bea511511cc4c4e95e685f1042d5cbd70b160b8243`.
+Build fresh when checking proofs. The original local run used direct,
+serial Lean invocations. It checked 98 library declarations, 15 fixture
+theorems and 225 sample obligations. Each reported an empty axiom list.
+The executable test suite checked 1,709 cases. Earlier failures are
+recorded in the index.
+
+The fit sample has 807 selected occurrences from the pinned
+`ipfs_uscode` index. The parser reconstructed 19 sentence occurrences
+exactly, with 18 distinct sentences and 111 year labels. Context before
+each sentence is preserved separately. The 788 open inputs include the
+two mixed readings at ranks 36861 and 234008. Neither a successful
+round trip nor a kernel check authenticates a passage, certifies legal
+meaning or approves it as a training target. These checks establish no
+held-out accuracy or equivalence with the complete Python implementations.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

@@ -1,5 +1,19 @@
 # Current handoff
 
+## Import the five initial logic families in Lean
+
+[IPFSLogic](../lean/IPFSLogic.lean) supplies initial TDFOL, DCEC, frame,
+action and Datalog semantics in Lean. The fiscal example carries one
+source key and one reading through all five. Its [guide](guides/uscode_source_coordinates.md#import-the-shared-logic-directly-in-lean)
+links the reproducible proof cache. The native compiler checked 98 named
+library theorems, 15 fixture theorems and 225 sample obligations without
+axiom dependencies. An anonymous download reproduced all 40 files.
+
+Of the 807 fit inputs, 19 sentence occurrences round-tripped and 788
+remain open. Keep the mixed fiscal cases open. Existing Python clients
+retain their own published contracts. Extend the Lean library with
+explicit semantics and counterexamples as further families are ported.
+
 ## Check addressed flags under different schedules
 
 [Two-trace comparison](guides/uscode_source_coordinates.md#compare-observations-across-different-schedules)

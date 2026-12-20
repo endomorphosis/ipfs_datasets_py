@@ -20,6 +20,13 @@ recursive-include ipfs_datasets_py/logic/bridge/schemas *.json
 include ipfs_datasets_py/logic/intent_ir/intent_ir.schema.json
 # Ship the canonical navigation payload in sdists as well as wheels.
 include ipfs_datasets_py/logic/autoformal/README.md
+include ipfs_datasets_py/logic/autoformal/lean/*.lean
+include ipfs_datasets_py/logic/autoformal/lean/IPFSLogic/*.lean
+include ipfs_datasets_py/logic/autoformal/lean/IPFSLogic/USCode/*.lean
+include ipfs_datasets_py/logic/autoformal/lean/Tests/*.lean
+include ipfs_datasets_py/logic/autoformal/lean/Tools/*.lean
+include ipfs_datasets_py/logic/autoformal/lean/lakefile.toml
+include ipfs_datasets_py/logic/autoformal/lean/lean-toolchain
 include ipfs_datasets_py/logic/autoformal/docs/*.md
 include ipfs_datasets_py/logic/autoformal/docs/*.json
 include ipfs_datasets_py/logic/autoformal/docs/guides/*.md
