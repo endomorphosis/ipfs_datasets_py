@@ -115,7 +115,7 @@ def test_increment_reader_keeps_relation_failure_even_when_prose_recovers(tmp_pa
         hub.read_passage(root,key)
 
 
-def test_only_single_site_index_may_cover_an_earlier_only_occurrence(tmp_path,monkeypatch):
+def test_only_modal_indexes_may_cover_an_earlier_only_occurrence(tmp_path,monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci,uscode_roundtrip as rt,uscode_uslm as u
     root,key,_ = _passage_sample(tmp_path,monkeypatch)
     member = "usc01.xml"
@@ -148,6 +148,10 @@ def test_only_single_site_index_may_cover_an_earlier_only_occurrence(tmp_path,mo
     tables = [("base",hub._PASSAGE_INDEX,{}),("other",hub._FINITE_PASSAGES,{}),
               ("new",hub._SINGLE_MODAL_PASSAGES,{})]
     assert hub._passage_choice(tables,orig,[None,hit])==(tables[-1],hit)
+    extended = [*tables,("chains",hub._SCOPE_CHAIN_PASSAGES,{})]
+    assert hub._passage_choice(extended,orig,[None,None,hit])==(extended[-1],hit)
+    with pytest.raises(ValueError,match="overlapping"):
+        hub._passage_choice(extended,orig,[None,hit,hit])
     with pytest.raises(ValueError):
         hub._passage_choice(tables,orig,[hit,None])
     with pytest.raises(ValueError):

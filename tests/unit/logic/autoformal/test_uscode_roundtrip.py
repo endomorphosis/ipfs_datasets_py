@@ -2198,6 +2198,34 @@ def test_scope_chain_checks_addresses_all_readings_and_lean_locations():
             p._scope_chain_unit([dict(row,**{k:v})],1)
 
 
+def test_chain_passage_retains_every_reading_and_earlier_only_coordinates():
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+
+    row = _scope_chain_case()
+    link = p.bind_scope_chain_prediction(row,_scope_chain_forecast(row,row["term"]))
+    unit = p._scope_chain_unit([row],1)
+    def reopen(ln=link,obs=unit["expected"],part=row["part"]):
+        return ci._chain_passage(row["term"],ln,obs,{},part,{})
+    result = reopen()
+    assert result["sites"]==2 and result["alternatives"]==2
+    assert result["windows"]==row["windows"] and result["origin"]=="prediction"
+    assert result["readings"]==row["choices"] and not result["governing_attachment_verified"]
+    for field,v in (("origin","rule"),("windows",[[0]]),("status","supported"),
+                    ("alternatives",[["required"],["required"]]),("meaning_selected",True),
+                    ("governing_attachment_verified",True),("source_sha256","0"*64)):
+        with pytest.raises(ValueError):
+            reopen(dict(link,**{field:v}))
+    with pytest.raises(ValueError):
+        reopen(obs=unit["expected"][:-1])
+    for k in range(7):
+        part = list(row["part"])
+        part[k] += 1
+        with pytest.raises(ValueError):
+            reopen(part=part)
+    with pytest.raises(ValueError):
+        reopen(part=[*row["part"][:-1],"different"])
+
+
 def _two_sites(text):
     proposal=p._chain_rule(text)
     fields=p._chain_fields(text,proposal)

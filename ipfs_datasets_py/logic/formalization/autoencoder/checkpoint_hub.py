@@ -1918,11 +1918,13 @@ _REFERENCE_INDEX = "ebbaa109327d2fe25a2cbe129040457e77f3f4bf697f5db717233dd4893a
 _FINITE_PASSAGES = "d076216af5e70b57b40831b336f2b2d1084ec67e4c1b0d7b11e176eeb8d74f8a"
 _SINGLE_MODAL_PASSAGES = "df6b2f54c7f9b02ff5fd3fe8c3dd8833b181420c22455d5ae37d17cdd329b093"
 _SINGLE_MODAL_SELECTED = "3e1b081e31a0fad6b0c01259df2025a388c0c7b4080668424474e26f789086af"
+_SCOPE_CHAIN_PASSAGES = "be07470456383eb55a1ee6263f2fa1edf70a58d2777844a1d6b008bd51dbe8b9"
+_SCOPE_CHAIN_SELECTED = "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f"
 _PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "groups",
                    "contexts", "records", "status")
 
 
-_PASSAGE_REVISION = "d95efd5e472693243efc1653d2cacb3cce848b39"
+_PASSAGE_REVISION = "5e04e1f8cafd3c4aa30977a84c07a2b3b42639b6"
 
 
 def _passage_indexes():
@@ -1932,6 +1934,7 @@ def _passage_indexes():
         ("references/v1/passages", _REFERENCE_INDEX, 25219),
         ("finite/v1/passages", _FINITE_PASSAGES, 26832),
         ("single-modal/v1/passages", _SINGLE_MODAL_PASSAGES, 26023),
+        ("chains/v1/passages", _SCOPE_CHAIN_PASSAGES, 29280),
     )
 
 
@@ -1988,7 +1991,7 @@ def _passage_choice(tables, original, increments):
         if hit is None:
             continue
         _require(
-            original["status"] == ("earlier_only" if table[1] == _SINGLE_MODAL_PASSAGES else "open")
+            original["status"] == ("earlier_only" if table[1] in (_SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES) else "open")
             and not original["records"]
             and hit["status"] == "available"
             and hit["records"]
@@ -2014,7 +2017,7 @@ def _passage_reader(directory, member, fetch, download):
 def resolve_passage(directory, identifier, *, record=None, fetch=False, download=None):
     """Find one occurrence across the pinned base and its increments.
 
-    Include passages/, references/, finite/ and single-modal/. Offline by
+    Include passages/, references/, finite/, single-modal/ and chains/. Offline by
     default. If fetch=True, add only verified per-title files as needed.
     Never infer an open address from a missing file or select a reading.
     """
@@ -2129,13 +2132,14 @@ def read_passage(directory, identifier, *, record=None):
     base = Path(directory).absolute()
     raw = _group_bytes(base / "manifest.json")
     pin = hashlib.sha256(raw).hexdigest()
-    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES, _SINGLE_MODAL_PASSAGES),
+    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES, _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES),
              "passage manifest SHA256 mismatch")
     index = json.loads(raw)
     subset = {
         _REFERENCE_INDEX: ("citation", _PASSAGE_INDEX, _CITATION_CHECKPOINT),
         _FINITE_PASSAGES: ("finite", _REFERENCE_INDEX, _FINITE_SELECTED),
         _SINGLE_MODAL_PASSAGES: ("single_modal", _FINITE_PASSAGES, _SINGLE_MODAL_SELECTED),
+        _SCOPE_CHAIN_PASSAGES: ("scope_chain", _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_SELECTED),
     }.get(pin)
     if subset is None:
         _require("subset" not in index, "different passage index")
@@ -2195,7 +2199,20 @@ def read_passage(directory, identifier, *, record=None):
             _require(pin == _SINGLE_MODAL_PASSAGES and entry["profile"] == "chain"
                      and entry["sites"] == 1 and entry["alternatives"] == len(entry["readings"]) > 0
                      and entry["forward_exact"] is (entry["status"] == "supported"), "changed single modal result")
-        if route in ("effect", "negative", "citation", "finite", "single_modal"):
+        if route == "scope_chain":
+            choices = entry["readings"]
+            windows = entry["windows"]
+            _require(pin == _SCOPE_CHAIN_PASSAGES and entry["profile"] == "chain"
+                     and len(entry["modes"]) == len(choices) == entry["sites"] == 1+len(windows)
+                     and 1 <= entry["sites"] <= 8 and all(choices)
+                     and entry["alternatives"] == sum(map(len,choices))
+                     and all(len(w) == 4*len(a)*len(b) and len(set(w)) == len(w)
+                             and all(type(i) is int and 0<=i<196 for i in w)
+                             for w,a,b in zip(windows, choices[:-1], choices[1:], strict=True))
+                     and entry["scope_mismatch"] is (entry["status"]=="supported")
+                     and entry["forward_exact"] is (entry["status"]=="match")
+                     and entry["governing_attachment_verified"] is False, "changed scope chain result")
+        if route in ("effect", "negative", "citation", "finite", "single_modal", "scope_chain"):
             _require(entry["id"] == identifier, "different single-part address")
             piece = text
         else:
