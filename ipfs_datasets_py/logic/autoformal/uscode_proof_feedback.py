@@ -3344,6 +3344,483 @@ def _attr_witness(frames,fields,other):
     return None
 
 
+def _attribution_handle_deck(rows, bindings):
+    """Require the entire translated clause and all ancillary obligations before proof length matters."""
+    examples, choices = [], []
+    support = pairs._ATTR_PROOF_OPTIONS
+    require(
+        len(rows) == len(bindings) == len({row["id"] for row in rows})
+        and {r["id"] for r in rows} == set(bindings)
+        and 0 < len(rows) <= 4096
+        and set(support) == set(pairs._ATTR_BODIES),
+        "expected one bound proof scope per TRAIN row",
+    )
+    for r in rows:
+        key = r["id"]
+        observed = bindings[key]
+        require(
+            r["split"] == "train"
+            and observed["row_sha256"] == sha(wire(r))
+            and observed["source"] == r["sha256"] == sha(r["wording"].encode())
+            and r["link"]["meaning_selected"] is False
+            and r["link"]["source"] == r["source"] == key
+            and observed["term"] == sha(r["term"].encode())
+            and observed["declared"] == 6
+            and observed["expected"] == sha(pairs._attr_declaration(r, r["term"], strategies=True)[3]),
+            "incomplete attribution proof coverage",
+        )
+        text, formal, table = pairs._attribution_handle_pair(r)
+        strategy = support[int(sha(text.encode())[:8], 16) % 2]
+        # Keep teacher forcing identical across reward arms and identical streams.
+        target = formal + " <" + strategy + ">"
+        examples.extend(
+            [
+                dict(id=key + "/encode", direction="encode", source=text, target=target),
+                dict(id=key + "/decode", direction="decode", source=formal, target=text),
+            ]
+        )
+        scope = sha(wire([observed, pairs._ATTR_GOAL, r["link"], r["readings"]]))
+        arms = []
+        for name in support:
+            goal = formal + " <" + name + ">"
+            body = pairs._ATTR_BODIES[name]
+            require(
+                pairs._attribution_render(goal.split(), "encode", table) == (r["term"], name),
+                "changed proof option",
+            )
+            arms.append(
+                dict(
+                    target=goal,
+                    evidence_sha256=sha(wire([observed, name, body])),
+                    support=dict(scope_sha256=scope, proof=body, clause=r["term"]),
+                )
+            )
+        # Both shorter rivals omit a required field. There is no score for an empty proof.
+        for stripped in (formal, " ".join(formal.split()[:-2]) + " <reuse>"):
+            require(stripped not in {a["target"] for a in arms}, "repeated rival")
+            arms.append(
+                dict(
+                    target=stripped, evidence_sha256=sha(wire([scope, "missing_fields", stripped])), support=None
+                )
+            )
+        choices.append(dict(id=key + "/encode", scope_sha256=scope, alternatives=arms))
+    return examples, choices
+
+
+def _attribution_cache_inputs(
+    directory, *, manifest_sha256, partitions, prior, prior_sha256, local, constructions, status_arguments
+):
+    """Recompute the old proof labels. Only free, exact TRAIN emissions with both proofs can be reused."""
+    from . import uscode_definitions as d
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    for key in (directory, prior, constructions, status_arguments):
+        custody._canonical(key, directory=True)
+    header = _pinned(directory / "manifest.json", manifest_sha256, canonical=True)
+    rows = pairs.read_attribution_pairs(
+        directory,
+        manifest_sha256=manifest_sha256,
+        partitions=partitions,
+        split="train",
+        operation=pairs._OPERATIONS["train"],
+    )
+    _attr_training_links(
+        dict(
+            constructions=constructions,
+            status_arguments=status_arguments,
+            constructions_sha256=header["constructions_sha256"],
+            status_arguments_sha256=header["status_arguments_sha256"],
+        ),
+        rows,
+    )
+    checked = _effect_local(local)
+    old = _pinned(prior / "receipt.json", prior_sha256, canonical=True)
+    require(
+        old["schema"] == _ATTR_POLICY
+        and old["manifest_sha256"] == manifest_sha256
+        and old["status_arguments_sha256"] == header["status_arguments_sha256"]
+        and old["meaning_selected"] is old["canary_read"] is old["holdout_read"] is False
+        and old["strategies"] == list(pairs._ATTR_BODIES)
+        and old["module"] == "USCodeAttributionDecoder"
+        and old["binaries"] == checked["binaries"],
+        "different prior attribution proof",
+    )
+    sample = _action_training_sample(rows)
+    predictions = _pinned(prior / "predictions.json", old["predictions_sha256"], canonical=True)
+    raw = pairs._attr_module(sample, {"train": predictions}, strategies=True)
+    code, paths, attempts, expected = _strategy_bindings(
+        sample,
+        predictions,
+        *raw,
+        declare=lambda r, t: pairs._attr_declaration(r, t, strategies=True),
+        module=old["module"],
+        goal=pairs._ATTR_GOAL,
+        bodies=pairs._ATTR_BODIES,
+    )
+    require(
+        sha(code.encode()) == old["source_sha256"]
+        and sha(wire(paths)) == old["theorems_sha256"]
+        and _pinned(prior / "attempts.json", old["attempts_sha256"], canonical=True) == attempts
+        and sha(wire(attempts)) == old["attempts_sha256"],
+        "changed prior attribution declarations",
+    )
+    d._checked_module(prior, old, checked["binaries"])
+    _checked_numbered_readback(prior, old, expected, local["lake_executable"].parent / "lean", attribution=True)
+    enrolled = {a["id"] for a in attempts if a["both_exact"]}
+    missing = [r for r in rows if r["id"] not in enrolled]
+    require(
+        len(enrolled) == old["eligible"]
+        and old["enrolled"] == len(sample) == len(attempts)
+        and "compiled/USCodeStatusArguments.olean" in checked["inputs"]
+        and "compiled/USCodeAttributionDecoder.olean" not in checked["inputs"],
+        "unbound prior evidence",
+    )
+    protocol = dict(
+        provenance=prior_sha256,
+        train=header["files"]["train"],
+        inputs=len(checked["inputs"]),
+        proof=local["proof_sha256"],
+        rebuilt=local["rebuilt_sha256"],
+        script=sha(pairs._attr_readback().encode()),
+        old=len(enrolled),
+        new=len(missing),
+        module_rows=256,
+        strategies=list(pairs._ATTR_BODIES),
+        coverage="One immutable TRAIN statement per approved weak translation, status, roles, options and two equivalent instruction proofs. No legal interpretation selected. Prior inexact training emissions remain failures.",
+        train_only=True,
+    )
+    return rows, missing, enrolled, checked, protocol
+
+
+def _attribution_units(rows, *, training):
+    for i in range(0, len(rows), 256):
+        yield pairs.attribution_scope_unit(rows[i : i + 256], i // 256 + 1, training=training)
+
+
+def _build_attribution_shards(checked, imports, units, out, plan):
+    from . import uscode_uslm as u
+
+    reports = {}
+    for unit in units:
+        name = unit["module"]
+        target = out / name
+        result, _ = _check_group_unit(checked, imports, unit, target)
+        _reopen_effect_unit(out, result, unit, checked["binaries"])
+        loc = b"".join(map(wire, unit["locations"]))
+        u._snapshot_write(target / "locations.jsonl", loc)
+        reports[name] = _reservation_write(target, "receipt", dict(plan=plan, report=result, locations=sha(loc)))
+    require(all(file_sha(Path(k)) == v for k, v in checked["binaries"].items()), "changed attribution binaries")
+    return reports
+
+
+def prove_attribution_handles(
+    directory, *, out, manifest_sha256, partitions, prior, prior_sha256, local, constructions, status_arguments
+):
+    """Fill only the missing weak-target TRAIN proofs. Never replace a failed model observation."""
+    rows, missing, enrolled, checked, protocol = _attribution_cache_inputs(
+        directory,
+        manifest_sha256=manifest_sha256,
+        partitions=partitions,
+        prior=prior,
+        prior_sha256=prior_sha256,
+        local=local,
+        constructions=constructions,
+        status_arguments=status_arguments,
+    )
+    folder = _effect_destination(
+        out, directory, prior, constructions, status_arguments, local["proof"], local["rebuilt"]
+    )
+    pin = _reservation_write(folder, "protocol", protocol)
+    lib = pairs.attribution_rule_unit()
+    library, compiled = _check_group_unit(checked, checked["inputs"], lib, folder / lib["module"])
+    reports = _build_attribution_shards(
+        checked, {**checked["inputs"], **compiled}, _attribution_units(missing, training=True), folder, pin
+    )
+    result = dict(
+        plan=pin,
+        prior=prior_sha256,
+        library=library,
+        modules=reports,
+        total=len(missing),
+        total_reports=4 + 6 * len(missing),
+        retained=len(enrolled),
+        train=len(rows),
+        meaning_selected=False,
+    )
+    _reservation_write(folder, "receipt", result)
+    return result
+
+
+def _reopen_attribution_shard(folder, pin, unit, plan, binaries):
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    target = custody._canonical(folder / unit["module"], directory=True)
+    entry = _pinned(target / "receipt.json", pin, canonical=True)
+    require(
+        entry["plan"] == plan
+        and entry["locations"]
+        == sha(b"".join(map(wire, unit["locations"])))
+        == file_sha(custody._canonical(target / "locations.jsonl")),
+        "different attribution locations",
+    )
+    _reopen_effect_unit(folder, entry["report"], unit, binaries)
+    return entry["report"]
+
+
+def prepare_attribution_handles(
+    directory,
+    *,
+    manifest_sha256,
+    partitions,
+    prior,
+    prior_sha256,
+    local,
+    constructions,
+    status_arguments,
+    cache_dir,
+    cache_sha256,
+    out,
+):
+    """Reopen prior and new Lean readbacks, keeping declaration, body and row identities separate."""
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from . import uscode_uslm as u
+
+    train, missing, enrolled, checked, plan = _attribution_cache_inputs(
+        directory,
+        manifest_sha256=manifest_sha256,
+        partitions=partitions,
+        prior=prior,
+        prior_sha256=prior_sha256,
+        local=local,
+        constructions=constructions,
+        status_arguments=status_arguments,
+    )
+    folder = custody._canonical(cache_dir, directory=True)
+    meta = _pinned(folder / "receipt.json", cache_sha256, canonical=True)
+    require(
+        meta["plan"] == sha(wire(plan)) == file_sha(folder / "protocol.json")
+        and meta["prior"] == prior_sha256
+        and meta["train"] == len(train)
+        and meta["total"] == len(missing)
+        and meta["total_reports"] == 4 + len(missing) * 6
+        and meta["retained"] == len(enrolled)
+        and meta["meaning_selected"] is False,
+        "different attribution scope",
+    )
+    lib = pairs.attribution_rule_unit()
+    _reopen_effect_unit(folder, meta["library"], lib, checked["binaries"])
+    bindings = {}
+
+    def bind(row, module, pin):
+        _, names, ns, expected = pairs._attr_declaration(row, row["term"], strategies=True)
+        require(row["id"] not in bindings and len(names) == 6, "repeated attribution")
+        bindings[row["id"]] = dict(
+            module=module,
+            namespace=ns,
+            proof=pin,
+            declared=6,
+            row_sha256=sha(wire(row)),
+            source=row["sha256"],
+            term=sha(row["term"].encode()),
+            expected=sha(expected),
+        )
+
+    for row in train:
+        if row["id"] in enrolled:
+            bind(row, lib["module"], prior_sha256)
+    pending = dict(meta["modules"])
+    for i, unit in enumerate(_attribution_units(missing, training=True)):
+        pin = pending.pop(unit["module"], None)
+        require(pin, "missing attribution shard")
+        _reopen_attribution_shard(folder, pin, unit, meta["plan"], checked["binaries"])
+        for row in missing[i * 256 : (i + 1) * 256]:
+            bind(row, unit["module"], pin)
+    require(not pending, "foreign attribution shard")
+    examples, choices = _attribution_handle_deck(train, bindings)
+    target = _effect_destination(
+        out, directory, prior, folder, constructions, status_arguments, local["proof"], local["rebuilt"]
+    )
+
+    def save(file, rows):
+        data = b"".join(map(wire, rows))
+        u._snapshot_write(target / file, data)
+        return sha(data)
+
+    result = dict(
+        schema="uslm-attribution-variants/v1",
+        distribution=manifest_sha256,
+        train=plan["train"]["sha256"],
+        proof=cache_sha256,
+        retained=prior_sha256,
+        bindings=_reservation_write(target, "bindings", bindings),
+        examples=save("examples.jsonl", examples),
+        choices=save("choices.jsonl", choices),
+        train_count=len(train),
+        validation_used_for_updates=False,
+        policy="One pair per direction TRAIN, four alternatives per encode. Disallow missing proof tag or truncated operands with a proof. Reward only complete translated statements measured on the fixed alternative bodies.",
+        promotion=False,
+    )
+    _reservation_write(target, "training", result)
+    return result
+
+
+def _attribution_grammar_plan(base, scope, controls):
+    return dict(
+        basepin=scope,
+        base=base,
+        controls=sha(b"".join(map(wire, controls))),
+        real=3756,
+        synthetic=len(controls),
+        per_form=4,
+        forms=82,
+        labels="Synthetic fields and endings from the existing finite packet grammar. Reopen both proofs for each synthetic observation. Retain held-out observations. Never count grammar examples as U.S. Code.",
+    )
+
+
+def _attribution_grammar_evidence(local, cache_dir, cache_sha256, training, training_sha256):
+    from . import uscode_definitions as d
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    for p in (cache_dir, training):
+        custody._canonical(p, directory=True)
+    spec = _pinned(training / "training.json", training_sha256, canonical=True)
+    require(
+        spec["schema"] == "uslm-attribution-variants/v1"
+        and spec["train_count"] == 3756
+        and spec["validation_used_for_updates"] is spec["promotion"] is False
+        and spec["proof"] == cache_sha256,
+        "different attribution parent",
+    )
+    root = _pinned(cache_dir / "receipt.json", cache_sha256, canonical=True)
+    require(
+        root["train"] == 3756 and root["meaning_selected"] is False and root["prior"] == spec["retained"],
+        "different attribution proof library",
+    )
+    checked = _effect_local(local)
+    lib = pairs.attribution_rule_unit()
+    _reopen_effect_unit(cache_dir, root["library"], lib, checked["binaries"])
+    folder = cache_dir / lib["module"]
+    built = _pinned(folder / "build.json", root["library"]["build_sha256"], canonical=True)
+    compiled = d._checked_module(folder, built, checked["binaries"])
+    require(not compiled.keys() & checked["inputs"].keys(), "changed grammar dependencies")
+    rows = pairs.attribution_synthetic_train()
+    return (
+        checked,
+        {**checked["inputs"], **compiled},
+        rows,
+        _attribution_grammar_plan(training_sha256, cache_sha256, rows),
+        spec,
+    )
+
+
+def prove_attribution_grammar(*, local, cache_dir, cache_sha256, training, training_sha256, out):
+    """Check constructed syntax examples in separate namespaces outside the statutory corpus."""
+    from . import uscode_uslm as u
+
+    checked, imports, rows, plan, _ = _attribution_grammar_evidence(
+        local, cache_dir, cache_sha256, training, training_sha256
+    )
+    folder = _effect_destination(out, cache_dir, training, local["proof"], local["rebuilt"])
+    u._snapshot_write(folder / "grammar.jsonl", b"".join(map(wire, rows)))
+    pin = _reservation_write(folder, "protocol", plan)
+    units = (pairs.attribution_grammar_unit(j) for j in (1, 2))
+    modules = _build_attribution_shards(checked, imports, units, folder, pin)
+    result = dict(
+        plan=pin,
+        modules=modules,
+        total_reports=len(rows) * 6,
+        targets=len(rows),
+        corpus_increment=0,
+        semantics_verified=False,
+    )
+    _reservation_write(folder, "receipt", result)
+    return result
+
+
+def prepare_attribution_grammar(
+    *, local, cache_dir, cache_sha256, training, training_sha256, grammar, grammar_sha256, out
+):
+    """Append constructed proof choices to the exact immutable real TRAIN prefix."""
+    from . import uscode_uslm as u
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    checked, _, rows, plan, spec = _attribution_grammar_evidence(
+        local, cache_dir, cache_sha256, training, training_sha256
+    )
+    custody._canonical(grammar, directory=True)
+    meta = _pinned(grammar / "receipt.json", grammar_sha256, canonical=True)
+    require(
+        meta["plan"] == sha(wire(plan)) == file_sha(grammar / "protocol.json")
+        and meta["targets"] == len(rows)
+        and meta["total_reports"] == 6 * len(rows)
+        and meta["corpus_increment"] == 0
+        and plan["controls"] == file_sha(grammar / "grammar.jsonl")
+        and meta["semantics_verified"] is False
+        and len(meta["modules"]) == 2,
+        "different synthetic grammar",
+    )
+    bindings = {}
+    for j in (1, 2):
+        unit = pairs.attribution_grammar_unit(j)
+        name = unit["module"]
+        digest = meta["modules"][name]
+        _reopen_attribution_shard(grammar, digest, unit, meta["plan"], checked["binaries"])
+        for row, link in zip(rows[(j - 1) * 256 : j * 256], unit["locations"], strict=True):
+            require(link["id"] == row["id"] and row["link"].get("synthetic") is True, "foreign grammar example")
+            bindings[link["id"]] = dict(
+                module=name,
+                namespace=link["namespace"],
+                proof=digest,
+                declared=6,
+                row_sha256=sha(wire(row)),
+                source=link["source_sha256"],
+                term=link["term_sha256"],
+                expected=link["readback_sha256"],
+            )
+    examples, choices = _attribution_handle_deck(rows, bindings)
+
+    def extend(field, extra, factor):
+        data = (training / (field + ".jsonl")).read_bytes()
+        require(
+            sha(data) == spec[field]
+            and data.count(b"\n") == factor * spec["train_count"]
+            and data.endswith(b"\n"),
+            "different real training prefix",
+        )
+        return data + b"".join(map(wire, extra))
+
+    a, b = extend("examples", examples, 2), extend("choices", choices, 1)
+    enrolled = pointer.legacy._pairs(list(map(json.loads, a.splitlines())))
+    require(
+        len(enrolled) == 8168 and len({x["id"] for x in map(json.loads, b.splitlines())}) == 4084,
+        "lost grammar examples",
+    )
+    target = _effect_destination(out, grammar, cache_dir, training, local["proof"], local["rebuilt"])
+    u._snapshot_write(target / "examples.jsonl", a)
+    u._snapshot_write(target / "choices.jsonl", b)
+    result = dict(
+        schema="uslm-attribution-variants/v2",
+        distribution=spec["distribution"],
+        train=spec["train"],
+        parent=training_sha256,
+        source_proof=cache_sha256,
+        proof=grammar_sha256,
+        retained=spec["retained"],
+        synthetic_bindings=_reservation_write(target, "bindings", bindings),
+        examples=sha(a),
+        choices=sha(b),
+        source_count=spec["train_count"],
+        synthetic_count=len(rows),
+        train_count=len(enrolled) // 2,
+        validation_used_for_updates=False,
+        policy=spec["policy"],
+        promotion=False,
+    )
+    _reservation_write(target, "training", result)
+    return result
+
+
 def _attribution_evidence(directory,manifest_sha256,local):
     from . import uscode_definitions as defs
 

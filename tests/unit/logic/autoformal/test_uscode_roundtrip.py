@@ -2161,6 +2161,289 @@ def test_attribution_options_and_copy_both_directions(fields):
             p._attr_output(ex["target"].split(),d,{})
 
 
+def test_attribution_handles_recover_exact_literals_and_separate_the_answer():
+    for lead, wording in [
+        ("<plain>", "Fruit shall mean vegetables."),
+        ("<plain>", "The class may include “fruit shall be fresh” or “w1” ."),
+        ("<restriction>", "Nothing in this section shall be construed to require consent."),
+        ("<lowerRestriction>", "nothing in this chapter must be interpreted to permit disclosure; or"),
+        ("w", "Under clause (a), tomatoes must be treated as vegetables under clause (b)."),
+        ("w", "If approved, the commission must not include the applicant; and"),
+    ]:
+        prefix, arg, cue, verb, target, end = p._attribution_lexemes(wording)
+        mode = (p.source._NEG_MODES if "estriction>" in lead else p.source._MODES)[cue]
+        relation = p.source._CONSTRUCTION[verb]
+        status, role, _ = p._attr_options(relation, mode)
+        term = p.attribution_term([prefix, arg, cue, mode, verb, relation, status, role, target, end])
+        text, formal, table = p._attribution_handle_pair(dict(wording=wording, term=term))
+        assert text.split()[0].startswith(lead) and len(text.split()) == 6 and len(formal.split()) == 10
+        assert not set((mode, relation, status, role)) & set(text.split())
+        assert p._attribution_render(text.split(), "decode", table) == (wording, None)
+        for action in ("directions", "reuse"):
+            assert p._attribution_render(formal.split() + ["<" + action + ">"], "encode", table) == (term, action)
+        with pytest.raises(ValueError):
+            p._attribution_render(formal.split(), "encode", table)
+        with pytest.raises(ValueError):
+            p._attribution_render(formal.split() + ["<reuse>"], "encode", {})
+
+
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "Fruit shall mean something only if ripe.",
+        "A class may consist of one member.",
+        "The class shall not include only berries.",
+        "Nothing in this Act may include a person.",
+        "The rule shall apply to apples and may apply to pears.",
+        "Apples may include fruit\n.",
+        "Fruit shall include a pear",
+        "The rule may include “berries.",
+        "If ready, no officer shall include pears.",
+        "The class shall include only if requested.",
+    ],
+)
+def test_attribution_lexemes_keep_unsupported_semantics_out(wording):
+    with pytest.raises(ValueError):
+        p._attribution_handles(wording, "encode")
+
+
+def test_attribution_does_not_fill_a_bad_prediction_or_fix_a_swapped_copy(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    fields = _sample_attribution()
+    term = p.attribution_term(fields)
+    words = p.attribution_prose(term)
+    source, formal, table = p._attribution_handle_pair(dict(wording=words, term=term))
+    correct = formal.split() + ["<reuse>"]
+
+    def replies(model, items, direction, *, max_new_tokens):
+        assert items == [source] * 6 and direction == "encode" and max_new_tokens == 16
+        for i, value in [
+            (3, "O"),
+            (6, "inclusion"),
+            (7, "absent"),
+            (10, "<unknown>"),
+            (1, correct[8]),
+            (10, "<directions>"),
+        ]:
+            predicted = list(correct)
+            predicted[i] = value
+            yield {"status": "generated", "tokens": predicted}
+
+    monkeypatch.setattr(search, "infer_fixed_copy_batch", replies)
+    result = p.predict_attribution_handles(dict(profile="attribution_handles"), [words] * 6 + [None], "encode")
+    assert all(not x["generated"] and x["status"] == "invalid_prediction" for x in result[:4])
+    assert result[4]["value"] != term and p.parse_attribution_term(result[4]["value"])[1] == fields[8]
+    assert result[5]["value"] == term and result[5]["proof"] == "directions"
+    assert result[-1]["status"] == "unsupported_input"
+    with pytest.raises(ValueError):
+        p.predict_attribution_handles({}, [words], "encode")
+    with pytest.raises(ValueError):
+        p._attribution_render(correct[:-1] + ["<reuse>", "<directions>"], "encode", table)
+
+
+def test_attribution_grammar_cells_are_synthetic_and_inputs_do_not_leak_choices():
+    cells = list(p._attribution_alphabet())
+    rows = p.attribution_synthetic_train()
+    assert len(cells) == 82 and len(rows) == len({r["id"] for r in rows}) == 328
+    assert sum(len(slots) * 6 for _, slots, _ in cells) == 1536000
+    assert (
+        sum(len(slots) * 6 for _, slots, seq in cells if set(seq) & {"NMust", p._ATTR_LITERALS["must not"]})
+        == 249792
+    )
+    assert len({p._attribution_handles(r["wording"], "encode")[0] for r in rows}) == 328
+    assert all(r["link"]["synthetic"] and not p.source._clause_key(r["id"]) for r in rows)
+    assert len({r["mode"] for r in rows}) == 7
+    for number in (1, 2):
+        unit = p.attribution_grammar_unit(number)
+        assert len(unit["paths"]) == 6 * len(unit["locations"]) and len(unit["expected"].splitlines()) == len(
+            unit["locations"]
+        )
+        assert unit["module"].startswith("USCodeAttributionGrammar")
+    with pytest.raises(ValueError):
+        p.attribution_scope_unit(rows[:1], 1, training=True)
+    with pytest.raises(ValueError):
+        p.attribution_grammar_unit(True)
+    with pytest.raises(ValueError):
+        p.score_attribution_grid(dict(profile="attribution_handles"))
+
+
+def test_attribution_native_shards_keep_roles_proofs_and_train_boundary():
+    fields = _sample_attribution()
+    key = "usc01.xml:5:0"
+    link = dict(source=key, meaning_selected=False)
+    term = p.attribution_term(fields)
+    word = p.attribution_prose(term)
+    row = dict(
+        id=key,
+        source=key,
+        split="train",
+        link=link,
+        term=term,
+        wording=word,
+        sha256=p.sha(word.encode()),
+        mode=fields[3],
+        status=fields[6],
+        relation=fields[5],
+        readings=p._attr_options(fields[5], fields[3])[2],
+        participant=True,
+    )
+    unit = p.attribution_scope_unit([row], 1, training=True)
+    (location,) = unit["locations"]
+    assert p._emitted_term("attribution", unit["source"].splitlines()[location["line"] - 1]) == term
+    assert location["readback_sha256"] == p.sha(unit["expected"])
+    assert len(unit["paths"]) == 6 and len(p.attribution_rule_unit()["paths"]) == 4
+    assert set(k.rsplit(".", 1)[1] for k in unit["paths"]) == {
+        "arguments",
+        "complete",
+        "actorOk",
+        "statusOk",
+        "reuse",
+        "directions",
+    }
+    for item in (
+        dict(row, split="canary"),
+        dict(row, link=dict(link, meaning_selected=True)),
+        dict(row, sha256="f" * 64),
+        dict(row, id="bad"),
+        dict(row, status="inclusion"),
+        dict(row, participant=False),
+    ):
+        with pytest.raises(ValueError):
+            p.attribution_scope_unit([item], 1, training=True)
+    with pytest.raises(ValueError):
+        p.attribution_scope_unit([row, row], 1)
+
+
+def test_attribution_checkpoint_and_training_pins_precede_execution(tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+
+    pytest.importorskip("torch")
+    spec = dict(
+        artifact="a" * 64,
+        proof="b" * 64,
+        training_pairs="c" * 64,
+        training_choices="d" * 64,
+        state="e" * 64,
+        initial="f" * 64,
+        schedule="9" * 64,
+        width=8,
+        steps=2,
+        epochs=1,
+        policy=cuda.COMPACT,
+        weight=0.5,
+        choices=11,
+    )
+    data = p.wire(dict(schema="uslm-attribution-handles/v1", arms={"foo": spec}, selected="foo"))
+    path = tmp_path / "selection.json"
+    path.write_bytes(data)
+    with pytest.raises(ValueError):
+        p.load_attribution_checkpoint(tmp_path)
+    monkeypatch.setattr(p, "_ATTRIBUTION_SELECTION", p.sha(data))
+    with pytest.raises(ValueError):
+        p.load_attribution_checkpoint(tmp_path, arm="../foo")
+    meta = dict(
+        choices_sha256=spec["training_choices"],
+        final_state_sha256=spec["state"],
+        initial_state_sha256=spec["initial"],
+        schedule_sha256=spec["schedule"],
+        initialization=dict(hidden_size=8),
+        updates=2,
+        epochs=1,
+        reward_policy=cuda.COMPACT,
+        reward_weight=0.5,
+        choices=11,
+        evaluation_used_for_updates=False,
+    )
+
+    def load(desc, *, evidence_sha256, training_pairs_sha256):
+        assert desc == dict(
+            schema=cuda.INITIALIZED, path=str(tmp_path / "models/foo/candidate.json"), sha256=spec["artifact"]
+        )
+        assert evidence_sha256 == spec["proof"] and training_pairs_sha256 == spec["training_pairs"]
+        return dict(training=meta)
+
+    monkeypatch.setattr(cuda, "load_initialized_update", load)
+    assert p.load_attribution_checkpoint(tmp_path, arm="selected")["attribution_arm"] == "foo"
+    for k, bad in (
+        ("evaluation_used_for_updates", True),
+        ("choices_sha256", "0" * 64),
+        ("updates", 0),
+        ("reward_weight", 0.0),
+    ):
+        old = meta[k]
+        meta[k] = bad
+        with pytest.raises(ValueError):
+            p.load_attribution_checkpoint(tmp_path)
+        meta[k] = old
+    with pytest.raises(ValueError):
+        p.replay_attribution_training(tmp_path, out=tmp_path / "bad", budget=object(), arm="foo")
+    with pytest.raises(ValueError):
+        p.score_attribution_release(tmp_path, grid=True)
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_attribution_cli_rejects_misleading_return_and_pins_a_saved_declaration(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("torch")
+    f = _sample_attribution()
+    text = p._attr_prose(f)
+    target = p.attribution_term(f)
+    wrong = p.attribution_term(f[:8] + ["a pear", "."])
+    out = tmp_path / "candidate.lean"
+    opts = [
+        "--model-dir",
+        str(tmp_path),
+        "--device",
+        "cpu",
+        "--profile",
+        "attribution",
+        "--attribution-arm",
+        "selected",
+    ]
+    monkeypatch.setattr(
+        p,
+        "load_attribution_checkpoint",
+        lambda *a, **k: dict(
+            attribution_arm="control",
+            descriptor=dict(sha256="9" * 64),
+            training=dict(final_state_sha256="8" * 64),
+        ),
+    )
+    for value, good in [(wrong, False), (target, True)]:
+
+        def invoke(model, values, direction):
+            if direction == "encode":
+                assert values == [text]
+            else:
+                assert values == [value]
+            return [dict(generated=True, value=value if direction == "encode" else text)]
+
+        monkeypatch.setattr(p, "predict_attribution_handles", invoke)
+        assert p._paired_cli(opts + ["roundtrip", "--input", text, "--lean-out", str(out)]) == int(not good)
+        result = p.json.loads(capsys.readouterr().out)
+        assert result["wording_exact"] and result["roundtrip_and_cues"] is good
+        assert result["roles_exact"] is good and not result["meaning_selected"] and not result["lean_checked"]
+        assert out.exists() is good
+    assert p.read_paired_term("attribution", out.read_text()) == target
+    assert p._paired_cli(opts + ["decode", "--input-file", str(out)]) == 0
+    assert p.json.loads(capsys.readouterr().out)["value"] == text
+    raw = tmp_path / "original.lean"
+    raw.write_text("def emitted : Packet := " + target + "\n")
+    command = opts + ["decode", "--input-file", str(raw), "--line", "1", "--source-sha256", p.file_sha(raw)]
+    assert p._paired_cli(command) == 0
+    assert p.json.loads(capsys.readouterr().out)["roles_exact"]
+    raw.write_text("def emitted : Packet := " + wrong + "\n")
+    with pytest.raises(SystemExit):
+        p._paired_cli(command)
+    with pytest.raises(SystemExit):
+        p._paired_cli(opts + ["replay-attribution", "--output", str(tmp_path / "spurious")])
+    with pytest.raises(SystemExit):
+        p._paired_cli(opts + ["--profile", "definition", "decode", "--input", target])
+    with pytest.raises(SystemExit):
+        p._paired_cli(opts + ["score-attribution", "--grid", "--split", "source"])
+
+
+
 def _sample_attribution():
     return ["","The agency","may","P","include","membership","unresolved","available","a tomato","."]
 

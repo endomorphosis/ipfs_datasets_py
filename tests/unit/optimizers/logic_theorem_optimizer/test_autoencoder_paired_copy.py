@@ -41,6 +41,23 @@ def checkpoint(tmp_path_factory):
     return descriptor
 
 
+def test_dense_copy_api_preserves_cpu_eos_and_does_not_assume_gpu(checkpoint):
+    import torch
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    net = copy.load_paired_copy(checkpoint)
+    words = ["agent must inspect cache .", "user must update ocean ."]
+    for n in (1, 16):
+        control = search.infer_paired_copy_batch(net, words, "encode", max_new_tokens=n)
+        assert search.infer_fixed_copy_batch(net, words, "encode", max_new_tokens=n) == control
+    with pytest.raises(ValueError):
+        search.cuda_paired_ids(net, torch.zeros((1, 3), dtype=torch.long), "encode", max_new_tokens=16)
+    with pytest.raises(ValueError):
+        search.infer_fixed_copy_batch(net, ["<pad>"], "encode", max_new_tokens=16)
+    with pytest.raises(ValueError):
+        search.infer_fixed_copy_batch(net, words, "wrong", max_new_tokens=1)
+
+
 def test_parallel_free_inference_preserves_local_unknowns_and_bounds(checkpoint):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_search import infer_paired_copy_batch
     loaded = copy.load_paired_copy(checkpoint)

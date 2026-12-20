@@ -5932,6 +5932,540 @@ _ATTR_BODIES={
 }
 
 
+_ATTR_PROOF_OPTIONS = ("reuse", "directions")
+
+
+def _attribution_lexemes(text):
+    """Split *visible spelling* before any model call. No term, lookup or previous label is input."""
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    require(
+        type(text) is str and 0 < len(text.encode()) <= 16384 and not re.search(r"[\x00-\x1f]", text),
+        "invalid source attribution",
+    )
+    ranges, issues = flat._protect(text)
+    require(not issues, "uncertain literal")
+    masked = flat._mask(text, ranges)
+    modals = list(flat.MODAL.finditer(masked))
+    runs = list(_ATTR_VERB_RUN.finditer(masked))
+    tail = source._RESIDUAL_END.search(text)
+    require(
+        len(runs) == 1
+        and len(modals) == 1
+        and modals[0].span() == runs[0].span(1)
+        and tail
+        and tail[0] in _ACTION_TAILS,
+        "expected a single visible relation",
+    )
+    m = runs[0]
+    a, z = m.span()
+    require(
+        1 < a < z < tail.start() - 1 and text[a - 1] == text[z] == " " and m[0] == text[a:z],
+        "unclosed relation fields",
+    )
+    restricted = text.startswith(("Nothing in ", "nothing in "))
+    if restricted:
+        split = len("Nothing in ")
+    else:
+        header = source._modal_header(text, modals, masked)
+        require("bearer" in header, "ambiguous header")
+        split = header["bearer"][0]
+    lead, arg, obj = text[:split], text[split : a - 1], text[z + 1 : tail.start()]
+    require(arg == arg.strip() and arg and obj == obj.lstrip() and obj, "blank attribution operand")
+    require(
+        any(c.isalnum() for c in obj)
+        and not source._ONLY_EFFECT.match(masked[z + 1 : tail.start()])
+        and not re.search(r"(?:^| )only (?:if|when|to)\b", masked[z + 1 : tail.start()], re.I),
+        "unsupported attribution direction",
+    )
+    if restricted:
+        require(
+            m[1] in ("shall", "may", "must")
+            and source._CONSTRUCTION[m[2]] in source._SOURCE_USE
+            and not source._INNER_NEGATION.search(masked[split : a - 1]),
+            "ambiguous instrument",
+        )
+    else:
+        require(
+            arg.lower() not in ("there", "it", "anything", "nothing", "this", "which", "that")
+            and source.cue_mode(arg, m[1]) in ("O", "P", "ON", "PN"),
+            "unsupported attribution argument",
+        )
+    require(source._CONSTRUCTION[m[2]] != "extent" or m[1] in ("must", "shall"), "nonaffirmative extent")
+    return lead, arg, m[1], m[2], obj, tail[0]
+
+
+def _attribute_lead(lead):
+    if lead == "":
+        return "<plain>"
+    if lead in ("Nothing in ", "nothing in "):
+        return "<restriction>" if lead[0] == "N" else "<lowerRestriction>"
+    return None
+
+
+def _attribution_handles(value, direction):
+    """Keep the exact source spelling in collision-free input-local handles.
+
+    The lexer delimits arguments on the prose side. Only the model predicts the
+    relation, role option, modal tag, status and proof tag from that stream.
+    Check their consistency separately with attribution_term.
+    The inverse gets the actual Lean term as its only input.
+    """
+    require(direction in ("encode", "decode"), "bad attribution direction")
+    if direction == "encode":
+        lead, arg, cue, verb, obj, end = _attribution_lexemes(value)
+    else:
+        lead, arg, cue, mode, verb, relation, status, actor, obj, end = parse_attribution_term(value)
+    tag = _attribute_lead(lead)
+    mapping, table = _literal_map(
+        [arg, obj] + ([] if tag else [lead]), reserved=(), run_handle=True, slot_count=16
+    )
+    lead_id = tag or mapping[lead]
+    a, z = mapping[arg], mapping[obj]
+    v = _ATTR_LITERALS[verb]
+    stop = "end" + _ACTION_TAILS[end]
+    if direction == "encode":
+        tokens = [lead_id, a, _ATTR_LITERALS[cue], v, z, stop]
+    else:
+        tokens = [lead_id, a, _ATTR_LITERALS[cue], mode, v, relation, status, actor, z, stop]
+    return " ".join(tokens), table
+
+
+def _attribution_render(tokens, direction, table):
+    """Parse every predicted field before checking the round trip. Never complete a wrong answer."""
+    forward = direction == "encode"
+    require(
+        direction in ("encode", "decode") and len(tokens) == (11 if forward else 6), "wrong attribution width"
+    )
+    lex = _decoded_tags(_ATTR_LITERALS)
+    header = {"<restriction>": "Nothing in ", "<lowerRestriction>": "nothing in ", "<plain>": ""}
+    lead = header.get(tokens[0], table.get(tokens[0]))
+    arg = table.get(tokens[1])
+    cue = lex.get(tokens[2])
+    verb = lex.get(tokens[4 if forward else 3])
+    obj = table.get(tokens[8 if forward else 4])
+    stop = tokens[9 if forward else 5]
+    end = _decoded_tags(_ACTION_TAILS).get(stop[3:]) if stop.startswith("end") else None
+    require(
+        lead is not None
+        and (not lead or lead in header.values() or lead.endswith(", "))
+        and arg
+        and cue in source._MODES
+        and verb in source._CONSTRUCTION
+        and obj
+        and end,
+        "missing attribution role",
+    )
+    if not forward:
+        return lead + " ".join((arg, cue, verb, obj)) + end, None
+    proof = tokens[10]
+    require(proof in ("<reuse>", "<directions>"), "missing proof strategy")
+    return attribution_term([lead, arg, cue, tokens[3], verb, tokens[5], tokens[6], tokens[7], obj, end]), proof[
+        1:-1
+    ]
+
+
+def _attribution_handle_pair(row):
+    prose, table = _attribution_handles(row["wording"], "encode")
+    lean, back = _attribution_handles(row["term"], "decode")
+    require(
+        table == back
+        and _attribution_render(prose.split(), "decode", back) == (row["wording"], None)
+        and all(
+            _attribution_render(lean.split() + ["<" + s + ">"], "encode", table) == (row["term"], s)
+            for s in _ATTR_PROOF_OPTIONS
+        ),
+        "unmatched literal relation",
+    )
+    return prose, lean, table
+
+
+def predict_attribution_handles(loaded, values, direction):
+    """Predict freely on delimited input fields. A proof tag alone supplies no evidence."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    require(
+        loaded.get("profile") == "attribution_handles"
+        and direction in ("encode", "decode")
+        and type(values) in (tuple, list)
+        and 1 <= len(values) <= (4096 if "cuda_inference" in loaded else 64),
+        "bounded attribution query required",
+    )
+    selected = []
+    results = [dict(generated=False, status="unsupported_input") for _ in values]
+    for i, value in enumerate(values):
+        if not value:
+            continue
+        try:
+            stream, table = _attribution_handles(value, direction)
+        except ValueError:
+            continue
+        selected.append((i, stream, table))
+    if selected:
+        predictions = search.infer_fixed_copy_batch(
+            loaded, [s for i, s, b in selected], direction, max_new_tokens=16
+        )
+        for (i, _, table), reply in zip(selected, predictions, strict=True):
+            result = results[i] = dict(reply, generated=False)
+            if reply["status"] != "generated":
+                continue
+            try:
+                answer, proof = _attribution_render(reply["tokens"], direction, table)
+            except ValueError:
+                result["status"] = "invalid_prediction"
+            else:
+                result.update(value=answer, proof=proof, generated=True)
+    return results
+
+
+def score_attribution_handles(loaded, rows):
+    """Count exact terms before cycles. Proof strategy is scored only on the correct statement."""
+    require(
+        type(rows) in (tuple, list) and 0 < len(rows) <= 16384 and len({r["id"] for r in rows}) == len(rows),
+        "bounded distinct attribution rows required",
+    )
+    counts = Counter()
+    observations = []
+    limit = 4096 if "cuda_inference" in loaded else 64
+    for i in range(0, len(rows), limit):
+        block = rows[i : i + limit]
+
+        def generate(values, direction):
+            return predict_attribution_handles(loaded, values, direction)
+
+        f = generate([r["wording"] for r in block], "encode")
+        g = generate([r["term"] for r in block], "decode")
+        back = generate([x.get("value") for x in f], "decode")
+        forth = generate([x.get("value") for x in g], "encode")
+        for r, answers in zip(block, zip(f, g, back, forth, strict=True), strict=True):
+            term, text, through_term, through_prose = [x.get("value") for x in answers]
+            proof = answers[0].get("proof")
+            expected, wording = r["term"], r["wording"]
+            fields = parse_attribution_term(term) if term else [None] * 10
+            target = parse_attribution_term(expected)
+            status = dict(
+                n=1,
+                forward=term == expected,
+                reverse=text == wording,
+                both=term == expected and text == wording,
+                through_term=through_term == wording,
+                through_prose=through_prose == expected,
+                misleading=through_term == wording and term != expected,
+                unchanged_prose_wrong_fields=bool(
+                    term and attribution_prose(term) == wording and term != expected
+                ),
+                empty_forward=not term,
+                empty_reverse=not text,
+                rechecks=sum(x.get("scalar_recheck", False) for x in answers),
+                changed=sum(x.get("scalar_changed", False) for x in answers),
+            )
+            status.update({"field:" + k: a == b for k, a, b in zip(_ATTR_FIELDS, fields, target, strict=True)})
+            status["strategy:" + (proof if term == expected and proof in _ATTR_PROOF_OPTIONS else "miss")] = 1
+            counts.update(status)
+            observations.append(
+                dict(id=r["id"], status=status, proof=proof, roles=[term, text, through_term, through_prose])
+            )
+    return counts, observations
+
+
+def _attribution_alphabet():
+    """Index canonical handle streams, including both restrictions and repeated arguments.
+
+    Enumerate syntactic controls only. Ambiguous prefixes use a third, distinct handle.
+    Public TRAIN vocabulary lacks NMust and 'must not'. Keep their controls explicitly separate.
+    """
+    from itertools import product
+
+    names = ["w" + str(i) for i in range(16)]
+    heads = [(a, b, "<plain>") for a, b in product(names, repeat=2)]
+    heads.extend((a, b, c) for a, b, c in product(names, repeat=3) if c != a and c != b)
+    special = [(a, b, tag) for a, b, tag in product(names, names, ("<restriction>", "<lowerRestriction>"))]
+    for restricted, args in ((False, heads), (True, special)):
+        cues = (
+            ("shall", "may", "must")
+            if restricted
+            else ("shall", "shall not", "may", "may not", "must", "must not")
+        )
+        for cue, (verb, rel) in product(cues, source._CONSTRUCTION.items()):
+            mode = (source._NEG_MODES if restricted else source._MODES)[cue]
+            if (restricted and rel not in source._SOURCE_USE) or (rel == "extent" and mode != "O"):
+                continue
+            status, actor, _ = _attr_options(rel, mode)
+            yield (
+                dict(cue=cue, verb=verb, mode=mode, restricted=restricted, relation=rel),
+                args,
+                [_ATTR_LITERALS[cue], mode, _ATTR_LITERALS[verb], rel, status, actor],
+            )
+
+
+def _attribution_grids(vocab, device):
+    """Make the supported Cartesian products and both sets of reference IDs on the GPU."""
+    import torch
+
+    lookup = {v: k for k, v in enumerate(vocab)}
+    required = {"<eos>", "<reuse>", "<directions>"}
+    require(required <= lookup.keys(), "missing proof tags")
+    catalog = {}
+    tails = ["end" + t for t in _ACTION_TAILS.values()]
+    for spec, entries, fields in _attribution_alphabet():
+        header = spec["restricted"]
+        if header not in catalog:
+            unknown = set(tails).union(*(set(e) for e in entries)).difference(lookup)
+            require(not unknown, "missing source slots")
+            rows = torch.tensor([[lookup[x] for x in row] for row in entries], dtype=torch.long, device=device)
+            variants = torch.tensor([lookup[x] for x in tails], dtype=torch.long, device=device)
+            catalog[header] = (rows.repeat_interleave(len(tails), dim=0), variants.repeat(len(rows)))
+        aliases, ends = catalog[header]
+        length = len(aliases)
+        missing = sorted(set(fields).difference(lookup))
+        if missing:
+            yield dict(**spec, cases=length, missing=missing), None, None
+            continue
+        fixed = torch.tensor([lookup[t] for t in fields], device=device)
+        encoded = torch.cat(
+            [aliases[:, [2, 0]], fixed[None, :].expand(length, -1), aliases[:, 1:2], ends[:, None]], dim=1
+        )
+        text = encoded[:, [0, 1, 2, 4, 8, 9]].contiguous()
+        yield dict(**spec, cases=length, missing=[]), text, encoded
+
+
+def score_attribution_grid(loaded, *, batch_size=4096):
+    """Evaluate disjoint synthetic streams. Compare direct outputs on device without giving targets to the GRU.
+
+    One exact proof tag and EOS must follow all ten fields. Never count a missing vocabulary
+    cell as a success. These are channel probes, not independent text passages or proof builds.
+    """
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    gpu = loaded.get("cuda_inference")
+    require(
+        loaded.get("profile") == "attribution_handles"
+        and gpu
+        and gpu["device"].type == "cuda"
+        and type(batch_size) is int
+        and 1 <= batch_size <= 4096,
+        "CUDA handle grid required",
+    )
+    vocab = loaded["config"]["vocabulary"]
+    result, by_form = Counter(), []
+    eos, short, long = [vocab.index(t) for t in ("<eos>", "<reuse>", "<directions>")]
+    with torch.inference_mode():
+        for form, prose, terms in _attribution_grids(vocab, gpu["device"]):
+            counts = Counter(n=form["cases"])
+            if form["missing"]:
+                counts["unavailable"] = form["cases"]
+            else:
+                total = torch.zeros(9, device=gpu["device"], dtype=torch.long)
+                counts["enrolled"] = len(prose)
+                for pos in range(0, len(prose), batch_size):
+                    text = prose[pos : pos + batch_size]
+                    lean = terms[pos : pos + batch_size]
+                    enc, check = search.cuda_paired_ids(loaded, text, "encode", max_new_tokens=12)
+                    rev, other = search.cuda_paired_ids(loaded, lean, "decode", max_new_tokens=7)
+                    same = (enc[:, :10] == lean).all(1)
+                    reuse = enc[:, 10] == short
+                    reverse = (rev[:, :6] == text).all(1) & (rev[:, 6] == eos)
+                    forward = same & (reuse | (enc[:, 10] == long)) & (enc[:, 11] == eos)
+                    handles = (enc[:, [0, 1, 2, 4, 8, 9]] == text).all(1)
+                    checks = (
+                        forward,
+                        reverse,
+                        forward & reverse,
+                        forward & reuse,
+                        forward & ~reuse,
+                        same,
+                        handles & ~same,
+                        (enc[:, 3] == lean[:, 3]),
+                        (enc[:, 5:8] == lean[:, 5:8]).all(1),
+                    )
+                    total += torch.stack(checks).sum(1)
+                    counts.update(check)
+                    counts.update(other)
+                counts.update(
+                    dict(
+                        zip(
+                            (
+                                "forward",
+                                "reverse",
+                                "both",
+                                "reuse",
+                                "directions",
+                                "fields",
+                                "copied_with_field_error",
+                                "mode",
+                                "relation_status_role",
+                            ),
+                            total.tolist(),
+                            strict=True,
+                        )
+                    )
+                )
+                require(counts["reuse"] + counts["directions"] == counts["forward"], "proof tag accounting")
+            by_form.append(dict(**form, counts=counts))
+            result.update(counts)
+    require(result["n"] == result["enrolled"] + result["unavailable"], "grid accounting")
+    return dict(
+        counts=result, by_form=by_form, legal_interpretation_verified=False, training=False, proof_authority=False
+    )
+
+
+def attribution_rule_unit():
+    """Reuse the packet semantics and its status/directive separation in every shard."""
+    name = "USCodeAttributionDecoder"
+    paths = {
+        name + "." + k: name + ".lean"
+        for k in ("reflectsStatus", "reflectsActor", "noClassification", "independentRoles")
+    }
+    return dict(module=name, paths=paths, source=_ATTR_LEAN + "end " + name + "\n")
+
+
+def attribution_synthetic_train():
+    """Four constructed examples per grammatical form. No corpus text, title, or usage counts.
+
+    Include a third handle for an ordinary prefix, both reserved source spellings,
+    repeated operands and an end marker rotated across forms. Each gets a new identity
+    outside the source address space. These prompts exercise syntax only.
+    """
+    import string
+    from itertools import product
+
+    def words(stem, suffix=""):
+        result = {}
+        for a, b in product(string.ascii_lowercase, repeat=2):
+            value = stem + a + b + suffix
+            result.setdefault(int(sha(value.encode())[:8], 16) % 16, value)
+            if len(result) == 16:
+                return result
+        raise ValueError("insufficient synthetic handles")
+
+    left = words("Sample class ")
+    right = words("sample item ")
+    intro = words("Under condition ", ", ")
+    tails = tuple(_ACTION_TAILS)
+    rows = []
+    for i, (form, _, _) in enumerate(_attribution_alphabet()):
+        cue, mode, verb, relation = (form[k] for k in ("cue", "mode", "verb", "relation"))
+        status, actor, readings = _attr_options(relation, mode)
+        for variant in range(4):
+            x = (5 * i + variant * 3) % 16
+            y = (11 * i + 1 + variant * 5) % 16
+            arg = left[x]
+            obj = arg if variant == 3 else right[y]
+            lead = "" if variant % 2 == 0 else intro[(7 * i + variant) % 16]
+            if form["restricted"]:
+                lead = ("Nothing in ", "nothing in ")[variant % 2]
+            end = tails[(i + variant) % len(tails)]
+            fields = [lead, arg, cue, mode, verb, relation, status, actor, obj, end]
+            term = attribution_term(fields)
+            wording = _attr_prose(fields)
+            key = f"grammar-{i:02d}-{variant}"
+            row = dict(
+                id=key,
+                source=key,
+                wording=wording,
+                term=term,
+                split="train",
+                sha256=sha(wording.encode()),
+                relation=relation,
+                readings=readings,
+                participant=actor == "available",
+                status=status,
+                mode=mode,
+                link=dict(source=key, synthetic=True, meaning_selected=False, scope="attribution-grammar/v1"),
+            )
+            _attribution_handle_pair(row)
+            rows.append(row)
+    require(len(rows) == 328, "changed attribution grammar controls")
+    return rows
+
+
+def attribution_grammar_unit(number):
+    """Synthetic labels are regenerated, never supplied through source proof records."""
+    require(type(number) is int and number in (1, 2), "expected synthetic group 1 or 2")
+    rows = attribution_synthetic_train()[(number - 1) * 256 : number * 256]
+    return _attribution_unit(rows, number, "USCodeAttributionGrammar", training=True)
+
+
+def attribution_scope_unit(rows, number, *, training=False):
+    """Use alternate proofs of one claim. Check the status, actor and both arguments independently."""
+    prefix = "USCodeAttributionTrain" if training else "USCodeAttributionUse"
+    return _attribution_unit(rows, number, prefix, training=training)
+
+
+def _attribution_unit(rows, number, prefix, *, training):
+    require(
+        type(number) is int and 0 < number <= 9999 and type(training) is bool and 1 <= len(rows) <= 256,
+        "bounded attribution unit required",
+    )
+    library = "USCodeAttributionDecoder"
+    name = prefix + f"{number:04d}"
+    header = _ATTR_LEAN[_ATTR_LEAN.index("open USCodeBody ") : _ATTR_LEAN.index("inductive Relation")]
+    lines = ["import USCode", "import " + library, "namespace " + name, "open " + library, *header.splitlines()]
+    paths, locations, packets, observations, seen = {}, [], [], [], set()
+    for row in rows:
+        key = row["id"]
+        require(
+            (
+                (re.fullmatch(r"grammar-[0-9]{2}-[0-3]", key) and row["link"].get("synthetic") is True)
+                if prefix == "USCodeAttributionGrammar"
+                else source._clause_key(key) and "synthetic" not in row["link"]
+            )
+            and key not in seen
+            and (not training or row["split"] == "train")
+            and row["link"]["meaning_selected"] is False
+            and row["link"]["source"] == key == row["source"]
+            and row["sha256"] == sha(row["wording"].encode()),
+            "different attribution identity",
+        )
+        seen.add(key)
+        program, names, ns, expected = _attr_declaration(row, row["term"], strategies=True)
+        declaration = program.splitlines()
+        require(
+            declaration[:1] == ["namespace " + ns]
+            and _emitted_term("attribution", declaration[1]) == row["term"],
+            "displaced attribution declaration",
+        )
+        locations.append(
+            dict(
+                id=key,
+                module=name,
+                namespace=ns,
+                line=len(lines) + 2,
+                source_sha256=row["sha256"],
+                term_sha256=sha(row["term"].encode()),
+                readback_sha256=sha(expected),
+            )
+        )
+        lines.extend(declaration)
+        for old in names:
+            require(old.startswith(library + "." + ns + "."), "different attribution namespace")
+            path = name + old[len(library) :]
+            require(path not in paths, "duplicate attribution lemma")
+            paths[path] = name + ".lean"
+        packets.append("(" + _list_literal(key) + ", " + ns + ".emitted)")
+        observations.append(expected)
+    blocks = []
+    for pos in range(0, len(packets), 32):
+        block = "block" + str(pos)
+        blocks.append(block)
+        lines.append(
+            "def " + block + " : List (String × Packet) := [\n  " + ",\n  ".join(packets[pos : pos + 32]) + "]"
+        )
+    lines.extend(["def decoded : List (List (String × Packet)) := [" + ",".join(blocks) + "]", "end " + name, ""])
+    require(len(paths) == 6 * len(rows), "missing attribution proof")
+    reader = _attr_readback().replace("import " + library + "\n", "import " + name + "\nopen " + name + "\n", 1)
+    return dict(
+        module=name,
+        paths=paths,
+        locations=locations,
+        source="\n".join(lines),
+        reader=reader,
+        expected=b"".join(observations),
+        message="checked attribution roles\n",
+    )
+
+
 def _attr_readback():
     """Reuse the original lexical mappings for the native consumer."""
     from . import uscode_definitions as defs
@@ -15562,8 +16096,6 @@ def definition_sequence_loss(model, rows, *, located=False):
     This measures the learned channel only. The caller verifies the actual text, proof eligibility,
     and any reconstructed context separately. Agreement about tags alone never earns proof credit.
     """
-    import torch
-    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     gpu = model.get("cuda_inference")
@@ -15576,8 +16108,6 @@ def definition_sequence_loss(model, rows, *, located=False):
         "bounded CUDA definition evaluation required",
     )
     vocab = model["config"]["vocabulary"]
-    net = gpu["model"]
-    require(not net.training and next(net.parameters()).device == gpu["device"], "expected resident CUDA weights")
     selections = {}
     for row in rows:
         if located:
@@ -15624,6 +16154,47 @@ def definition_sequence_loss(model, rows, *, located=False):
                 require(set(target) <= set(vocab).union(source), "unscorable definition target")
                 candidates.append(({"direction": direction}, source, target))
             selections.setdefault((direction, len(choices)), []).append((candidates, None))
+    return _cuda_channel_scores(model, selections)
+
+
+def attribution_sequence_loss(model, rows):
+    """Sum both supported proof continuations before taking log probability. Include EOS."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    require(
+        model.get("profile") == "attribution_handles" and model.get("cuda_inference") and 0 < len(rows) <= 4096,
+        "bounded CUDA attribution evaluation required",
+    )
+    selections = {}
+    vocab = set(model["config"]["vocabulary"])
+    for row in rows:
+        text, formal, _ = _attribution_handle_pair(row)
+        for direction, stream, targets in (
+            ("encode", text, [formal + " <" + tag + ">" for tag in _ATTR_PROOF_OPTIONS]),
+            ("decode", formal, [text]),
+        ):
+            tokens = pointer.tokenize(stream)
+            candidates = []
+            for target in targets:
+                path = pointer.tokenize(target)
+                require(set(path) <= vocab.union(tokens), "unscorable attribution target")
+                candidates.append(({"direction": direction}, tokens, path))
+            selections.setdefault((direction, len(targets)), []).append((candidates, None))
+    return _cuda_channel_scores(model, selections)
+
+
+def _cuda_channel_scores(model, selections):
+    """Measure the full teacher-forced paths of each supplied channel under one device lease."""
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+
+    vocab = model["config"]["vocabulary"]
+    gpu = model["cuda_inference"]
+    net = gpu["model"]
+    require(
+        gpu["device"].type == "cuda" and not net.training and next(net.parameters()).device == gpu["device"],
+        "expected resident CUDA weights",
+    )
     result = {}
     with torch.inference_mode(), torch.device(gpu["device"]):
         for (direction, width), group in selections.items():
@@ -15635,7 +16206,7 @@ def definition_sequence_loss(model, rows, *, located=False):
                 score = torch.logsumexp(z.double(), dim=1)
                 require(
                     score.device == gpu["device"] and bool(torch.isfinite(score).all() and (score <= 1e-5).all()),
-                    "invalid complete definition probability",
+                    "invalid complete sequence probability",
                 )
                 values["sequences"] += len(chunk)
                 values["tokens"] += sum(1 + len(paths[0][2]) for paths, _ in chunk)
@@ -19040,6 +19611,239 @@ def _paired_cuda(stack, directory, torch, *, memory_mb=2048):
     return lease, budget, info
 
 
+_ATTRIBUTION_SELECTION = "f7fd153e35bbe04a115e5f815c10a8b45e63b5d6ab5f9134d227a150d0c0b144"
+
+
+def _attribution_release(directory, arm):
+    root = Path(directory).absolute()
+    release = _single_input(root / "selection.json", _ATTRIBUTION_SELECTION)
+    name = release["selected"] if arm is None or arm == "selected" else arm
+    require(
+        release["schema"] == "uslm-attribution-handles/v1" and type(name) is str and name in release["arms"],
+        "unknown attribution checkpoint",
+    )
+    return root, release, name, release["arms"][name]
+
+
+def load_attribution_checkpoint(directory, *, arm=None, budget=None):
+    """Read the two requested model files only. Inputs and labels stay outside the model."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    root, _, name, spec = _attribution_release(directory, arm)
+    desc = dict(
+        schema=cuda.INITIALIZED, path=str(root / "models" / name / "candidate.json"), sha256=spec["artifact"]
+    )
+    fit = cuda.load_initialized_update(
+        desc, evidence_sha256=spec["proof"], training_pairs_sha256=spec["training_pairs"]
+    )
+    meta = fit["training"]
+    require(
+        meta["choices_sha256"] == spec["training_choices"]
+        and meta["final_state_sha256"] == spec["state"]
+        and meta["initial_state_sha256"] == spec["initial"]
+        and meta["schedule_sha256"] == spec["schedule"]
+        and meta["initialization"]["hidden_size"] == spec["width"]
+        and meta["updates"] == spec["steps"]
+        and meta["epochs"] == spec["epochs"]
+        and meta["reward_policy"] == spec["policy"]
+        and meta["reward_weight"] == spec["weight"]
+        and meta["choices"] == spec["choices"]
+        and not meta["evaluation_used_for_updates"],
+        "different attribution training identity",
+    )
+    model = dict(fit, profile="attribution_handles", attribution_arm=name)
+    return search.cuda_inference(model, budget=budget) if budget is not None else model
+
+
+def replay_attribution_training(directory, *, out, budget, arm=None):
+    """Repeat a fixed CUDA fit using only its pinned TRAIN pairs and checked choice rewards."""
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+
+    root, _, name, spec = _attribution_release(directory, arm)
+    out = Path(out).absolute()
+    require(
+        budget is not None
+        and torch.get_num_threads() == 1
+        and out.resolve() == out
+        and not out.exists()
+        and root not in out.parents
+        and root != out,
+        "use CUDA, one host thread and a fresh external directory",
+    )
+    folder = root / "training" / spec["deck"]
+    recipe = _single_input(folder / "training.json", spec["recipe"])
+    plan = _single_input(root / "models" / name / "protocol.json", spec["protocol"])
+    cfg = plan["config"]
+    policy, weight = plan["arms"][spec["strategy"]]
+    require(
+        plan["deck"] == spec["recipe"]
+        and plan["training_only"] is True
+        and recipe["validation_used_for_updates"] is False
+        and recipe["proof"] == cfg["evidence_sha256"] == spec["proof"]
+        and cfg["parent_descriptor"] is None
+        and (policy, weight) == (spec["policy"], spec["weight"])
+        and cfg["epochs"] == spec["epochs"],
+        "different attribution recipe",
+    )
+    examples = _definition_release_rows(folder / "examples.jsonl", recipe["examples"])
+    choices = _definition_release_rows(folder / "choices.jsonl", recipe["choices"])
+    require(
+        len(choices) == spec["choices"] == recipe["train_count"]
+        and len(examples) == 2 * len(choices)
+        and sha(cuda.fb.raw(examples)) == spec["training_pairs"]
+        and sha(cuda.fb.raw(choices)) == spec["training_choices"],
+        "different attribution examples or proof choices",
+    )
+    desc = cuda.cuda_updates(
+        examples, choices, **cfg, out=out, reward_weight=weight, budget=budget, reward_policy=policy
+    )
+    trained = cuda.load_initialized_update(
+        desc, evidence_sha256=spec["proof"], training_pairs_sha256=spec["training_pairs"]
+    )["training"]
+    same = all(
+        trained[a] == spec[b]
+        for a, b in (
+            ("initial_state_sha256", "initial"),
+            ("final_state_sha256", "state"),
+            ("choices_sha256", "training_choices"),
+            ("schedule_sha256", "schedule"),
+            ("updates", "steps"),
+        )
+    )
+    return dict(
+        arm=name,
+        all_matched=same,
+        state=trained["final_state_sha256"],
+        expected=spec["state"],
+        artifact=desc["sha256"],
+        updates=trained["updates"],
+        seconds=trained["seconds"],
+        cached_proof=spec["proof"],
+        fresh_lean=False,
+        evaluation_used_for_updates=False,
+    )
+
+
+def score_attribution_release(directory, *, arm=None, budget=None, split="validation", grid=False):
+    """Audit free predictions against independent stored packets. Count failures before any cycle."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    root, selection, name, spec = _attribution_release(directory, arm)
+    require(
+        split in ("validation", "source")
+        and type(grid) is bool
+        and (not grid or (split == "validation" and budget is not None)),
+        "use validation, source, or a CUDA grammar grid",
+    )
+    model = load_attribution_checkpoint(root, arm=name, budget=budget)
+    result = dict(
+        arm=name,
+        state=spec["state"],
+        meaning_selected=False,
+        source_semantics_verified=False,
+        device="cuda" if budget is not None else "cpu",
+    )
+    if grid:
+        return dict(result, split="synthetic", **score_attribution_grid(model))
+    pin = selection["source"] if split == "source" else selection["partitions"]["validation"]["sha256"]
+    rows = _definition_release_rows(root / "samples" / (split + ".jsonl"), pin)
+    n = selection["source_rows"] if split == "source" else selection["partitions"]["validation"]["rows"]
+    require(len(rows) == n, "incomplete attribution cohort")
+    counts, observed = score_attribution_handles(model, rows)
+    result.update(split=split, scores=counts)
+    if split == "source":
+        membership = _single_input(root / "samples/enrollment.json", selection["enrollment"])
+        strata = defaultdict(Counter)
+        for r in observed:
+            strata[membership.get(r["id"], "outside")].update(r["status"])
+        result["cohorts"] = dict(strata)
+    if budget is not None:
+        vocabulary = set(model["config"]["vocabulary"])
+        supported = []
+        for row in rows:
+            try:
+                x, y, _ = _attribution_handle_pair(row)
+            except ValueError:
+                continue
+            if set(pointer.tokenize(x)) ^ set(pointer.tokenize(y)) <= vocabulary:
+                supported.append(row)
+        totals = defaultdict(Counter)
+        for i in range(0, len(supported), 2000):
+            for direction, m in attribution_sequence_loss(model, supported[i : i + 2000]).items():
+                totals[direction].update({k: m[k] for k in ("sequences", "tokens", "nats")})
+        for m in totals.values():
+            m["per_token"] = m["nats"] / m["tokens"]
+        result.update(nll=dict(totals), unscored_loss=n - len(supported))
+    return result
+
+
+def _attribution_cli(args, budget):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    root, arm = args.model_dir, args.attribution_arm
+    if args.action == "replay-attribution":
+        return replay_attribution_training(root, arm=arm, out=args.output, budget=budget)
+    if args.action == "score-attribution":
+        return score_attribution_release(root, arm=arm, budget=budget, split=args.split, grid=args.grid)
+    reverse = args.action == "decode"
+    value = args.input
+    require(
+        (value is not None or args.input_file is not None) and not getattr(args, "reading", None),
+        "use a single attribution input",
+    )
+    if args.input_file is not None:
+        path = args.input_file.absolute()
+        if reverse and (args.source_sha256 is not None or args.line is not None):
+            require(
+                args.line is not None and args.source_sha256 is not None,
+                "a saved attribution needs a line and file hash",
+            )
+            value = read_paired_declaration(path, "attribution", line=args.line, sha256=args.source_sha256)
+        else:
+            value = pointer._read(path, bound=131072).decode()
+            if not reverse:
+                value = value.removesuffix("\n")
+    elif reverse:
+        require(args.line is args.source_sha256 is None, "use an input file for a saved attribution")
+    if reverse:
+        value = read_paired_term("attribution", value)
+    model = load_attribution_checkpoint(root, arm=arm, budget=budget)
+    (result,) = predict_attribution_handles(model, [value], "decode" if reverse else "encode")
+    result.update(
+        arm=model["attribution_arm"],
+        artifact=model["descriptor"]["sha256"],
+        state=model["training"]["final_state_sha256"],
+        device="cuda" if budget is not None else "cpu",
+        meaning_selected=False,
+        lean_checked=False,
+    )
+    if not result["generated"]:
+        return result
+    term, text = (value, result["value"]) if reverse else (result["value"], value)
+    fields = parse_attribution_term(term)
+    try:
+        _attribution_handle_pair(dict(wording=text, term=term))
+        exact = attribution_prose(term) == text and _attribution_lexemes(text) == tuple(
+            fields[k] for k in (0, 1, 2, 4, 8, 9)
+        )
+    except ValueError:
+        exact = False
+    result.update(roles_exact=exact, readings=_attr_options(fields[5], fields[3])[2])
+    if args.action == "roundtrip":
+        (result["reverse"],) = predict_attribution_handles(model, [term], "decode")
+        result["wording_exact"] = result["reverse"].get("value") == value
+    result["roundtrip_and_cues"] = exact and result.get("wording_exact", True)
+    if not reverse and args.lean_out is not None and result["roundtrip_and_cues"]:
+        data = standalone_lean("attribution", term).encode()
+        with args.lean_out.open("xb") as stream:
+            stream.write(data)
+        result["lean_file_sha256"] = sha(data)
+    return result
+
+
+
 def _definition_cli(args, budget):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
     from . import uscode_definitions as defs
@@ -19125,6 +19929,7 @@ def _paired_cli(argv=None):
                         help="prefer CUDA for inference, score and fit. Historical replay stays on CPU")
     parser.add_argument("--cuda-lock-dir", type=Path, default=Path.cwd(),
                         help="existing shared campaign directory for the CUDA worker lock")
+    parser.add_argument("--attribution-arm", help="attribution only. Select an attribution/v1 arm, or selected")
     parser.add_argument("--definition-context", action="store_true", help="keep a definition prefix, cue style, gap and tail")
     parser.add_argument("--definition-arm", help="definition only. Select a definitions/v1 arm, or selected")
     parser.add_argument("--chain-windows", action="store_true", help="chain only. Use the chains/v1 multi-cue checkpoints")
@@ -19193,6 +19998,12 @@ def _paired_cli(argv=None):
     chain_replay = sub.add_parser("replay-chain", help="replay chains/v1 CUDA training, both branches by default")
     chain_replay.add_argument("--output",type=Path,required=True)
     chain_replay.add_argument("--arm",help="optional single overlay, including any required initial stage")
+    attr_replay = sub.add_parser("replay-attribution", help="repeat one CUDA fit using TRAIN proof choices")
+    attr_replay.add_argument("--output", type=Path, required=True)
+    attr_score = sub.add_parser("score-attribution", help="audit a source cohort or the synthetic control grid")
+    attr_scope = attr_score.add_mutually_exclusive_group()
+    attr_scope.add_argument("--split", choices=("validation", "source"), default="validation")
+    attr_scope.add_argument("--grid", action="store_true", help="synthetic handle combinations only, requires CUDA")
     definition_replay = sub.add_parser("replay-definition", help="repeat one definitions/v1 CUDA training run")
     definition_replay.add_argument("--output", type=Path, required=True)
     definition_score = sub.add_parser("score-definition", help="replay the validation readings or finite channel test")
@@ -19210,6 +20021,13 @@ def _paired_cli(argv=None):
         score_chain = args.action=="score-chain"
         train_def = args.action == "replay-definition"
         check_def = args.action == "score-definition"
+        train_attr = args.action == "replay-attribution"
+        check_attr = args.action == "score-attribution"
+        attributed = args.attribution_arm is not None or train_attr or check_attr
+        if attributed:
+            require(profile == "attribution" and extra is None and not single and not args.chain_windows
+                    and args.action in ("encode", "decode", "roundtrip", "replay-attribution", "score-attribution"),
+                    "use one attribution/v1 checkpoint with a plain input or a pinned declaration")
         factored = args.definition_arm is not None or train_def or check_def or args.definition_context
         require(not args.definition_context or not (train_def or check_def), "context is for inference only")
         if factored:
@@ -19270,15 +20088,18 @@ def _paired_cli(argv=None):
         torch.set_num_threads(1)
         budget = None
         train_single = args.action == "replay-single"
-        device_action = ("fit" if train_single or train_chain or train_def else
-                         "score" if score_chain or check_def else args.action)
+        device_action = ("fit" if train_single or train_chain or train_def or train_attr else
+                         "score" if score_chain or check_def or check_attr else args.action)
         use_gpu = _select_device(args.device, device_action, torch)
+        require(not train_attr or use_gpu, "replay-attribution requires CUDA")
         require(not train_def or use_gpu, "replay-definition requires CUDA")
         require(not train_chain or use_gpu, "replay-chain requires CUDA")
         require(not train_single or use_gpu, "replay-single requires CUDA")
         if use_gpu:
-            lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch, memory_mb=512 if single or windows or factored else 2048)
-        if factored:
+            lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch, memory_mb=512 if single or windows or factored or attributed else 2048)
+        if attributed:
+            result = _attribution_cli(args, budget)
+        elif factored:
             result = _definition_cli(args, budget)
         elif score_chain:
             result = score_chain_windows(directory,budget=budget,index=args.index)

@@ -2047,6 +2047,47 @@ def _active(positive):
         status={"inclusion":[False,True],"exclusion":[True,False]})
 
 
+def test_attribution_deck_requires_both_bodies_and_the_entire_readback():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+
+    p = pr.pairs
+    row = p.attribution_synthetic_train()[0]
+    key = row["id"]
+    _, _, ns, expected = p._attr_declaration(row, row["term"], strategies=True)
+    binding = dict(
+        row_sha256=pr.sha(pr.wire(row)),
+        declared=6,
+        source=row["sha256"],
+        expected=pr.sha(expected),
+        term=pr.sha(row["term"].encode()),
+        namespace=ns,
+        proof="a" * 64,
+        module="USCodeAttributionGrammar0001",
+    )
+    pairs, choices = pr._attribution_handle_deck([row], {key: binding})
+    assert [x["direction"] for x in pairs] == ["encode", "decode"]
+    (selected,) = choices
+    short, long, empty, cut = selected["alternatives"]
+    assert short["support"]["clause"] == long["support"]["clause"] == row["term"]
+    assert empty["support"] is cut["support"] is None
+    utility = cuda._utilities(selected, cuda.COMPACT)
+    assert 1 == utility[0].value > utility[1].value > utility[2].value == utility[3].value == 0
+    for changed in (
+        dict(declared=5),
+        dict(expected="f" * 64),
+        dict(source="e" * 64),
+        dict(term="f" * 64),
+        dict(row_sha256="a" * 64),
+    ):
+        with pytest.raises(ValueError):
+            pr._attribution_handle_deck([row], {key: {**binding, **changed}})
+    moved = dict(row, split="validation")
+    with pytest.raises(ValueError):
+        pr._attribution_handle_deck([moved], {key: dict(binding, row_sha256=pr.sha(pr.wire(moved)))})
+    with pytest.raises(ValueError):
+        pr._attribution_handle_deck([row], {"different": binding})
+
+
 def test_attribution_reward_needs_disjoint_answers_for_all_options():
     f=_attr_example()
     turns={x[2]:x for x in pr.pairs._attr_changes(f)}
