@@ -12875,6 +12875,62 @@ def read_single_modal_pairs(directory, *, manifest_sha256, partitions, split, op
     return rows
 
 
+def bind_single_modal_prediction(item, forecast):
+    """Join a raw two-way decode to one enrolled occurrence before dispatch to Lean.
+
+    The caller pins the roster, forecast stream and model identity. Recheck
+    both directions here, including cycles and failures. A grammar recovery
+    never changes the recorded model outcome.
+    """
+    row, observations = item["row"], forecast["observations"]
+    text, expected = row["wording"], row["term"]
+    group = row["split"] if item["decision"] == "selected" else "excluded-"+(row["split"] or "unbound")
+    require(group and group == item["group"] and row["id"] == forecast["id"]
+            and forecast["record_sha256"] == sha(wire(item)) and row["source_sha256"] == sha(text.encode())
+            and row["member"] in source.member_names() and row["id"] == row["source"]
+            and type(observations) is dict, "changed single modal enrollment")
+
+    def value(key, source_value):
+        if not source_value:
+            require(key not in observations, "no output for this cycle input")
+            return None
+        record = observations[key]
+        predicted = record.get("value")
+        require(record["input_sha256"] == sha(source_value.encode())
+                and record["generated"] is (record["status"]=="generated") is bool(predicted)
+                and (predicted is None or type(predicted) is str and predicted)
+                and not any(record.get(k, False) is not False
+                            for k in ("target_access", "teacher_forcing", "fallback_used")),
+                "unbound single modal prediction")
+        return predicted
+
+    term, wording = value("encode", text), value("decode", expected)
+    left, right = value("through_lean", term), value("through_prose", wording)
+    forward, reverse = term == expected, wording == text
+    require((not forward or observations["through_lean"] == observations["decode"])
+            and (not reverse or observations["through_prose"] == observations["encode"]),
+            "different response to identical cycle input")
+    checks = dict(forward=forward, reverse=reverse, both=forward and reverse,
+                  through_lean=left==text, through_prose=right==expected,
+                  spelling=bool(term and chain_prose(term)==text),
+                  cycle_without_force=left==text and not forward)
+    status = (inspect_single_modal_prediction(text,term,flags=row["part"][6])["status"]
+              if term else observations["encode"]["status"])
+    require((status=="supported") is forward and forecast["status"] == status
+            and wire(checks)==wire(forecast["checks"]), "changed single modal outcome")
+    if not forward:
+        require(inspect_single_modal_prediction(text,expected,flags=row["part"][6])["supported"],
+                "unbound single modal recovery")
+    emitted = term if forward else expected
+    link = dict(id=row["id"], group=group, decision=item["decision"], split=row["split"],
+                site_sha256=item["site_sha256"], row_sha256=sha(wire(row)), forecast_sha256=sha(wire(forecast)),
+                origin="prediction" if forward else "rule", status=status, checks=checks,
+                text_sha256=row["source_sha256"], term_sha256=sha(emitted.encode()),
+                alternatives=row["choices"][0], assumptions=row["assumptions"], meaning_selected=False,
+                training_allowed=False, source_semantics_verified=False)
+    return dict(row,term=emitted),link
+
+
 def single_modal_development_split(rows):
     return _scope_development_split(rows,_chain_pair,"single-modal-development-v1")
 
@@ -13798,6 +13854,164 @@ def _negative_emit(row, group, decision, outputs):
 
 
 _NEGATIVE_REFERENCE = "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f"
+
+
+# Checkpoint identities refer to one frozen self-supervised comparison. A
+# single-site update is never a replacement for the multi-cue chain model.
+_SINGLE_SELECTION = "3beb0221a7be51d17c4576a84a356da95f47118dff97dd4e402d284489777934"
+_SINGLE_TRAINING = "82d148899fb5283b80baee9e27315b935a25373a052587607915e422648ff154"
+_SINGLE_SYNTHETIC = "c4c5cf4f67bf8d03eb39c78431e3da7f05efbf83ea2f27bb0baa9e5e8aa44c66"
+_SINGLE_MIXES = {"parent":"c9120d69585017b837cd50f76d0ed8818c99ce1302cb2e42b18915a4f6d82c7c",
+                 "large":"3ef118c4587008d8cf03e3c3f1560297b45e62399e64f413010d8664fde7617a"}
+
+
+def _single_input(path, digest):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+    raw = pointer._read(path)
+    require(sha(raw) == digest, "different single modal input "+path.name)
+    return pointer._json(raw)
+
+
+def _single_checkpoint(directory, arm):
+    root = Path(directory).absolute()
+    catalog = _single_input(root/"metrics/selection.json", _SINGLE_SELECTION)
+    name = catalog["winner"] if arm is None else arm
+    require(type(name) is str and name in catalog["attempts"], "unknown single modal checkpoint")
+    return root, name, catalog["attempts"][name]
+
+
+def _single_parent(root):
+    parent = load_paired_release(root, "chain")
+    require(parent["descriptor"]["sha256"] == _NEGATIVE_REFERENCE, "different multi-cue parent")
+    return parent
+
+
+def load_single_modal_checkpoint(directory, *, arm=None):
+    """Read a local single-modal/v1 export. Only model inputs are needed for inference.
+
+    Small models require the release's exact CUDA producer files, even on
+    CPU. The selected update and earlier overlays use the shared parent.
+    """
+    from ...optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_cuda as cuda, autoencoder_paired_copy_adapter as adapter,
+    )
+    root, name, spec = _single_checkpoint(directory, arm)
+    folder = root/"models"/name
+    if name.startswith("single-cuda-"):
+        digest = spec["evidence"]
+        require(digest in (_SINGLE_TRAINING, _SINGLE_MIXES["large"]), "unknown small-model population")
+        pairs = ("680f18ae385782191084bc9066d5ef775c3d3c9c12e04e38597634ebd95c83f2"
+                 if digest==_SINGLE_TRAINING else
+                 _single_input(root/"grammar/large-mix.json", digest)["training_pairs_sha256"])
+        desc = dict(schema=cuda.INITIALIZED,path=str(folder/"candidate.json"),sha256=spec["checkpoint"])
+        model = cuda.load_initialized_update(desc,evidence_sha256=digest,training_pairs_sha256=pairs)
+    else:
+        model = _single_parent(root)
+        if name != "incumbent":
+            model = adapter.load(model,folder/"overlay.json",sha256=spec["checkpoint"],profile="chain")
+    require(model["descriptor"]["sha256"] == spec["checkpoint"]
+            and model["training"]["final_state_sha256"] == spec["weights"], "different single modal weights")
+    return dict(model, profile="chain", single_modal_arm=name)
+
+
+def single_modal_training_data(directory, *, arm=None):
+    """Recover ordered TRAIN pairs and applicable fixed contrasts from pinned public bytes."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
+    root, name, spec = _single_checkpoint(directory, arm)
+    require(name != "incumbent", "incumbent training is separate")
+    receipt = _single_input(root/"training/receipt.json", _SINGLE_TRAINING)
+    require(receipt["train_only"] and receipt["passed"] and not receipt["development_used_for_updates"],
+            "not a checked training cache")
+
+    def load(key):
+        return _single_input(root/"training"/key, receipt["files"][key])
+
+    rows, examples, choices = load("sample.json"), load("examples.json"), load("choices.json")
+    require(len(rows)==receipt["rows"] and all(r["split"]=="train" and len(r["parents"])==1
+            and r["parents"][0]["split"]=="train" for r in rows)
+            and examples==_chain_examples(rows) and len(choices)==receipt["controls"],
+            "different training examples")
+    if spec["evidence"] != _SINGLE_TRAINING:
+        kind = "large" if name.startswith("single-cuda-") else "parent"
+        require(spec["evidence"] == _SINGLE_MIXES[kind], "different grammar mix")
+        mix = _single_input(root/"grammar"/(kind+"-mix.json"), spec["evidence"])
+        controls = _single_input(root/"grammar/receipt.json", _SINGLE_SYNTHETIC)
+        extra = _single_input(root/"grammar/rows.json", controls["sample"])
+        require(mix["cache"] == _SINGLE_TRAINING and mix["grammar"] == _SINGLE_SYNTHETIC
+                and not mix["synthetic_reward"] and controls["synthetic"] and not controls["statutes"]
+                and wire(extra)==wire(single_modal_grammar_examples()), "changed grammar controls")
+        allowed = [r for r in extra if r["modes"][0] not in mix["excluded"]]
+        examples = _chain_examples(rows[:mix["statutes"]]+allowed)
+        ids = {e["id"] for e in examples}
+        choices = [c for c in choices if c["id"] in ids]
+        require(len(ids)==len(examples)==2*len(rows) and len(allowed)==mix["fixtures"]
+                and sha(fb.raw(examples))==mix["training_pairs_sha256"]
+                and sha(fb.raw(choices))==mix["choices_sha256"], "different grammar inputs")
+    return examples, choices
+
+
+def replay_single_modal_training(directory, *, out, budget, arm=None):
+    """Repeat the selected CUDA fit in a fresh directory and compare actual tensors.
+
+    Head and full overlays used reconstruction only. Small models used
+    alignment, reconstruction and a fixed conditional policy weight. A
+    numerical mismatch is returned as such, including across GPU versions.
+    """
+    from ...optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_cuda as cuda, autoencoder_paired_copy_adapter as adapter,
+    )
+    import torch
+
+    root,name,spec = _single_checkpoint(directory,arm)
+    out = Path(out).absolute()
+    require(budget is not None and torch.get_num_threads()==1 and out.resolve()==out and not out.exists()
+            and root not in out.parents and root!=out, "use CUDA, one host thread and a fresh external directory")
+    examples,choices = single_modal_training_data(root,arm=name)
+    original = load_single_modal_checkpoint(root,arm=name)["training"]
+    pairs = sha(cuda.fb.raw(examples))
+    require(pairs==original["training_pairs_sha256"], "wrong training order")
+    if name.startswith("single-cuda-"):
+        require(sha(cuda.fb.raw(choices))==original["choices_sha256"], "wrong checked controls")
+        desc = cuda.cuda_updates(examples,choices,parent_descriptor=None,initialization=original["initialization"],
+            evidence_sha256=spec["evidence"],out=out,epochs=original["epochs"],seed=original["seed"],
+            reward_weight=original["reward_weight"],learning_rate=original["learning_rate"],budget=budget,
+            reward_policy=original["reward_policy"],max_seconds=1100)
+        fitted = cuda.load_initialized_update(desc,evidence_sha256=spec["evidence"],training_pairs_sha256=pairs)
+    else:
+        parent = _single_parent(root)
+        out.mkdir(mode=0o700,parents=True,exist_ok=False)
+        desc = adapter.fit(parent,examples,profile="chain",output=out/"overlay.json",scope=original["scope"],
+                           batch_size=original["batch_size"],epochs=original["epochs"],seed=original["seed"],
+                           learning_rate=original["learning_rate"],budget=budget)
+        fitted = adapter.load(parent,**desc,profile="chain")
+    result = fitted["training"]
+    require(result["training_pairs_sha256"] == pairs and result["initial_state_sha256"]==original["initial_state_sha256"],
+            "different training population or initial state")
+    actual = result["final_state_sha256"]
+    return dict(arm=name,descriptor=desc,examples=len(examples),training_pairs_sha256=pairs,
+                weights=actual,expected_weights=spec["weights"],all_matched=actual==spec["weights"],
+                updates=result.get("steps",result.get("updates")),meaning_selected=False)
+
+
+def predict_single_modal(model, value, direction):
+    """Check the raw model result without using a target to guide decoding.
+
+    Only the plain wording or an independently supplied chain term enters
+    the model. Keep wrong force and changed scope visible even if readable.
+    """
+    require(direction in ("encode","decode") and model.get("single_modal_arm"), "single modal model required")
+    result = predict_paired(model,"chain",value,direction)
+    if result["generated"]:
+        text, term = ((value, result["value"]) if direction=="encode" else
+                      (result["value"], read_paired_term("chain",value)))
+        try:
+            check = inspect_single_modal_prediction(text,term)
+        except ValueError:
+            check = dict(supported=False,status="unsupported_source")
+    else:
+        check = dict(supported=False,status="no_prediction")
+    return dict(result, single_modal_arm=model["single_modal_arm"], cue_check=check,
+                meaning_selected=False, training_allowed=False)
 
 
 def _negative_groups(manifest, groups, sites, decisions):
@@ -16874,20 +17088,21 @@ def _select_device(choice, action, torch):
     return usable
 
 
-def _paired_cuda(stack, directory, torch):
+def _paired_cuda(stack, directory, torch, *, memory_mb=2048):
     """Own the scheduler lease and CUDA budget for this CLI process only."""
     import os
     from ...optimizers.logic_theorem_optimizer import (
         autoencoder_paired_copy_cuda as owner,
         resource_scheduler as scheduler,
     )
+    require(type(memory_mb) is int and memory_mb in (512, 2048), "unknown CUDA allocation")
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True)
     lease = stack.enter_context(scheduler.acquire_resource_lease(
         scheduler.ResourceLane.TRAINER, cpu_slots=1, memory_mb=4608,
-        requires_gpu=True, gpu_memory_mb=2048, timeout=300,
+        requires_gpu=True, gpu_memory_mb=memory_mb, timeout=300,
     ))
-    budget = stack.enter_context(owner.gpu.CudaDeviceBudget(directory))
+    budget = stack.enter_context(owner.gpu.CudaDeviceBudget(directory, budget_bytes=memory_mb << 20))
     info = owner.device_check(torch, torch.device("cuda:0"))
     torch.cuda.reset_peak_memory_stats(0)
     return lease, budget, info
@@ -16906,6 +17121,7 @@ def _paired_cli(argv=None):
                         help="prefer CUDA for inference, score and fit. Historical replay stays on CPU")
     parser.add_argument("--cuda-lock-dir", type=Path, default=Path.cwd(),
                         help="existing shared campaign directory for the CUDA worker lock")
+    parser.add_argument("--single-arm", help="chain only. Use selected or a single-modal/v1 comparison name")
     parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
                         help="effect only, default without this option is the original scale model")
@@ -16965,12 +17181,19 @@ def _paired_cli(argv=None):
     fit.add_argument("--batch-size", type=int, default=16)
     fit.add_argument("--seed", type=int, default=1729)
     fit.add_argument("--output", type=Path, required=True)
+    single_replay = sub.add_parser("replay-single", help="repeat one single-site training recipe on CUDA")
+    single_replay.add_argument("--output",type=Path,required=True)
     args = parser.parse_args(argv)
     directory, profile = args.model_dir, args.profile
     stack = ExitStack()
     try:
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
+        single = args.single_arm is not None or args.action == "replay-single"
+        single_arm = None if args.single_arm == "selected" else args.single_arm
+        if single:
+            require(profile=="chain" and extra is None and args.action in ("encode","decode","roundtrip","replay-single")
+                    and not getattr(args,"reading",None), "choose one single modal checkpoint and chain input")
         stage = args.finite_arm
         require(args.finite_arm is None or profile=="finite","--finite-arm expects --profile finite")
         require(args.action!="development" or profile=="finite","development expects --profile finite")
@@ -17015,9 +17238,14 @@ def _paired_cli(argv=None):
         import torch
         torch.set_num_threads(1)
         budget = None
-        if _select_device(args.device, args.action, torch):
-            lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch)
-        if args.action == "replay-feedback":
+        train_single = args.action == "replay-single"
+        use_gpu = _select_device(args.device, "fit" if train_single else args.action, torch)
+        require(not train_single or use_gpu, "replay-single requires CUDA")
+        if use_gpu:
+            lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch, memory_mb=512 if single else 2048)
+        if train_single:
+            result = replay_single_modal_training(directory,out=args.output,budget=budget,arm=single_arm)
+        elif args.action == "replay-feedback":
             require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
             result = replay_effect_feedback(directory,out=args.output)
         elif args.action=="development":
@@ -17041,7 +17269,8 @@ def _paired_cli(argv=None):
                 previous=extra, feedback_arm=arm, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
                 learning_rate=args.learning_rate, seed=args.seed, scope=args.scope, budget=budget)
         else:
-            state = (load_finite_checkpoint(directory,arm=stage) if profile=="finite" and extra is None else
+            state = (load_single_modal_checkpoint(directory,arm=single_arm) if single else
+                     load_finite_checkpoint(directory,arm=stage) if profile=="finite" and extra is None else
                      load_paired_release(directory, profile, overlay=extra, feedback_arm=arm))
             if budget is not None:
                 from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
@@ -17112,21 +17341,23 @@ def _paired_cli(argv=None):
                     text = pointer._read(args.input_file.absolute(),bound=131072).decode()
                     if args.action != "decode":
                         text = text.removesuffix("\n")
-                result = predict_paired(state, profile, text, "decode" if args.action == "decode" else "encode",
-                                        reading=getattr(args,"reading",None))
+                direction = "decode" if args.action == "decode" else "encode"
+                result = (predict_single_modal(state,text,direction) if single else
+                          predict_paired(state,profile,text,direction,reading=getattr(args,"reading",None)))
                 if origin is not None:
                     result["source"] = origin
                 if args.action != "decode" and result["generated"]:
-                    if args.lean_out is not None:
+                    if args.lean_out is not None and (not single or result["cue_check"]["supported"]):
                         data = standalone_lean(profile, result["value"]).encode()
                         with args.lean_out.open("xb") as f:
                             f.write(data)
                         result["lean_file_sha256"] = sha(data)
                     if args.action == "roundtrip":
-                        result["reverse"] = predict_paired(state, profile, result["value"], "decode")
-                        if profile in ("negative","citation","finite"):
+                        result["reverse"] = (predict_single_modal(state,result["value"],"decode") if single else
+                                             predict_paired(state,profile,result["value"],"decode"))
+                        if single or profile in ("negative","citation","finite"):
                             result["wording_exact"] = result["reverse"].get("value")==text
-                            if profile in ("citation","finite"):
+                            if single or profile in ("citation","finite"):
                                 result["roundtrip_and_cues"] = result["wording_exact"] and result["cue_check"]["supported"]
                 if saved_negative is not None or saved_citation is not None or saved_finite is not None:
                     result["saved_wording_exact"] = (result["generated"] and
@@ -17142,6 +17373,7 @@ def _paired_cli(argv=None):
         return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
                      and result.get("all_matched",True) and result.get("roundtrip_and_cues",True)
                      and (saved_citation is saved_finite is None or result.get("saved_wording_exact",False))
+                     and (not single or train_single or result["cue_check"]["supported"])
                      and (profile not in ("citation","finite") or result.get("cue_check",{}).get("supported",True))) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))

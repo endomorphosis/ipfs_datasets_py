@@ -433,6 +433,99 @@ def test_single_modal_reconstruction_does_not_hide_force_or_bearer_errors():
         p.single_modal_hypothesis(sentence,flags=True)
 
 
+def test_single_modal_evidence_recomputes_force_and_preserves_a_failed_cycle():
+    row = _one_site("No clerk is required to file the notice.")
+    item = dict(row=row,group="train",decision="selected",site_sha256="3"*64)
+    text, term = row["wording"], row["term"]
+    def observation(source, response):
+        return dict(input_sha256=p.sha(source.encode()), generated=True, status="generated", value=response)
+    def forecast(guess):
+        correct = guess==term
+        obs = dict(encode=observation(text,guess),decode=observation(term,text),
+                   through_lean=observation(guess,text),through_prose=observation(text,guess))
+        return dict(id=row["id"],record_sha256=p.sha(p.wire(item)),observations=obs,
+                    checks=dict(forward=correct,reverse=True,both=correct,spelling=True,through_lean=True,
+                                through_prose=correct,cycle_without_force=not correct),
+                    status="supported" if correct else "different_force")
+    good = forecast(term)
+    assert p.bind_single_modal_prediction(item,good)[1]["origin"] == "prediction"
+    wrong = term.replace(".negativeRequired",".obligation")
+    assert wrong != term and p.chain_prose(wrong)==text
+    bad = forecast(wrong)
+    emitted,link = p.bind_single_modal_prediction(item,bad)
+    assert emitted == row and link["origin"] == "rule" and not link["checks"]["forward"]
+    assert link["checks"]["cycle_without_force"] and bad["observations"]["encode"]["value"]==wrong
+    with pytest.raises(ValueError):
+        p.bind_single_modal_prediction(item,dict(bad,checks=good["checks"]))
+    with pytest.raises(ValueError):
+        p.bind_single_modal_prediction(dict(item,group="validation"),good)
+    for k,v in (("input_sha256","0"*64),("fallback_used",True),("generated",False)):
+        changed = forecast(wrong)
+        changed["observations"]["encode"][k] = v
+        with pytest.raises(ValueError):
+            p.bind_single_modal_prediction(item,changed)
+    with pytest.raises(ValueError):
+        p.bind_single_modal_prediction(item,dict(good,observations=dict(good["observations"],
+                                         through_prose=bad["observations"]["through_prose"])))
+
+
+def test_single_modal_release_keeps_selection_closed_and_preserves_a_wrong_force(tmp_path, monkeypatch):
+    catalog = dict(winner="winner",attempts={"winner":dict(checkpoint="1"*64)})
+    path = tmp_path/"metrics/selection.json"
+    path.parent.mkdir()
+    path.write_bytes(p.wire(catalog))
+    monkeypatch.setattr(p,"_SINGLE_SELECTION",p.file_sha(path))
+    assert p._single_checkpoint(tmp_path,None)[1]=="winner"
+    with pytest.raises(ValueError):
+        p._single_checkpoint(tmp_path,"../wrong")
+    path.write_bytes(p.wire(dict(catalog,winner="other")))
+    with pytest.raises(ValueError):
+        p._single_checkpoint(tmp_path,None)
+    with pytest.raises(ValueError):
+        p.replay_single_modal_training(tmp_path,out=tmp_path/"out",budget=None)
+    assert not (tmp_path/"out").exists()
+    text = "No clerk is required to file the notice."
+    term = _one_site(text)["term"]
+    wrong = term.replace(".negativeRequired",".obligation")
+    model = dict(single_modal_arm="selected")
+    def generate(obj, profile, value, direction):
+        assert obj is model and profile=="chain" and value in (text,wrong)
+        return dict(generated=True,value=wrong if direction=="encode" else text)
+    monkeypatch.setattr(p,"predict_paired",generate)
+    for direction,x,goal in (("encode",text,wrong),("decode",wrong,text)):
+        got = p.predict_single_modal(model,x,direction)
+        assert got["generated"] and got["value"]==goal and not got["meaning_selected"]
+        assert not got["cue_check"]["supported"] and got["cue_check"]["status"]=="different_force"
+    monkeypatch.setattr(p,"predict_paired",lambda *a:dict(generated=False))
+    assert p.predict_single_modal(model,text,"encode")["cue_check"]["status"]=="no_prediction"
+    with pytest.raises(ValueError):
+        p.predict_single_modal({}, text, "encode")
+
+
+def test_single_modal_cli_never_exports_an_unbound_prediction(tmp_path,monkeypatch,capsys):
+    pytest.importorskip("torch")
+    text = "No clerk is required to file the notice."
+    term = _one_site(text)["term"]
+    wrong = term.replace(".negativeRequired",".obligation")
+    monkeypatch.setattr(p,"load_single_modal_checkpoint",lambda *a,**k:dict(single_modal_arm="test"))
+    output = tmp_path/"term.lean"
+    opts = ["--model-dir",str(tmp_path),"--profile","chain","--single-arm","selected","--device","cpu"]
+    request = opts+["roundtrip","--input",text,"--lean-out",str(output)]
+    for value,success in ((wrong,False),(term,True)):
+        def decode(state,profile,x,direction):
+            return dict(generated=True,value=value if direction=="encode" else text)
+        monkeypatch.setattr(p,"predict_paired",decode)
+        assert p._paired_cli(request)==int(not success)
+        data = p.json.loads(capsys.readouterr().out)
+        assert data["wording_exact"] and data["roundtrip_and_cues"] is success
+        assert output.exists() is success
+    assert output.read_text()==p.standalone_lean("chain",term)
+    with pytest.raises(SystemExit):
+        p._paired_cli(opts+["replay-single","--output",str(tmp_path/"invalid")])
+    with pytest.raises(SystemExit):
+        p._paired_cli(opts+["--overlay","x","--overlay-sha256","a"*64,"decode","--input",term])
+
+
 def test_single_modal_grammar_fixtures_are_closed_and_have_no_corpus_address():
     rows = p.single_modal_grammar_examples()
     assert len(rows) == len({r["wording"] for r in rows}) == 192
