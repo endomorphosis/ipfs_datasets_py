@@ -1,5 +1,7 @@
 # Current handoff
 
+Read [the cross-family modal example](guides/uscode_source_coordinates.md#check-a-modal-reading-across-five-logics) before consuming IPFSLogic 0.4.0. `RuleWitness` separates an obligation from an actual event. `RuleBridge` exposes the facts needed for Datalog, F-logic, TDFOL, DCEC and TLA to agree on one reading. The two readers and the Lean certificate emitter preserve actor and negation alternatives and an exact text inverse. Keep the definition use and revision checks with this package. The [pointer decoder](guides/uscode_source_coordinates.md#check-unmarked-clause-decisions) checks a guessed operation on a single unmarked input against the inverse grammar. Its training payoff requires the complete move and proof-backed row. Keep the 1,759 review positions separate from the earlier training cache. A pending review or a unique spelling cannot supply a fact about legal meaning.
+
 ## Recheck definition answers after a change of evidence
 
 [Definition revision in Lean](guides/uscode_source_coordinates.md#recheck-a-definition-after-evidence-changes)

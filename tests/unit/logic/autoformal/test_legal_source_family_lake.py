@@ -3913,7 +3913,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 671 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 810 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4010,7 +4010,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 671, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 810, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4060,3 +4060,37 @@ def test_lean_logic_library_includes_cached_translation_and_credit():
         assert imports and all(s.replace(".", "/") + ".lean" in pinned for s in imports)
     guards = (root / "Tests/Feedback.lean").read_text(encoding="utf-8").splitlines()
     assert sum(s.startswith("#guard ") for s in guards) >= 37
+
+
+def test_lean_logic_library_includes_conditional_modal_bridges():
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    version = tomllib.loads(files["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 4, 0)
+    root = Path(gate.__file__).parent / "lean"
+    exports = set(files["IPFSLogic.lean"].splitlines())
+    queries = set(files["Tests/Axioms.lean"].splitlines())
+    for module in ("Partial", "Modal", "Modality", "ModalMeaning", "RuleBridge", "RuleWitness", "Pointer", "DefinitionRevision"):
+        assert f"IPFSLogic/USCode/{module}.lean" in files
+        assert f"import IPFSLogic.USCode.{module}" in exports
+    for goal in (
+        "Partial.unique", "Modal.cannotOmit", "Modal.conditionalInterpretation",
+        "Modality.unresolvedExactly", "Modal.cannotInferBan", "RuleBridge.position",
+        "RuleBridge.eventThroughClass", "RuleBridge.intention", "RuleBridge.idealTransition",
+        "RuleWitness.idealRecord", "RuleWitness.doesNotFollow",
+        "Pointer.draft", "Pointer.validate", "Pointer.paidDraft", "Pointer.factored",
+        "Pointer.incomplete", "Pointer.lostCut", "Pointer.realized", "Pointer.backwards",
+    ):
+        assert f"#print axioms IPFSLogic.USCode.{goal}" in queries
+    for rel in ("Tools/InspectModal.lean", "Tools/InspectModality.lean", "Tools/EmitModal.lean", "Tests/Modal.lean",
+                "Tools/ScorePointers.lean", "Tools/RunPointers.lean", "Tests/Pointer.lean"):
+        body = (root / rel).read_text(encoding="utf-8")
+        imports = [s[7:] for s in body.splitlines() if s.startswith("import ")]
+        assert imports and all(s.replace(".", "/") + ".lean" in files for s in imports)
+        if rel == "Tests/Modal.lean":
+            assert sum(s.startswith("#guard ") for s in body.splitlines()) >= 52
+            assert "#print axioms IPFSLogic.Tests.ModalCases.observedIsNotIdeal" in body
+        if rel == "Tests/Pointer.lean":
+            assert sum(s.startswith("#guard ") for s in body.splitlines()) >= 55
+            assert "#print axioms IPFSLogic.Tests.PointerCases.paidWhole" in body

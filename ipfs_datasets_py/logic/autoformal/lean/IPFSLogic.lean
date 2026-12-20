@@ -47,3 +47,10 @@ import IPFSLogic.USCode.Reward
 import IPFSLogic.USCode.DefinitionRollout
 import IPFSLogic.USCode.DefinitionUse
 import IPFSLogic.USCode.DefinitionRevision
+import IPFSLogic.USCode.Partial
+import IPFSLogic.USCode.Modal
+import IPFSLogic.USCode.Modality
+import IPFSLogic.USCode.ModalMeaning
+import IPFSLogic.USCode.RuleBridge
+import IPFSLogic.USCode.RuleWitness
+import IPFSLogic.USCode.Pointer

@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Trace a modal expression through five Lean logics](docs/guides/uscode_source_coordinates.md#check-a-modal-reading-across-five-logics). The example distinguishes ideal and observed events. The source readers preserve competing interpretations for review.
+
 [Check reversible readings and proof feedback in Lean](docs/guides/uscode_source_coordinates.md#check-reversible-readings-and-proof-feedback-in-lean). The source loader includes the typed readings, conditional interpretations and bounded credit rules. The guide separates reconstruction evidence from legal review.
 
 [Check each logic family in Lean](docs/guides/uscode_source_coordinates.md#test-each-catalog-family-through-the-lean-entry-point) with a named example for each of 40 catalog IDs. The guide lists the assumptions and limits of each fragment.

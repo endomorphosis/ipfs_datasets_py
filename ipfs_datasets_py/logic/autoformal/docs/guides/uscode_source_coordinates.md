@@ -1,5 +1,97 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check a modal reading across five logics
+
+The Lean library in `lean/` contains the syntax, alternative interpretations and proofs. Start with `IPFSLogic/USCode/RuleWitness.lean`. The example “Each worker must file the record.” uses two histories. The worker files the record in the ideal history. In the observed history the worker never files it. The example proves a duty, a possible transition, and the absence of an actual filing. Its interpretations and facts are part of the example. They provide no evidence about a particular statute.
+
+### Follow one reading
+
+1. `Modal.forward` proposes a packet for one lowercase `shall`, `must` or `may` head. A single head can have an immediate `not`. The packet keeps the preceding lines, condition, quantifier with its original case, proposed actor, head, negation, interrupting comma and payload. For example, “The board shall not, without consent, disclose the data.” preserves the comma before the intervening phrase. The action key contains the qualification. Its scope still requires interpretation.
+2. `Modal.fromText`, `fromTerm` and `soleEncoding` connect the partial forward reader and the independent inverse. Accepted terms reparse. Changing a term while retaining the exact source is impossible in this grammar. Changing a condition, actor or action can still produce a valid term for a different input. Check the original occurrence and its edition separately.
+3. `Modality.Mode.readings` keeps the complete list of alternatives for the selected surface mode. It covers nine cue spellings including three passive expressions. The passive reading library has its own parser. For `may not` this profile retains prohibition, lack of permission and permission to omit. Under the stated ideal-world semantics the first two coincide. The third need not imply prohibition. The model in `Modal.cannotInferBan` permits both doing and omitting the action. A blocked negative header yields no choices.
+4. The sorted formula in `Modal.statement` retains applicability as an antecedent. The binder controls whether the formula ranges over a class or uses a referent. `Modal.toSorted` proves agreement between the temporal deontic first-order formula and its interpretation. Meanings for predicates such as class membership, acting, and applicability are model inputs. Future, descriptive or reported uses may need entirely different readings.
+5. `RuleBridge.Review` requires evidence of the selected formula, scope and nonexemption. A positive Datalog derivation and an explicit applicability link make these facts available. `Bearer` transports membership through an F-logic hierarchy with an explicit link to the class. `Alignment` identifies the agent's ideal alternatives, event and positions with the interpretation. The DCEC results for effects and intention need an evolution law and initiation evidence, or knowledge and an adoption policy, respectively. The TLA result for permission requires an event equivalence and yields a visible step on an ideal behavior. Stuttering cannot supply the witness.
+
+### Run the checks locally
+
+Use the pinned Lean 4.34.1 toolchain in an authorized local checkout. The two readers below take UTF-8 records separated by a single NUL with no trailing separator. Terms use tab-separated fields and may contain newlines. `open/` rows give reasons for deferral. Partition those out before inversion. Here two synthetic records both parse.
+
+```sh
+cd ipfs_datasets_py/logic/autoformal/lean
+lake build IPFSLogic
+lake env lean Tests/Axioms.lean
+lake env lean Tests/Modal.lean
+lake env lean Tests/Pointer.lean
+TMPDIR="$(mktemp -d)" || exit 1
+printf '%s\0%s' 'Each worker must file the record.' 'No person may file.' > "$TMPDIR/sentences.bin"
+lake env lean --run Tools/InspectModal.lean parse "$TMPDIR/sentences.bin" "$TMPDIR/terms.bin"
+lake env lean --run Tools/InspectModal.lean invert "$TMPDIR/terms.bin" "$TMPDIR/recovered.bin"
+cmp "$TMPDIR/sentences.bin" "$TMPDIR/recovered.bin"
+lake env lean --run Tools/InspectModality.lean terms "$TMPDIR/terms.bin" "$TMPDIR/choices.bin"
+```
+
+To specialize the proofs, supply just the accepted sentences, their canonical terms and a file with one distinct canonical natural-number rank per line. Run `lake env lean --run Tools/EmitModal.lean sentences.bin terms.bin ranks.txt Cases.lean` and then `lake env lean Cases.lean` on a bounded batch. Check each named axiom report. The program emits the source equation, term equation, alternatives, sorted interpretation and conditional event bridge per rank. The last statement requires a supported choice, independent review evidence, an addressed subject and an event alignment. For empty alternatives there is no witness to its choice premise.
+
+The local release checks use the same compiler with a private workspace and a serial dependency build. The merged package covers 55 modules and 810 distinct axiom queries, including all 507 public library theorems. `Tests/Modal.lean` adds 52 guards and two axiom queries. Keep the catalog, prior contract, feedback and definition checks available. These tests have different scopes.
+
+### Reconcile the evidence
+
+The input release is [justicedao/ipfs_uscode at 91ca1838](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). An input position here is a span in a pending review list. There can be several spans per section and repeated text at distinct positions. Development and reserved positions were withheld. The review subset supplies no training authorization.
+
+| Review result | Positions |
+| --- | ---: |
+| One reading within the profile | 1,659 |
+| Two or three alternatives | 89 |
+| Reversible term without a supported reading | 11 |
+| No packet proposed by this reader | 72,605 |
+| Total inspected | 74,364 |
+
+The independent inverse reconstructed all 1,759 accepted source positions from terms alone, covering 1,731 distinct strings. The proposals include 759 positions still marked for integrity review. The cue table agreed on 37,323 frozen comparisons from the prior Python surface profile at Git revision `4ba00e9488220ffe4ad2670626ec7b6c677cb092`. That comparison exercises the supplied headers and cues. It does not certify subject segmentation, all Unicode casing, untested scope choices or legal meaning. The comparison record digest is `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. Keep those hypotheses separate from the earlier [training proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d483b936e0e854cb360aca93a21227efae5025a1/experiments/20261220-ipfs-uscode-lean-readings-v1).
+
+The [conditional proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/47ab21dde393f8d57bef834e4023da8d4c6544e3/experiments/20261220-ipfs-uscode-modal-bridge-v1) retains the separate 51-module proof build. Its 8,795 applications use five named checks per position. The public package also includes the parallel definition work and the pointer decoder. Keep their build identities separate.
+
+### Check unmarked clause decisions
+
+`IPFSLogic.USCode.Pointer` decodes a move from a single input and one direction.
+A move chooses a key and a sequence of UTF-8 byte offsets. For a passive
+sentence the three offsets end the condition, quantified subject and cue.
+For a class sentence the seven offsets separate the eight fields of
+`Predication.Packet`. Equal offsets represent empty fields. On the return
+path the input is the term alone and the cut list is empty.
+Keys 0 through 79 use the predicate and sign order of `Choice`.
+The remaining keys choose one of six class readings for encoding or one
+of fourteen verb and negation combinations for decoding.
+
+`draft` can return an invalid proposal. Use `validate` for a reversible result.
+The two directions are checked by `forwards` and `backwards`. The proof
+`factored` equates scoring a validated output with looking up the supervised
+key, cuts and presentation. Even if an altered output is reversible for a
+different sentence, that alone cannot earn points for this occurrence.
+The required cache entry binds its full text, term, source, position, context
+and proof identity. A caller must check real cache provenance before
+constructing a reference. Shape and field presence alone cannot establish it.
+
+Run the following synthetic example from the Lean directory after building.
+The seven cuts pick the subject, positive assertion and ambiguous classification.
+The last field of the result is a UTF-8 term. Each move has four fields
+separated by NUL bytes. Results have two fields, a status word and output
+bytes. A rejection carries no output.
+
+```sh
+work="$(mktemp -d)" || exit 1
+printf '%s\0%s\0%s\0%s' encode 84 '0,4,10,14,14,14,22' 'The filing is complete.' > "$work/in.bin"
+lake env lean --run Tools/RunPointers.lean "$work/in.bin" "$work/out.bin"
+tr '\000' '\n' < "$work/out.bin"
+```
+
+`Tools/ScorePointers.lean` uses the same six-field stamped inputs as
+`Tools/ScoreReadings.lean` and writes a row per direction. It returns the
+one matched key and cuts with six presentation rewards. Every other
+move scores zero. After checking the cache, all 2,204 supervised moves
+for 1,102 training pairs produced the exact expected output with the
+reference unavailable to the rendering call. This measures representability.
+It leaves prediction accuracy, interpretation and generalization open.
+
 ## Check reversible readings and proof feedback in Lean
 
 The Lean project under `logic/autoformal/lean` owns the executable grammars, interpretation functions, correspondence theorems and conditional credit calculation. The pinned library snapshot from `legal_source_family_lake.lean_logic_sources()` includes all module sources, the aggregate proof audit and the Lake files. Standalone examples and tools ship next to the library. With the matching installed Lean 4.34.1 toolchain, work from a private copy of this folder.
