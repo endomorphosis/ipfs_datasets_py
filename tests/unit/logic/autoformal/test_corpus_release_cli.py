@@ -11016,6 +11016,7 @@ def retained_grouped_corpus_projection(source_bound_physical_multi_use_packet):
         instance_identity_profile=preparation_options["instance_identity_profile"],
         definition_application_profile=preparation_options["definition_application_profile"])
     receipt["toolchain"] = manifest["toolchain"]
+    receipt["executed_project_sha256"] = manifest["file_sha256"]
     units = manifest["units"]
     coverage = {
         "toolchain": manifest["toolchain"],
@@ -11406,6 +11407,7 @@ def test_retained_corpus_requires_the_independently_replayed_upstream_and_applic
             project, control["admission"], instance_identity_profile=options["instance_identity_profile"],
             definition_application_profile=profile, source_bound=True)
         receipt["toolchain"] = project["toolchain"]
+        receipt["executed_project_sha256"] = project["file_sha256"]
         release._require_retained_corpus_manifest_binding(project, receipt)
         return receipt
 
@@ -11425,10 +11427,28 @@ def test_retained_corpus_requires_the_independently_replayed_upstream_and_applic
     wrong_argument = deepcopy(manifest)
     replacement = wrong_argument["definition_applications"][0]["replacement_records"][0]
     replacement["target_argument"] = "anotherFictionalRole"
-    alternatives = {
-        "selected occurrence from a different norm": retained_binding(wrong_occurrence),
-        "replacement argument absent from the reviewed use": retained_binding(wrong_argument),
-    }
+    application_error = "retained checked corpus application differs"
+    source_error = "retained checked corpus source files differ from the replayed preservation project"
+    alternatives = [
+        ("selected occurrence from a different norm", retained_binding(wrong_occurrence), application_error),
+        ("replacement argument absent from the reviewed use", retained_binding(wrong_argument), application_error),
+    ]
+    realization_files = dict(realization.files)
+    child_module = next(unit["instance_module"] for unit in upstream["units"] if unit["child_family"] == "tdfol")
+    child_path = child_module.replace(".", "/") + ".lean"
+    original_lake_path = "definition-realization-original-lakefile.txt"
+    assert manifest["file_sha256"]["lakefile.toml"] != upstream["file_sha256"]["lakefile.toml"]
+    assert manifest["file_sha256"][original_lake_path] == upstream["file_sha256"]["lakefile.toml"]
+    for path in (child_path, original_lake_path):
+        changed = deepcopy(manifest)
+        # The offered project's source inventory can agree with its own
+        # receipt even though one prepared preservation file has changed.
+        changed["file_sha256"][path] = hashlib.sha256(
+            (realization_files[path] + "\n").encode("utf-8")).hexdigest()
+        alternatives.append((f"source drift in {path}", retained_binding(changed), source_error))
+    missing_original_lake = deepcopy(manifest)
+    del missing_original_lake["file_sha256"][original_lake_path]
+    alternatives.append(("original Lake companion omitted", retained_binding(missing_original_lake), source_error))
     observed = []
     accepted = []
 
@@ -11444,11 +11464,11 @@ def test_retained_corpus_requires_the_independently_replayed_upstream_and_applic
         with pytest.raises(release.ReleaseCoordinatorError, match="different preservation project"):
             release._require_retained_checked_corpus_context(
                 record, {**receipt, "upstream_manifest": different}, context)
-        for label, alternative in alternatives.items():
+        for label, alternative, error_message in alternatives:
             try:
                 release._require_retained_checked_corpus_context(record, alternative, context)
             except release.ReleaseCoordinatorError as error:
-                assert "retained checked corpus application differs" in str(error)
+                assert error_message in str(error)
             else:
                 accepted.append(label)
 

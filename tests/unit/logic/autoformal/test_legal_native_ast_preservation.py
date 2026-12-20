@@ -1486,6 +1486,60 @@ def test_mixed_preservation_replays_both_complete_unselected_retained_alternativ
     assert all(value is False for value in meta["authority"].values())
 
 
+@pytest.mark.parametrize("alternative", [0, 1])
+def test_mixed_preservation_checks_retained_detail_roles_independently(
+        mixed_preservation_fixtures, mixed_retained_preservation_reports, alternative):
+    fixtures = mixed_preservation_fixtures
+    row = mixed_retained_preservation_reports[alternative]
+    prepared = _prepare_mixed_preservation(row)
+    files = dict(prepared.files)
+    manifest_value = manifest(prepared)
+    semantics_path, instance_path = (
+        module.replace(".", "/") + ".lean" for module in manifest_value["expected_modules"][1:3])
+    detail_roles = next(item["roles"] for item in row["request"]["argument_roles"]
+                        if item["symbol"] == "Detail")
+    assert detail_roles == ["detailing_authority", "detailed_personnel", "detail_frame", "time_index"]
+    assert '⟨"Detail", ["detailing_authority", "detailed_personnel", "detail_frame", "time_index"]⟩' in files[instance_path]
+
+    domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("slice",)}
+    expected = {"detailing_authority": 0, "detailed_personnel": 1,
+                "detail_frame": "event", "time_index": "slice"}
+    default_atoms = fixtures._mixed_atoms(0)
+
+    def atoms(name, arguments, ambient):
+        if name == "Detail":
+            return dict(arguments) == expected
+        if name == "Member":
+            return dict(arguments)["counted_personnel"] == 1
+        return default_atoms(name, arguments, ambient)
+
+    def permission(operator, body, ambient):
+        return operator == "P" and body(ambient)
+
+    # The same ordered typed arguments and the same formula have different
+    # truth when only the two Object role labels in Detail are exchanged.
+    exchanged = deepcopy(row)
+    for record in (exchanged["request"], exchanged["report"]):
+        roles = next(item["roles"] for item in record["argument_roles"] if item["symbol"] == "Detail")
+        roles[0], roles[1] = roles[1], roles[0]
+    assert fixtures._mixed_both_truths(row, domains, atoms, permission) is True
+    assert fixtures._mixed_both_truths(exchanged, domains, atoms, permission) is False
+
+    semantics = files[semantics_path]
+    prefix, source = semantics.split("\ndef mixedRoleDenote ", 1)
+    adapter, atom = prefix.split("\ndef mixedSourceRoleAtom ", 1)
+    adapter, zipper = adapter.split("\ndef mixedRoleInterpretation ", 1)[1].split("\ndef mixedSourceRolePairs ", 1)
+    source_predicate = source.split("  | .predicate ", 1)[1].split("  | .equality ", 1)[0]
+    assert "((mixedRoles roles name).zip values)" in adapter
+    assert "mixedRoles" not in atom + source_predicate, "one swapped lookup would alter both sides of the proof"
+    assert "roles.find? (fun row => row.name == name)" in atom
+    assert "      | _ :: _ => none" in zipper and "      | [] => none" in zipper
+    assert "Option.casesOn (mixedSourceRolePairs row.roles values) False" in atom
+    assert "atoms name pairs t" in atom
+    assert "mixedSourceRoleAtom atoms roles name (mixedArguments environment variables) t" in source_predicate
+    assert _validate_mixed_preservation(row, prepared) == prepared
+
+
 @pytest.mark.parametrize("amount", [0, 3, 4])
 def test_mixed_preservation_keeps_existing_cap_and_permission_countermodels(
         mixed_preservation_fixtures, mixed_retained_preservation_reports, amount):

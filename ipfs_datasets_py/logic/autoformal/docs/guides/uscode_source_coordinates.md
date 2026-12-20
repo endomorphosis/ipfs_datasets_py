@@ -4840,6 +4840,9 @@ different operations.
    separately. During rendering, `concise=True` charges one bit per word
    beyond the shortest available spelling. The alternatives must retain
    the same roles, including negation.
+   In the forward direction, `length_normalized=True` divides each complete
+   log probability by its tokenizer length including EOS. Keep the raw
+   scores and parser choice for comparison. An exact tie abstains.
 3. Use `guard_clause_wordings` with a separately retained index for exact
    reconstruction. This is a lossless storage control, with up to four
    choices. Do not feed that index to a blind decoder.

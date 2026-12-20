@@ -1291,8 +1291,8 @@ def test_case_retention_requires_exact_validation_roster(damage):
                    validation_rows=validation, validation_observations=observations)
 
 
-@pytest.mark.parametrize("preserved", [False, True])
-def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, preserved):
+@pytest.mark.parametrize("case", ("both-swap", "retained", "encode-swap", "decode-swap"))
+def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, case):
     import sys
     from types import SimpleNamespace
 
@@ -1322,14 +1322,21 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, p
         name = model["name"]
         split = "train" if rows is train else "validation"
         result = _checkpoint_metrics(train_exact=int(name == "checked"))[split]
-        positive = int(name == "checked" and not preserved)
-        if split == "validation":
-            result["counts"] = dict.fromkeys(pr._VALIDATION_RETENTION_COUNTS, int(ablation is None))
+        positive = int(name == "checked" and case != "retained")
+        directional = case in ("encode-swap", "decode-swap")
+        direction = case.removesuffix("-swap") + "_exact"
+        base = set() if directional else set(pr._VALIDATION_RETENTION_COUNTS)
         result["rows"] = [
-            _validation_observation(record, set(pr._VALIDATION_RETENTION_COUNTS)
-                                    if ablation is None and index == positive else set())
+            _validation_observation(record, base if ablation is None and index == positive else set())
             for index, record in enumerate(rows)
         ]
+        if split == "validation":
+            if directional and ablation is None:
+                result["rows"][positive][direction] = True
+            result["counts"] = dict.fromkeys(
+                pr._VALIDATION_RETENTION_COUNTS, int(not directional and ablation is None))
+            for field in ("encode_exact", "decode_exact"):
+                result["counts"][field] = sum(row[field] for row in result["rows"])
         return result
 
     parent = {"checkpoint": {"name": "parent"}, "weights": "parent-weights", "variant": "source"}
@@ -1346,8 +1353,8 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, p
     report = pr.train_matched(None, out=output, epochs=1, partitions=object(), manifest_sha256="a" * 64,
                               report_path=tmp_path / "parent.json", report_sha256="b" * 64,
                               evidence_sha256="c" * 64)
-    assert report["schema"] == "legal-uslm-checked-translation-update/v3"
-    assert report["selected"] == ("checked" if preserved else "parent")
+    assert report["selected"] == ("checked" if case == "retained" else "parent")
+    assert report["schema"] == "legal-uslm-checked-translation-update/v4"
     stored = pr._pinned(output / "checked-validation.json", report["arms"]["checked"]["validation"]["sha256"])
     assert [item["id"] for item in stored["rows"]] == [record["id"] for record in validation]
     assert splits == ["train", "validation"] and trained == [0.0, 0.5]
@@ -1361,6 +1368,9 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, p
     (3, "parent", True, False, None),
     (3, "checked", False, False, None),
     (3, "checked", True, True, None),
+    pytest.param(4, "parent", True, "encode-swap", None, id="v4-refuses-encode-swap"),
+    pytest.param(4, "checked", False, "decode-swap", None, id="v4-rejects-saved-decode-swap-winner"),
+    pytest.param(4, "checked", True, True, None, id="v4-retains-directions"),
     pytest.param(3, "checked", True, True, ("checked", "seconds", 101.5), id="changed-duration"),
     pytest.param(3, "checked", True, True, ("checked", "updates", 14), id="changed-update-count"),
     pytest.param(3, "checked", True, True, ("checked", "schedule_sha256", "wrong"), id="changed-schedule"),
@@ -1396,10 +1406,14 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
         "settings": settings, **pr.pairs._LIMITS,
     }
     arms, states, metrics = {}, {}, {}
+    directional = preserved in ("encode-swap", "decode-swap")
     for name in ("parent", "matched", "checked", "blend"):
         arms[name] = arm = _checkpoint_metrics(train_exact=int(name == "checked"))
         counts = arm["validation"]["counts"]
-        counts.update(dict.fromkeys(counts, int(name != "checked" or version == 3)))
+        counts.update(dict.fromkeys(counts, int(not directional and (name != "checked" or version >= 3))))
+        if version == 4:
+            counts.update(encode_exact=int(not directional or preserved == "encode-swap"),
+                          decode_exact=int(not directional or preserved == "decode-swap"))
         arm.update(descriptor={"name": name, "sha256": name}, weights=name + "-weights",
                    feedback={"updates": 4, "schedule_sha256": "same-schedule"})
         states[name] = {"final_state_sha256": arm["weights"]}
@@ -1407,12 +1421,14 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
             arm[split].update(checkpoint_weights_sha256=arm["weights"],
                               teacher_forced=arm[split].get("teacher_forced", {}))
             observations = [{"id": rows[0]["id"]}]
-            if split == "validation" and version == 3:
-                positive = int(name == "checked" and not preserved)
+            if split == "validation" and version >= 3:
+                positive = int(name == "checked" and (directional or not preserved))
                 observations = [
-                    _validation_observation(row, set(counts) if index == positive else set())
+                    _validation_observation(row, set(counts) if index == positive and not directional else set())
                     for index, row in enumerate(validation)
                 ]
+                if directional:
+                    observations[positive][preserved.removesuffix("-swap") + "_exact"] = True
             data = metrics[name, split] = {**arm[split], "rows": observations}
             path = tmp_path / f"{name}-{split}.json"
             path.write_bytes(pr.wire(data))
@@ -1420,7 +1436,7 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     for name, weight in (("matched", 0.0), ("checked", 0.5)):
         states[name].update(arms[name]["feedback"], **settings, choices_sha256=choice_hash, reward_weight=weight)
     states["blend"].update(control="matched", treatment="checked", coefficient=0.5)
-    if version == 3:
+    if version >= 3:
         for name in ("matched", "checked"):
             recorded = {"initial": {"nll": 0.9}, "final": {"nll": 0.8}, "seconds": 1.5}
             states[name].update(recorded)
@@ -1469,13 +1485,14 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     else:
         with pytest.raises(ValueError, match="replaced selection or parent"):
             pr._select_frozen(None, fitted=tmp_path, fitted_sha256=pin, **options)
-        assert loads == (["blend", "checked", "matched", "parent"] if version == 3 else [])
+        assert loads == (["blend", "checked", "matched", "parent"] if version >= 3 else [])
     assert splits == ["train", "validation"]
 
 
 @pytest.mark.parametrize(("version", "change", "accepted"), [
     (3, "swap", False), (3, "counts", False), (3, "likelihood", False),
     (3, "timing", True), (2, "swap", True),
+    (4, "swap", False), (4, "timing", True),
 ])
 def test_frozen_evaluation_keeps_its_selected_validation_predictions(
     tmp_path, monkeypatch, version, change, accepted,

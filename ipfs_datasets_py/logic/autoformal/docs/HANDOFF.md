@@ -16731,3 +16731,59 @@ The restored CPU and CUDA fits returned the same top three examples within each 
 All 442 selected local tests passed. The [checkpoint backup](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/338c4d6e7eeda22acd0b8018a4894dd2aa729215)
 contains the two fixture fits and was verified by readback. Current
 independent retrieval judgments for the statutory pilot remain pending.
+
+### Bind archived compiler inputs to the signed preservation project
+
+Retained checked-corpus replay joins original source digests to the
+independently replayed preservation project. It checks the original Lake
+configuration at the companion path because realization supplies a new
+entry point. Plain and modal signed fictional controls reproduced six
+false acceptances involving a changed child, a changed companion, or a
+missing companion. Those controls and the positive grouped review-order
+replay passed after the fix. All three tests replayed signed fictional
+archives in Python.
+
+### Preserve each reconstruction direction during proof-feedback selection
+
+New V4 matched feedback reports retain the parent's exact forward and
+reverse successes by case. A replacement must keep those successes on
+the same validation rows before accessing the reserved evaluation. Two
+same-count swaps reproduced the prior false selections, and 36 focused
+tests passed. Historical V1–V3 reports replay under their original rules.
+The retained eight-case V3 run had seven exact forward and eight exact
+reverse outputs. The original winner kept these successes.
+
+### Compare forward guard rankings at a fixed grammar
+
+The forward suffix-guard ranker has an opt-in EOS-inclusive mean score.
+Raw totals and the parser choice remain available, and an exact adjusted
+tie abstains. The default scorer and reverse word cost retain their
+existing behavior. The two new fictional controls cover a lost negation
+and a tie. This selection policy needs independent held-out evaluation.
+
+### Verify full target capacity for all three retrieval layouts
+
+Two tokenizer-only runs produced identical bytes for all nine fixed
+fictional inputs. The longest BM25 source used 4,035 of 4,096 source
+positions and reserved 7,665 of 8,192 total positions. The complete
+references used 2,006, 2,481 and 3,138 tokens including BOS and EOS.
+Each one-token-short target refused, as did both leakage controls.
+The target-free producer tokens and separate scorer capacities are
+retained. Generation and legal acceptance require their own evidence.
+
+### Check role order with an independent source denotation
+
+Mixed preservation reads the original predicate-role row independently
+of the lowered formula's role lookup. It requires a role for every
+argument. The generated project keeps the original lowered body. An
+unused-variable lint option is scoped to that body, whose uniform time
+binder otherwise produces editor hints in native proof diagnostics.
+
+Installed Lean 4.34.1 checked two unreviewed authored §7214 hypotheses
+and three fictional cases covering obligation, permission and prohibition.
+All 25 declarations had empty axiom dependencies. Swapping two roles
+only in the lowering adapter failed both directions of the role theorem.
+The other four declarations in the mutated project kept their empty
+axiom reports. The native lease closed. The local suite passed 104 mixed
+Python checks and a separate signed fictional graph-join check. The
+authored hypotheses remain pending statutory review.
