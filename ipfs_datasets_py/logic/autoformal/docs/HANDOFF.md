@@ -1,5 +1,15 @@
 # Current handoff
 
+## Judge all four directions of naming reconstruction in Lean
+
+[The decoder checks](guides/uscode_source_coordinates.md#check-a-decoder-against-independent-naming-choices)
+reuse the definition scorer and add a bounded naming grammar. A self-cycle
+can preserve a wrong mode or subject. Compare both direct outputs with
+their independent references as well as checking the two cycles. The
+exercise generator separates proofs of alignment from proofs rejecting
+missing and reversed choices. Use only independently checked, eligible
+training examples for any comparison. Legal interpretation stays open.
+
 ## Require the selected interpretation on both naming routes
 
 [The Lean comparison](guides/uscode_source_coordinates.md#compare-two-readings-of-a-naming-clause)
