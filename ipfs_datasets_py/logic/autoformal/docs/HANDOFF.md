@@ -63,6 +63,12 @@ inputs. Its [training record](TRAINING_HISTORY.md#definition-reconstruction-and-
 separates strategy choice from spelling and legal interpretation.
 Keep the finite synthetic comparison separate from source coverage.
 
+The guide also shows how to use the frozen weights with
+[`--definition-context`](guides/uscode_source_coordinates.md#keep-the-exact-wording-around-a-definition).
+The [paired scores and conditional conflicts](TRAINING_HISTORY.md#definition-readings-with-retained-context)
+separate copied spelling, predicted handles, graph binding and proof
+coverage. Preserve both readings and the three unsupported projections.
+
 ## Read or reproduce the CUDA modal releases
 
 The [passage guide](guides/uscode_source_coordinates.md#preserve-the-boundaries-of-adjacent-modal-cues)

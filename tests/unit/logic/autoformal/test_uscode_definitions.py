@@ -865,6 +865,125 @@ def _link_node(name,node,*,reading=None,link=None,lookup="tomato",gap=None):
                 lookup=lookup,gap=gap,targets=[],target=None)
 
 
+@pytest.mark.parametrize("body", ["a fruit or a vegetable", "tomato or a pear", "the “red” variety"])
+def test_quoted_frame_to_conditional_definition(tmp_path, body):
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as fb, uscode_roundtrip as rt
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+
+    text = f"The term “tomato” shall mean {body};"
+    ctx, meta, h = example(tmp_path, text, trailing="Only during harvest.")
+    routing = u._candidates(ctx, meta["archive_sha256"], u._attachments(tmp_path, meta["members"][0]))
+    pieces = list(u._body_parts(ctx, routing))
+    term = d._term_part(h, text, pieces, [h], {}, "residual")
+    (part,) = pieces
+    term.update(
+        sequence=0,
+        terminal=h["id"],
+        chain=[],
+        numbered=None,
+        scope_key=0,
+        owner_key=0,
+        label_key=0,
+        body_key=0,
+        interpretation="equivalence",
+        slot_values=dict(body="b0", context="c0", head="h0", origin="n0", reading="equivalence", target="t0"),
+    )
+    term["frame_fact"] = contrast._slot_frame("occ0", term["slot_values"])[0]
+    head, cue = term["head"], term["cue"]
+    native = d._tsv(
+        "T",
+        term["id"],
+        term["node"],
+        term["owner"] or 0,
+        head["utf8_start"],
+        head["utf8_end"],
+        head["text"],
+        cue["utf8_start"],
+        cue["utf8_end"],
+        cue["text"],
+        term["phrase"],
+        term["frame_fact"],
+    )
+    preds = {}
+    for label, reading in d._readings(body, 0, len(body)).items():
+        surface, roles = rt._definition_context(text, label)
+        lean = rt._located_term(surface, rt.definition_term(*roles, inner_quotes=True))
+        key = f"{ctx.key}:{part[5]}/" + label
+        preds[label] = (
+            dict(
+                id=key,
+                occurrence=term["id"],
+                reading=label,
+                wording=text,
+                normalized=text,
+                operator=roles[0],
+                mode=roles[2],
+                split=term["split"],
+                sequence=0,
+                references=0,
+                context=list(surface),
+                term=lean,
+            ),
+            dict(id=key, proof="data" if label == "opaque" else "direct", roles=[lean, text, text, lean]),
+        )
+    result = fb.located_definition_record(
+        ctx, meta, term, part=part, observation=native, predictions=preds, toolchain="leanprover/lean4:v4.34.1"
+    )
+    unit = fb.located_definition_unit([result], 2)
+    assert result["reading_conditional"] and result["gaps"] and not result["meaning_selected"]
+    assert len(unit["locations"]) == len(preds) == len(unit["expected"].splitlines())
+    assert "applicable → " in unit["source"] and "guarded_meaning" in fb.located_definition_prelude()["source"]
+    for loc in unit["locations"]:
+        declaration = unit["source"].splitlines()[loc["line"] - 1]
+        assert u.sha(rt._emitted_term("definition_context", declaration).encode()) == loc["term_sha256"]
+        assert not loc["meaning_selected"]
+    if body.startswith("tomato"):
+        assert not unit["locations"][1]["paths"] and not unit["locations"][1]["instance"]
+        assert unit["locations"][1]["status"] == "unsupported_reflexive_component"
+    if body.startswith("a fruit"):
+        assert len(unit["comparisons"]) == 1 and unit["comparisons"][0]["witnesses"]
+        assert unit["locations"][1]["selected"] == "direct"
+        assert any(x["minimal_conflicts"] for x in result["comparison"]["conditional"])
+    for change in (
+        dict(frame="a" * 64),
+        dict(terminal="elsewhere"),
+        dict(meaning_selected=True),
+        dict(selector="exclusion"),
+    ):
+        with pytest.raises(ValueError):
+            d.project_located_definition(ctx, meta, dict(term, **change), part=part, observation=native)
+    with pytest.raises(ValueError):
+        d.project_located_definition(ctx, meta, term, part=part, observation=native + b"partial")
+    if len(result["readings"]) == 2 and result["readings"][1]["status"] == "candidate":
+        swapped = deepcopy(result)
+        swapped["readings"][0]["graph"] = result["readings"][1]["graph"]
+        with pytest.raises(ValueError, match="different scoped definition graph"):
+            fb.located_definition_unit([swapped], 2)
+    for what in ("code", "reverse", "comparison", "binding", "frame", "receipt", "hypothesis", "term", "formula"):
+        other = deepcopy(result)
+        x = other["readings"][0]
+        if what == "receipt":
+            other["frame_observation_sha256"] = "0" * 64
+        if what == "hypothesis":
+            other["hypothesis_sha256"] = "0" * 64
+        if what == "term":
+            x["graph"]["records"][-1]["symbol"] = "D" + "0" * 64
+        if what == "formula":
+            x["fol"]["printed"] = "unsupported"
+        if what == "code":
+            x["lean"] += "\n#check True"
+        if what == "reverse":
+            x["prediction"]["roles"][2] = "mistake"
+        if what == "comparison":
+            other["comparison"]["observations"].pop()
+        if what == "binding":
+            x["occurrences"][0]["symbol"] = "D" + "0" * 64
+        if what == "frame":
+            other["frame"] = "0" * 64
+        with pytest.raises(ValueError):
+            fb.located_definition_unit([other], 2)
+
+
 def test_term_chain_keeps_direction_and_detects_cycles(tmp_path):
     x = _frame_fixture(tmp_path,'The term “produce” has the meaning given the term “tomato” in section 17.',
                        reference="section 17")

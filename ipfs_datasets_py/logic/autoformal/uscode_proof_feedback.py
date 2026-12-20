@@ -1453,6 +1453,389 @@ def definition_prediction_unit(rows, index):
     return dict(module=name, paths=targets, source="".join(code)), joins
 
 
+def located_definition_prelude():
+    """Extend the common definition semantics with exact orthography and explicit applicability."""
+    name = "USCodeLocatedDecoder"
+    ns = "LegalNativeAstPreservation.DefinitionDecoder"
+    src = (
+        "import USCode\nimport USCodeDefinitionDecoder\nimport USCodeMeanings\nnamespace "
+        + ns
+        + "\nset_option autoImplicit false\nopen Definition Phrase\n"
+    )
+    src += (
+        pairs._SURFACE_DEF_LEAN
+        + r"""
+def Located.direction (q : Located) : USCodeMeanings.Direction :=
+  match q.clause with
+  | equivalent .. => .equivalence
+  | includesClass .. => .inclusion
+  | excludesClass .. => .exclusion
+
+def Located.complement (q : Located) : Phrase :=
+  match q.clause with
+  | equivalent _ p | includesClass _ p | excludesClass _ p => p
+
+def Located.cue (q : Located) : String :=
+  match q.direction with
+  | .equivalence => if q.shallForm then "shall mean" else "means"
+  | .inclusion => if q.shallForm then "shall include" else "includes"
+  | .exclusion => if q.shallForm then "shall not include" else "does not include"
+
+def Located.body (q : Located) : String :=
+  match q.complement with
+  | literal a => a
+  | bothOf a b => a ++ " and " ++ b
+  | eitherOf a b => a ++ " or " ++ b
+
+def Located.pieces (q : Located) : List String :=
+  [q.before, "“", (namesOf q.clause).1, "” ", q.cue,
+    if q.space then " " else "", q.body, q.after]
+
+def Located.reconstruct (q : Located) : String := String.join q.pieces
+
+def Located.guarded {E A : Type} (q : Located) (m : Names) (i : Interpretation E A)
+    (t : Nat) (applicable : Prop) : Prop :=
+  ∀ x : E, USCodeMeanings.Conditional applicable q.direction
+    (i.atom m.head.2 [x] t) (holds i m q.complement x t)
+
+theorem guarded_meaning {E A : Type} (q : Located) (m : Names) (i : Interpretation E A)
+    (t : Nat) (applicable : Prop) :
+    q.guarded m i t applicable ↔ (applicable → means i m q.clause t) := by
+  cases q with
+  | mk _ _ _ _ clause =>
+    cases clause <;> exact ⟨fun h a x => h x a, fun h x a => h a x⟩
+#print axioms guarded_meaning
+
+theorem guarded_lower {E A : Type} (q : Located) (m : Names) (i : Interpretation E A)
+    (t : Nat) (applicable : Prop) (ok : bound m q.clause) :
+    q.guarded m i t applicable ↔
+    (applicable → denote i (lower m q.clause ok) emptyEnvironment t) := by
+  have same := semantic_roundtrip i t m q.clause ok
+  exact (guarded_meaning q m i t applicable).trans
+    ⟨fun h a => same.mpr (h a), fun h a => same.mp (h a)⟩
+#print axioms guarded_lower
+
+theorem uncertain_scope {E A : Type} (q : Located) (m : Names) (i : Interpretation E A)
+    (t : Nat) (applicable : Prop) (off : ¬ applicable) : q.guarded m i t applicable :=
+  fun _ a => (off a).elim
+#print axioms uncertain_scope
+
+end LegalNativeAstPreservation.DefinitionDecoder
+"""
+    )
+    return dict(
+        module=name,
+        source=src,
+        paths={ns + "." + k: name + ".lean" for k in ("guarded_meaning", "guarded_lower", "uncertain_scope")},
+    )
+
+
+def definition_decoder_prelude():
+    """Use exactly the decoder imported by the combined controls and prediction library."""
+    ns = "LegalNativeAstPreservation.DefinitionDecoder"
+    name = "USCodeDefinitionDecoder"
+    return dict(
+        module=name,
+        source=pairs._DEFINITION_LEAN + "end " + ns + "\n",
+        paths={ns + "." + k: name + ".lean" for k in ("semantic_roundtrip", "well_scoped")},
+    )
+
+
+def _located_reader(name):
+    return (
+        "import "
+        + name
+        + "\nopen "
+        + name
+        + " LegalNativeAstPreservation.DefinitionDecoder\n"
+        + r"""
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (keys,q) in packets do
+      let op := match q.direction with
+        | .equivalence => "equivalence"
+        | .exclusion => "exclusion"
+        | .inclusion => "inclusion"
+      let (shape,a,b) := match q.complement with
+        | .literal a => ("atom",a,"")
+        | .bothOf a b => ("all",a,b)
+        | .eitherOf a b => ("any",a,b)
+      h.putStrLn (String.intercalate "\t" (keys ++
+        [(namesOf q.clause).1,q.cue,q.body,op,shape,a,b,q.reconstruct]))
+  IO.println "checked located definitions"
+"""
+    )
+
+
+def located_definition_record(ctx, manifest, ledger, *, part, observation, predictions, toolchain):
+    """Prepare one occurrence with both its unsupported and supported readings. Local data only."""
+    from . import uscode_definitions as d
+
+    row = d.project_located_definition(ctx, manifest, ledger, part=part, observation=observation)
+    row.update(frame_observation_sha256=sha(observation), part=list(part), ledger=ledger)
+    require(list(predictions) == [x["name"] for x in row["readings"]], "missing or reordered local prediction")
+    for x in row["readings"]:
+        item, pred = predictions[x["name"]]
+        x.update(input=item, prediction=pred)
+        if x["status"] == "candidate":
+            _, src, instance = d._preservation(x, toolchain)
+            x.update(preservation=instance, lean=src)
+        _located_binding(row, x)
+    return row
+
+
+def _located_binding(record, reading):
+    """Compare four independent directions against the original assertion and exact text."""
+    from . import uscode_definitions as d
+    from . import legal_source_definition_bridge_v2 as bridge
+
+    ledger, part = record["ledger"], record["part"]
+    label = reading["name"]
+    row, pred = reading["input"], reading["prediction"]
+    key = record["address"] + "/" + label
+    words = "".join(part[8:11])
+    require(type(pred["roles"]) is list and len(pred["roles"]) == 4, "incomplete prediction")
+    term = pred["roles"][0]
+    require(
+        record["term_sha256"] == sha(wire(ledger))
+        and record["id"] == ledger["id"] == row["occurrence"]
+        and row["id"] == pred["id"] == key
+        and row["reading"] == label
+        and row["wording"] == row["normalized"] == words
+        and row["term"] == term
+        and pred["roles"] == [term, words, words, term]
+        and record["address"] == f"{ledger['member']}:{ledger['block']}:{ledger['part'][0]}"
+        and ledger["part"] == [part[5], part[5] + len(words)]
+        and ledger["flags"] == part[6]
+        and ledger["kind"] == part[7]
+        and record["frame"] == ledger["frame"]
+        and record["gaps"] == ledger["gaps"]
+        and row["split"] == record["split"] == ledger["split"]
+        and row["sequence"] == ledger["sequence"]
+        and row["references"] == len(ledger["references"]) == record["reference_count"]
+        and record["reading_conditional"] is True
+        and all(record[k] is False for k in d._LIMITS),
+        "different source, reading or prediction",
+    )
+    context, core = pairs.parse_located_definition(term)
+    op, head, mode, parts = pairs.parse_definition_term(core, inner_quotes=True)
+    cue = ledger["cue"]["text"]
+    require(
+        list(context) == row["context"]
+        and pairs.located_definition_prose(term) == words
+        and (op, head, mode) == (row["operator"], ledger["head"]["text"], row["mode"])
+        and record["operator"] == ledger["selector"] == d._OPERATORS[cue] == op
+        and ledger["phrase"] == pairs._DEF_JOIN[mode].join(parts)
+        and (mode == "atom") == (label == "opaque")
+        and label in ("opaque", "coordinated")
+        and pred["proof"] in (("data",) if mode == "atom" else pairs._PROOF_CHOICES),
+        "changed text, choice or direction",
+    )
+    symbols = ["D" + bridge.digest({"scope": ledger["frame"], "literal": v, "arity": 1}) for v in [head, *parts]]
+    if head in parts:
+        require(
+            reading["status"] == "unsupported_reflexive_component"
+            and "preservation" not in reading
+            and "graph" not in reading,
+            "reflexive reading credited",
+        )
+    else:
+        require(
+            reading["status"] == "candidate"
+            and [k["symbol"] for k in reading["occurrences"]] == symbols
+            and [k["span"]["text"] for k in reading["occurrences"]] == [head, *parts]
+            and d.reconstruct(reading)["operator"] == op
+            and d.reconstruct(reading)["body"]["op"] == mode
+            and reading["preservation"]["operator"] == op
+            and reading["preservation"]["fol_sha256"] == sha(wire(reading["fol"]))
+            and reading["preservation"]["tdfol_sha256"] == sha(wire(reading["tdfol"])),
+            "different native symbols or formula",
+        )
+    return key, op, head, mode, parts, symbols
+
+
+def located_definition_unit(records, number):
+    """Compile one pinned local graph block, counting each distinct native formula once.
+
+    Only the local output of project_located_definition followed by _preservation is
+    eligible for native preparation. Literal-only readings remain visible in the TSV.
+    """
+    import re
+    from . import uscode_definitions as d
+
+    require(
+        type(number) is int and 1 <= number <= 9999 and 1 <= len(records) <= 256,
+        "bounded definition unit required",
+    )
+    module = f"USCodeLocated{number:04d}"
+    header = ["import USCode", "import USCodeLocatedDecoder", "set_option autoImplicit false"]
+    native, paths = {}, {}
+    lines = [
+        "namespace " + module,
+        "open LegalNativeAstPreservation LegalNativeAstPreservation.DefinitionDecoder",
+        "open LegalNativeAstPreservation.DefinitionDecoder.Phrase LegalNativeAstPreservation.DefinitionDecoder.Definition",
+    ]
+    observations, locations, packets, comparisons = [], [], [], []
+    seen = set()
+
+    def put(name):
+        require(name not in paths, "duplicate definition theorem")
+        paths[name] = module + ".lean"
+
+    for record in records:
+        d._validate_located_graph(record)
+        ledger = record["ledger"]
+        require(
+            wire(d.compare_readings(record["readings"])) == wire(record["comparison"]),
+            "different conditional witnesses",
+        )
+        current = []
+        for reading in record["readings"]:
+            key, op, head, mode, parts, symbols = _located_binding(record, reading)
+            require(key not in seen, "duplicate located declaration")
+            seen.add(key)
+            pred = reading["prediction"]
+            term = pred["roles"][0]
+            escaped = re.sub(pairs._LIST_STR, lambda m: pairs._list_literal(json.loads(m[0])), term)
+            decl = "def emitted : Located := " + escaped
+            require(pairs._emitted_term("definition_context", decl) == term, "different emitted definition")
+            namespace = "Prediction" + sha(wire([key, term, record["hypothesis_sha256"]]))
+            lines.extend(["namespace " + namespace, decl])
+            meta = [
+                key,
+                ledger["id"],
+                str(ledger["sequence"]),
+                ledger["frame_fact"],
+                *map(str, record["part"][1:8]),
+            ]
+            result = d._tsv(
+                *meta,
+                head,
+                ledger["cue"]["text"],
+                ledger["phrase"],
+                op,
+                mode,
+                parts[0],
+                parts[1] if len(parts) > 1 else "",
+                pred["roles"][1],
+            )
+            observations.append(result)
+            loc = dict(
+                id=key,
+                module=module,
+                namespace=namespace,
+                line=len(lines),
+                term_sha256=sha(term.encode()),
+                source_sha256=sha(pred["roles"][1].encode()),
+                readback_sha256=sha(result),
+                prediction_sha256=sha(wire(pred)),
+                status=reading["status"],
+                instance=None,
+                graph_cid=None,
+                paths=[],
+                selected=None,
+                meaning_selected=False,
+            )
+            locations.append(loc)
+            packets.append("([" + ", ".join(map(pairs._list_literal, meta)) + "], " + namespace + ".emitted)")
+            if reading["status"] != "candidate":
+                lines.append("end " + namespace)
+                continue
+            info = reading["preservation"]
+            # Never splice a stored source fragment into executable Lean without regeneration.
+            _, source, verified = d._preservation(reading, "leanprover/lean4:v" + TOOLCHAIN)
+            require(info == verified and source == reading["lean"], "unbound preservation source")
+            name = info["instance"]
+            require(
+                re.fullmatch("LegalNativeAstPreservation[.]Instance[a-f0-9]{64}", name)
+                and reading["lean"].startswith("namespace " + name + "\n")
+                and reading["lean"].endswith("end " + name + "\n"),
+                "invalid preservation instance",
+            )
+            current.append(name)
+            if name not in native:
+                native[name] = (info, sha(reading["lean"].encode()))
+                header.append(reading["lean"].rstrip("\n"))
+                for claim in info["theorems"]:
+                    put(claim)
+            require(native[name] == (info, sha(reading["lean"].encode())), "different body for same instance")
+            items = [
+                "(" + pairs._list_literal(w) + ', "' + v + '")'
+                for w, v in zip([head, *parts], symbols, strict=True)
+            ]
+            third = "none" if len(items) == 2 else "some " + items[2]
+            lines.extend(
+                [
+                    "def mapping : Names := ⟨" + items[0] + ", " + items[1] + ", " + third + "⟩",
+                    "theorem roles_bound : bound mapping emitted.clause := Eq.refl _",
+                    "theorem term_bound : lower mapping emitted.clause roles_bound = "
+                    + name
+                    + ".typedNativeAst := Eq.refl _",
+                ]
+            )
+            labels = ["roles_bound", "term_bound"]
+            goal = (
+                " {E A : Type} (i : Interpretation E A) (t : Nat) (applicable : Prop) :\n    emitted.guarded mapping i t applicable ↔ (applicable → "
+                + name
+                + ".formula_0 i t) :=\n  "
+            )
+            lines.extend(
+                (
+                    "theorem bridge"
+                    + goal
+                    + "by\n    have same := "
+                    + name
+                    + ".denotation_matches_native i t\n    exact (guarded_lower emitted mapping i t applicable roles_bound).trans\n      ⟨fun h a => same.mp (h a), fun h a => same.mpr (h a)⟩"
+                ).splitlines()
+            )
+            labels.append("bridge")
+            if mode != "atom":
+                lines.extend(
+                    (
+                        "theorem direct" + goal + "(guarded_meaning emitted mapping i t applicable).trans Iff.rfl"
+                    ).splitlines()
+                )
+                labels.append("direct")
+            lines.append("end " + namespace)
+            for label in labels:
+                goal_name = module + "." + namespace + "." + label
+                put(goal_name)
+                loc["paths"].append(goal_name)
+                lines.append("#print axioms " + goal_name)
+            loc.update(
+                instance=name,
+                graph_cid=reading["graph"]["snapshot"]["record_cid"],
+                selected=("bridge" if mode == "atom" else pred["proof"]),
+            )
+        require(
+            1 <= len(current) <= 2 and len(current) == len(record["comparison"]["alternatives"]),
+            "lost native reading",
+        )
+        if len(current) == 2:
+            code, witnesses = d._contrast_proofs(record, current)
+            header.append(code.rstrip("\n"))
+            for w in witnesses:
+                put(w["theorem"])
+            comparisons.append(dict(id=record["id"], instances=current, witnesses=witnesses))
+    lines.extend(
+        ["def packets : Array (List String × Located) := #[" + ",\n  ".join(packets) + "]", "end " + module, ""]
+    )
+    prefix = "\n".join(header) + "\n"
+    offset = prefix.count("\n")
+    for loc in locations:
+        loc["line"] += offset
+    return dict(
+        module=module,
+        source=prefix + "\n".join(lines),
+        paths=paths,
+        reader=_located_reader(module),
+        expected=b"".join(observations),
+        locations=locations,
+        comparisons=comparisons,
+        message="checked located definitions\n",
+    )
+
+
 def _definition_choices(stage, contrasts):
     """Reconstruct contrast streams in the *original* local alphabet, once per train ID."""
     choices = []

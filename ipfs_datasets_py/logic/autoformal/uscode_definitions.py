@@ -339,10 +339,6 @@ def _class_axiom(operator, op, occurrences):
 
 def lower_reading(ctx, record, name):
     """Project a grounded candidate without converting inclusion into a biconditional."""
-    from . import legal_source_definition_bridge_v2 as bridge, legal_family_routes as routes
-    from ..TDFOL import tdfol_core as t
-    from ..intent_ir.formalize.modal_projections import _ast
-
     text, head, cue = ctx.row["text"], record["head"], record["cue"]
     operator, reading = record["operator"], record["readings"][name]
     require(record["id"] == ctx.key + ":" + str(head["char_start"])
@@ -353,9 +349,21 @@ def lower_reading(ctx, record, name):
             and head["char_end"] < cue["char_start"]
             and _readings(text, cue["char_end"]+1, len(text)-1)[name] == reading, "unbound definition reading")
 
+    return _lower_unary(text, record, name)
+
+
+def _lower_unary(text, record, name):
+    """Shared lowering after the caller has checked the applicable coordinate profile."""
+    from . import legal_source_definition_bridge_v2 as bridge, legal_family_routes as routes
+    from ..TDFOL import tdfol_core as t
+    from ..intent_ir.formalize.modal_projections import _ast
+
+    head, cue = record["head"], record["cue"]
+    operator, reading = record["operator"], record["readings"][name]
+
     def literal(span, *, head=False):
         a, b = span["char_start"], span["char_end"]
-        require(span == _span(text, a, b) and (span == record["head"] if head else a > cue["char_end"]),
+        require(span == _span(text, a, b) and (span == record["head"] if head else a >= cue["char_end"]),
                 "stale definition atom")
         return span["text"]
 
@@ -486,8 +494,6 @@ def compare_readings(projections):
 
 def candidate_graph(ctx, manifest, record, projection):
     """Bind parser choices to auditable occurrences, never infer APPLIES_WITHIN."""
-    from . import corpus_definition_adapter_v2 as adapter, corpus_graph
-
     require(projection["status"] == "candidate", "no graph for unsupported readings")
     raw, version, whole = ctx.bind(manifest)
     require(sha(ctx.row["text"].encode()) == record["text_sha256"] and ctx.member == record["member"]
@@ -496,12 +502,19 @@ def candidate_graph(ctx, manifest, record, projection):
                 "body": record["readings"][projection["name"]]}
             and all(s["scope_key"] == record["frame"] for s in projection["symbols"].values()),
             "graph source or projection mismatch")
+    hashes = dict(expected_raw_sha256=sha(raw), extracted_text=ctx.row["text"],
+                  expected_extracted_sha256=record["text_sha256"])
+    return _bound_graph(version, whole, record, projection, hashes)
+
+
+def _bound_graph(version, whole, record, projection, hashes):
+    from . import corpus_definition_adapter_v2 as adapter, corpus_graph
+
     occurrences = [whole]
     for part in [record["cue"], *(v["span"] for v in projection["occurrences"])]:
-        require(part == _span(ctx.row["text"], part["char_start"], part["char_end"]), "graph coordinate drift")
+        require(part == _span(hashes["extracted_text"], part["char_start"], part["char_end"]), "graph coordinate drift")
         occurrences.append(u.corpus_source.build_source_occurrence(
-            version, expected_raw_sha256=sha(raw), extracted_text=ctx.row["text"],
-            expected_extracted_sha256=record["text_sha256"], start_char=part["char_start"],
+            version, **hashes, start_char=part["char_start"],
             end_char=part["char_end"], start_utf8=part["utf8_start"], end_utf8=part["utf8_end"]))
     all_ids = [o["record_cid"] for o in occurrences]
     require(len(all_ids) == len(set(all_ids)), "repeated source occurrence")
@@ -4389,6 +4402,179 @@ def _context_cell(a,b):
     body = (0 if a["body_key"] is None or b["body_key"] is None else
             1 if a["terminal"]==b["terminal"] else 2 if a["body_key"]==b["body_key"] else 3)
     return scope,body,a["interpretation"],b["interpretation"]
+
+
+def project_located_definition(ctx, manifest, term, *, part, observation):
+    """Bind a quote inside one ledger part and retain all of its unresolved context.
+
+    This profile never recasts an incomplete part as a gap-free whole-block definition.
+    The conclusion is conditional on completing the surrounding text and choosing the reading.
+    """
+    require(isinstance(observation, bytes), "expected a native term observation")
+    r = _located_hypothesis(ctx, manifest["archive_sha256"], term, part=part, frame_sha256=sha(observation))
+    text, op, key, start = ctx.row["text"], r["operator"], r["id"], term["part"][0]
+    readings = [_lower_unary(text, r, k) for k in r["readings"]]
+    comparison = compare_readings(readings)
+    for item in readings:
+        if item["status"] == "candidate":
+            item["graph"] = candidate_graph(ctx, manifest, r, item)
+    return dict(
+        id=key,
+        address=f"{ctx.key}:{start}",
+        hypothesis_sha256=sha(wire(r)),
+        term_sha256=sha(wire(term)),
+        frame=r["frame"],
+        member=ctx.member,
+        split=r["split"],
+        operator=op,
+        gaps=r["gaps"],
+        reading_conditional=True,
+        body_predicates_opaque=True,
+        reference_count=len(term["references"]),
+        scope_status=r["scope"]["status"],
+        readings=readings,
+        comparison=comparison,
+        **_LIMITS,
+    )
+
+
+def _located_hypothesis(ctx, archive, term, *, part, frame_sha256):
+    from . import legal_relational_contrast as contrast
+
+    text = ctx.row["text"]
+    verb, head = term["cue"], term["head"]
+    a, b = head["char_start"], head["char_end"]
+    c, d = verb["char_start"], verb["char_end"]
+    i, j = term["range"]
+    start, stop = term["part"]
+    op = term["selector"]
+    key = f"{ctx.key}:{a}"
+    scope = term["scope"]
+    address = scope["node"] if scope["status"] == "literal_scope_hypothesis" else "isolated:" + key
+    frame = sha(wire(dict(member=ctx.member, address=address, archive=archive)))
+    require(
+        term["frame"] == frame and 0 <= start < a < b < c < d <= i < j < stop <= len(text)
+        and ctx.member == term["member"]
+        and ctx.row["block"] == term["block"]
+        and term["id"] == key
+        and ctx.row["node"] == term["node"]
+        and ctx.row["sha256"] == sha(text.encode()) == term["block_sha256"]
+        and (term["block"], term["node"], term["owner"] or 0) == tuple(part[:3])
+        and (start, term["flags"], term["kind"]) == tuple(part[5:8])
+        and text[start:stop] == "".join(part[8:11])
+        and not term["other_heads"]
+        and not term["gap"]
+        and not term["chain"]
+        and not term["numbered"]
+        and term["terminal"] == key
+        and all(term[k] is False for k in _LIMITS)
+        and re.fullmatch(r"[a-f0-9]{64}", term["frame"]),
+        "wrong located definition",
+    )
+    matches = list(_CUE.finditer(text, start, stop))
+    suffix = _MEANING_SUFFIX.search(text, start, stop)
+    require(
+        len(matches) == 1
+        and matches[0].span("cue") == (c, d)
+        and matches[0].span("curly") == (a, b)
+        and verb == _span(text, c, d)
+        and head == _span(text, a, b)
+        and text[b:c] == "” "
+        and text[i:j] == term["phrase"]
+        and op == term["interpretation"] == _OPERATORS.get(verb["text"])
+        and op is not None
+        and suffix
+        and text[d:i] in (" ", "")
+        and (d < i or text[i] in ",:")
+        and text[j:stop] in (".", " .", ";", "; and", "; or")
+        and head["text"].casefold() != text[i:j].casefold(),
+        "unbound definition cue or body",
+    )
+    seq = term["sequence"]
+    slots = dict(
+        body="b" + str(term["body_key"]),
+        context="c" + str(term["scope_key"]),
+        head="h" + str(term["label_key"]),
+        origin="n" + str(term["owner_key"]),
+        reading=op,
+        target="t" + str(seq),
+    )
+    fact, _ = contrast._slot_frame("occ" + str(seq), slots)
+    require(
+        slots == term["slot_values"]
+        and fact == term["frame_fact"]
+        and frame_sha256
+        == sha(_tsv(
+            "T",
+            key,
+            term["node"],
+            term["owner"] or 0,
+            head["utf8_start"],
+            head["utf8_end"],
+            head["text"],
+            verb["utf8_start"],
+            verb["utf8_end"],
+            verb["text"],
+            term["phrase"],
+            fact,
+        )),
+        "different native term or frame",
+    )
+    return dict(term, operator=op, text_sha256=term["block_sha256"], readings=_readings(text, i, j))
+
+
+def _validate_located_graph(record):
+    """Rebuild the declared source graph from sealed occurrences and both native projections.
+
+    This reopens a locally prepared packet. The caller still authenticates its external
+    manifest, original XML and frame observation. The raw JSON projection is not embedded.
+    """
+    term = record["ledger"]
+    choices = record["readings"]
+    require(
+        type(choices) is list
+        and choices
+        and choices[0]["name"] == "opaque"
+        and choices[0]["status"] == "candidate",
+        "absent literal definition",
+    )
+    version, whole = choices[0]["graph"]["records"][:2]
+    archive, _, member = version["source_id"].partition("/")
+    text = whole["span_text"]
+    digest = term["block_sha256"]
+    ctx = u.Context(
+        member=member, row=dict(text=text, sha256=digest, block=term["block"], node=term["node"]), path=()
+    )
+    hashes = dict(
+        expected_raw_sha256=version["raw_artifact"]["sha256"],
+        extracted_text=text,
+        expected_extracted_sha256=digest,
+    )
+    u.corpus_source.validate_source_occurrence(whole, source_version=version, **hashes)
+    require(
+        re.fullmatch("[a-f0-9]{64}", archive)
+        and member == record["member"]
+        and version["provision_id"] == ctx.key
+        and whole["start_char"] == 0
+        and whole["end_char"] == len(text)
+        and record["body_predicates_opaque"] is True
+        and record["scope_status"] == term["scope"]["status"],
+        "unbound definition context",
+    )
+    hypothesis = _located_hypothesis(
+        ctx, archive, term, part=record["part"], frame_sha256=record["frame_observation_sha256"]
+    )
+    require(
+        sha(wire(hypothesis)) == record["hypothesis_sha256"]
+        and [x["name"] for x in choices] == list(hypothesis["readings"]),
+        "different located hypothesis",
+    )
+    for item in choices:
+        expected = _lower_unary(text, hypothesis, item["name"])
+        if expected["status"] == "candidate":
+            expected["graph"] = _bound_graph(version, whole, hypothesis, expected, hashes)
+        payload = {k: v for k, v in item.items() if k not in ("input", "prediction", "preservation", "lean")}
+        require(wire(payload) == wire(expected), "different scoped definition graph or formula")
 
 
 def _meaning_profiles(rows, tables):

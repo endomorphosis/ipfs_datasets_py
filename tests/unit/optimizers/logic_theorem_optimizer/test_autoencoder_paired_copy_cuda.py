@@ -13,6 +13,69 @@ import pytest
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as c
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "choices_sha256",
+        "initial_state_sha256",
+        "schedule_sha256",
+        "seed",
+        "training_pairs_sha256",
+        "evidence_sha256",
+        "vocabulary",
+        "model_config_sha256",
+        "evaluation_used_for_updates",
+        "final_state_sha256",
+        "reward_weight",
+    ],
+)
+def test_cuda_midpoint_rejects_mismatched_or_identical_donors_before_admission(monkeypatch, key):
+    pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    def refuse(*args, **kwargs):
+        pytest.fail("GPU touched before donor checks")
+
+    monkeypatch.setattr(search, "cuda_inference", refuse)
+    train = dict.fromkeys(
+        (
+            "model_config_sha256",
+            "initial_state_sha256",
+            "initialization",
+            "training_pairs_sha256",
+            "choices_sha256",
+            "evidence_sha256",
+            "schedule_sha256",
+            "seed",
+            "epochs",
+            "learning_rate",
+            "gradient_clip",
+            "torch",
+            "optimizer",
+            "copy_dropout",
+            "updates",
+            "train_count",
+            "choices",
+            "vocabulary",
+            "trainer",
+            "restored_steps",
+            "restart_sha256",
+        ),
+        "shared",
+    )
+    train.update(
+        schema=c.INITIALIZED,
+        evaluation_used_for_updates=False,
+        final_state_sha256="a" * 64,
+        reward_policy=c.SUPPORTED,
+        reward_weight=0.0,
+    )
+    alt = dict(train, final_state_sha256="b" * 64, reward_weight=0.5)
+    alt[key] = train[key] if key in ("final_state_sha256", "reward_weight") else True
+    with pytest.raises(ValueError, match="unmatched initialized donors"):
+        search.cuda_midpoint(dict(training=train, config={}), dict(training=alt, config={}), budget=None)
+
+
 def _torch_stub(available=True, count=1, deterministic=True, warnings=False):
     cuda = SimpleNamespace(
         is_available=lambda: available,

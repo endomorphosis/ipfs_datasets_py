@@ -721,25 +721,37 @@ def _literal_words(value):
     return value.split(" ")
 
 
-def definition_term(operator, head, expression, phrases):
+def _definition_operand(value, inner_quotes):
+    if inner_quotes and type(value) is str and ("“" in value or "”" in value):
+        require(
+            len(value.encode()) <= 4096 and re.fullmatch(r"[^“”]*(?:“[^“”]+”[^“”]*)*", value),
+            "unbalanced inner quotation",
+        )
+        _literal_words(value.replace("“", "[").replace("”", "]"))
+    else:
+        _literal_words(value)
+
+
+def definition_term(operator, head, expression, phrases, *, inner_quotes=False):
     """Compact typed Lean term. Modal and Boolean constructors stay separate."""
     from ..formalization.autoencoder.native_family_lean_emitters import string
 
     require(operator in _DEF_OPS and expression in _DEF_PHRASES
             and len(phrases) == (1 if expression == "atom" else 2), "typed definition required")
-    for word in (head, *phrases):
-        _literal_words(word)
+    _literal_words(head)
+    for word in phrases:
+        _definition_operand(word,inner_quotes)
     return (f"{_DEF_OPS[operator]} {string(head)} ({_DEF_PHRASES[expression]} "
             + " ".join(string(s) for s in phrases)+")")
 
 
-def parse_definition_term(term):
+def parse_definition_term(term, *, inner_quotes=False):
     match = _DEF_TERM.fullmatch(term)
     require(match, "malformed definition term")
     operator = {v: k for k, v in _DEF_OPS.items()}[match[1]]
     expression = {v: k for k, v in _DEF_PHRASES.items()}[match[3]]
     fields = (operator, match[2], expression, list(filter(None, (match[4], match[5]))))
-    require(definition_term(*fields) == term, "wrong definition arity or tokens")
+    require(definition_term(*fields, inner_quotes=inner_quotes) == term, "wrong definition arity or tokens")
     return fields
 
 
@@ -848,11 +860,12 @@ _PROOF_CHOICES = ("direct", "bridge")
 _DEF_JOIN = {"atom": "", "all": " and ", "any": " or "}
 
 
-def _definition_slots(words):
+def _definition_slots(words, *, inner_quotes=False):
     """Assign local handles by literal identity, resolving hash collisions before inference."""
     require(2 <= len(words) <= 3, "bounded definition roles required")
-    for word in words:
-        _literal_words(word)
+    _literal_words(words[0])
+    for word in words[1:]:
+        _definition_operand(word,inner_quotes)
     return _literal_map(words, reserved=(), run_handle=True, slot_count=16)
 
 
@@ -890,21 +903,21 @@ def _definition_reading(value, reading):
     return head, cue, mode, parts
 
 
-def _definition_channels(value, direction, reading=None):
+def _definition_channels(value, direction, reading=None, *, inner_quotes=False):
     """Build from one input and a reading request. No reverse hint, lookup or target slot."""
     if direction == "encode":
         head, cue, mode, parts = _definition_reading(value, reading)
-        table, inverse = _definition_slots([head, *parts])
+        table, inverse = _definition_slots([head, *parts], inner_quotes=inner_quotes)
         tokens = ["<" + reading + ">", *_definition_text(cue, head, mode, parts, table)]
     else:
         require(direction == "decode" and reading is None, "no reverse reading hint")
-        op, head, mode, parts = parse_definition_term(value)
-        table, inverse = _definition_slots([head, *parts])
+        op, head, mode, parts = parse_definition_term(value, inner_quotes=inner_quotes)
+        table, inverse = _definition_slots([head, *parts], inner_quotes=inner_quotes)
         tokens = _definition_phrase(op, head, mode, parts, table)
     return " ".join(tokens), inverse
 
 
-def _definition_render(tokens, direction, table):
+def _definition_render(tokens, direction, table, *, inner_quotes=False):
     """Parse the raw generated handles first. Never fill in a missing operand."""
     require(direction in ("encode", "decode") and 6 <= len(tokens) <= 24, "invalid definition generation")
     tokens = list(tokens)
@@ -929,7 +942,7 @@ def _definition_render(tokens, direction, table):
             tokens == _definition_phrase(op, slots[0], mode, slots[1:], {t: t for t in table}),
             "malformed prediction",
         )
-        return definition_term(op, table[slots[0]], mode, [table[t] for t in slots[1:]]), strategy
+        return definition_term(op, table[slots[0]], mode, [table[t] for t in slots[1:]], inner_quotes=inner_quotes), strategy
     require(
         tokens[0] == "“" and tokens[1] in table and tokens[2] == "”" and tokens[-1] == ".",
         "missing quotation or stop",
@@ -3696,6 +3709,131 @@ def main : IO Unit := do
         h.putStrLn (String.intercalate "\t" (key :: output))
   IO.println "checked numbered roles"
 '''
+
+
+_SURFACE_TAILS = (".", " .", ";", "; and", "; or")
+_SURFACE_DEF = re.compile(r"located (" + _LIST_STR + r") (true|false) (true|false) (" + _LIST_STR + r") \((.+)\)")
+_SURFACE_DEF_LEAN = r"""
+structure Located where
+  before : String
+  shallForm : Bool
+  space : Bool
+  after : String
+  clause : Definition
+
+def located (before : String) (shallForm space : Bool) (after : String) (clause : Definition) : Located :=
+  ⟨before, shallForm, space, after, clause⟩
+"""
+
+
+def _definition_context(text, reading):
+    """Recover punctuation and literal context only. A precondition in the prefix stays uninterpreted."""
+    from . import uscode_definitions as defs, legal_flat_scope_dependencies_v3 as flat
+
+    require(
+        type(text) is str and 0 < len(text.encode()) <= 16384 and not re.search(r'["\\\x00-\x1f]', text),
+        "bounded definition context required",
+    )
+    candidates = list(defs._CUE.finditer(text))
+    end = defs._MEANING_SUFFIX.search(text)
+    require(len(candidates) == 1 and end and not flat._protect(text)[1], "one complete quoted head required")
+    (hit,) = candidates
+    cue = hit["cue"]
+    require(
+        hit["curly"] and cue in defs._OPERATORS and text[hit.end("curly") : hit.start("cue")] == "” ",
+        "unsupported context direction",
+    )
+    start, stop = flat._trim(text, hit.end(), end.start())
+    lead = text[: hit.start("curly") - 1]
+    gap = text[hit.end() : start]
+    tail = text[stop:]
+    body = text[start:stop]
+    require(
+        0 <= len(lead.encode()) <= 4096
+        and tail in _SURFACE_TAILS
+        and gap in (" ", "")
+        and (gap or body.startswith((",", ":")))
+        and body
+        and any(c.isalnum() for c in body)
+        and hit["curly"].casefold() != body.casefold(),
+        "incomplete or reflexive definition context",
+    )
+    core = f"“{hit['curly']}” {cue} {body}."
+    head, _, mode, parts = _definition_reading(core, reading)
+    _definition_slots([head, *parts], inner_quotes=True)
+    return (lead, cue.startswith("shall "), bool(gap), tail), (defs._OPERATORS[cue], head, mode, parts)
+
+
+def _definition_cue(op, shall_form):
+    from . import uscode_definitions as defs
+
+    (cue,) = [
+        key for key, value in defs._OPERATORS.items() if value == op and key.startswith("shall ") == shall_form
+    ]
+    return cue
+
+
+def _located_term(context, term):
+    from ..formalization.autoencoder.native_family_lean_emitters import string
+
+    before, shall, space, after = context
+    require(type(shall) is bool and type(space) is bool and after in _SURFACE_TAILS, "unsupported cue spelling")
+    return f"located {string(before)} {str(shall).lower()} {str(space).lower()} {string(after)} ({term})"
+
+
+def _restore_context(context, wording):
+    """Apply punctuation to the emitted wording. Never use a recorded cue or literal to correct it."""
+    from . import uscode_definitions as defs
+
+    before, shall, space, after = context
+    match = _DEF_WORDING.fullmatch(wording)
+    require(match and match[2] in _DEF_CUES.values(), "expected normalized reverse output")
+    head, cue, body = match.groups()
+    return (
+        before
+        + "“"
+        + head
+        + "” "
+        + _definition_cue(defs._OPERATORS[cue], shall)
+        + (" " if space else "")
+        + body
+        + after
+    )
+
+
+def parse_located_definition(value):
+    require(type(value) is str and 0 < len(value.encode()) <= 32768, "bounded located term required")
+    match = _SURFACE_DEF.fullmatch(value)
+    require(match, "expected a located definition")
+    context = (json.loads(match[1]), match[2] == "true", match[3] == "true", json.loads(match[4]))
+    op, head, mode, parts = parse_definition_term(match[5], inner_quotes=True)
+    require(_located_term(context, match[5]) == value, "noncanonical located definition")
+    text = _restore_context(context, f"“{head}” {_DEF_CUES[op]} " + _DEF_JOIN[mode].join(parts) + ".")
+    require(
+        _definition_context(text, "opaque" if mode == "atom" else "coordinated")
+        == (context, (op, head, mode, parts)),
+        "unbound definition context",
+    )
+    return context, match[5]
+
+
+def located_definition_prose(value):
+    """Read a located definition as source wording, without forcing a reading of the surrounding clause."""
+    context, term = parse_located_definition(value)
+    op, head, mode, parts = parse_definition_term(term, inner_quotes=True)
+    return _restore_context(context, f"“{head}” {_DEF_CUES[op]} " + _DEF_JOIN[mode].join(parts) + ".")
+
+
+def _definition_context_channels(value, direction, reading):
+    if direction == "decode":
+        packet = read_paired_term("definition_context", value)
+        context, core = parse_located_definition(packet)
+    else:
+        context, fields = _definition_context(value, reading)
+        op, head, mode, parts = fields
+        core = f"“{head}” {_definition_cue(op, context[1])} " + _DEF_JOIN[mode].join(parts) + "."
+    stream, table = _definition_channels(core, direction, reading, inner_quotes=True)
+    return stream, table, context
 
 
 def _list_literal(value):
@@ -14750,6 +14888,56 @@ def load_definition_checkpoint(directory, *, arm=None, budget=None):
     return search.cuda_inference(model, budget=budget) if budget is not None else model
 
 
+def definition_midpoint(directory, *, control, budget):
+    """Fixed weight-space probe. Always load both donors through the pinned release."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    require(
+        control in ("w32-supported", "w32-plain") and budget is not None, "expected width-32 control and CUDA"
+    )
+    a = load_definition_checkpoint(directory, arm=control)
+    b = load_definition_checkpoint(directory, arm="w32-compact")
+    fitted = search.cuda_midpoint(a, b, budget=budget)
+    return dict(fitted, profile="definition", definition_arm=control + "-half-compact")
+
+
+def definition_cached_reward(directory, model):
+    """Score the frozen TRAIN proof choices under the length-sensitive policy."""
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+
+    root, selection, _, _ = _definition_release(directory, None)
+    gpu = model.get("cuda_inference")
+    training = model["training"]
+    require(
+        model.get("definition_arm")
+        and gpu
+        and gpu["device"].type == "cuda"
+        and training["evidence_sha256"] == selection["evidence"]
+        and training["training_pairs_sha256"] == selection["training_pairs"]
+        and training["choices_sha256"] == selection["training_choices"],
+        "unbound cached reward",
+    )
+    recipe = _single_input(root / "training/recipe.json", selection["prior_stage"])
+    examples = _definition_release_rows(root / "training/pairs.jsonl", recipe["examples"])
+    choices = _definition_release_rows(root / "training/choices.jsonl", recipe["choices"])
+    vocab = model["config"]["vocabulary"]
+    require(
+        recipe["proof"] == training["evidence_sha256"]
+        and len(choices) == recipe["comparisons"]
+        and sha(cuda.fb.raw(examples)) == selection["training_pairs"]
+        and sha(cuda.fb.raw(choices)) == selection["training_choices"]
+        and cuda.fb._identity(gpu["model"]) == training["final_state_sha256"],
+        "different CUDA reward inputs",
+    )
+    _, groups = cuda._graded_choices(examples, choices, vocab, cuda.COMPACT)
+    gpu["budget"].check()
+    with torch.device(gpu["device"]):
+        scores = cuda._variant_metrics(torch, gpu["model"], groups, vocab)
+    gpu["budget"].check()
+    return dict(scores, policy=cuda.COMPACT, proof_cache=recipe["proof"], fresh_lean=False, split="train")
+
+
 def _definition_release_rows(path, pin):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
@@ -14820,7 +15008,7 @@ def replay_definition_training(directory, *, out, budget, arm=None):
     )
 
 
-def predict_definition_batch(model, entries, direction):
+def predict_definition_batch(model, entries, direction, *, located=False):
     """Decode (text, requested reading) pairs. Reverse inputs use None as the reading.
 
     Return every refusal at its original position. Never use the reverse target as a fallback.
@@ -14840,20 +15028,30 @@ def predict_definition_batch(model, entries, direction):
         if not value:
             continue
         try:
-            if direction == "decode":
-                value = read_paired_term("definition", value)
-            stream, table = _definition_channels(value, direction, reading)
+            if located:
+                stream, table, context = _definition_context_channels(value, direction, reading)
+            else:
+                if direction == "decode":
+                    value = read_paired_term("definition", value)
+                stream, table = _definition_channels(value, direction, reading)
+                context = None
         except ValueError:
             continue
-        keep.append((i, stream, table))
+        keep.append((i, stream, table, context))
     if keep:
-        replies = search.infer_paired_copy_batch(model, [s for _, s, _ in keep], direction, max_new_tokens=24)
-        for (i, _, table), reply in zip(keep, replies, strict=True):
+        replies = search.infer_paired_copy_batch(model, [s for _, s, _, _ in keep], direction, max_new_tokens=24)
+        for (i, _, table, context), reply in zip(keep, replies, strict=True):
             rec = results[i] = dict(reply, generated=False)
             if reply["status"] != "generated":
                 continue
             try:
-                value, proof = _definition_render(reply["tokens"], direction, table)
+                value, proof = _definition_render(reply["tokens"], direction, table, inner_quotes=located)
+                if located:
+                    if direction == "encode":
+                        value = _located_term(context, value)
+                        parse_located_definition(value)
+                    else:
+                        value = _restore_context(context, value)
             except ValueError:
                 rec["status"] = "unsupported_prediction"
             else:
@@ -14861,9 +15059,18 @@ def predict_definition_batch(model, entries, direction):
     return results
 
 
-def score_definition_batch(model, rows):
+def score_definition_batch(model, rows, *, located=False):
     """Compare both direct predictions, the two free cycles and each emitted role separately."""
     import time
+
+    from functools import partial
+
+    predict = partial(predict_definition_batch, model, located=located)
+
+    def parse(value):
+        if located:
+            return parse_definition_term(parse_located_definition(value)[1], inner_quotes=True)
+        return parse_definition_term(value)
 
     started = time.monotonic()
     counts = Counter()
@@ -14871,19 +15078,17 @@ def score_definition_batch(model, rows):
     size = 512 if model.get("cuda_inference") is not None else 64
     for i in range(0, len(rows), size):
         chunk = rows[i : i + size]
-        fwd = predict_definition_batch(model, [(r["wording"], r["reading"]) for r in chunk], "encode")
-        rev = predict_definition_batch(model, [(r["term"], None) for r in chunk], "decode")
-        prose = predict_definition_batch(model, [(f.get("value"), None) for f in fwd], "decode")
-        lean = predict_definition_batch(
-            model, [(v.get("value"), r["reading"]) for r, v in zip(chunk, rev, strict=True)], "encode"
-        )
+        fwd = predict([(r["wording"], r["reading"]) for r in chunk], "encode")
+        rev = predict([(r["term"], None) for r in chunk], "decode")
+        prose = predict([(f.get("value"), None) for f in fwd], "decode")
+        lean = predict([(v.get("value"), r["reading"]) for r, v in zip(chunk, rev, strict=True)], "encode")
         for r, f, v, l, z in zip(chunk, fwd, rev, prose, lean, strict=True):
             fw = f.get("value") == r["term"]
             reverse = v.get("value") == r["normalized"]
             cycle = l.get("value") == r["normalized"]
             strategy = f.get("proof")
-            op = parse_definition_term(f["value"]) if "value" in f else (None, None, None, None)
-            wanted = parse_definition_term(r["term"])
+            op = parse(f["value"]) if "value" in f else (None, None, None, None)
+            wanted = parse(r["term"])
             hits = dict(
                 forward=fw,
                 reverse=reverse,
@@ -14911,6 +15116,95 @@ def score_definition_batch(model, rows):
     return dict(
         counts=counts, observations=sha(b"".join(map(wire, logs))), seconds=time.monotonic() - started
     ), logs
+
+
+def definition_sequence_loss(model, rows, *, located=False):
+    """CUDA likelihood of full alias sequences, including EOS and marginalizing accepted proof tags.
+
+    This measures the learned channel only. The caller verifies the actual text, proof eligibility,
+    and any reconstructed context separately. Agreement about tags alone never earns proof credit.
+    """
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    gpu = model.get("cuda_inference")
+    require(
+        model.get("definition_arm")
+        and gpu
+        and gpu["device"].type == "cuda"
+        and type(located) is bool
+        and 0 < len(rows) <= 4096,
+        "bounded CUDA definition evaluation required",
+    )
+    vocab = model["config"]["vocabulary"]
+    net = gpu["model"]
+    require(not net.training and next(net.parameters()).device == gpu["device"], "expected resident CUDA weights")
+    selections = {}
+    for row in rows:
+        if located:
+            a, fields = _definition_context(row["wording"], row["reading"])
+            ctx, base = parse_located_definition(row["term"])
+            require(
+                a == ctx
+                and parse_definition_term(base, inner_quotes=True) == fields
+                and row["wording"] == row["normalized"],
+                "different located target",
+            )
+            op, head, mode, parts = fields
+            cue = _definition_cue(op, a[1])
+        else:
+            head, cue, mode, parts = _definition_reading(row["wording"], row["reading"])
+            op, h, k, ps = parse_definition_term(row["term"])
+            require(
+                (head, mode, parts) == (h, k, ps)
+                and definition_prose(row["term"]) == row["normalized"]
+                and _definition_cue(op, cue.startswith("shall ")) == cue,
+                "different definition target",
+            )
+        table, _ = _definition_slots([head, *parts], inner_quotes=located)
+        control = _definition_phrase(op, head, mode, parts, table)
+        phrase = _definition_text(_DEF_CUES[op], head, mode, parts, table)
+        for direction in ("encode", "decode"):
+            forward = direction == "encode"
+            value = row["wording"] if forward else row["term"]
+            hint = row["reading"] if forward else None
+            stream = (_definition_context_channels if located else _definition_channels)(value, direction, hint)[
+                0
+            ]
+            expected = (
+                ["<" + row["reading"] + ">", *_definition_text(cue, head, mode, parts, table)]
+                if forward
+                else control
+            )
+            require(stream == " ".join(expected), "unbound definition aliases")
+            source = pointer.tokenize(stream)
+            choices = (("data",) if mode == "atom" else ("direct", "bridge")) if forward else (None,)
+            candidates = []
+            for tag in choices:
+                target = [*control, "<" + tag + ">"] if forward else phrase
+                require(set(target) <= set(vocab).union(source), "unscorable definition target")
+                candidates.append(({"direction": direction}, source, target))
+            selections.setdefault((direction, len(choices)), []).append((candidates, None))
+    result = {}
+    with torch.inference_mode(), torch.device(gpu["device"]):
+        for (direction, width), group in selections.items():
+            values = result.setdefault(direction, dict(sequences=0, tokens=0, nats=0.0))
+            for pos in range(0, len(group), 512):
+                chunk = group[pos : pos + 512]
+                gpu["budget"].check()
+                z = cuda._sequence_scores(torch, net, chunk, vocab, width)
+                score = torch.logsumexp(z.double(), dim=1)
+                require(
+                    score.device == gpu["device"] and bool(torch.isfinite(score).all() and (score <= 1e-5).all()),
+                    "invalid complete definition probability",
+                )
+                values["sequences"] += len(chunk)
+                values["tokens"] += sum(1 + len(paths[0][2]) for paths, _ in chunk)
+                values["nats"] -= float(score.sum())
+    for item in result.values():
+        item["nats_per_token"] = item["nats"] / item["tokens"]
+    return result
 
 
 def _definition_exhaustive_cases():
@@ -16120,6 +16414,8 @@ def load_paired_release(directory, profile, *, overlay=None, feedback_arm=None):
 def _paired_codec(profile):
     """Share the profile-specific reversible spellings with the scoring adapters."""
     from functools import partial
+    if profile == "definition_context":
+        return parse_located_definition, None
     require(profile in (*_FILES_PROFILES, "collection", "effect", "negative", "citation", "finite"), "unknown USLM profile")
     pack = "enumeration" if profile == "enumeration" else "context"
     return {
@@ -16158,6 +16454,8 @@ def _standalone_constructors(profile):
     mode = between(source._BOOK, "inductive Mode where", "inductive Reading where")
     if profile == "ground":
         return GROUND_PRELUDE
+    if profile == "definition_context":
+        return _standalone_constructors("definition") + _SURFACE_DEF_LEAN
     if profile == "definition":
         return between(_DEFINITION_LEAN, "inductive Phrase", "structure Names")
     if profile == "clause":
@@ -16222,8 +16520,8 @@ def read_paired_term(profile, value):
 
 def _emitted_term(profile, line):
     """Undo *only* literal escapes used by our proof writers and check the round trip."""
-    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch","negative","citation","finite") and profile != "ground", "expected emitted data profile")
-    kind = {"branch": "Branch", "definition": "Definition", "clause": "Clause",
+    require(profile in (*_FILES_PROFILES, "collection", "effect", "branch","negative","citation","finite","definition_context") and profile != "ground", "expected emitted data profile")
+    kind = {"branch": "Branch", "definition": "Definition", "definition_context":"Located", "clause": "Clause",
             "action": "Ordered", "list": "Ordered", "enumeration": "Ordered"}.get(profile, "Packet")
     prefix = "def emitted : " + kind + " := "
     require(type(line) is str and line.startswith(prefix) and "\n" not in line and
@@ -18309,6 +18607,8 @@ def _definition_cli(args, budget):
     from . import uscode_definitions as defs
 
     root, arm = args.model_dir, args.definition_arm
+    located = args.definition_context
+    profile = "definition_context" if located else "definition"
     if args.action == "replay-definition":
         return replay_definition_training(root, arm=arm, out=args.output, budget=budget)
     if args.action == "score-definition":
@@ -18328,7 +18628,9 @@ def _definition_cli(args, budget):
         if not reverse:
             value = value.removesuffix("\n")
     model = load_definition_checkpoint(root, arm=arm, budget=budget)
-    (result,) = predict_definition_batch(model, [(value, reading)], "decode" if reverse else "encode")
+    (result,) = predict_definition_batch(
+        model, [(value, reading)], "decode" if reverse else "encode", located=located
+    )
     result.update(
         arm=model["definition_arm"],
         artifact=model["descriptor"]["sha256"],
@@ -18340,21 +18642,31 @@ def _definition_cli(args, budget):
     if not result["generated"]:
         return result
     if reverse:
-        result["roles_exact"] = result["value"] == definition_prose(read_paired_term("definition", value))
+        render = located_definition_prose if located else definition_prose
+        result["roles_exact"] = result["value"] == render(read_paired_term(profile, value))
     else:
-        head, cue, mode, parts = _definition_reading(value, reading)
-        result["roles_exact"] = parse_definition_term(result["value"]) == (
-            defs._OPERATORS[cue],
-            head,
-            mode,
-            parts,
-        )
-        if args.action == "roundtrip":
-            (result["reverse"],) = predict_definition_batch(model, [(result["value"], None)], "decode")
+        normalized = value
+        if located:
+            context, fields = _definition_context(value, reading)
+            outer, inner = parse_located_definition(result["value"])
+            result["roles_exact"] = context == outer and parse_definition_term(inner, inner_quotes=True) == fields
+            result.update(attachment_verified=False, context_preserved=True)
+        else:
+            head, cue, mode, parts = _definition_reading(value, reading)
+            result["roles_exact"] = parse_definition_term(result["value"]) == (
+                defs._OPERATORS[cue],
+                head,
+                mode,
+                parts,
+            )
             normalized = f"“{head}” {_DEF_CUES[defs._OPERATORS[cue]]} " + _DEF_JOIN[mode].join(parts) + "."
+        if args.action == "roundtrip":
+            (result["reverse"],) = predict_definition_batch(
+                model, [(result["value"], None)], "decode", located=located
+            )
             result["normalized_exact"] = result["reverse"].get("value") == normalized
         if args.lean_out is not None and result["roles_exact"] and result.get("normalized_exact", True):
-            data = standalone_lean("definition", result["value"]).encode()
+            data = standalone_lean(profile, result["value"]).encode()
             with args.lean_out.open("xb") as stream:
                 stream.write(data)
             result["lean_file_sha256"] = sha(data)
@@ -18375,6 +18687,7 @@ def _paired_cli(argv=None):
                         help="prefer CUDA for inference, score and fit. Historical replay stays on CPU")
     parser.add_argument("--cuda-lock-dir", type=Path, default=Path.cwd(),
                         help="existing shared campaign directory for the CUDA worker lock")
+    parser.add_argument("--definition-context", action="store_true", help="keep a definition prefix, cue style, gap and tail")
     parser.add_argument("--definition-arm", help="definition only. Select a definitions/v1 arm, or selected")
     parser.add_argument("--chain-windows", action="store_true", help="chain only. Use the chains/v1 multi-cue checkpoints")
     parser.add_argument("--single-arm", help="chain only. Use selected or a single-modal/v1 comparison name")
@@ -18459,7 +18772,8 @@ def _paired_cli(argv=None):
         score_chain = args.action=="score-chain"
         train_def = args.action == "replay-definition"
         check_def = args.action == "score-definition"
-        factored = args.definition_arm is not None or train_def or check_def
+        factored = args.definition_arm is not None or train_def or check_def or args.definition_context
+        require(not args.definition_context or not (train_def or check_def), "context is for inference only")
         if factored:
             require(profile == "definition" and extra is None and not single and not args.chain_windows
                     and args.action in ("encode", "decode", "roundtrip", "replay-definition", "score-definition"),

@@ -45,6 +45,42 @@ These are conditional statements with source-derived targets. The
 deterministic comparison also recovers all 932. No decision about the
 appropriate legal interpretation, source edition or effect follows.
 
+### Definition readings with retained context
+
+The same width-32 compact weights ran on 18,951 source parts with 20,408
+requested readings. CUDA produced both targets and both free cycles
+exactly in 33.85 seconds on the GB10. These are exposed, restricted
+readings including training material. The model did not predict the
+prefix, the copied literals, punctuation or the requested reading.
+`definition_sequence_loss` measures teacher-forced negative log
+probability per learned token including EOS. It sums the two allowed
+proof-tag probabilities for coordinated forms. No tag earns proof credit
+through that sum. The compact fit measured 0.006827 nats into Lean and
+0.004582 back. The equal-support fit measured 0.004594 and 0.005290.
+This comparison did not change the released checkpoint.
+
+The shared unary fragment gave 20,405 candidate graphs. Three self-referential
+components stayed unsupported. Native first-order and temporal deontic
+first-order syntax shared one nonmodal formula here. A separate class
+expression agreed on 116,516 finite checks. All 1,454 supported pairs had
+a common model. For 1,265 pairs some additional facts forced incompatible
+answers. The other 189 differed in activation. These are conditional
+witnesses under free predicates, without a selected interpretation.
+
+The 81-module check had 168,035 named empty-axiom reports and 79 readers.
+The readers reproduced all 20,408 rows from compiled declarations.
+Two decoder checks also appear in the earlier strategy build. Counts
+belong to each build and must not be added as independent evidence.
+
+We also applied half the parameter delta toward the compact fit on CUDA,
+with matched vocabulary, initialization, batches and update schedule.
+The equal-support midpoint reconstructed 1 of 434 validation readings
+in both directions and 17 of 50,688 synthetic cases. The plain midpoint
+reconstructed 353 and 1,251 respectively. Each original fit passed both
+sets. The compact fit scored 0.996815 mean length-sensitive reward on
+676 cached training choices. A better reward on a fixed choice set can
+coexist with a worse free reconstruction. No midpoint was promoted.
+
 ## Modal reconstruction on CUDA
 
 The [single-cue study](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/42bbdeab90cc3b5e15667f6dcdb1618b0d83893f/releases/uslm-119-102-files-v1/single-modal/v1/README.md)

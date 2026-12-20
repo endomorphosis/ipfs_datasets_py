@@ -1425,6 +1425,83 @@ def test_definition_wrong_role_is_returned_and_visible_in_cycle_metrics(monkeypa
         p.predict_definition_batch({}, [("unsupported", "opaque")], "encode")
 
 
+@pytest.mark.parametrize(
+    "cue", ["means", "shall mean", "includes", "shall include", "shall not include", "does not include"]
+)
+@pytest.mark.parametrize("tail", [".", " .", ";", "; and", "; or"])
+def test_definition_context_preserves_spelling_and_exposes_the_explicit_reading(cue, tail):
+    text = f"In this section, the term “fruit” {cue} an apple or a pear{tail}"
+    documents = set()
+    for reading in ("opaque", "coordinated"):
+        ctx, fields = p._definition_context(text, reading)
+        value = p._located_term(ctx, p.definition_term(*fields, inner_quotes=True))
+        assert p.located_definition_prose(value) == text
+        doc = p.standalone_lean("definition_context", value)
+        assert p.read_paired_term("definition_context", doc) == value
+        documents.add(doc)
+        for direction, source, label in (("encode", text, reading), ("decode", doc, None)):
+            stream, table, context = p._definition_context_channels(source, direction, label)
+            assert ctx == context and table and all(t in stream.split() for t in table)
+            assert not any(v in stream for v in ("section", "apple", "pear", "fruit"))
+        with pytest.raises(ValueError):
+            p.read_paired_term("definition_context", doc + "#check True\n")
+        with pytest.raises(ValueError):
+            p.parse_located_definition(
+                value.replace(" true " + p._list_literal(tail), " false " + p._list_literal(tail))
+            )
+    assert len(documents) == 2
+    with pytest.raises(ValueError):
+        p.definition_sequence_loss({}, [], located=True)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "“fruit” includes, for this section, “the tomato”.",
+        "Subject to “A”, “fruit” shall not include a “pear” or a tomato; and",
+        "“label” means: an unsafe case.",
+    ],
+)
+def test_located_literals_are_data_and_do_not_change_the_legacy_profile(text):
+    import re, json
+
+    ctx, fields = p._definition_context(text, "opaque")
+    core = p.definition_term(*fields, inner_quotes=True)
+    term = p._located_term(ctx, core)
+    lit = re.sub(p._LIST_STR, lambda m: p._list_literal(json.loads(m[0])), term)
+    assert p._emitted_term("definition_context", "def emitted : Located := " + lit) == term
+    assert p.located_definition_prose(term) == text
+    with pytest.raises(ValueError):
+        p.parse_definition_term(term)
+    if "“" in fields[-1][0]:
+        with pytest.raises(ValueError):
+            p.parse_definition_term(core)
+    assert ctx[2] == (not fields[-1][0].startswith((",", ":")))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "“A” includes an “apple.",
+        "“A” includes an apple”.",
+        "“A” means A.",
+        "“A” means a “B” means c.",
+        "“A” refers to a pear.",
+        "“A” means an apple—",
+        "“A” meansfoo.",
+        "“A” means an apple.\n",
+        "“A” means a pear or an apple; and “B” means fruit.",
+    ],
+)
+def test_located_refusals_survive_batch_and_wrong_reverse_cue_is_visible(value):
+    with pytest.raises(ValueError):
+        p._definition_context(value, "opaque")
+    assert p.predict_definition_batch(
+        {"definition_arm": "fixture"}, [(value, "opaque")], "encode", located=True
+    ) == [dict(generated=False, status="unsupported_input")]
+    assert p._restore_context(("Here, ", True, True, ";"), "“a” includes b.") == "Here, “a” shall include b;"
+
+
 def test_definition_training_and_emitted_proofs_bind_the_same_conditional_statement():
     from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as pr
 
@@ -1475,6 +1552,18 @@ def test_definition_training_and_emitted_proofs_bind_the_same_conditional_statem
             pr.definition_prediction_unit([(check, bad)], idx)
     with pytest.raises(ValueError):
         pr.definition_prediction_unit([(dict(check, graph_cid="other"), result)], idx)
+
+
+def test_definition_context_probes_require_pinned_models_and_cuda(tmp_path):
+    for control, budget in (("w8-plain", object()), ("w32-supported", None), ("w32-compact", object())):
+        with pytest.raises(ValueError, match="width-32 control"):
+            p.definition_midpoint(tmp_path, control=control, budget=budget)
+    (tmp_path / "selection.json").write_bytes(p.wire(dict(arms={}, selected="bad")))
+    with pytest.raises(ValueError):
+        p.definition_cached_reward(tmp_path, {})
+    pytest.importorskip("torch")
+    with pytest.raises(ValueError, match="bounded CUDA"):
+        p.definition_sequence_loss({}, [])
 
 
 def test_definition_checkpoint_catalog_must_match_even_for_cpu(tmp_path):

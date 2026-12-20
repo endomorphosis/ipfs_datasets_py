@@ -1175,6 +1175,38 @@ downloaded object files. `definition_prediction_unit` reconstructs the
 checked source and declaration joins from complete, matching observations.
 Preserve the full scoring log separately.
 
+### Keep the exact wording around a definition
+
+The Hugging Face [training and inference guide](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/ccb70b1498901207bc5afca16798ec259e3a02ae/releases/uslm-119-102-files-v1/definitions/v1/README.md)
+and [proof replay guide](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/19c6951b0d7e8454e301a37f90e92a2c419239a9/releases/uslm-119-102-files-v1/definitions/v1/README.md)
+document the original release. With this checkout and the same weights,
+preserve a prefix, the original cue and the final punctuation as data.
+
+```bash
+run_definition --definition-context roundtrip --reading coordinated \
+  --input 'For this section, the term “fruit” shall include a pear or an apple;' \
+  --lean-out Context.lean
+run_definition --definition-context decode --input-file Context.lean
+```
+
+`--definition-context` uses a separate constructor. It keeps a balanced
+inner quotation literal and refuses ambiguous boundaries. The model learns
+the operator, roles, connective and proof tag on local handles. Exact text
+restoration also depends on deterministic slots. No surrounding phrase
+is evidence for granting scope. In particular, preserve the part's flags,
+references and any missing context.
+
+For a recorded occurrence, `located_definition_record` takes the source
+context, pinned term ledger, original T line and all four direction
+observations. `located_definition_unit` rechecks the sealed occurrences,
+regenerates the native expressions and graph, then emits readable Lean
+and an independent reader. Check each alternative against its own target.
+An opaque phrase and a disjunction may both fit one sentence and disagree
+under a further assumption. Retain both and the distinguishing witness.
+A reflexive component can still be printed and read. It gets no graph or
+preservation theorem. The native checks assume a particular reading and
+an active, completed context. They never decide whether that context holds.
+
 ## Preserve the boundaries of adjacent modal cues
 
 Start with the [one-cue model](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/42bbdeab90cc3b5e15667f6dcdb1618b0d83893f/releases/uslm-119-102-files-v1/single-modal/v1/README.md)

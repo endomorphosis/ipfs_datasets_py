@@ -59,6 +59,110 @@ def cuda_inference(loaded, *, budget):
     return dict(loaded, cuda_inference=dict(model=model, budget=budget, device=device, info=info))
 
 
+def cuda_midpoint(control, treatment, *, budget):
+    """Half the parameter delta between two authenticated, matched initialized fits.
+
+    Diagnostic only. The original weights and release selection stay unchanged.
+    This is neither a resumption of Adam nor a third independently trained fit.
+    """
+    import copy
+    import torch
+    from . import autoencoder_paired_copy_cuda as owner
+    from . import autoencoder_paired_copy_feedback as feedback
+
+    check = shared._require
+    a, b = control["training"], treatment["training"]
+    identity = (
+        "model_config_sha256",
+        "initial_state_sha256",
+        "initialization",
+        "training_pairs_sha256",
+        "choices_sha256",
+        "evidence_sha256",
+        "schedule_sha256",
+        "seed",
+        "epochs",
+        "learning_rate",
+        "gradient_clip",
+        "torch",
+        "optimizer",
+        "copy_dropout",
+        "updates",
+        "train_count",
+        "choices",
+        "vocabulary",
+        "trainer",
+        "restored_steps",
+        "restart_sha256",
+    )
+    check(
+        a["schema"] == b["schema"] == owner.INITIALIZED
+        and all(v["evaluation_used_for_updates"] is False for v in (a, b))
+        and control["config"] == treatment["config"]
+        and all(a[k] == b[k] for k in identity)
+        and a["final_state_sha256"] != b["final_state_sha256"]
+        and (a["reward_policy"], a["reward_weight"]) != (b["reward_policy"], b["reward_weight"])
+        and all(v.get("cuda_inference") is None for v in (control, treatment)),
+        "unmatched initialized donors",
+    )
+    left, right = (cuda_inference(v, budget=budget)["cuda_inference"] for v in (control, treatment))
+    net, other = left["model"], right["model"]
+    device = left["device"]
+    check(
+        device == right["device"]
+        and set(dict(net.named_buffers())) == set(dict(other.named_buffers())) == {"lexical"}
+        and torch.equal(net.lexical, other.lexical),
+        "different lexical state",
+    )
+    cpu = copy.deepcopy(control["model"])
+    budget.check()
+    with torch.no_grad():
+        states = dict(other.named_parameters())
+        for name, tensor in net.named_parameters():
+            tensor.lerp_(states.pop(name), 0.5)
+        check(
+            not states
+            and all(
+                v.device == device and v.dtype == torch.float32 and bool(torch.isfinite(v).all())
+                for v in net.state_dict().values()
+            ),
+            "invalid CUDA blend",
+        )
+        cpu.load_state_dict(net.state_dict(), strict=True)
+    final = feedback._identity(net)
+    check(
+        feedback._identity(cpu) == final
+        and all(
+            feedback._identity(d["model"]) == d["training"]["final_state_sha256"] for d in (control, treatment)
+        ),
+        "changed control, treatment or CPU mirror",
+    )
+    report = dict(
+        schema="paired-copy-midpoint-cuda/v1",
+        control=control["descriptor"]["sha256"],
+        treatment=treatment["descriptor"]["sha256"],
+        initial_state_sha256=a["initial_state_sha256"],
+        training_pairs_sha256=a["training_pairs_sha256"],
+        choices_sha256=a["choices_sha256"],
+        schedule_sha256=a["schedule_sha256"],
+        evidence_sha256=a["evidence_sha256"],
+        update="matched_weight_interpolation",
+        coefficient=0.5,
+        updates=0,
+        evaluation_used_for_updates=False,
+        final_state_sha256=final,
+    )
+    digest = feedback.sha(feedback.raw(dict(weights=feedback._weights(cpu), training=report)))
+    budget.check()
+    return dict(
+        model=cpu,
+        cuda_inference=left,
+        descriptor=dict(schema=report["schema"], sha256=digest),
+        config=control["config"],
+        training=report,
+    )
+
+
 def _copy_batch_to(torch, batch, device):
     # pack_padded_sequence takes lengths on the host. Keep the seeded
     # shuffling and per-example copy alphabets there as well.
