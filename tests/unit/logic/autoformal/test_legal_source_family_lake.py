@@ -3939,7 +3939,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 1430 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 1554 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4086,7 +4086,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 1430, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 1554, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4239,3 +4239,42 @@ def test_lean_logic_library_requires_rule_evidence():
         assert re.search(rf"^theorem {regression}\b", fixture, re.MULTILINE)
         assert fixture.splitlines().count(f"#print axioms IPFSLogic.Tests.{name}.{regression}") == 1
         assert not re.search(r"^\s*(axiom|sorry|admit)\b", fixture, re.MULTILINE)
+
+
+def test_lean_logic_library_checks_constitution_witnesses():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    version = tomllib.loads(files["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 7, 0)
+    checks = files["Tests/Axioms.lean"].splitlines()
+    imports = files["IPFSLogic.lean"].splitlines()
+    tests = Path(gate.__file__).parent / "lean" / "Tests"
+    roles = {
+        "USCode.ModalChain": ("sole_encoding", "mutation", "open_roles"),
+        "Constitution.Outline": ("exact_alignment", "no_omission", "deletion"),
+        "Constitution.Concordance": ("only_layout", "separate_sources", "revision"),
+        "Constitution.Ratification": ("ratified", "wrong_mode", "repeated_votes"),
+        "Constitution.Repeal": ("later_rule", "stays_repealed", "no_restart"),
+    }
+    for module, (positive, boundary, regression) in roles.items():
+        package = f"IPFSLogic.{module}"
+        assert imports.count(f"import {package}") == 1
+        body = files[f"{package.replace('.', '/')}.lean"]
+        for goal in (positive, boundary):
+            assert re.search(rf"^theorem {goal}\b", body, re.MULTILINE)
+            assert checks.count(f"#print axioms {package}.{goal}") == 1
+        name = module.split(".")[-1]
+        fixture = (tests / f"{name}.lean").read_text(encoding="utf-8")
+        assert fixture.splitlines()[0] == f"import {package}"
+        assert re.search(rf"^theorem {regression}\b", fixture, re.MULTILINE)
+        assert fixture.splitlines().count(f"#print axioms IPFSLogic.Tests.{name}.{regression}") == 1
+        assert not re.search(r"^\s*(axiom|sorry|admit)\b", fixture, re.MULTILINE)
+    tools = tests.parent / "Tools"
+    for filename, module in (("InspectConstitution", "Constitution.Concordance"),
+                             ("InspectChains", "USCode.ModalChain")):
+        source = (tools / f"{filename}.lean").read_text(encoding="utf-8")
+        assert source.startswith(f"import IPFSLogic.{module}\n")
+        assert source.count("\ndef main (") == 1
+        assert not re.search(r"^\s*(axiom|sorry|admit)\b", source, re.MULTILINE)

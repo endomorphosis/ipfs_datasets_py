@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check the Constitution alongside the U.S. Code](docs/guides/uscode_source_coordinates.md#check-the-constitution-alongside-the-us-code). IPFSLogic 0.7 preserves the source witnesses, separates candidate rules from reading evidence and tracks repeal and ratification under explicit assumptions.
+
 [Check inference steps in Lean](docs/guides/uscode_source_coordinates.md#check-inference-steps-in-lean). IPFSLogic 0.6 tracks an agent and a time through each rule, translates positive F-logic to Datalog, and checks when a default or a workflow transition follows.
 
 [Check ambiguous readings in Lean](docs/guides/uscode_source_coordinates.md#keep-competing-readings-visible). IPFSLogic 0.5 preserves competing readings, checks changes to decoder outputs, and formalizes when collective knowledge and time-dependent duties follow.

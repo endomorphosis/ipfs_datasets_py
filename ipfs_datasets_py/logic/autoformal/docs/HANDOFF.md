@@ -1,5 +1,11 @@
 # Current handoff
 
+## Compare the constitutional witnesses in Lean
+
+Use [the source and proof procedure](guides/uscode_source_coordinates.md#check-the-constitution-alongside-the-us-code). IPFSLogic 0.7 keeps the Constitution separate from the GraphRAG version of the Code. Start with `Constitution.Outline` and `Constitution.Concordance` for 304 source elements, 139 text paragraphs and 148 comparison pairs. Keep the original input, the 16 non-layout differences and the distinction between transcription and interpretation. Source scope is the preamble, articles I–VII and amendments I–XXVII, with ancillary matter retained.
+
+`Constitution.Ratification` and `Constitution.Repeal` provide conditional, executable examples for Articles V and VII and Amendments XVIII and XXI. Voter rolls, clocks, designation of ratification mode, local law and jurisdiction require external evidence. The separate `USCode.ModalChain` pass recovers 14,444 previously declined sequences from encoded markers and material alone. It leaves 1,912 cases open. Preserve the earlier single-cue and designation work and all split boundaries. No corpus-wide meaning, model reward or legal acceptance follows from these counts.
+
 ## Judge all four directions of naming reconstruction in Lean
 
 [The decoder checks](guides/uscode_source_coordinates.md#check-a-decoder-against-independent-naming-choices)

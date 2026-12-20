@@ -74,3 +74,8 @@ import IPFSLogic.Strata
 import IPFSLogic.DefaultQuery
 import IPFSLogic.USCode.DesignationRefinement
 import IPFSLogic.USCode.DesignationRollout
+import IPFSLogic.USCode.ModalChain
+import IPFSLogic.Constitution.Outline
+import IPFSLogic.Constitution.Concordance
+import IPFSLogic.Constitution.Ratification
+import IPFSLogic.Constitution.Repeal
