@@ -1,5 +1,17 @@
 # Current handoff
 
+## Score a replayed definition comparison in Lean
+
+[Compact rewards](guides/uscode_source_coordinates.md#compute-compact-proof-rewards-in-lean)
+reproduced all 2,704 scores in the 676 archived TRAIN comparisons with
+zero observed floating-point difference. Both proofs kept the same clause
+and used 7 and 214 UTF-8 bytes respectively. Both checked counterexamples
+scored zero. Fifteen changed or incomplete inputs were refused. Lean proves
+the unit bound, exclusion of rejected lengths and a strict cost increase
+for longer proofs or clauses with the other cost fixed. This run exercised
+stored proof evidence. It did not train a model or select a legal meaning.
+
+
 ### Check translation and reward in Lean
 
 Use the [typed reading guide](guides/uscode_source_coordinates.md#check-reversible-readings-and-proof-feedback-in-lean) and the [portable proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/d483b936e0e854cb360aca93a21227efae5025a1/experiments/20261220-ipfs-uscode-lean-readings-v1) for the two conditional grammars. IPFSLogic 0.3.0 compiled 44 modules with 565 named dependency checks. The 1,102 training positions yielded 3,306 specialized theorems. Keep 282 competing interpretations open. Additional fiscal wording in positions 36861 and 234008 needs separate review.

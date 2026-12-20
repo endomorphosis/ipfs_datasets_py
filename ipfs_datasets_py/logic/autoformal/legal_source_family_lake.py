@@ -4752,7 +4752,7 @@ def _with_independent_views(primary, pins):
 # These bytes are an importable, offline Lake project. Keep legacy source-family
 # request bodies distinct from the library until a producer explicitly imports it.
 _LEAN_LOGIC_SOURCES = (
-    ("IPFSLogic.lean", 1397, "d90fcedcad788c908b571a6aa9e8a2f7d90000576381c11490876ba754d95e0a"),
+    ("IPFSLogic.lean", 1428, "1735edcee0bf1208186fec26faa227c3dc36b088d4ddee3210994a759b0995cc"),
     ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
     ("IPFSLogic/Agency.lean", 6335, "4fa8189985fea3c7b0ff967ffa60a9bd4479b3a9ce23e7b084006770fe008713"),
     ("IPFSLogic/Argumentation.lean", 3516, "7d8fc5defd7551c9cdaec72bcf4a899fc40bfceed054e169a87785cd85005c1b"),
@@ -4791,12 +4791,13 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/Notice.lean", 7595, "d98d8c9868a509e7b7c1df936639dfaeff9a81c85c18dd31e6a9660b779e2f1d"),
     ("IPFSLogic/USCode/Predication.lean", 9960, "e33b1423dc3fdb2d1864ee8c0c51efa4887474da7bd289234f82dca9e865519e"),
     ("IPFSLogic/USCode/Reading.lean", 5814, "6938fad2b19d0dd82ec0dea13753e66ed41a7f7f624e09e82625939b587691af"),
+    ("IPFSLogic/USCode/Reward.lean", 11486, "c176b9c1bc1473ea0bbd4e055fb853b81eb21f41e9364859636e2c554ed875de"),
     ("IPFSLogic/USCode/Scope.lean", 5264, "a93ea3fd327d418fcc00c05f84248fed1ba60905f270620e2047e7cf8ff55d0f"),
     ("IPFSLogic/USCode/Status.lean", 12058, "1944bbdd7c0f7e499963ca23ea48419149397bf48b636be41a55189b5d3c5801"),
     ("IPFSLogic/USCode/StatusMeaning.lean", 9041, "a4d82e110ec14923bccb40539ce5c5556e913764a6cfc48f809c520a4f89778f"),
     ("IPFSLogic/USCode/Surface.lean", 2052, "3f2dcc9a79b1ff1f095217abd4812d6ced621f6b7099a76bae144a3e00a2b7e3"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 31756, "cf8e4686e9a5d9866ed5b373b593cd8c69ac0fde0775f454837e174cd617e371"),
+    ("Tests/Axioms.lean", 33133, "c113e016067c2584f0d8b8c149bebc3a8b3dd4c7fe4e547e1f980f9a31756fde"),
     ("lakefile.toml", 101, "d3e741f22c59eea570af6412dffa64280447c0139fd736c195f383e32a01e745"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
 )

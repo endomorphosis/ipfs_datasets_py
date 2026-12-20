@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.DefinitionRoles
+import IPFSLogic.USCode.Reward
 
 /- Compare a model term to a separately selected graph rule and its ordered
    label dictionary. Tabs separate all fields. In the graph field the
@@ -47,7 +47,8 @@ private def tableEntry (seq : List String) : Option Table := do
     if !symbolOK k then none else
     return (bytes a,k) :: (← tableEntry rest)
 
-private def graphRow (i : Nat) (line roles : String) : Option String := do
+private def decodeGraph (i : Nat) (line roles : String) :
+    Option (String × IPFSLogic.USCode.Reward.Problem × Octets) := do
   let outcome ← checkRow i line
   if roles.utf8ByteSize > 16384 || roles.contains '\r' || roles.contains '\x00' then none else
   let num :: rep :: declaration :: items := roles.splitOn "\t" | none
@@ -55,20 +56,75 @@ private def graphRow (i : Nat) (line roles : String) : Option String := do
   let q ← graph rep
   let bs ← tableEntry items
   let [_,a,s,c,t] := line.splitOn "\t" | none
-  if outcome != "reconstructed" then return outcome
   let reading := if a == "opaque" then Reading.opaqueBody else Reading.coordinated
-  if graphCheck bs q (bytes declaration) reading (bytes s) (bytes c) (bytes t) then return "role-match"
+  return (outcome,⟨"",bs,q,bytes declaration,reading,bytes s,bytes t⟩,bytes c)
+
+private def graphRow (i : Nat) (line roles : String) : Option String := do
+  let (outcome,p,c) ← decodeGraph i line roles
+  if outcome != "reconstructed" then return outcome
+  if graphCheck p.roles p.rule p.statement p.reading p.source c p.normalized then return "role-match"
   return "role-mismatch"
+
+namespace Pricing
+open IPFSLogic.USCode.Reward
+
+private def digit (x : Char) : Option Nat :=
+  if '0' ≤ x && x ≤ '9' then some (x.toNat - 48)
+  else if 'a' ≤ x && x ≤ 'f' then some (x.toNat - 87)
+  else none
+
+private def body : List Char → Option Octets
+  | [] => some []
+  | x :: y :: rest => do
+    let n := 16 * (← digit x) + (← digit y)
+    if n == 0 then none else return n :: (← body rest)
+  | [_] => none
+
+private def readAction (scope key target clause proof : String) : Option Action := do
+  if !(symbolOK ("D" ++ key)) || target.isEmpty || clause.isEmpty || proof.length > 1024 then none else
+  let b ← body proof.toList
+  return ⟨scope,key,target,b,bytes clause⟩
+
+private def actions (i : Nat) (line : String) : Option Menu := do
+  if line.utf8ByteSize > 65536 || line.contains '\r' || line.contains '\x00' then none else
+  let [row,scope,a,b,c,d,e,f,g,h,j,k,l,m,n,o,p,q] := line.splitOn "\t" | none
+  if row != toString i || !(symbolOK ("D" ++ scope)) then none else
+  return ⟨← readAction scope a b c d,← readAction scope e f g h,
+          ← readAction scope j k l m,← readAction scope n o p q⟩
+
+def score (i : Nat) (line roles verified offered : String) : Option String := do
+  let ("reconstructed",p,c) ← decodeGraph i line roles | none
+  let expected ← actions i verified
+  let candidate ← actions i offered
+  if c != expected.direct.clause then none else
+  let scores ← replay {p with scope := expected.direct.scope} expected candidate
+  return String.intercalate "\t" (scores.map fun r => s!"{r.numerator}/{r.denominator}")
+
+#guard body "c2800a".toList == some [194,128,10]
+#guard (body "00".toList).isNone
+#guard (body "0".toList).isNone
+#guard (body "Gf".toList).isNone
+end Pricing
+
+private def requiredLine (file : IO.FS.Handle) (i : Nat) : IO String := do
+  let data ← file.getLine
+  if !data.endsWith "\n" then throw (IO.userError s!"missing price row or line feed at {i}")
+  return (data.dropEnd 1).toString
 
 /-- The role table is a separately pinned input. Each row gives the
     same index, graph representation, then literal and symbol pairs in
     declaration order. The table must close on the same final row. -/
 def main (args : List String) : IO Unit := do
-  let (path, sidecar) ← match args with
-    | [path] => pure (path, none)
+  let (path, sidecar, pricing) ← match args with
+    | [path] => pure (path, none, none)
     | [path, "--roles", table] => do
       let b ← IO.FS.Handle.mk table .read
-      pure (path, some b)
+      pure (path, some b, none)
+    | [path, "--roles", table, "--score", verified, offered] => do
+      let b ← IO.FS.Handle.mk table .read
+      let left ← IO.FS.Handle.mk verified .read
+      let right ← IO.FS.Handle.mk offered .read
+      pure (path, some b, some (left,right))
     | _ => throw (IO.userError "supply one definition table and optionally --roles FILE")
   let h ← IO.FS.Handle.mk path .read
   let mut i := 0
@@ -82,13 +138,20 @@ def main (args : List String) : IO Unit := do
       | some b => do
         let bs ← b.getLine
         if !bs.endsWith "\n" then throw (IO.userError s!"missing role row or line feed at {i}")
-        pure (graphRow i input (bs.dropEnd 1).toString)
+        let roles := (bs.dropEnd 1).toString
+        match pricing with
+        | none => pure (graphRow i input roles)
+        | some (left,right) =>
+          pure (Pricing.score i input roles (← requiredLine left i) (← requiredLine right i))
     let some res := action | throw (IO.userError s!"invalid definition record {i}")
     IO.println s!"{i}\t{res}"
     i := i + 1
   if i == 0 then throw (IO.userError "empty definition table")
   if let some b := sidecar then
     if !(← b.getLine).isEmpty then throw (IO.userError "excess role rows")
+  if let some (left,right) := pricing then
+    if !(← left.getLine).isEmpty || !(← right.getLine).isEmpty then
+      throw (IO.userError "excess price rows")
   IO.println s!"complete\t{i}"
 
 section
