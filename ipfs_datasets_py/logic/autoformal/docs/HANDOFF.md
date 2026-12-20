@@ -1,5 +1,31 @@
 # Current handoff
 
+## Follow the Code construction clauses from text to proof
+
+[The three modes](guides/uscode_source_coordinates.md#check-rules-of-construction-in-lean)
+connect the release 119-102 block inventory to source-withheld
+reconstruction and conditional temporal deontic logic. A full scan
+of 692,662 normalized blocks yielded 1,605 matches and 1,605 exact
+normalized returns. Of these, 1,275 have the standalone input shape.
+The other 330 comprise 326 with context or markup flags, three
+fragments and one representation issue. Keep the denominator in any
+comparison. There are 1,212 distinct standalone strings from 45 XML
+members. Equal wording at different occurrences remains separate.
+
+The standalone set has 24 unflagged rows, 148 with flag 32, 122 with
+flag 64 and 981 with both. Inspect all flags and cross-references before
+proposing a meaning. An interpretation must say which provisions a
+sentence covers and what assignment would convey its opaque effect.
+Neither the legal reading nor the application of this edition has been
+reviewed. The module tests include different scopes, assignments on
+different alternatives, time shifts and an unapproved interpretation.
+
+All 21 refusal controls rejected with no output. They exercise stale
+terms, altered text, repeated addresses, coordinate formatting, a changed
+member digest, mixed inventories, wrong shape, malformed fields, encoding
+and syntax. Keep the separate inventory check when using the emitter.
+
+
 ## Replay the enumerated powers against all eighteen paragraphs
 
 The [congress command](guides/uscode_source_coordinates.md#check-the-enumerated-powers-and-their-limits)
