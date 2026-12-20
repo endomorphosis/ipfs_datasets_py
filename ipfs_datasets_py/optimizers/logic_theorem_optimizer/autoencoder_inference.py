@@ -887,8 +887,8 @@ class _SourceBoundReplayRole:
             return False
 
     @staticmethod
-    def read_retained_group(providers):
-        """Reopen four internal roles between two observations of the same live root."""
+    def read_retained_group(providers, *, guard_digests=None):
+        """Reopen four internal roles, returning True for an exact guard-only match."""
         from . import autoencoder_training_worker as worker
         from ...logic.autoformal import training_cycle_inputs as inputs
 
@@ -912,8 +912,9 @@ class _SourceBoundReplayRole:
 
         original._acknowledge()
         files, directories, restored = {}, {}, []
-        for provider in providers:
-            value, leaves = provider.__retained
+        authenticated = set()
+        snapshots = tuple(provider.__retained for provider in providers)
+        for provider, (value, leaves) in zip(providers, snapshots, strict=True):
             for item in (provider._packed_reference or provider._reference, *leaves):
                 path = Path(item.path)
                 for parent in path.parents:
@@ -923,7 +924,9 @@ class _SourceBoundReplayRole:
                 before = stamp(path.lstat())
                 if files.setdefault(path, before) != before:
                     raise ValueError("source-bound role artifact changed during grouped replay")
-                worker._reviewed_decoder_artifact(item, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES, load=False)
+                if item not in authenticated:
+                    worker._reviewed_decoder_artifact(item, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES, load=False)
+                    authenticated.add(item)
             restored.append(value)
         original._acknowledge()
         # The closing callback may change local files. Keep the same byte and
@@ -931,6 +934,17 @@ class _SourceBoundReplayRole:
         if (any(stamp(path.lstat()) != expected for path, expected in files.items())
                 or any(identity(path.lstat()) != expected for path, expected in directories.items())):
             raise ValueError("source-bound role artifact changed during grouped replay")
+        if guard_digests is not None:
+            query, checkpoint, checkpoint_inputs, query_inputs = restored
+            # The ordinary replay still handles callers that need values or
+            # cannot bind these exact authenticated snapshots to their roles.
+            if (tuple(provider._expected for provider in providers) == guard_digests
+                    and all(provider.__retained is snapshot
+                            for provider, snapshot in zip(providers, snapshots, strict=True))
+                    and type(query) is dict and type(query_inputs) is dict
+                    and type(checkpoint) is dict and checkpoint
+                    and type(checkpoint_inputs) is dict and checkpoint_inputs.keys() == checkpoint.keys()):
+                return True
         return tuple(_copy_source_bound_replay_value(value) for value in restored)
 
 

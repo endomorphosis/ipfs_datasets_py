@@ -6028,7 +6028,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         context_inputs()
         check_input_identities()
 
-    def replay_inputs(admission_error="current producer admission inputs changed"):
+    def replay_inputs(admission_error="current producer admission inputs changed", *, guard_only=False):
         admission_provider = (runtime.current_admission_provider if checkpoint_admission_provider is None
                               else current_query_admission_provider)
         grouped = None
@@ -6036,15 +6036,20 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             from .autoencoder_inference import _SourceBoundReplayRole
             grouped = _SourceBoundReplayRole.read_retained_group((
                 admission_provider, checkpoint_admission_provider, checkpoint_bound_provider,
-                current_query_bound_component_inputs_provider))
+                current_query_bound_component_inputs_provider), guard_digests=(
+                    expected_admission_inputs_sha256, expected_checkpoint_admission_inputs_sha256,
+                    expected_checkpoint_bound_component_inputs_sha256,
+                    expected_query_bound_component_inputs_sha256) if guard_only else None)
         bound = {}
         checkpoint_admission = checkpoint_inputs = None
         if grouped is not None:
-            admission, checkpoint_admission, checkpoint_inputs, query_inputs = grouped
             guards["current_admission"] += 1
             guards["current_checkpoint_admission"] += 1
             guards["current_checkpoint_bound_component_inputs"] += 1
             guards["current_query_bound_component_inputs"] += 1
+            if grouped is True:
+                return None, bound
+            admission, checkpoint_admission, checkpoint_inputs, query_inputs = grouped
         else:
             admission = admission_provider()
             guards["current_admission"] += 1
@@ -6082,7 +6087,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         runtime.asset_policy_guard(copy_json(policy))
         guards["asset_policy"] += 1
         check_input_identities()
-        current_admission, replay_bound = replay_inputs()
+        current_admission, replay_bound = replay_inputs(guard_only=not replay and not context_enabled)
         if full_files:
             need(_reviewed_decoder_source_pins(admission_profile=admission_profile,
                  **({"source_bound": True} if query_bound else {})) == source_pins, "producer source pins changed")

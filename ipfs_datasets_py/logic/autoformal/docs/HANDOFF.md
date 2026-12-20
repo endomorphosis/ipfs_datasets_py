@@ -16553,3 +16553,24 @@ classification. SmolLM2 updates require the existing managed CUDA loader,
 its selected GPU and a live resource reservation. The supported managed
 training profile remains the pinned 135M model. CPU checkpoint loading and
 inference remain available.
+
+### Avoid copying decoder admission inputs during custody-only checks
+
+Guard-only generation still obtains two live admission acknowledgements and
+reopens the exact signed-source artifacts between them. An internal role
+group can verify its retained commitments directly. Full replay and calls
+that consume the role values still get detached copies.
+
+On the compact V12 fixture, the median CPU cost of one measured guard fell
+from 207.76 ms to 123.04 ms over 12 counterbalanced observations per arm.
+Both arms ran the same live callbacks and hashed the same 116 artifact
+descriptors. All 100 selected software cases passed on the frozen GPU
+candidate. The current-main composition retained the separate CUDA guard
+for injected SmolLM2 training and passed 120 local cases.
+The one-step GB10 fit at `6a3c09b3cf56` matched all 109 prior
+model and optimizer tensors.
+At the work deadline, the managed CUDA replay stopped with a parent custody refusal.
+The three-row fixture kept the 1,536-token budget and the 580-second
+productive deadline. These runs qualify engineering behavior on signed
+fictional inputs. The [exact fitted checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/f9bf4bf0bf047d5a755428e99b31e9335e84bf77)
+and its optimizer state were read back after upload.
