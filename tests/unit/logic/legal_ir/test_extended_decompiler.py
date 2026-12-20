@@ -1192,6 +1192,53 @@ def test_tdfol_repair_keeps_unclear_authored_deadline_scope_without_a_partial_or
     assert "unresolved_deadline_attachments" in result or "unresolved_day_count_modifiers" in result
 
 
+@pytest.mark.parametrize("connector", [" and ", " or ", ", and ", ", or "])
+def test_tdfol_repair_retains_coordinated_deadline_scope_without_a_fused_trigger(connector):
+    comparison = "within 3 business days after receipt of notice" + connector + "before the hearing"
+    independent = "Preserve the register after publication"
+    text = f"File {comparison}; {independent}."
+    result = compile_temporal_deadline(text, provenance_id="fictional")
+    assert result["constraints"] == compile_temporal_deadline(
+        independent, provenance_id="fictional")["constraints"]
+    [attachment] = result["unresolved_deadline_attachments"]
+    assert text[slice(*attachment["span"])] == comparison
+
+
+def test_tdfol_repair_retains_all_linked_ordering_comparisons_in_one_unresolved_span():
+    comparison = "within 3 business days after receipt, or before the hearing, or after review"
+    text = f"File {comparison}; seal the register before publishing."
+    result = compile_temporal_deadline(text)
+    assert [row["anchor"] for row in result["constraints"]] == ["publishing"]
+    [attachment] = result["unresolved_deadline_attachments"]
+    assert text[slice(*attachment["span"])] == comparison
+
+
+@pytest.mark.parametrize("comparison", [
+    'within 3 business days after receipt or before the event named "No. 4"',
+    "within 3 business days of hearing, or before publication",
+])
+def test_tdfol_repair_retains_complete_coordinated_scope_with_original_anchor_boundaries(comparison):
+    text = f"File {comparison}; preserve records after publishing."
+    result = compile_temporal_deadline(text)
+    assert [row["anchor"] for row in result["constraints"]] == ["publishing"]
+    [attachment] = result["unresolved_deadline_attachments"]
+    assert text[slice(*attachment["span"])] == comparison
+
+
+def test_tdfol_repair_retains_independent_deadline_occurrences_in_source_order():
+    clauses = (
+        "File before the hearing",
+        "Archive within 3 business days after receipt of forms and notices",
+        'Retain within 2 calendar days after event "Review"',
+    )
+    expected = [compile_temporal_deadline(clause, provenance_id="fictional")["constraints"][0]
+                for clause in clauses]
+    assert [item["anchor"] for item in expected] == ["the_hearing", "receipt_of_forms_and_notices", "Review"]
+    result = compile_temporal_deadline("; ".join(clauses) + ".", provenance_id="fictional")
+    assert result["constraints"] == expected
+    assert "unresolved_deadline_attachments" not in result
+
+
 def test_tdfol_repair_does_not_extract_a_quoted_authored_deadline():
     result = compile_temporal_deadline(
         'Display “less than 3 business days before event "filing"”; sign before the hearing.'

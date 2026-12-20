@@ -1764,7 +1764,9 @@ def replay_external_benchmark_measurements(
             verified_facet_schema = schema_version
         else:
             mismatches.append("semantic_facet_coverage")
-    if any("source_anchor_counts" in row for row in rows):
+    # Legacy rows may omit anchor counts. A supplied aggregate still needs
+    # replay, including the explicitly unavailable result for those rows.
+    if "source_anchor_coverage" in report or any("source_anchor_counts" in row for row in rows):
         try:
             observed = _snapshot_prediction(report.get("source_anchor_coverage"), persisted=True)
             matches = _same_measurement_summary(observed, _source_anchor_coverage(rows))

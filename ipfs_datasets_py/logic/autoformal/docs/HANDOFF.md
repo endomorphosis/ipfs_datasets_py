@@ -18028,3 +18028,11 @@ traces retain their original evidence rules.
 The current local suites passed 112 markup and source-binding cases,
 243 definition resolution and use cases, and 160 saved decoder
 comparison cases. The statutory pilot still requires independent review.
+
+### Coordinated deadlines, external coverage and decoder fixture replay
+
+TDFOL deadline repair preserves the complete unresolved span when a duration and an ordering cue are coordinated. Independent constraints retain their source order and existing identities. The local authored checks cover linked `and` and `or` comparisons, quoted event boundaries, and independent deadlines. They qualify the repair without establishing statutory meaning or a new native Lean result.
+
+External benchmark promotion replays every supplied source-anchor coverage summary against the selected packet rows. A historical roster without anchor observations can omit coverage or report it as unavailable. It cannot use that roster to claim positive coverage. A summary without packet rows also cannot substantiate source coverage. The local regression checks do not measure billing or cost per correctly accepted formalization.
+
+At Datasets `55eeaa9af2252ab707b226e3fc2cc20868eeaa68`, the retained decoder fixture replay correctly refused after the TDFOL parser digest changed. Regeneration preserved the original typed expressions, native ASTs and Lean text. The existing fictional review helpers reissued the separate TRAIN A, TRAIN B and held-out approvals against the new parser receipts. The original records remain retained. The V5 stage reproduced all three TRAIN token records and all 18 held-out records, including six isolated held-out queries per treatment. All nine CUDA launch-data controls passed. The vendor tokenizer preview left CUDA uninitialized and model weights unopened. No GPU reservation, fit, checkpoint, or legal review was selected. A later change to the training-cycle owner requires another source verification before dispatch.

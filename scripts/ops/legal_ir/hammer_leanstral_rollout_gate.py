@@ -3658,7 +3658,11 @@ def _external_benchmark_failures(
     accepted_without_measurement = []
     inconsistent = []
     observation = {}
-    if "packet_results" in external or "benchmark_digest" in packet:
+    if (
+        "packet_results" in external
+        or "benchmark_digest" in packet
+        or "source_anchor_coverage" in packet
+    ):
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
             capture_external_benchmark_results,
             replay_external_benchmark_measurements,

@@ -351,6 +351,8 @@ def test_external_validity_gate_accepts_consistent_produced_packet_rows(wire) ->
             del row["source_anchor_counts"]
         if wire == "historical":
             del row["prediction_digest"]
+    if wire != "current":
+        report.pop("source_anchor_coverage")
     if wire == "historical":
         report.pop("semantic_facet_coverage")
     evidence["expected_external_benchmark"] = {
@@ -1101,8 +1103,74 @@ def test_selected_benchmark_cannot_rewrite_source_coverage_and_repin_only_the_re
 
     result = external_validity_promotion_gate(evidence)
 
-    assert result.failures == ["external_benchmark_scores:selected_results_mismatch"]
+    expected = ["external_benchmark_scores:selected_results_mismatch"]
+    if damage == "drop-all-counts":
+        expected.insert(0, "external_benchmark_scores:source_anchor_coverage_mismatch")
+    assert result.failures == expected
 
+
+
+@pytest.mark.parametrize("coverage", ["omitted", "unobserved", "unbound-claim"])
+@pytest.mark.parametrize("consumer", ["promotion", "compiler_replay"])
+def test_selected_legacy_benchmark_cannot_claim_source_anchor_coverage(coverage, consumer):
+    producer = _actual_external_benchmark_report(
+        return_producer=True, bind_first_source_anchor=True,
+    )
+    report = producer.to_dict()
+    original_coverage = report.pop("source_anchor_coverage")
+    assert original_coverage["matched_anchor_count"] == 1
+    for row in report["external_validity"]["packet_results"]:
+        row.pop("prediction_digest")
+        row.pop("source_anchor_counts")
+    for name in ("measured_validity", "generation_dispositions", "semantic_facet_coverage"):
+        del report[name]
+
+    selection = _compiler_population_expected()
+    selection["packet_results_digest"] = _result_pin(report)
+    if coverage == "unbound-claim":
+        report["source_anchor_coverage"] = original_coverage
+    elif coverage == "unobserved":
+        report["source_anchor_coverage"] = {
+            "schema_version": original_coverage["schema_version"],
+            "packet_count": 2,
+            "observed_packet_count": 0,
+            "required_anchor_count": 0,
+            "reference_span_count": 0,
+            "matched_anchor_count": 0,
+            "required_anchor_coverage": None,
+            "fully_matched_packet_count": 0,
+            "full_packet_coverage": None,
+            "packets": [],
+        }
+    packet = _complete_evidence()
+    packet["expected_external_benchmark"] = selection
+    packet["evidence"]["external_benchmark_scores"] = _bind(report)
+
+    result = (external_validity_promotion_gate(packet) if consumer == "promotion" else
+              _compiler_population_replay({"external_validity_evidence": packet}))
+
+    assert result.metrics["evidence_domains"]["external_benchmark_scores"]["selected_results_reconciled"]
+    assert result.accepted is (coverage != "unbound-claim"), result.failures
+    if coverage == "unbound-claim":
+        assert result.failures == ["external_benchmark_scores:source_anchor_coverage_mismatch"]
+
+
+@pytest.mark.parametrize("supplied", [False, True])
+def test_external_benchmark_summary_cannot_claim_source_coverage_without_rows(supplied):
+    packet = _complete_evidence()
+    report = packet["evidence"]["external_benchmark_scores"]
+    assert "packet_results" not in report["external_validity"]
+    if supplied:
+        producer = _actual_external_benchmark_report(
+            return_producer=True, bind_first_source_anchor=True,
+        )
+        report["source_anchor_coverage"] = producer.to_dict()["source_anchor_coverage"]
+
+    result = external_validity_promotion_gate(packet)
+
+    assert result.accepted is not supplied, result.failures
+    if supplied:
+        assert result.failures == ["external_benchmark_scores:packet_results_missing_or_invalid"]
 
 @pytest.mark.parametrize("damage", [None, "labels", "swap", "anchor", "bool", "invalid", "foreign-pin"])
 def test_benchmark_gate_binds_saved_acceptances_to_selected_producer_results(damage):

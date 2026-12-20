@@ -25,6 +25,9 @@ _ORDER_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DEADLINE_JOIN = re.compile(r"\b(?:and|or)\s+", re.IGNORECASE)
+_DEADLINE_SEPARATOR = re.compile(r"\s*,?\s*")
+
 _DEADLINE_ANCHOR = r"[A-Za-z0-9][A-Za-z0-9_]{0,127}"
 _MAX_DEADLINE_OFFSET = 999_999_999
 _DAY_UNITS = {"calendar_days": "calendar", "business_days": "business"}
@@ -115,7 +118,8 @@ def render_temporal_deadline(deadline: TemporalDeadline) -> str:
 def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str, Any]:
     """Keep the historical event relations and record unresolved windows by position."""
     from ..legal_ir.canonical_source_guards import (
-        _quoted_mask, has_attached_restriction, unresolved_duration_details, within_event_spans,
+        _opaque_quoted_view, _quoted_mask, has_attached_restriction,
+        unresolved_duration_details, within_event_spans,
     )
 
     source = str(text or "")
@@ -139,7 +143,8 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
     modifiers = [item for item in unresolved if "exclusion_span" in item]
     # The legacy relation set has no undirected "of". Never substitute
     # governing_event for a source-named trigger.
-    attachments = set(within_event_spans(source))
+    event_ends = dict(within_event_spans(source))
+    attachments = set(event_ends.items())
     for item in unresolved:
         if "attachment_span" not in item:
             continue
@@ -152,17 +157,42 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
                 and not has_attached_restriction(own["anchor"])):
             continue
         attachments.add((start, end))
+    # A relative window followed by a coordinated ordering cue cannot be
+    # represented by one flat deadline. Keep the whole original attachment.
+    if windows:
+        syntax = _opaque_quoted_view(source)
+        for window in windows:
+            start, end = window.span()
+            end = max(end, event_ends.get(start, end))
+            ordering = next((following for join in _DEADLINE_JOIN.finditer(syntax, start, end)
+                             if (following := _ORDER_RE.match(syntax, join.end())) is not None), None)
+            coordinated = ordering is not None
+            if ordering is not None:
+                end = max(end, ordering.end())
+            while True:
+                separator = _DEADLINE_SEPARATOR.match(syntax, end)
+                join = _DEADLINE_JOIN.match(syntax, separator.end())
+                if join is None:
+                    break
+                ordering = _ORDER_RE.match(syntax, join.end())
+                if ordering is None:
+                    break
+                coordinated, end = True, ordering.end()
+            if coordinated:
+                attachments.difference_update({span for span in attachments
+                                               if span[0] == start and span[1] <= end})
+                attachments.add((start, end))
     modified_spans = [item["span"] for item in modifiers] + list(attachments)
 
     def unsupported_candidate(left, right):
         return bool(quoted[left]) or any(left < end and start < right for start, end in modified_spans)
 
-    constraints: list[dict[str, Any]] = []
+    constraints: list[tuple[int, dict[str, Any]]] = []
     occupied = list(authored)
 
-    def add(item):
+    def add(start, item):
         item["constraint_id"] = f"tdfol-deadline:{_digest({'item': item, 'provenance_ids': provenance_ids})[:24]}"
-        constraints.append(item)
+        constraints.append((start, item))
 
     for (start, end), deadline in sorted(authored.items()):
         if unsupported_candidate(start, end):
@@ -173,7 +203,7 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
         if re.match(r"\s*(?:[.;]|$)", source[end:]) is None:
             attachments.add((start, end))
             continue
-        add(deadline.to_dict())
+        add(start, deadline.to_dict())
     for match in windows:
         start, end = match.span()
         if unsupported_candidate(start, end) or any(start < right and left < end for left, right in authored):
@@ -184,7 +214,7 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             continue
         relation = _atom(match.group("relation") or "from_trigger")
         anchor = _anchor(match.group("anchor") or "governing_event")
-        add({
+        add(start, {
             "anchor": anchor,
             "anchor_type": "event",
             "inclusive": True,
@@ -201,7 +231,7 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             if raw_relation in {"not_later_than", "no_later_than", "on_or_before"}
             else raw_relation
         )
-        add({
+        add(match.start(), {
             "anchor": _anchor(match.group("anchor")),
             "anchor_type": "event_or_instant",
             "inclusive": relation in {"before_or_at", "until"},
@@ -210,7 +240,7 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             "unit": "instant",
         })
     result = {
-        "constraints": constraints,
+        "constraints": [item for _, item in sorted(constraints, key=lambda row: row[0])],
         "provenance_ids": provenance_ids,
         "schema_version": TDFOL_COMPILER_REPAIR_SCHEMA_VERSION,
         "temporal_logic": "TDFOL",
