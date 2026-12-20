@@ -16810,3 +16810,25 @@ reward arm, mean token scoring raised exact syntax matches from 142 to
 155 of 161. All 13 changes were among the 28 negated obligations.
 Positive obligations and permissions kept the same outputs. This replay
 reused saved scores and establishes development syntax agreement.
+
+### Encode reviewed native384 inputs on an admitted CUDA device
+
+The existing GTE-small producer can run FP32 eager inference on the caller's
+admitted physical CUDA device. It verifies the complete padded token tensors
+and preserves the whole-text token ceiling. CUDA receipt v2 and the raw and
+composed lanes carry a distinct numerical profile. The CPU receipt v1 wire
+remains readable and the legacy CPU corpus route rejects CUDA receipts.
+
+A matched signed fictional run verified exact token evidence across 103
+chunks and a maximum embedding component difference below 0.000001. The GB10
+run took 7.9 seconds and the CPU run 15.7
+seconds, including setup and cleanup. Fresh CUDA embeddings supplied three
+reviewed V4 optimizer updates on CUDA. Independently replayed lexical,
+raw GTE and joint rankings agreed between the saved CPU and CUDA projection
+fits on one protected source-only query. The focused local suite recorded
+476 passes and one optional cached-asset skip. Statutory admission and
+independent relevance judgments remain pending.
+
+The [fixture checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/86f5d36c8a9614b0d99ddd0c9b51628712ecca0a)
+were verified by anonymous download. The workspace decoder validation
+archive retains the matched-run receipts and ranking replay.

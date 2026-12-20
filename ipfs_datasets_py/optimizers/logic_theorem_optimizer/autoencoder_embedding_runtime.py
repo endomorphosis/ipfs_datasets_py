@@ -1,4 +1,4 @@
-"""Bounded, offline CPU inference from the already-cached immutable GTE snapshot.
+"""Bounded, offline inference from the already-cached immutable GTE snapshot.
 
 This producer never downloads, chunks, trains, or writes a checkpoint. Its
 reversible socket guard covers Python networking; it is not an OS sandbox or
@@ -52,7 +52,7 @@ class EmbeddingRuntimeError(ValueError):
 
 
 @contextmanager
-def _offline_guard():
+def _offline_guard(*, cuda_device_uuid=None):
     """Reversibly deny Python outbound sockets and restore caller settings.
 
     This process-wide guard should be used in a dedicated producer process.
@@ -63,6 +63,11 @@ def _offline_guard():
 
     with _RUNTIME_LOCK:
         env = {name: os.environ.get(name) for name in _OFFLINE_ENV}
+        settings = _OFFLINE_ENV
+        if cuda_device_uuid is not None:
+            if env["CUDA_VISIBLE_DEVICES"] != cuda_device_uuid:
+                raise EmbeddingRuntimeError("CUDA_VISIBLE_DEVICES must select the exact GTE CUDA device UUID")
+            settings = {**settings, "CUDA_VISIBLE_DEVICES": cuda_device_uuid}
         old_bytecode = sys.dont_write_bytecode
         patches = [(socket, name, getattr(socket, name))
                    for name in ("create_connection", "getaddrinfo", "gethostbyname", "gethostbyname_ex")]
@@ -70,7 +75,7 @@ def _offline_guard():
                     for name in ("connect", "connect_ex", "send", "sendall", "sendto", "sendmsg")
                     if hasattr(socket.socket, name)]
         try:
-            os.environ.update(_OFFLINE_ENV)
+            os.environ.update(settings)
             sys.dont_write_bytecode = True
             for owner, name, _ in patches:
                 setattr(owner, name, denied)
@@ -181,7 +186,7 @@ def _snapshot_assets(snapshot_path: str | Path, *, release_verified_pages: bool 
     return snapshot, manifest
 
 
-def _validate_model(model, torch) -> None:
+def _validate_model(model, torch, *, cuda_device=None) -> None:
     if type(model.max_seq_length) is not int or model.max_seq_length != MAX_TOKENS:
         raise EmbeddingRuntimeError("model token ceiling must already be exactly 512")
     tokenizer_limit = getattr(model.tokenizer, "model_max_length", None)
@@ -211,10 +216,15 @@ def _validate_model(model, torch) -> None:
     seen = False
     for parameter in model.parameters():
         seen = True
-        if parameter.device.type != "cpu" or parameter.dtype != torch.float32:
-            raise EmbeddingRuntimeError("all model parameters must be CPU float32")
+        matches_device = parameter.device.type == "cpu" if cuda_device is None else parameter.device == cuda_device
+        if not matches_device or parameter.dtype != torch.float32:
+            label = "CPU" if cuda_device is None else "CUDA:0"
+            raise EmbeddingRuntimeError(f"all model parameters must be {label} float32")
     if not seen or any(module.training for module in model.modules()):
         raise EmbeddingRuntimeError("model must have parameters and be in eval mode")
+    if cuda_device is not None and any(buffer.device != cuda_device
+            or buffer.is_floating_point() and buffer.dtype != torch.float32 for buffer in model.buffers()):
+        raise EmbeddingRuntimeError("all model buffers must be on CUDA:0 with float32 floating buffers")
 
 
 def _untruncated_tokens(model, text: str) -> dict[str, Any]:
@@ -252,7 +262,40 @@ def _captured_tokens(features, row: int) -> dict[str, Any]:
             "token_type_ids": [types[index] for index in active] if types is not None else None}
 
 
-def _produce_results(inputs: Sequence, model, torch, *, batch_size: int, token_input_digest) -> list[dict[str, Any]]:
+def _cuda_forward(model, features, torch, *, device, guard, rows):
+    names = {"input_ids", "attention_mask", "token_type_ids"}
+    if set(features) - (names | {"modality"}) or features.get("modality", "text") != "text":
+        raise EmbeddingRuntimeError("unexpected GTE CUDA text forward features")
+    tokens = {name: value for name, value in features.items() if name in names}
+    ids = tokens.get("input_ids")
+    if (not torch.is_tensor(ids) or ids.ndim != 2 or ids.shape[0] != rows
+            or not 1 <= ids.shape[1] <= MAX_TOKENS or "attention_mask" not in tokens or any(
+            not torch.is_tensor(value) or value.device.type != "cpu" or value.dtype != torch.long
+            or value.shape != ids.shape for value in tokens.values())):
+        raise EmbeddingRuntimeError("bounded CPU integer token tensors required before GTE CUDA transfer")
+
+    def check(actual):
+        for name, original in tokens.items():
+            value = actual.get(name)
+            if (not torch.is_tensor(value) or value.device != device or value.dtype != original.dtype
+                    or value.shape != original.shape or not torch.equal(value.detach().cpu(), original)):
+                raise EmbeddingRuntimeError("GTE CUDA forward token tensors differ from exact padded inputs")
+
+    guard()
+    moved = {**features, **{name: value.to(device, copy=True) for name, value in tokens.items()}}
+    check(moved)
+    guard()
+    with torch.inference_mode(), torch.autocast(device_type="cuda", enabled=False):
+        output = model(moved)
+    torch.cuda.synchronize(device)
+    guard()
+    check(moved)
+    check(output)
+    return output["sentence_embedding"], moved
+
+
+def _produce_results(inputs: Sequence, model, torch, *, batch_size: int, token_input_digest,
+                     cuda_device=None, guard=None) -> list[dict[str, Any]]:
     """Internal tensor operation; alone it makes no native-producer claim."""
     results: list[dict[str, Any] | None] = [None] * len(inputs)
     pending = []
@@ -265,12 +308,18 @@ def _produce_results(inputs: Sequence, model, torch, *, batch_size: int, token_i
         for captured, (_, _, counted) in zip(captures, pending):
             if captured != counted:
                 raise EmbeddingRuntimeError("actual forward tokens differ from untruncated tokenizer output")
-        with torch.inference_mode():
-            output = model(features)["sentence_embedding"]
-        if (output.dtype != torch.float32 or output.device.type != "cpu"
+        if cuda_device is None:
+            with torch.inference_mode():
+                output = model(features)["sentence_embedding"]
+            matches_device = output.device.type == "cpu"
+        else:
+            output, features = _cuda_forward(model, features, torch, device=cuda_device, guard=guard, rows=len(pending))
+            matches_device = torch.is_tensor(output) and output.device == cuda_device
+        if (not matches_device or output.dtype != torch.float32
                 or tuple(output.shape) != (len(pending), 384)
                 or not bool(torch.isfinite(output).all())):
-            raise EmbeddingRuntimeError("model output must be finite CPU float32 with dimension 384")
+            label = "CPU" if cuda_device is None else "CUDA:0"
+            raise EmbeddingRuntimeError(f"model output must be finite {label} float32 with dimension 384")
         # Do not renormalize or coerce values: the receipt binds the actual Normalize output.
         vectors = output.detach().cpu().tolist()
         for row, ((index, item, _), captured, vector) in enumerate(zip(pending, captures, vectors)):
@@ -295,15 +344,84 @@ def _produce_results(inputs: Sequence, model, torch, *, batch_size: int, token_i
     return results
 
 
+def _bind_cuda_budget(budget, uuid, execution_guard):
+    from .autoencoder_training_worker import _reviewed_cuda_device_uuid
+    from .legacy_span_campaign_resources import CudaDeviceBudget
+
+    if not _reviewed_cuda_device_uuid(uuid) or not callable(execution_guard):
+        raise EmbeddingRuntimeError("explicit physical GTE CUDA device UUID and execution guard required")
+    if type(budget) is not CudaDeviceBudget or budget.device != 0 or budget.open_token is None:
+        raise EmbeddingRuntimeError("open exact CUDA:0 device budget required for GTE")
+    token, budget_bytes, safety_bytes = budget.open_token, budget.budget_bytes, budget.safety_bytes
+
+    def check_budget():
+        if (budget.open_token is not token or budget.device != 0
+                or budget.budget_bytes != budget_bytes or budget.safety_bytes != safety_bytes):
+            raise EmbeddingRuntimeError("GTE CUDA device budget changed")
+
+    def current():
+        check_budget()
+        if execution_guard() is not None:
+            raise EmbeddingRuntimeError("GTE CUDA execution guard must return None or raise")
+        check_budget()
+
+    return current
+
+
+@contextmanager
+def _admitted_cuda_runtime(torch, budget, uuid, owner_guard):
+    from .autoencoder_training_worker import _reviewed_cuda_device
+    from .legacy_span_campaign_resources import admit_cuda_device
+
+    def check_policy():
+        if (os.environ.get("CUDA_VISIBLE_DEVICES") != uuid
+                or os.environ.get("CUBLAS_WORKSPACE_CONFIG") != ":4096:8"
+                or not torch.are_deterministic_algorithms_enabled()
+                or torch.is_deterministic_algorithms_warn_only_enabled()
+                or torch.backends.cuda.matmul.allow_tf32
+                or torch.get_float32_matmul_precision() != "highest"):
+            raise EmbeddingRuntimeError("deterministic GTE CUDA device and float32 math settings required")
+
+    owner_guard()
+    if os.environ.get("CUBLAS_WORKSPACE_CONFIG") != ":4096:8":
+        raise EmbeddingRuntimeError("GTE CUDA requires CUBLAS_WORKSPACE_CONFIG=:4096:8")
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
+    matmul_precision = torch.get_float32_matmul_precision()
+    try:
+        torch.use_deterministic_algorithms(True)
+        torch.set_float32_matmul_precision("highest")
+        check_policy()
+        budget.check(admission=True)
+        _reviewed_cuda_device(torch, uuid, model_label="native GTE")
+        allocator = admit_cuda_device(0, budget_bytes=budget.budget_bytes, safety_bytes=budget.safety_bytes,
+                                      torch_module=torch)
+
+        def current():
+            owner_guard()
+            check_policy()
+            budget.check()
+            if torch.cuda.get_per_process_memory_fraction(0) != allocator["allocator_fraction"]:
+                raise EmbeddingRuntimeError("GTE CUDA allocator setting changed")
+
+        current()
+        yield torch.device("cuda", 0), current
+    finally:
+        torch.set_float32_matmul_precision(matmul_precision)
+        torch.use_deterministic_algorithms(deterministic, warn_only=warn_only)
+
+
 def produce_native_embedding_receipt(inputs: Sequence, *, resolver,
                                      snapshot_path: str | Path = DEFAULT_SNAPSHOT_PATH,
-                                     batch_size: int = MAX_BATCH_SIZE):
+                                     batch_size: int = MAX_BATCH_SIZE, cuda_budget=None,
+                                     cuda_device_uuid=None, execution_guard=None):
     """Embed source-verified whole texts, rejecting oversize inputs without inference.
 
     The model is constructed internally from exact pinned bytes. There is no
     model-factory injection, network fallback, truncation, context expansion,
     input normalization, or checkpoint write. Requires a dedicated process if
     other threads depend on socket/environment/CPU-thread settings.
+    Supplying all CUDA arguments selects the caller's admitted CUDA:0 device.
     """
     from . import autoencoder_embedding_production as codec
 
@@ -312,10 +430,17 @@ def produce_native_embedding_receipt(inputs: Sequence, *, resolver,
     source_hash = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     if source_hash != _LOADED_PRODUCER_SHA256:
         raise EmbeddingRuntimeError("producer source changed after this runtime was loaded")
-    with _offline_guard():
+    cuda_requested = any(value is not None for value in (cuda_budget, cuda_device_uuid, execution_guard))
+    owner_guard = _bind_cuda_budget(cuda_budget, cuda_device_uuid, execution_guard) if cuda_requested else None
+    with _offline_guard(cuda_device_uuid=cuda_device_uuid), ExitStack() as resources:
         selected = codec.validate_embedding_inputs(inputs, resolver=resolver)
         snapshot, before = _snapshot_assets(snapshot_path)
         import torch
+        if cuda_requested:
+            cuda_device, current = resources.enter_context(
+                _admitted_cuda_runtime(torch, cuda_budget, cuda_device_uuid, owner_guard))
+        else:
+            cuda_device = current = None
         import transformers
         import sentence_transformers
         import tokenizers
@@ -325,28 +450,50 @@ def produce_native_embedding_receipt(inputs: Sequence, *, resolver,
             torch.set_num_threads(1)
             # Inference has no sampling. Preserve the caller's RNG state around the loader.
             with torch.random.fork_rng(devices=[]):
-                torch.manual_seed(0)
+                model_options = {}
+                if cuda_requested:
+                    current()
+                    torch.random.default_generator.manual_seed(0)
+                    model_options["model_kwargs"] = {"attn_implementation": "eager", "use_safetensors": True}
+                else:
+                    torch.manual_seed(0)
                 model = sentence_transformers.SentenceTransformer(
-                    str(snapshot), local_files_only=True, trust_remote_code=False, device="cpu")
+                    str(snapshot), local_files_only=True, trust_remote_code=False, device="cpu", **model_options)
                 # Published storage may be float16; the existing execution contract is float32.
                 model.float()
                 model.eval()
                 _validate_model(model, torch)
+                if cuda_requested:
+                    if model[0].model.config._attn_implementation != "eager":
+                        raise EmbeddingRuntimeError("GTE CUDA requires the selected eager attention implementation")
+                    current()
+                    model.to(cuda_device)
+                    _validate_model(model, torch, cuda_device=cuda_device)
                 results = _produce_results(selected, model, torch, batch_size=batch_size,
-                                           token_input_digest=codec.token_input_digest)
+                                           token_input_digest=codec.token_input_digest,
+                                           cuda_device=cuda_device, guard=current)
             _, after = _snapshot_assets(snapshot)
             if before != after:
                 raise EmbeddingRuntimeError("model assets changed during production")
             if hashlib.sha256(Path(__file__).read_bytes()).hexdigest() != source_hash:
                 raise EmbeddingRuntimeError("producer source changed during production")
-            execution = codec.native_execution_profile(batch_size=batch_size)
+            if cuda_requested:
+                current()
+                execution = codec.native_cuda_execution_profile(
+                    batch_size=batch_size, device_uuid=cuda_device_uuid,
+                    compute_capability=list(torch.cuda.get_device_capability(0)), cuda_version=torch.version.cuda)
+            else:
+                execution = codec.native_execution_profile(batch_size=batch_size)
             producer = {"code_sha256": source_hash, "runtime_versions": {
                 "python": platform.python_version(), "torch": str(torch.__version__),
                 "transformers": str(transformers.__version__),
                 "tokenizers": str(tokenizers.__version__),
                 "sentence_transformers": str(sentence_transformers.__version__)}}
-            return codec.build_embedding_production_receipt(
+            receipt = codec.build_embedding_production_receipt(
                 selected, results=results, execution=execution, model_assets=before,
                 producer=producer, resolver=resolver)
+            if cuda_requested:
+                current()
+            return receipt
         finally:
             torch.set_num_threads(old_threads)
