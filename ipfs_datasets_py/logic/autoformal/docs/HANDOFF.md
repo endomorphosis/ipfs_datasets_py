@@ -1,5 +1,17 @@
 # Current handoff
 
+## Require a complete receipt for verified native reconstruction
+
+A policy that requires verified native reconstruction now looks for one
+successful receipt bound to the selected obligation and formula. When the
+policy requires translation records, that same receipt must link to a
+successful translation. Requiring trusted proof also checks the proof and
+trust facts on the same receipt.
+
+The validator and proof interchange export share the check. Structural
+replay can still read earlier receipt fields and archived evidence
+summaries. The regression fixtures exercise policy validation only.
+
 ## Exercise the held-out context guard with distinct vocabularies
 
 The held-out context controls now change the symbol declaration and the formula

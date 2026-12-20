@@ -716,7 +716,7 @@ def test_consumer_rejects_invalid_unsupported_diagnostics() -> None:
     }
 
 
-def _artifact_with_receipts(*receipts, translations=None):
+def _artifact_with_receipts(*receipts, translations=None, policy=None):
     existing = _artifact()
     return build_legal_ir_proof_carrying_artifact(
         legal_ir_outputs=existing.legal_ir_outputs,
@@ -728,7 +728,7 @@ def _artifact_with_receipts(*receipts, translations=None):
         unsupported_diagnostics=existing.unsupported_diagnostics,
         source_map=existing.source_map,
         build_manifest=existing.build_manifest,
-        verification_policy=existing.verification_policy,
+        verification_policy=existing.verification_policy if policy is None else policy,
         metadata=existing.metadata,
     )
 
@@ -899,6 +899,57 @@ def _split_native_receipts():
         trusted=False,
     )
     return trusted_backend, untrusted_native
+
+
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize(("selection", "accepted"), [
+    ("complete-untrusted", True),
+    ("translation-optional", True),
+    ("flag-only", False),
+    ("failed-reconstruction", False),
+    ("translation-failed", False),
+    ("missing-formula", False),
+    ("unlinked-translation", False),
+    ("failed-linked-translation", False),
+    ("split-reconstruction", False),
+])
+def test_verified_native_policy_requires_one_receipt_even_without_trust(consumer, selection, accepted):
+    policy = replace(_policy(), require_trusted_proofs=False, require_native_reconstruction=False)
+    receipt = dict(_receipt(), trusted=False, trust_status="untrusted")
+    translations = (_translation(),)
+    other_receipts = ()
+    if selection in {"translation-optional", "unlinked-translation"}:
+        receipt["translation_record_ids"] = []
+        if selection == "translation-optional":
+            translations = ()
+            policy = replace(policy, require_translation_records=False)
+    elif selection in {"flag-only", "split-reconstruction"}:
+        receipt.update(outcome="backend_proof", native_reconstruction=False)
+        if selection == "split-reconstruction":
+            pending = dict(_receipt(), receipt_id="receipt-native-pending",
+                           outcome="native_reconstruction_failed", native_reconstruction_verified=False)
+            other_receipts = (pending,)
+    elif selection == "failed-reconstruction":
+        receipt["outcome"] = "native_reconstruction_failed"
+    elif selection == "translation-failed":
+        receipt["translation_failed"] = True
+    elif selection == "missing-formula":
+        receipt["input_formula_id"] = ""
+    elif selection == "failed-linked-translation":
+        failure = dict(_translation(), translation_id="translation-failed", success=False)
+        translations = (*translations, failure)
+        receipt["translation_record_ids"] = [failure["translation_id"]]
+    artifact = _artifact_with_receipts(receipt, *other_receipts, translations=translations, policy=policy)
+
+    structural = LegalIRProofVerificationPolicy(require_translation_records=bool(translations))
+    assert validate_legal_ir_proof_carrying_artifact(artifact.to_dict(), policy=structural).valid
+    if consumer == "validate":
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        result = export_legal_ir_interchange(artifact.canonical_json(), "proof").payload["evidence"]["validation"]
+    assert result["valid"] is accepted
+    if not accepted:
+        assert "native_reconstruction_not_verified" in {item["code"] for item in result["diagnostics"]}
 
 
 @pytest.mark.parametrize("order", ["backend-first", "native-first"])
