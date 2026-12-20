@@ -16490,3 +16490,18 @@ retained compact T5 tensors matched all 259 next-token choices. Incremental
 logits differed by at most 4.65e-6 on those inputs. CUDA throughput and
 complete typed output still require a managed replay under the new source
 epoch.
+
+### Evaluate skeptical arguments across every extension
+
+Complete, preferred and stable evaluations now decide query labels over
+the entire selected set. The report still displays up to 256 extensions
+and identifies truncation and the full count. Preferred and stable runs
+previously rejected a waiver whose support appeared only after the 256
+displayed extensions. Both now report the disagreement as undecided.
+
+The owning and neighboring parser and contested-guard software checks
+passed. Both regression cases failed before the fix. An independent
+finite comparison checked all 4,096 loop-free four-vertex graphs under
+complete, preferred and stable semantics with a one-extension display
+limit. These results describe the selected argumentation semantics.
+[Source-coordinate guide](guides/uscode_source_coordinates.md#distinguish-a-question-from-an-argument)

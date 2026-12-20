@@ -11,6 +11,8 @@ Evidence subset:
 
 from __future__ import annotations
 
+from itertools import permutations
+
 import pytest
 
 from ipfs_datasets_py.logic.parsers.argumentation import (
@@ -276,6 +278,31 @@ def test_stable_extensions_when_present() -> None:
     assert ("a",) in ext_set
     assert ("b",) in ext_set
     assert evaluation.multiple_extensions is True
+
+
+@pytest.mark.parametrize("semantics", [ArgumentationSemantics.PREFERRED, ArgumentationSemantics.STABLE])
+def test_skeptical_status_includes_extensions_beyond_the_report_limit(semantics) -> None:
+    alternatives = [("denied", "approved", "waiver")]
+    alternatives.extend(tuple(f"group_{group}_{choice}" for choice in range(3)) for group in range(4))
+    alternatives.append(("timely", "late"))
+    arguments = tuple(argument for group in alternatives for argument in group)
+    framework = ArgumentationFramework(
+        arguments=arguments,
+        attacks=tuple(pair for group in alternatives for pair in permutations(group, 2)),
+        queries=("waiver",),
+    )
+    profile = ArgumentationProfile(profile_id="many_extensions", semantics=semantics, max_arguments=len(arguments))
+
+    # One alternative in each independent group gives 3**5 * 2 extensions.
+    # Ordering the waiver last in the first group places all its witnesses
+    # after the 256 entries the public report retains.
+    evaluation = evaluate_framework(framework, profile)
+    assert evaluation.extension_count == 256
+    assert all("waiver" not in extension for extension in evaluation.extensions)
+    assert evaluation.status_of("waiver") is ArgumentLabel.UNDECIDED
+    assert evaluation.to_dict()["total_extension_count"] == 486
+    assert evaluation.to_dict()["extensions_truncated"] is True
+    assert evaluation.classical_entailment is False
 
 
 def test_evaluation_rejects_classical_entailment_flag() -> None:
