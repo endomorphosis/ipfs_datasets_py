@@ -95,23 +95,25 @@ def _stratum(block, withheld):
 
 def _fragmented_paragraphs(blocks):
     """Recognize physical splits, never infer statutory paragraph hierarchy."""
-    paths = {
-        tuple(tuple(item) for item in b["dom_path"])
-        for b in blocks
-        if b["region_kind"] == "statute" and b["tag"] == "p"
-    }
-    result = []
-    for path in sorted(paths):
-        members = [
-            b
-            for b in blocks
-            if tuple(tuple(item) for item in b["dom_path"][: len(path)]) == path
-        ]
-        # br/comments can flush one p into several pieces. Nested block text can
-        # also leave one p prefix plus descendant blocks, even without a suffix.
-        if len(members) > 1:
-            result.append(members)
-    return result
+    by_paragraph = {}
+    for block in blocks:
+        path = tuple(tuple(segment) for segment in block["dom_path"])
+        for depth, (tag, _) in enumerate(path, start=1):
+            if tag == "p":
+                by_paragraph.setdefault(path[:depth], []).append(block)
+
+    groups = {}
+    for path in sorted(by_paragraph):
+        members = by_paragraph[path]
+        if len(members) > 1 and any(
+            block["region_kind"] == "statute" and block["tag"] == "p"
+            for block in members
+        ):
+            # An enclosing p can have no visible text of its own. Retain each
+            # physical block sequence once when multiple wrappers share it.
+            indices = tuple(block["block_index"] for block in members)
+            groups.setdefault(indices, members)
+    return list(groups.values())
 
 
 def _source_pair(version, doc, raw_sha, first, last):

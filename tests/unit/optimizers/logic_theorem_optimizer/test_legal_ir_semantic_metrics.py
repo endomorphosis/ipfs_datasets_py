@@ -4356,3 +4356,38 @@ def test_reported_qualifier_preserves_quoted_values(field, opening, closing, lit
         assert gate.accepted is False, result.scores
         assert result.scores[STRUCTURAL_EQUIVALENCE] < 1.0
         assert result.scores[OBLIGATION_EQUIVALENCE] < 1.0
+
+
+@pytest.mark.parametrize("shared_exposure", [False, True], ids=["distinct-groups", "one-group"])
+def test_retrieval_judgments_respect_source_exposure_split(fictional_retrieval_judgments, shared_exposure):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings = arguments[0]
+    first, second = (query["query_binding"] for query in ledger["queries"])
+    second["source_split"] = "validation"
+    if shared_exposure:
+        second["source_exposure_group"] = first["source_exposure_group"]
+    for result in rankings.values():
+        result["rows"][1].update(second)
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+
+    evaluate = owner.evaluate_complete_norm_retrieval_rankings
+    literal = evaluate(*arguments, **options)
+    assert literal["methods"]["raw"]["query_count"] == 2
+    assert literal["semantic_relevance_metrics"] is None
+
+    judgment_options = {
+        "judgment_ledger": ledger,
+        "expected_judgment_ledger_sha256": digest(ledger),
+        "paired_method_baseline": "raw",
+    }
+    if shared_exposure:
+        with pytest.raises(ValueError, match="one protected split per source exposure group"):
+            evaluate(*arguments, **options, **judgment_options)
+    else:
+        report = evaluate(*arguments, **options, **judgment_options)
+        for metric in ("semantic_relevance_metrics", "legal_applicability_metrics"):
+            assert report[metric]["source_exposure_group_metrics"]["group_count"] == 2
+            assert report[metric]["paired_method_differences"]["source_exposure_group_count"] == 2
+        raw = report["semantic_relevance_metrics"]["methods"]["raw"]["1"]
+        assert raw["confirmed_no_hit_queries"] == raw["indeterminate_hit_queries"] == 1
+        assert raw["hit_rate"] is None and raw["hit_rate_bounds"] == [0, 0.5]

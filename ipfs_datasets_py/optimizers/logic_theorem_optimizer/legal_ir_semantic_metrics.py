@@ -3852,7 +3852,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     ranking, reference, candidate and supplied index/eligibility digests.
     Each ordered query binds its source digest, protected split, sample ID,
     and source exposure group. A protected sample appears once, while
-    distinct samples may share an exposure group. In addition to query-weighted
+    distinct samples in the same protected split may share an exposure group.
+    In addition to query-weighted
     hit rates and bounds, each cutoff reports the mean of the within-group
     rates and bounds, giving each bound source exposure group equal weight.
     Each eligible distinct candidate has an explicit semantic relation and a separate applicability
@@ -4270,6 +4271,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if compare_query_rankings:
         control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query)
     if has_judgments or prepare_judgment_template:
+        split_by_exposure_group = {}
+        for binding in query_bindings.values():
+            group = binding["source_exposure_group"]
+            split = binding["source_split"]
+            need(split_by_exposure_group.setdefault(group, split) == split,
+                 "evaluation judgments require one protected split per source exposure group")
         need(all(_complete_norm_payload_shape(value) for value in bank.values()),
              "evaluation judgments require complete candidate payloads including their source and scope")
     if has_judgments:

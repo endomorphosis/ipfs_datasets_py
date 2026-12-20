@@ -97,26 +97,36 @@ def _strict_tdfol(formula: str) -> tuple[Any, dict[str, Any]]:
 
 
 def _dcec_fragment_shape(node: Any, *, shared: bool, term: bool = False) -> Any:
-    """Compare two independent parsers on the qualified normative fragment.
+    """Compare the qualified normative fragment across parser ASTs.
 
     The shared legacy parser accepts both infix and s-expressions; some
     parenthesized infix strings can otherwise be reinterpreted as predicates
     with Boolean arguments. Preserve operator, argument, and term structure.
-    The parsers call bare unbound terms variables/constants respectively, so
-    compare those lexical atoms without claiming signature/type equivalence.
+    The parsers represent bare terms as variables, constants, or nullary
+    functions, so compare the lexical atoms at this syntax boundary.
     """
     kind = str(node.kind.value) if shared else type(node).__name__
     if term:
+        if kind == "VariableTerm":
+            return ("atom", node.variable.name)
         if kind in {"constant", "variable", "Constant", "Variable"}:
             name = (str(node.metadata.get("literal", node.symbol)) if shared else node.name)
             return ("atom", name)
-        if kind in {"application", "FunctionApplication"}:
-            name = node.symbol if shared else node.function_name
+        if kind in {"application", "FunctionApplication", "FunctionTerm"}:
+            if kind == "FunctionTerm":
+                name = node.function.name
+                if not node.arguments:
+                    return ("atom", name)
+            else:
+                name = node.symbol if shared else node.function_name
             return ("function", name, tuple(_dcec_fragment_shape(child, shared=shared, term=True)
                                              for child in node.arguments))
         raise ValueError(f"dcec_boolean_used_as_term:{kind}")
-    if kind in {"predicate", "Predicate"}:
-        name = node.symbol if shared else node.name
+    if kind in {"predicate", "Predicate", "AtomicFormula"}:
+        if kind == "AtomicFormula":
+            name = node.predicate.name
+        else:
+            name = node.symbol if shared else node.name
         return ("predicate", name, tuple(_dcec_fragment_shape(child, shared=shared, term=True)
                                           for child in node.arguments))
     if kind in {"forall", "exists", "QuantifiedFormula"}:
@@ -149,13 +159,17 @@ def _dcec_fragment_shape(node: Any, *, shared: bool, term: bool = False) -> Any:
     if not shared and kind in {"BinaryFormula", "UnaryFormula"}:
         operator = node.operator.name.lower()
         children = [node.left, node.right] if kind == "BinaryFormula" else [node.formula]
+    elif kind == "ConnectiveFormula":
+        operator = node.connective.name.lower()
+        operator = "iff" if operator == "biconditional" else operator
+        children = node.formulas
     elif shared and kind in {"and", "or", "not", "implies", "iff", "xor"}:
         operator, children = kind, node.arguments
     else:
         raise ValueError(f"dcec_node_outside_qualified_fragment:{kind}")
     shapes = [_dcec_fragment_shape(child, shared=shared) for child in children]
     if operator in {"and", "or"}:
-        # Native TDFOL nests binary conjunction; shared AST stores n-ary form.
+        # TDFOL nests binary conjunction; the other ASTs can store n-ary form.
         shapes = [item for shape in shapes for item in (shape[1] if shape[0] == operator else (shape,))]
     return (operator, tuple(shapes))
 

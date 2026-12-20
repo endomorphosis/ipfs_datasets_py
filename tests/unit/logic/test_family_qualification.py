@@ -98,6 +98,35 @@ def test_tdfol_bound_role_spelling_preserves_lean_quantification():
     assert lowerings[0] != lowerings[2]
 
 
+@pytest.mark.parametrize("source", [
+    "forall x. O(Retain(x))",
+    "O(Retain(File)) -> P(Review(File))",
+])
+def test_native_dcec_lowering_rejects_loss_of_qualified_operators(source):
+    from ipfs_datasets_py.logic.CEC.native.dcec_integration import parse_dcec_string
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emit
+    from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
+
+    report = qualification.validate_family_artifact("dcec", source)
+    assert report["passed"] and report["parser_ast_parity"]
+    offered_ast = _ast(parse_dcec_string(source))
+    assert offered_ast["connective"]["value"] == "∧"
+    with pytest.raises(emit.UnsupportedNativeLean, match="native_DCEC_qualified_formula_shape_differs"):
+        emit.native_modal({"source": source, "ast": offered_ast}, "dcec")
+
+
+def test_native_dcec_lowering_preserves_qualified_ordered_arguments():
+    from ipfs_datasets_py.logic.CEC.native.dcec_integration import parse_dcec_string
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emit
+    from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
+
+    source = "O(Retain(File,Officer))"
+    lean, details = emit.native_modal({"source": source, "ast": _ast(parse_dcec_string(source))}, "dcec")
+    assert 'i.modal "deontic:O"' in lean
+    assert 'i.atom "Retain" [(i.function "File" []), (i.function "Officer" [])]' in lean
+    assert details["operators"] == ["DeonticFormula", "O", "AtomicFormula"]
+
+
 @pytest.mark.parametrize(("family", "formula"), [
     ("fol", ""),
     ("fol", "   "),

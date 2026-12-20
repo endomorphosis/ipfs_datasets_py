@@ -370,6 +370,9 @@ def test_result_is_detached_from_caller_descriptor_and_expected_report_pin_matte
         '<p class="statutory-body">The officer shall act<br>only if approved.</p>',
         '<p class="statutory-body">The officer shall act<div>only if approved.</div></p>',
         '<p class="statutory-body">The officer shall act<div>only if approved.</div>Unless exempt.</p>',
+        '<p><p>The officer shall act</p><div>only if approved.</div></p>',
+        '<p><div>only if approved.</div><p>The officer shall act.</p></p>',
+        '<p><p>The officer shall act<br>only if approved.</p></p>',
     ],
 )
 def test_split_or_nested_paragraph_never_proposes_a_truncated_condition_input(
@@ -399,6 +402,13 @@ def test_split_or_nested_paragraph_never_proposes_a_truncated_condition_input(
         )
         == report
     )
+
+
+def test_paragraph_wrapper_with_one_visible_block_keeps_the_whole_candidate():
+    _, _, report = prepared(statute='<p><p>The officer shall act only if approved.</p></p>')
+    candidate, = [unit for unit in units(report) if unit["candidate_input"]]
+    assert occurrence(report, candidate)["span_text"] == "The officer shall act only if approved."
+    assert report["withheld_paragraph_contexts"] == []
 
 
 def test_untrusted_report_declared_byte_budget_is_checked_before_source_replay():

@@ -177,6 +177,50 @@ def test_cuda_forward_preserves_full_padded_tokens_and_guard_order_without_gpu(m
     assert calls == ["guard", "guard", "forward", "synchronize", "guard"]
 
 
+def test_cuda_batch_uses_verified_cpu_token_capture_without_row_readback(tmp_path, monkeypatch):
+    inputs, _ = _inputs(tmp_path, ["Short rule.", "A longer rule."])
+    model = FixtureModel()
+    original_capture = runtime._captured_tokens
+    captured = []
+
+    def capture(features, row):
+        captured.append(row)
+        return original_capture(features, row)
+
+    monkeypatch.setattr(runtime, "_captured_tokens", capture)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda device: None)
+    # Exercise the actual CUDA forward branch on CPU tensors without a GPU lease.
+    results = runtime._produce_results(inputs, model, torch, batch_size=2,
+        token_input_digest=codec.token_input_digest, cuda_device=torch.device("cpu"), guard=lambda: None)
+    assert [row["tokens"] for row in results] == [model.tokenizer(item.text, truncation=False,
+        add_special_tokens=True, padding=False) for item in inputs]
+    assert captured == [0, 1]
+
+
+def test_cuda_forward_rejects_inserted_optional_token_types(tmp_path, monkeypatch):
+    inputs, _ = _inputs(tmp_path, ["Short rule.", "A longer rule."])
+
+    class InsertingModel(FixtureModel):
+        def tokenizer(self, text, **kwargs):
+            tokens = super().tokenizer(text, **kwargs)
+            del tokens["token_type_ids"]
+            return tokens
+
+        def tokenize(self, texts):
+            tokens = FixtureModel().tokenize(texts)
+            del tokens["token_type_ids"]
+            return tokens
+
+        def __call__(self, features):
+            features["token_type_ids"] = torch.zeros_like(features["input_ids"])
+            return super().__call__(features)
+
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda device: None)
+    with pytest.raises(runtime.EmbeddingRuntimeError, match="forward altered the captured token inputs"):
+        runtime._produce_results(inputs, InsertingModel(), torch, batch_size=2,
+            token_input_digest=codec.token_input_digest, cuda_device=torch.device("cpu"), guard=lambda: None)
+
+
 def test_exact_token_boundary_and_batch_forward_keep_input_order(tmp_path):
     inputs, _ = _inputs(tmp_path, ["law " * 510, "law " * 511, "Short rule.", "Last rule here."])
     model = FixtureModel()

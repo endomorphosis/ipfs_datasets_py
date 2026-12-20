@@ -289,6 +289,8 @@ def _cuda_forward(model, features, torch, *, device, guard, rows):
         output = model(moved)
     torch.cuda.synchronize(device)
     guard()
+    if ("token_type_ids" in moved) != ("token_type_ids" in tokens):
+        raise EmbeddingRuntimeError("forward altered the captured token inputs")
     check(moved)
     check(output)
     return output["sentence_embedding"], moved
@@ -313,7 +315,9 @@ def _produce_results(inputs: Sequence, model, torch, *, batch_size: int, token_i
                 output = model(features)["sentence_embedding"]
             matches_device = output.device.type == "cpu"
         else:
-            output, features = _cuda_forward(model, features, torch, device=cuda_device, guard=guard, rows=len(pending))
+            # The CUDA forward already checks the complete padded batch against
+            # these CPU inputs. Reuse its verified capture for each receipt row.
+            output, _ = _cuda_forward(model, features, torch, device=cuda_device, guard=guard, rows=len(pending))
             matches_device = torch.is_tensor(output) and output.device == cuda_device
         if (not matches_device or output.dtype != torch.float32
                 or tuple(output.shape) != (len(pending), 384)
@@ -323,7 +327,7 @@ def _produce_results(inputs: Sequence, model, torch, *, batch_size: int, token_i
         # Do not renormalize or coerce values: the receipt binds the actual Normalize output.
         vectors = output.detach().cpu().tolist()
         for row, ((index, item, _), captured, vector) in enumerate(zip(pending, captures, vectors)):
-            if _captured_tokens(features, row) != captured:
+            if cuda_device is None and _captured_tokens(features, row) != captured:
                 raise EmbeddingRuntimeError("forward altered the captured token inputs")
             results[index] = {"input_id": item.input_id, "status": "embedded", "tokens": captured, "vector": vector}
         pending.clear()

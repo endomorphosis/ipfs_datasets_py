@@ -142,7 +142,7 @@ class FormulaRenderer:
 
 
 def native_modal(payload,family):
-    """Reparse the original concrete formula and compare the full native AST."""
+    """Reparse the original formula and require its qualified structure before lowering."""
     from ...autoformal import family_qualification as q
     from ...intent_ir.formalize.modal_projections import _ast
     from ...CEC.native.dcec_integration import parse_dcec_string
@@ -156,6 +156,13 @@ def native_modal(payload,family):
         require(validated['passed'],'strict_native_formula_reparse_failed')
         parsed=parse_dcec_string(source) if family=='dcec' else q._strict_tdfol(source)[0]
         require(_ast(parsed)==row['ast'],'reparsed_native_AST_differs')
+        if family=='dcec':
+            try:
+                native_shape=q._dcec_fragment_shape(parsed,shared=False)
+            except ValueError as exc:
+                raise UnsupportedNativeLean('native_DCEC_qualified_formula_shape_differs') from exc
+            require(q._digest(native_shape)==validated['normalized_syntax_shape_sha256'],
+                    'native_DCEC_qualified_formula_shape_differs')
         renderer=FormulaRenderer();expression=renderer.formula(row['ast'])
         declarations.append(f'def formula_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Nat → Prop := {expression}')
         operators.extend(renderer.operators)

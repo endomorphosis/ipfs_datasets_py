@@ -18042,3 +18042,23 @@ TDFOL deadline repair preserves the complete unresolved span when a duration and
 External benchmark promotion replays every supplied source-anchor coverage summary against the selected packet rows. A historical roster without anchor observations can omit coverage or report it as unavailable. It cannot use that roster to claim positive coverage. A summary without packet rows also cannot substantiate source coverage. The local regression checks do not measure billing or cost per correctly accepted formalization.
 
 At Datasets `55eeaa9af2252ab707b226e3fc2cc20868eeaa68`, the retained decoder fixture replay correctly refused after the TDFOL parser digest changed. Regeneration preserved the original typed expressions, native ASTs and Lean text. The existing fictional review helpers reissued the separate TRAIN A, TRAIN B and held-out approvals against the new parser receipts. The original records remain retained. The V5 stage reproduced all three TRAIN token records and all 18 held-out records, including six isolated held-out queries per treatment. All nine CUDA launch-data controls passed. The vendor tokenizer preview left CUDA uninitialized and model weights unopened. No GPU reservation, fit, checkpoint, or legal review was selected. A later change to the training-cycle owner requires another source verification before dispatch.
+
+### DCEC lowering, retrieval exposure groups and source sampling
+
+DCEC lowering checks the legacy rendering tree against the structure agreed by both strict parsers. The two reproduced losses of quantifier, implication or modality now cause an explicit refusal before Lean source is emitted. Supported ground modal formulas retain their ordered arguments.
+
+Complete-norm retrieval scoring and blank judgment templates reject an exposure group that spans protected splits. Distinct exposure groups remain eligible for scoring across splits, and distinct samples can still share a group within one split.
+
+Source sampling retains split text under the full enclosing paragraph even when that paragraph contributes no direct text. Duplicate wrappers covering the same blocks share one retained context.
+
+The composed source checks passed 237 DCEC and route cases, 599 non-checkpoint retrieval cases and the 169 sampling cases that use the changed lowering dependencies. The 598 unaffected sampling cases retain their prior results. These runs qualified software fixtures and generated source.
+
+
+### Reuse verified token captures in the CUDA GTE encoder
+
+Use the existing admitted CUDA profile for eligible GTE encoding. The encoder
+checks the complete padded tensors on the selected device and writes receipts
+from the validated CPU token capture. This removes a per-row transfer after
+the CUDA forward. A matched GB10 fixture comparison preserved all 103 token and
+FP32 vector results across source, formal and query inputs. Both bounded leases
+closed. The managed decoder fit still needs a selected validation binding.

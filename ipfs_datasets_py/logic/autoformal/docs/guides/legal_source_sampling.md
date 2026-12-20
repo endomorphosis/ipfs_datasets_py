@@ -59,9 +59,12 @@ six dependency requirements stay open under the existing context owner.
 
 A `br`, field boundary or nested block can split one physical paragraph into
 several normalized blocks. Any statute paragraph with repeated DOM paths or
-descendant block text is withheld from primary candidates. Its pieces remain
-structure/context units, and `withheld_paragraph_contexts` retains the complete
-parent range, source/context refs and explicit unsupported-assembly reason.
+descendant block text is withheld from primary candidates. The sampler follows
+paragraph ancestors even when the enclosing paragraph has no visible text of
+its own. Its pieces remain structure/context units, and
+`withheld_paragraph_contexts` retains the complete parent range, source/context
+refs and explicit unsupported-assembly reason. Wrappers that cover the same
+sequence of blocks share one retained context.
 This prevents an action prefix from becoming a separate input without its
 condition. The retained parent is not a resolved meaning unit. Such contexts can
 add source/context records beyond the usual one version plus three per block.
