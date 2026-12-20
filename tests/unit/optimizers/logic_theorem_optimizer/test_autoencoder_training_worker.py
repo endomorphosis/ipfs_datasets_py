@@ -5016,6 +5016,63 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
         checkpoint_sources["checkpoint_job_sha256"] = job_sha
     assert retention["before_source_generation"]["checkpoint_source_commitments"] == checkpoint_sources
 
+    if fitted_llama:
+        # Replay two saved software observations. The pristine test arm keeps
+        # the same model digest to cover a BF16 step whose weights round back.
+        def memo(phase, job, *, stage="d" * 64, steps=0):
+            return {"schema": "reviewed-source-generation-checkpoint-selection/v1",
+                    "checkpoint_phase": phase, "checkpoint_job_sha256": job,
+                    "checkpoint_stage_sha256": stage, "optimizer_steps": steps}
+
+        field = "source_generation_checkpoint_selection"
+
+        def seal(phase, selection, *, change_source=False, reuse_optimizer=False):
+            wire = artifact.to_dict()
+            wire["metadata"][field] = selection
+            if phase == "pristine":
+                observed = wire["metadata"]["source_generation_observation"]
+                declared = observed["input_commitment"]
+                del declared["checkpoint_job_sha256"]
+                del declared["optimizer_state_byte_limit"]
+                if not reuse_optimizer:
+                    declared["optimizer_checkpoint"]["sha256"] = "e" * 64
+                if change_source:
+                    declared["checkpoint_bound_component_inputs_sha256"] = "f" * 64
+                digest = evaluation.stable_digest(declared)
+                observed["input_profile_id"] = "reviewed-decoder-profiled-producer/v1:" + digest
+                observed["input_commitment_sha256"] = digest
+                wire["metadata"]["source_generation_input_commitment_sha256"] = digest
+                config = wire["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
+                config["input_profile"]["profile_id"] = observed["input_profile_id"]
+            return _reseal_reviewed_retention(artifact, wire)
+
+        def compare(left, right):
+            return evaluation.compare_reviewed_source_span_retention(left, right,
+                expected_before_sha256=evaluation.stable_digest(left.to_dict()),
+                expected_after_sha256=evaluation.stable_digest(right.to_dict()))
+
+        pristine_selection = memo("pristine", "b" * 64)
+        fitted_selection = memo("fitted", job_sha, steps=1)
+        pristine = seal("pristine", pristine_selection)
+        fitted = seal("fitted", fitted_selection)
+        paired = compare(pristine, fitted)
+        assert paired["matched_checkpoint_training_stage"] == {
+            "before": pristine_selection, "after": fitted_selection}
+        assert paired["denominator"] == len(rows)
+        assert paired["loaded_checkpoint_identity_verified"] is False
+        assert "matched_checkpoint_training_stage" not in compare(artifact, fitted)
+        for left, right, diagnostic in (
+            (fitted, pristine, "ordered pristine and fitted"),
+            (seal("pristine", memo("pristine", "b" * 64, stage="e" * 64)), fitted, "same checkpoint TRAIN stage"),
+            (seal("pristine", pristine_selection, change_source=True), fitted, "same checkpoint TRAIN stage"),
+            (seal("pristine", pristine_selection, reuse_optimizer=True), fitted, "same checkpoint pair"),
+            (seal("pristine", memo("pristine", "b" * 64, steps=False)), fitted, "selection is malformed"),
+            (pristine, seal("fitted", memo("fitted", "f" * 64, steps=1)), "selection differs from its V5 job"),
+            (pristine, artifact, "frozen producer inputs"),
+        ):
+            with pytest.raises(ValueError, match=diagnostic):
+                compare(left, right)
+
     same_pair_refusal = "normal retention checkpoint source commitments differ for the same checkpoint pair"
     mutations = [
         ("producer_only", "normal retention bound source differs from observed admission"),

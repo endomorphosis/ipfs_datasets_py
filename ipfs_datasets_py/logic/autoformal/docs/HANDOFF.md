@@ -15671,3 +15671,27 @@ These are actual constrained inference observations for this one frozen
 fictional cohort. They do not establish a complete-output or semantic
 accuracy improvement. The independently verified seven-file zero-step
 checkpoint revision on Publicus remains the checkpoint used in both arms.
+
+### Matched pristine and fitted SmolLM2 evaluation
+
+The V14 receiver replays the selected V5 checkpoint and requires zero optimizer
+steps, null TRAIN progress binding, and an empty AdamW state. It uses the same
+source-only token inputs, bounded prefill, generation policy, and scoring as the
+fitted V13 receiver. Both receivers record the selected checkpoint job and TRAIN
+stage with the observed optimizer step count. The original parent checks this
+selection before accepting the saved evaluation.
+
+Saved retention can compare pristine V14 followed by fitted V13 on the same frozen
+held-out component. It checks the declared TRAIN stage and independent checkpoint
+source commitments, a distinct optimizer state and job, and the same frozen
+reference rows, exposure, source token inputs, and generation limits. The fitted
+optimizer storage ceiling is excluded from that comparison. Earlier V13 evidence
+without the selection record remains readable through its existing replay path.
+This comparison verifies the saved artifact commitments. Numerical fit, measured
+held-out performance, and legal review require their own evidence.
+
+The next SmolLM2 training run requires CUDA and an explicitly selected GPU.
+The prepared CPU one-step recipe remains historical. The current SmolLM2
+loader and state-pair checks require CPU, while the paired-copy CUDA worker
+owns a different objective. A managed SmolLM2 fit needs GPU admission and
+device-bound checkpoint and RNG restoration before it can run.

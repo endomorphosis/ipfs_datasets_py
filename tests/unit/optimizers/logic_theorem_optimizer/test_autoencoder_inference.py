@@ -8049,6 +8049,10 @@ def _fitted_llama_source_bound_request(tmp_path, *, retained=None, steps=1):
         for name in ("rows_artifact", "split_manifest_artifact", "source_contexts_artifact", "exposure_artifact"):
             request[name] = retained.query[name]
     count = 1  # one TRAIN member in the existing controlled V12 stage
+    if retained is not None:
+        stage = dict(fixture.stage_document, consumer_receipt={"row_count": count, "components": []})
+        specifications["stage_artifact"] = fixture.put("smollm2-train-stage.json",
+            training_cycle_inputs._reviewed_wire(stage))
     binding = None if steps == 0 else {
         "schema": training_cycle_inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_RECEIPT_SCHEMA,
         "profile": training_cycle_inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_PROFILE,
@@ -8249,17 +8253,65 @@ def _fitted_llama_current_v12_sources(tmp_path):
     return SimpleNamespace(query=query, live=live, query_rows=rows)
 
 
-def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_path, monkeypatch):
+def _pristine_llama_source_bound_request(tmp_path, *, retained=None, steps=0):
+    fixture = _fitted_llama_source_bound_request(tmp_path, retained=retained, steps=steps)
+    fixture.request.update(schema=inference.REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA,
+                           runtime_profile="builtin-llama-bfloat16/v1")
+    return fixture
+
+
+@pytest.mark.parametrize("damage", [None, "fitted-checkpoint", "boolean-zero", "nonzero-cursor", "nonempty-binding",
+                                    "missing-binding", "crossed-pair", "expanded-profile"])
+def test_reviewed_pristine_llama_v14_request_requires_exact_zero_step_pair(tmp_path, monkeypatch, damage):
+    fixture = _pristine_llama_source_bound_request(tmp_path, steps=1 if damage == "fitted-checkpoint" else 0)
+    worker, request = fixture.worker, fixture.request
+    if damage == "expanded-profile":
+        request["runtime_profile"] = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+    elif damage not in (None, "fitted-checkpoint"):
+        parent = worker._parse_json(Path(fixture.spec.parent_checkpoint_artifact.path).read_bytes())
+        if damage == "boolean-zero":
+            parent["progress"]["optimizer_steps"] = False
+        elif damage == "nonzero-cursor":
+            parent["progress"]["row_cursor"] = 1
+        elif damage == "nonempty-binding":
+            parent["training_binding"] = {}
+        elif damage == "missing-binding":
+            parent.pop("training_binding")
+        else:
+            parent["optimizer_state"] = parent["model_state"]
+        changed = dict(fixture.spec.to_dict(),
+            parent_checkpoint_artifact=fixture.put("altered-pristine-parent.json", worker._json_bytes(parent)))
+        request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
+            "altered-pristine-job.json", worker._json_bytes(changed))
+
+    def no_model(**_options):
+        pytest.fail("request validation opened a model loader")
+
+    monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", no_model)
+    artifact = fixture.write_request()
+    if damage is None:
+        assert inference._read_reviewed_evaluation_request(artifact)[2] == request
+    else:
+        with pytest.raises(ValueError):
+            inference._read_reviewed_evaluation_request(artifact)
+    assert not Path(request["output_directory"]).exists()
+
+
+def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, live_damage=None):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     source_root = tmp_path / "current-v12-source-fixture"
     source_root.mkdir()
     retained = _fitted_llama_current_v12_sources(source_root)
-    fixture = _fitted_llama_source_bound_request(tmp_path, retained=retained)
+    make_fixture = _pristine_llama_source_bound_request if pristine else _fitted_llama_source_bound_request
+    fixture = make_fixture(tmp_path, retained=retained)
     request, spec, worker = fixture.request, fixture.spec, fixture.worker
     replay = request["source_bound_replay"]
     selected = inference._source_bound_evaluation_commitment(request, retained.live)
     calls = []
 
-    class ReachedGenerationBoundary(Exception):
+    class ReachedSavedReplay(Exception):
         pass
 
     def acknowledge(offered):
@@ -8268,18 +8320,24 @@ def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_
         return offered
 
     parent = SimpleNamespace(execution_guard=lambda: None, current_admission_digest=acknowledge,
-        asset_policy_guard=lambda policy: inference._check_source_bound_asset_policy(request, spec, policy))
+        asset_policy_guard=lambda policy: inference._check_source_bound_asset_policy(request, spec, policy),
+        observation=lambda: {"fixture": "in-process callback"})
 
     def loader(**options):
         assert options["spec"] == spec and spec.continuation_profile is None
-        assert options["runtime_profile"] == worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        profile = "builtin-llama-bfloat16/v1" if pristine else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        assert options["runtime_profile"] == profile
         assert options["current_admission_provider"]() == retained.live["checkpoint_admission"]
         assert options["current_bound_component_inputs_provider"]() == retained.live["checkpoint_bound_component_inputs"]
         assert asdict(spec.base_model_checkpoint) == request["assets"]["model_checkpoint"]
         assert asdict(spec.base_optimizer_checkpoint) == request["assets"]["optimizer_checkpoint"]
         options["execution_guard"]()
-        options["asset_policy_guard"](_fitted_llama_loader_policy(fixture))
-        calls.append("V5 fitted pair")
+        policy = _fitted_llama_loader_policy(fixture)
+        if pristine:
+            policy.pop("optimizer_state_byte_limit")
+        options["asset_policy_guard"](policy)
+        assert policy["stage_artifact"] == asdict(spec.stage_artifact)
+        calls.append("V5 pair")
         artifacts = list(request["assets"].values())
         receipt = dict(schema="reviewed-local-source-bound-decoder-runtime-load/v1",
             artifacts=artifacts, assets=artifacts, producer_pins=request["source_sha256"],
@@ -8288,21 +8346,34 @@ def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_
             parent_checkpoint_sha256=spec.parent_checkpoint_artifact.sha256,
             staged_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
             current_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
-            training_input_receipt_sha256=worker._digest(worker._json_bytes(fixture.fitted_binding)),
+            training_input_receipt_sha256=("c" * 64 if pristine
+                else worker._digest(worker._json_bytes(fixture.fitted_binding))),
             device="cpu", dtype="bfloat16", runtime_profile=request["runtime_profile"],
             max_model_bytes=request["max_model_bytes"],
             optimizer_steps=fixture.fitted_steps, optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES,
             checkpoint_restored=True, matched_pair=True, training_performed=False, downloads_performed=False,
             resource_granted=False, license_bytes_are_permission=False, pretrained_quality_verified=False,
             legal_meaning_verified=False, proof_authority=False, convergence_proved=False, corpus_admitted=False)
-        with pytest.raises(ValueError, match="fitted V5 loader receipt differs"):
+        runtime = object()
+        if pristine:
+            receipt.pop("optimizer_state_byte_limit")
+            backend = object.__new__(worker.TorchReviewedDecoderBackend)
+            backend._optimizer_steps = 1 if live_damage == "steps" else 0
+            state = {1: {"step": 1}} if live_damage == "adam-state" else {}
+            backend.optimizer = SimpleNamespace(state=None if live_damage == "invalid-adam-state" else state)
+            runtime = SimpleNamespace(backend=object() if live_damage == "backend" else backend)
+        with pytest.raises(ValueError, match="V5 loader receipt differs"):
             inference._check_fitted_llama_loader_output(
                 dict(receipt, max_model_bytes=request["max_model_bytes"] + 1), request, spec)
-        return object(), receipt
+        return runtime, receipt
 
     def producer(_runtime, **options):
-        assert calls == ["V5 fitted pair"]
-        assert options["expected_checkpoint_job_sha256"] == spec.canonical_sha256
+        assert calls == ["V5 pair"]
+        if pristine:
+            assert "expected_checkpoint_job_sha256" not in options
+            assert "expected_checkpoint_phase" not in options
+        else:
+            assert options["expected_checkpoint_job_sha256"] == spec.canonical_sha256
         assert options["generation_policy"] == request["generation_policy"]
         assert options["allow_heldout_evaluation"] is True
         assert options["rows"] == retained.query_rows
@@ -8312,16 +8383,96 @@ def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_
         assert options["expected_checkpoint_bound_component_inputs_sha256"] == replay["checkpoint_bound_component_inputs_sha256"]
         assert asdict(options["model_checkpoint"]) == request["assets"]["model_checkpoint"]
         assert asdict(options["optimizer_checkpoint"]) == request["assets"]["optimizer_checkpoint"]
+        contexts = options["source_contexts"]
+        assets = request["assets"]
+        policy = dict(schema="reviewed-decoder-source-producer-policy/v3",
+            backend_identity=request["backend_identity"], assets=[assets[name] for name in (
+                "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")],
+            model_checkpoint=assets["model_checkpoint"], optimizer_checkpoint=assets["optimizer_checkpoint"],
+            source_contexts_sha256=worker._digest(worker._json_bytes(contexts)),
+            admission_inputs_sha256=request["admission_inputs_sha256"], max_source_tokens=request["max_source_tokens"],
+            max_output_tokens=request["max_output_tokens"], operation="heldout_evaluation", training_requested=False,
+            restore_requested=False, admission_profile=request["admission_profile"],
+            generation_policy=deepcopy(request["generation_policy"]))
+        if not pristine:
+            policy.update(checkpoint_job_sha256=spec.canonical_sha256,
+                          optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES)
+        parent.asset_policy_guard(policy)
+        commitment = dict(policy, source_sha256=request["source_sha256"],
+            exposure_sha256=worker._digest(inputs._reviewed_wire(options["exposure_records"])),
+            supplied_context_supported="empty_permitted_and_retrieved_only", bound_component_identity={},
+            bound_component_inputs_sha256=selected["query_bound_component_inputs"],
+            checkpoint_admission_inputs_sha256=selected["checkpoint_admission"],
+            checkpoint_bound_component_inputs_sha256=selected["checkpoint_bound_component_inputs"])
+        digest = worker._digest(inputs._reviewed_wire(commitment))
+        prefix = ("reviewed-decoder-profiled-producer/v1:" if pristine
+                  else "reviewed-decoder-fitted-llama-producer/v1:")
+        generation = dict(schema="reviewed-decoder-source-producer-observation/v3", calls=1,
+            admission_profile=request["admission_profile"], training_or_restore_performed=False,
+            resource_authority_granted=False, pretrained_quality_verified=False, process_sandbox=False,
+            input_commitment=commitment, input_commitment_sha256=digest, input_profile_id=prefix+digest)
+        evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metadata=dict(
+            source_generation_observation=deepcopy(generation), source_generation_input_commitment_sha256=digest))
         calls.append("profiled heldout producer")
-        raise ReachedGenerationBoundary
+        artifact = SimpleNamespace(to_dict=lambda: evaluation)
+        return SimpleNamespace(evaluate=lambda **_: artifact, observation=lambda: generation)
 
     def legacy_loader(**_options):
-        pytest.fail("fitted V13 fell through to legacy T5/V3 loading")
+        pytest.fail("source-bound SmolLM2 fell through to legacy T5/V3 loading")
 
     monkeypatch.setattr(worker, "load_local_reviewed_decoder_runtime_v3", legacy_loader)
     monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", loader)
     monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", producer)
-    with pytest.raises(ReachedGenerationBoundary):
-        inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=parent)
-    assert calls == ["V5 fitted pair", "profiled heldout producer"]
-    assert not Path(request["output_directory"]).exists()
+    input_artifact = fixture.write_request()
+    if live_damage:
+        with pytest.raises(ValueError, match="zero optimizer steps and empty AdamW state"):
+            inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
+        assert calls == ["V5 pair"]
+        assert not Path(request["output_directory"]).exists()
+        return
+
+    cycle = inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
+    assert calls == ["V5 pair", "profiled heldout producer"]
+    outputs = {key: worker._parse_json(worker._reviewed_decoder_artifact(
+        worker.CheckpointArtifact.from_dict(descriptor)))
+        for key, descriptor in cycle["output_artifacts"].items()}
+    key = "source_generation_checkpoint_selection"
+    metadata = outputs["evaluation"]["metadata"]
+    marker = {
+        "schema": "reviewed-source-generation-checkpoint-selection/v1",
+        "checkpoint_phase": "pristine" if pristine else "fitted",
+        "checkpoint_job_sha256": spec.canonical_sha256,
+        "checkpoint_stage_sha256": spec.stage_artifact.sha256,
+        "optimizer_steps": fixture.fitted_steps,
+    }
+    assert metadata[key] == marker
+    assert metadata["source_generation_observation"] == outputs["generation"]
+    assert key not in outputs["generation"]
+
+    def saved_replay(generation, offered, rows, _contexts_digest):
+        assert generation == outputs["generation"] and offered == request and rows == retained.query_rows
+        raise ReachedSavedReplay
+
+    monkeypatch.setattr(inference, "_check_source_bound_generation_rows", saved_replay)
+    with pytest.raises(ReachedSavedReplay):
+        inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    metadata.pop(key)
+    if pristine:
+        with pytest.raises(ValueError, match="saved checkpoint selection differs"):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    else:
+        # Archived fitted v13 records do not have the new explicit marker.
+        with pytest.raises(ReachedSavedReplay):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    metadata[key] = dict(marker, checkpoint_stage_sha256="0" * 64)
+    with pytest.raises(ValueError, match="saved checkpoint selection differs"):
+        inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+
+
+def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_path, monkeypatch):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("live_damage", [None, "adam-state", "invalid-adam-state", "steps", "backend"])
+def test_reviewed_pristine_llama_v14_routes_current_heldout_through_pristine_v5(tmp_path, monkeypatch, live_damage):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, live_damage=live_damage)

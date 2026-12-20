@@ -3338,6 +3338,22 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
 
     def normal_source_observation(offered, payload, config):
         metadata = offered["metadata"]
+        selection_field = "source_generation_checkpoint_selection"
+        checkpoint_selection = metadata.get(selection_field)
+        if selection_field in metadata:
+            require(type(checkpoint_selection) is dict and set(checkpoint_selection) == {
+                        "schema", "checkpoint_phase", "checkpoint_job_sha256", "checkpoint_stage_sha256",
+                        "optimizer_steps"}
+                    and checkpoint_selection["schema"] == "reviewed-source-generation-checkpoint-selection/v1"
+                    and checkpoint_selection["checkpoint_phase"] in ("pristine", "fitted")
+                    and all(type(checkpoint_selection[key]) is str
+                            and re.fullmatch(r"[0-9a-f]{64}", checkpoint_selection[key]) is not None
+                            for key in ("checkpoint_job_sha256", "checkpoint_stage_sha256"))
+                    and type(checkpoint_selection["optimizer_steps"]) is int
+                    and 0 <= checkpoint_selection["optimizer_steps"] <= 10**9
+                    and ((checkpoint_selection["optimizer_steps"] == 0)
+                         == (checkpoint_selection["checkpoint_phase"] == "pristine")),
+                    "retention checkpoint selection is malformed")
         contracts = {
             "reviewed-decoder-source-producer/v1:": (
                 "reviewed-decoder-source-producer-observation/v1", "reviewed-decoder-source-producer-policy/v1",
@@ -3373,7 +3389,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         expected = metadata.get("source_generation_input_commitment_sha256")
         selected = [(prefix, contract) for prefix, contract in contracts.items()
                     if config["input_profile"]["profile_id"].startswith(prefix)]
-        if observation is None and expected is None and not selected:
+        if observation is None and expected is None and not selected and checkpoint_selection is None:
             return None, None
         require(len(selected) == 1, "normal retention requires a supported explicit source-producer profile")
         prefix, (observation_schema, policy_schema, consumer_schema, consumer_profile, admission_profile) = selected[0]
@@ -3396,6 +3412,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         digest_omitted_generation = terminal_generation or prefix == "reviewed-decoder-digest-omitted-producer/v1:"
         qwen2_generation = digest_omitted_generation or prefix == "reviewed-decoder-qwen2-profiled-producer/v1:"
         fitted_llama = prefix == "reviewed-decoder-fitted-llama-producer/v1:"
+        pristine_llama = checkpoint_selection is not None and checkpoint_selection["checkpoint_phase"] == "pristine"
+        if checkpoint_selection is not None:
+            require((pristine_llama and prefix == "reviewed-decoder-profiled-producer/v1:")
+                    or (not pristine_llama and fitted_llama),
+                    "retention checkpoint selection differs from its producer profile")
         profiled_generation = qwen2_generation or fitted_llama or prefix == "reviewed-decoder-profiled-producer/v1:"
         if profiled_generation:
             fields.add("generation_policy")
@@ -3453,6 +3474,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     "fitted Llama retention requires exact V5 job and separate checkpoint source commitments")
             fields.update(("checkpoint_job_sha256", "optimizer_state_byte_limit"))
             checkpoint_sources["checkpoint_job_sha256"] = commitment["checkpoint_job_sha256"]
+            require(checkpoint_selection is None
+                    or checkpoint_selection["checkpoint_job_sha256"] == commitment["checkpoint_job_sha256"],
+                    "retention fitted checkpoint selection differs from its V5 job")
+        if pristine_llama:
+            require(not rich and source_bound and checkpoint_source_fields <= checkpoint_sources.keys(),
+                    "pristine Llama retention requires separate checkpoint source commitments")
         require(type(commitment) is dict and set(commitment) == fields
                 and commitment.get("schema") == policy_schema
                 and (admission_profile is None or commitment.get("admission_profile") == admission_profile)
@@ -3477,7 +3504,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             else:
                 conditioning_profiles = set(_SOURCE_CONDITIONING_COMPARISONS["Llama"][1])
             generation_profiles = ({"builtin-qwen2-dynamic-kv/v1"} if qwen2_generation else
-                                   {"builtin-llama-bounded-prefill-kv/v1"} if fitted_llama else
+                                   {"builtin-llama-bounded-prefill-kv/v1"} if fitted_llama or pristine_llama else
                                    {"builtin-llama-dynamic-kv/v1", "builtin-llama-shared-prefix-kv/v1",
                                     *_LLAMA_ENVELOPE_COMPARISON, _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON[1]})
             generation_schema = (
@@ -3629,16 +3656,18 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and type(assets) is list and 1 <= len(assets) <= 64 and all(artifact_reference(value) for value in assets)
                 and len({value["path"] for value in assets}) == len(assets),
                 "normal retention requires the exact declared checkpoint pair and assets")
-        if fitted_llama:
+        if fitted_llama or pristine_llama:
+            optimizer_limit = commitment.get("optimizer_state_byte_limit", 512 * 1024**2)
+            checkpoint_phase = "fitted" if fitted_llama else "pristine"
             require(config["operation"] == "heldout_evaluation" and identity["pretrained"] is True
                     and re.fullmatch(r"torch-complete-reviewed-decoder/v2:[0-9a-f]{64}", identity["backend_id"])
                         is not None
                     and identity["checkpoint_format"] == "torch-weights-only-complete-reviewed-state-pair/v2"
                     and pair["model_checkpoint"]["bytes"] <= 512 * 1024**2
-                    and pair["optimizer_checkpoint"]["bytes"] <= commitment["optimizer_state_byte_limit"]
+                    and pair["optimizer_checkpoint"]["bytes"] <= optimizer_limit
                     and all(asset == pair["optimizer_checkpoint"] or asset["bytes"] <= 512 * 1024**2
                             for asset in assets),
-                    "fitted Llama retention checkpoint roles or state bounds differ")
+                    f"{checkpoint_phase} Llama retention checkpoint roles or state bounds differ")
         normalized_assets = []
         for asset in assets:
             aliases = [key for key, value in pair.items() if asset["path"] == value["path"]]
@@ -3824,15 +3853,20 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             call, generation_profile=generation["generation_profile"] if profiled_generation else None)
         require(not fitted_llama or call.get("completed") is not True or row_phase is not None,
                 "fitted Llama retention requires bounded-prefill row observations")
+        require(not pristine_llama or call.get("completed") is not True or row_phase is not None,
+                "pristine Llama retention requires bounded-prefill row observations")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
         return ({"fixed_commitment": normalized, "input_receipt": receipt, "checkpoint_pair": pair,
                 "input_commitment_sha256": expected, **({"checkpoint_source_commitments": checkpoint_sources}
-                                                       if checkpoint_sources else {})}, row_phase)
+                                                       if checkpoint_sources else {}),
+                **({"checkpoint_selection": checkpoint_selection} if checkpoint_selection is not None else {})},
+                row_phase)
 
     cache_profile_evidence = None
     projected_commitments = None
+    matched_checkpoint_selections = None
     prior_generation, prior_row_phase = normal_source_observation(previous, prior_payload, prior_config)
     next_generation, next_row_phase = normal_source_observation(current, next_payload, next_config)
     require((prior_generation is None) == (next_generation is None), "retention producer routes differ")
@@ -3919,6 +3953,29 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             for role, ref in previous_pair.items())
             require(not same_pair or prior_generation["checkpoint_source_commitments"] == next_generation["checkpoint_source_commitments"],
                     "normal retention checkpoint source commitments differ for the same checkpoint pair")
+            prior_selection, next_selection = (item.get("checkpoint_selection") for item in
+                                               (prior_generation, next_generation))
+            if prior_selection is not None and next_selection is not None:
+                require(not same_pair or prior_selection == next_selection,
+                        "retention checkpoint selections differ for the same checkpoint pair")
+                if prior_selection["checkpoint_phase"] != next_selection["checkpoint_phase"]:
+                    source_roles = ("checkpoint_admission_inputs_sha256", "checkpoint_bound_component_inputs_sha256")
+                    require(projected_commitments is None
+                            and prior_selection["checkpoint_phase"] == "pristine"
+                            and prior_selection["checkpoint_stage_sha256"] == next_selection["checkpoint_stage_sha256"]
+                            and prior_selection["checkpoint_job_sha256"] != next_selection["checkpoint_job_sha256"]
+                            and previous_pair["optimizer_checkpoint"]["sha256"]
+                                != current_pair["optimizer_checkpoint"]["sha256"]
+                            and all(prior_generation["checkpoint_source_commitments"][key]
+                                    == next_generation["checkpoint_source_commitments"][key] for key in source_roles),
+                            "retention requires ordered pristine and fitted selections from the same checkpoint TRAIN stage")
+                    # The expanded optimizer limit bounds state loading. It
+                    # never controls which source tokens or outputs are used.
+                    projected_commitments = [prior_generation["fixed_commitment"], {
+                        key: value for key, value in next_generation["fixed_commitment"].items()
+                        if key != "optimizer_state_byte_limit"
+                    }]
+                    matched_checkpoint_selections = {"before": prior_selection, "after": next_selection}
         require(stable_digest(prior_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[0]) == stable_digest(next_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[1])
                 and (prior_generation["input_receipt"] is None or next_generation["input_receipt"] is None
                      or stable_digest(prior_generation["input_receipt"]) == stable_digest(next_generation["input_receipt"])),
@@ -4177,6 +4234,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "scope": "paired_full_nine_payload_exactness_on_one_declared_frozen_heldout_component",
         "current_admission_replayed": False, "loaded_checkpoint_identity_verified": False,
         "heldout_generalization_established": False, "proof_authority": False}
+
+    if matched_checkpoint_selections is not None:
+        result["matched_checkpoint_training_stage"] = matched_checkpoint_selections
 
     if any(phase is not None for phase in row_phases.values()):
         result["row_phase_observations"] = {
