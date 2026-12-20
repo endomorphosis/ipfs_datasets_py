@@ -18121,3 +18121,25 @@ An earlier sparse-checkout run lacked ten archived fixtures. The full
 rerun used the verified published fixtures and retained the earlier log.
 These tests qualify cache behavior. The native Lean evidence remains
 scoped to its existing builds.
+
+### Preserve free participants and governing definition evidence
+
+TDFOL substitution renames a quantified binder when its name would
+capture a free variable in the replacement. Binder sorts and argument
+order are preserved. The finite two-person instantiation check and
+nested modal example reproduced two old failures. All 148 local core
+and inference tests passed.
+
+Saved rich-context replay now requires the governing definition edge
+to match the selected applicability, interpretation, and source
+occurrence. The three authored mismatches reached scoring before this
+change. The current replay rejects each one before scoring and keeps
+the valid V2, V3 and aggregate controls.
+
+The native CI proof-cache case uses the current proof fixture digest.
+Three local loader checks reproduced the stale pin. All four passed
+after the refresh with the existing import guards. The installed
+AArch64 Lean 4.34.1 case passed locally with one version query, two
+axiom-free compilations, and zero additional compiler calls during
+cache reuse and refusal. The Source lease and native processes closed.
+These authored checks leave independent statutory review pending.

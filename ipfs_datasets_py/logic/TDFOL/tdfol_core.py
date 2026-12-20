@@ -371,11 +371,28 @@ class QuantifiedFormula(Formula):
         return self.formula.get_predicates()
 
     def substitute(self, var: str, term: Term) -> Formula:
-        """Return self if *var* is the bound variable; otherwise substitute in body."""
-        if var == self.variable.name:
-            # Don't substitute for bound variable
+        """Replace free occurrences of *var* without capturing variables in *term*."""
+        binder = self.variable
+        if var == binder.name:
             return self
-        return QuantifiedFormula(self.quantifier, self.variable, self.formula.substitute(var, term))
+        body = self.formula
+        replacement_names = term.get_free_variables()
+        if binder.name in replacement_names:
+            body_names = body.get_free_variables()
+            if var not in body_names:
+                return self
+            used = body_names | replacement_names
+            suffix = 1
+            fresh_name = f"{binder.name}_{suffix}"
+            while fresh_name in used:
+                suffix += 1
+                fresh_name = f"{binder.name}_{suffix}"
+            renamed = Variable(fresh_name, binder.sort)
+            # The same substitution also handles any nested binder using
+            # the fresh name, while stopping at a shadow of the old binder.
+            body = body.substitute(binder.name, renamed)
+            binder = renamed
+        return QuantifiedFormula(self.quantifier, binder, body.substitute(var, term))
 
 
 @dataclass(frozen=True)

@@ -259,3 +259,59 @@ class TestComplexFormulas:
         # THEN it should have correct nested structure
         assert obligation.formula == always_p
         assert always_p.formula == p
+
+
+def test_quantified_instantiation_preserves_a_free_participant():
+    from ipfs_datasets_py.logic.TDFOL.inference_rules.first_order import UniversalInstantiationRule
+
+    applicant = Variable("applicant", Sort.AGENT)
+    reviewer = Variable("reviewer", Sort.AGENT)
+    statement = create_universal(applicant, create_existential(
+        reviewer, Predicate("DifferentPeople", (applicant, reviewer)),
+    ))
+    actual = UniversalInstantiationRule().apply(statement, reviewer)
+
+    # On two people, every applicant has a reviewer different from them.
+    # The free replacement denotes one fixed person throughout the existential.
+    def different_people(current_reviewer):
+        environment = {reviewer.name: "person-a", actual.variable.name: current_reviewer}
+        left, right = actual.formula.arguments
+        return environment[left.name] != environment[right.name]
+
+    assert any(different_people(person) for person in ("person-a", "person-b"))
+    assert actual.get_free_variables() == {reviewer.name}
+    assert actual.variable.sort == Sort.AGENT
+    assert actual.formula.arguments == (reviewer, actual.variable)
+
+
+def test_quantified_substitution_preserves_nested_binders_and_ordered_arguments():
+    from ipfs_datasets_py.logic.TDFOL.tdfol_core import FunctionApplication
+
+    clerk = Variable("clerk", Sort.AGENT)
+    hearing = Variable("clerk_1", Sort.EVENT)
+    applicant = Variable("applicant", Sort.AGENT)
+    replacement = FunctionApplication("Nominee", (clerk,), Sort.AGENT)
+    body = Predicate("RecordsDecision", (clerk, hearing, applicant))
+    statement = create_universal(clerk, create_existential(hearing, create_obligation(body)))
+
+    actual = statement.substitute(applicant.name, replacement)
+
+    assert actual.get_free_variables() == {clerk.name}
+    assert actual.variable.name != actual.formula.variable.name
+    assert actual.variable.sort == Sort.AGENT
+    assert actual.formula.variable.sort == Sort.EVENT
+    assert actual.formula.formula.operator is DeonticOperator.OBLIGATION
+    assert actual.formula.formula.formula.arguments == (actual.variable, actual.formula.variable, replacement)
+
+
+@pytest.mark.parametrize("name", ["clerk", "absent", "applicant"], ids=["bound", "unused", "nonconflicting"])
+def test_quantified_substitution_leaves_safe_bindings_unchanged(name):
+    clerk = Variable("clerk", Sort.AGENT)
+    applicant = Variable("applicant", Sort.AGENT)
+    statement = create_universal(clerk, Predicate("RecordsDecision", (clerk, applicant)))
+    replacement = Constant("person-a", Sort.AGENT) if name == "applicant" else clerk
+
+    actual = statement.substitute(name, replacement)
+
+    assert actual.variable == clerk
+    assert actual.formula.arguments == (clerk, replacement if name == "applicant" else applicant)

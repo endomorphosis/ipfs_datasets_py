@@ -8977,6 +8977,48 @@ def test_reviewed_rich_retention_requires_rooted_definition_context(
         _compare_reviewed_retention(*panels)
 
 
+@pytest.mark.parametrize("facet", ("applicability", "interpretation_id", "use_occurrence_cid"))
+def test_reviewed_rich_retention_checks_governing_definition_use_facets(
+        reviewed_aggregate_rich_retention_artifacts, facet, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    fixture = reviewed_aggregate_rich_retention_artifacts
+    records = next(iter(fixture["retrieved_examples"].values()))
+    selected = next(record["content"] for record in records
+                    if record["content"]["selection_role"] == "retrieved_example")
+    ir = selected["canonical_ir"]
+    governing = next(use for use in ir["definition_uses"] if use["use_unit_id"] == selected["unit_id"])
+    assert governing["applicability"] == "governing"
+    assert governing["interpretation_id"] == ir["interpretation_id"]
+    assert governing["use_occurrence_cid"] == selected["source_link"]["occurrence_cid"]
+    replacements = {
+        "applicability": "unresolved",
+        "interpretation_id": ir["interpretation_id"] + ":different",
+        "use_occurrence_cid": next(record["content"]["source_link"]["occurrence_cid"]
+                                  for record in records if record["id"] != selected["id"]),
+    }
+    assert replacements[facet] != governing[facet]
+    panels = []
+    for artifact in (fixture["before"], fixture["after"]):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        retrieval = payload["configuration"]["retrieved_examples"]
+        for argument in payload["producer_arguments"]:
+            examples = retrieval[argument["id"]]
+            for record in examples:
+                if record["id"] == selected["id"]:
+                    uses = record["content"]["canonical_ir"]["definition_uses"]
+                    edge = next(use for use in uses if use == governing)
+                    edge[facet] = replacements[facet]
+            argument["context"]["retrieved"] = deepcopy(examples)
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+        lambda *args, **kwargs: pytest.fail("inconsistent governing definition reached retention scoring"))
+    with pytest.raises(ValueError, match="saved TRAIN governing definition use differs"):
+        _compare_reviewed_retention(*panels)
+
+
 @pytest.mark.parametrize("damage", ("missing-receipt", "missing-endpoint-profile", "receipt-type",
     "extra-receipt-field", "bad-digest", "boolean-digest", "nonstring-example-id",
     "unsupported-endpoint-profile", "unsupported-profile", "unknown-configuration",

@@ -3258,6 +3258,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                             and text(use.get("definition_unit_id")),
                             "complete TRAIN definition-use identity required")
                     if use["use_unit_id"] == example["unit_id"]:
+                        require(use.get("applicability") == "governing"
+                                and text(use.get("interpretation_id"))
+                                and use["interpretation_id"] == example["canonical_ir"].get("interpretation_id")
+                                and text(use.get("use_occurrence_cid"))
+                                and use["use_occurrence_cid"] == example["source_link"].get("occurrence_cid"),
+                                "saved TRAIN governing definition use differs from its selected scope")
                         definition = (identity[0], use["definition_unit_id"])
                         require(definition in units,
                                 "complete governing TRAIN definition missing from saved context")
