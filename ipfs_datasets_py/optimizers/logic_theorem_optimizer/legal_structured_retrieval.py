@@ -358,16 +358,20 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
                 if start <= end:
                     # A shared boundary section does not establish that the
                     # reviewed ranges disclose independent text.
-                    interval = (start, end)
+                    interval = ((start, False), (end, False))
                     section_ranges.setdefault(namespace, set()).add(interval)
                     numbered_sections.setdefault(namespace, set()).add(interval)
             section = split_section_path(identity.section)
             if section is None:
                 continue
             base, path = section
-            if re.fullmatch(r"[0-9]+", base):
-                number = int(base)
-                numbered_sections.setdefault(namespace, set()).add((number, number))
+            section_number = re.fullmatch(r"([0-9]+)([A-Za-z]*)", base)
+            if section_number is not None:
+                number, suffix = section_number.groups()
+                # Lettered sections follow the bare number. A numeric range
+                # ending at that number excludes the later lettered sections.
+                position = (int(number), bool(suffix))
+                numbered_sections.setdefault(namespace, set()).add((position, position))
             if subsection:
                 path += f"({subsection})"
             key = replace(identity, section=base, subsection=None, kind="section").legal_id

@@ -3841,6 +3841,10 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
     pytest.param("9999(b)", "9999(b);subsection=2", True, id="train-parent"),
     pytest.param("9999(b)(2)", "9999;subsection=b", True, id="holdout-parent"),
     pytest.param("9998-10000", "9999", True, id="train-range-interior"),
+    pytest.param("9998-10000", "9999a", True, id="train-range-lettered-interior"),
+    pytest.param("9999a(b)", "9998-10000", True, id="holdout-range-lettered-child"),
+    pytest.param("9998-10000", "9998a", True, id="train-range-lettered-after-lower-bound"),
+    pytest.param("9998-10000", "10000a", False, id="train-range-lettered-after-upper-bound"),
     pytest.param("10000(a)", "9998-10000", True, id="holdout-range-endpoint-child"),
     pytest.param("9998(a)–10000(b)", "9999(2)", True, id="parenthetical-range-interior"),
     pytest.param("9998(a)-10000(b)", "10000(b)(1)", True, id="parenthetical-range-endpoint-descendant"),
@@ -4306,6 +4310,35 @@ def test_reviewed_saved_cuda_retention_compares_exact_checkpoint_lineage(reviewe
     assert report["heldout_generalization_established"] is report["proof_authority"] is False
 
 
+@pytest.mark.parametrize(("section", "field", "value"), [
+    ("cuda_device_budget", "budget_bytes", 2 * 1024**3 + 1),
+    ("cuda_device_budget", "budget_bytes", 2**63),
+    ("cuda_device_budget", "safety_bytes", 2**63),
+    ("cuda_device", "compute_capability", [2**31, 1]),
+    ("cuda_device", "compute_capability", [12, 2**31]),
+    ("cuda_device", "runtime_version", "1000.0"),
+])
+def test_reviewed_saved_cuda_retention_rejects_matching_unadmittable_device_values(
+        reviewed_source_contrast_controls, section, field, value):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_inference import (
+        _check_cuda_evaluation_selection,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import (
+        InvalidEvaluationArtifactError,
+    )
+
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    panels = []
+    for phase in ("pristine", "fitted"):
+        offered, commitment, _, _ = _cuda_saved_retention_wire(artifact, phase)
+        commitment[section][field] = value
+        with pytest.raises(ValueError, match="exact CUDA checkpoint phase, device and allocator budget"):
+            _check_cuda_evaluation_selection(commitment)
+        panels.append(_recommit_profiled_retention(artifact, offered, prefix=_CUDA_SAVED_PRODUCER_PREFIX))
+    with pytest.raises(InvalidEvaluationArtifactError, match="CUDA retention device or budget is malformed"):
+        _compare_reviewed_retention(*panels)
+
+
 @pytest.mark.parametrize(("damage", "message"), [
     ("v1", "CUDA retention requires an exact v2 checkpoint selection"),
     ("no_marker", "CUDA retention requires an exact v2 checkpoint selection"),
@@ -4374,7 +4407,7 @@ def test_reviewed_saved_cuda_retention_rejects_resealed_incompatible_inputs(
     elif damage == "other_runtime":
         commitment["cuda_device"]["runtime_version"] = "13.1"
     elif damage == "other_allocator_limit":
-        commitment["cuda_device_budget"]["budget_bytes"] += 1
+        commitment["cuda_device_budget"]["budget_bytes"] += 1024**2
     elif damage == "other_reserve":
         commitment["cuda_device_budget"]["safety_bytes"] += 1
     elif damage == "other_source_code":

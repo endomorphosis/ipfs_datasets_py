@@ -71,6 +71,49 @@ Replacing the performance label with omission violated it at step one.
 See the [local model results](../TRAINING_HISTORY.md#ground-action-replay-with-the-v12-verifier)
 for what was checked on predictions.
 
+### Compare each report with an event history
+
+Pass the same explicit option at preparation and validation. A v1 action
+monitor has no event history. A v2 report includes its entire v1 Lean
+source as a prefix and binds the original request keys in order.
+
+```python
+extended = lake.prepare_action_monitor_comparison(requests, toolchain=toolchain, history=True)
+lake.validate_action_monitor_comparison(extended, requests, toolchain=toolchain, history=True)
+assert extended["monitor_lean_sha256"] == report["lean_sha256"]
+assert extended["history"]["operator_checks"] == 54
+assert not extended["actual_event_occurrence_asserted"]
+```
+
+Read the four examples separately. Each concerns one occurrence and
+starts with the report pending. An event records the observer's claim.
+It says nothing by itself about whether a person performed an action.
+
+| Input at tick zero | Support at tick one | Opposition at tick one | Still pending |
+| --- | --- | --- | --- |
+| Silence | No | No | Yes |
+| Reported performance | Yes | No | No |
+| Reported omission | No | Yes | No |
+| Both reports together | Yes | Yes | No |
+
+The native Event Calculus parser checks each operator, its argument
+order, the sign and the time. Eighteen entries describe how reports
+initiate and terminate fluents. Each alternative contributes three
+occurrence atoms and six state atoms. Lean compares the parsed table
+with the four traces and proves all four satisfy the original TLA+
+specification. Time here counts ticks. The specification admits at
+most one state change and arbitrarily many unchanged ticks.
+
+The event reading uses the change label. A separate situation history
+accumulates the two reported bits from the state itself. In Lean,
+`evolution` proves that they agree at every trace position. The
+four-valued reading retains conflicting evidence for the addressed
+occurrence and transfers neither sign to a different one. Both silence
+and conflict leave the flag unset. These are explicit interpretations
+of the situation and paraconsistent families. Neither family has gained
+a general solver. The scope excludes sequences of independent actions,
+real-world observation, truth of the active norm and legal review.
+
 ## Review passive status words in their original span
 
 An authorization of appropriations and a grant of permission to a person can both contain “is authorized”. The surrounding language determines which question to ask. In the example below the system keeps a funding condition open. It cannot infer from the cue alone that funds were appropriated.

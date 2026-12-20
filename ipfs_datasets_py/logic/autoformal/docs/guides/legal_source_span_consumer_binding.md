@@ -368,6 +368,12 @@ EOS on an abstention. Failed invocations remain in the denominator with
 token counts unset. Generic callbacks have no decoder token observations.
 Inference compute, monetary cost and legal acceptance remain unmeasured.
 
+Saved V15 CUDA comparisons require allocator and device values that the
+original request could admit. Matching both panels still requires a
+whole-MiB allocator budget, byte counts in range, and a valid saved device
+capability and CUDA version. Physical GPU and execution evidence come
+from the original runner.
+
 When both held-out artifacts select `canonical-typed-expression-wire/v1`,
 `compare_reviewed_source_span_retention` checks the evaluation cache keys
 and rebuilds both typed-structure audits from the saved candidate outputs.
@@ -390,7 +396,10 @@ Source-independent held-out comparisons keep the same U.S. Code provision
 in one split across source editions, releases and governing instruments.
 Grouping uses the normalized citation without its edition qualifier.
 Distinct subsections retain separate citation identities. Receipts record
-the exact signed source versions and editions.
+the exact signed source versions and editions. A numeric section range
+also covers interior letter-suffixed sections and their descendants.
+A range ending at a bare section ends before the lettered sections that
+follow that section. Separate hyphenated section identifiers remain distinct.
 
 The screen also checks JSON in text, including quoted examples, object keys,
 nested strings and examples surrounded by annotations. It leaves accepted

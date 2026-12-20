@@ -113,6 +113,26 @@ def test_created_binding_flows_through_existing_configure_and_resolver(case):
     assert configured['admitted'] is configured['admission_attempted'] is False
 
 
+@pytest.mark.parametrize('control', ['ledger', 'state'])
+@pytest.mark.parametrize('inside', [False, True])
+def test_configure_refuses_resource_lock_paths_before_creating_anything(case, monkeypatch, control, inside):
+    result = create(case)
+    path = getattr(case, control)
+    lock = path.with_name(path.name + '.lock')
+    config = lock / 'operator.json' if inside else lock
+    assert not lock.exists()
+    directory_checks = []
+    monkeypatch.setattr(case.m, '_ordinary_operator_config_ancestors',
+                        lambda path, *, create=False: directory_checks.append((path, create)))
+    monkeypatch.setattr(case.m, '_publish_ordinary_operator_config',
+                        lambda *_: pytest.fail('configuration reached the resource lock publisher'))
+    with pytest.raises(ValueError, match='configuration overlaps selected resource'):
+        case.m.configure_ordinary_validation_binding(result['binding_path'],
+            result['binding_sha256'], operator_config=config)
+    assert directory_checks == []
+    assert not lock.exists()
+
+
 @pytest.mark.parametrize('field,value',[
     ('expected_ledger_limit_bytes',True),('expected_ledger_limit_bytes',0),
     ('expected_scheduler_policy_sha256','bad'),('resource_ledger','relative'),

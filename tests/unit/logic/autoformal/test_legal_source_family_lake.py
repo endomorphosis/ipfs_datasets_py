@@ -2792,7 +2792,10 @@ def test_action_monitor_requires_one_full_reading_per_bound_occurrence(fault):
 
 
 @pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
-@pytest.mark.parametrize("change", ["unchanged", "slot", "principal", "label", "breach"])
+@pytest.mark.parametrize("change", [
+    "unchanged", "slot", "principal", "label", "breach",
+    "history", "clock", "signed", "inertia", "new_event", "situation", "unrelated", "wrong_row",
+])
 def test_native_action_monitor_rechecks_correspondence(change):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
@@ -2805,7 +2808,8 @@ def test_native_action_monitor_rechecks_correspondence(change):
             row["candidate"]["candidate_id"] = "case-" + force
             row["interpretation"]["candidate_sha256"] = bridge.digest(row["candidate"])
             requests.append(row)
-    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN)
+    history = change not in {"unchanged", "slot", "principal", "label", "breach"}
+    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN, history=history)
     source = report["lean_source"]
     if change == "slot":
         frame = report["comparisons"][0]["monitor"]["flogic_lean"]
@@ -2817,7 +2821,24 @@ def test_native_action_monitor_rechecks_correspondence(change):
         source = source.replace('label = "action:Performed"', 'label = "action:Omitted"', 1)
     elif change == "breach":
         source = source.replace("decision = .deny ∧ obs = .did", "decision = .deny ∧ obs = .omitted", 1)
-    assert (source == report["lean_source"]) == (change == "unchanged")
+    elif change == "clock":
+        source = source.replace("holdsAt (sample .did) .support 1", "holdsAt (sample .did) .support 0", 1)
+    elif change == "signed":
+        source = source.replace("happens (sample .conflict) .conflict", "happens (sample .conflict) .did", 1)
+    elif change == "inertia":
+        source = source.replace("&& !terminates e f n", "&& terminates e f n", 1)
+    elif change == "new_event":
+        source = source.replace("s.steps = t.steps then .pending", "s.steps = t.steps then .did", 1)
+    elif change == "situation":
+        source = source.replace("|| (signed r).against", "|| (signed r).support", 1)
+    elif change == "unrelated":
+        source = source.replace("occurrence = r.request then s else ⟨false, false⟩",
+                                "occurrence = r.request then s else ⟨true, true⟩", 1)
+    elif change == "wrong_row":
+        a, b, _ = report["history"]["instances"]
+        source = source.replace(f"Case_{a}.checked.2.2.2.2.2.2", f"Case_{b}.checked.2.2.2.2.2.2", 1)
+    positive = change in {"unchanged", "history"}
+    assert (source == report["lean_source"]) == positive
     files = {"LegalSourceFamily.lean": source, "lean-toolchain": TOOLCHAIN + "\n", "lakefile.toml": gate._LAKEFILE}
     result = ResourceAdmittedToolRunner().run(process.ToolRunRequest(
         argv=(str(executable), "build", "legal"), input_files=files, output_paths=tuple(files),
@@ -2830,12 +2851,108 @@ def test_native_action_monitor_rechecks_correspondence(change):
     assert not result.resource_exhausted and not result.cancelled and not result.unavailable
     assert result.output_files == {name: body.encode() for name, body in files.items()}
     assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
-    if change == "unchanged":
+    if positive:
         assert result.ok, result.stdout + result.stderr
         goals = report["axiom_queries"]
         observed, problems, clean = corpus._empty_axiom_observations(
             result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, "LegalSourceFamily.lean"))
-        assert clean and not problems and len(observed) == len(goals) == 7
+        assert clean and not problems and len(observed) == len(goals) == (15 if history else 7)
     else:
         assert result.returncode and not result.ok
         assert "error:" in result.stdout + result.stderr and "LegalSourceFamily.lean:" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("force", "OPF")
+def test_report_history_uses_native_event_atoms_and_unbounded_stutters(force):
+    from ipfs_datasets_py.logic.parsers import event_calculus as ec
+
+    requests = _monitor_requests(force)
+    plain = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN)
+    assert plain["schema"] == "legal-source-ground-action-monitor/v1" and "history" not in plain
+    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN, history=True)
+    assert gate.validate_action_monitor_comparison(report, requests, toolchain=TOOLCHAIN, history=True)
+    assert report["schema"] == "legal-source-ground-action-monitor/v2"
+    assert report["lean_source"].startswith(plain["lean_source"])
+    assert report["axiom_queries"][:3] == plain["axiom_queries"]
+    assert not report["actual_event_occurrence_asserted"] and not report["authorization_granted"]
+    roles = report["family_roles"]
+    assert roles["event_calculus"] == "signed_report_effects"
+    assert roles["situation_calculus"] == "declared_successor_reading"
+    assert roles["relevance_paraconsistent"] == "declared_four_valued_evidence"
+    assert len([x for x in roles.values() if x != "not_projected"]) == 12
+    h = report["history"]
+    assert not h["legal_effect"] and not h["event_authentication"]
+    assert h["clock"] == {"origin": 0, "successor": 1, "basis": "trace_index"}
+    assert h["operator_checks"] == 54
+    assert h["instances"] == [row["frame"]["request"] for row in plain["comparisons"]]
+    signed = h["effects"] + [fact for case in h["examples"] for fact in case["atoms"]]
+    for fact in signed:
+        first, second, ok = ec.parse_print_parse(fact["formula"])
+        assert ok and first.ok and second.ok and first.printed == fact["canonical_formula"]
+        assert not ec.free_variables(first.root)
+    def positives(facts):
+        return {a["formula"] for a in facts if a["checked_ast"][0] == "ec"}
+    effects = positives(h["effects"])
+    assert len(h["effects"]) == 18 and len(effects) == 7
+    assert {f"terminates(e_{k}, f_pending, 0)" for k in ("did", "omitted", "conflict")} <= effects
+    assert "initiates(e_conflict, f_for, 0)" in effects
+    assert "initiates(e_conflict, f_against, 0)" in effects
+    expected = {"pending": ["pending"], "did": ["for"], "omitted": ["against"],
+                "conflict": ["for", "against"]}
+    for case in h["examples"]:
+        name = case["report"]
+        assert len(case["atoms"]) == 9
+        assert positives(case["atoms"]) == ({"holds_at(f_pending, 0)"} |
+                {f"holds_at(f_{f}, 1)" for f in expected[name]} |
+                (set() if name == "pending" else {f"happens(e_{name}, 0)"}))
+    assert [x["report"] for x in h["examples"]] == list(expected)
+    assert len(report["axiom_queries"]) == len(set(report["axiom_queries"]))
+    assert "ReportHistory.checked" in report["lean_source"]
+    with pytest.raises(ValueError, match="changed"):
+        gate.validate_action_monitor_comparison(report, requests, toolchain=TOOLCHAIN)
+    with pytest.raises(ValueError, match="changed"):
+        gate.validate_action_monitor_comparison(plain, requests, toolchain=TOOLCHAIN, history=True)
+
+
+@pytest.mark.parametrize("change", ["scope", "interpretation", "order", "tick", "polarity", "event",
+                                    "operator", "conflict", "situation", "receipt", "proof", "source"])
+def test_report_history_refuses_rebound_hypotheses(change):
+    requests = _monitor_requests("O") + _monitor_requests("F", actor="The Court")
+    for entry in requests[3:]:
+        entry["candidate"]["candidate_id"] = "other-action"
+        entry["interpretation"]["candidate_sha256"] = bridge.digest(entry["candidate"])
+    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN, history=True)
+    h = report["history"]
+    if change == "scope":
+        h["legal_effect"] = True
+    elif change == "interpretation":
+        h["instances"].reverse()
+    elif change == "order":
+        requests = requests[3:] + requests[:3]
+    elif change == "tick":
+        h["clock"]["successor"] = 0
+    elif change == "polarity":
+        h["examples"][0]["atoms"][0]["checked_ast"].pop()
+    elif change == "event":
+        h["examples"][1]["atoms"] = deepcopy(h["examples"][2]["atoms"])
+    elif change == "operator":
+        h["effects"][0]["formula"] = "terminates(e_did, f_for, 0)"
+    elif change == "conflict":
+        del h["examples"][-1]
+    elif change == "situation":
+        report["family_roles"]["situation_calculus"] = "trusted_native_solver"
+    elif change == "receipt":
+        report["axiom_queries"].pop()
+    elif change == "proof":
+        report["lean_source"] += "-- unrelated theorem\n"
+        report["lean_sha256"] = gate._sha(report["lean_source"])
+    else:
+        requests[0]["candidate"]["source_text"] = "New text."
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(report, requests, toolchain=TOOLCHAIN, history=True)
+
+
+@pytest.mark.parametrize("option", [1, 0, None, "true", [], {}])
+def test_report_history_requires_explicit_boolean(option):
+    with pytest.raises(ValueError, match="Boolean"):
+        gate.prepare_action_monitor_comparison(_monitor_requests(), toolchain=TOOLCHAIN, history=option)

@@ -2669,7 +2669,9 @@ def configure_ordinary_validation_binding(binding_path, expected_binding_sha256,
         'operator configuration')
     _ordinary_preparation_need(config != path, 'configuration must differ from binding')
     # Even a missing control file must never become a config file or directory.
-    for resource in (ledger, state, *roots):
+    controls = (ledger, state, ledger.with_name(ledger.name+'.lock'),
+                state.with_name(state.name+'.lock'), *roots)
+    for resource in controls:
         _ordinary_preparation_need(config != resource and config not in resource.parents
             and resource not in config.parents, 'operator configuration overlaps selected resource')
     _ordinary_operator_config_ancestors(config, create=True)

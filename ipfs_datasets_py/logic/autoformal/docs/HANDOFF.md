@@ -1,5 +1,29 @@
 # Current handoff
 
+## Check signed reports without asserting legal events
+
+The [report history option](guides/uscode_source_coordinates.md#compare-each-report-with-an-event-history)
+adds 54 native Event Calculus atoms to the ground action comparison.
+Lean checks four alternative traces, missing and contradictory evidence,
+and the correspondence between label-based effects and a situation
+history built from state changes. The latter and the four-valued reading
+are explicit interpretations. General solvers for those families remain
+unavailable. The original comparison stays the default.
+
+The 76 training and eight validation predictions from the v12 experiment
+reproduced the previous Lean sources as exact prefixes. Eleven installed
+Lean builds returned 318 empty axiom reports for 258 distinct theorem
+names. The later integration regenerated the same source bytes and passed
+779 software and 15 installed checks. Earlier namespace, axiom and
+scheduler refusals are retained.
+
+The [mixed training experiment](TRAINING_HISTORY.md#measuring-clause-length-and-modal-balance)
+recovered both directions on 33 of 36 new fictional clauses with a
+length cost and 32 without it. All three updated arms missed at least
+one variant of two situations. Resolve the remaining polarity error and
+malformed argument boundaries on separate training text before scaling.
+Independent statutory review remains pending.
+
 ## Recheck a ground action without inferring an event
 
 The [action report comparison](guides/uscode_source_coordinates.md#check-an-action-report-against-one-ground-reading)
@@ -15938,3 +15962,32 @@ separate synthetic parent controls covered READY, RUN and CUDA custody.
 The previous worker's CUDA receipt records one optimizer step and three held-out
 forward paths on the compact T5 fixture. The current worker's fresh fit stopped
 at the existing CUDA memory or telemetry guard and released its lease.
+
+### Join saved CUDA and statutory evidence to their original checks
+
+The saved SmolLM2 V15 comparator now checks the original request's numeric
+ranges and CUDA version fields for both panels. Equal values still have to
+fit the live request contract. Six paired fixtures reproduced acceptance
+of impossible budgets or device metadata. The local checks now reject those
+panels before comparison. Resource admission and observed CUDA residency
+still come from the original owner.
+
+The signed rich-context split guard now keeps a numeric statutory range
+together with covered lettered sections and their descendants. Six
+fictional V2 and V3 cases previously allowed an example through to the held-out
+producer. The full 44-case range matrix passed after the fix. The boundary
+controls include a lettered section after the bare upper endpoint.
+
+The direct official-source admission also checks explicit section-heading
+markers when the parser classifies the block as a footnote. Four fictional
+cases reproduced acceptance across both direct source profiles. True
+statutory subheadings and footnotes still pass the same role checks. These
+checks preserve the separate requirements for substantive Title 10 review
+and real native proof evidence.
+
+The ordinary validation configurator refuses paths at or below the ledger
+and scheduler lock files before creating directories or publishing a
+configuration file. The complete 69-case binding suite passed, including
+four new path controls. The prior signed SmolLM2 TRAIN and QUERY receipts
+stay associated with their exact published worker. Current numerical
+qualification requires a fresh Source binding and an admitted CUDA run.
