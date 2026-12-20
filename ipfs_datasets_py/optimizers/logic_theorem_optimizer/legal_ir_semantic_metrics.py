@@ -3449,24 +3449,29 @@ def _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, inde
         for cid, endpoint in indexed_endpoints.items()
     }
     if not indexed_endpoints and reported_endpoints:
-        # Historical results may report only the ID and payload hash. Keep
-        # their payload grouping unless the saved links distinguish TRAIN roles.
+        # Preserve payload-only grouping for historical results that report
+        # no differentiating roles. An omitted role field is distinct from
+        # the one known value, just as it is from several conflicting values.
+        payload_counts = Counter(formal_hashes.values())
         values_by_payload = {}
         for cid, endpoint in reported_endpoints.items():
             fields = values_by_payload.setdefault(formal_hashes[cid], {})
             for key, value in endpoint.items():
                 if key not in {"id", "producer_row_sha256"}:
-                    fields.setdefault(key, set()).add(value)
-        disputed_fields = {digest: sorted(key for key, values in fields.items() if len(values) > 1)
-                           for digest, fields in values_by_payload.items()}
+                    fields.setdefault(key, {})[cid] = value
+        distinguishing_fields = {
+            digest: sorted(key for key, observations in fields.items()
+                           if len(observations) < payload_counts[digest] or len(set(observations.values())) > 1)
+            for digest, fields in values_by_payload.items()
+        }
         for cid, digest in formal_hashes.items():
-            fields = disputed_fields.get(digest)
+            fields = distinguishing_fields.get(digest)
             if fields:
                 endpoint = reported_endpoints.get(cid, {})
                 if all(key in endpoint for key in fields):
                     role[cid] = tuple(endpoint[key] for key in fields)
                 else:
-                    # A sparse link cannot choose between conflicting roles.
+                    # A sparse link does not establish an equivalence.
                     role[cid] = cid
     aliases = {}
     for qid, eligible in eligible_by_query.items():

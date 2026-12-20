@@ -29,6 +29,48 @@ def compile_text(text, vocabulary, **kwargs):
     return subject.ExplicitQualifierCanonicalCompiler().compile(CompilerRequest(text, "independent-source", vocabulary, **kwargs))
 
 
+ARCHIVED_CONFIG_CIDS = {
+    subject.PROFILE: "baguqeerab76qr5dc5l6tovougzmuhi74r7vomi47aolcl5vxfazyi5ocrwrq",
+    subject.EXPLICIT_PARAPHRASE_PROFILE: "baguqeeraq2whzxvvqjgx5x5krlde4ahhjmisykmslw66ohkur4v35lyobltq",
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE: "baguqeeracdew4weqsw36bd5iqpculbdpriofgpsywpswu2rou7cnz3fl35xa",
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE: "baguqeerak6zjkgi3hd6jhxndbbeykulavdz73suljcpx5gzfhhc7kihb2aca",
+}
+
+
+def _archived_compiler(profile):
+    return subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=ARCHIVED_CONFIG_CIDS[profile],
+    )
+
+
+@pytest.mark.parametrize("profile", ARCHIVED_CONFIG_CIDS)
+def test_current_and_archived_explicit_profiles_keep_distinct_guard_behavior(profile):
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("notice",), actions=("be_filed",), objects=("by_mail",),
+    )
+    offered = CompilerRequest("Notice must be filed by mail.", "archived-passive", vocabulary)
+    current = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    archived = _archived_compiler(profile)
+    assert current.profile == archived.profile == profile
+    assert archived.configuration_cid == ARCHIVED_CONFIG_CIDS[profile]
+    assert current.configuration_cid != archived.configuration_cid
+    before, after = archived.compile(offered), current.compile(offered)
+    assert before.status is OperationStatus.SUCCESS
+    assert before.component_trace[0].config_cid == archived.configuration_cid
+    assert after.status is OperationStatus.ABSTAINED
+    assert after.canonical_ir is None
+    assert after.diagnostics[0].code == "explicit_qualifier.unrepresented_passive_by_phrase"
+    assert after.provenance["compiler_config_cid"] == current.configuration_cid
+
+
+def test_archived_configuration_requires_the_selected_profile():
+    with pytest.raises(CanonicalContractError, match="archived explicit qualifier configuration"):
+        subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+            profile=subject.PROFILE,
+            configuration_cid=ARCHIVED_CONFIG_CIDS[subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE],
+        )
+
+
 @pytest.mark.parametrize("modal,expected", [("must", "O"), ("shall", "O"), ("may", "P"), ("must not", "F"), ("shall not", "F")])
 def test_full_compound_qualifier_identity_and_modal_polarity(vocabulary, modal, expected):
     source = f"The agency {modal} file notice within 48 hours and before the review deadline if public interest and public safety, unless emergency or legal hold."
@@ -404,7 +446,8 @@ def test_explicit_modal_paraphrase_profile_preserves_complete_literal_rule(vocab
     assert profile == "explicit-qualifier-modal-paraphrases/v2"
     compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
     assert compiler.configuration_cid != subject.ExplicitQualifierCanonicalCompiler().configuration_cid
-    assert subject.EXPLICIT_QUALIFIER_CONFIG_CID == "baguqeerab76qr5dc5l6tovougzmuhi74r7vomi47aolcl5vxfazyi5ocrwrq"
+    assert _archived_compiler(subject.PROFILE).configuration_cid == ARCHIVED_CONFIG_CIDS[subject.PROFILE]
+    assert subject.EXPLICIT_QUALIFIER_CONFIG_CID != ARCHIVED_CONFIG_CIDS[subject.PROFILE]
     selected_ordinary = compiler.compile(CompilerRequest(template.format(ordinary), "ordinary-paraphrase", vocabulary))
     selected_alias = compiler.compile(CompilerRequest(template.format(alias), "authored-paraphrase", vocabulary))
     assert previous.status is selected_ordinary.status is selected_alias.status is OperationStatus.SUCCESS
@@ -532,8 +575,10 @@ def test_calendar_profile_has_its_own_identity_and_keeps_both_frozen_profiles():
     default = subject.ExplicitQualifierCanonicalCompiler()
     paraphrase = subject.ExplicitQualifierCanonicalCompiler(profile=subject.EXPLICIT_PARAPHRASE_PROFILE)
     compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
-    assert default.configuration_cid == "baguqeerab76qr5dc5l6tovougzmuhi74r7vomi47aolcl5vxfazyi5ocrwrq"
-    assert paraphrase.configuration_cid == "baguqeeraq2whzxvvqjgx5x5krlde4ahhjmisykmslw66ohkur4v35lyobltq"
+    assert _archived_compiler(subject.PROFILE).configuration_cid == ARCHIVED_CONFIG_CIDS[subject.PROFILE]
+    assert _archived_compiler(subject.EXPLICIT_PARAPHRASE_PROFILE).configuration_cid == ARCHIVED_CONFIG_CIDS[subject.EXPLICIT_PARAPHRASE_PROFILE]
+    assert default.configuration_cid not in ARCHIVED_CONFIG_CIDS.values()
+    assert paraphrase.configuration_cid not in ARCHIVED_CONFIG_CIDS.values()
     config = subject.explicit_qualifier_configuration(profile)
     assert config["named_calendar_temporal_grammar"] == "whole-ascii-named-calendar-boundary/v1"
     assert compiler.configuration_cid == cid_for_dag_json(config)
@@ -648,21 +693,18 @@ def test_source_calendar_profile_does_not_erase_or_move_commas_or_connectives(su
 def test_source_calendar_profile_holds_legacy_config_and_date_surface_contract():
     profile = "explicit-qualifier-named-calendar-source-dates/v4"
     assert subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE == profile
-    previous_profiles = {
-        subject.PROFILE: "baguqeerab76qr5dc5l6tovougzmuhi74r7vomi47aolcl5vxfazyi5ocrwrq",
-        subject.EXPLICIT_PARAPHRASE_PROFILE: "baguqeeraq2whzxvvqjgx5x5krlde4ahhjmisykmslw66ohkur4v35lyobltq",
-        subject.CALENDAR_DATE_QUALIFIER_PROFILE: "baguqeeracdew4weqsw36bd5iqpculbdpriofgpsywpswu2rou7cnz3fl35xa",
-    }
     request = _calendar_request(
         "The agency must file notice before January 1,2030.",
         ("before_january_1_2030",),
     )
-    for legacy, cid in previous_profiles.items():
+    for legacy in (subject.PROFILE, subject.EXPLICIT_PARAPHRASE_PROFILE, subject.CALENDAR_DATE_QUALIFIER_PROFILE):
         compiler = subject.ExplicitQualifierCanonicalCompiler(profile=legacy)
-        assert compiler.configuration_cid == cid
+        archived = _archived_compiler(legacy)
+        assert compiler.configuration_cid != archived.configuration_cid == ARCHIVED_CONFIG_CIDS[legacy]
         assert compiler.compile(request).status is OperationStatus.ABSTAINED
+        assert archived.compile(request).status is OperationStatus.ABSTAINED
     current = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
-    assert current.configuration_cid not in previous_profiles.values()
+    assert current.configuration_cid not in ARCHIVED_CONFIG_CIDS.values()
     assert current.configuration_cid == cid_for_dag_json(subject.explicit_qualifier_configuration(profile))
     assert current.compile(request).status is OperationStatus.SUCCESS
 

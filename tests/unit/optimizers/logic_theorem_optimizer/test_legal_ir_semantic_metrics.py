@@ -3318,9 +3318,9 @@ def test_reported_retrieval_endpoint_leaves_unreported_roles_unknown(fictional_r
 
     rankings = arguments[0]
     first = next(link for link in rankings["joint"]["rows"][0]["retrieved_endpoint_refs"]
-                 if link["id"] == "a")
+                 if link["id"] == "b")
     second = next(link for link in rankings["raw"]["rows"][0]["retrieved_endpoint_refs"]
-                  if link["id"] == "a")
+                  if link["id"] == "b")
     first.update(admission_id="reviewed-admission", unit_id="reviewed-unit")
     second.update(admission_id="reviewed-admission", split_sample_id="reviewed-training-sample")
 
@@ -3333,7 +3333,8 @@ def test_reported_retrieval_endpoint_leaves_unreported_roles_unknown(fictional_r
         assert report[field] == baseline[field]
 
 
-@pytest.mark.parametrize("roles", ["distinct", "same", "sparse"])
+@pytest.mark.parametrize("roles", ["distinct", "same", "sparse", "one-observed",
+                                   "one-observed-sparse", "producer-digest-only"])
 def test_retrieval_judgments_keep_distinct_reported_train_roles(fictional_retrieval_judgments, roles):
     owner, arguments, options, ledger, digest = fictional_retrieval_judgments
     rankings, _, candidates = arguments
@@ -3341,10 +3342,13 @@ def test_retrieval_judgments_keep_distinct_reported_train_roles(fictional_retrie
         for row in producer["rows"]:
             for link in row["retrieved_endpoint_refs"]:
                 if link["id"] in {"a", "alias-a"}:
-                    link["split_sample_id"] = "train-a" if roles == "same" else "train-" + link["id"]
+                    if roles in {"distinct", "same", "sparse"}:
+                        link["split_sample_id"] = "train-a" if roles == "same" else "train-" + link["id"]
+                    elif roles in {"one-observed", "one-observed-sparse"} and link["id"] == "a":
+                        link["split_sample_id"] = "train-a"
                     link["producer_row_sha256"] = digest(link["id"])
 
-    if roles == "sparse":
+    if roles in {"sparse", "one-observed-sparse"}:
         # A third identical payload did not appear in the ranked prefixes.
         # The reports do not establish which of the known roles it has.
         original, unranked = (next(row for row in candidates if row["id"] == cid) for cid in ("a", "e"))
@@ -3362,7 +3366,8 @@ def test_retrieval_judgments_keep_distinct_reported_train_roles(fictional_retrie
         second[key] = deepcopy(rankings["joint"]["rows"][1][key])
     options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
     evaluate = owner.evaluate_complete_norm_retrieval_rankings
-    if roles != "same":
+    shared_role = roles in {"same", "producer-digest-only"}
+    if not shared_role:
         with pytest.raises(ValueError, match="each eligible distinct candidate"):
             evaluate(*arguments, **options, judgment_ledger=ledger,
                      expected_judgment_ledger_sha256=digest(ledger), paired_method_baseline="lexical")
@@ -3376,7 +3381,7 @@ def test_retrieval_judgments_keep_distinct_reported_train_roles(fictional_retrie
     for field, expected in (("semantic_relevance_metrics", 0.5), ("legal_applicability_metrics", -0.5)):
         comparison = report[field]["paired_method_differences"]["methods"]["joint"]["1"]
         assert comparison["query_count"] == 2
-        assert comparison["hit_rate_difference"] == (0 if roles == "same" else expected)
+        assert comparison["hit_rate_difference"] == (0 if shared_role else expected)
 
 # This diagnostic compares only typed predicate patterns in frozen rankings.
 _PATTERN = "relational-predicate-pattern/v1"

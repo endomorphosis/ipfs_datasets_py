@@ -669,11 +669,18 @@ jobs:
         python - <<'NAMESPACED_LEAN_JUNIT'
         import xml.etree.ElementTree as ET
 
-        cases = list(ET.parse("native-lean-namespaced-junit.xml").getroot().iter("testcase"))
+        root = ET.parse("native-lean-namespaced-junit.xml").getroot()
+        cases = list(root.iter("testcase"))
+        suites = [node for node in root.iter() if node.tag in {"testsuite", "testsuites"}]
+        outcomes = {"failure", "error", "skipped"}
         if (len(cases) != 1
-                or cases[0].get("classname", "").rsplit(".", 1)[-1] != "test_kernel_backends"
+                or cases[0].get("classname") != "tests.integration.logic.backends.test_kernel_backends"
                 or cases[0].get("name") != "test_lean_native_v3_expected_declaration_distinguishes_namespaced_decoy"
-                or any(cases[0].find(tag) is not None for tag in ("failure", "error", "skipped"))):
+                or any(node.tag in outcomes for node in root.iter())
+                or any(suite.get(field, "0") != "0" for suite in suites
+                       for field in ("failures", "errors", "skipped"))
+                or any("tests" in suite.attrib and suite.get("tests") != str(len(list(suite.iter("testcase"))))
+                       for suite in suites)):
             raise SystemExit("expected the native namespaced Lean declaration case to pass exactly once without skips")
         NAMESPACED_LEAN_JUNIT
       if: ${{ matrix.group == 'native' }}
@@ -725,33 +732,38 @@ jobs:
           -k 'not installed_lean' \
           -q --tb=short --junitxml=legal-preservation-contracts-junit.xml
         python - <<'NATIVE_ARCHIVE_CONTRACTS_JUNIT'
-        from collections import Counter
         import xml.etree.ElementTree as ET
-        module = "test_legal_corpus_definition_use_native_v2"
+        module = "tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2"
         expected = {
-            'test_bound_norm_archive_witness_matches_both_authenticated_fictional_members': 1,
-            'test_bound_norm_archive_witness_refuses_fictional_attacks_before_native_execution': 17,
-            'test_bound_norm_archive_digest_refusal_precedes_any_decoder_call': 1,
-            'test_bound_norm_archive_outer_fixture_never_accepts_environment_hash_override': 1,
-            'test_bound_norm_archive_hash_read_is_bounded_during_fictional_growth': 1,
-            'test_bound_norm_archive_fdopen_failure_closes_owned_descriptor': 1,
-            'test_bound_norm_archive_enter_context_failure_closes_created_stream': 1,
+            "test_bound_norm_archive_witness_matches_both_authenticated_fictional_members",
+            "test_bound_norm_archive_digest_refusal_precedes_any_decoder_call",
+            "test_bound_norm_archive_outer_fixture_never_accepts_environment_hash_override",
+            "test_bound_norm_archive_hash_read_is_bounded_during_fictional_growth",
+            "test_bound_norm_archive_fdopen_failure_closes_owned_descriptor",
+            "test_bound_norm_archive_enter_context_failure_closes_created_stream",
+            "test_native_report_requires_physical_line",
+            "test_exact_module_position_prefixed_lean_diagnostics_are_accepted",
+            "test_modal_definition_packets_require_nonphysical_source_bound_source_use",
         }
+        archive_refusal = "test_bound_norm_archive_witness_refuses_fictional_attacks_before_native_execution"
+        expected.update(f"{archive_refusal}[{damage}]" for damage in (
+            "missing-archive", "wrong-digest", "malformed-tar", "changed-installed",
+            "missing-sibling", "symlink-sibling", "wrong-architecture", "wrong-ELF-version",
+            "wrong-release-path", "duplicate-member", "missing-member", "traversal-member",
+            "absolute-member", "wrong-release-member", "symlink-binary", "escaping-link", "archive-race",
+        ))
         results = ET.parse("legal-preservation-contracts-junit.xml").getroot()
         rows = list(results.iter("testcase"))
+        suites = [node for node in results.iter() if node.tag in {"testsuite", "testsuites"}]
         identities = {(case.get("classname"), case.get("name")) for case in rows}
-        if len(identities) != len(rows) or any(
-                node.tag in {"failure", "error", "skipped"} for node in results.iter()):
+        if (len(identities) != len(rows)
+                or any(node.tag in {"failure", "error", "skipped"} for node in results.iter())
+                or any(suite.get(field, "0") != "0" for suite in suites
+                       for field in ("failures", "errors", "skipped"))
+                or any("tests" in suite.attrib and suite.get("tests") != str(len(list(suite.iter("testcase"))))
+                       for suite in suites)):
             raise SystemExit("expected unique passing preservation and proof-report contracts")
-        expected.update({"test_native_report_requires_physical_line": 1,
-                         "test_exact_module_position_prefixed_lean_diagnostics_are_accepted": 1,
-                         "test_modal_definition_packets_require_nonphysical_source_bound_source_use": 1})
-        cases = [case for case in rows if case.get("classname", "").rsplit(".", 1)[-1] == module]
-        observed = Counter(case.get("name", "").split("[", 1)[0] for case in cases)
-        outcomes = ("failure", "error", "skipped")
-        if (len(cases) != len({case.get("name") for case in cases})
-                or observed != expected
-                or any(child.tag in outcomes for case in cases for child in case)):
+        if {name for classname, name in identities if classname == module} != expected:
             raise SystemExit("expected the exact archive, report and modal selection controls to pass without skips")
         NATIVE_ARCHIVE_CONTRACTS_JUNIT
       if: ${{ matrix.group == 'contracts' }}
@@ -1285,17 +1297,24 @@ jobs:
             "test_installed_lean_threshold_preservation[13-counted-nat-expanded-capacity/v1]",
         }
         whole_norm = "test_whole_norm_definition_application_installed_lean_checks_all30_and_original_models"
+        family = "tests.unit.logic.autoformal."
         expected = {
-            ("test_legal_native_ast_preservation_native", name) for name in preservation_names
+            (family + "test_legal_native_ast_preservation_native", name) for name in preservation_names
         } | {
-            ("test_legal_corpus_definition_use_native_v2", f"{whole_norm}[{profile}]")
+            (family + "test_legal_corpus_definition_use_native_v2", f"{whole_norm}[{profile}]")
             for profile in ("default", "source-use")
         }
-        cases = list(ET.parse("native-preservation-junit.xml").getroot().iter("testcase"))
-        observed = {(case.get("classname", "").rsplit(".", 1)[-1], case.get("name")) for case in cases}
-        outcomes = ("failure", "error", "skipped")
+        root = ET.parse("native-preservation-junit.xml").getroot()
+        cases = list(root.iter("testcase"))
+        suites = [node for node in root.iter() if node.tag in {"testsuite", "testsuites"}]
+        observed = {(case.get("classname"), case.get("name")) for case in cases}
+        outcomes = {"failure", "error", "skipped"}
         if (len(cases) != len(expected) or observed != expected
-                or any(child.tag in outcomes for case in cases for child in case)):
+                or any(node.tag in outcomes for node in root.iter())
+                or any(suite.get(field, "0") != "0" for suite in suites
+                       for field in ("failures", "errors", "skipped"))
+                or any("tests" in suite.attrib and suite.get("tests") != str(len(list(suite.iter("testcase"))))
+                       for suite in suites)):
             raise SystemExit("expected all selected installed Lean preservation and whole-norm cases to pass exactly once")
         WHOLE_NORM_JUNIT
       if: ${{ matrix.group == 'native' }}

@@ -42726,6 +42726,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-07, LIR-21 and LIR-23. Punctuated condition direction, matched six-case tokenizer inputs and signed fictional review readiness. Local software evidence.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 789,
+      "id": "legalir-archived-grounding-review-roles-and-native-ci-20261220",
+      "observed_bytes": 3344,
+      "observed_sha256": "0f4a5ebef120a8f0b30eaaab34fd8456833e9fd6cb7fb4348f6279a3366af5e5",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase48-sparse-retrieval-roles-5076-1ZtNOwMg/publication/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-14, LIR-20 and LIR-23. Archived grounding replay, exact held-out judgment roles and fixed Lean JUnit completion. Local software evidence.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

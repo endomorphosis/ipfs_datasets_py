@@ -202,18 +202,24 @@ def construct_named_calendar_grounded_source(request, *, context_text="", requir
     )
 
 
-def _construct_grounded_source(request, *, context_text, requires_context_resolution, named_calendar_dates):
+def _grounding_compiler_binding(named_calendar_dates):
+    if named_calendar_dates:
+        return grammar.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE, grammar.CALENDAR_DATE_SOURCE_QUALIFIER_CONFIG_CID
+    return grammar.PROFILE, grammar.EXPLICIT_QUALIFIER_CONFIG_CID
+
+
+def _construct_grounded_source(request, *, context_text, requires_context_resolution,
+                               named_calendar_dates, compiler=None):
     _require(isinstance(request, CompilerRequest), "bound CompilerRequest required")
     _require(not dict(request.config) and request.allow_explicit_partial is False,
              "grounding accepts no overrides or partial projection")
     preflight = analyze_decoder_source(request.source_text, context_text=context_text,
                                        requires_context_resolution=requires_context_resolution)
+    compiler_profile, current_cid = _grounding_compiler_binding(named_calendar_dates)
     result, anchors, candidate, outcome = None, [], None, "source_blocked"
     if preflight["outcome"] == "unassessed":
-        if named_calendar_dates:
-            compiler = grammar.ExplicitQualifierCanonicalCompiler(profile=grammar.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE)
-        else:
-            compiler = grammar.ExplicitQualifierCanonicalCompiler()
+        if compiler is None:
+            compiler = grammar.ExplicitQualifierCanonicalCompiler(profile=compiler_profile)
         result = compiler.compile(request)
         outcome = "proposal_unavailable"
         if result.status is OperationStatus.SUCCESS:
@@ -222,12 +228,10 @@ def _construct_grounded_source(request, *, context_text, requires_context_resolu
             candidate = result.canonical_ir.to_dict()
             outcome = "grounded_candidate"
     profile = CALENDAR_DATE_GROUNDING_PROFILE if named_calendar_dates else PROFILE
-    config_cid = (grammar.CALENDAR_DATE_SOURCE_QUALIFIER_CONFIG_CID if named_calendar_dates
-                  else grammar.EXPLICIT_QUALIFIER_CONFIG_CID)
     normalization = ("declared_controlled_english_with_exact_named_calendar_source_surfaces" if named_calendar_dates
                      else "existing_declared_controlled_english_atom_surfaces")
     return _seal({"schema": SCHEMA, "profile": profile, "request": request.to_dict(),
-                  "explicit_compiler_config_cid": config_cid,
+                  "explicit_compiler_config_cid": current_cid if compiler is None else compiler.configuration_cid,
                   "preflight": preflight, "outcome": outcome,
                   "compiler_result": None if result is None else result.to_dict(),
                   "canonical_ir": candidate, "anchors": anchors,
@@ -237,17 +241,32 @@ def _construct_grounded_source(request, *, context_text, requires_context_resolu
                   "semantic_scope": "opaque_named_atoms_with_explicit_flat_connectives", **_FALSE})
 
 
-def validate_grounded_source(record):
-    """Replay the deterministic source construction, including exact anchor offsets."""
+def validate_grounded_source(record, *, expected_content_sha256=None):
+    """Replay exact source anchors. Archived semantics require an independent content pin."""
     _require(type(record) is dict and record.get("schema") == SCHEMA, "grounding schema required")
     profile = record.get("profile")
     _require(profile in (PROFILE, CALENDAR_DATE_GROUNDING_PROFILE), "unknown grounding profile")
+    named_calendar_dates = profile == CALENDAR_DATE_GROUNDING_PROFILE
+    compiler_profile, current_cid = _grounding_compiler_binding(named_calendar_dates)
+    compiler = None
+    configuration_cid = record.get("explicit_compiler_config_cid")
+    if configuration_cid != current_cid:
+        _require(expected_content_sha256 is not None, "independent archived grounding commitment required")
+        compiler = grammar.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+            profile=compiler_profile, configuration_cid=configuration_cid,
+        )
+    if expected_content_sha256 is not None:
+        _require(type(expected_content_sha256) is str
+                 and re.fullmatch(r"[a-f0-9]{64}", expected_content_sha256) is not None
+                 and record.get("content_sha256") == expected_content_sha256
+                 and _digest({key: value for key, value in record.items() if key != "content_sha256"})
+                 == expected_content_sha256, "grounding content commitment differs")
     request = CompilerRequest.from_dict(record.get("request"))
     validate_decoder_preflight(record.get("preflight"))
     context = record["preflight"]["context"]
     expected = _construct_grounded_source(
         request, context_text=context["text"], requires_context_resolution=context["requires_resolution"],
-        named_calendar_dates=profile == CALENDAR_DATE_GROUNDING_PROFILE,
+        named_calendar_dates=named_calendar_dates, compiler=compiler,
     )
     _require(_raw(record) == _raw(expected), "grounding differs from complete source construction")
     return expected

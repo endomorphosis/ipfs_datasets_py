@@ -34,6 +34,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     MODAL_PREDICATE_BLOCKER_MESSAGES,
+    UNREPRESENTED_PASSIVE_BY_PHRASE,
     analyze_canonical_source,
     has_unrepresented_condition_direction,
     modal_predicate_blockers,
@@ -49,6 +50,8 @@ CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE = "explicit-qualifier-named-calendar-sour
 MAX_SOURCE_CHARS = 16_384
 MAX_VOCABULARY_ATOMS = 256
 MAX_PARSE_ATTEMPTS = 4096
+_CURRENT_SOURCE_GUARD = "source-only-attributed-pronoun-and-passive-role-pattern/v2"
+_ARCHIVED_SOURCE_GUARD = "source-only-attributed-pronoun-pattern/v1"
 _ATOM = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 _RESERVED = frozenset({"and", "or", "if", "unless", "must", "shall", "may", "not", "no", "never", "absent",
                        "he", "she", "they", "it", "we", "you", "i", "that", "who", "every", "each", "exactly"})
@@ -73,6 +76,10 @@ def _modal_surfaces(profile):
 
 
 def explicit_qualifier_configuration(profile=PROFILE):
+    return _explicit_qualifier_configuration(profile, _CURRENT_SOURCE_GUARD)
+
+
+def _explicit_qualifier_configuration(profile, source_guard):
     configuration = {"profile": profile, "interface": CANONICAL_STRUCTURED_TEXT_COMPILER_INTERFACE,
             "grammar": "one_named_actor_modal_action_object_temporal_if_unless",
             "leading_condition": "if_clause_comma", "conditions_connective": "and",
@@ -83,7 +90,7 @@ def explicit_qualifier_configuration(profile=PROFILE):
             "atom_spelling": "lowercase_ascii_alphanumeric_underscore",
             "reserved_atom_words": sorted(_RESERVED),
             "case_and_whitespace": "ascii_case_insensitive_whitespace_collapse",
-            "modal_surfaces": dict(_modal_surfaces(profile)), "source_guard": "source-only-attributed-pronoun-and-passive-role-pattern/v2",
+            "modal_surfaces": dict(_modal_surfaces(profile)), "source_guard": source_guard,
             "max_source_chars": MAX_SOURCE_CHARS, "max_vocabulary_atoms_per_slot": MAX_VOCABULARY_ATOMS,
             "max_parse_attempts": MAX_PARSE_ATTEMPTS, "partial_projection": False,
             "fallback_allowed": False, "model_calls": 0, "native_proof": False,
@@ -97,6 +104,10 @@ def explicit_qualifier_configuration(profile=PROFILE):
 
 _CONFIG_CIDS = {
     profile: cid_for_dag_json(explicit_qualifier_configuration(profile))
+    for profile in _MODAL_SURFACES
+}
+_ARCHIVED_CONFIG_CIDS = {
+    profile: cid_for_dag_json(_explicit_qualifier_configuration(profile, _ARCHIVED_SOURCE_GUARD))
     for profile in _MODAL_SURFACES
 }
 EXPLICIT_QUALIFIER_CONFIG_CID = _CONFIG_CIDS[PROFILE]
@@ -241,7 +252,8 @@ def _parse(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_c
     return rule
 
 
-def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=False, source_commas=False):
+def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
+                         calendar_dates=False, source_commas=False, archived_guard=False):
     from ipfs_datasets_py.logic.deontic.ir import approval_requirement_span
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         _mental_state,
@@ -315,6 +327,8 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *, calendar_dates=F
             "The flat canonical rule cannot determine the scope of this approval requirement.",
         )
     modal_blockers = modal_predicate_blockers(body, field_spans=field_spans)
+    if archived_guard:
+        modal_blockers = tuple(reason for reason in modal_blockers if reason != UNREPRESENTED_PASSIVE_BY_PHRASE)
     if modal_blockers:
         reason = modal_blockers[0]
         raise _ParseError(f"explicit_qualifier.{reason}", MODAL_PREDICATE_BLOCKER_MESSAGES[reason])
@@ -363,6 +377,16 @@ class ExplicitQualifierCanonicalCompiler:
     def __init__(self, *, profile=PROFILE):
         self._modal_surfaces = _modal_surfaces(profile)
         self._profile = profile
+        self._archived_guard = False
+
+    @classmethod
+    def _for_archived_configuration(cls, *, profile, configuration_cid):
+        """Bind historical replay to the exact profile and pre-passive-guard CID."""
+        compiler = cls(profile=profile)
+        if configuration_cid != _ARCHIVED_CONFIG_CIDS[profile]:
+            raise CanonicalContractError("archived explicit qualifier configuration does not match the profile")
+        compiler._archived_guard = True
+        return compiler
 
     @property
     def profile(self):
@@ -374,7 +398,8 @@ class ExplicitQualifierCanonicalCompiler:
 
     @property
     def configuration_cid(self):
-        return _CONFIG_CIDS[self.profile]
+        cids = _ARCHIVED_CONFIG_CIDS if self._archived_guard else _CONFIG_CIDS
+        return cids[self.profile]
 
     def compile(self, request):
         if not isinstance(request, CompilerRequest):
@@ -400,6 +425,7 @@ class ExplicitQualifierCanonicalCompiler:
                 self._modal_surfaces,
                 calendar_dates=self.profile in (CALENDAR_DATE_QUALIFIER_PROFILE, CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE),
                 source_commas=self.profile == CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE,
+                archived_guard=self._archived_guard,
             )
         except _ParseError as error:
             modifiers = unresolved_duration_spans(request.source_text)

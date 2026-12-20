@@ -17536,3 +17536,27 @@ Readback refused an inserted held-out reference. The six held-out inputs
 retain zero training and evaluation gold masks. The runner still needs
 an operator-selected CUDA binding and an admitted checkpoint before
 any model execution. No independent statutory review was supplied.
+
+### Replay archived grounding and keep distinct retrieval roles
+
+Archive replay accepts the separate original content digest and checks the
+known historical qualifier configuration before regenerating the complete
+grounding record. Five retained calendar and passive-construction records
+replayed byte for byte. The current profile retains its published identity
+and passive-role refusal. An archived record requires its separate content
+pin and cannot enter ordinary decoder transport assessment.
+
+The saved retrieval scorer now requires separate judgments for otherwise
+identical candidates when one has a reported TRAIN role field and the
+other omits it. This includes three-way cases with multiple sparse links.
+Matching complete roles still share judgments, and historical observations
+that supply only payload identities keep their original grouping. Neither
+a missing role nor a different physical-row digest supplies a legal label.
+The review packet still needs independent human relevance and applicability
+judgments.
+
+The Lean result checks now require the selected full test names and reject
+contradictory suite totals. The archive contract check verifies the exact
+17 damage cases. Local verification used malformed and healthy reports and
+the JUnit from 26 passing software cases. These checks did not launch Lean
+or a hosted CI job.

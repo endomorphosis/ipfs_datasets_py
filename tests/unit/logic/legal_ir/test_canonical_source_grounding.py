@@ -497,13 +497,33 @@ def calendar_request(text, qualifier):
     return request(text, vocabulary)
 
 
-@pytest.mark.parametrize("qualifier,surface,legacy_sha", [
+def _archived_grounding(bound_request, *, named_calendar_dates=False):
+    grammar = subject.grammar
+    if named_calendar_dates:
+        profile = grammar.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE
+        configuration_cid = "baguqeerak6zjkgi3hd6jhxndbbeykulavdz73suljcpx5gzfhhc7kihb2aca"
+    else:
+        profile = grammar.PROFILE
+        configuration_cid = "baguqeerab76qr5dc5l6tovougzmuhi74r7vomi47aolcl5vxfazyi5ocrwrq"
+    compiler = grammar.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=configuration_cid,
+    )
+    return subject._construct_grounded_source(
+        bound_request, context_text="", requires_context_resolution=False,
+        named_calendar_dates=named_calendar_dates, compiler=compiler,
+    )
+
+
+@pytest.mark.parametrize("qualifier,surface,legacy_sha,archived_calendar_sha", [
     ("on_or_before_january_1_2030", "on\tOR  BEFORE January 1,\t2030",
-     "f6e2d44af5012578ed8f3fdcd478400a27e4dca88dca28aea78342f41fa17551"),
+     "f6e2d44af5012578ed8f3fdcd478400a27e4dca88dca28aea78342f41fa17551",
+     "f775ad15b387e25758f38da6dbe62991e32d8b2e1acd5a9faaf6c57f0510be98"),
     ("on_or_after_march_1_2031", "on or after March 1,2031",
-     "feada6b330db4adb01f69f713d2ab261021b4298493bd99b9a94e85281343f4e"),
+     "feada6b330db4adb01f69f713d2ab261021b4298493bd99b9a94e85281343f4e",
+     "5c5eef11e0f4320004568baa0611efbfa7b12ab79091ecd3a90ab2b75be234f8"),
 ])
-def test_inclusive_calendar_anchor_covers_original_connective_day_comma_and_year(qualifier, surface, legacy_sha):
+def test_inclusive_calendar_anchor_covers_original_connective_day_comma_and_year(
+        qualifier, surface, legacy_sha, archived_calendar_sha):
     text = (f"If the application is complete, the assessor must retain evidence {surface} and within 48 hours, "
             "unless an emergency or a legal hold applies.")
     original = calendar_request(text, qualifier)
@@ -531,10 +551,53 @@ def test_inclusive_calendar_anchor_covers_original_connective_day_comma_and_year
     assert all(item["source_text"] == text[item["start"]:item["end"]] for item in record["anchors"])
     assert all(record[field] is False for field in FALSE_AUTHORITY_FIELDS)
     assert subject.validate_grounded_source(record) == record
-    legacy = subject.construct_grounded_source(original)
+    current = subject.construct_grounded_source(original)
+    assert current["outcome"] == "proposal_unavailable" and current["anchors"] == []
+    assert current["content_sha256"] != legacy_sha
+    legacy = _archived_grounding(original)
     assert legacy["outcome"] == "proposal_unavailable" and legacy["anchors"] == []
     assert legacy["content_sha256"] == legacy_sha
-    assert subject.validate_grounded_source(legacy) == legacy
+    assert subject.validate_grounded_source(legacy, expected_content_sha256=legacy_sha) == legacy
+    archived_calendar = _archived_grounding(original, named_calendar_dates=True)
+    assert archived_calendar["anchors"] == record["anchors"]
+    assert archived_calendar["content_sha256"] == archived_calendar_sha
+    assert record["content_sha256"] != archived_calendar_sha
+    assert subject.validate_grounded_source(
+        archived_calendar, expected_content_sha256=archived_calendar_sha,
+    ) == archived_calendar
+
+
+def test_old_passive_grounding_only_replays_with_its_archived_input_pin():
+    vocabulary = CanonicalAtomVocabulary(
+        actors=("notice",), actions=("be_filed",), objects=("by_mail",),
+    )
+    bound_request = CompilerRequest("Notice must be filed by mail.", "archived-passive", vocabulary)
+    golden = "667ebba54a6a808dff99fcbf4eaa25e48916e440c48b7ef0236ed9d4b5c9e7b3"
+    original = _archived_grounding(bound_request)
+    assert original["content_sha256"] == golden and original["outcome"] == "grounded_candidate"
+    assert subject.validate_grounded_source(original, expected_content_sha256=golden) == original
+    assert all(original[field] is False for field in FALSE_AUTHORITY_FIELDS)
+
+    current = subject.construct_grounded_source(bound_request)
+    assert current["outcome"] == "proposal_unavailable"
+    assert current["compiler_result"]["diagnostics"][0]["code"] == "explicit_qualifier.unrepresented_passive_by_phrase"
+    with pytest.raises(ValueError, match="independent archived grounding commitment"):
+        subject.validate_grounded_source(original)
+    with pytest.raises(ValueError, match="independent archived grounding commitment"):
+        subject.assess_decoder_transport(original, decoder_profile=ANCHORED)
+    with pytest.raises(ValueError, match="grounding content commitment"):
+        subject.validate_grounded_source(original, expected_content_sha256=current["content_sha256"])
+
+    changed = copy.deepcopy(original)
+    changed["anchors"][0]["end"] += 1
+    with pytest.raises(ValueError, match="grounding content commitment"):
+        subject.validate_grounded_source(reseal(changed), expected_content_sha256=golden)
+
+    crossed = copy.deepcopy(original)
+    crossed["profile"] = subject.CALENDAR_DATE_GROUNDING_PROFILE
+    reseal(crossed)
+    with pytest.raises(ValueError, match="archived explicit qualifier configuration"):
+        subject.validate_grounded_source(crossed, expected_content_sha256=crossed["content_sha256"])
 
 
 @pytest.mark.parametrize("surface", [
