@@ -2885,7 +2885,7 @@ def _monitor_source(request):
         raise ValueError("action monitor requires the exact ordered source spans")
 
 
-def prepare_action_monitor_comparison(requests, *, toolchain):
+def prepare_action_monitor_comparison(requests, *, toolchain, history=False):
     """Relate one ground O/P/F reading to slots, a permission query and explicit observations.
 
     Each row has its own observation trace. The caller supplies the norm's
@@ -2896,6 +2896,9 @@ def prepare_action_monitor_comparison(requests, *, toolchain):
     from ..formalization.autoencoder import native_authorization_lean as auth
 
     requests = _inputs(requests)
+    if type(history) is not bool:
+        raise ValueError("Boolean report history option required")
+    history_pins = _history_pins() if history else None
     pins = _monitor_pins()
     primary = prepare_shared_ground_comparison(requests, toolchain=toolchain)
     event = _observation_model()
@@ -2919,21 +2922,300 @@ def prepare_action_monitor_comparison(requests, *, toolchain):
         raise ValueError("unsafe or oversized action monitor comparison")
     if _monitor_pins() != pins:
         raise ValueError("monitor producers changed during comparison")
-    return {**primary, "schema": "legal-source-ground-action-monitor/v1", "comparisons": rows,
+    monitor = {**primary, "schema": "legal-source-ground-action-monitor/v1", "comparisons": rows,
             "family_roles": roles, "producer_pins": pins, "observation_model": event,
             "axiom_queries": [row["goal"] for row in rows] + goals,
             "shared_lean_sha256": primary["lean_sha256"], "lean_source": source, "lean_sha256": _sha(source),
             "actual_event_occurrence_asserted": False, "authorization_granted": False,
             "scope": "One conditional query on an isolated ground reading. Only unopposed explicit reports flag "
                      "a potential breach under the assumed active norm. No actual reports or legal decisions."}
+    return _with_report_history(monitor, history_pins) if history else monitor
 
 
-def validate_action_monitor_comparison(report, requests, *, toolchain):
+def validate_action_monitor_comparison(report, requests, *, toolchain, history=False):
     """Rebuild the complete report from independent source requests before using any row."""
-    expected = prepare_action_monitor_comparison(requests, toolchain=toolchain)
+    expected = prepare_action_monitor_comparison(requests, toolchain=toolchain, history=history)
     try:
         if type(report) is dict and _json(report) == _json(expected):
             return True
     except (TypeError, ValueError, RecursionError) as error:
         raise ValueError("finite action monitor comparison required") from error
     raise ValueError("action monitor comparison changed")
+
+
+_HISTORY_CORE = r'''
+-- A report concerns one addressed action. An empty tick is not an omission.
+inductive Fluent where | support | against | pending
+
+def initiates (e : Observation) (f : Fluent) (_ : Nat) : Bool :=
+  match e with
+  | .pending => false
+  | .did => match f with | .support => true | .against => false | .pending => false
+  | .omitted => match f with | .support => false | .against => true | .pending => false
+  | .conflict => match f with | .support => true | .against => true | .pending => false
+
+def terminates (e : Observation) (f : Fluent) (_ : Nat) : Bool :=
+  match f with
+  | .pending => match e with | .pending => false | .did => true | .omitted => true | .conflict => true
+  | .support => false
+  | .against => false
+
+def arrival (s t : BoundedState) : Observation :=
+  if s.steps = t.steps then .pending else labelKind t.lastLabel
+
+def happens (trace : Nat → BoundedState) (event : Observation) (n : Nat) : Bool :=
+  let e := arrival (trace n) (trace (n+1))
+  match event with
+  | .pending => false
+  | .did => match e with | .pending => false | .did => true | .omitted => false | .conflict => false
+  | .omitted => match e with | .pending => false | .did => false | .omitted => true | .conflict => false
+  | .conflict => match e with | .pending => false | .did => false | .omitted => false | .conflict => true
+
+def signal (o : Observation) (f : Fluent) : Bool :=
+  match f with
+  | .pending => match o with | .pending => true | .did => false | .omitted => false | .conflict => false
+  | .support => match o with | .pending => false | .did => true | .omitted => false | .conflict => true
+  | .against => match o with | .pending => false | .did => false | .omitted => true | .conflict => true
+
+def holdsAt (trace : Nat → BoundedState) (f : Fluent) : Nat → Bool
+  | 0 => signal .pending f
+  | n+1 =>
+    let e := arrival (trace n) (trace (n+1))
+    initiates e f n || (holdsAt trace f n && !terminates e f n)
+
+-- Situations are generated independently from the two state variables.
+inductive Situation where
+  | initial
+  | after (old : Situation) (report : Observation)
+
+def history (trace : Nat → BoundedState) : Nat → Situation
+  | 0 => .initial
+  | n+1 => if (trace n).steps = (trace (n+1)).steps then history trace n
+    else .after (history trace n) (observed (trace (n+1)).state.v0 (trace (n+1)).state.v1)
+
+structure Signs where
+  support : Bool
+  against : Bool
+
+def signed : Observation → Signs
+  | .pending => ⟨false, false⟩
+  | .did => ⟨true, false⟩
+  | .omitted => ⟨false, true⟩
+  | .conflict => ⟨true, true⟩
+
+def information : Situation → Signs
+  | .initial => ⟨false, false⟩
+  | .after s r => ⟨(information s).support || (signed r).support,
+                    (information s).against || (signed r).against⟩
+
+def reading (s : Signs) := observed s.against s.support
+
+def atAddress (r : Frame) (s : Signs) (occurrence : String) : Signs :=
+  if occurrence = r.request then s else ⟨false, false⟩
+
+theorem disputed (r : Frame) (other : String) (different : other ≠ r.request) :
+    atAddress r (signed .conflict) r.request = ⟨true, true⟩ ∧
+    atAddress r (signed .conflict) other = ⟨false, false⟩ ∧
+    ¬ direct r (reading (signed .conflict)) ∧ ¬ direct r (reading (signed .pending)) := by
+  refine ⟨ite_eq_left rfl, ite_eq_right different, ?_, ?_⟩
+  · intro h
+    rcases h with left | right
+    · cases left.2
+    · cases right.2
+  · intro h
+    rcases h with left | right
+    · cases left.2
+    · cases right.2
+
+-- Each displayed test case is a genuine trace, not a vacuous implication.
+def sample (o : Observation) : Nat → BoundedState
+  | 0 => ⟨⟨false, false⟩, 0, "initial"⟩
+  | _+1 => match o with
+    | .pending => ⟨⟨false, false⟩, 0, "initial"⟩
+    | .did => ⟨⟨false, true⟩, 1, "action:Performed"⟩
+    | .omitted => ⟨⟨true, false⟩, 1, "action:Omitted"⟩
+    | .conflict => ⟨⟨true, true⟩, 1, "action:Conflict"⟩
+
+theorem realized (o : Observation) :
+    specification (sample o) ∧ arrival (sample o 0) (sample o 1) = o := by
+  constructor
+  · refine ⟨⟨⟨trivial, Nat.zero_le _, List.Mem.head _⟩, ⟨trivial, rfl, rfl⟩, rfl, rfl⟩, ?_⟩
+    intro n
+    cases n with
+    | succ n => right; rfl
+    | zero =>
+      cases o with
+      | pending => right; rfl
+      | did =>
+        left
+        exact ⟨⟨trivial, Nat.zero_le _, List.Mem.head _⟩,
+          ⟨trivial, Nat.le_refl 1, List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))⟩,
+          Nat.lt_succ_self 0, rfl, trivial, trivial, Or.inr (Or.inr ⟨rfl, ⟨rfl, rfl⟩, rfl, rfl⟩)⟩
+      | omitted =>
+        left
+        exact ⟨⟨trivial, Nat.zero_le _, List.Mem.head _⟩,
+          ⟨trivial, Nat.le_refl 1, List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))⟩,
+          Nat.lt_succ_self 0, rfl, trivial, trivial, Or.inr (Or.inl ⟨rfl, ⟨rfl, rfl⟩, rfl, rfl⟩)⟩
+      | conflict =>
+        left
+        exact ⟨⟨trivial, Nat.zero_le _, List.Mem.head _⟩,
+          ⟨trivial, Nat.le_refl 1, List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))⟩,
+          Nat.lt_succ_self 0, rfl, trivial, trivial, Or.inl ⟨rfl, ⟨rfl, rfl⟩, rfl, rfl⟩⟩
+  · cases o <;> rfl
+
+theorem fromPending (o : Observation) (f : Fluent) (n : Nat) :
+    (initiates o f n || (signal .pending f && !terminates o f n)) = signal o f := by
+  cases o <;> cases f <;> rfl
+
+theorem evolution (trace : Nat → BoundedState) (h : specification trace) (n : Nat) :
+    (∀ f, holdsAt trace f n = signal (labelKind (trace n).lastLabel) f) ∧
+    information (history trace n) = signed (labelKind (trace n).lastLabel) := by
+  induction n with
+  | zero =>
+    rw [h.1.2.2.2]
+    exact ⟨fun _ => rfl, rfl⟩
+  | succ n ih =>
+    cases h.2 n with
+    | inr stutter =>
+      constructor
+      · intro f
+        rw [holdsAt, arrival, stutter, ite_eq_left rfl, ih.1 f]
+        cases f <;> cases labelKind (trace n).lastLabel <;> rfl
+      · rw [history, stutter, ite_eq_left rfl]
+        exact ih.2
+    | inl step =>
+      have changed : (trace n).steps ≠ (trace (n+1)).steps := by
+        rw [step.2.2.2.1]
+        exact (Nat.succ_ne_self _).symm
+      have empty : predicate_0 (trace n).state := by
+        rcases step.2.2.2.2.2.2 with a | b | c
+        · exact a.2.1
+        · exact b.2.1
+        · exact c.2.1
+      have before := coherentReports trace h n
+      have afterStep := coherentReports trace h (n+1)
+      unfold Coherent at before afterStep
+      rw [empty.1, empty.2] at before
+      have initialLabel : labelKind (trace n).lastLabel = .pending := before.symm
+      rw [initialLabel] at ih
+      constructor
+      · intro f
+        rw [holdsAt, arrival, ite_eq_right changed, ih.1 f]
+        exact fromPending _ _ _
+      · rw [history, ite_eq_right changed, information, ih.2, afterStep]
+        cases labelKind (trace (n+1)).lastLabel <;> rfl
+
+def Relates (r : Frame) (d : AuthOutcome) : Prop :=
+  ∀ {E A : Type} (i : Interpretation E A) (trace : Nat → BoundedState),
+    specification trace → ∀ n t,
+    (deontic r i t ∧ viaQuery r d (observed (holdsAt trace .against n) (holdsAt trace .support n))) ↔
+    (dcec r (adapt r i) t ∧ direct r (reading (atAddress r (information (history trace n)) r.request)))
+
+theorem relates (r : Frame) (d : AuthOutcome) (original : Agrees r d) : Relates r d := by
+  intro E A i trace h n t
+  have joint := evolution trace h n
+  have actual := original i trace h n t
+  have label := coherentReports trace h n
+  unfold Coherent at label
+  rw [label] at actual
+  unfold atAddress
+  rw [ite_eq_left rfl, joint.1 .against, joint.1 .support, joint.2]
+  cases q : labelKind (trace n).lastLabel <;> rw [q] at actual <;> exact actual
+'''
+
+# Native Event Calculus supplies only the signed atoms. The interpretation of
+# those atoms is one isolated record per occurrence in the existing monitor.
+_REPORT_EVENTS = {"e_did": "did", "e_omitted": "omitted", "e_conflict": "conflict"}
+_REPORT_FLUENTS = {"f_for": "support", "f_against": "against", "f_pending": "pending"}
+_REPORT_NS = "LegalSourceFamily.Indexed.Monitor.ReportHistory"
+
+
+def _history_pins():
+    from ..formalization.autoencoder import native_ui_bounded_event_calculus as atoms
+    from ..parsers import event_calculus
+
+    return _monitor_pins() | {str(Path(m.__file__).resolve()): _sha(Path(m.__file__).read_bytes())
+                              for m in (atoms, event_calculus)}
+
+
+def _signed_observation(atom, case):
+    """Reflect the parser's closed operator, argument positions, clock and polarity."""
+    ast = atom["checked_ast"]
+    positive = ast[0] != "not"
+    if not positive:
+        ast, = ast[1:]
+    tag, kind, *terms = ast
+    if tag != "ec" or terms[-1][0] != "time" or any(t[0] != "constant" for t in terms[:-1]):
+        raise ValueError("expected native event and fluent constants with a final time")
+    tick = terms.pop()[1]
+    if type(tick) is not int or tick not in (0, 1):
+        raise ValueError("unknown report history time")
+    if kind in ("initiates", "terminates") and case is None and tick == 0:
+        event, fluent = terms
+        expression = f"{kind} .{_REPORT_EVENTS[event[1]]} .{_REPORT_FLUENTS[fluent[1]]} {tick}"
+    elif kind == "happens" and case is not None and tick == 0:
+        event, = terms
+        expression = f"happens (sample .{case}) .{_REPORT_EVENTS[event[1]]} {tick}"
+    elif kind == "holds_at" and case is not None:
+        fluent, = terms
+        expression = f"holdsAt (sample .{case}) .{_REPORT_FLUENTS[fluent[1]]} {tick}"
+    else:
+        raise ValueError("unknown report history operator or scope")
+    return expression, "true" if positive else "false"
+
+
+def _report_examples():
+    from ..formalization.autoencoder.native_ui_bounded_event_calculus import _fact
+
+    # These are four alternative traces of one report, never a joint history.
+    expectations = {"pending": {"f_pending"}, "did": {"f_for"}, "omitted": {"f_against"},
+                    "conflict": {"f_for", "f_against"}}
+    effects = []
+    for event, label in _REPORT_EVENTS.items():
+        for fluent in _REPORT_FLUENTS:
+            effects.append(_fact("initiates", (event, fluent, 0), fluent in expectations[label]))
+            effects.append(_fact("terminates", (event, fluent, 0), fluent == "f_pending"))
+    examples = []
+    terms = [_signed_observation(atom, None) for atom in effects]
+    for label, after in expectations.items():
+        facts = [_fact("happens", (event, 0), name == label) for event, name in _REPORT_EVENTS.items()]
+        for time, state in enumerate((expectations["pending"], after)):
+            facts.extend(_fact("holds_at", (key, time), key in state) for key in _REPORT_FLUENTS)
+        terms.extend(_signed_observation(atom, label) for atom in facts)
+        examples.append({"report": label, "atoms": facts})
+    expressions, expected = zip(*terms)
+    statement = ("theorem checked :\n    ([" + ",\n      ".join(expressions)
+                 + "] : List Bool) =\n    [" + ", ".join(expected) + "] := rfl")
+    return {"clock": {"origin": 0, "successor": 1, "basis": "trace_index"},
+            "effects": effects, "examples": examples, "operator_checks": len(terms),
+            "event_authentication": False, "legal_effect": False}, statement
+
+
+def _with_report_history(primary, pins):
+    history, checked = _report_examples()
+    parts = [primary["lean_source"], "namespace " + _REPORT_NS, "set_option autoImplicit false",
+             _HISTORY_CORE, checked]
+    goals = [_REPORT_NS + "." + name for name in ("checked", "disputed", "realized", "evolution", "relates")]
+    history["instances"] = [entry["frame"]["request"] for entry in primary["comparisons"]]
+    for key in history["instances"]:
+        case = "Case_" + key
+        query = f"({case}.authorizationDecision {case}.authorizationQuery_0)"
+        name = "agrees_" + key
+        parts.append(f"theorem {name} : Relates row_{key} {query} :=\n"
+                     f"  relates row_{key} {query} {case}.checked.2.2.2.2.2.2")
+        goals.append(_REPORT_NS + "." + name)
+    parts.append("end " + _REPORT_NS)
+    parts.extend("#print axioms " + name for name in goals)
+    source = "\n\n".join(parts) + "\n"
+    if len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source):
+        raise ValueError("unsafe or oversized report history")
+    roles = {"event_calculus": "signed_report_effects", "situation_calculus": "declared_successor_reading",
+             "relevance_paraconsistent": "declared_four_valued_evidence"}
+    if not roles.keys() <= primary["family_roles"].keys() or _history_pins() != pins:
+        raise ValueError("report history producers or families changed")
+    return {**primary, "schema": "legal-source-ground-action-monitor/v2",
+            "family_roles": primary["family_roles"] | roles, "history": history,
+            "axiom_queries": primary["axiom_queries"] + goals, "producer_pins": pins,
+            "monitor_lean_sha256": primary["lean_sha256"], "lean_source": source, "lean_sha256": _sha(source),
+            "scope": primary["scope"] + " Alternative signed event traces per occurrence. Situation successors "
+                     "and four-valued observations are declared Lean interpretations only."}

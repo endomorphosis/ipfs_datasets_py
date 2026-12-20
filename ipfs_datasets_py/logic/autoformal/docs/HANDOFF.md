@@ -1,5 +1,29 @@
 # Current handoff
 
+## Check signed reports without asserting legal events
+
+The [report history option](guides/uscode_source_coordinates.md#compare-each-report-with-an-event-history)
+adds 54 native Event Calculus atoms to the ground action comparison.
+Lean checks four alternative traces, missing and contradictory evidence,
+and the correspondence between label-based effects and a situation
+history built from state changes. The latter and the four-valued reading
+are explicit interpretations. General solvers for those families remain
+unavailable. The original comparison stays the default.
+
+The 76 training and eight validation predictions from the v12 experiment
+reproduced the previous Lean sources as exact prefixes. Eleven installed
+Lean builds returned 318 empty axiom reports for 258 distinct theorem
+names. The later integration regenerated the same source bytes and passed
+779 software and 15 installed checks. Earlier namespace, axiom and
+scheduler refusals are retained.
+
+The [mixed training experiment](TRAINING_HISTORY.md#measuring-clause-length-and-modal-balance)
+recovered both directions on 33 of 36 new fictional clauses with a
+length cost and 32 without it. All three updated arms missed at least
+one variant of two situations. Resolve the remaining polarity error and
+malformed argument boundaries on separate training text before scaling.
+Independent statutory review remains pending.
+
 ## Recheck a ground action without inferring an event
 
 The [action report comparison](guides/uscode_source_coordinates.md#check-an-action-report-against-one-ground-reading)

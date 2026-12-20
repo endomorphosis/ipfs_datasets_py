@@ -1,5 +1,59 @@
 # Training and experiment history
 
+## Measuring clause length and modal balance
+
+The [frozen model archive](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/ac12a9c5d6992a40c40495fe2b357b8953004cf6/releases/20261220-uslm-modal-contrast-cpu64-8ef0e985)
+and [conditional Lean projects](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/bbb5a486c89e9e9d9a593fd6662fdaf08a981641/releases/20261220-uslm-modal-contrast-cpu64-8ef0e985)
+cover a local, CPU-only comparison. Each panel has twelve authored
+situations expressed as an obligation, a permission and a prohibition.
+An item succeeds only if the predicted term and its source-withheld
+reverse tokens both match the declared reading. A rejected generation
+stays in the denominator. The two panels use different clauses.
+
+| Frozen arm | First panel | Second panel |
+| --- | ---: | ---: |
+| Original width-64 parent | 16/36 | 21/36 |
+| Earlier supervised continuation | 18/36 | 21/36 |
+| Mixed alignment | — | 31/36 |
+| Mixed supervised continuation | — | 32/36 |
+| Mixed with pairwise feedback | — | 32/36 |
+| Mixed with feedback and excess cost | — | 33/36 |
+
+The first fit used the original 76 weak USLM examples with just one
+prohibition. On that panel the feedback run and its length variant
+both scored 16/36. A smaller reward weight scored 17/36. A fixed
+weight interpolation scored 18/36. The controls used the same donor.
+
+The mixed run added 24 distinct authored triples. Lean checked each
+of the 72 intended terms and 144 counterexamples for a repeated token
+or changed modality. The 353 training pairs include both directions
+and the donor's existing variants. The mixed arms shared a 24-epoch
+alignment stage, then each ran 72 Adam updates with the same schedule.
+For the two feedback arms, 220 selected training choices compared a
+target against two alternatives. The extra cost adds 0.75 times the
+rejected choice probability times its positive excess fraction in tokens
+to the loss inside the 0.125 reward weight. It gives no credit for
+dropping a required word. Proof length has a separate cost.
+
+All three final arms retained 76/76 on the original training rows,
+8/8 on exposed validation and 72/72 on the added rows. The second
+panel had no overlap with these sets or the first panel under exact
+source, normalized text, term or the existing 0.82 near-duplicate
+filter. Feedback with the extra cost recovered one obligation over
+the two matched arms. All three got ten entire triples right. The
+explicit parser recovered all 36 readings. This narrow difference
+does not justify model selection or scaling. The length experiment
+remains a reversible two-file research patch on `8ef0e985` in the
+archive so the existing numerical producer retains its identity.
+
+A fresh download matched 93 files. Reloading the parent and nine
+snapshots reproduced 432 forward predictions and 405 reverse
+predictions exactly. The other 27 forward outputs could not be parsed.
+All 321 theorem observations in the ten projects had empty axiom
+reports, including 33 counterexamples for distinct wrong translations
+across the panels. This is a test of the supplied ground readings.
+No statutory interpretation was approved.
+
 ## Ground action replay with the v12 verifier
 
 The local 119-102 ground experiment repeated the
