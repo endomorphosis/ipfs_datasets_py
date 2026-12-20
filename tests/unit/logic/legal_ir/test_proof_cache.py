@@ -5332,6 +5332,28 @@ def test_bound_native_proof_output_includes_retained_dependency_report(
     )
 
 
+@pytest.mark.parametrize("entry", ["issue", "cold", "shadow", "migration"])
+@pytest.mark.parametrize("changed", [False, True], ids=["matching", "contradictory"])
+def test_bound_proof_rejoins_lean_result_diagnostics(tmp_path, entry, changed):
+    artifact, receipt, binding, context = _bound_fixture(retained_wire=True, native_report_output_offset=0)
+    claim = IRClaim.from_dict(binding["claim"])
+    request = BackendRequest.from_dict(binding["request"])
+    attempt = BackendAttempt.from_dict(binding["attempt"])
+    result = ProofResult.from_dict(binding["result"])
+    assert result.payload["kernel_receipt"]["diagnostics"] == result.diagnostics == ()
+    if changed:
+        # Reissue the outer layer without changing the selected obligation,
+        # native profile or checked receipt. All outer identities must agree
+        # so this test isolates the replay check for the result diagnostics.
+        result = replace(result, diagnostics=("Lean reported an error diagnostic",))
+        receipt = ProofReceipt.issue(claim, request, attempt, result, receipt_id=receipt.receipt_id,
+                                     verifier=receipt.verifier)
+        binding.update(receipt_digest=receipt.digest, result=result.to_dict())
+    _assert_bound_proof_coverage(
+        tmp_path, entry, not changed, artifact, receipt, binding, context, refusal="compiler profile or result evidence",
+    )
+
+
 @pytest.mark.parametrize("mode", ["promoted", "export-only"])
 @pytest.mark.parametrize("operation", ["snapshot", "selection", "snapshot-without-read", "durable", "reload"])
 def test_compatibility_export_keeps_current_proof_selection_after_cutover(

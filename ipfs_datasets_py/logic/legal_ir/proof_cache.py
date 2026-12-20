@@ -493,8 +493,13 @@ def _binding_authority_matches_context(
 
 
 def _binding_matches_compiler_request(binding: Mapping[str, Any]) -> bool:
-    """Check request-specific resource claims at issuance and every reuse boundary."""
-    kernel = binding["result"]["payload"]["kernel_receipt"]
+    """Check the selected request's compiler evidence at issue and reuse."""
+    result = binding["result"]
+    kernel = result["payload"]["kernel_receipt"]
+    # Imported ProofResult envelopes can be issued without passing through
+    # LeanKernelOutcome. Replay its diagnostic agreement check here as well.
+    if tuple(result.get("diagnostics", ())) != tuple(kernel["diagnostics"]):
+        return False
     fictional = kernel["native_identity"]["observation_kind"] == "trusted_fictional_identity_fixture"
     if not fictional:
         # The live compiler parser requires a JSON diagnostic at the bound
@@ -671,7 +676,9 @@ def _validate_proof_binding(
         if (not _native_compiler_profile_matches(kernel.toolchain)
                 or not (kernel.toolchain.command_template or fictional)
                 or (not retain_archived_profile and not _binding_matches_compiler_request(binding))):
-            raise LegalProofIntegrityError("proof compiler profile or reported output differs from the selected Lean request")
+            raise LegalProofIntegrityError(
+                "proof compiler profile or result evidence, including reported output, differs from the selected Lean request"
+            )
     # Replay the same source-alias and encoding policy as a fresh backend run;
     # an archival receipt cannot bypass a stricter current request boundary.
     try:

@@ -18107,3 +18107,17 @@ interpretation.
 The composed source-based software selection passed 1155 distinct
 cases, including 75 reviewed retrieval cases and the three new saved
 benchmark controls. These runs used authored and fictional reviewed fixtures.
+
+### Check cached proof diagnostics against the Lean receipt
+
+Cached proof reuse now checks that the recorded result carries the same
+diagnostics as the bound Lean receipt. The check runs before granting
+proof authority during issuance, cold reuse, shadow comparison, and
+migration. Archival records remain readable.
+
+Four authored controls reproduced contradictory results accepted by the
+prior owner. All 961 local proof-cache tests passed after the correction.
+An earlier sparse-checkout run lacked ten archived fixtures. The full
+rerun used the verified published fixtures and retained the earlier log.
+These tests qualify cache behavior. The native Lean evidence remains
+scoped to its existing builds.
