@@ -17360,6 +17360,11 @@ def build_uscode_modal_daemon_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--autoencoder-require-cuda",
+        action="store_true",
+        help="Require an explicitly selected CUDA device in the autoencoder child.",
+    )
+    parser.add_argument(
         "--autoencoder-feature-family-logit-scale",
         type=float,
         default=1.0,
@@ -19129,7 +19134,7 @@ def _daemon_verify_corpus(context: Optional[Dict[str, Any]], phase: str, *, defe
 
 def _daemon_checkpoint_rejection(error: BaseException, writer: AsyncArtifactWriter, *,
                                  previous_async_writer=None, signal_handlers=None) -> None:
-    """Close startup resources when a new input-binding guard rejects legacy mode."""
+    """Close startup resources before re-raising a legacy-mode refusal."""
     try:
         writer.close(wait=True, cancel_pending=True)
     except BaseException as cleanup_error:
@@ -19190,6 +19195,15 @@ def run_guarded_uscode_modal_daemon(args: argparse.Namespace) -> int:
 
 def _run_guarded_uscode_modal_daemon(args: argparse.Namespace, *, corpus_context=None) -> int:
     """Run the guarded modal TODO daemon using parsed CLI-style arguments."""
+
+    require_cuda = getattr(args, "autoencoder_require_cuda", False)
+    if require_cuda:
+        device = args.autoencoder_device.strip().lower()
+        if device != "cuda" and not device.startswith("cuda:"):
+            raise ValueError("CUDA-only autoencoder requires an explicit CUDA device")
+        _, backend, _, _ = _daemon_target_model._resolve_vector_compute_backend(device)
+        if backend != "torch_cuda":
+            raise RuntimeError("CUDA-only autoencoder device unavailable")
 
     # Reject partial descriptors before opening writers or installing handlers.
     target_descriptor = _daemon_shared_target_descriptor(args)
@@ -19784,6 +19798,13 @@ def _run_guarded_uscode_modal_daemon(args: argparse.Namespace, *, corpus_context
         feature_activity_reference=int(getattr(args, "autoencoder_feature_activity_reference", 64)),
         feature_logit_clip=float(getattr(args, "autoencoder_feature_logit_clip", 24.0)),
     )
+    if require_cuda and autoencoder.compute_backend != "torch_cuda":
+        error = RuntimeError("CUDA-only autoencoder did not start on CUDA")
+        if corpus_context is None:
+            _daemon_checkpoint_rejection(error, artifact_writer,
+                                         previous_async_writer=previous_async_summary_writer,
+                                         signal_handlers=previous_signal_handlers)
+        raise error
     if daemon_weights is not None:
         corpus_context["weight_state"] = lambda: autoencoder.state
         _daemon_verify_corpus(corpus_context, "weight_model_ready")
@@ -23725,6 +23746,8 @@ def run_codex_program_synthesis_daemon(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = build_uscode_modal_daemon_arg_parser()
     args = parser.parse_args(argv)
+    if args.autoencoder_require_cuda and args.loop_role != "autoencoder":
+        parser.error("--autoencoder-require-cuda requires --loop-role autoencoder")
     if args.loop_role == "paired":
         return run_paired_uscode_modal_daemons(args)
     if args.loop_role == "codex":
