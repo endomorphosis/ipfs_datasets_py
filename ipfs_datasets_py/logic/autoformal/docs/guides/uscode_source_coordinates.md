@@ -137,6 +137,53 @@ of the situation and paraconsistent families. Neither family has gained
 a general solver. The scope excludes sequences of independent actions,
 real-world observation, truth of the active norm and legal review.
 
+### Ask what an actor can infer from a report
+
+A report that a duty was performed can be mistaken. For a single
+ground action, the v3 monitor adds six questions to the v2 trace.
+Keep both options on when replaying the report.
+
+```python
+options = dict(toolchain=toolchain, history=True, perspectives=True)
+panel = lake.prepare_action_monitor_comparison(requests, **options)
+assert lake.validate_action_monitor_comparison(panel, requests, **options)
+assert panel["history_lean_sha256"] == extended["lean_sha256"]
+questions = panel["perspectives"][0]["formulas"]
+print(questions["knows"]["formula"])
+assert not panel["attitudes_asserted"]
+```
+
+The indexed propositions concern performance at a given time. The
+request identifies the source occurrence, predicate and ordered pair
+of participants. Each actor index comes from the frame. The modal
+parser reads and reprints each question under its own profile. Lean
+compares the resulting operators, actors and addresses with the
+independently generated frame.
+
+| Question | Meaning in this comparison |
+| --- | --- |
+| Knowledge | Performance holds in every world with the same report for this actor and occurrence. |
+| Belief | The actor has at least one credible alternative and performance holds in every such alternative. |
+| Intention | The actor has at least one goal alternative and performance holds in every such alternative. |
+| Necessity | Performance holds in all accessible worlds. |
+| Possibility | Performance holds in at least one accessible world. |
+| Unopposed support | A positive report is present and a negative one is absent at that address. |
+
+Necessity uses an arbitrary accessibility relation. It can hold
+vacuously. Belief and intention each require a witness in this
+interpretation. In Lean, `fromTrace` requires a valid trace, an explicit
+observation link and a separate accuracy premise. In `mistaken`, two
+worlds have the same positive report. The actor believes performance
+occurred and it did not. In `unfulfilled`, the actor intends the action,
+the reports conflict and the action is absent in the designated world.
+
+These are alternative interpretations of an action. None establishes
+a mental state, a statutory violation or the truth of the norm.
+The monitor covers selected fragments of 17 registered families.
+Unprojected roles remain visible in `family_roles`. The source bytes
+of v2 remain the prefix of v3. Use the same toolchain and inspect every
+entry in `axiom_queries` when compiling a new panel.
+
 ## Review passive status words in their original span
 
 An authorization of appropriations and a grant of permission to a person can both contain “is authorized”. The surrounding language determines which question to ask. In the example below the system keeps a funding condition open. It cannot infer from the cue alone that funds were appropriated.

@@ -2795,6 +2795,8 @@ def test_action_monitor_requires_one_full_reading_per_bound_occurrence(fault):
 @pytest.mark.parametrize("change", [
     "unchanged", "slot", "principal", "label", "breach",
     "history", "clock", "signed", "inertia", "new_event", "situation", "unrelated", "wrong_row",
+    "perspectives", "perspective_actor", "perspective_occurrence", "perspective_belief",
+    "perspective_denial", "perspective_empty", "perspective_intention", "perspective_report",
 ])
 def test_native_action_monitor_rechecks_correspondence(change):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
@@ -2809,7 +2811,9 @@ def test_native_action_monitor_rechecks_correspondence(change):
             row["interpretation"]["candidate_sha256"] = bridge.digest(row["candidate"])
             requests.append(row)
     history = change not in {"unchanged", "slot", "principal", "label", "breach"}
-    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN, history=history)
+    perspectives = change.startswith("perspective")
+    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN, history=history,
+                                                   perspectives=perspectives)
     source = report["lean_source"]
     if change == "slot":
         frame = report["comparisons"][0]["monitor"]["flogic_lean"]
@@ -2837,7 +2841,20 @@ def test_native_action_monitor_rechecks_correspondence(change):
     elif change == "wrong_row":
         a, b, _ = report["history"]["instances"]
         source = source.replace(f"Case_{a}.checked.2.2.2.2.2.2", f"Case_{b}.checked.2.2.2.2.2.2", 1)
-    positive = change in {"unchanged", "history"}
+    elif change.startswith("perspective_"):
+        first, second, _ = report["perspectives"]
+        actor, left, right = first["actor"], first["request"], second["request"]
+        original, replacement = {
+            "perspective_actor": (f'.knows "{actor}"', '.knows "OtherAgent"'),
+            "perspective_occurrence": (f'.diamond "{left}"', f'.diamond "{right}"'),
+            "perspective_belief": (f'.believes "{actor}"', f'.knows "{actor}"'),
+            "perspective_denial": ("¬ s.against = true", "s.against = true"),
+            "perspective_empty": ("(∃ v, rel w v) ∧", "True ∧"),
+            "perspective_intention": ("accepts (m.desired a) (actual k)", "accepts (m.credible a) (actual k)"),
+            "perspective_report": (f'.unopposed "{left}" "{left}"', f'.unopposed "{left}" "{right}"'),
+        }[change]
+        source = source.replace(original, replacement, 1)
+    positive = change in {"unchanged", "history", "perspectives"}
     assert (source == report["lean_source"]) == positive
     files = {"LegalSourceFamily.lean": source, "lean-toolchain": TOOLCHAIN + "\n", "lakefile.toml": gate._LAKEFILE}
     result = ResourceAdmittedToolRunner().run(process.ToolRunRequest(
@@ -2856,7 +2873,7 @@ def test_native_action_monitor_rechecks_correspondence(change):
         goals = report["axiom_queries"]
         observed, problems, clean = corpus._empty_axiom_observations(
             result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, "LegalSourceFamily.lean"))
-        assert clean and not problems and len(observed) == len(goals) == (15 if history else 7)
+        assert clean and not problems and len(observed) == len(goals) == (28 if perspectives else 15 if history else 7)
     else:
         assert result.returncode and not result.ok
         assert "error:" in result.stdout + result.stderr and "LegalSourceFamily.lean:" in result.stdout + result.stderr
@@ -2956,3 +2973,134 @@ def test_report_history_refuses_rebound_hypotheses(change):
 def test_report_history_requires_explicit_boolean(option):
     with pytest.raises(ValueError, match="Boolean"):
         gate.prepare_action_monitor_comparison(_monitor_requests(), toolchain=TOOLCHAIN, history=option)
+
+
+@pytest.mark.parametrize("force", "OPF")
+def test_perspective_queries_bind_the_action_and_keep_the_norm_separate(force):
+    from ipfs_datasets_py.logic.parsers import modal
+
+    req = _monitor_requests(force)
+    history = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True)
+    report = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, perspectives=True)
+    assert report["schema"] == "legal-source-ground-action-monitor/v3"
+    assert report["history_lean_sha256"] == history["lean_sha256"]
+    assert report["lean_source"].startswith(history["lean_source"])
+    assert report["comparisons"] == history["comparisons"]
+    assert {k for k, v in report["family_roles"].items() if v != history["family_roles"][k]} == {
+        "modal", "epistemic", "doxastic", "intention_agency", "propositional"}
+    assert str(Path(modal.__file__).resolve()) in report["producer_pins"]
+    assert not any(report[k] for k in (
+        "attitudes_asserted", "reports_authenticated", "actual_event_occurrence_asserted",
+        "authorization_granted", "proof_authority", "admitted", "source_semantics_verified",
+        "all_logic_families_supported"))
+    row, = report["perspectives"]
+    r = history["comparisons"][0]["frame"]
+    assert row["request"] == r["request"] and row["actor"] == r["fnActor"]
+    assert row["content"] == [r["pred"], r["fnActor"], r["fnObj"]]
+    atom = "Performed" + r["request"]
+    table = row["formulas"]
+    assert list(table) == ["knows", "believes", "intends", "box", "diamond", "unopposed"]
+    saved = set()
+    for kind, parser in zip(table, [modal.profile_epistemic, modal.profile_doxastic,
+                                    modal.profile_intention, modal.profile_k, modal.profile_k, modal.profile_k],
+                            strict=True):
+        item = table[kind]
+        profile = parser()
+        parsed = modal.parse_print_parse(item["formula"], profile)
+        assert parsed.ok and parsed.printed == item["formula"]
+        assert modal.modal_semantic_identity(parsed.root, profile) == item["identity"]
+        if kind == "unopposed":
+            assert item["formula"] == f'Affirms{r["request"]} and not Opposes{r["request"]}'
+        else:
+            agent = "[" + r["fnActor"] + "]" if kind in {"knows", "believes", "intends"} else ""
+            assert item["formula"] == kind + agent + " " + atom
+        saved.add(item["content_digest"])
+    assert len(saved) == 6
+    assert row["goal"] in report["axiom_queries"]
+    assert len(report["axiom_queries"]) == len(set(report["axiom_queries"]))
+    assert gate.validate_action_monitor_comparison(json.loads(json.dumps(report)), req, toolchain=TOOLCHAIN,
+                                                   history=True, perspectives=True)
+    with pytest.raises(ValueError, match="changed"):
+        gate.validate_action_monitor_comparison(report, req, toolchain=TOOLCHAIN, history=True)
+
+
+@pytest.mark.parametrize("option", [1, 0, None, [], {}, "yes"])
+def test_perspective_flag_is_strict(option):
+    with pytest.raises(ValueError, match="Boolean"):
+        gate.prepare_action_monitor_comparison(_monitor_requests(), toolchain=TOOLCHAIN,
+                                               history=True, perspectives=option)
+
+
+def test_perspective_requires_history():
+    with pytest.raises(ValueError, match="history"):
+        gate.prepare_action_monitor_comparison(_monitor_requests(), toolchain=TOOLCHAIN, perspectives=True)
+
+
+@pytest.mark.parametrize("change", [
+    "identity", "operator", "belief", "intention", "report", "goal", "actor",
+    "formula", "family", "swap", "source", "claims", "content", "reader", "trace",
+])
+def test_perspective_report_refuses_mixed_readings(change):
+    req = _monitor_requests() + _monitor_requests("P", actor="The Court", obj="registers")
+    for entry in req[3:]:
+        entry["candidate"]["candidate_id"] = "court-registers"
+        entry["interpretation"]["candidate_sha256"] = bridge.digest(entry["candidate"])
+    report = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, perspectives=True)
+    left, right = report["perspectives"]
+    q = left["formulas"]
+    assert left["actor"] != right["actor"] and left["request"] != right["request"]
+    if change == "identity":
+        q["knows"]["identity"]["formula"]["payload"]["agent"] = right["actor"]
+    elif change == "operator":
+        q["knows"] = deepcopy(q["believes"])
+    elif change == "belief":
+        q["believes"]["content_digest"] = q["intends"]["content_digest"]
+    elif change == "intention":
+        q["intends"] = right["formulas"]["intends"]
+    elif change == "report":
+        q["unopposed"]["formula"] = q["unopposed"]["formula"].replace("not ", "")
+    elif change == "goal":
+        report["axiom_queries"].remove(left["goal"])
+    elif change == "actor":
+        left["actor"] = right["actor"]
+    elif change == "formula":
+        q["box"], q["diamond"] = q["diamond"], q["box"]
+    elif change == "family":
+        report["family_roles"]["doxastic"] = report["family_roles"]["epistemic"]
+    elif change == "swap":
+        report["perspectives"].reverse()
+    elif change == "source":
+        req[0]["candidate"]["source_text"] += " unless revoked."
+    elif change == "claims":
+        report["attitudes_asserted"] = True
+    elif change == "content":
+        left["content"].reverse()
+    elif change == "reader":
+        report["lean_source"] = report["lean_source"].replace("factive", "alwaysTrue")
+        assert "alwaysTrue" in report["lean_source"]
+        report["lean_sha256"] = gate._sha(report["lean_source"])
+    else:
+        report["history_lean_sha256"] = report["monitor_lean_sha256"]
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(report, req, toolchain=TOOLCHAIN,
+                                               history=True, perspectives=True)
+
+
+@pytest.mark.parametrize("kind,text", [
+    ("knows", "knows[SomeoneElse] Performedabc"),
+    ("knows", "knows[Agent] Performeddef"),
+    ("intends", "intends[Agent] not Performedabc"),
+    ("box", "diamond Performedabc"),
+    ("diamond", "diamond Opposesabc"),
+    ("unopposed", "Affirmsabc and Opposesabc"),
+    ("unopposed", "Affirmsabc and not Opposesdef"),
+    ("unopposed", "Affirmsabc or not Opposesabc"),
+])
+def test_perspective_reader_rejects_valid_but_unrelated_formulas(kind, text):
+    from ipfs_datasets_py.logic.parsers import modal
+
+    profile = {"knows": modal.profile_epistemic, "intends": modal.profile_intention}.get(kind, modal.profile_k)()
+    result = modal.parse_print_parse(text, profile)
+    assert result.ok and result.printed == text
+    with pytest.raises(ValueError):
+        gate._perspective_question(kind, profile, text, {"fnActor": "Agent", "request": "abc"})
