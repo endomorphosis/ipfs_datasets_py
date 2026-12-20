@@ -2506,6 +2506,73 @@ def guard_clause_wordings(normal):
     return tuple(options)
 
 
+def _clause_numbering(direction, numbering):
+    require(type(direction) is str and direction in ("encode", "decode"), "invalid clause direction")
+    require(type(numbering) is str and numbering in ("ordinal", "sorted"), "invalid clause numbering")
+
+
+def numbered_clause_stream(value, direction, *, numbering):
+    """Renumber the compact alphabet of just this input.
+
+    Ordinal slots follow first use. The control sorts by the numeric index
+    after hash collision resolution. Do not sort the literal strings or
+    collect phrases from a reference term, a record ID or another example.
+    """
+    _clause_numbering(direction, numbering)
+    require(type(value) is str, "expected clause input")
+    stream, table = _clause_stream(value, direction, compact=True)
+    require(table, "no input phrases")
+    keys = list(dict.fromkeys(t for t in stream.split() if t in table))
+    if numbering == "sorted":
+        keys.sort(key=lambda k: int(k[1:]))
+    aliases = {k: "w"+str(i) for i, k in enumerate(keys)}
+    numbered = " ".join(aliases.get(t, t) for t in stream.split())
+    return numbered, {v: table[k] for k, v in aliases.items()}
+
+
+def numbered_clause_pair(row, direction, *, numbering, projected=False):
+    """Prepare one supervised pair, with a canonical reverse label for a projected term."""
+    _clause_numbering(direction, numbering)
+    require(type(projected) is bool and type(row) is dict and
+            all(type(row.get(k)) is str and row[k] for k in ("id", "wording", "term")),
+            "expected explicit clause training fields")
+    term, prose = row["term"], row["wording"]
+    if projected:
+        spellings = guard_clause_wordings(term)
+        require(prose in spellings, "wording outside projected guard")
+        if direction == "decode":
+            prose = spellings[0]
+    else:
+        require(clause_prose(term) == prose, "clause wording mismatch")
+    source, dest, other = ((prose, term, "decode") if direction == "encode"
+                           else (term, prose, "encode"))
+    stream, table = numbered_clause_stream(source, direction, numbering=numbering)
+    target, _ = _clause_stream(dest, other, compact=True, inputs={v: k for k, v in table.items()})
+    require(_clause_output(target.split(), direction, table) == dest, "irreversible numbered clause")
+    return {"id": row["id"]+"/"+direction, "source": stream, "direction": direction, "target": target}
+
+
+def generate_numbered_clause(loaded, value, direction, *, numbering, disable_copy=False):
+    """Free generation with two lexical diagnostics, neither granting semantic credit."""
+    _clause_numbering(direction, numbering)
+    require(type(disable_copy) is bool, "expected explicit copy switch")
+    phrases = []
+
+    def prepare(raw, d):
+        stream, table = numbered_clause_stream(raw, d, numbering=numbering)
+        phrases.extend(t for t in stream.split() if t in table)
+        return stream, table
+
+    result = _copy_generate(loaded, value, direction, ablation="disable_copy" if disable_copy else None,
+                            stream_for=prepare, emit=_clause_output)
+    order, same = False, False
+    if result["generated"] and result["ended"]:
+        order = phrases == [t for t in result["tokens"] if re.fullmatch(r"w[0-9]+", t)]
+        predicted = result["value"]
+        same = clause_prose(predicted) == value if direction == "encode" else predicted == clause_prose(value)
+    return dict(result, numbering=numbering, phrase_order_preserved=order, wording_preserved=same)
+
+
 def _guard_clause_language(value, direction, *, compact=True):
     """Choose sense and polarity forward, or spelling in the reverse direction."""
     stream, table = _clause_stream(value, direction, compact=compact)
@@ -2907,7 +2974,38 @@ end {ns}
     return {"module": module, "source": "".join(code), "paths": paths}
 
 
-def _replay_clause_forecast(row, obs, *, compact=False):
+def _replay_numbered_output(pred, source, direction, numbering):
+    """Reconstruct both successful and refused outputs under the selected alphabet."""
+    from ...optimizers.logic_theorem_optimizer.autoencoder_paired_copy import SPECIAL
+
+    stream, table = numbered_clause_stream(source, direction, numbering=numbering)
+    require(pred.get("numbering") == numbering and type(pred.get("alias_count")) is int
+            and pred["alias_count"] == len(table), "changed clause numbering")
+    tokens, ended = pred.get("tokens"), pred.get("ended")
+    require(type(tokens) is list and type(ended) is bool and len(tokens)+ended <= 160
+            and all(type(t) is str and t and not any(c.isspace() for c in t) for t in tokens),
+            "invalid numbered token record")
+    special = [i for i,t in enumerate(tokens) if t in SPECIAL]
+    require((not special and (ended or len(tokens) == 160)) or
+            (not ended and special == [len(tokens)-1] and tokens[-1] != SPECIAL[2]),
+            "inconsistent numbered termination")
+    expected, status, order, same = None, "invalid_or_incomplete_output", False, False
+    if ended and tokens:
+        try:
+            expected = _clause_output(tokens, direction, table)
+        except ValueError:
+            status = "invalid_prediction"
+        else:
+            status = "generated"
+            order = [t for t in stream.split() if t in table] == [t for t in tokens if t in table]
+            same = clause_prose(expected) == source if direction == "encode" else expected == clause_prose(source)
+    require(pred.get("generated") is (expected is not None) and pred.get("status") == status
+            and ("value" in pred) == (expected is not None) and pred.get("value") == expected
+            and pred.get("phrase_order_preserved") is order and pred.get("wording_preserved") is same,
+            "numbered clause replay mismatch")
+
+
+def _replay_clause_forecast(row, obs, *, compact=False, numbering=None):
     """Reparse raw tokens using only the corresponding source input, never a target-side dictionary."""
     require(obs["id"] == row["id"] and obs["row_sha256"] == sha(wire(row)), "foreign forecast")
     ok = []
@@ -2917,7 +3015,13 @@ def _replay_clause_forecast(row, obs, *, compact=False):
         pred = obs[direction]
         require(pred["input_sha256"] == sha(value.encode()) and pred["target_access"] is False,
                 "assisted or unrelated clause prediction")
-        if pred["generated"]:
+        if numbering is not None:
+            require(compact is True and type(obs.get(direction+"_exact")) is bool
+                    and type(obs.get("source_bound")) is bool, "bad numbered clause claims")
+            _replay_numbered_output(pred, value, direction, numbering)
+        elif "numbering" in pred:
+            raise ValueError("unselected clause numbering")
+        elif pred["generated"]:
             _, reverse = _clause_stream(value, direction, compact=compact)
             require(pred["ended"] and _clause_output(pred["tokens"], direction, reverse) == pred["value"],
                     "failed clause token replay")
@@ -2930,7 +3034,7 @@ def _replay_clause_forecast(row, obs, *, compact=False):
     return tuple(ok)
 
 
-def _clause_module(rows, forecasts, links, *, compact=False, recipe="reuse"):
+def _clause_module(rows, forecasts, links, *, compact=False, recipe="reuse", numberings=None):
     """Share native compilation only after an independent replay for every arm and direction."""
     from ..formalization.autoencoder.native_family_lean_emitters import string
 
@@ -2938,11 +3042,19 @@ def _clause_module(rows, forecasts, links, *, compact=False, recipe="reuse"):
     paths = {"USCodeClauseDecoder."+k: module for k in ("associates", "inTable")}
     code, attempts, checks, records = [_CLAUSE_LEAN], [], [], []
     require(forecasts and all(len(v) == len(rows) for v in forecasts.values()), "missing prediction")
+    if numberings is not None:
+        require(type(numberings) is dict and numberings.keys() == forecasts.keys() and compact is True,
+                "missing numbered arm or incompatible clause alphabet")
+        numberings = numberings.copy()
+        for method in numberings.values():
+            _clause_numbering("encode", method)
     require(len({r["id"] for r in rows}) == len(rows), "duplicate term evaluation")
     for j, row in enumerate(rows):
         key = row["id"]
         require(source._clause_key(key), "bad occurrence")
-        results = {name: _replay_clause_forecast(row, items[j], compact=compact) for name, items in forecasts.items()}
+        results = {name: _replay_clause_forecast(row, items[j], compact=compact,
+                   numbering=None if numberings is None else numberings[name])
+                   for name, items in forecasts.items()}
         support = [name for name, (accepted, _) in results.items() if accepted]
         names = []
         if support:
@@ -2957,6 +3069,9 @@ def _clause_module(rows, forecasts, links, *, compact=False, recipe="reuse"):
         attempts.append({"id": key, "row_sha256": sha(wire(row)), "arms": {
             name: {"encode_exact": good, "decode_exact": inverse, "expected_proofs": names if good else []}
             for name, (good, inverse) in results.items()}})
+        if numberings is not None:
+            for name, method in numberings.items():
+                attempts[-1]["arms"][name]["numbering"] = method
     require(records and len(paths) == 4*len(records)+2, "empty source-bound evaluation")
     groups = []
     for i in range(0, len(records), 50):

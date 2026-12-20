@@ -4604,3 +4604,187 @@ def test_guard_lean_projection_checks_exact_joins_before_emission(change):
         row["mode"] = "O"
     with pytest.raises(ValueError):
         p.prepare_guard_projection_unit(rows, terms, links)
+
+
+@pytest.mark.parametrize("method", ["ordinal", "sorted"])
+@pytest.mark.parametrize("original", [
+    "The carrier may deliver items if it rains.",
+    "No agency may act unless it rains.",
+    "If it rains, the carrier shall not deliver items.",
+    "The carrier must deliver items, unless it rains.",
+])
+def test_numbered_clause_pair_is_reversible_without_a_record_dictionary(method, original):
+    row, _ = _condition(original)
+    for direction, source, target in (
+            ("encode", original, row["term"]), ("decode", row["term"], original)):
+        pair = p.numbered_clause_pair(row, direction, numbering=method)
+        stream, phrases = p.numbered_clause_stream(source, direction, numbering=method)
+        assert pair == dict(id=row["id"]+"/"+direction, direction=direction,
+                            source=stream, target=pair["target"])
+        assert p._clause_output(pointer.tokenize(pair["target"]), direction, phrases) == target
+        assert set(phrases) == {f"w{i}" for i in range(len(phrases))}
+        assert p._clause_pair(row, direction, compact=True)["id"] == pair["id"]
+
+
+def test_numbered_clause_first_mention_and_local_collision_order(monkeypatch):
+    source = "w0 shall mail to w0 if rain."
+    old = p._clause_stream(source, "encode", compact=True)
+    stream, phrases = p.numbered_clause_stream(source, "encode", numbering="ordinal")
+    assert stream == "w0 shall w1 to w0 if w2 ."
+    assert phrases == {"w0": "w0", "w1": "mail", "w2": "rain"}
+    _, control = p.numbered_clause_stream(source, "encode", numbering="sorted")
+    assert list(control.values()) == [old[1][k] for k in sorted(old[1], key=lambda k:int(k[1:]))]
+    monkeypatch.setattr(p, "sha", lambda b: "000003ff"+"0"*56)
+    stream, control = p.numbered_clause_stream(source, "encode", numbering="sorted")
+    assert stream == "w2 shall w0 to w2 if w1 ."
+    assert control == {"w0": "mail", "w1": "rain", "w2": "w0"}
+    assert p.numbered_clause_stream(source, "encode", numbering="ordinal")[1] == phrases
+
+
+@pytest.mark.parametrize("v", ["first", None, 1, True, "sorted "])
+def test_numbered_clause_never_guesses_the_training_alphabet(v):
+    with pytest.raises(ValueError, match="numbering"):
+        p.numbered_clause_stream("X shall act if Y.", "encode", numbering=v)
+
+
+@pytest.mark.parametrize("direction", ["encode", "decode"])
+def test_numbered_clause_training_preserves_full_or_explicit_projected_spelling(direction):
+    s = "The carrier must not deliver items, unless it rains."
+    row, _ = _condition(s)
+    normal = p.project_guard_clause(row["term"])
+    child = dict(row, term=normal)
+    with pytest.raises(ValueError, match="wording"):
+        p.numbered_clause_pair(child, direction, numbering="ordinal")
+    pair = p.numbered_clause_pair(child, direction, numbering="ordinal", projected=True)
+    assert "must" not in pair["target"]
+    assert ("must" in pair["source"]) == (direction == "encode")
+    for stale in (dict(child, wording=s.replace("not ", "")),
+                  dict(child, wording=s.replace("carrier", "seller")),
+                  dict(child, term=row["term"])):
+        with pytest.raises(ValueError):
+            p.numbered_clause_pair(stale, direction, numbering="ordinal", projected=True)
+
+
+@pytest.mark.parametrize("change, generated, order, surface", [
+    ("none", True, True, True), ("reverse", True, False, False),
+    ("drop_repeat", True, False, False), ("extra", True, False, False),
+    ("deontic", True, True, False), ("foreign", False, False, False),
+    ("no_eos", False, False, False),
+])
+def test_numbered_clause_reports_order_separately_from_source_spelling(
+        monkeypatch, change, generated, order, surface):
+    value = 'tail .condition "w0" "shall" "mail to w0" "if" "rain" .obligation'
+    predictions = {
+        "none": "w0 shall w1 to w0 if w2 .",
+        "reverse": "w1 shall w0 to w0 if w2 .",
+        "drop_repeat": "w0 shall w1 to if w2 .",
+        "extra": "w0 shall w1 to w0 if w2 w0 .",
+        "deontic": "w0 shall not w1 to w0 if w2 .",
+        "foreign": "w0 shall w1 to w0 if w7 .",
+        "no_eos": "w0 shall w1 to w0 if w2 .",
+    }
+    def run(model, config, stream, d, maximum, *, disable_copy):
+        assert maximum == 160 and disable_copy and d == "decode"
+        assert stream == p.numbered_clause_stream(value, d, numbering="ordinal")[0]
+        return dict(tokens=predictions[change].split(), ended=change != "no_eos", target_access=False,
+                    teacher_forcing=False, status="budget" if change == "no_eos" else "generated")
+    monkeypatch.setattr(pointer, "_generate", run)
+    r = p.generate_numbered_clause(dict(model=None, config={}), value, "decode",
+                                   numbering="ordinal", disable_copy=True)
+    assert r["generated"] is generated and r["phrase_order_preserved"] is order
+    assert r["wording_preserved"] is surface and r["tokens"] == predictions[change].split()
+    assert r["numbering"] == "ordinal" and r["target_access"] is False
+
+
+def test_numbered_clause_generation_sees_only_its_input(monkeypatch):
+    def run(model, config, stream, d, maximum, *, disable_copy):
+        assert stream == "w0 shall w1 if w2 ." and d == "encode" and disable_copy is False
+        return dict(tokens='tail . condition " w0 " " shall " " w1 " " if " " w2 " . obligation'.split(),
+                    ended=True, target_access=False, teacher_forcing=False, status="generated")
+    monkeypatch.setattr(pointer, "_generate", run)
+    monkeypatch.setattr(p, "_direct_clause", lambda *a: pytest.fail("used a source parse"))
+    for original in ("X shall act if Y.", "The carrier shall return items if demand rises."):
+        r = p.generate_numbered_clause(dict(model=None, config={}), original, "encode", numbering="ordinal")
+        assert r["generated"] and r["wording_preserved"] and r["phrase_order_preserved"]
+        assert p.clause_prose(r["value"]) == original
+    refused = p.generate_numbered_clause({}, "Missing stop", "encode", numbering="ordinal")
+    assert not any(refused[k] for k in ("generated", "phrase_order_preserved", "wording_preserved"))
+
+
+def _numbered_clause_attempt(row, method):
+    item = dict(id=row["id"], row_sha256=p.sha(p.wire(row)), source_bound=True,
+                encode_exact=True, decode_exact=True)
+    for d, src, target in (("encode", "wording", "term"), ("decode", "term", "wording")):
+        pair = p.numbered_clause_pair(row, d, numbering=method)
+        _, table = p.numbered_clause_stream(row[src], d, numbering=method)
+        item[d] = dict(input_sha256=p.sha(row[src].encode()), target_access=False, generated=True,
+                       status="generated", numbering=method, alias_count=len(table), ended=True,
+                       value=row[target], wording_preserved=True, phrase_order_preserved=True,
+                       tokens=pair["target"].split())
+    return item
+
+
+@pytest.mark.parametrize("change", [
+    None, "omit", "mixed", "policy", "tokens", "order", "surface", "alias_count", "status", "ended",
+    "access", "exact", "source", "raw", "noncompact",
+])
+def test_numbered_clause_native_selection_rechecks_raw_output_and_numbering(change):
+    row, link = _condition("Unless it rains, the agency may not act.")
+    policies = {"a": "ordinal", "b": "sorted"}
+    attempts = {k: [_numbered_clause_attempt(row, v)] for k, v in policies.items()}
+    item = attempts["a"][0]
+    if change == "omit": policies.pop("a")
+    if change == "mixed": policies["c"] = "ordinal"
+    if change == "policy": item["encode"]["numbering"] = "sorted"
+    if change == "tokens": item["encode"]["tokens"][-1] = "permission"
+    if change == "order": item["decode"]["phrase_order_preserved"] = False
+    if change == "surface": item["encode"]["wording_preserved"] = False
+    if change == "alias_count": item["decode"]["alias_count"] += 1
+    if change == "status": item["decode"]["status"] = "invalid_prediction"
+    if change == "ended": item["encode"]["ended"] = 1
+    if change == "access": item["encode"]["target_access"] = True
+    if change == "exact": item["decode_exact"] = 1
+    if change == "source": item["source_bound"] = 1
+    if change == "raw": policies = None
+    def run():
+        return p._clause_module([row], attempts, {row["id"]: link}, compact=change != "noncompact",
+                                numberings=policies)
+    if change is not None:
+        with pytest.raises(ValueError):
+            run()
+        return
+    code, names, (record,), expected = run()
+    assert expected == (row["id"]+"\t"+row["wording"]+"\n").encode() and len(names) == 6
+    assert "theorem allReadings" in code
+    for k, rule in policies.items():
+        arm = record["arms"][k]
+        assert arm["numbering"] == rule and arm["encode_exact"] and arm["decode_exact"]
+        assert len(arm["expected_proofs"]) == 4
+
+
+@pytest.mark.parametrize("mutation", [None, "status", "value", "claim", "hidden", "overflow"])
+def test_numbered_clause_parse_failure_stays_in_denominator_without_proofs(mutation):
+    row, link = _condition("The carrier may deliver items if it rains.")
+    good = _numbered_clause_attempt(row, "ordinal")
+    bad = deepcopy(good)
+    bad["encode_exact"] = bad["source_bound"] = False
+    pred = bad["encode"]
+    del pred["value"]
+    pred.update(status="invalid_prediction", generated=False, wording_preserved=False,
+                phrase_order_preserved=False)
+    if mutation != "hidden":
+        pred["tokens"][-1] = "obligation"
+    if mutation == "status": pred["status"] = "generated"
+    if mutation == "claim": pred["wording_preserved"] = True
+    if mutation == "value": pred["value"] = row["term"]
+    if mutation == "overflow": pred["tokens"] = ["w0"]*160
+    def run():
+        return p._clause_module([row], {"x": [good], "y": [bad]}, {row["id"]: link},
+                                compact=True, numberings={"x": "ordinal", "y": "ordinal"})
+    if mutation is not None:
+        with pytest.raises(ValueError):
+            run()
+        return
+    _, names, (case,), _ = run()
+    assert len(names) == 6 and not case["arms"]["y"]["expected_proofs"]
+    assert not case["arms"]["y"]["encode_exact"] and case["arms"]["y"]["decode_exact"]

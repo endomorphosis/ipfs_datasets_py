@@ -1,5 +1,17 @@
 # Current handoff
 
+## Check the missing negatives before increasing width
+
+The [numbered phrase comparison](TRAINING_HISTORY.md#numbered-phrases-and-the-limits-of-copying)
+retains every attempt. The [replay procedure](guides/uscode_source_coordinates.md#track-phrase-order-during-free-decoding)
+rebuilds each model's input dictionary before Lean emission. The
+first-mention model improved reverse accuracy but missed all 21
+negative-subject forward terms. Check the competing force tags and
+comma placements on independent training rows with the same source
+projection and proof cache. Keep the 461 development rows out of all
+updates. Do not promote either checkpoint or treat a printed clause
+as an independently reviewed interpretation.
+
 ## Check permission support and retain the wording
 
 The [ground action monitor](guides/uscode_source_coordinates.md#check-the-permission-rules-as-a-least-model)
