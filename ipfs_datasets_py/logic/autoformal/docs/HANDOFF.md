@@ -16904,3 +16904,18 @@ retain all-failed SyMAI results with or without recorded times.
 Semantic scoring uses its existing denominators. The combined scoped
 software and native selections passed 197 tests with one existing
 environment-gated skip.
+
+### Resolve declared conflicts before selecting applicable legal constraints
+
+Explicit conflict links now connect provisions across separate applicability
+keys. Missing or unresolved peers withhold affected provisions while unrelated
+eligible provisions remain selectable. A peer that is definitively out of
+scope does not withhold a linked provision. Strict preemption comes before
+equal-priority comparison, so a preempted provision cannot create a new tie.
+
+Temporal applicability accepts boolean proof-safety evidence and checks the
+date and jurisdiction of a supplied temporal query context. With a temporal
+binding, each selected provision must identify an eligible law version.
+The same 77 local software tests ran in the same order. The published
+implementation with the final tests passed 61 and failed 16. The candidate
+passed all 77. These are software fixture results.
