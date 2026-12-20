@@ -16631,3 +16631,28 @@ original source checkout. It recovered 168.496 seconds of parent wall time
 and 36.261 seconds of callback and comparison time. All three generation
 outcomes were incomplete. No model executed during readback, and there
 is no cost per correctly accepted formalization for this run.
+
+### Count reported counterexample cases in external benchmark coverage
+
+The current external benchmark facet summary counts counterexample coverage
+only when both sides report a scenario collection and at least one side has
+a case. An explicit empty collection still disagrees with a nonempty one.
+The other facet counters and per-packet acceptance keep their scoring rules.
+Historical v1 summaries replay under their original counting rule.
+
+Replaying the retained two-packet fixture corrected counterexample coverage
+from two exact packets to one exact and one unavailable. Both benchmark
+packets kept their original acceptance. This measures reported cases
+on the existing fixture, without a new reviewed scenario or model run.
+
+### Prepare a target-free comparison of rich decoder inputs
+
+The fixed fictional panel has six TRAIN and three held-out source rows.
+The source-only control uses the same three queries as both rich-context
+conditions. The retained raw GTE top two already include the governing
+definition. The lexical top two require two definition additions. Both
+contexts carry complete typed TRAIN examples and exact source links.
+The pre-model guards refused a serialized query answer, a held-out unit
+used as TRAIN, and a substituted index digest. The context widths differ.
+The panel records construction only and still needs a selected tokenizer,
+checkpoint, live context-use policy and matched inference bounds.

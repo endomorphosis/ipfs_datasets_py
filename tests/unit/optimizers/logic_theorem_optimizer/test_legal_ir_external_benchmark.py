@@ -2245,6 +2245,77 @@ def test_external_facet_summary_keeps_partial_measurements_in_original_cohort():
     }
 
 
+@pytest.mark.parametrize(("reference_cases", "candidate_cases", "measured", "exact"), [
+    pytest.param(None, None, 0, 0, id="omitted-both"),
+    pytest.param([], [], 0, 0, id="empty-both"),
+    pytest.param([{"assignment": {"notice": False}, "violates": "notice"}],
+                 [{"assignment": {"notice": False}, "violates": "notice"}], 1, 1, id="nonempty-match"),
+    pytest.param([{"assignment": {"notice": False}, "violates": "notice"}], [], 1, 0, id="missed-case"),
+    pytest.param([], [{"assignment": {"notice": False}, "violates": "notice"}], 1, 0, id="extra-case"),
+    pytest.param([{"assignment": {"notice": False}, "violates": "notice"}], None, 0, 0, id="no-candidate-observation"),
+])
+def test_external_facet_coverage_counts_only_observed_counterexample_cases(
+        reference_cases, candidate_cases, measured, exact):
+    from dataclasses import replace
+
+    packet, _ = _packets()
+    reference = packet.to_dict()["reference_ir"]
+    if reference_cases is None:
+        reference.pop("counterexamples", None)
+    else:
+        reference["counterexamples"] = reference_cases
+    packet = replace(packet, reference_ir=reference)
+    candidate = packet.to_dict()["reference_ir"]
+    if candidate_cases is None:
+        candidate.pop("counterexamples", None)
+    else:
+        candidate["counterexamples"] = candidate_cases
+    report = evaluate_external_legal_expert_benchmark(
+        [packet], [{**_prediction(packet), "candidate_ir": candidate}],
+    ).to_dict()
+
+    facet = report["semantic_facet_coverage"]["facets"]["counterexample_equivalence"]
+    assert facet == {
+        "measured_packet_count": measured, "exact_match_packet_count": exact,
+        "unavailable_packet_count": 1 - measured,
+        "measured_exact_match_rate": float(exact) if measured else None,
+        "cohort_exact_match_rate": float(exact),
+    }
+    # Packets with no requested cases retain their historical acceptance.
+    if reference_cases == candidate_cases:
+        assert report["accepted"] is True
+
+
+def test_external_case_observation_coverage_keeps_saved_v1_replay():
+    from copy import deepcopy
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packets = _packets()
+    current = evaluate_external_legal_expert_benchmark(
+        packets, [_prediction(packet) for packet in packets],
+    ).to_dict()
+    rows = current["external_validity"]["packet_results"]
+    coverage = current["semantic_facet_coverage"]
+    assert coverage["schema_version"] == "legal-ir-external-benchmark-semantic-facet-coverage/v2"
+    assert coverage["facets"]["counterexample_equivalence"]["measured_packet_count"] == 1
+    assert current["measured_validity"]["consistent_accepted_measured_packet_count"] == 2
+    assert external_benchmark_measurement_mismatches(rows, current) == ()
+
+    saved = deepcopy(current)
+    legacy = saved["semantic_facet_coverage"]
+    legacy["schema_version"] = "legal-ir-external-benchmark-semantic-facet-coverage/v1"
+    legacy["facets"]["counterexample_equivalence"] = {
+        "measured_packet_count": 2, "exact_match_packet_count": 2,
+        "unavailable_packet_count": 0, "measured_exact_match_rate": 1.0, "cohort_exact_match_rate": 1.0,
+    }
+    assert external_benchmark_measurement_mismatches(rows, saved) == ()
+    legacy["schema_version"] = coverage["schema_version"]
+    assert external_benchmark_measurement_mismatches(rows, saved) == ("semantic_facet_coverage",)
+
+
 def test_external_facet_summary_excludes_unmeasured_similarity_diagnostics():
     from dataclasses import replace
 

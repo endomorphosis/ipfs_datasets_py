@@ -5824,3 +5824,40 @@ Both managed arms used the same zero-step vendor checkpoint and the same three f
 The source-only Llama decoder now offers an experimental generation profile that enforces the canonical JSON envelope and waits for a legal terminal transition. The established default profile remains available. The model supplies every value and the final LegalIR codec still validates the complete typed payload. All 54 decoder cases and 36 retained range cases passed on the composed source.
 
 Offline replay accepted all 7,619 tokens across three reference wires under the exact ByteLevel tokenizer and rejected all six historical whitespace divergences. The managed comparison stopped at the existing scheduler capacity check before either generation arm. The separate checkpoint import completed with zero training steps. The local and offline checks establish no model-output or statutory quality.
+
+## Polarity and wording in the retained suffix-clause run
+
+An offline readback joined all 161 saved development inputs to their
+original forecasts. The forward contrast held the subject, action,
+condition or exception, and guard fixed. It compared the saved scores
+for the source modality with its polarity flip. The projected grammar
+supports this pair for 93 cases, including 28 negative and 65 affirmative
+obligations. The other 68 cases are permissions with no eligible flip in
+this profile.
+
+The matched control chose the negative reading in 0 of 28 pairs. The
+checked-feedback arm chose it in 10 of 28, split evenly between conditions
+and exceptions. Both arms preferred the original affirmative reading
+in all 65 affirmative pairs. The median negative-case margin improved
+from -0.717 to -0.281 natural log units.
+
+Free reverse generation returned exact original bytes for 21 of 161
+cases in each arm. The count of additional wordings that preserve the
+projected roles rose from 18 to 21. Of the 28 negative clauses, 19 control
+outputs and 20 feedback outputs parsed with negation missing. Neither
+free arm preserved all projected roles on a negative clause. Grammar
+ranking preserved all 161 supplied typed structures. It recovered the
+original bytes for 117 control and 114 feedback rows.
+
+As a sensitivity check, dividing each saved forward candidate score by
+its token count, including EOS, changed exact grammar ranking from 133
+to 146 for the control and from 142 to 155 for the feedback arm. The
+negative recovery rose to 13 and 23 of 28 respectively. Neither reranking
+added a negative modal to an affirmative or permission row. This is a
+comparison of saved scores on the same development cohort. The length
+ranking readback is
+`5dc2bf67df00a3108b142d65731d6008c8d1440ec1089e0eda8aa937984b0b88`.
+
+These are previously observed development syntax hypotheses. The readback
+used saved forecasts and the original pinned parser. The artifact digest
+is `4cffe411d21f52c4d01f01071ff8f4d8775449d94b93777cbf74c098f3266699`.
