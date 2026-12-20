@@ -154,8 +154,7 @@ def test_cuda_training_never_invokes_legacy_apply_and_reports_real_work(monkeypa
         if event.cost_family == "synchronization" and event.metadata.get("implicit_scalar_read")
     ]
     assert stages == [
-        "cuda_packed_accumulated_loss_metrics",
-        "cuda_packed_gradient_metrics",
+        "cuda_packed_training_metrics",
         "cuda_packed_optimizer_step",
     ]
     assert report["clipped_gradient_norm"] <= 0.010001
@@ -260,3 +259,49 @@ def test_bf16_activations_are_guarded_while_loss_reductions_remain_fp32(monkeypa
     assert report["activation_dtype"] == str(torch.bfloat16)
     assert report["parameter_dtype"] == str(torch.float32)
     assert report["loss_dtype"] == str(torch.float32)
+
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is unavailable")
+def test_nonfinite_packed_loss_leaves_resident_parameters_and_step_unchanged(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_autoencoder_cuda as cuda
+
+    model = _autoencoder("cuda")
+    samples = _samples()
+    first, _ = _packed_update(model, samples)
+    assert first["applied"] and first["optimizer_step"] == 1
+
+    resident = model._cuda_resident_projection_state
+    expected_parameters = {
+        key: value.detach().clone()
+        for key, value in resident.packed_parameter_tensors.items()
+    }
+    expected_steps = [value.item() for value in resident.optimizer_state_tensors]
+    expected_state = model.state.to_dict()
+    original_loss_chunk = cuda._loss_chunk
+
+    def nonfinite_loss(*args, **kwargs):
+        loss, components, kernels = original_loss_chunk(*args, **kwargs)
+        # Keep the real gradients while injecting a non-finite loss metric.
+        return loss + loss.new_full((), float("inf")), components, kernels
+
+    with monkeypatch.context() as context:
+        context.setattr(cuda, "_loss_chunk", nonfinite_loss)
+        report = cuda.apply_cuda_resident_projection_update(
+            model,
+            samples,
+            update_targets=("family_logits", "decoded_embedding", "legal_ir_view_logits"),
+            learning_rate=0.025,
+            l2_regularization=0.0,
+            profiler=None,
+        )
+
+    assert report.applied is False
+    assert report.fallback_reason == "cuda_packed_training_failed:FloatingPointError"
+    assert model.state.to_dict() == expected_state
+    assert [value.item() for value in resident.optimizer_state_tensors] == expected_steps
+    for key, parameter in resident.packed_parameter_tensors.items():
+        torch.testing.assert_close(parameter, expected_parameters[key], atol=0, rtol=0)
+
+    next_report, _ = _packed_update(model, samples)
+    assert next_report["applied"] and next_report["optimizer_step"] == 2
