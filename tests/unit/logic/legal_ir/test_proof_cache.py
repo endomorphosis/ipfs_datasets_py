@@ -4770,6 +4770,57 @@ def test_offline_rebuild_checks_declared_fixture_manifest_schema(tmp_path, schem
     assert cache.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
 
 
+@pytest.mark.parametrize("layout", ("duplicate-alias", "forward", "reverse"))
+def test_offline_rebuild_cannot_select_between_revisions_by_manifest_order(tmp_path, layout):
+    revisions = []
+    for threshold in (1, 2):
+        metadata = {"fictional_threshold": threshold}
+        artifact, receipt, binding, context = _reissued_formal_content_binding(metadata, metadata)
+        record = LegalProofRecord.build(
+            artifact, profile="fictional-bound", jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,),
+        )
+        revisions.append((record, receipt, context))
+
+    (prior, prior_receipt, context), (alternate, _, alternate_context) = revisions
+    assert prior.source_digest == alternate.source_digest
+    assert prior.artifact_digest != alternate.artifact_digest
+    assert context == alternate_context
+    directory = tmp_path / "fixtures"
+    directory.mkdir()
+    samples = {}
+    for name, record in (("first", prior), ("second", prior if layout == "duplicate-alias" else alternate)):
+        (directory / f"{name}.json").write_text(json.dumps(record.to_dict()), encoding="utf-8")
+        samples[name] = {
+            "record_path": f"{name}.json", "content_cid": record.content_cid,
+            "profile": record.profile, "source_digest": record.source_digest,
+        }
+    if layout == "reverse":
+        samples = dict(reversed(tuple(samples.items())))
+    manifest = {"interface": LEGAL_PROOF_CACHE_INTERFACE, "samples": samples}
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    root = tmp_path / "cache"
+    LegalProofCache(root=root).put(prior)
+    index = root / "index.json"
+    before = index.read_bytes()
+    if layout == "duplicate-alias":
+        rebuild_offline_from_fixture_dir(directory, root=root)
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="competing fixture records for the same source and profile"):
+            rebuild_offline_from_fixture_dir(directory, root=root)
+
+    assert index.read_bytes() == before
+    reopened = LegalProofCache(root=root)
+    assert reopened.cids() == (prior.content_cid,)
+    assert reopened.get_by_profile(prior.profile) == prior
+    selected = reopened.get_by_source_digest(prior.source_digest, profile=prior.profile)
+    assert selected == prior
+    assert selected.theorem_receipt_results(
+        expected_context=context, obligation_id=prior_receipt.obligation_id,
+    ) == (prior_receipt,)
+
+
 @pytest.mark.parametrize("pin", [
     "content_cid", "content_digest", "source_id", "source_digest",
     "artifact_cid", "artifact_digest", "profile", "jurisdiction",

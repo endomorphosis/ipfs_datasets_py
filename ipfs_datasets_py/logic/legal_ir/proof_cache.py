@@ -2225,6 +2225,7 @@ def rebuild_offline_from_fixture_dir(
     Expects a directory containing ``manifest.json`` and the record files it
     references.  Each sample record is put into a new
     :class:`LegalProofCache` with integrity rehash on load and store.
+    The manifest must identify one record for each source and profile pair.
     """
 
     fixture_dir = Path(fixture_dir)
@@ -2254,6 +2255,7 @@ def rebuild_offline_from_fixture_dir(
     # Earlier manifests can have only a path. Every identity that is present
     # must match the verified record before we publish any part of the batch.
     records = []
+    source_selections: dict[tuple[str, str], str] = {}
     for name, sample in samples.items():
         if not isinstance(sample, Mapping):
             raise LegalProofCacheError("fixture sample entry must be a mapping")
@@ -2273,6 +2275,9 @@ def rebuild_offline_from_fixture_dir(
                 raise LegalProofIntegrityError(
                     f"fixture sample {name!r} {field_name} differs from the verified record"
                 )
+        key = (record.source_digest, record.profile)
+        if source_selections.setdefault(key, record.content_cid) != record.content_cid:
+            raise LegalProofIntegrityError("competing fixture records for the same source and profile")
         records.append(record)
 
     cache = LegalProofCache(root=Path(root) if root is not None else None)

@@ -161,6 +161,9 @@ _MODALITY_WORDS: Final[Mapping[str, tuple[str, ...]]] = {
     "prohibition": ("shall not", "must not", "prohibited", "forbidden"),
 }
 _REPORTED_QUALIFIER_FIELDS: Final = frozenset(("condition", "if", "exception", "unless"))
+_REPORTED_RULE_PROSE_FIELDS: Final = _REPORTED_QUALIFIER_FIELDS | frozenset((
+    "subject", "actor", "agent", "party", "action", "predicate", "verb", "duty", "obligation",
+))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1106,7 +1109,7 @@ def _legacy_round_trip_observation(value: Any) -> tuple[frozenset[str], str]:
         return frozenset(), "missing_or_malformed_observation_pair"
     # The formal surface has no declared grammar here. Case and whitespace
     # can change identifiers, literals, or syntax, so compare it verbatim.
-    return frozenset(("decompiled:" + _normalize_text(sources[0]),
+    return frozenset(("decompiled:" + _normalize_reported_prose(sources[0]),
                       "recompiled_ir:" + results[0])), "reported_nonempty_pair"
 
 
@@ -1136,10 +1139,10 @@ def _structural_signature(value: Any) -> frozenset[str]:
                 visit(child, path + ("[]",))
             return
         if (
-            path and path[-1] in _REPORTED_QUALIFIER_FIELDS
+            path and path[-1] in _REPORTED_RULE_PROSE_FIELDS
             and path[:-1] in ((), ("rules", "[]"))
         ):
-            scalar = _normalize_reported_qualifier(item)
+            scalar = _normalize_reported_prose(item)
         else:
             scalar = _normalize_scalar(item)
         if (
@@ -1176,14 +1179,14 @@ def _obligation_signature(value: Any) -> frozenset[str]:
             if modality in {"obligation", "permission", "prohibition"} or any(
                 name in keys for name in ("obligation", "obligations", "duty", "duties")
             ):
-                subject = _normalize_scalar(
+                subject = _normalize_reported_prose(
                     keys.get("subject")
                     or keys.get("actor")
                     or keys.get("agent")
                     or keys.get("party")
                     or ""
                 )
-                action = _normalize_scalar(
+                action = _normalize_reported_prose(
                     keys.get("action")
                     or keys.get("predicate")
                     or keys.get("verb")
@@ -1191,7 +1194,7 @@ def _obligation_signature(value: Any) -> frozenset[str]:
                     or keys.get("obligation")
                     or ""
                 )
-                condition = _normalize_reported_qualifier(
+                condition = _normalize_reported_prose(
                     keys.get("condition")
                     or keys.get("unless")
                     or keys.get("if")
@@ -1678,7 +1681,7 @@ def _normalize_scalar(value: Any) -> str:
     return _normalize_text(value)
 
 
-def _normalize_reported_qualifier(value: Any) -> str:
+def _normalize_reported_prose(value: Any) -> str:
     """Normalize prose outside complete literals and preserve quoted values."""
     if type(value) is not str or not any(mark in value for mark in ('"', "'", "“", "‘")):
         return _normalize_scalar(value)

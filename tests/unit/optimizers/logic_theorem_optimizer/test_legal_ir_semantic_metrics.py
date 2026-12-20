@@ -4159,6 +4159,57 @@ def test_reported_round_trip_preserves_the_formal_surface(reference_formal, cand
     assert result.scores[DECOMPILER_ROUND_TRIP_PRESERVATION] == pytest.approx(expected)
 
 
+@pytest.mark.parametrize(
+    ("surface", "opening", "closing", "literal"),
+    [
+        pytest.param("decompiled", '"', '"', r'Form\"  A\\', id="reverse-escaped"),
+        pytest.param("subject", "‘", "’", "Board  A", id="subject-curly"),
+        pytest.param("predicate", "“", "”", "Form  A", id="predicate-curly"),
+    ],
+)
+@pytest.mark.parametrize("change", ["outside-format", "literal-case", "literal-spacing"])
+def test_reported_round_trip_and_rule_preserve_literal_references(surface, opening, closing, literal, change):
+    from copy import deepcopy
+
+    reference = _reference_ir()
+    clause = {
+        "decompiled": "The clerk must retain {value} in the agency's registry.",
+        "subject": "The board named {value}",
+        "predicate": "retain {value} in the agency's registry",
+    }[surface]
+    original = clause.format(value=f"{opening}{literal}{closing}")
+    if surface == "decompiled":
+        reference["round_trip"][surface] = original
+    else:
+        rule = reference["rules"][0]
+        if surface == "predicate":
+            del rule["action"]
+        rule[surface] = original
+    candidate = deepcopy(reference)
+    if change == "outside-format":
+        offered = f"  {clause.upper().replace(' ', '  ').format(VALUE=f'{opening}{literal}{closing}')}  "
+    elif change == "literal-case":
+        offered = original.replace(literal, literal.lower())
+    else:
+        offered = original.replace(literal, literal.replace("  ", " "))
+    if surface == "decompiled":
+        candidate["round_trip"][surface] = offered
+    else:
+        candidate["rules"][0][surface] = offered
+
+    result, gate = _exception_scope_compare(reference, candidate)
+    expected_exact = change == "outside-format"
+    assert gate.accepted is expected_exact, result.scores
+    if surface == "decompiled":
+        expected = 1.0 if expected_exact else 1 / 3
+        assert result.scores[DECOMPILER_ROUND_TRIP_PRESERVATION] == pytest.approx(expected)
+        assert result.scores[STRUCTURAL_EQUIVALENCE] == result.scores[OBLIGATION_EQUIVALENCE] == 1.0
+    else:
+        assert result.scores[DECOMPILER_ROUND_TRIP_PRESERVATION] == 1.0
+        assert (result.scores[STRUCTURAL_EQUIVALENCE] == 1.0) is expected_exact
+        assert (result.scores[OBLIGATION_EQUIVALENCE] == 1.0) is expected_exact
+
+
 @pytest.mark.parametrize(("change", "require_complete", "lost"), [
     pytest.param("missing-report", False, SEMANTIC_EQUIVALENCE_METRICS, id="partial-missing-report"),
     pytest.param("scalar-only", False, SEMANTIC_EQUIVALENCE_METRICS, id="partial-scalar-detachment"),

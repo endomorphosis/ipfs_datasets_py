@@ -11,9 +11,11 @@ import pytest
 from ipfs_datasets_py.huggingface.release import canonical_json_bytes
 from ipfs_datasets_py.processors.legal_data.uscode_hf_release import (
     CONTROL_PLANE_PATHS,
+    DATASET_CONFIGS_FILENAME,
     DATASET_INFOS_FILENAME,
     DEFAULT_CONFIG_NAME,
     LEGACY_CONFIG_NAME,
+    LEGACY_CONFIG_PATHS,
     LINEAGE_REPORT_PATH,
     MANIFEST_FILENAME,
     README_FILENAME,
@@ -185,6 +187,24 @@ def test_validate_acceptance_contract() -> None:
     assert acc["every_artifact_descriptor_bound"] is True
     assert acc["verbose_lineage_separate_from_control_plane"] is True
     assert acc["legacy_files_not_deleted"] is True
+
+
+@pytest.mark.parametrize("include_parquet", [True, False])
+def test_legacy_viewer_only_lists_packaged_parquet(include_parquet: bool) -> None:
+    metadata_path = "uscode_parquet/retained-notes.json"
+    legacy = {metadata_path: b"{}\n"}
+    parquet_path, payload = next(iter(fixture_legacy_files().items()))
+    if include_parquet:
+        legacy[parquet_path] = payload
+    release = build_uscode_hf_release(fixture_family_rows(), legacy_files=legacy, dry_run=True)
+    assert release.artifact(metadata_path).content == legacy[metadata_path]
+    recorded = [config for config in release.manifest_dict()["configs"] if config["is_legacy"]]
+    if include_parquet:
+        assert [config["data_files"] for config in recorded] == [
+            [{"split": "train", "path": parquet_path}]
+        ]
+    else:
+        assert not recorded
 
 
 def _replace_release_artifact(release, path, content):
@@ -531,7 +551,8 @@ def test_dataset_card_matches_advertised_configs() -> None:
 
 
 def test_dataset_card_uses_safe_hub_names_and_marks_default() -> None:
-    release = _build_fixture_release()
+    release = build_uscode_hf_release(fixture_family_rows(),
+        legacy_files={path: b"fixture\n" for path in LEGACY_CONFIG_PATHS}, dry_run=True)
     front = release.dataset_card_text().split("---", 2)[1]
     names = [
         json.loads(line.split(": ", 1)[1])
@@ -550,6 +571,7 @@ def test_dataset_card_uses_safe_hub_names_and_marks_default() -> None:
     )[0]
     assert legacy_front.count('  - split: "train"') == 1
     legacy = next(cfg for cfg in release.configs if cfg.is_legacy)
+    assert tuple(item["path"] for item in legacy.data_files) == LEGACY_CONFIG_PATHS
     assert '    path:\n' + ''.join(f'    - {json.dumps(item["path"])}\n' for item in legacy.data_files) in legacy_front
     assert release.manifest_dict()["default_config"] == DEFAULT_CONFIG_NAME
     assert [config["config_name"] for config in release.manifest_dict()["configs"]] == [
@@ -750,8 +772,8 @@ def test_wire_profile_default_only_inventory_remains_exact():
     assert _wire_profile_intake(release)["issues"] == []
 
 
-def _reseal_wire_profile_test_package(release, changes):
-    """Rebuild legitimate outer commitments so tests reach producer profile checks."""
+def _reseal_test_package(release, changes):
+    """Rebuild outer commitments so tests reach the metadata consistency checks."""
     from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
     files = {item.relative_path: item for item in release.artifacts}
     for name, body in changes.items():
@@ -773,6 +795,29 @@ def _reseal_wire_profile_test_package(release, changes):
         content=canonical_json_bytes(manifest) + b"\n", sha256="", content_cid="")
     return replace(release, release_root_cid=root, manifest_digest=manifest["manifest_digest"],
                    artifacts=tuple(files.values()))
+
+
+@pytest.mark.parametrize("control,diagnostic", [
+    (DATASET_CONFIGS_FILENAME, "dataset config"),
+    (DATASET_INFOS_FILENAME, "DatasetInfo"),
+    (README_FILENAME, "README frontmatter"),
+])
+def test_legacy_viewer_controls_cannot_disagree_with_package(control, diagnostic):
+    release = _build_fixture_release()
+    original = release.artifact(control).content
+    if control == README_FILENAME:
+        changed = original.replace(b'data/**/*.parquet', b'data/missing.parquet', 1)
+    else:
+        body = json.loads(original)
+        if control == DATASET_CONFIGS_FILENAME:
+            body["configs"][0]["data_files"][0]["path"] = "data/missing.parquet"
+        else:
+            body["publicus-ir-graphrag-v2"]["splits"]["train"]["num_examples"] += 1
+        changed = canonical_json_bytes(body) + b"\n"
+    assert changed != original
+    bad = _reseal_test_package(release, {control: changed})
+    with pytest.raises(UscodeHFReleaseIntegrityError, match=diagnostic):
+        validate_uscode_hf_release(bad)
 
 
 @pytest.mark.parametrize("damage", ["profile", "alias", "paths", "rows", "arrow_bytes",
@@ -810,7 +855,7 @@ def test_wire_profile_validation_rejects_resealed_drift(damage):
         else: table = table.slice(0, 0)
         sink = pa.BufferOutputStream(); pq.write_table(table, sink)
         changes[shard.relative_path] = sink.getvalue().to_pybytes()
-    bad = _reseal_wire_profile_test_package(release, changes)
+    bad = _reseal_test_package(release, changes)
     with pytest.raises(UscodeHFReleaseIntegrityError, match="wire"):
         validate_uscode_hf_release(bad)
 
@@ -1030,7 +1075,7 @@ def test_remote_viewer_refuses_unverified_or_physically_incoherent_population(da
         table = table.set_column(0, "entry_cid", pa.array([1] * table.num_rows))
         sink = pa.BufferOutputStream()
         pq.write_table(table, sink)
-        release = _reseal_wire_profile_test_package(release, {path: sink.getvalue().to_pybytes()})
+        release = _reseal_test_package(release, {path: sink.getvalue().to_pybytes()})
     raw, digest, _ = _wire_profile_request(release)
     files = {item.relative_path: item.content for item in release.artifacts}
     if damage == "missing_readme":

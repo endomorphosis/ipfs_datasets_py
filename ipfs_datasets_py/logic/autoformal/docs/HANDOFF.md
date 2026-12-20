@@ -17953,3 +17953,13 @@ locators. For example, `art. 7a.2` and `art. 7a-2` remain separate
 anchors when they share a source span. All 14 added tests passed. The
 combined local run recorded 675 passes and reproduced the same two
 unrelated TDFOL failures as the 661-pass baseline.
+
+### Independent review, proof restore, quoted prose and Viewer packaging
+
+Reviewed V2 and V3 admission retains structural intake reports and per-submission checks as supplemental evidence. Each signed meaning and governing definition use still needs independent process evidence. The fictional controls use the actual intake producer. They leave pending statutory interpretations and review decisions unchanged.
+
+Offline proof fixtures refuse competing proof records for one source and profile before writing the cache. Repeated references to the same record remain valid. The fixture manifest's member order supplies no proof selection. The owning tests use fictional proofs and exercise cache restore and reuse.
+
+Legacy round-trip scoring preserves quoted reference values in reported decompiled prose, actors and actions. Case and spacing outside quotes still normalize. These checks cover the reported surfaces. Typed semantic preservation and statutory fidelity require their separate evidence.
+
+US Code release packaging advertises only the retained legacy Parquet files that it can serve. It checks that the card frontmatter, Viewer configuration and DatasetInfo agree with the package. Retained legacy metadata stays in the release even when there is no legacy Viewer configuration. This is local package validation. It carries no new Hub release, corpus admission, native proof, or model result.

@@ -1204,25 +1204,12 @@ class UscodeHFReleaseBuilder:
         has_recovery = any(
             item.family == "recovery" for item in data_artifacts
         )
-        has_legacy = bool(legacy_artifacts)
-
+        retained_paths = {artifact.relative_path for artifact in legacy_artifacts}
+        legacy_viewer_paths = [path for path in LEGACY_CONFIG_PATHS if path in retained_paths]
         configs = advertised_viewer_configs(
-            include_legacy=self.include_legacy_config and has_legacy,
+            include_legacy=self.include_legacy_config and bool(legacy_viewer_paths),
             include_recovery=self.include_recovery_config and has_recovery,
-        )
-        # Always advertise the three sealed configs for schema coherence when
-        # the operator requested them, even if a family is empty — empty
-        # recovery/legacy is still an explicit named config only when rows/files
-        # exist. Default is always present.
-        if self.include_recovery_config and not has_recovery:
-            # Keep recovery config advertised only when recovery rows exist.
-            pass
-        if self.include_legacy_config and not has_legacy:
-            pass
-        # Re-resolve with actual presence so empty families don't break Viewer.
-        configs = advertised_viewer_configs(
-            include_legacy=self.include_legacy_config and has_legacy,
-            include_recovery=self.include_recovery_config and has_recovery,
+            legacy_data_files=legacy_viewer_paths,
         )
         assert_configs_schema_coherent(configs)
         wire_metadata = (_wire_metadata_declaration(data_artifacts, configs)
@@ -2068,6 +2055,17 @@ def validate_uscode_hf_release(
                 f"default config includes recovery path: {path!r}"
             )
 
+    legacy_parquet_paths = {
+        artifact.relative_path for artifact in release.artifacts
+        if artifact.config_name == LEGACY_CONFIG_NAME
+        and artifact.media_type == PARQUET_MEDIA_TYPE
+        and artifact.relative_path.startswith("uscode_parquet/")
+        and artifact.relative_path.endswith(".parquet")
+    }
+    for config in release.configs:
+        if config.is_legacy and any(entry["path"] not in legacy_parquet_paths for entry in config.data_files):
+            raise UscodeHFReleaseIntegrityError("legacy Viewer config lists unpackaged Parquet files")
+
     # Default-config data artifacts must not be recovery family.
     for artifact in release.artifacts:
         if artifact.config_name == DEFAULT_CONFIG_NAME and artifact.family == "recovery":
@@ -2273,7 +2271,7 @@ def validate_uscode_hf_release(
         != canonical_json_bytes(metadata["determinism_seed"])
     ):
         raise UscodeHFReleaseIntegrityError("manifest build determinism_seed mismatch")
-    wire_profile = _validate_wire_profile(release, manifest, metadata)
+    wire_profile = _validate_viewer_metadata(release, manifest, metadata)
     # Quality records the selected shard limit. The manifest carries the schema maximum.
     max_rows_per_shard = quality.get("max_rows_per_physical_shard")
     if (
@@ -2301,15 +2299,6 @@ def validate_uscode_hf_release(
         raise UscodeHFReleaseConfigError(
             "dataset card must document recovery quarantine separation"
         )
-    # Frontmatter default config data path must not list recovery.
-    frontmatter = card.split("---", 2)
-    if len(frontmatter) >= 3:
-        yaml_block = frontmatter[1]
-        # Extract default config section roughly: ensure recovery path not under default.
-        if "config_name: \"recovery" in yaml_block or f"config_name: {json.dumps(RECOVERY_CONFIG_NAME)}" in yaml_block:
-            # Recovery may appear as its own config; ensure default block excludes it.
-            pass
-
     reject_identity_contamination(manifest, label="manifest-validate")
     reject_identity_contamination(
         metadata, label="release-metadata-validate"
@@ -2613,10 +2602,25 @@ def _wire_card_regions(declaration: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def _validate_wire_profile(release, manifest, metadata):
+def _validate_viewer_metadata(release, manifest, metadata):
     configs = json.loads(release.artifact(DATASET_CONFIGS_FILENAME).content.decode("utf-8"))
+    if not isinstance(configs, dict):
+        raise UscodeHFReleaseIntegrityError("invalid dataset config record")
     records = (manifest, metadata, configs)
+    infos = json.loads(release.artifact(DATASET_INFOS_FILENAME).content.decode("utf-8"))
+    actual_header, separator, _ = release.dataset_card_text().partition("\n---\n")
     if not any("wire_metadata" in record for record in records):
+        if (configs.get("configs") != [cfg.to_dict() for cfg in release.configs]
+                or configs.get("default_config") != DEFAULT_CONFIG_NAME
+                or configs.get("default_excludes_recovery") is not True):
+            raise UscodeHFReleaseIntegrityError("dataset config record differs from release configurations")
+        expected_infos = _dataset_infos(dataset_id=release.dataset_id,
+            data_artifacts=release.data_artifacts, configs=release.configs)
+        if canonical_json_bytes(infos) != canonical_json_bytes(expected_infos):
+            raise UscodeHFReleaseIntegrityError("DatasetInfo differs from packaged Viewer population")
+        expected_header = render_dataset_card(configs=release.configs).partition("\n---\n")[0]
+        if not separator or actual_header != expected_header:
+            raise UscodeHFReleaseIntegrityError("README frontmatter differs from release configurations")
         return None
     declaration = manifest.get("wire_metadata")
     if not isinstance(declaration, dict) or declaration.get("profile") != WIRE_METADATA_PROFILE:
@@ -2628,11 +2632,9 @@ def _validate_wire_profile(release, manifest, metadata):
     if (configs.get("configs") != [cfg.to_dict() for cfg in release.configs]
             or any(record.get("default_config") != DEFAULT_CONFIG_NAME for record in records)):
         raise UscodeHFReleaseIntegrityError("wire profile logical configurations differ")
-    infos = json.loads(release.artifact(DATASET_INFOS_FILENAME).content.decode("utf-8"))
     if canonical_json_bytes(infos) != canonical_json_bytes(_wire_dataset_infos(expected)):
         raise UscodeHFReleaseIntegrityError("wire DatasetInfosDict differs from measured envelope")
     rendered = render_dataset_card(configs=release.configs, wire_metadata=expected)
-    actual_header, separator, _ = release.dataset_card_text().partition("\n---\n")
     if not separator or actual_header != rendered.partition("\n---\n")[0]:
         raise UscodeHFReleaseIntegrityError("wire README frontmatter differs from measured envelope")
     return WIRE_METADATA_PROFILE

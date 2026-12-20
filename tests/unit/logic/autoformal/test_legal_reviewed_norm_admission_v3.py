@@ -2526,6 +2526,41 @@ def test_corpus_handoffs_require_separate_review_process_evidence(
     _assess_review_attachment(sibling, case, domain, "corpus-handoff", raw, placement, blocker)
 
 
+@pytest.fixture(scope="module")
+def structural_review_intake_documents(tmp_path_factory):
+    from tests.unit.logic.autoformal import test_legal_review_admission as intake_fixture
+
+    directory = tmp_path_factory.mktemp("structural-review-intake")
+    _, packet, submission, contexts = intake_fixture.fixture.__wrapped__(directory)
+    submission_path = directory / "fictional-submission.json"
+    intake_fixture.write(submission_path, submission)
+    report = intake_fixture.admission.intake_report(
+        Path(packet["path"]), submission_paths=[submission_path],
+        context_paths=[Path(receipt["path"]) for _, receipt in contexts],
+    )
+    result = report["submissions"][0]["result"]
+    assert report["counts"]["structurally_valid"] == 1
+    assert report["counts"]["independently_verified_observations"] == 0
+    assert result["status"] == "structurally_valid_pending_external_verification"
+    assert result["reviewer_independence_verified"] is result["semantic_correctness_verified"] is False
+    return {name: norm._wire(document) for name, document in (("intake", report), ("structural", result))}
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("document", ("intake", "structural"))
+@pytest.mark.parametrize(("placement", "blocker"), (
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+))
+def test_structural_review_intake_requires_independent_process_evidence(
+        sibling, v2_saved, mixed_case, structural_review_intake_documents, domain, document, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, document, structural_review_intake_documents[document],
+                              placement, blocker)
+
+
 official_v2_pending_typed_data = source_responses.official_v2_pending_typed_data
 
 
