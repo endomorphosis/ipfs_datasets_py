@@ -1,5 +1,17 @@
 # Current handoff
 
+## Require a complete receipt for verified native reconstruction
+
+A policy that requires verified native reconstruction looks for one
+successful receipt bound to the selected obligation and formula. When the
+policy requires translation records, that receipt must link to a successful
+translation. Trusted proof also requires the proof and trust facts on the
+same receipt.
+
+The validator and proof interchange export share the check. Structural
+replay can still read earlier receipt fields and archived evidence
+summaries. The regressions use fictional receipts to check policy behavior.
+
 ## Replay checked construction plans
 
 [Compare readings before rewarding shorter proofs](guides/uscode_source_coordinates.md#compare-readings-before-rewarding-shorter-proofs)

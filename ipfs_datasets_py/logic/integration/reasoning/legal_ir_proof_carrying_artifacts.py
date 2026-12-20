@@ -1432,31 +1432,27 @@ def _validate_obligation_evidence(
             str(route.get("obligation_id") or "") for route in value.route_results
             if route.get("proved") is True and route.get("trust_satisfied") is True
         )
-    trusted_native_receipts = set()
-    if require_trusted_native:
-        # Evidence bindings summarize all routes. A trusted kernel policy must
-        # find its proof, trust and successful checked reconstruction outcome
-        # on one receipt, joined to a successful translation if required.
+    verified_native_receipts: set[tuple[str, str]] = set()
+    trusted_native_receipts: set[tuple[str, str]] = set()
+    if policy.require_native_reconstruction_verified:
+        # A summary flag cannot establish a checked reconstruction. Look for
+        # one complete receipt and join its translation when policy requires it.
         # Cross-reference validation separately rejects stale or foreign links.
         successful_translations = {
             record.translation_id for record in value.translation_records if record.success
         }
-        trusted_native_receipts = {
-            (receipt.obligation_id, receipt.input_formula_id)
-            for receipt in value.reconstruction_receipts
-            if receipt.receipt_id
-            and receipt.outcome is HammerReconstructionOutcome.NATIVE_RECONSTRUCTION
-            and receipt.backend_proved
-            and receipt.trusted
-            and receipt.trust_status is HammerTrustStatus.TRUSTED
-            and receipt.native_reconstruction
-            and receipt.native_reconstruction_verified
-            and not receipt.translation_failed
-            and (
-                not policy.require_translation_records
-                or not successful_translations.isdisjoint(receipt.translation_record_ids)
-            )
-        }
+        for receipt in value.reconstruction_receipts:
+            if (not receipt.receipt_id
+                    or receipt.outcome is not HammerReconstructionOutcome.NATIVE_RECONSTRUCTION
+                    or not receipt.native_reconstruction or not receipt.native_reconstruction_verified
+                    or receipt.translation_failed
+                    or (policy.require_translation_records
+                        and successful_translations.isdisjoint(receipt.translation_record_ids))):
+                continue
+            subject = (receipt.obligation_id, receipt.input_formula_id)
+            verified_native_receipts.add(subject)
+            if receipt.backend_proved and receipt.trusted and receipt.trust_status is HammerTrustStatus.TRUSTED:
+                trusted_native_receipts.add(subject)
     recomputed_bindings, source_backed_obligations = _build_evidence_bindings(
         obligations=value.proof_obligations,
         guidance=value.hammer_guidance_artifacts,
@@ -1568,13 +1564,14 @@ def _validate_obligation_evidence(
             )
         if (
             policy.require_native_reconstruction_verified
-            and not binding.native_reconstruction_verified
+            and (obligation.obligation_id, obligation.formula_id) not in verified_native_receipts
             and not unsupported_allowed
         ):
             diagnostics.append(
                 _obligation_diagnostic(
                     "native_reconstruction_not_verified",
-                    "Proof obligation native reconstruction was not verified.",
+                    "No receipt verifies native reconstruction for this obligation and formula "
+                    "with any translation evidence required by the policy.",
                     obligation.obligation_id,
                     "evidence_bindings.native_reconstruction_verified",
                 )
