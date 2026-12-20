@@ -1126,8 +1126,12 @@ def _copy_loss(loaded, examples, ablation):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
     import torch
 
-    pointer._ablate(loaded["model"], ablation)
-    loaded["model"].eval()
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    gpu = loaded.get("cuda_inference")
+    require(gpu is None or ablation is None, "use a fresh CPU reference for weight ablations")
+    model = loaded["model"] if gpu is None else gpu["model"]
+    pointer._ablate(model, ablation)
+    model.eval()
     vocab = loaded["config"]["vocabulary"]
     records = pointer.legacy._pairs(examples)
     nll = {}
@@ -1138,8 +1142,15 @@ def _copy_loss(loaded, examples, ablation):
                 uncovered = sum(len(set(t)-set(s)-set(vocab)) for _, s, t in sub)
                 weight = total = 0
                 for i in range(0, len(sub), 32):
-                    loss, _, count = pointer._loss(torch, loaded["model"],
-                            pointer._batch(torch, sub[i:i+32], vocab))
+                    batch = pointer._batch(torch, sub[i:i+32], vocab)
+                    if gpu is None:
+                        loss, _, count = pointer._loss(torch, model, batch)
+                    else:
+                        gpu["budget"].check()
+                        moved = search._copy_batch_to(torch, batch, gpu["device"])
+                        with torch.device(gpu["device"]):
+                            loss, _, count = pointer._loss(torch, model, moved)
+                        require(loss.device == gpu["device"], "scoring loss left CUDA")
                     total += float(loss)*count
                     weight += count
                 nll[direction] = {"tokens": weight, "nats_per_token": total/weight if not uncovered else None,
@@ -13675,7 +13686,8 @@ def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
                 and v["input_sha256"]==sha(x.encode()) for x,v in zip(values,results,strict=True)),
                 "changed provision inference")
         return results
-    require(len({row["split"] for row in items})==1 and 1<=len(items)<=64,"mixed provision batch")
+    require(len({row["split"] for row in items})==1 and
+            1<=len(items)<=(512 if "cuda_inference" in model else 64),"mixed provision batch")
     encoded = generate([r["wording"] for r in items],"encode")
     decoded = generate([r["term"] for r in items],"decode")
     forecasts = [dict(encode=f,decode=g) for f,g in zip(encoded,decoded,strict=True)]
@@ -14833,8 +14845,9 @@ def _tiled_generation(loaded, requests, direction, maximum):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
     tiles = [_citation_tiles(r) for r in requests]
     pool = [x for group in tiles for x in group]
-    replies = iter([p for i in range(0,len(pool),64)
-                    for p in search.infer_paired_copy_batch(loaded,pool[i:i+64],direction,max_new_tokens=maximum)])
+    size = 512 if "cuda_inference" in loaded else 64
+    replies = iter([p for i in range(0,len(pool),size)
+                    for p in search.infer_paired_copy_batch(loaded,pool[i:i+size],direction,max_new_tokens=maximum)])
     results = []
     for group in tiles:
         batch = [next(replies) for _ in group]
@@ -14869,12 +14882,13 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     _paired_codec(profile)
+    cuda = loaded.get("cuda_inference")
     require(type(tiled) is bool and (not tiled or (profile in ("citation","finite") and batch)), "invalid site window")
     require(loaded["profile"] == profile, "wrong decoder profile")
     require(direction in ("encode", "decode"), "choose encode or decode")
     require(reading in ("coordinated", "opaque") if profile == "definition" and direction == "encode"
             else reading is None, "a reading applies only to forward definitions and is required there")
-    require(type(values) in (tuple, list) and 1 <= len(values) <= 64, "expected one to 64 inputs")
+    require(type(values) in (tuple, list) and 1 <= len(values) <= (512 if cuda is not None else 64), "expected a bounded paired batch")
     stream, emit, maximum = _inference_codec(profile, reading)
     if profile=="finite" and _finite_factors(loaded):
         stream,emit = _finite_codec(True)
@@ -14892,6 +14906,8 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
                       artifact_sha256=loaded["descriptor"]["sha256"], generated=False,
                       target_access=False, teacher_forcing=False, fallback_used=False,
                       lean_checked=False, reading=reading, **_LIMITS)
+        if cuda is not None:
+            result["device"] = str(cuda["device"])
         results.append(result)
         try:
             if direction == "decode":
@@ -14943,11 +14959,11 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
 def predict_paired(loaded, profile, value, direction, *, reading=None):
     """Run one free neural decode. Malformed predictions have no substitute answer."""
     tiled = profile in ("citation","finite") and loaded.get(profile+"_windows",True)
-    return _paired_inference(loaded,profile,[value],direction,reading,batch=tiled,tiled=tiled)[0]
+    return _paired_inference(loaded,profile,[value],direction,reading,batch=tiled or "cuda_inference" in loaded,tiled=tiled)[0]
 
 
 def predict_paired_batch(loaded, profile, values, direction, *, reading=None):
-    """Free inference on up to 64 strings. Preserve order and individual refusals.
+    """Free inference on up to 64 CPU or 512 CUDA strings. Preserve order and individual refusals.
 
     Use one profile, direction, hint and data split per call. The caller may
     pass the successful forward terms to a separate reverse call. No predictions
@@ -16180,6 +16196,40 @@ def _check_paired_splits(train, validation):
     require(identities(train[1]).isdisjoint(identities(validation[1])), "encoded split overlap")
 
 
+def _scored_cycles(loaded, profile, rows):
+    """Keep source order and definition hints. Send no reference to a free decoder."""
+    if "cuda_inference" not in loaded:
+        for row in rows:
+            f = predict_paired(loaded, profile, row["text"], "encode", reading=row["reading"])
+            r = predict_paired(loaded, profile, row["lean"], "decode")
+            left = predict_paired(loaded, profile, f["value"], "decode") if f["generated"] else {}
+            right = (predict_paired(loaded, profile, r["value"], "encode", reading=row["reading"])
+                     if r["generated"] else {})
+            yield f, r, left, right
+        return
+
+    def predict(group, direction, inputs):
+        buckets = defaultdict(list)
+        for i, value in enumerate(inputs):
+            if value is not None:
+                hint = group[i]["reading"] if direction == "encode" else None
+                buckets[hint].append((i, value))
+        outputs = [{} for _ in inputs]
+        for hint, entries in buckets.items():
+            batch = predict_paired_batch(loaded, profile, [x for _, x in entries], direction, reading=hint)
+            for (i, _), result in zip(entries, batch, strict=True):
+                outputs[i] = result
+        return outputs
+
+    for i in range(0, len(rows), 256):
+        group = rows[i:i+256]
+        encode = predict(group, "encode", [r["text"] for r in group])
+        decode = predict(group, "decode", [r["lean"] for r in group])
+        left = predict(group, "decode", [item.get("value") for item in encode])
+        right = predict(group, "encode", [item.get("value") for item in decode])
+        yield from zip(encode, decode, left, right, strict=True)
+
+
 def score_paired(loaded, profile, rows, examples):
     """Score forward, independent reverse and actual through-Lean cycles separately."""
     if profile == "collection":
@@ -16188,9 +16238,14 @@ def score_paired(loaded, profile, rows, examples):
                 "training examples differ from the checkpoint codec")
     counts = Counter(dict(rows=len(rows),encode_exact=0,decode_exact=0,both_exact=0,
                           through_lean_exact=0,through_text_exact=0))
-    for row in rows:
-        f = predict_paired(loaded, profile, row["text"], "encode", reading=row["reading"])
-        r = predict_paired(loaded, profile, row["lean"], "decode")
+    device_counts = Counter(predictions=0, scalar_rechecks=0, scalar_changes=0)
+    for row, (f,r,left,right) in zip(rows, _scored_cycles(loaded, profile, rows), strict=True):
+        if "cuda_inference" in loaded:
+            for prediction in (f, r, left, right):
+                if "batch_size" in prediction:
+                    device_counts["predictions"] += 1
+                    device_counts["scalar_rechecks"] += prediction["scalar_recheck"]
+                    device_counts["scalar_changes"] += prediction["scalar_changed"]
         correct = f.get("value") == row["lean"]
         reverse = r.get("value") == row["reconstruction"]
         counts["encode_exact"] += correct
@@ -16198,20 +16253,19 @@ def score_paired(loaded, profile, rows, examples):
         counts["both_exact"] += correct and reverse
         for key, item in (("encode",f),("decode",r)):
             counts[key+"_"+item["status"]] += 1
-        if f["generated"]:
-            cycled = predict_paired(loaded, profile, f["value"], "decode")
-            counts["through_lean_exact"] += cycled.get("value") == row["reconstruction"]
-        if r["generated"]:
-            cycled = predict_paired(loaded, profile, r["value"], "encode", reading=row["reading"])
-            counts["through_text_exact"] += cycled.get("value") == row["lean"]
-    return dict(profile=profile, counts=dict(counts), examples_sha256=sha(wire(rows)),
+        counts["through_lean_exact"] += left.get("value") == row["reconstruction"]
+        counts["through_text_exact"] += right.get("value") == row["lean"]
+    report = dict(profile=profile, counts=dict(counts), examples_sha256=sha(wire(rows)),
                 teacher_forced=_copy_loss(loaded,examples,None), checkpoint=loaded["descriptor"]["sha256"],
                 full_validation=False, **_LIMITS)
+    if "cuda_inference" in loaded:
+        report["cuda"] = dict(device=str(loaded["cuda_inference"]["device"]), **device_counts)
+    return report
 
 
 def train_paired_release(directory, profile, *, train_file, validation_file, output,
                          train_limit=16, validation_limit=4, train_offset=0, validation_offset=0,
-                         previous=None, feedback_arm=None, **settings):
+                         previous=None, feedback_arm=None, budget=None, **settings):
     """Fit a fresh overlay and replay validation without passing targets to inference."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
 
@@ -16222,10 +16276,17 @@ def train_paired_release(directory, profile, *, train_file, validation_file, out
     parent = (load_paired_release(directory, profile) if feedback_arm is None else
               load_paired_release(directory, profile, feedback_arm=feedback_arm))
     start = parent if previous is None else adapter.load(parent, **previous, profile=profile)
-    before = score_paired(start, profile, *validation)
-    child = adapter.fit(parent, train[1], profile=profile, previous=previous, output=output, **settings)
+    def evaluate(model):
+        if budget is not None:
+            from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+            model = search.cuda_inference(model, budget=budget)
+        return score_paired(model, profile, *validation)
+
+    before = evaluate(start)
+    child = adapter.fit(parent, train[1], profile=profile, previous=previous, output=output,
+                        budget=budget, **settings)
     loaded = adapter.load(parent, **child, profile=profile)
-    after = score_paired(loaded, profile, *validation)
+    after = evaluate(loaded)
     return dict(profile=profile, overlay=child, training=loaded["training"], train_rows=len(train[0]),
                 training_rows_sha256=sha(wire(train[0])), validation_before=before, validation_after=after,
                 holdout_read=False, model_promoted=False, **_LIMITS)
@@ -16422,14 +16483,51 @@ def replay_collection_training(directory, *, out, from_scratch=False):
     return result
 
 
+def _select_device(choice, action, torch):
+    """Historic training recipes retain their CPU arithmetic and file identities."""
+    require(choice in ("auto", "cpu", "cuda"), "unknown paired-copy device")
+    supported = action in ("encode", "decode", "roundtrip", "fit", "score",
+                           "branch-encode", "branch-decode", "branch-roundtrip")
+    if not supported or choice == "cpu":
+        require(choice != "cuda", "CUDA is for inference, score and fit. Use CPU for historical replay")
+        return False
+    usable = torch.cuda.is_available()
+    require(usable or choice != "cuda", "explicit CUDA request needs a CUDA-enabled PyTorch and device")
+    return usable
+
+
+def _paired_cuda(stack, directory, torch):
+    """Own the scheduler lease and CUDA budget for this CLI process only."""
+    import os
+    from ...optimizers.logic_theorem_optimizer import (
+        autoencoder_paired_copy_cuda as owner,
+        resource_scheduler as scheduler,
+    )
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True)
+    lease = stack.enter_context(scheduler.acquire_resource_lease(
+        scheduler.ResourceLane.TRAINER, cpu_slots=1, memory_mb=4608,
+        requires_gpu=True, gpu_memory_mb=2048, timeout=300,
+    ))
+    budget = stack.enter_context(owner.gpu.CudaDeviceBudget(directory))
+    info = owner.device_check(torch, torch.device("cuda:0"))
+    torch.cuda.reset_peak_memory_stats(0)
+    return lease, budget, info
+
+
 def _paired_cli(argv=None):
     """Small offline interface used by the public model and dataset examples."""
     import argparse
     import sys
+    from contextlib import ExitStack
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
     parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation","finite"), required=True)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto",
+                        help="prefer CUDA for inference, score and fit. Historical replay stays on CPU")
+    parser.add_argument("--cuda-lock-dir", type=Path, default=Path.cwd(),
+                        help="existing shared campaign directory for the CUDA worker lock")
     parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
                         help="effect only, default without this option is the original scale model")
@@ -16491,6 +16589,7 @@ def _paired_cli(argv=None):
     fit.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     directory, profile = args.model_dir, args.profile
+    stack = ExitStack()
     try:
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
@@ -16528,6 +16627,7 @@ def _paired_cli(argv=None):
         require(arm is None or (profile=="effect" and args.action not in ("retrain","replay-feedback")),
                 "feedback selection is for effect inference, scoring or fine-tuning")
         if args.action == "files":
+            require(args.device != "cuda", "files does not execute a model")
             require(extra is None, "files describes the pretrained parent only")
             rows = (_finite_release(directory.absolute(),stage) if profile=="finite" else
                     paired_release_files(directory, profile, feedback_arm=arm))
@@ -16536,6 +16636,9 @@ def _paired_cli(argv=None):
             return 0
         import torch
         torch.set_num_threads(1)
+        budget = None
+        if _select_device(args.device, args.action, torch):
+            lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch)
         if args.action == "replay-feedback":
             require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
             result = replay_effect_feedback(directory,out=args.output)
@@ -16558,10 +16661,13 @@ def _paired_cli(argv=None):
                 validation_file=args.validation, train_limit=args.train_limit, validation_limit=args.validation_limit,
                 train_offset=args.train_offset, validation_offset=args.validation_offset,
                 previous=extra, feedback_arm=arm, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
-                learning_rate=args.learning_rate, seed=args.seed, scope=args.scope)
+                learning_rate=args.learning_rate, seed=args.seed, scope=args.scope, budget=budget)
         else:
             state = (load_finite_checkpoint(directory,arm=stage) if profile=="finite" and extra is None else
                      load_paired_release(directory, profile, overlay=extra, feedback_arm=arm))
+            if budget is not None:
+                from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+                state = search.cuda_inference(state, budget=budget)
             if args.action.startswith("branch-"):
                 result = _branch_cli(args,state)
             elif args.action == "score":
@@ -16647,6 +16753,13 @@ def _paired_cli(argv=None):
                 if saved_negative is not None or saved_citation is not None or saved_finite is not None:
                     result["saved_wording_exact"] = (result["generated"] and
                                                      sha(result["value"].encode())==origin["text_sha256"])
+        if budget is not None:
+            torch.cuda.synchronize()
+            budget.check()
+            require(not lease.cancelled, "CUDA worker lease cancelled")
+            result["execution"] = dict(info, peak_allocated_bytes=torch.cuda.max_memory_allocated(),
+                                       peak_reserved_bytes=torch.cuda.max_memory_reserved(),
+                                       allocator_budget_bytes=budget.budget_bytes, gpu_lease=True)
         sys.stdout.buffer.write(wire(result))
         return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
                      and result.get("all_matched",True) and result.get("roundtrip_and_cues",True)
@@ -16654,6 +16767,8 @@ def _paired_cli(argv=None):
                      and (profile not in ("citation","finite") or result.get("cue_check",{}).get("supported",True))) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:
         parser.error(str(exc))
+    finally:
+        stack.close()
 
 
 if __name__ == "__main__":

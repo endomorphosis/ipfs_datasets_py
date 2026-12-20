@@ -60,6 +60,14 @@ def test_parallel_free_inference_preserves_local_unknowns_and_bounds(checkpoint)
     assert not infer_paired_copy_batch(loaded, lines, "encode", max_new_tokens=1)[0]["ended"]
 
 
+def test_accelerated_decode_fails_closed_without_a_cuda_grant(checkpoint):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    state = copy.load_paired_copy(checkpoint)
+    with pytest.raises(ValueError, match="CUDA budget"):
+        search.cuda_inference(state, budget=object())
+    assert "cuda_inference" not in state
+
+
 def test_vectorized_near_tie_replays_on_original_input(checkpoint, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_paired_search import infer_paired_copy_batch
     loaded = copy.load_paired_copy(checkpoint)

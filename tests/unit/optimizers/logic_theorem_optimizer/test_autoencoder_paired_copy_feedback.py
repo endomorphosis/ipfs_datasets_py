@@ -109,6 +109,45 @@ def test_continue_exact_paired_copy_after_feedback(inputs, results, tmp_path, ki
             adapter.load(parent, profile="test", path=path, sha256=f.sha(malformed))
 
 
+def test_cuda_overlay_requires_execution_metadata_and_cpu_reader_preserves_legacy_pin(inputs, results, tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+    train, _, args = inputs
+    parent = f.load_update(results[1], **args)
+    child = adapter.fit(parent, train, profile="test", output=tmp_path/"base.json")
+    data = f.pointer._json(Path(child["path"]).read_bytes())
+    def reopen(filename, value):
+        payload = f.raw(value)
+        file = tmp_path/filename
+        file.write_bytes(payload)
+        return adapter.load(parent, file, sha256=f.sha(payload), profile="test")
+
+    old = deepcopy(data)
+    old["training"]["implementation"]["adapter_sha256"] = adapter._V5_CPU_READER
+    assert reopen("v5", old)["training"]["initial_state_sha256"] == f._identity(parent["model"])
+    old["training"]["implementation"]["feedback_sha256"] = "0"*64
+    with pytest.raises(ValueError):
+        reopen("different-feedback", old)
+    invalid = deepcopy(data)
+    invalid["schema"] = adapter._CUDA_SCHEMA
+    with pytest.raises(ValueError, match="CUDA execution"):
+        reopen("missing-execution", invalid)
+    invalid["training"]["cuda"] = dict(device="cuda:0", precision="float16", cuda_workspace=":4096:8",
+                                        capability=[12,1], name="GPU", torch="torch", cuda="13", cudnn=1)
+    with pytest.raises(ValueError, match="CUDA execution"):
+        reopen("wrong-precision", invalid)
+    invalid["training"]["cuda"]["precision"] = "float32"
+    invalid["training"]["cuda"]["capability"] = [True, 1]
+    with pytest.raises(ValueError, match="CUDA execution"):
+        reopen("wrong-capability", invalid)
+    invalid["training"]["cuda"]["capability"] = [12, 1]
+    invalid["schema"] = adapter.SCHEMA
+    with pytest.raises(ValueError):
+        reopen("cuda-on-cpu", invalid)
+    with pytest.raises(ValueError):
+        adapter.fit(parent, train, profile="test", output=tmp_path/"unowned", budget=object())
+    assert not (tmp_path/"unowned").exists()
+
+
 def test_suffix_policy_with_prefix_and_eos(inputs):
     import torch
     train, choices, args = inputs

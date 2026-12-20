@@ -120,10 +120,63 @@ def test_finite_window_rechecks_role_and_uses_only_pinned_train_bytes(tmp_path,m
         read("validation")
 
 
+def test_paired_device_auto_prefers_cuda_and_does_not_rewrite_old_runs():
+    from types import SimpleNamespace
+    def resolve(device, available, action="score"):
+        runtime = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda:available))
+        return p._select_device(device, action, runtime)
+    assert resolve("auto", True)
+    assert resolve("cuda", True, "fit")
+    assert resolve("auto", True, "branch-roundtrip")
+    assert not resolve("cpu", True)
+    assert not resolve("auto", False, "encode")
+    assert not resolve("auto", True, "retrain")
+    with pytest.raises(ValueError):
+        resolve("cuda", False)
+    with pytest.raises(ValueError):
+        resolve("cuda", True, "retrain")
+    with pytest.raises(ValueError):
+        resolve("typo", True)
+
+
+def test_cuda_score_counts_attempted_cycles_and_scalar_checks(monkeypatch):
+    state = {"cuda_inference": {"device": "cuda:0"}, "descriptor": {"sha256": "a"*64}}
+    def result(value, checked=False, changed=False):
+        return dict(value=value, status="generated", batch_size=1,
+                    scalar_recheck=checked, scalar_changed=changed)
+    monkeypatch.setattr(p, "_scored_cycles", lambda *_: [
+        (result("l", True, True), {"status": "unsupported_input"}, result("a", True), {})])
+    monkeypatch.setattr(p, "_copy_loss", lambda *_: {})
+    data = p.score_paired(state, "chain", [dict(lean="l", reconstruction="a")], [])
+    assert data["cuda"] == dict(device="cuda:0", predictions=2, scalar_rechecks=2, scalar_changes=1)
+    assert data["counts"]["both_exact"] == 0 and data["counts"]["through_lean_exact"] == 1
+
+
+def test_cuda_scoring_uses_actual_prediction_grouped_by_hint_without_answer_repair(monkeypatch):
+    observed = []
+    def forecast(state, profile, values, direction, *, reading):
+        assert profile == "definition" and len(values) <= 256
+        observed.append((direction, reading, values))
+        return [dict(generated=False) if x == "skip" else
+                dict(generated=True, value=direction + x) for x in values]
+    monkeypatch.setattr(p, "predict_paired_batch", forecast)
+    entries = [dict(text="a", lean="x", reading="opaque"),
+               dict(text="b", lean="skip", reading="coordinated"),
+               dict(text="skip", lean="z", reading="opaque")]
+    a, b, c = p._scored_cycles({"cuda_inference":{}}, "definition", entries)
+    assert observed == [
+        ("encode", "opaque", ["a", "skip"]), ("encode", "coordinated", ["b"]),
+        ("decode", None, ["x", "skip", "z"]), ("decode", None, ["encodea", "encodeb"]),
+        ("encode", "opaque", ["decodex", "decodez"])]
+    assert a[2]["value"] == "decodeencodea" and a[3]["value"] == "encodedecodex"
+    assert not b[1]["generated"] and b[3] == {}
+    assert not c[0]["generated"] and c[2] == {}
+
+
 def test_finite_cli_compares_decoded_text_to_saved_hash_and_isolates_overlays(tmp_path,monkeypatch,capsys):
     import json
     pytest.importorskip("torch")
-    args = ["--model-dir",str(tmp_path),"--profile","finite"]
+    args = ["--model-dir",str(tmp_path),"--device","cpu","--profile","finite"]
     action = ["decode","--saved-finite","usc01.xml:30:0"]
     overlay = ["--overlay","a.json","--overlay-sha256","a"*64]
     for options in [overlay+action,overlay+["development"],overlay+["--finite-arm","w8","encode","--input","x"]]:
@@ -304,7 +357,7 @@ def test_reference_cli_roundtrip_cannot_repair_a_failed_role(tmp_path,monkeypatc
             return dict(generated=True,value=x)
         return dict(generated=True,value=bad,cue_check=p.inspect_citation_prediction(x,bad))
     monkeypatch.setattr(p,"predict_paired",predict)
-    assert p._paired_cli(["--model-dir",str(tmp_path),"--profile","citation","roundtrip","--input",x])==1
+    assert p._paired_cli(["--model-dir",str(tmp_path),"--device","cpu","--profile","citation","roundtrip","--input",x])==1
     record=json.loads(capsys.readouterr().out)
     assert record["wording_exact"] and not record["roundtrip_and_cues"]
 

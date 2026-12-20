@@ -16,9 +16,14 @@ aligned, shared = feedback.aligned, feedback.pointer
 require, raw, sha = feedback.require, feedback.raw, feedback.sha
 SCHEMA = "paired-copy-overlay/v1"
 _STEPS = 1000000
+_CUDA_SCHEMA = "paired-copy-overlay/cuda-v1"
+# Original CPU-only reader in the public USLM v5 bundle. All other
+# implementation and parent pins must still match the loaded checkpoint.
+_V5_CPU_READER = "00b592bca07685bac6417f74adfcc99337204b2e20d943cc9ffefec3f92c77cc"
 
 
 def _parent_identity(parent):
+    require("cuda_inference" not in parent, "load the CPU parent before training")
     d = parent["descriptor"]
     require(d["schema"] in (shared.SCHEMA, aligned.parent_backend.SCHEMA, aligned.SCHEMA, feedback.SCHEMA)
             and aligned._digest(d["sha256"]) and parent["config"]["architecture"] == shared.ARCHITECTURE,
@@ -56,6 +61,20 @@ def _tensor(torch, rows, expected):
     return tensor
 
 
+def _check_cuda(info):
+    # Validate the recorded training environment without requiring a GPU
+    # to load the portable tensors, or treating metadata as an attestation.
+    require(type(info) is dict and set(info) == {
+                "device", "name", "capability", "torch", "cuda", "cudnn", "cuda_workspace", "precision"}
+            and info["device"] == "cuda:0" and info["precision"] == "float32"
+            and info["cuda_workspace"] in (":4096:8", ":16:8")
+            and type(info["capability"]) is list and len(info["capability"]) == 2
+            and all(type(n) is int and 0 <= n < 256 for n in info["capability"])
+            and (info["cudnn"] is None or type(info["cudnn"]) is int and info["cudnn"] > 0)
+            and all(type(info[k]) is str and 0 < len(info[k]) <= 160 and info[k].isprintable()
+                    for k in ("torch", "cuda", "name")), "invalid CUDA execution metadata")
+
+
 def load(parent, path, *, sha256, profile):
     """Reload a cumulative overlay against the exact original model and codec."""
     import torch
@@ -64,11 +83,18 @@ def load(parent, path, *, sha256, profile):
     require(aligned._digest(sha256) and sha(value) == sha256, "overlay SHA256 mismatch")
     record = shared._json(value)
     require(type(record) is dict and set(record) == {"schema", "training", "tensors", *shared._FALSE}
-            and record["schema"] == SCHEMA and all(record[k] is False for k in shared._FALSE)
+            and record["schema"] in (SCHEMA, _CUDA_SCHEMA) and all(record[k] is False for k in shared._FALSE)
             and value == raw(record), "invalid or noncanonical overlay")
     info, data = record["training"], record["tensors"]
     identity = _parent_identity(parent)
-    require(type(info) is dict and set(info) == set(identity) | {
+    require(type(info) is dict and type(info.get("implementation")) is dict, "invalid overlay implementation")
+    extra = set()
+    if record["schema"] == _CUDA_SCHEMA:
+        extra = {"cuda"}
+        _check_cuda(info.get("cuda"))
+    elif info["implementation"].get("adapter_sha256") == _V5_CPU_READER:
+        identity["implementation"]["adapter_sha256"] = _V5_CPU_READER
+    require(set(info) == set(identity) | extra | {
         "profile", "scope", "examples", "training_pairs_sha256", "initial_state_sha256",
         "final_state_sha256", "previous_overlay", "epochs", "learning_rate", "batch_size",
         "seed", "steps", "token_losses", "objective"}
@@ -96,11 +122,11 @@ def load(parent, path, *, sha256, profile):
     model.eval()
     require(feedback._identity(model) == info["final_state_sha256"], "overlay tensor mismatch")
     return dict(model=model, config=parent["config"], training=info, profile=profile,
-                descriptor=dict(path=str(Path(path).absolute()), schema=SCHEMA, sha256=sha256))
+                descriptor=dict(path=str(Path(path).absolute()), schema=record["schema"], sha256=sha256))
 
 
 def fit(parent, pairs, *, profile, output, epochs=1, seed=1729, learning_rate=0.00015,
-        batch_size=16, scope="head", previous=None):
+        batch_size=16, scope="head", previous=None, budget=None):
     """Fit the readout or all parameters. Vocabulary and lexical features stay fixed.
 
     Use the existing ordered-copy loss and its native torch implementation.
@@ -129,16 +155,24 @@ def fit(parent, pairs, *, profile, output, epochs=1, seed=1729, learning_rate=0.
             "target contains tokens outside the fixed vocabulary and current source")
     objective = aligned.objective.validate_settings(config.get("alignment_objective",
         dict(alignment_weight=0.1, coverage_weight=0.05)))
-    with torch.random.fork_rng(devices=[]):
+    cuda = None
+    if budget is not None:
+        from . import autoencoder_paired_search as search
+        device, cuda = search.cuda_device(budget)
+        _check_cuda(cuda)
+    with torch.random.fork_rng(devices=[] if cuda is None else [0]):
         torch.manual_seed(seed)
         model, _ = aligned._transfer(torch, current, config)
+        if cuda is not None:
+            model.to(device=device, dtype=torch.float32)
+            require(all(x.device == device for x in model.state_dict().values()), "training state left CUDA")
         before = feedback._identity(model)
         require(before == current["training"]["final_state_sha256"], "initial tensor mismatch")
         names = _names(model, scope)
         for key, tensor in model.named_parameters():
             tensor.requires_grad_(key in names)
         params = [x for x in model.parameters() if x.requires_grad]
-        optimizer = torch.optim.Adam(params, lr=float(learning_rate))
+        optimizer = torch.optim.Adam(params, lr=float(learning_rate), foreach=False if cuda else None)
         generator = torch.Generator().manual_seed(seed)
         losses, steps = [], 0
         model.train()
@@ -149,11 +183,25 @@ def fit(parent, pairs, *, profile, output, epochs=1, seed=1729, learning_rate=0.
                 rows = [train[i] for i in indices[j:j+batch_size]]
                 batch = aligned.objective.batch(torch, rows, vocab, generator=generator, dropout=0.)
                 optimizer.zero_grad(set_to_none=True)
-                loss, _, count = aligned.objective.loss(torch, model, batch, objective)
+                if cuda is None:
+                    loss, _, count = aligned.objective.loss(torch, model, batch, objective)
+                else:
+                    budget.check()
+                    moved = search._copy_batch_to(torch, batch, device)
+                    require(all(moved[i].device == device for i in (0, 2, 3, 4, 6)), "incomplete CUDA batch")
+                    with torch.device(device):
+                        loss, _, count = aligned.objective.loss(torch, model, moved, objective)
+                    require(loss.device == device and loss.dtype == torch.float32, "expected FP32 CUDA objective")
                 require(bool(torch.isfinite(loss)), "nonfinite paired loss")
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(params, 5., error_if_nonfinite=True)
+                if cuda is not None:
+                    require(all(p.grad is not None and p.grad.device == device for p in params),
+                            "incomplete CUDA gradients")
+                torch.nn.utils.clip_grad_norm_(params, 5., error_if_nonfinite=True, foreach=False if cuda else None)
                 optimizer.step()
+                if cuda is not None:
+                    require(all(optimizer.state[p][k].device == device for p in params
+                                for k in ("exp_avg", "exp_avg_sq")), "optimizer left CUDA")
                 total += float(loss.detach()) * count
                 tokens += count
                 steps += 1
@@ -167,7 +215,10 @@ def fit(parent, pairs, *, profile, output, epochs=1, seed=1729, learning_rate=0.
                 previous_overlay=None if previous is None else previous["sha256"], seed=seed,
                 learning_rate=float(learning_rate), batch_size=batch_size, steps=steps,
                 token_losses=losses, objective=objective)
-    encoded = raw(dict(schema=SCHEMA, training=info, tensors=tensors, **shared._FALSE))
+    if cuda is not None:
+        budget.check()
+        info["cuda"] = cuda
+    encoded = raw(dict(schema=_CUDA_SCHEMA if cuda else SCHEMA, training=info, tensors=tensors, **shared._FALSE))
     require(len(encoded) <= shared.MAX_BYTES, "overlay is too large")
     with path.open("xb") as fd:
         fd.write(encoded)

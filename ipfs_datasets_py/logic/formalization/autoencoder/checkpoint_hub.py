@@ -549,6 +549,12 @@ _FINITE_ARMS = ("w8","w16","w32","w64","first","remaining","balancedFirst","bala
 
 _FINITE_DOWNLOAD = "paired-uslm-download/v9"
 _FINITE_COMBINED_RUNTIME = "unified/v5/runtime/"
+_ACCELERATED_RUNTIME = "unified/v6/runtime/"
+_ACCELERATED_MODULES = (
+    "autoencoder_paired_copy_cuda", "autoencoder_paired_copy_adapter", "autoencoder_paired_search",
+    "legacy_span_campaign_resources", "autoencoder_daemon_resources", "resource_scheduler",
+    "runtime_telemetry", "proof_resource_safety",
+)
 _FINITE_MODULES = ("USCodeFinite","USCodeFiniteCases",*("USCodeFinite%04d"%i for i in range(101,222)))
 _FINITE_PROJECT = {
     "lakefile.toml": "3414d9d497d5873a9d142d354c6fc4482f05a994cd2a93be9ab14f450980436e",
@@ -1658,6 +1664,15 @@ def _paired_inventory(path, sha256, profile, *, training, library, declarations=
              "a saved reading requires v4 and only the collection model")
     runtime = (_FINITE_COMBINED_RUNTIME if predicates else _CITATION_RUNTIME if references else _NEGATIVE_RUNTIME if extended_negative else _BRANCH_RUNTIME if mixed else _UNIFIED_RUNTIME if unified else _READING_RUNTIME if readings else _COLLECTION_RUNTIME if current else
                _GROUPED_RUNTIME if extended else "runtime/")
+    # Both runtimes consume the very same model, proof and pair versions.
+    # A missing v6 file must never be filled in with an arbitrary v5 module.
+    accelerated = any(k.startswith(_ACCELERATED_RUNTIME) for k in record["files"])
+    if accelerated:
+        _require(predicates and not any(k.startswith(_FINITE_COMBINED_RUNTIME) for k in record["files"]),
+                 "mixed or incompatible paired runtimes")
+        runtime = _ACCELERATED_RUNTIME
+        _require(all(runtime+"ipfs_datasets_py/optimizers/logic_theorem_optimizer/"+name+".py" in record["files"]
+                     for name in _ACCELERATED_MODULES), "incomplete CUDA runtime")
     wanted = {runtime+"LICENSE", runtime+"requirements.txt",
               runtime+"ipfs_datasets_py/logic/autoformal/uscode_roundtrip.py"}
     if saved_branch is not None:

@@ -758,6 +758,22 @@ def test_finite_locked_downloads_bind_parents_without_fetching_labels_by_default
         return hub._paired_inventory(manifest,hashlib.sha256(raw).hexdigest(),"finite",
                                      training=training,library=False,**options)
     normal = plan()
+    v5 = {k:files.pop(k) for k in list(files) if k.startswith(hub._FINITE_COMBINED_RUNTIME)}
+    v6 = {k.replace(hub._FINITE_COMBINED_RUNTIME,hub._ACCELERATED_RUNTIME):v for k,v in v5.items()}
+    files.update(v6)
+    with pytest.raises(ValueError, match="incomplete CUDA runtime"):
+        plan()
+    for mod in hub._ACCELERATED_MODULES:
+        v6[hub._ACCELERATED_RUNTIME+"ipfs_datasets_py/optimizers/logic_theorem_optimizer/"+mod+".py"] = dummy
+    files.update(v6)
+    accelerated = plan()
+    assert all(acked in accelerated and accelerated[acked]["kind"]=="model" for acked in v6)
+    assert set(accelerated)-set(v6) == set(normal)-set(v5)
+    files.update(v5)
+    with pytest.raises(ValueError, match="mixed or incompatible"):
+        plan()
+    for name in v6:
+        del files[name]
     assert normal[b+"checkpoints/updates/matched.json"]["kind"]=="model"
     assert normal[b+"strategies/lock.json"]["kind"]=="dataset"
     assert not any(k.startswith(tuple(b+p+"/" for p in ("pairs","proofs","graph","feedback"))) for k in normal)

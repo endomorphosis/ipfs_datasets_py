@@ -12,8 +12,62 @@ from pathlib import Path
 from . import autoencoder_paired_copy as shared
 
 
+def cuda_device(budget):
+    """Admit a CUDA worker in a dedicated process, before copying model tensors.
+
+    Callers reserve the host and GPU through their scheduler and own the
+    campaign-local lock. The process allocator cap persists until exit.
+    """
+    import torch
+    from . import autoencoder_paired_copy_cuda as owner
+
+    check = shared._require
+    check(isinstance(budget, owner.gpu.CudaDeviceBudget) and budget.device == 0,
+          "owned CUDA budget required")
+    device = torch.device("cuda:0")
+    info = owner.device_check(torch, device)
+    budget.check(admission=True)
+    admission = owner.gpu.admit_cuda_device(
+        budget.device, budget_bytes=budget.budget_bytes, safety_bytes=budget.safety_bytes,
+        torch_module=torch,
+    )
+    check(admission["headroom_ok"] and admission["allocator_fraction_set"], "CUDA admission failed")
+    return device, info
+
+
+def cuda_inference(loaded, *, budget):
+    """Copy an authenticated CPU checkpoint once. Keep the original for close decisions.
+
+    The CPU model and configuration stay unchanged. This copy is only for
+    greedy decoding and scoring. It cannot serve as a new training parent.
+    """
+    import torch
+    from . import autoencoder_paired_copy_feedback as feedback
+
+    check = shared._require
+    device, info = cuda_device(budget)
+    check("cuda_inference" not in loaded and
+          all(p.device.type == "cpu" for p in loaded["model"].state_dict().values()),
+          "expected CPU weights before CUDA transfer")
+    with torch.random.fork_rng(devices=[]):
+        model, _ = feedback.aligned._transfer(torch, loaded, loaded["config"])
+    model.to(device=device, dtype=torch.float32).eval()
+    check(all(p.device == device and p.dtype == torch.float32 for p in model.state_dict().values())
+          and feedback._identity(model) == loaded["training"]["final_state_sha256"],
+          "CUDA inference tensor identity mismatch")
+    budget.check()
+    return dict(loaded, cuda_inference=dict(model=model, budget=budget, device=device, info=info))
+
+
+def _copy_batch_to(torch, batch, device):
+    # pack_padded_sequence takes lengths on the host. Keep the seeded
+    # shuffling and per-example copy alphabets there as well.
+    return tuple(v.to(device=device, non_blocking=True) if i != 1 and torch.is_tensor(v) else v
+                 for i, v in enumerate(batch))
+
+
 def infer_paired_copy_batch(loaded, sources, direction, *, max_new_tokens):
-    """Free greedy CPU inference with one private copy alphabet per input.
+    """Greedy CPU or explicitly admitted CUDA inference with one private copy alphabet per input.
 
     The result of a vectorized GRU is not assumed bitwise equal to a sequence
     of single calls. Replay narrow top-two margins on the scalar reference
@@ -24,37 +78,57 @@ def infer_paired_copy_batch(loaded, sources, direction, *, max_new_tokens):
 
     check = shared._require
     check(direction in ("encode", "decode"), "unknown paired direction")
-    check(type(sources) in (list, tuple) and 1 <= len(sources) <= 64, "bounded batch required")
+    gpu = loaded.get("cuda_inference")
+    limit = 512 if gpu is not None else 64
+    check(type(sources) in (list, tuple) and 1 <= len(sources) <= limit, "bounded batch required")
     check(type(max_new_tokens) is int and 1 <= max_new_tokens <= shared.MAX_TOKENS, "bounded length required")
-    model, config = loaded["model"], loaded["config"]
+    model = loaded["model"] if gpu is None else gpu["model"]
+    config = loaded["config"]
+    device = None if gpu is None else gpu["device"]
+    if gpu is not None:
+        gpu["budget"].check()
+        check(device.type == "cuda" and next(model.parameters()).device == device, "missing CUDA weights")
     vocabulary = config["vocabulary"]
     words = [shared.tokenize(s) for s in sources]
     check(all(len(row) < shared.MAX_TOKENS for row in words), "source must leave room for direction token")
     # The padding code is shared with training. Its target field stays empty.
     inputs = [({"direction": direction}, tokens, ()) for tokens in words]
-    ids, lengths, copied, _, mask, width, _ = shared._batch(torch, inputs, vocabulary)
+    batch = shared._batch(torch, inputs, vocabulary)
+    if gpu is not None:
+        batch = _copy_batch_to(torch, batch, device)
+    ids, lengths, copied, _, mask, width, _ = batch
     alphabets = [vocabulary + shared._source_ids(tokens, vocabulary, direction)[2] for tokens in words]
     n = len(words)
     model.eval()
     with torch.inference_mode():
         encoded, hidden = model.encode(ids, lengths)
-        active = torch.ones(n, dtype=torch.bool)
-        current = torch.ones((n, 1), dtype=torch.long)
+        active = torch.ones(n, dtype=torch.bool, device=device)
+        current = torch.ones((n, 1), dtype=torch.long, device=device)
+        finite = torch.ones((), dtype=torch.bool, device=device)
         history = []
-        smallest = torch.ones(n)
-        for _ in range(max_new_tokens):
+        smallest = torch.ones(n, device=device)
+        for step in range(max_new_tokens):
             p, hidden, gen, copy, attention, gate = model.decode(current, hidden, encoded, mask, copied, width)
-            check(all(bool(torch.isfinite(t).all()) for t in (p, gen, copy, attention, gate, hidden)),
-                  "nonfinite copy inference probabilities")
+            values = (p, gen, copy, attention, gate, hidden)
+            if gpu is not None:
+                # Keep the finite check and stop mask on device. Poll in
+                # chunks so small GRUs do not wait on six host reads per token.
+                finite &= torch.isfinite(torch.cat([t.reshape(-1) for t in values])).all()
+            else:
+                check(all(bool(torch.isfinite(t).all()) for t in values),
+                      "nonfinite copy inference probabilities")
             scores = p[:, -1]
             two = scores.topk(2).values
             smallest = torch.where(active, torch.minimum(smallest, two[:, 0] - two[:, 1]), smallest)
             chosen = scores.argmax(dim=-1)
             history.append(chosen)
             active = active & (chosen >= len(shared.SPECIAL))
-            if not bool(active.any()):
+            if (gpu is None or (step + 1) % 4 == 0) and not bool(active.any()):
                 break
             current = chosen[:, None]
+        if gpu is not None:
+            check(bool(finite), "nonfinite copy inference probabilities")
+            gpu["budget"].check()
     rows = []
     for text, alphabet, path, margin in zip(sources, alphabets, torch.stack(history, dim=1).tolist(),
                                             smallest.tolist(), strict=True):
@@ -69,9 +143,9 @@ def infer_paired_copy_batch(loaded, sources, direction, *, max_new_tokens):
                 break
         valid = ended and tokens and not any(t in shared.SPECIAL for t in tokens)
         status = "generated" if valid else "invalid_or_incomplete_output"
-        recheck, changed = n > 1 and margin <= 0.0001, False
+        recheck, changed = (gpu is not None or n > 1) and margin <= 0.0001, False
         if recheck:
-            ref = shared._generate(model, config, text, direction, max_new_tokens)
+            ref = shared._generate(loaded["model"], config, text, direction, max_new_tokens)
             changed = (tokens, ended, status) != (ref["tokens"], ref["ended"], ref["status"])
             tokens, ended, status = ref["tokens"], ref["ended"], ref["status"]
         rows.append(dict(tokens=tokens, ended=ended, status=status, batch_size=n,
