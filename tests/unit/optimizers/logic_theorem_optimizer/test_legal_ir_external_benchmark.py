@@ -2817,3 +2817,86 @@ def test_external_citation_scoring_preserves_exact_spelling_for_legacy_repeated_
     assert result["source_anchor_coverage"]["matched_anchor_count"] == 2
     row, = result["external_validity"]["packet_results"]
     assert external_benchmark_acceptance_consistent(row)
+
+
+@pytest.mark.parametrize("placement", ("prediction", "candidate", "candidate-rule"))
+@pytest.mark.parametrize("collection", ("proof_obligations", "proof_obligation_ids"))
+@pytest.mark.parametrize("identity_field", ("obligation_id", "id"))
+def test_external_benchmark_counts_declared_proof_id_alias_at_each_existing_location(
+    placement, collection, identity_field,
+):
+    packet, retained = _packets()
+    reference = packet.to_dict()["reference_ir"]
+    rule = reference["rules"][0]
+    # Remove the legacy string IDs so only the selected declaration can count.
+    del rule["proof_obligation_ids"]
+    claims = [
+        {identity_field: item.obligation_id}
+        for item in packet.proof_obligations
+    ]
+    if placement == "candidate":
+        reference[collection] = claims
+    elif placement == "candidate-rule":
+        rule[collection] = claims
+
+    packet = replace(packet, reference_ir=reference)
+    prediction = _prediction(packet)
+    del prediction["proof_obligations"]
+    if placement == "prediction":
+        prediction[collection] = claims
+
+    result, control = evaluate_external_legal_expert_benchmark(
+        (packet, retained), (prediction, _prediction(retained))
+    ).packet_results
+    assert control.accepted
+    assert result.scores["proof_obligations"] == 1.0
+    assert result.detail["proof_obligations"]["matched"] == list(packet.required_proof_obligation_ids)
+    if placement == "prediction":
+        assert result.accepted
+    else:
+        # Counting a reported obligation does not make nested structured
+        # declarations a supported complete legacy semantic comparison.
+        assert not result.accepted
+        assert result.block_reasons == ("semantic_equivalence_failed",)
+
+
+@pytest.mark.parametrize(
+    "mutation", ("conflicting-dual-id", "different-primary-id", "optional", "non-boolean", "generic-rule-id")
+)
+def test_external_benchmark_preserves_nested_proof_declaration_scope_and_conflicts(mutation):
+    packet = _packets()[0]
+    reference = packet.to_dict()["reference_ir"]
+    first, second = packet.required_proof_obligation_ids
+    rule = reference["rules"][0]
+    del rule["proof_obligation_ids"]
+    claims = [{"obligation_id": second}]
+    if mutation == "generic-rule-id":
+        rule["id"] = first
+    else:
+        claim = {"id": first}
+        if mutation == "conflicting-dual-id":
+            claim = {"obligation_id": first, "id": "another-obligation"}
+        elif mutation == "different-primary-id":
+            claim["obligation_id"] = "another-obligation"
+        elif mutation == "optional":
+            claim["required"] = False
+        else:
+            claim["required"] = 1
+        claims.append(claim)
+    rule["proof_obligations"] = claims
+    packet = replace(packet, reference_ir=reference)
+    prediction = _prediction(packet)
+    del prediction["proof_obligations"]
+
+    [result] = evaluate_external_legal_expert_benchmark((packet,), (prediction,)).packet_results
+    assert result.scores["proof_obligations"] == 0.5
+    assert result.detail["proof_obligations"]["missing"] == [first]
+    assert not result.accepted
+    if mutation == "generic-rule-id":
+        assert result.block_reasons == ("missing_required_proof_obligation", "semantic_equivalence_failed")
+    else:
+        assert result.detail["proof_obligations"]["conflicting"] == [first]
+        assert result.block_reasons == (
+            "missing_required_proof_obligation", "conflicting_proof_obligation_declaration",
+            "semantic_equivalence_failed",
+        )

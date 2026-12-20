@@ -1,5 +1,14 @@
 # Current handoff
 
+## Count nested proof-obligation identifiers consistently
+
+The external benchmark recognizes the existing `id` alias inside
+`proof_obligations` and `proof_obligation_ids` in the candidate IR. It
+applies the same identifier rule as top-level declarations. Generic
+rule identifiers do not count, and conflicting declarations still
+fail the coverage checks. Proof-obligation coverage is separate from
+semantic equivalence and from checked proof evidence.
+
 ## Review clause alternatives before using linked passages
 
 Start with [IPFSLogic 0.9](guides/uscode_source_coordinates.md#check-deadlines-and-reference-paths). Check the proposed calendars against an evidence journal, keep all alternatives for each exact source, and preserve an open result for a missing fact. A Lean proof of faithful encoding establishes no legal status.

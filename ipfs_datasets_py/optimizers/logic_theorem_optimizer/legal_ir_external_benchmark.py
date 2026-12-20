@@ -1310,6 +1310,8 @@ def _reported_proof_obligations(
         if isinstance(item, Mapping):
             if in_proof_obligations or "obligation_id" in item:
                 declarations.append(item)
+            if in_proof_obligations:
+                ids.update(_strings(item.get("obligation_id") or item.get("id")))
             for key, child in _proof_declaration_items(item):
                 if str(key) in {"proof_obligation_ids", "proof_obligations", "obligation_id"}:
                     ids.update(_strings(child))
