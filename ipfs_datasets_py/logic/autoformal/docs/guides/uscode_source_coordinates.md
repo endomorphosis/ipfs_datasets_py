@@ -1236,6 +1236,43 @@ The source does not select a timeline, resolve the scope of enactments
 or supply independent review. The remaining 130 passages have
 coordinates only in this profile.
 
+## Check the terms a naming model actually emitted
+
+Run `Tools/CheckDesignationReadings.lean` in `witness` mode on the
+selected checkpoint's saved forward outputs. This uses the same
+`DesignationRollout` parser as the reconstruction score. Each task has
+four UTF-8 fields separated by NUL bytes, with a single NUL between tasks
+and no additional terminator. Supply a unique alphanumeric key, the
+source sentence, its independently specified two-character reading and
+the generated tokens joined by one space. An empty fourth field means
+there is no complete prediction. All original tasks stay in the denominator.
+
+```sh
+lake env lean --run Tools/CheckDesignationReadings.lean witness inputs.bin results.bin
+```
+
+The result has four fields per task in the same order. They are the key,
+outcome, regenerated expression and a Lean audit fragment. The last two
+fields are empty for `unreadable` and `absent`. Keep the input and output
+bytes alongside the model and inference receipts. A result string on
+its own does not establish that a model made that prediction.
+
+For each readable row, put its fragment verbatim in a module importing
+`IPFSLogic.USCode.DesignationRollout`. Compile in a fresh project and check
+the six expected names and axiom reports. The fragment keeps the actual
+token spelling and independently supplied reference separate.
+`Observation` proves parsing, token reconstruction and the formula's
+inverse. It also relates the acceptance flag both to the alignment
+proposition and to canonical normalization. A row labeled `different`
+proves the **negation** of alignment. A successful build can therefore
+establish a translation error. Only a positive row can use
+`restored_source` to recover the reference sentence and choice.
+
+The [experiment record](../TRAINING_HISTORY.md#naming-and-conditional-proof-feedback)
+compares both directions and both cycles. The proof checks refer to
+agreement with the specified reading under a closed grammar. They
+supply no independent legal interpretation.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

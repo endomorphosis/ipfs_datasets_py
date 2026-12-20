@@ -168,8 +168,45 @@ private def fromTokens (tokens : String) : IO (List String) := do
   let some expression := p.source | throw (IO.userError "term printer")
   return [mode c,← string expression,← string source]
 
+/-- Print a recheck for an observed term. The original sentence is an
+    independent obligation. A failed comparison is a negative theorem.
+    No unparsed token sequence is interpolated into Lean. -/
+private def witness (k sentence tag tokens : String) : IO (List String) := do
+  let c ← reading tag
+  let some x := overlap (w k) (w sentence) | throw (IO.userError "unsupported task")
+  let ref := Plan.mk .field x.special.subject x.special.label x.special.style c
+  unless ref.source.isSome && render ref.packet == w sentence do
+    throw (IO.userError "reference profile")
+  let some s ← prediction tokens | return [k,"absent","",""]
+  let some (p,ok) := observe x c s | return [k,"unreadable","",""]
+  let some expression := p.source | throw (IO.userError "expression")
+  let rendered ← string (p.format true)
+  unless rendered == tokens && (p.restore x.key).isSome do
+    throw (IO.userError "inverse")
+  let ns := "NamingObservations.Item" ++ k
+  let target := "⟨." ++ (← string (targetName c.target)) ++ ",." ++ (← string (modeName c.mode)) ++ "⟩"
+  let result := if ok then "Aligned item chosen parsed := audit.agreement.mpr rfl"
+    else "¬ Aligned item chosen parsed := declined audit"
+  let lines := [
+    "namespace " ++ ns,
+    "open IPFSLogic.USCode.Designation IPFSLogic.USCode.Surface",
+    "set_option maxRecDepth 8192 in",
+    "def item : Occurrence := ofPair (w " ++ reprStr k ++ ") (w " ++ reprStr sentence ++ ") (by decide)",
+    "def chosen : Choice := " ++ target,
+    "def tokens := w " ++ reprStr rendered,
+    "def parsed : Plan := " ++ (← string expression),
+    "set_option maxRecDepth 8192 in",
+    "theorem audit : Observation item chosen tokens parsed " ++ toString ok ++
+      " := observed (by decide)",
+    "theorem result : " ++ result,
+    "end " ++ ns]
+  let names := ["item","chosen","tokens","parsed","audit","result"]
+  let queries := names.map fun name => "#print axioms " ++ ns ++ "." ++ name
+  return [k,if ok then "aligned" else "different",← string expression,
+    String.intercalate "\n" (lines ++ queries) ++ "\n"]
+
 private def classroom (xs : Array String) (cmd : String) : IO (Array String) := do
-  let stride := if cmd == "exercise" then 3 else 7
+  let stride := if cmd == "exercise" then 3 else if cmd == "witness" then 4 else 7
   unless xs.size % stride == 0 && xs.size / stride ≤ 128 do throw (IO.userError "task count")
   let mut seen := #[]
   let mut values := #[]
@@ -184,6 +221,9 @@ private def classroom (xs : Array String) (cmd : String) : IO (Array String) := 
       throw (IO.userError "invalid key or sentence extent")
     if cmd == "exercise" then
       values := values ++ (← exercise k s tag).toArray
+    else if cmd == "witness" then
+      let some tok := xs[i+3]? | throw (IO.userError "missing prediction")
+      values := values ++ (← witness k s tag tok).toArray
     else
       let some x := overlap (w k) (w s) | throw (IO.userError "unsupported task")
       let c ← reading tag
@@ -213,7 +253,7 @@ def main (args : List String) : IO Unit := do
   let cmd :: path :: dest :: more := args | throw (IO.userError "mode input output")
   let xs ← inputs path (if cmd == "price" then 384 else if cmd == "score" then 896 else 512)
   let mut out := #[]
-  if cmd == "exercise" || cmd == "score" then
+  if cmd == "exercise" || cmd == "score" || cmd == "witness" then
     unless more.isEmpty do throw (IO.userError "unexpected file")
     out ← classroom xs cmd
   else if cmd == "tokens" then

@@ -303,6 +303,52 @@ theorem align {x : Occurrence} {c : Choice} {p : Plan}
   let h := Plan.tracked pass
   ⟨pass,h.1,h.2.1,h.2.2⟩
 
+/-- Keep the proposal that was observed, including in the refusal case.
+    A missing or ill-formed output has no plan and earns no verdict. -/
+def observe (x : Occurrence) (c : Choice) (tokens : Text) : Option (Plan × Bool) := do
+  let p ← readPlan tokens
+  return (p,p.eligible x c)
+
+structure Observation (x : Occurrence) (c : Choice) (tokens : Text)
+    (p : Plan) (accepted : Bool) : Prop where
+  parsed : readPlan tokens = some p
+  replay : p.format true = tokens
+  self : p.restore x.key = some (x.key,p.choice,render p.packet)
+  agreement : Aligned x c p ↔ accepted = true
+  matched : normalized (some tokens) = some (tagged c x.special) ↔ accepted = true
+
+theorem observed {x : Occurrence} {c : Choice} {tokens : Text} {p : Plan} {result : Bool}
+    (h : observe x c tokens = some (p,result)) : Observation x c tokens p result := by
+  unfold observe at h
+  cases eq : readPlan tokens with
+  | none => rw [eq] at h; contradiction
+  | some q =>
+    rw [eq] at h
+    change some (q,q.eligible x c) = some (p,result) at h
+    cases h
+    refine ⟨eq,(readPlan_exact eq).1,inverse_plan eq _,⟨fun cert => cert.correct,align⟩,?_⟩
+    constructor
+    · intro hit
+      obtain ⟨r,hr,ho,_⟩ := expression_exact hit
+      change readPlan tokens = some r at hr
+      cases Option.some.inj (eq.symm.trans hr)
+      exact ho
+    · intro ok
+      obtain ⟨same,reading⟩ := of_decide_eq_true ok
+      change (readPlan tokens).map Plan.normal = _
+      rw [eq,Option.map_some]
+      unfold Plan.normal
+      rw [same,reading]
+
+theorem declined {x : Occurrence} {c : Choice} {tokens : Text} {p : Plan}
+    (h : Observation x c tokens p false) : ¬ Aligned x c p :=
+  fun wrong => Bool.false_ne_true (h.agreement.mp wrong)
+
+theorem restored_source {x : Occurrence} {c : Choice} {tokens : Text} {p : Plan}
+    (h : Observation x c tokens p true) :
+    p.restore x.key = some (x.key,c,x.sentence) :=
+  (h.agreement.mpr rfl).recovery
+
 theorem no_bare (x : Occurrence) (c : Choice) :
     ¬ Certificate x c (.byField c) (encode x.special) := by
   intro cert
@@ -365,6 +411,14 @@ private def hit : Output := ⟨some (Plan.format ⟨.field,shared.special.subjec
 #guard reconstruction shared ⟨.entity,.required⟩ {hit with term := none} == 1
 #guard reconstruction shared ⟨.entity,.required⟩ {hit with viaTerm := none} == 1
 #guard reconstruction shared ⟨.entity,.required⟩ {hit with prose := none} == 1
+
+#guard (observe shared ⟨.entity,.required⟩ (Plan.format
+    ⟨.field,shared.special.subject,shared.special.label,shared.special.style,⟨.entity,.required⟩⟩ true)).map Prod.snd == some true
+#guard (observe shared ⟨.entity,.required⟩ otherMode).map Prod.snd == some false
+#guard (observe shared ⟨.entity,.required⟩ (otherMode ++ [32])).isNone
+#guard (observe shared ⟨.entity,.required⟩ []).isNone
+#guard (observe shared ⟨.entity,.required⟩
+    ((fieldRule "The map" "Harbor" .the true .entity .required).format true)).map Prod.snd == some false
 end
 
 end IPFSLogic.USCode.Designation

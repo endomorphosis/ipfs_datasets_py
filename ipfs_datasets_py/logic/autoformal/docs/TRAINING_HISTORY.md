@@ -1,5 +1,63 @@
 # Training and experiment history
 
+## Naming and conditional proof feedback
+
+We used 44 authored sentences, each with four explicit choices of holder
+scope and required versus current status. Whole sentences were assigned
+to TRAIN (24), development (8) and blind evaluation (12). Each TRAIN task
+had two supported routes and two alterations, omission and reversal.
+Twelve Lean builds checked all 576 expected declarations, including
+proofs that the two incorrect alternatives do not qualify. Reopening
+those checks gave 96 four-action comparisons. All rewards agree at
+float32 precision with Lean's rational output. The earlier float64
+identity check failed by at most 1.12e-16.
+
+At each width we fitted the existing paired-copy model on CPU from one
+shared initialization, seed 1729, with the same minibatch order. Each
+fit used 288 paired examples, 96 epochs, 576 Adam steps, learning rate
+0.01 and gradient clipping at 1. The second and third arms subtract
+0.1 times the expected reward under the model's distribution restricted
+to the four checked sequences. There is no online reward for unobserved
+strings. Equal support gives each correct action 1. The compact arm
+gives it `2 / (p / p_min + c / c_min)` for proof and clause byte lengths
+relative to each task's supported minima. Both unsupported actions always
+receive zero. We also tried the parameter midpoint of the paired and
+compact fits without additional updates.
+
+Development selected by total errors, both direct directions and then
+forward errors. Ties favored compact, support, paired, then the midpoint.
+Misses triggered widening from 8 (4,056 parameters) to 16 (9,528) to 32
+(25,080). The best development arms had 6, 27 and 32 exact forward
+readings out of 32. The three unmixed width-32 arms tied. Compact was
+selected before opening the blind results.
+
+| Blind outputs out of 48 at width 32 | Prose to term | Term to prose | Prose cycle | Term cycle | All four |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Paired | 44 | 20 | 20 | 24 | 20 |
+| Equal support | 44 | 20 | 20 | 24 | 20 |
+| Compact | 43 | 20 | 20 | 24 | 20 |
+| Parameter midpoint | 42 | 12 | 12 | 28 | 12 |
+
+Dropping the interpretation cue gave the compact arm 5/48 forward.
+The compact arm reached 99.93% mean supported mass on the restricted
+TRAIN choices. It did not improve blind accuracy. For the selected arm
+Lean independently confirmed 43 aligned and five distinct incorrect
+term readings. Reverse generation used the term alone. When the
+resulting prose was fed back, we supplied its original reading explicitly.
+
+For diagnostic transfer we tried the frozen models on 13 of the 28
+naming occurrences from the USLM 119-102 inventory. The remaining 15
+fell outside the identifier grammar. All four arms scored 0/52 in
+every direction on the 13 sentences with four hypothetical readings
+each. Of the compact arm's 52 forward outputs, eight were unreadable.
+Of the 44 parsed outputs, 42 preserved the requested choice but none
+recovered the whole wording. The independent
+[Lean check](guides/uscode_source_coordinates.md#check-the-terms-a-naming-model-actually-emitted)
+compiled those 44 disagreements and all 48 blind readings in ten builds
+with 552 empty axiom reports. Keep these as diagnostic evidence only.
+The next comparison should measure retention of every literal span
+against a deterministic extraction baseline before increasing capacity.
+
 ## Conditional definitions with Lean feedback
 
 On release 119-102 the paired-copy grammar is given an extracted
