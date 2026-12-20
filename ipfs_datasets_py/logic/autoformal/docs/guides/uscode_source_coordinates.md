@@ -1502,6 +1502,80 @@ transport. `Enumerated.corresponds` establishes the shared address and
 text. It leaves the substantive comparison of two independently written
 readings open.
 
+## Check rules of construction in Lean
+
+Consider the invented sentence “Nothing in this section shall be
+construed to prohibit filing.” What is restricted here is an attribution
+of meaning. The sentence by itself leaves open whether someone may file.
+[Construction.lean](../../lean/IPFSLogic/USCode/Construction.lean)
+proves this distinction by varying the conduct predicate while preserving
+the reading. It also separates a reading of the whole provision from a
+reading of each covered constituent.
+
+The proposed interpretation quantifies over effective times, actors,
+covered provisions and interpretations. Test coverage in the reference
+history. In each ideal alternative, the assignment of meaning and the
+specified effect must concern the same interpretation. A proof in
+`Checks.coincidence` distinguishes two different interpretations from
+two facts about one interpretation. `shall` and `may` in the two
+negative constructions select distinct formulas. They have equivalent
+truth conditions under this specific choice of common alternatives and
+modal duality. Their original spellings remain distinguishable on return.
+
+The effect after `to` or `as` stays one literal argument. Even when
+it contains another modal, a proviso or a negation, the tool makes
+no inference about its internal structure. Actors, covered units,
+applicable times, alternative histories, assignments and effects require
+interpretation. `Supported` separately requires verification of the
+occurrence, an exact correspondence with the source and a reviewed
+interpretation of this particular occurrence.
+
+### Use the three modes
+
+In a private copy of the Lean package, use fresh output paths. Each input
+is a UTF-8 file with NUL separators and no extra trailing delimiter.
+The tool limits a file to 6 MiB and 45,000 fields. The reference run
+used smaller inputs to leave room for the compiled dependencies.
+
+```bash
+lake build IPFSLogic.USCode.Construction
+lake env lean --run Tools/EmitConstruction.lean scan "$blocks" "$matches"
+lake env lean --run Tools/EmitConstruction.lean invert "$terms" "$recovered"
+lake env lean --run Tools/EmitConstruction.lean emit "$located" "$module"
+lake env lean "$module"
+```
+
+* `scan` counts every block, including an empty one, and returns a
+  zero-based input index and an `I1` term per match followed by
+  `complete`, total rows, and matches. Split the output into lines
+  and split each matched line at its first tab. A term has seven
+  tab-separated fields for version, reach, level, force, reading verb,
+  link and effect. The recognizer requires a complete sentence in a
+  narrow ASCII vocabulary with exact spacing and ending punctuation.
+* `invert` takes the terms alone. It constructs the nested temporal
+  deontic formulas, recovers their typed arguments and emits the
+  normalized sentences separated by NUL. Compare each against the
+  original input selected by the corresponding index.
+* `emit` takes groups of ten fields in strictly increasing global rank
+  order. Supply the global zero-based block rank, inventory SHA256, XML
+  member, member SHA256, local block number, the single-sentence label
+  `s`, source flags, normalized text SHA256, term and normalized text.
+  Use ordinary decimal numbers and lowercase digests. Independently verify
+  the inventory, hashes, coordinates and original part shapes before
+  dispatch. The command checks format, consistency, unique local addresses
+  and formula agreement within the batch. It cannot authenticate a source
+  archive. Use an output ending in `.lean`. The reference run used at
+  most 24 rows and 5,500 sentence bytes per module.
+
+The resulting theorem for each occurrence checks the parser against
+literal input bytes. Two more theorems recover the same address and text,
+and relate satisfaction of the formula to the explicit restriction
+under a supplied interpretation. Identity includes the XML member and
+local block, so identical sentences at different addresses remain
+distinct. Source flags 32 and 64 stay attached, including their union.
+All unresolved links and profile restrictions still require review.
+
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

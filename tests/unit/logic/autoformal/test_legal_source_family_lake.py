@@ -3939,7 +3939,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 2111 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 2179 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3997,6 +3997,16 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/Construction", "fields .entirety level force", "fields .constituents level force"),
+    ("USCode/Construction", "| .may => .deny (.allow act)", "| .may => .allow act"),
+    ("USCode/Construction", "| .shall => .prohibit act", "| .shall => .require act"),
+    ("USCode/Construction", "let act : Body := .both", "let act : Body := .either"),
+    ("USCode/Construction", "| .includes t s => m.conveys t s y.2", "| .includes t s => m.conveys t (s.drop 1) y.2"),
+    ("USCode/Construction", "| .covers k l => m.covers k l y.1", "| .covers k l => m.covers .entirety l y.1"),
+    ("USCode/Construction", "∀ j, t ≤ j → m.effective w j → ∀ a d r", "∀ j, t < j → m.effective w j → ∀ a d r"),
+    ("USCode/Construction", "m.assigns p.reading a d r u j → ¬ m.conveys", "m.assigns p.reading a d r w j → ¬ m.conveys"),
+    ("USCode/Construction", "  if parse (render p) = some p then some (render p) else none", "  if parse (render p) = some p then some (render p) else some (render p)"),
+    ("USCode/Construction", "unpack x.formula = some p ∧ m.reviewed x.origin p", "unpack x.formula = some p ∧ True"),
     ("NestedRule", "| .given p q => .binary .implies (write p)", "| .given p q => .binary .both (write p)"),
     ("NestedRule", "| .permissible => Option.map .allow p", "| .permissible => Option.map .require p"),
     ("Constitution/Reading", "decide (row.slot = .passage (g.address k) ∧ row.text = g.words k)", "decide (row.slot = .passage (g.address k) ∧ row.text = row.text)"),
@@ -4132,7 +4142,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 2111, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 2179, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
