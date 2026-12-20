@@ -1,5 +1,17 @@
 # Current handoff
 
+## Keep disputed guards conditional
+
+The [guard dispute comparison](guides/uscode_source_coordinates.md#compare-disputed-evidence-about-one-guard)
+connects the existing defeasible evaluator to grounded and preferred
+extensions and to deontic, temporal and DCEC ground views. Require
+`include_dcec=True, disputes=True` at generation and replay. Both
+older profiles remain available. Across 58 selected 119-102 occurrences
+the emitted three views agreed with the proposed IR. The source-withheld
+renderer returned 18 exact original sentences. A spelling list containing
+an original is a separate recall diagnostic. Keep unresolved literals and
+all statutory meaning or priority decisions out of positive supervision.
+
 ## Keep queries out of defeasible premises
 
 The existing argumentation evaluator now distinguishes declarations

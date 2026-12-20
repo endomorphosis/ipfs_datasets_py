@@ -429,16 +429,25 @@ def prepare_ground_family_comparison(requests, *, toolchain, include_content=Fal
                               include_ceilings=include_ceilings)
 
 
-def prepare_literal_guard_comparison(requests, *, toolchain, include_dcec=False):
+def prepare_literal_guard_comparison(requests, *, toolchain, include_dcec=False, disputes=False):
     """Generate two ground views with one explicit literal activation or exception.
 
     Under an arbitrary interpretation the active branch is equivalent to
     the consequent. When inactive the implication holds without asserting
     the consequent or its negation. With include_dcec=True, also require
     the third view under the declared conversion of zero-argument functions.
+    Set disputes=True with this triple to compare hypothetical reports and
+    opposing defaults without licensing any factual premise.
     """
     if type(include_dcec) is not bool:
         raise ValueError("explicit Boolean DCEC choice required")
+    if type(disputes) is not bool or (disputes and not include_dcec):
+        raise ValueError("explicit Boolean dispute choice with a complete triple required")
+    if disputes:
+        pins = _dispute_pins()
+        inputs = _inputs(requests)
+        base = _family_comparison(inputs, toolchain, guarded=True, include_dcec=True)
+        return _with_guard_disputes(base, inputs, pins)
     return _family_comparison(requests, toolchain, guarded=True, include_dcec=include_dcec)
 
 
@@ -597,9 +606,10 @@ def validate_ground_family_comparison(report, requests, *, toolchain, include_co
     return True
 
 
-def validate_literal_guard_comparison(report, requests, *, toolchain, include_dcec=False):
+def validate_literal_guard_comparison(report, requests, *, toolchain, include_dcec=False, disputes=False):
     """Recreate the selected guarded terms and the exact active/inactive theorem."""
-    expected = prepare_literal_guard_comparison(requests, toolchain=toolchain, include_dcec=include_dcec)
+    expected = prepare_literal_guard_comparison(requests, toolchain=toolchain, include_dcec=include_dcec,
+                                                disputes=disputes)
     if type(report) is not dict or _json(report) != _json(expected):
         raise ValueError("literal guard comparison differs from authoritative regeneration")
     return True
@@ -3489,3 +3499,277 @@ def _with_perspectives(primary, pins):
             "scope": primary["scope"] + " Six questions per occurrence. Knowledge, belief, intention "
                      "and modal alternatives concern action content under declared world relations. "
                      "Neither report accuracy nor actual mental states are inferred."}
+
+
+# A comparison about explicitly disputed *inputs* to an interpreted guard.
+# Nothing here decides who reported a fact, which evidence is reliable or
+# which order (if any) a jurisdiction recognizes.
+def _dispute_pins():
+    from ..families import registry
+    from ..legal_ir import canonical_explicit_qualifiers
+    from ..parsers import argumentation
+    from ..syntax_core import algebra, ast, contracts, diagnostics, lexer, signatures
+
+    return _pins() | {str(Path(m.__file__).resolve()): _sha(Path(m.__file__).read_bytes())
+                      for m in (registry, canonical_explicit_qualifiers, argumentation, algebra, ast,
+                                contracts, diagnostics, lexer, signatures)}
+
+
+def _dispute_cue(entry, field):
+    """Require the declared spans themselves to tile the selected surface."""
+    from ..legal_ir.canonical_explicit_qualifiers import _MODALS
+
+    occ = entry["occurrence_bindings"][0]
+    text = entry["candidate"]["source_text"]
+    facets = occ["facets"]
+    main = [facets[k] for k in ("actor", "modality", "action", "object")]
+    literal = facets[field][0]
+    cue = "if" if field == "conditions" else "unless"
+    mod = main[1]
+    # Exact per-token spans alone can move "not" into a verb slot.
+    modals = list(re.finditer(r"\b(?:must|shall|may)(?:\s+not)?\b", text, re.I))
+    if (None in main or len(text) > 2048 or occ["start_char"] != 0 or occ["end_char"] != len(text)
+            or dict(_MODALS).get(mod["source_text"]) != mod["canonical_value"]
+            or len(modals) != 1 or modals[0].span() != (mod["start_char"], mod["end_char"])
+            or any(re.search(r"\b(?:no|not|never|neither|nor)\b", main[j]["source_text"], re.I)
+                   for j in (0, 2, 3))
+            or len(re.findall(r"\b(?:if|unless)\b", text, re.I)) != 1):
+        raise ValueError("guard dispute needs one complete explicit guarded occurrence")
+    for facet in [*main, literal]:
+        value = facet["source_text"]
+        if value.strip() != value or "\n" in value or "\r" in value:
+            raise ValueError("inexact guard dispute boundary")
+    for left, right in zip(main, main[1:]):
+        if text[left["end_char"]:right["start_char"]] != " ":
+            raise ValueError("guard dispute must preserve all principal spans in order")
+    a, b = main[0]["start_char"], main[-1]["end_char"]
+    x, y = literal["start_char"], literal["end_char"]
+    if a == 0 and text[b:x] in (" " + cue + " ", ", " + cue + " ") and text[y:] == ".":
+        return {"cue": cue, "position": "suffix", "start_char": x - len(cue) - 1, "end_char": x - 1}
+    if text[:x] == cue.capitalize() + " " and text[y:a] == ", " and text[b:] == ".":
+        return {"cue": cue.capitalize(), "position": "prefix", "start_char": 0, "end_char": len(cue)}
+    raise ValueError("guard dispute requires a complete condition or exception at the declared spans")
+
+
+def _dispute_program(parts, profile):
+    """Keep the three-valued labels even for a vertex absent in the abstract projection."""
+    from ..parsers import argumentation as arg
+
+    program = " and ".join(parts)
+    first, again, equivalent = arg.parse_print_parse(program, profile)
+    if not equivalent or not first.ok or not again.ok or first.root is None or again.root is None:
+        raise ValueError("guard dispute program did not round-trip")
+    identity = arg.argumentation_semantic_identity(first.root, profile)
+    result = first.evaluation
+    if (result is None or result != again.evaluation or result.classical_entailment is not False
+            or result.semantics_name != profile.semantics_name
+            or identity != arg.argumentation_semantic_identity(again.root, profile)
+            or arg.print_argumentation(first.root) != program):
+        raise ValueError("guard dispute interpretation changed")
+
+    def outcome(accepted):
+        if "Enable" in accepted and "Defeat" in accepted:
+            raise ValueError("guard dispute accepted incompatible answers")
+        return "active" if "Enable" in accepted else "inactive" if "Defeat" in accepted else "pending"
+
+    labels = {name: result.status_of(name).value for name in ("Enable", "Defeat")}
+    accepted = outcome([name for name, mark in labels.items() if mark == "in"])
+    extensions = [list(ext) for ext in result.extensions]
+    return {"program": program, "semantics": result.semantics_name, "identity": identity,
+            "identity_sha256": _sha(_json(identity)), "labels": labels, "accepted": accepted,
+            "extensions": extensions, "outcomes": sorted(outcome(ext) for ext in extensions),
+            "classical_entailment": result.classical_entailment}
+
+
+def _dispute_table(field):
+    """Evaluate a rule program and an independently constructed attack graph.
+
+    In the graph only supported alternatives become vertices. Preference
+    suppresses the weaker attack, never supplies a missing report. The
+    inert Record vertex lets silence have a nonempty input language.
+    """
+    from ..parsers import argumentation as arg
+
+    yes, no = ("Defeat", "Enable") if field == "exceptions" else ("Enable", "Defeat")
+    cases = []
+    for signs, affirm, deny in (("silent", False, False), ("affirm", True, False),
+                                ("deny", False, True), ("both", True, True)):
+        for order, stronger in (("neutral", None), ("favorYes", yes), ("favorNo", no)):
+            rules = ["arg(Record)"] + [f"arg({s})" for s, bit in (("Affirm", affirm), ("Deny", deny)) if bit]
+            rules += [f"defeasible {yes} :- Affirm", f"defeasible {no} :- Deny",
+                      "attack(Enable, Defeat)", "attack(Defeat, Enable)"]
+            if stronger:
+                rules.append(f"priority({stronger}, {no if stronger == yes else yes})")
+            abstract = ["arg(Record)"] + [f"arg({s})" for s, bit in ((yes, affirm), (no, deny)) if bit]
+            if affirm and deny:
+                abstract += [f"attack({a}, {b})" for a, b in ((yes, no), (no, yes)) if b != stronger]
+            d = _dispute_program(rules, arg.profile_defeasible())
+            g = _dispute_program(abstract, arg.profile_grounded())
+            p = _dispute_program(abstract, arg.profile_preferred())
+            possible = ["active", "inactive"] if signs == "both" and not stronger else [d["accepted"]]
+            if (g["accepted"] != p["accepted"] or d["accepted"] != g["accepted"]
+                    or g["outcomes"] != [g["accepted"]] or d["outcomes"] != [d["accepted"]]
+                    or p["outcomes"] != possible):
+                raise ValueError("inconsistent conclusions in guard dispute")
+            cases.append({"reports": signs, "priority": order, "defeasible": d, "grounded": g,
+                          "preferred": p})
+    return {"field": field, "cases": cases}
+
+
+_DISPUTE_CORE = """
+namespace LegalSourceFamily.GuardDispute
+set_option autoImplicit false
+
+inductive Reports where | silent | affirm | deny | both
+inductive Rank where | neutral | favorYes | favorNo
+inductive Sign where | yes | no | neither
+inductive Outcome where | active | inactive | pending
+
+structure Observation where
+  rule : Outcome
+  grounded : Outcome
+  skeptical : Outcome
+  alternatives : List Outcome
+
+def selected : Reports → Rank → Sign
+  | .silent, _ => .neither
+  | .affirm, _ => .yes
+  | .deny, _ => .no
+  | .both, .neutral => .neither
+  | .both, .favorYes => .yes
+  | .both, .favorNo => .no
+
+def branch : Bool → Sign → Outcome
+  | _, .neither => .pending
+  | false, .yes | true, .no => .active
+  | false, .no | true, .yes => .inactive
+
+def possible (r : Reports) (k : Rank) (o : Outcome) : List Outcome :=
+  match r, k with
+  | .both, .neutral => [.active, .inactive]
+  | .both, .favorYes | .both, .favorNo => [o]
+  | .silent, _ | .affirm, _ | .deny, _ => [o]
+
+def expected (exceptional : Bool) (r : Reports) (k : Rank) : Observation :=
+  let o := branch exceptional (selected r k)
+  ⟨o, o, o, possible r k o⟩
+
+theorem retract (e : Bool) :
+    (expected e .affirm .neutral).rule ≠ .pending ∧
+    (expected e .both .neutral).rule = .pending ∧
+    (expected e .silent .favorYes).rule = .pending ∧
+    (expected e .silent .favorNo).rule = .pending ∧
+    (expected e .silent .neutral).alternatives ≠ (expected e .both .neutral).alternatives ∧
+    (expected e .both .favorYes).rule ≠ (expected e .both .favorNo).rule := by
+  cases e <;> exact ⟨(by intro h; cases h), rfl, rfl, rfl, (by intro h; cases h), (by intro h; cases h)⟩
+
+def Aligned (s : Sign) (g : Prop) : Prop :=
+  (s = .yes → g) ∧ (s = .no → ¬g)
+
+def Consequences (v : Outcome) (f b : Prop) : Prop :=
+  (v = .active → (f ↔ b)) ∧ (v = .inactive → f)
+
+theorem transfer (e : Bool) (s : Sign) {g f b : Prop}
+    (fact : Aligned s g)
+    (useRule : (if e then ¬g else g) → (f ↔ b))
+    (skipRule : (if e then g else ¬g) → f) :
+    Consequences (branch e s) f b := by
+  cases e <;> cases s
+  · exact ⟨fun _ => useRule (fact.1 rfl), fun h => (nomatch h)⟩
+  · exact ⟨fun h => (nomatch h), fun _ => skipRule (fact.2 rfl)⟩
+  · exact ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
+  · exact ⟨fun h => (nomatch h), fun _ => skipRule (fact.1 rfl)⟩
+  · exact ⟨fun _ => useRule (fact.2 rfl), fun h => (nomatch h)⟩
+  · exact ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
+
+theorem undecided (g : Prop) :
+    Aligned (selected .both .neutral) g ∧ Aligned (selected .silent .neutral) g :=
+  ⟨⟨fun h => (nomatch h), fun h => (nomatch h)⟩, ⟨fun h => (nomatch h), fun h => (nomatch h)⟩⟩
+
+end LegalSourceFamily.GuardDispute
+"""
+
+
+def _render_dispute_table(table):
+    # The observed outcomes come from three executions. Lean computes
+    # its reference directly from the two signs and the declared order.
+    exceptional = "true" if table["field"] == "exceptions" else "false"
+    namespace = "LegalSourceFamily.GuardDispute." + table["field"]
+    lines = ["namespace " + namespace, "def observed : Reports → Rank → Observation"]
+    for row in table["cases"]:
+        rule, grounded, preferred = (row[k]["accepted"] for k in ("defeasible", "grounded", "preferred"))
+        choices = ", ".join("." + v for v in row["preferred"]["outcomes"])
+        lines.append(f'  | .{row["reports"]}, .{row["priority"]} => '
+                     f'⟨.{rule}, .{grounded}, .{preferred}, [{choices}]⟩')
+    lines.extend(["theorem checked (r : Reports) (k : Rank) :",
+                  f"    observed r k = expected {exceptional} r k := by",
+                  "  cases r <;> cases k <;> rfl", "end " + namespace])
+    return "\n".join(lines), namespace + ".checked"
+
+
+def _guard_dispute_view(row, entry, table):
+    key = _sha(_json({"requests": [v["request_sha256"] for v in row["families"]],
+                      "field": row["guard_field"], "table": _sha(_json(table))}))
+    field = row["guard_field"]
+    cue = _dispute_cue(entry, field)
+    exceptional = "true" if field == "exceptions" else "false"
+    ns = row["goal"].rsplit(".", 1)[0]
+    snippet = f"""namespace {ns}
+open GuardDispute
+def challenge : String × (Reports → Rank → Observation) :=
+  ("{key}", GuardDispute.{field}.observed)
+theorem guarded {{E A : Type}} (i : Interpretation E A) (t : Nat) (r : Reports) (k : Rank) :
+    challenge.1 = "{key}" ∧
+    challenge.2 r k = expected {exceptional} r k ∧
+    (Aligned (selected r k) (payload i t) →
+      Consequences (challenge.2 r k).rule
+        (Deontic.Occurrence0000.formula_0 i t) (consequent i t)) := by
+  have eqn : challenge.2 r k = expected {exceptional} r k := GuardDispute.{field}.checked r k
+  refine ⟨rfl, eqn, fun fact => ?_⟩
+  rw [eqn]
+  have both := (preserved i).2.2 t
+  exact transfer {exceptional} (selected r k) fact both.1 both.2
+end {ns}"""
+    return {**cue, "key": key, "table_sha256": _sha(_json(table)), "goal": ns + ".guarded"}, snippet
+
+
+def _with_guard_disputes(base, inputs, pins):
+    from ..families.registry import build_default_registry
+
+    roles = {k.family_id: "not_projected" for k in build_default_registry()}
+    selected = {"deontic": "guarded_norm", "tdfol": "guarded_norm", "dcec": "guarded_norm",
+                "argumentation": "grounded_and_preferred", "nonmonotonic_logic": "support_withdrawal",
+                "defeasible_logic": "opposing_defaults_and_priority"}
+    if not selected.keys() <= roles.keys():
+        raise ValueError("missing guard dispute families")
+    primary = "LegalSourceFamily.GuardDispute."
+    parts = [base["lean_source"], _DISPUTE_CORE]
+    goals = [primary + name for name in ("retract", "transfer", "undecided")]
+    tables = {}
+    for row, entry in zip(base["comparisons"], inputs[::3], strict=True):
+        field = row["guard_field"]
+        if field not in tables:
+            tables[field] = _dispute_table(field)
+            text, query = _render_dispute_table(tables[field])
+            parts.append(text)
+            goals.append(query)
+        row["dispute"], text = _guard_dispute_view(row, entry, tables[field])
+        goals.append(row["dispute"]["goal"])
+        parts.append(text)
+
+    parts.extend("#print axioms " + name for name in goals)
+    source = "\n\n".join(parts) + "\n"
+    goals = [row["goal"] for row in base["comparisons"]] + goals
+    if (len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source)
+            or len(goals) != len(set(goals))
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != goals
+            or _dispute_pins() != pins or _pins() != _IMPORTED_PINS):
+        raise ValueError("inconsistent guard dispute inputs or producers")
+    return {**base, "schema": "legal-source-literal-guard-disputes/v1", "producer_pins": pins,
+            "disputes": tables, "family_roles": roles | selected, "axiom_queries": goals,
+            "lean_source": source, "lean_sha256": _sha(source), "guard_lean_sha256": base["lean_sha256"],
+            "reports_authenticated": False, "priority_selected": False, "classical_entailment": False,
+            "legal_conclusion": False,
+            "scope": "One opaque guard. Compare hypothetical signed reports under three possible orders. "
+                     "Only a selected sign independently aligned with the predicate licenses a branch. "
+                     "No evidence, order, waiver or legal interpretation asserted."}

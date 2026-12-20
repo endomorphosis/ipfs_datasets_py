@@ -4682,6 +4682,51 @@ selected interval. An English dependency parser also disagreed with
 209 of the 613 proposed action tokens. The parser is a review aid and
 can share an error with the decoder.
 
+## Compare disputed evidence about one guard
+
+Use `prepare_literal_guard_comparison(requests, toolchain=toolchain, include_dcec=True, disputes=True)`
+and the matching validator to inspect one hypothetical disagreement per rule.
+The inputs are ordered triples of the same candidate, interpretation and
+occurrence. The three views must recover the same complete rule. The
+principal spans, modal phrase, cue and literal must cover the sentence.
+This profile uses the declared O/P/F mapping, including the complete
+“must not” and “shall not” forms for F. It declines “may not”.
+
+The opaque predicate refers to the guard as a whole. The dispute table
+compares silence, affirmation, denial and both reports. For each, try an
+unordered pair and each possible strict order. For a condition, affirmation
+supports activation. For an exception it supports nonactivation. The
+defeasible program starts with report facts and two opposing defaults.
+The abstract graph starts with the supported alternatives, removing an
+attack on a stronger alternative. Its grounded and preferred semantics
+keep their original labels. Silence leaves a missing vertex in that graph
+and an unsupported premise in the program. Neither supports an answer.
+With both reports and no priority, two preferred alternatives survive
+and the skeptical result is pending.
+
+Lean independently computes the corresponding finite decisions and
+checks all three projections, the preferred alternatives and the
+withdrawal of a conclusion under new conflicting evidence. Each occurrence
+links that result to its three formulas. The premise `Aligned` requires
+that a winning report match the truth value of the guard. Only then does
+activation reduce the formula to its modal consequent, or nonactivation
+make the implication vacuously true. The comparison supplies no actual
+report, interpretation, legal precedence or permission to disregard a rule.
+
+A local scan of the 119-102 normalized views found 73,855 eligible
+segments with an “if” or “unless” and 9,871 single-guard hypotheses
+under the selected one-modal, final-period filter. Only 58 also passed
+the strict ground clause profile. All have opaque guards. Six projects
+under Lean 4.34.1 produced 145 empty dependency reports across 25 reused
+declaration names. With only the terms and symbol dictionaries, all
+174 views recovered the proposed rules. The standard prose renderer
+printed 30 rows, 18 byte-exact, and refused 28 structural delimiters.
+Counting refusals as deletions gives 4,944 edits in 8,948 source
+characters. Separately, the trailing-guard reader offered 156 possible
+spellings covering the original on 49 rows. None had a unique option.
+The other nine require a clock, scope or attachment decision. These
+measurements test source-bound hypotheses. They provide no reviewed labels.
+
 ## Review an indexed passage in Lean
 
 To inspect a quotation before running a model, add `--locate-quote-spans`

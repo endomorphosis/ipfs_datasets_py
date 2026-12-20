@@ -2799,11 +2799,6 @@ def test_action_monitor_requires_one_full_reading_per_bound_occurrence(fault):
     "perspective_denial", "perspective_empty", "perspective_intention", "perspective_report",
 ])
 def test_native_action_monitor_rechecks_correspondence(change):
-    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
-    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
-
-    executable, binaries, _ = gate.shared._installed_toolchain(
-        Path(os.environ["LEGAL_SOURCE_FAMILY_NATIVE_LAKE"]), TOOLCHAIN, admitted_probe_memory_bytes=768 << 20)
     requests = []
     for force in "OPF":
         for row in _monitor_requests(force):
@@ -2855,6 +2850,15 @@ def test_native_action_monitor_rechecks_correspondence(change):
         }[change]
         source = source.replace(original, replacement, 1)
     positive = change in {"unchanged", "history", "perspectives"}
+    _native_comparison(report, source, positive, 28 if perspectives else 15 if history else 7)
+
+
+def _native_comparison(report, source, positive, count):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    executable, binaries, _ = gate.shared._installed_toolchain(
+        Path(os.environ["LEGAL_SOURCE_FAMILY_NATIVE_LAKE"]), TOOLCHAIN, admitted_probe_memory_bytes=768 << 20)
     assert (source == report["lean_source"]) == positive
     files = {"LegalSourceFamily.lean": source, "lean-toolchain": TOOLCHAIN + "\n", "lakefile.toml": gate._LAKEFILE}
     result = ResourceAdmittedToolRunner().run(process.ToolRunRequest(
@@ -2873,7 +2877,7 @@ def test_native_action_monitor_rechecks_correspondence(change):
         goals = report["axiom_queries"]
         observed, problems, clean = corpus._empty_axiom_observations(
             result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, "LegalSourceFamily.lean"))
-        assert clean and not problems and len(observed) == len(goals) == (28 if perspectives else 15 if history else 7)
+        assert clean and not problems and len(observed) == len(goals) == count, (problems, result.stdout, result.stderr)
     else:
         assert result.returncode and not result.ok
         assert "error:" in result.stdout + result.stderr and "LegalSourceFamily.lean:" in result.stdout + result.stderr
@@ -3104,3 +3108,229 @@ def test_perspective_reader_rejects_valid_but_unrelated_formulas(kind, text):
     assert result.ok and result.printed == text
     with pytest.raises(ValueError):
         gate._perspective_question(kind, profile, text, {"fnActor": "Agent", "request": "abc"})
+
+
+def _dispute_report(batch):
+    return gate.prepare_literal_guard_comparison(batch, toolchain=TOOLCHAIN, include_dcec=True,
+                                                 disputes=True)
+
+
+def _dispute_batch():
+    first = _literal_triple()
+    second = _literal_triple("unless")
+    for item in second:
+        item["candidate"]["candidate_id"] = "second"
+        item["interpretation"]["candidate_sha256"] = bridge.digest(item["candidate"])
+        item["occurrence_bindings"][0]["occurrence_id"] = "other"
+    return first + second
+
+
+@pytest.mark.parametrize("word,field,yes,no", [
+    ("if", "conditions", "active", "inactive"), ("unless", "exceptions", "inactive", "active"),
+])
+def test_guard_dispute_separates_missing_conflicting_and_losing_reports(word, field, yes, no):
+    batch = _literal_triple(word, "clerk authorizes 東京")
+    before = deepcopy(batch)
+    doc = _dispute_report(batch)
+    assert batch == before
+    assert gate.validate_literal_guard_comparison(doc, batch, toolchain=TOOLCHAIN,
+                                                  include_dcec=True, disputes=True)
+    prior = gate.prepare_literal_guard_comparison(batch, toolchain=TOOLCHAIN, include_dcec=True)
+    assert doc["schema"] == "legal-source-literal-guard-disputes/v1"
+    assert doc["guard_lean_sha256"] == prior["lean_sha256"]
+    assert doc["lean_source"].startswith(prior["lean_source"])
+    assert all(doc[k] is False for k in ("backend_executed", "admitted", "legal_conclusion",
+                                         "reports_authenticated", "priority_selected", "formalized",
+                                         "proof_authority", "cross_family_equivalence_verified",
+                                         "source_semantics_verified", "classical_entailment"))
+    assert {k for k, v in doc["family_roles"].items() if v != "not_projected"} == {
+        "deontic", "tdfol", "dcec", "argumentation", "nonmonotonic_logic", "defeasible_logic"}
+    assert list(doc["disputes"]) == [field]
+    group = doc["disputes"][field]
+    assert doc["comparisons"][0]["dispute"]["table_sha256"] == gate._sha(gate._json(group))
+    items = {(x["reports"], x["priority"]): x for x in group["cases"]}
+    assert len(group["cases"]) == len(items) == 12
+    for order in ("neutral", "favorYes", "favorNo"):
+        for signs, true_result in (("silent", "pending"), ("affirm", yes), ("deny", no),
+                                   ("both", {"neutral": "pending", "favorYes": yes, "favorNo": no}[order])):
+            row = items[signs, order]
+            assert row["defeasible"]["accepted"] == row["grounded"]["accepted"] == true_result
+            assert row["preferred"]["accepted"] == true_result
+            assert row["preferred"]["outcomes"] == (
+                ["active", "inactive"] if (signs, order) == ("both", "neutral") else [true_result])
+            for label in ("grounded", "preferred", "defeasible"):
+                assert row[label]["semantics"] == label
+                assert row[label]["classical_entailment"] is False
+                assert row[label]["identity_sha256"] == gate._sha(gate._json(row[label]["identity"]))
+                assert "arg(Record)" in row[label]["program"]
+    silent = items["silent", "neutral"]
+    assert silent["defeasible"]["labels"]["Enable"] == "undecided"
+    assert silent["grounded"]["labels"]["Enable"] == "out"
+    assert items["both", "neutral"]["grounded"]["labels"]["Enable"] == "undecided"
+    assert "defeasible " + ("Enable" if word == "if" else "Defeat") + " :- Affirm" in (
+        silent["defeasible"]["program"])
+    assert doc["axiom_queries"] == [
+        line[14:] for line in doc["lean_source"].splitlines() if line.startswith("#print axioms ")]
+    assert doc["comparisons"][0]["dispute"]["goal"] in doc["axiom_queries"]
+
+
+@pytest.mark.parametrize("choice", [None, 1, 0, "yes", True])
+def test_guard_dispute_requires_explicit_triple(choice):
+    with pytest.raises(ValueError, match="dispute"):
+        gate.prepare_literal_guard_comparison(_literal_pair(), toolchain=TOOLCHAIN, disputes=choice)
+
+
+@pytest.mark.parametrize("fault", ["cue", "modal", "field", "extra", "subject", "payload", "repeated"])
+def test_guard_dispute_enforces_complete_occurrence_and_textual_roles(fault):
+    payload = {"payload": "the judge agrees unless persuaded", "repeated": "record"}.get(fault, "the judge agrees")
+    batch = _literal_triple("if", payload)
+    for item in batch:
+        c = item["candidate"]
+        b = item["occurrence_bindings"][0]
+        f = b["facets"]
+        s = c["source_text"]
+        if fault == "cue":
+            s = s.replace(" if ", " or ")
+        if fault == "modal":
+            s = s.replace("must", "will")
+            f["modality"]["source_text"] = "will"
+        if fault == "field":
+            s = s.replace(" if ", " unless ")
+            f["conditions"][0]["start_char"] += 4
+            f["conditions"][0]["end_char"] += 4
+        if fault == "extra":
+            s = s[:-1] + " only under protest."
+        if fault == "subject":
+            s = "Except as stated, " + s
+            for d in [f[k] for k in ("actor", "action", "object", "modality")] + f["conditions"]:
+                d["start_char"] += len("Except as stated, ")
+                d["end_char"] += len("Except as stated, ")
+        if fault == "repeated":
+            f["conditions"][0] = deepcopy(f["object"])
+        b.update(source_text=s, end_char=len(s))
+        c.update(source_text=s, source_sha256=hashlib.sha256(s.encode()).hexdigest())
+        plan = bridge.interpretation_skeleton(c)
+        plan.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+        plan["rules"][0]["conditions"][0]["expression"] = bridge.literal_guard_expression(payload)
+        item["interpretation"] = plan
+    with pytest.raises(ValueError):
+        _dispute_report(batch)
+
+
+@pytest.mark.parametrize("which", ["priority", "alternative", "label", "dispute", "scope", "lean", "origin"])
+def test_guard_dispute_regenerates_both_tables_and_their_binding(which):
+    batch = _dispute_batch()
+    doc = _dispute_report(batch)
+    a, b = (r["dispute"] for r in doc["comparisons"])
+    assert a["key"] != b["key"]
+    assert a["cue"] == "if" and b["cue"] == "unless"
+    table = doc["disputes"]["conditions"]
+    tied = next(row for row in table["cases"] if row["reports"] == "both" and row["priority"] == "neutral")
+    if which == "priority":
+        tied["priority"] = "favorNo"
+    elif which == "alternative":
+        tied["preferred"]["outcomes"].pop()
+    elif which == "label":
+        tied["defeasible"]["labels"]["Enable"] = "in"
+    elif which == "dispute":
+        a["key"] = b["key"]
+    elif which == "scope":
+        doc["priority_selected"] = True
+    elif which == "origin":
+        del doc["producer_pins"][next(k for k in doc["producer_pins"] if k.endswith("/argumentation.py"))]
+    else:
+        doc["lean_source"] = doc["lean_source"].replace('"' + a["key"] + '"', '"' + b["key"] + '"', 1)
+    doc["lean_sha256"] = gate._sha(doc["lean_source"])
+    a["table_sha256"] = gate._sha(gate._json(table))
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_literal_guard_comparison(doc, batch, toolchain=TOOLCHAIN, include_dcec=True, disputes=True)
+    with pytest.raises(ValueError, match="regeneration"):
+        gate.validate_literal_guard_comparison(doc, batch, toolchain=TOOLCHAIN, include_dcec=True)
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("change", ["unchanged", "priority", "missing", "choice", "field", "key", "alignment"])
+def test_native_guard_dispute_checks_reported_outcomes_and_alignment(change):
+    report = _dispute_report(_dispute_batch())
+    source = report["lean_source"]
+    first, second = (r["dispute"]["key"] for r in report["comparisons"])
+    if change != "unchanged":
+        old, new = {
+            "priority": ("| .both, .favorYes => ⟨.active", "| .both, .favorYes => ⟨.inactive"),
+            "missing": ("| .silent, .neutral => ⟨.pending", "| .silent, .neutral => ⟨.active"),
+            "choice": ("[.active, .inactive]⟩", "[.active]⟩"),
+            "field": ("GuardDispute.conditions.observed)", "GuardDispute.exceptions.observed)"),
+            "key": ('("' + first + '", GuardDispute.', '("' + second + '", GuardDispute.'),
+            "alignment": ("Aligned (selected r k) (payload i t)", "Aligned (selected r k) (¬ payload i t)"),
+        }[change]
+        source = source.replace(old, new, 1)
+        assert source != report["lean_source"]
+    _native_comparison(report, source, change == "unchanged", 9)
+
+
+def _spelled_dispute(modal, force, action="file", obj="record", *, prefix=False):
+    atom = "clerk agrees"
+    main = f"agency {modal} {action} {obj}"
+    text = f"Unless {atom}, {main}." if prefix else f"{main}, unless {atom}."
+    batch = _literal_triple("unless", atom)
+    for item in batch:
+        c, b = item["candidate"], item["occurrence_bindings"][0]
+        b.update(source_text=text, end_char=len(text))
+        c.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+        rule = c["canonical_ir"]["rules"][0]
+        rule.update(modality=force, action=action, object=obj)
+        for k in ("actor", "modality", "action", "object", "exceptions"):
+            surface = modal if k == "modality" else atom if k == "exceptions" else rule[k]
+            value = rule[k] if k == "modality" else surface
+            a = text.index(surface)
+            span = dict(source_text=surface, canonical_value=value, start_char=a, end_char=a+len(surface))
+            b["facets"][k] = [span] if k == "exceptions" else span
+        d = bridge.interpretation_skeleton(c)
+        d.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+        d["rules"][0]["exceptions"][0]["expression"] = bridge.literal_guard_expression(atom)
+        item["interpretation"] = d
+    return batch
+
+
+@pytest.mark.parametrize("prefix", [False, True])
+@pytest.mark.parametrize("modal,force", [("may", "P"), ("shall", "O"), ("must not", "F"), ("shall not", "F")])
+def test_guard_dispute_checks_unchanged_modal_and_cue_spans(prefix, modal, force):
+    batch = _spelled_dispute(modal, force, prefix=prefix)
+    r = _dispute_report(batch)["comparisons"][0]["dispute"]
+    assert r["position"] == ("prefix" if prefix else "suffix")
+    assert r["cue"] == ("Unless" if prefix else "unless")
+    assert batch[0]["candidate"]["source_text"][r["start_char"]:r["end_char"]] == r["cue"]
+
+
+@pytest.mark.parametrize("modal,force", [("shall", "O"), ("must", "O"), ("may", "P")])
+def test_guard_dispute_refuses_moved_negation(modal, force):
+    # The actor, modal and verb spans are each exact. The proposed split
+    # nevertheless moves "not" out of the modal position and changes polarity.
+    items = _spelled_dispute(modal, force, "not", "file record")
+    with pytest.raises(ValueError, match="guard dispute"):
+        _dispute_report(items)
+
+
+@pytest.mark.parametrize("alteration", ["No agency", "never", "unless", "not"])
+def test_guard_dispute_does_not_consume_residual_negative_cues(alteration):
+    if alteration == "No agency":
+        batch = _spelled_dispute("shall", "O")
+        for entry in batch:
+            c, b = entry["candidate"], entry["occurrence_bindings"][0]
+            s = "No " + c["source_text"]
+            c.update(source_text=s, source_sha256=hashlib.sha256(s.encode()).hexdigest())
+            c["canonical_ir"]["rules"][0]["actor"] = "No agency"
+            b.update(source_text=s, end_char=len(s))
+            f = b["facets"]
+            f["actor"].update(source_text=alteration, canonical_value=alteration, end_char=len(alteration))
+            for d in [f[k] for k in ("modality", "action", "object")] + f["exceptions"]:
+                d["start_char"] += 3
+                d["end_char"] += 3
+            plan = bridge.interpretation_skeleton(c)
+            plan.update(activation_scope=bridge.ACTIVATION_SCOPE, exception_scope=bridge.EXCEPTION_SCOPE)
+            plan["rules"][0]["exceptions"][0]["expression"] = bridge.literal_guard_expression("clerk agrees")
+            entry["interpretation"] = plan
+    else:
+        batch = _spelled_dispute("may", "P", alteration, "file record")
+    with pytest.raises(ValueError, match="guard dispute"):
+        _dispute_report(batch)
