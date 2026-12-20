@@ -1183,18 +1183,28 @@ def test_reviewed_inference_rechecks_exact_output_bytes_after_final_parent_callb
     assert facts.owner.to_dict()["status"] == "active"
 
 
-@pytest.mark.parametrize("retention", ("normal", "preexisting", "short_write"))
+@pytest.mark.parametrize("retention", ("normal", "preexisting", "short_write", "callback_live", "callback_reaped"))
 def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_deadline(
         reviewed_physical_owner, monkeypatch, retention):
     import os
     import stat
     import time
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_invocation_contracts as contracts
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
 
     facts = reviewed_physical_owner
     cli = _reviewed_physical_cli(monkeypatch)
     packet = _reviewed_physical_packet(facts)
     failure_path = facts.attempt / "reviewed-failure.json"
+    write_request = packet.write_request
+    selected_requests = []
+
+    def capture_request():
+        reference = write_request()
+        selected_requests.append(reference)
+        return reference
+
+    packet.write_request = capture_request
     if retention == "preexisting":
         failure_path.write_bytes(b"previous immutable failure observation")
     if retention == "short_write":
@@ -1208,25 +1218,49 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
         monkeypatch.setattr(os, "write", short_failure_write)
     verify_outputs = inference._check_reviewed_evaluation_outputs
     monotonic = time.monotonic
+    callback_deadline = retention in ("callback_live", "callback_reaped")
     parent_code = inference.run_reviewed_source_inference_cycle.__code__
-    verified = []
+    expiry_code = {
+        "callback_live": processes._ReviewedParentCallbackServer._channel_current.__code__,
+        "callback_reaped": processes._ReviewedParentCallbackServer._guard_parent.__code__,
+    }.get(retention, parent_code)
+    verified, expired = [], []
 
     def check_outputs(cycle, request, *, physical_corpus_handoff=None):
         verify_outputs(cycle, request, physical_corpus_handoff=physical_corpus_handoff)
         verified.append(True)
 
     def clock():
-        if verified and sys._getframe(1).f_code is parent_code:
+        frame = sys._getframe(1)
+        if frame.f_code is not expiry_code:
+            return monotonic()
+        if retention == "callback_live":
+            reached = frame.f_locals["self"].observation()["operations"]["GUARD"] >= 2
+        elif retention == "callback_reaped":
+            while frame is not None and frame.f_code is not parent_code:
+                frame = frame.f_back
+            reached = frame is not None and frame.f_locals["waited"]
+        else:
+            reached = bool(verified)
+        if reached:
+            expired.append(True)
             return facts.deadline + 1
         return monotonic()
 
     monkeypatch.setattr(inference, "_check_reviewed_evaluation_outputs", check_outputs)
     monkeypatch.setattr(time, "monotonic", clock)
-    with pytest.raises(TimeoutError, match="deadline before publishing the parent receipt") as original:
+    error_type = processes.CampaignProcessError if callback_deadline else TimeoutError
+    message = {"callback_live": "original parent callback deadline expired",
+               "callback_reaped": "original parent callback owner/deadline changed"}.get(
+                   retention, "deadline before publishing the parent receipt")
+    with pytest.raises(error_type, match=message) as original:
         _reviewed_physical_run(cli, facts, packet)
-    assert verified == [True]
+    if callback_deadline:
+        assert expired == [True]
+        assert isinstance(original.value, processes.ReviewedParentCallbackDeadlineError)
+    assert verified == ([] if callback_deadline else [True])
     output = facts.attempt / "outputs"
-    assert (output / "cycle.json").is_file()
+    assert (output / "cycle.json").is_file() is (retention != "callback_live")
     assert not (output / "parent-cycle.json").exists()
     _reviewed_physical_assert_stopped(facts)
     assert facts.owner.to_dict()["status"] == "active"
@@ -1245,17 +1279,19 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
     raw = contracts.verify(contracts.describe(failure_path, 4096), 4096)
     receipt = contracts.parse_json(raw)
     assert raw == contracts.canonical(receipt)
-    child_cycle = json.loads((output / "cycle.json").read_bytes())
+    code = receipt["original_child_returncode"]
+    assert type(code) is int and (code != 0 if retention == "callback_live" else code == 0)
+    selected_request, = selected_requests
     assert receipt == {
         "schema": "reviewed-source-evaluation-failure/v1",
-        "request_sha256": child_cycle["request_sha256"],
+        "request_sha256": selected_request["sha256"],
         "completed": False,
         "failure_kind": "timeout",
         "original_owner_reservation_id": facts.owner.reservation_id,
         "original_child_identity": facts.owner._child,
         "original_child_run_released": True,
         "original_child_waited": True,
-        "original_child_returncode": 0,
+        "original_child_returncode": code,
         "resource_release_performed": False,
     }
 
