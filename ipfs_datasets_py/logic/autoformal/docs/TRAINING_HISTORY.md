@@ -1,5 +1,85 @@
 # Training and experiment history
 
+## Construction clauses with two free generation cycles
+
+The [checker](guides/uscode_source_coordinates.md#check-both-turns-of-a-construction-reading)
+tests what happens after a generated mistake. If a plan assigns the wrong
+effect and its inverse faithfully repeats it, the pair still fails on the
+original sentence.
+
+We froze 240 fictional sentences covering 15 levels, two scopes, shall
+and may, two reading verbs and two links. We kept the two scopes together
+and held out entire effect families. There were 96 training, 32 development
+and 112 test sentences. We used the existing attention and copy GRU on
+CPU with seed 1729. At each width all three runs started at the same
+weights and used the same batch order. Each made 576 Adam updates, with
+288 directed examples and 96 choice sets per epoch. The supervised
+objective included the existing alignment and coverage terms. A second
+arm also maximized probability on two checked choices out of four. A third
+used the checked proof and clause length rewards instead. Both auxiliary
+objectives used weight 0.1. The blend averaged the supervised and compact
+parameters, leaving the shared lexical table intact.
+
+The price signal was an expectation over the four saved alternatives.
+The [compiled training projects](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/115b09c9b79a21eb2cf461ab610f426eaf773073/releases/20261220-ipfslogic-interpretation-63e86d81/proofs)
+are fictional. They demonstrate checks of the proposed interpretation.
+There was no weight update from a test response or an actual statute.
+
+| Width and parameters | Supervised | Checked | Compact | Blend |
+| --- | ---: | ---: | ---: | ---: |
+| 8 and 3,006 | 17 | 19 | 25 | 13 |
+| 16 and 7,470 | 32 | 24 | 12 | 3 |
+
+These counts require all four development outputs to pass, out of 32.
+The selection rule maximized the weaker of the two complete cycle counts,
+then total direct matches and concise matches, then preferred the smaller
+width and earlier arm. The width-16 supervised model met the stopping
+rule. We froze it before opening the test inputs. Each generation began
+without a target prefix and had an allowance of 48 new tokens.
+
+| Width 16, test | Forward | Direct reverse | Both cycles | Scope pairs | Meaning changed | Unreadable |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Supervised | 104 | 104 | 104 | 52 | 8 | 0 |
+| Checked | 79 | 104 | 79 | 35 | 8 | 25 |
+| Compact | 74 | 88 | 74 | 30 | 22 | 16 |
+| Blend | 63 | 44 | 26 | 0 | 20 | 29 |
+
+Each row has 112 attempts, or 56 pairs. The last two columns refer to
+the first turn from prose. Every supervised mistake changed “link two
+foil boats” into “boats boats foil foil”. The compact objective reduced
+the training distribution's mean supported proof length from 38.4 to
+31.5 bytes and supported clause length from 81.5 to 72.3 bytes. It lost
+30 complete test cycles. Neither reward treatment nor blending warrants
+promotion on this evidence. One initialization leaves seed sensitivity
+unmeasured.
+
+The copying control fixed before training used “signal mark”. All four arms
+failed on all 112 test sentences. We then tried two training phrases
+as placeholders **after** seeing those failures. We preserved the exact
+effect from the current input using Lean. Both “rotate the amber disc”
+and “move the bronze tile” gave 112/112 on the exposed examples and
+240/240 on a new enumeration with a longer fictional effect. The former
+always chose the concise plan and the latter always used field names.
+This sensitivity confounds interpretation of plan length as quality.
+
+The statutory transfer diagnostic reused the 1,275 single-sentence
+occurrences in the normalized USLM 119-102 scan. Unrestricted decoding
+matched two, produced 1,088 changed forward readings and 185 unreadable
+ones. The first training placeholder recovered all 1,275 in both
+directions. All 72 different headers in this subset are covered by the
+240 combinations. An explicit parser already recovers them. This result
+depends on extracting and copying the argument and demonstrates no gain
+over that baseline or ability to interpret the effect.
+
+The initial copy comparison used the same literal for both turns.
+We independently replayed the generated tokens with only the preceding
+output supplying the next literal, including the 704 post-test checks
+and all 1,275 diagnostic cases. Separate source, formula and joint
+processes returned the same four outputs and verdicts throughout.
+Equality here concerns the normalized sentence and the typed clause
+under supplied assumptions. Original XML markup, governing references
+and statutory review remain outside the measurement.
+
 ## Copying subjects and labels
 
 The [prior naming run](#naming-and-conditional-proof-feedback) failed on
