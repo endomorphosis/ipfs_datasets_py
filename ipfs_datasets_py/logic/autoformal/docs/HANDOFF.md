@@ -1,5 +1,21 @@
 # Current handoff
 
+## Replay the enumerated powers against all eighteen paragraphs
+
+The [congress command](guides/uscode_source_coordinates.md#check-the-enumerated-powers-and-their-limits)
+requires the opening grant and every continuation. The original page and
+saved extract produced the same explicit terms. All 182 generated names
+passed the empty-axiom audit after replacing one memory-intensive reduction
+with per-paragraph proofs. The 2 GiB cap stayed in place. The 18 paired
+models and additional counterexamples check scope under supplied premises.
+
+These three selective commands address 31 of the 139 paragraphs. The
+register below separately proposes rules for the whole text. The new
+`Provision.Nested.same` proof preserves the register translation for
+all rule forms. The detailed readings and the register agree on text
+and boundaries. No approval, legal equivalence of independent readings
+or model-training permission follows.
+
 ## Inspect the 410 proposed constitutional rules
 
 Start with [the replay steps](guides/uscode_source_coordinates.md#replay-constitutional-rule-proposals) and IPFSLogic 0.8. Keep the three original HTML digests, 139 paragraph digests and raw interval bytes with each proposed rule. The 251 intervals cover 42,669 paragraph bytes. Use the full address, paragraph digest, half-open byte range and rule number as the key. Distinct rules can share a span. The nine narrower reader matches check a second representation. All 410 proposals require substantive review.

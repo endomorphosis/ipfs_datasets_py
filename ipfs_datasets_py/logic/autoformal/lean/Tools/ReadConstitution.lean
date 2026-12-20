@@ -1,4 +1,5 @@
 import IPFSLogic.Constitution.Ballot
+import IPFSLogic.Constitution.Enumerated
 
 /- Keep the proof-producing reader independent of the file system. Use
    the three pinned HTML regions described in the source coordinate guide.
@@ -157,10 +158,92 @@ private def ballots (rows : List Row) : IO String := do
   unless count == 4 do throw (IO.userError "incomplete ballots")
   return String.intercalate "\n" (parts ++ ["","end BallotExercise",""])
 
+
+/-- Only emit constructor expressions and the independently recovered text.
+    These enumerations have no free string or identifier fields. -/
+private def authorityAtom : Enumerated.Atom → String
+  | .congress => ".congress"
+  | .respectiveState => ".respectiveState"
+  | .competent => ".competent"
+  | .exercised => ".exercised"
+  | .has f => s!"(.has {reprStr f})"
+  | .atMost v n => s!"(.atMost {reprStr v} {n})"
+  | .earlier xs => s!"(.earlier [{String.intercalate "," (xs.map reprStr)}])"
+  | .otherwiseVested x => s!"(.otherwiseVested {reprStr x})"
+
+private def authorityBody : Enumerated.Rule → String
+  | .fact a => s!"(.fact {authorityAtom a})"
+  | .both p q => s!"(.both {authorityBody p} {authorityBody q})"
+  | .either p q => s!"(.either {authorityBody p} {authorityBody q})"
+  | .given p q => s!"(.given {authorityBody p} {authorityBody q})"
+  | .deny p => s!"(.deny {authorityBody p})"
+  | .require p => s!"(.require {authorityBody p})"
+  | .allow p => s!"(.allow {authorityBody p})"
+  | .prohibit p => s!"(.prohibit {authorityBody p})"
+
+private def congress (rows : List Row) : IO String := do
+  unless Enumerated.sectionEight.covers rows do throw (IO.userError "missing grant or continuation")
+  let mut head := ["import IPFSLogic.Constitution.Enumerated", "set_option autoImplicit false",
+    "set_option maxRecDepth 8192", "open IPFSLogic IPFSLogic.Constitution IPFSLogic.Constitution.Enumerated",
+    "open IPFSLogic.USCode.Surface", "namespace Enumerated"]
+  let mut names := #[]
+  let mut blocks := #[]
+  let mut links := #[]
+  let mut stop := 0
+  for k in Enumerated.items do
+    let some row := lookup rows k.address | throw (IO.userError "absent grant")
+    let some law := Enumerated.sectionEight.forward rows k | throw (IO.userError "incomplete section")
+    let some (a,t) := Enumerated.sectionEight.reverse (IPFSLogic.NestedRule.sentence law) |
+      throw (IO.userError "power inverse")
+    let some blocksOfText := Enumerated.matched k t | throw (IO.userError "register mismatch")
+    unless Clauses.joinText blocksOfText == t do throw (IO.userError "lost slice")
+    let some s := String.fromUTF8? ⟨(t.map Nat.toUInt8).toArray⟩ | throw (IO.userError "encoding")
+    unless k.number == names.size + 1 && a == k.address && row.text == t && row.page == .original &&
+        stop ≤ row.start && row.start < row.stop && w s == t && s.toList.all
+          (fun c => c.isAlpha || " ,;()-—.".toList.contains c) do
+      throw (IO.userError "section order or spelling")
+    stop := row.stop
+    let id := s!"P{k.number}"
+    names := names.push (id ++ ".passage")
+    links := links.push s!"  · exact ⟨{id}.passage,rfl,rfl,rfl⟩"
+    head := head ++ ["",s!"namespace {id}",s!"def item : Item := {reprStr k}",
+      "def passage : Archives.Row :=",
+      s!"  ⟨.original,.passage item.address,{row.line},{row.start},{row.stop},w \"{s}\"⟩",
+      s!"def law : Rule := {authorityBody law}",s!"end {id}"]
+    blocks := blocks.push (String.intercalate "\n" ["",s!"namespace {id}",
+      "def formula := NestedRule.sentence law",
+      "theorem transfer : reading item = law := rfl",
+      "theorem source : sectionEight.forward fragment item = some law := by",
+      "  exact sectionEight.selected (k := item) complete rfl",
+      "theorem recovered : sectionEight.reverse formula = some (item.address,passage.text) :=",
+      "  Enumerated.inverse item",
+      "theorem location (page window : Text) (rows : List Archives.Row)",
+      "    (captured : Archives.replayPage .original window page = some rows)",
+      "    (same : Archives.lookup rows item.address = some passage) :",
+      "    passage.bound .original page = true := by",
+      "  unfold Archives.replayPage at captured",
+      "  split at captured",
+      "  · exact Archives.coordinate captured (Archives.located same)",
+      "  · contradiction",
+      "theorem faithful (W : Type) (m : Situation W) (b : W) (t : Nat) :",
+      "    TDFOL.holds m.view.model TDFOL.empty formula b t ↔",
+      "      ∀ j, t ≤ j → m.active b j → ∀ x y, condition m x y (reading item) b j :=",
+      "  fromSource source m b t",
+      "theorem contrastive : governs (contrast item).1.world item () 0 ∧",
+      "    ¬ governs (add (contrast item).1 (contrast item).2).world item () 0 :=",
+      "  premiseMatters item",s!"end {id}"])
+  unless names.size == 18 do throw (IO.userError "section extent")
+  return String.intercalate "\n" (head ++ ["",s!"def fragment := [{String.intercalate "," names.toList}]",
+    "theorem complete : sectionEight.covers fragment = true := by",
+    "  apply sectionEight.covered", "  intro k", "  cases k"] ++ links.toList ++
+    ["#guard (Archives.lookup fragment.tail P1.item.address).isNone",
+     "#guard (Archives.lookup (P2.passage :: fragment) P2.item.address).isNone"] ++
+    blocks.toList ++ ["","end Enumerated",""])
+
 def main (args : List String) : IO Unit := do
-  let name :: saved :: dest :: rest := args | throw (IO.userError "original|rights|later|powers|ballots window output [html]")
+  let name :: saved :: dest :: rest := args | throw (IO.userError "original|rights|later|powers|ballots|congress window output [html]")
   let moduleOnly := name == "powers" || name == "ballots"
-  let some p := pageName (if moduleOnly then "later" else name) | throw (IO.userError "page")
+  let some p := pageName (if name == "congress" then "original" else if moduleOnly then "later" else name) | throw (IO.userError "page")
   let win := limits p
   let capture ← bounded saved (win.stop - win.start)
   let rows ← match rest with
@@ -177,7 +260,9 @@ def main (args : List String) : IO Unit := do
       unless lookup result address == some row && divisionPage address.division == p do
         throw (IO.userError "address mismatch")
     fields := fields ++ (← observation name row).toArray
-  let output ← if name == "ballots" then ballots result else if moduleOnly then emit result else pure (String.intercalate "\x00" fields.toList)
+  let output ← if name == "congress" then congress result
+    else if name == "ballots" then ballots result
+    else if moduleOnly then emit result else pure (String.intercalate "\x00" fields.toList)
   IO.FS.withFile dest .writeNew fun h => do
     h.write output.toUTF8
     h.flush
