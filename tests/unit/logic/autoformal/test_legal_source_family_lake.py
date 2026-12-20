@@ -3334,3 +3334,168 @@ def test_guard_dispute_does_not_consume_residual_negative_cues(alteration):
         batch = _spelled_dispute("may", "P", alteration, "file record")
     with pytest.raises(ValueError, match="guard dispute"):
         _dispute_report(batch)
+
+
+@pytest.mark.parametrize("force,decision,seeds", [("O", "unknown", []), ("P", "allow", ["allow"]),
+                                                  ("F", "deny", ["deny"])])
+def test_permission_closure_has_ground_horn_and_least_modal_readings(force, decision, seeds):
+    from ipfs_datasets_py.logic.parsers import rules
+
+    req = _monitor_requests(force)
+    previous = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, perspectives=True)
+    opts = dict(history=True, perspectives=True, horn=True)
+    report = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, **opts)
+    assert report["schema"] == "legal-source-ground-action-monitor/v4"
+    assert report["perspectives_lean_sha256"] == previous["lean_sha256"]
+    assert report["lean_source"].startswith(previous["lean_source"])
+    assert report["comparisons"] == previous["comparisons"]
+    assert str(Path(rules.__file__).resolve()) in report["producer_pins"]
+    assert {k for k in report["family_roles"] if report["family_roles"][k] != previous["family_roles"][k]} == {
+        "horn_chc", "mu_calculus"}
+    assert not any(report[k] for k in ("actual_event_occurrence_asserted", "authorization_granted",
+                                       "proof_authority", "admitted", "source_semantics_verified",
+                                       "all_logic_families_supported", "cross_family_equivalence_verified"))
+    case, = report["comparisons"]
+    view, = report["ground_closures"]
+    assert view["request"] == case["frame"]["request"]
+    assert view["query"] == case["monitor"]["datalog"]["queries"][0]
+    assert view["source_sha256"] == case["source_sha256"]
+    assert view["outcome"] == decision
+    assert view["translation"] == "datalog_to_horn_chc"
+    assert view["goal"] in report["axiom_queries"]
+    assert "Model" in report["lean_source"] and "Includes" in report["lean_source"]
+    fresh = rules.parse_print_parse_rules(view["program"], profile="datalog")
+    assert fresh.ok and not fresh.diagnostics and fresh.document.to_dict() == view["datalog"]
+    assert len(fresh.document.rules) == 2 and len(fresh.document.facts) == len(seeds)
+    assert [x.head.predicate for x in fresh.document.facts] == ["premise" + s for s in seeds]
+    lowered = rules.lower_to_chc(fresh.document)
+    assert lowered.ok and not lowered.loss_receipts and not lowered.unsupported
+    assert view["horn"] == lowered.to_dict() and len(lowered.clauses) == 2 + len(seeds)
+    q = view["query"]
+    expected = [q["principal_id"], q["action"], q["resource"]]
+    for sign, clause in zip(("allow", "deny"), lowered.clauses[-2:], strict=True):
+        assert clause.head.predicate == "result" + sign and len(clause.body) == 1
+        assert clause.body[0].predicate == "premise" + sign
+        for atom in (clause.head, clause.body[0]):
+            assert not atom.is_negative and not atom.issuer
+            assert all(t.kind.value == "string" for t in atom.arguments)
+            assert [t.name for t in atom.arguments] == expected
+    assert gate.validate_action_monitor_comparison(json.loads(json.dumps(report)), req, toolchain=TOOLCHAIN, **opts)
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(report, req, toolchain=TOOLCHAIN, history=True, perspectives=True)
+
+
+@pytest.mark.parametrize("wrong", [1, "yes", None, [], True])
+def test_permission_closure_rejects_implicit_profile_changes(wrong):
+    with pytest.raises(ValueError):
+        gate.prepare_action_monitor_comparison(_monitor_requests(), toolchain=TOOLCHAIN, history=True, horn=wrong)
+
+
+@pytest.mark.parametrize("mutation", ["seed", "edge", "destination", "outcome", "query", "body", "version",
+                                       "order", "role", "receipt", "reseal"])
+def test_permission_closure_rebuilds_exact_program_and_query(mutation):
+    req = _monitor_requests("P") + _monitor_requests("F", actor="The Court")
+    for row in req[3:]:
+        row["candidate"]["candidate_id"] = "court-case"
+        row["interpretation"]["candidate_sha256"] = bridge.digest(row["candidate"])
+    opts = dict(history=True, perspectives=True, horn=True)
+    r = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, **opts)
+    a, b = r["ground_closures"]
+    if mutation == "seed":
+        a["program"] = a["program"].replace("premiseallow", "premisedeny", 1)
+    elif mutation == "edge":
+        a["horn"]["clauses"][-1]["body"] = a["horn"]["clauses"][-2]["body"]
+    elif mutation == "destination":
+        a["horn"]["clauses"][-1]["head"] = b["horn"]["clauses"][-1]["head"]
+    elif mutation == "outcome":
+        b["outcome"] = "unknown"
+    elif mutation == "query":
+        b["query"] = a["query"]
+    elif mutation == "body":
+        a["datalog"] = b["datalog"]
+    elif mutation == "version":
+        r["perspectives_lean_sha256"] = r["lean_sha256"]
+    elif mutation == "order":
+        r["ground_closures"].reverse()
+    elif mutation == "role":
+        r["family_roles"]["horn_chc"] = "not_projected"
+    elif mutation == "receipt":
+        a["horn"]["loss_receipts"] = [{"disposition": "erased"}]
+    elif mutation == "reseal":
+        r["lean_source"] = r["lean_source"].replace("X c.body", "X c.head", 1)
+        r["lean_sha256"] = gate._sha(r["lean_source"])
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(r, req, toolchain=TOOLCHAIN, **opts)
+
+
+@pytest.mark.parametrize("drift", ["arguments", "loss", "unsupported", "query", "constraint", "omit",
+                                  "duplicate", "denial", "swap", "injected"])
+def test_permission_closure_checks_positive_rule_lowering(monkeypatch, drift):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.parsers import rules
+
+    original = rules.lower_to_chc
+    seen = []
+
+    def changed(document):
+        result = original(document)
+        items = list(result.clauses)
+        seen.append(len(items))
+        if drift == "loss":
+            return replace(result, loss_receipts=({"disposition": "erased"},))
+        if drift == "unsupported":
+            return replace(result, unsupported=("delegation",))
+        if drift == "duplicate":
+            items.append(items[-1])
+        if drift == "omit":
+            items.pop(0)
+        if drift == "arguments":
+            h = items[-1].head
+            items[-1] = replace(items[-1], head=replace(h, arguments=h.arguments[::-1]))
+        if drift == "query":
+            items[0] = replace(items[0], is_query=True)
+        if drift == "constraint":
+            items[0] = replace(items[0], constraints=("unrecorded",))
+        if drift == "denial":
+            items[-1] = replace(items[-1], body=(replace(items[-1].body[0], polarity="negative"),))
+        if drift == "swap":
+            items[-2], items[-1] = items[-1], items[-2]
+        if drift == "injected":
+            items[0] = replace(items[0], head=items[-1].body[0])
+        return replace(result, clauses=tuple(items))
+
+    monkeypatch.setattr(rules, "lower_to_chc", changed)
+    with pytest.raises(ValueError, match="lowering"):
+        gate.prepare_action_monitor_comparison(_monitor_requests("P"), toolchain=TOOLCHAIN,
+                                               history=True, perspectives=True, horn=True)
+    assert seen == [3]
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("edit", ["original", "deny", "premise", "reverse", "unfounded"])
+def test_native_permission_closure_covers_the_actual_atoms_and_least_model(edit):
+    req = []
+    for force in "OPF":
+        for row in _monitor_requests(force):
+            row["candidate"]["candidate_id"] = "ground-" + force
+            row["interpretation"]["candidate_sha256"] = bridge.digest(row["candidate"])
+            req.append(row)
+    report = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN,
+                                                   history=True, perspectives=True, horn=True)
+    h = report["lean_source"]
+    if edit == "unfounded":
+        h = h.replace("a ∈ facts ∨ ∃ c", "True ∨ ∃ c", 1)
+    elif edit == "reverse":
+        h = h.replace("X c.body → X c.head", "X c.head → X c.body", 1)
+    elif edit != "original":
+        row = report["ground_closures"][1]
+        assert row["outcome"] == "allow"
+        split = "namespace Case_" + row["request"]
+        first, other = h.rsplit(split, 1)
+        if edit == "premise":
+            prefix, other = other.split("def rules :", 1)
+            first += split + prefix
+            split = "def rules :"
+        other = other.replace('"pred:premiseallow"', '"pred:premisedeny"', 1)
+        h = first + split + other
+    _native_comparison(report, h, edit == "original", 39)

@@ -184,6 +184,50 @@ Unprojected roles remain visible in `family_roles`. The source bytes
 of v2 remain the prefix of v3. Use the same toolchain and inspect every
 entry in `axiom_queries` when compiling a new panel.
 
+### Check the permission rules as a least model
+
+For the same ground action, ask whether the rules actually derive
+`allow` or `deny`. A permission supplies positive support for allowing
+the action. A prohibition supplies positive support for denying it.
+A duty supplies neither in this profile. Its permission query stays
+unknown even when the separate performance monitor can detect a breach.
+
+```python
+options = dict(toolchain=toolchain, history=True, perspectives=True, horn=True)
+ground = lake.prepare_action_monitor_comparison(requests, **options)
+assert lake.validate_action_monitor_comparison(ground, requests, **options)
+assert ground["perspectives_lean_sha256"] == panel["lean_sha256"]
+example = ground["ground_closures"][0]
+print(example["program"], example["goal"])
+```
+
+Version 4 retains the version 3 Lean source as a prefix. It uses the
+Datalog parser, checks the registered reachability translation and
+lowers the support rules to Horn clauses. Each positive rule has one
+premise. Its head and premise must use the same ordered principal,
+action and resource as the query. Each query has its own program.
+The compiled facts and rules are compared with the original policy.
+The original authorization interpreter still handles decision policy.
+
+Read a Horn rule backwards as an edge from its head to its premise.
+An atom is reachable if it is a fact or can follow such edges to a
+fact. The Lean proof shows that this is the least fixed point
+`μX.(seed ∨ ◇X)`, precisely the atoms true in every model of the
+positive facts and rules. Each concrete proof checks stability after
+one step, then checks the full closure and the resulting decision
+against the Datalog evaluation. A longer chain needs its own
+termination and stability evidence.
+
+The local Lean 4.34.1 replay of 84 prior ground projections checked 168
+rules and 22 initial facts. The conditional decisions were 21 allows,
+one denial and 62 unknowns. The 11 builds produced 684 reports of no
+axiom dependencies, covering 444 distinct declaration names. Replay
+also regenerated the inputs and independently computed each closure.
+This exercises two additional restricted readings, Horn clauses and
+modal reachability, giving 19 of 35 registered families a role in this
+comparison. It grants no permission, settles no statute and adds no
+general solver to the registry.
+
 ### Distinguish a question from an argument
 
 Use the named `nonmonotonic_defeasible` profile when testing how a
