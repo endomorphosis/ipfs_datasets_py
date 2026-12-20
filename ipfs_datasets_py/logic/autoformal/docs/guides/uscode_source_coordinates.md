@@ -195,6 +195,48 @@ different names. For a learned candidate, compare it to an independently
 grounded target before using proof length. A candidate's own successful
 inverse alone gives no evidence that it conveyed the source rule.
 
+### Replay the four model outputs in Lean
+
+[USCode.Feedback](../../lean/IPFSLogic/USCode/Feedback.lean) compares
+the forward and reverse outputs and the two cycles. Use the existing
+paired-copy runner and independently checked prediction files. From
+the pinned Lean project directory run these local commands.
+
+```sh
+lake build IPFSLogic
+lake env lean --run Tools/ScoreGround.lean predictions.tsv
+```
+
+Give [ScoreGround](../../lean/Tools/ScoreGround.lean) one LF-terminated
+line per example, no header. Separate these seven fields with tabs.
+
+1. The zero-based row number in canonical decimal.
+2. The full source sentence.
+3. The independently selected quoted constructor term.
+4. Term predicted from the source.
+5. Normalized sentence predicted from the target term alone.
+6. Sentence predicted from the run in field 4.
+7. Term predicted from the run in field 5.
+
+Each of the four output fields starts with `1` for complete or `0` for
+absent or incomplete. Follow it with up to 48 single-space-delimited
+tokens, including the individual double quotes or the final period.
+Use `0` alone for an uncalled direction. Keep incomplete model output.
+A scored row returns its position, `scored`, the four distances in order,
+their sum, the exact four-way result and two separate original-wording
+checks for the direct and cycle prose. Preserve `unsupported` and
+`target-mismatch` in the denominator. Require exit zero and the final
+`complete` line with the expected row count before using any results.
+
+Position errors cost one each. Excess tokens cost another point and an
+unfinished output adds one. Read `exact_run` for the zero-loss condition.
+The rule fingerprint, data split, and proof receipt must be established
+externally before comparing proof bodies. After exact cache replay,
+`denominator` checks the comparison key, nonempty body, complete source,
+target and all four outputs. Its numerator is 1024. Supply only the
+UTF-8 bytes of the checked proof body. A larger denominator decreases
+reward. Passing this diagnostic grants no proof or training authority.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

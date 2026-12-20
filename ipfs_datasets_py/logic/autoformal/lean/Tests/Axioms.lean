@@ -374,3 +374,59 @@ end
 #print axioms IPFSLogic.Finite.exact
 #print axioms IPFSLogic.Finite.additive_cancellation
 #print axioms IPFSLogic.Finite.different_inputs_rejected
+#print axioms IPFSLogic.USCode.Feedback.Tokens
+#print axioms IPFSLogic.USCode.Feedback.Output
+#print axioms IPFSLogic.USCode.Feedback.Run
+#print axioms IPFSLogic.USCode.Feedback.codeTokens
+#print axioms IPFSLogic.USCode.Feedback.textTokens
+#print axioms IPFSLogic.USCode.Feedback.reference
+#print axioms IPFSLogic.USCode.Feedback.mismatches
+#print axioms IPFSLogic.USCode.Feedback.distance
+#print axioms IPFSLogic.USCode.Feedback.loss
+#print axioms IPFSLogic.USCode.Feedback.token_identity
+#print axioms IPFSLogic.USCode.Feedback.complete_match
+#print axioms IPFSLogic.USCode.Feedback.exact_run
+#print axioms IPFSLogic.USCode.Feedback.assess
+#print axioms IPFSLogic.USCode.Feedback.aligned
+#print axioms IPFSLogic.USCode.Feedback.attainable
+#print axioms IPFSLogic.USCode.Feedback.numerator
+#print axioms IPFSLogic.USCode.Feedback.denominator
+#print axioms IPFSLogic.USCode.Feedback.length_gate
+#print axioms IPFSLogic.USCode.Feedback.no_repair_by_compression
+#print axioms IPFSLogic.USCode.Feedback.prefers_shorter
+
+/- Saved predictions must complete both directions and both cycles.
+   Removing text or reaching another exact but different rule cannot earn
+   length credit. The tags, keys and candidate bodies here are fictional. -/
+namespace IPFSLogic.Tests.FourWay
+open USCode.Fiscal USCode.Ground USCode.Feedback
+private def duty := O "The Registrar" "publish" "a notice"
+private def source := bytes "The Registrar shall publish a notice."
+private def target := encode duty
+private def base := reference duty
+private def altered := reference (P "The Registrar" "publish" "a notice")
+private def unfinished := { base with decode := { base.decode with complete := false } }
+private def extra := { base with viaTerm := { base.viaTerm with tokens := base.viaTerm.tokens ++ [bytes "more"] } }
+private def omitted := { base with viaText := { base.viaText with tokens := base.viaText.tokens.dropLast } }
+private def rat (t : Run) (k : Nat) (b : Octets) := denominator 1 k source target t b
+#guard codeTokens duty == [[79], [34], bytes "The", bytes "Registrar", [34], [34], bytes "publish",
+                           [34], [34], bytes "a", bytes "notice", [34]]
+#guard textTokens duty == [bytes "The", bytes "Registrar", bytes "must", bytes "publish",
+                           bytes "a", bytes "notice", [46]]
+#guard loss duty base == 0
+#guard loss duty altered == 4
+#guard loss duty unfinished == 1
+#guard loss duty omitted == 1
+#guard loss duty extra == 2
+#guard (assess source (encode (P "The Registrar" "publish" "a notice")) altered).isNone
+#guard (assess (bytes "The Registrar shall file a notice.") target base).isNone
+#guard (assess (bytes "The Registrar shall publish a notice unless excused.") target base).isNone
+#guard rat base 1 (bytes "rfl") == some 1027
+#guard rat base 1 (bytes "⟨rfl⟩") == some 1033
+#guard (rat base 1 []).isNone
+#guard (rat base 0 (bytes "rfl")).isNone
+#guard (rat altered 1 [32]).isNone
+#guard (rat unfinished 1 [32]).isNone
+#guard (rat extra 1 [32]).isNone
+#guard (rat omitted 1 [32]).isNone
+end IPFSLogic.Tests.FourWay

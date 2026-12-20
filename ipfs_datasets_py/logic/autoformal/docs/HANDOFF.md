@@ -1,5 +1,34 @@
 # Current handoff
 
+## Check proof feedback against both model cycles in Lean
+
+[Replay the four outputs](guides/uscode_source_coordinates.md#replay-the-four-model-outputs-in-lean)
+on the archived ground pilot. The Lean checker matched all four
+directional counts for 400 saved runs. Each of the four models contributed
+76 TRAIN, eight exposed validation and two eight-row ablations.
+The 152 extra controls inserted a repeated phrase or changed modality
+in a real training prediction. None passed. Both direct outputs and both cycles must be complete and exact before length can shape a reward.
+
+| Frozen arm | Four exact outputs on validation | Total position, excess and completion loss | Exact original wording from term alone |
+| --- | ---: | ---: | ---: |
+| Parent | 7/8 | 17 | 3/8 |
+| Supervised | 8/8 | 0 | 3/8 |
+| Proof feedback | 7/8 | 3 | 3/8 |
+| Weight midpoint | 7/8 | 3 | 3/8 |
+
+All 64 ablations failed the four-output check. The original spelling
+bit was withheld. The normalized target uses `must` where the source
+can use `shall`. Exact cache replay on the 76 training sources gave
+proof lengths of 33 and 128 UTF-8 bytes. Lean matched both rewards on
+each pair, with empty dependencies on all 358 audited declarations.
+The local measurements are conditional on the earlier fixed syntax
+hypotheses. No new optimizer step, independent review or held-out
+accuracy is reported.
+
+Apply the same separation to longer clauses. In particular, inspect
+whether qualifiers and multiple actor roles survive jointly before
+considering an increase in model width.
+
 ## Check coverage by logic family
 
 [IPFSLogic version 0.2](guides/uscode_source_coordinates.md#test-each-catalog-family-through-the-lean-entry-point)
