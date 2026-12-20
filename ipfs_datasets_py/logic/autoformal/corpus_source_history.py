@@ -365,25 +365,11 @@ def _original_actors(inputs_list):
         policy = application._trust(replay['source_policy'],replay['expected_policy_sha256'])
         keys, _ = auth._trust(registry,policy,replay['expected_registry_sha256'],replay['expected_policy_sha256'],
                               action=source.ACTION,audience=source.AUDIENCE)
-        for group in replay['source_review_groups']:
-            for claim in group['reviews']:
-                if type(claim) is not dict:
-                    _fail('complete original reviewer claims required')
-                for field,target in (('principal_id',principals),('signer_did',dids)):
-                    value = claim.get(field)
-                    if type(value) is not str:
-                        _fail('original reviewer declared identity required')
-                    target.add(value)
-                key_id = claim.get('key_id')
-                if type(key_id) is not str:
-                    _fail('complete original reviewer key identity required')
-                key = keys.get(key_id)
-                if key is not None:
-                    # A rejected claim can disagree with its registered identity.
-                    # Keep both identities in the independence inventory.
-                    principals.add(key['principal_id'])
-                    dids.add(key['signer_did'])
-                    public.add(key['public_key_hex'])
+        epoch_principals, epoch_dids, epoch_public = adjudication._original_reviewer_identities(
+            replay['source_review_groups'], keys)
+        principals.update(epoch_principals)
+        dids.update(epoch_dids)
+        public.update(epoch_public)
     return principals,dids,public
 
 

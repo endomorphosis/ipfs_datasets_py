@@ -129,7 +129,7 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     monkeypatch.setattr(inference, "_check_source_bound_evaluation_outputs", check_selected_outputs)
     monkeypatch.setattr(worker, "_reviewed_decoder_artifact", observe_read)
 
-    def prepare(*, physical=False, handoff_sha256="1" * 64, evaluation=None):
+    def prepare(*, physical=False, handoff_sha256="1" * 64, evaluation=None, generation_failed=False):
         # Real request parsing, artifact fences and pinned byte tokenizer. The
         # final decoder-output comparison below is a test double for model I/O.
         backend = _CompleteReviewedSGDBackend()
@@ -172,7 +172,18 @@ def saved_v12_capacity(tmp_path, monkeypatch):
             return audit.file_ref(path)
 
         tokenizer_contract = inputs._reviewed_decoder_tokenizer_contract(backend.tokenizer)
-        generation = {"last_call": {"completed": True, "input_receipt": {"tokenizer_contract": tokenizer_contract}}}
+        bos = tokenizer_contract["bos_token_id"]
+        eos = tokenizer_contract["eos_token_id"]
+        token = next(token for token in range(tokenizer_contract["vocab_size"]) if token not in (bos, eos))
+        traces = [dict(id=row["id"], unit_id=row["unit_id"], outcome="incomplete", candidate=None,
+            generated_token_ids=[bos] + [token] * (budget - 1), generated_text=None,
+            reason="output_limit_without_eos") for row in rows]
+        traces[-1].update(outcome="abstained", generated_token_ids=[bos, eos],
+                          generated_text=None, reason="empty_output")
+        generation = {"last_call": {"completed": not generation_failed,
+            "exception_type": "RuntimeError" if generation_failed else None,
+            "raw_generation_outputs": None if generation_failed else traces,
+            "input_receipt": {"tokenizer_contract": tokenizer_contract}}}
         evaluation = {} if evaluation is None else evaluation
         outputs = {
             "evaluation": save("evaluation.json", evaluation),
@@ -242,6 +253,44 @@ def test_v12_counts_exact_reference_fit_including_bos_and_eos(saved_v12_capacity
         {"id": "over-budget", "reference_tokens_including_bos_eos": fixture.budget + 1, "fits_output_budget": False},
     ]
     assert fixture.events == ["checked outputs", "read references"]
+
+
+@pytest.mark.parametrize("physical", [False, True], ids=["source-only", "physical-corpus"])
+def test_v12_capacity_separates_saved_generation_outcomes_from_reference_fit(saved_v12_capacity, physical):
+    observed = saved_v12_capacity(physical=physical)
+    failed = saved_v12_capacity(physical=physical, generation_failed=True)
+    observed_report = audit.audit_reviewed_v12(observed.request_ref, observed.parent_ref)
+    failed_report = audit.audit_reviewed_v12(failed.request_ref, failed.parent_ref)
+
+    # The tokenizer and reference targets fit identically in both runs.
+    assert observed_report["rows"] == failed_report["rows"]
+    for report, fixture in ((observed_report, observed), (failed_report, failed)):
+        outcome = report["generation_observation"]
+        assert outcome["generation_artifact"] == fixture.child["output_artifacts"]["generation"]
+        assert outcome["denominator"] == len(report["rows"]) == 2
+        assert outcome["accepted_semantic_count"] is None
+        assert outcome["cost_per_correctly_accepted_formalization"] is None
+        assert fixture.events == ["checked outputs", "read references"]
+
+    outcome = observed_report["generation_observation"]
+    assert outcome["generation_completed"] is True and outcome["exception_type"] is None
+    assert outcome["outcome_counts"] == {"incomplete": 1, "abstained": 1}
+    assert outcome["trace_row_count"] == 2
+    assert outcome["emitted_token_count_excluding_bos"] == observed.budget
+    assert outcome["rows"] == [
+        {"id": "at-budget", "outcome": "incomplete", "reason": "output_limit_without_eos",
+         "emitted_token_count_excluding_bos": observed.budget - 1, "eos_reached": False},
+        {"id": "over-budget", "outcome": "abstained", "reason": "empty_output",
+         "emitted_token_count_excluding_bos": 1, "eos_reached": True},
+    ]
+    outcome = failed_report["generation_observation"]
+    assert outcome["generation_completed"] is False and outcome["exception_type"] == "RuntimeError"
+    assert outcome["outcome_counts"] == {"error": 2}
+    assert outcome["trace_row_count"] == 0 and outcome["emitted_token_count_excluding_bos"] is None
+    assert outcome["rows"] == [
+        {"id": row["id"], "outcome": "error", "reason": "RuntimeError",
+         "emitted_token_count_excluding_bos": None, "eos_reached": None} for row in failed_report["rows"]
+    ]
 
 
 @pytest.mark.parametrize("damage,message", [

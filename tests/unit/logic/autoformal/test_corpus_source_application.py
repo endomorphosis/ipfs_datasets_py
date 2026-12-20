@@ -1691,6 +1691,36 @@ def test_a_rejected_original_reviewer_in_another_request_cannot_be_reused_as_app
     assert_narrow_effect(owner, report)
 
 
+@pytest.mark.parametrize(("identity", "expected"), [
+    ("principal_id", "application_authority_is_a_supplied_original_reviewer"),
+    ("signer_did", "application_authority_reuses_an_original_reviewer_did"),
+])
+def test_registered_reviewer_in_another_request_is_excluded_from_application(
+        owner, fixture_data, identity, expected):
+    adjudication = helper()
+    original, registered = adjudication.with_rejected_registered_reviewer(fixture_data)
+    original = adjudication.signed_case(
+        adjudication_owner, original, original["typed_report"], mode="external_pinned_trust"
+    )
+    original["adjudication_report"] = adjudication.assess(adjudication_owner, original)
+    data = signed_case(owner, original)
+    assert assess(owner, data)["records"][0]["source_answer_snapshot_activated_under_selected_profile"] is True
+    key = data["application_registry"]["keys"][0]
+    key[identity] = registered[identity]
+    if identity == "principal_id":
+        data["application_groups"][0]["reviews"][0][identity] = registered[identity]
+    else:
+        signer = data["application_signers"][0]
+        data["application_signers"][0] = Ed25519Signer(registered[identity], signer.private_key)
+    refresh_signatures(data)
+    report = assess(owner, data)
+    first = report["records"][0]
+    assert first["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert first["source_answer_snapshot_activated_under_selected_profile"] is False
+    assert expected in first["application_blockers"]
+    assert_narrow_effect(owner, report)
+
+
 def test_a_new_explicit_adjudicated_alternative_changes_snapshot_roots_and_keeps_every_competing_variant(
     owner, fixture_data, baseline_report
 ):

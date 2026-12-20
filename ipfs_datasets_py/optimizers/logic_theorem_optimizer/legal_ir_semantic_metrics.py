@@ -3963,6 +3963,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     common=None;order=None;methods={};eligible_by_query={}
     query_sources, query_inputs, raw_scores = {}, {}, {}
     reported_endpoints = {}
+    reported_checkpoint_provenance = {}
     input_digest_fields = ('query_input_sha256', 'query_vector_sha256')
     input_split_fields = ('source_split', 'split_sample_id', 'source_exposure_group')
     identity_fields=('checkpoint_sha256','current_index_handoff_sha256','query_input_sha256','query_lane_bundle_sha256')
@@ -3992,6 +3993,15 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                     if v4 or 'context_set_sha256' in common
                     else 'retrieval methods have different checkpoint, index or query identities')
         need(offered == common, mismatch)
+        # Older observations can omit these fields. Any reported TRAIN
+        # provenance must agree for the matched checkpoint and current index.
+        for field, valid in (("historical_training_handoff_sha256", pin),
+                             ("current_index_differs_from_training", lambda value: type(value) is bool)):
+            if field in producer:
+                value = producer[field]
+                need(valid(value), "invalid reported checkpoint provenance for " + field)
+                need(reported_checkpoint_provenance.setdefault(field, value) == value,
+                     "retrieval methods have different reported checkpoint provenance for " + field)
         if has_index:
             need(v4, 'reviewed V4 index handoff requires V4 rankings')
             need(offered['current_index_handoff_sha256'] == expected_current_index_handoff_sha256,

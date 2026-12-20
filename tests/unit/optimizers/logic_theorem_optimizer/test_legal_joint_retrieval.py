@@ -1891,8 +1891,14 @@ def _score_v4_fixed_comparison(
         **evidence, **evidence_checks)
 
 
-def test_reviewed_v4_actual_fixed_rankings_reach_posthoc_comparison(reviewed_v4_retrieved_comparison):
+@pytest.mark.parametrize("recorded_history", [True, False], ids=["recorded", "older-unreported"])
+def test_reviewed_v4_actual_fixed_rankings_reach_posthoc_comparison(reviewed_v4_retrieved_comparison, recorded_history):
     rankings, references, candidates, current_index_handoff, _ = reviewed_v4_retrieved_comparison
+    if not recorded_history:
+        rankings = copy.deepcopy(rankings)
+        for producer in rankings.values():
+            del producer["historical_training_handoff_sha256"]
+            del producer["current_index_differs_from_training"]
     index_pin = retrieval.checkpoint_digest(current_index_handoff)
     result = _score_v4_fixed_comparison(
         rankings, references, candidates, ranking_depth=2, current_index_handoff=current_index_handoff,
@@ -2065,6 +2071,10 @@ def test_reviewed_v4_posthoc_comparison_refuses_index_evidence_drift(
     ("bad-scope", "ranked producer context differs"),
     ("bad-scope-pin", "ranked producer context differs"),
     ("mixed-schema", "different checkpoint, index, query or context identities"),
+    ("changed-training-handoff", "different reported checkpoint provenance"),
+    ("changed-training-index-relation", "different reported checkpoint provenance"),
+    ("invalid-training-handoff", "invalid reported checkpoint provenance"),
+    ("invalid-training-index-relation", "invalid reported checkpoint provenance"),
     ("changed-candidate-census", "different eligible candidate populations"),
 ])
 def test_reviewed_v4_posthoc_comparison_refuses_rebound_provenance_or_census(
@@ -2090,6 +2100,14 @@ def test_reviewed_v4_posthoc_comparison_refuses_rebound_provenance_or_census(
     elif damage == "mixed-schema":
         changed["schema"] = "legal-joint-retrieval-result/v3"
         del changed["context_set_sha256"], changed["endpoint_admission_version"]
+    elif damage == "changed-training-handoff":
+        changed["historical_training_handoff_sha256"] = "0" * 64
+    elif damage == "changed-training-index-relation":
+        changed["current_index_differs_from_training"] = not changed["current_index_differs_from_training"]
+    elif damage == "invalid-training-handoff":
+        changed["historical_training_handoff_sha256"] = "not-a-digest"
+    elif damage == "invalid-training-index-relation":
+        changed["current_index_differs_from_training"] = int(changed["current_index_differs_from_training"])
     else:
         excluded = {entry["id"] for entry in row["excluded_examples"]}
         identity = next(candidate["id"] for candidate in candidates

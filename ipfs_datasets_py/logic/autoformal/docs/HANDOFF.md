@@ -16098,3 +16098,27 @@ through the same tokenizer. The earlier three-token CUDA success and fitted
 checkpoint retain their original scope. The large-cap run produced no scored
 rows. Two independent unsigned Title 10 template regenerations matched their
 retained bytes. Actual signed legal review remains pending.
+
+### Require managed CUDA for SmolLM2 training and verify local evidence
+
+The managed worker rejects SmolLM2 training before dispatch when the selected
+runtime uses the legacy CPU optimizer profile or a generic profile carrying the
+pinned SmolLM2 configuration. The CUDA route requires the exact V5 job, selected
+GPU UUID and live managed guard. Local tests reproduced both CPU dispatches,
+then verified their refusal, the CUDA dispatch controls and the unrelated CPU
+control. The host's dedicated CUDA 13.0 PyTorch runtime reported an NVIDIA GB10
+with native BF16. The managed runner still reported missing operator binding
+configuration. Training remains pending.
+
+The existing independence check now includes the registered principal and DID
+of each supplied original reviewer across adjudication, application and history.
+Four signed fictional controls reproduced the gap. Twenty related checks and
+nine signed binding checks passed. For the local Native CI fixture, refreshing
+the stale proof-cache test digest passed eight loader controls and one
+installed-Lean 4.34.1 roundtrip with two empty axiom reports and zero extra
+compiler commands on reuse and refusal.
+
+The frozen GTE panel scores and blank judgment template were reproduced while
+contradictory saved training provenance was rejected. The single-run V12 audit
+now records emitted tokens and case outcomes alongside reference capacity. Its
+retained records distinguish incomplete outputs from generation errors. Legal acceptance and model improvement remain unmeasured.

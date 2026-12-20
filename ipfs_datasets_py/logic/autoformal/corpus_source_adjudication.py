@@ -56,6 +56,30 @@ def _fail(message):
     raise contracts.CorpusContractError(message)
 
 
+def _original_reviewer_identities(groups, keys):
+    """Retain claimed and registered identities for every supplied review."""
+    principals, dids, public = set(), set(), set()
+    for group in groups:
+        for claim in group['reviews']:
+            if type(claim) is not dict:
+                _fail('complete original reviewer claims required')
+            for field, target in (('principal_id', principals), ('signer_did', dids)):
+                value = claim.get(field)
+                if type(value) is not str:
+                    _fail('original reviewer declared identity required')
+                target.add(value)
+            key_id = claim.get('key_id')
+            if type(key_id) is not str:
+                _fail('complete original reviewer key identity required')
+            key = keys.get(key_id)
+            if key is not None:
+                # A rejected claim can disagree with its registered identity.
+                principals.add(key['principal_id'])
+                dids.add(key['signer_did'])
+                public.add(key['public_key_hex'])
+    return principals, dids, public
+
+
 def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -400,12 +424,9 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
     responses_by_cid = {row['record_cid']: row for row in checked['response_results']}
     slots_by_cid = {row['record_cid']: row for row in checked['adjudication_requests']}
     variants_by_cid = {row['record_cid']: row for row in checked['answer_variants']}
-    original_principals = {claim['principal_id'] for group in original_groups for claim in group['reviews']}
-    original_dids = {claim['signer_did'] for group in original_groups for claim in group['reviews']}
     source_keys = {key['key_id']: key for key in source_registry['keys']}
+    original_principals, original_dids, original_public_keys = _original_reviewer_identities(original_groups, source_keys)
     authority_keys = {key['key_id']: key for key in adjudication_registry['keys']}
-    original_public_keys = {source_keys[claim['key_id']]['public_key_hex'] for group in original_groups
-        for claim in group['reviews'] if claim['key_id'] in source_keys}
     subject_schema = source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA
     verify_subject = source._official_subject if official else source._subject
     domain = auth._ReviewDomain(subject_schema, CLAIM_SCHEMA, ACTION, AUDIENCE, ASSESSMENT_SCHEMA,

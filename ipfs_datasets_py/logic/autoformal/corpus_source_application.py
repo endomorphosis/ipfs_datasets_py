@@ -408,11 +408,9 @@ def assess_source_applications(adjudication_report, application_registry, applic
     evaluation_time = replay['at_time_utc']
     evaluation = auth._time(evaluation_time)
     variants = {row['record_cid']:row for row in replay['typed_response_report']['answer_variants']}
-    originals = replay['source_review_groups']
-    original_principals = {claim['principal_id'] for group in originals for claim in group['reviews']}
-    original_dids = {claim['signer_did'] for group in originals for claim in group['reviews']}
-    source_keys = {key['key_id']:key for key in replay['source_registry']['keys']}
-    original_public_keys = {source_keys[claim['key_id']]['public_key_hex'] for group in originals for claim in group['reviews'] if claim['key_id'] in source_keys}
+    source_keys = {key['key_id']: key for key in replay['source_registry']['keys']}
+    original_principals, original_dids, original_public_keys = adjudication._original_reviewer_identities(
+        replay['source_review_groups'], source_keys)
     app_keys = {key['key_id']:key for key in registry['keys']}
     subject_schema = source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA
     verify_subject = source._official_subject if official else source._subject
