@@ -5309,6 +5309,479 @@ def test_reviewed_v12_compact_request_refuses_a_relabelled_full_checkpoint_ident
     assert inference._read_reviewed_evaluation_request(fixture.write_request())[2] == request
 
 
+_V12_CUDA_PROFILE = "builtin-t5-gpt2-float32-cuda/v1"
+_V12_CUDA_UUID = "GPU-93f9a751-91ac-4874-a69e-54babe4414b2"
+
+
+def _compact_v12_cuda_request_fixture(tmp_path, *, model_type="t5", changed=None):
+    # Validate independently pinned metadata with fictional bytes. Do not
+    # deserialize a pair, construct a numerical model or open a CUDA device.
+    fixture = _source_bound_v12_request_data(tmp_path)
+    request, worker = fixture.request, fixture.worker
+    identity = dict(request["backend_identity"],
+        backend_id="torch-source-context-shared-reviewed-decoder/v1:" + "a" * 64,
+        target_codec=worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC,
+        checkpoint_format="torch-weights-only-source-context-shared-reviewed-state-pair/v1")
+    request.update(backend_identity=identity, runtime_profile=_V12_CUDA_PROFILE)
+    request["checkpoint_declarations"]["decoder"]["id"] = identity["backend_id"]
+    assets = request["assets"]
+    recipe = {"schema": worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA,
+        "target_codec": identity["target_codec"], "model_type": model_type,
+        "architecture": "encoder_decoder" if model_type == "t5" else "causal_lm"}
+    model_config = {"model_type": model_type, "dtype": "float32", "is_encoder_decoder": model_type == "t5"}
+    parent = {"schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
+        "backend_identity": identity, "model_state": assets["model_checkpoint"],
+        "optimizer_state": assets["optimizer_checkpoint"], "training_binding": None,
+        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}}
+    if changed == "recipe":
+        recipe["schema"] = "reviewed-local-decoder-recipe/v1"
+    elif changed == "model":
+        model_config["model_type"] = "llama"
+    elif changed == "dtype":
+        model_config["dtype"] = "bfloat16"
+    elif changed == "parent-identity":
+        parent["backend_identity"] = dict(identity, backend_id="fictional:old-pair")
+    elif changed == "pair":
+        parent["optimizer_state"] = assets["model_checkpoint"]
+    assets["recipe_artifact"] = fixture.put("compact-cuda-recipe.json", worker._json_bytes(recipe))
+    assets["model_config_artifact"] = fixture.put("compact-cuda-config.json", worker._json_bytes(model_config))
+    parent_ref = fixture.put("compact-cuda-parent.json", worker._json_bytes(parent))
+    job = dict(fixture.spec.to_dict(), backend_identity=identity, parent_checkpoint_artifact=parent_ref,
+               backend_artifacts=[assets["recipe_artifact"], assets["model_config_artifact"]])
+    fixture.spec = worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec.from_dict(job)
+    request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
+        "compact-cuda-job.json", worker._json_bytes(fixture.spec.to_dict()))
+    request["source_contexts_artifact"] = fixture.put("compact-cuda-query-contexts.json", b"{}")
+    return fixture
+
+
+@pytest.mark.parametrize("model_type", ["t5", "gpt2"])
+def test_reviewed_v12_compact_cuda_request_requires_bound_parent_and_budget(tmp_path, monkeypatch, model_type):
+    import os
+    import time
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_resources as resources
+
+    fixture = _compact_v12_cuda_request_fixture(tmp_path, model_type=model_type)
+    artifact = fixture.write_request()
+    assert inference._read_reviewed_evaluation_request(artifact)[2] == fixture.request
+    with pytest.raises(ValueError, match="open CUDA budget"):
+        inference._execute_reviewed_evaluation_request(
+            artifact, parent_client=SimpleNamespace(execution_guard=lambda: None))
+
+    class OriginalOwner:
+        _entered = True
+        _owner_pid = os.getpid()
+
+    def forbidden(*_):
+        pytest.fail("private CUDA metadata crossed an execution boundary")
+
+    monkeypatch.setattr(resources, "DaemonResourceReservation", OriginalOwner)
+    with pytest.raises(ValueError, match="explicit matching original CUDA job"):
+        inference.run_reviewed_source_inference_cycle(
+            {"execution_mode": "inference", "reviewed_evaluation_request": artifact}, None,
+            owner=OriginalOwner(), source_guard=lambda: None, asset_policy_guard=forbidden,
+            current_admission_provider=forbidden, deadline_monotonic=time.monotonic() + 10)
+    assert not Path(fixture.request["output_directory"]).exists()
+
+
+@pytest.mark.parametrize("change", ["request", "environment", "wrong-uuid", "environment-type"])
+def test_reviewed_v12_compact_cuda_parent_rejects_different_owner_selection(tmp_path, monkeypatch, change):
+    import os
+    import time
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_resources as resources
+
+    fixture = _compact_v12_cuda_request_fixture(tmp_path)
+    artifact = fixture.write_request()
+    request_digest = artifact["sha256"] if change != "request" else "1" * 64
+    observed = []
+
+    class OriginalOwner:
+        _entered = True
+        _owner_pid = os.getpid()
+        reviewed_cuda_job = resources.ReviewedCudaJobBinding(
+            request_sha256=request_digest, gpu_memory_mb=4096, unified_memory_mb=512,
+            cuda_device_uuid=_V12_CUDA_UUID)
+
+        def reviewed_cuda_launch_environment(self, *, request_sha256):
+            observed.append(request_sha256)
+            if change == "environment":
+                return {"CUDA_VISIBLE_DEVICES": _V12_CUDA_UUID, "UNSELECTED_VALUE": "unexpected"}
+            if change == "wrong-uuid":
+                return {"CUDA_VISIBLE_DEVICES": "GPU-00000000-1111-2222-3333-444444444444"}
+            return {"CUDA_VISIBLE_DEVICES": 0}
+
+    def forbidden(*_):
+        pytest.fail("mismatched CUDA owner selection crossed the callback boundary")
+
+    monkeypatch.setattr(resources, "DaemonResourceReservation", OriginalOwner)
+    message = "explicit matching original CUDA job" if change == "request" else "CUDA launch environment"
+    with pytest.raises(ValueError, match=message):
+        inference.run_reviewed_source_inference_cycle(
+            {"execution_mode": "inference", "reviewed_evaluation_request": artifact}, None,
+            owner=OriginalOwner(), source_guard=lambda: None, asset_policy_guard=forbidden,
+            current_admission_provider=forbidden, deadline_monotonic=time.monotonic() + 10)
+    assert observed == ([] if change == "request" else [artifact["sha256"]])
+    assert not (Path(fixture.request["attempt_directory"]) / "reviewed-worker.log").exists()
+
+
+@pytest.mark.parametrize(("cuda", "ready_cuda"), [(True, True), (False, False), (True, False), (False, True)])
+def test_reviewed_v12_parent_uses_selected_cuda_spawn_and_ready_contract(tmp_path, monkeypatch, cuda, ready_cuda):
+    import os
+    import subprocess
+    import time
+    from dataclasses import asdict
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process_worker as bootstrap
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_invocation as invocation
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_resources as resources
+
+    fixture = (_compact_v12_cuda_request_fixture if cuda else _source_bound_v12_request_data)(tmp_path)
+    artifact = fixture.write_request()
+    owner_pid = os.getpid()
+    child_pid = owner_pid + 1000
+    job = resources.ReviewedCudaJobBinding(
+        request_sha256=artifact["sha256"], gpu_memory_mb=4096, unified_memory_mb=512,
+        cuda_device_uuid=_V12_CUDA_UUID) if cuda else None
+    cuda_ready = "seccomp-ipv4-ipv6-denied-cuda-local-bootstrap/v1"
+    assert bootstrap.REVIEWED_CUDA_BOOTSTRAP_NETWORK_GUARD == cuda_ready
+    cpu_ready = {"mechanism": "linux_seccomp", "denied_syscalls":
+        ["socket", "connect", "sendto", "sendmsg", "sendmmsg"], "socket_denial_verified": True}
+    observed = []
+    terminated = []
+    release_receiver = []
+    wait_results = []
+
+    class OriginalOwner:
+        _entered = True
+        _owner_pid = owner_pid
+        reviewed_cuda_job = job
+        reservation_id = "fictional-parent"
+
+        def reviewed_cuda_launch_environment(self, *, request_sha256):
+            assert cuda and request_sha256 == artifact["sha256"]
+            return {"CUDA_VISIBLE_DEVICES": _V12_CUDA_UUID}
+
+        def check_usage(self, **kwargs):
+            assert kwargs["attempt_directory"] == Path(fixture.request["attempt_directory"])
+
+    class FictionalChild:
+        pid = child_pid
+        returncode = 1
+
+        def poll(self):
+            return None
+
+        def wait(self):
+            wait_results.append(self.returncode)
+            return self.returncode
+
+    def observe_process(pid):
+        if pid == owner_pid:
+            return {"pid": pid, "birth": "111"}
+        assert pid == child_pid
+        return {"pid": pid, "birth": "222", "parent_pid": owner_pid, "group_pid": child_pid}
+
+    def launch(argv, **kwargs):
+        operands = argv[6:]
+        assert argv[1:6] == ["-I", "-S", "-B", str(processes.WORKER_SCRIPT), "--reviewed-source-evaluation"]
+        assert len(operands) == (13 if cuda else 12)
+        assert operands[:3] == [artifact["path"], artifact["sha256"], str(artifact["bytes"])]
+        if cuda:
+            assert operands[12] == json.dumps(asdict(job))
+        assert kwargs["env"]["CUDA_VISIBLE_DEVICES"] == (_V12_CUDA_UUID if cuda else "")
+        assert kwargs["env"].get("TORCH_DISABLE_NATIVE_JIT") == ("1" if cuda else None)
+        assert kwargs["env"]["HF_HUB_OFFLINE"] == "1"
+        assert kwargs["env"]["TRANSFORMERS_OFFLINE"] == "1"
+        assert kwargs["start_new_session"] and kwargs["close_fds"]
+        assert kwargs["pass_fds"] == tuple(int(value) for value in operands[3:6])
+        release_receiver.append(os.dup(int(operands[4])))
+        os.set_blocking(release_receiver[0], False)
+        message = {"schema": "reviewed-source-evaluation-ready/v1",
+            "identity": {"pid": child_pid, "birth": "222", "group_pid": child_pid},
+            "owner_pid": owner_pid, "owner_birth": "111", "request_sha256": artifact["sha256"],
+            "canonical_root": str(processes.WORKER_SCRIPT.resolve().parents[3]),
+            "network_guard": cuda_ready if ready_cuda else cpu_ready,
+            "python_dependency_prefix": operands[10], "python_dependency_paths": json.loads(operands[11])}
+        os.write(int(operands[3]), fixture.worker._json_bytes(message) + b"\n")
+        return FictionalChild()
+
+    class CallbackBoundary(RuntimeError):
+        pass
+
+    class FictionalCallbacks:
+        finished = False
+
+        def __init__(self, descriptor, **kwargs):
+            assert kwargs.get("reviewed_cuda_job") is job
+            assert ("reviewed_cuda_job" in kwargs) is cuda
+            assert kwargs["request_sha256"] == artifact["sha256"]
+            observed.append("selected callback")
+            self.descriptor = descriptor
+
+        def _guard_parent(self):
+            assert os.read(release_receiver[0], 4) == b"RUN\n"
+            observed.append("released RUN")
+            raise CallbackBoundary("fictional callback stop")
+
+        def close(self):
+            os.close(self.descriptor)
+
+    monkeypatch.setattr(resources, "DaemonResourceReservation", OriginalOwner)
+    monkeypatch.setattr(resources, "_process", observe_process)
+    monkeypatch.setattr(bootstrap, "_reviewed_dependency_paths", lambda _: ())
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(invocation, "_terminate", lambda *args: terminated.append(args[1]))
+    monkeypatch.setattr(processes, "_ReviewedParentCallbackServer", FictionalCallbacks)
+    monkeypatch.setattr(inference, "_write_reviewed_inference_failure", lambda *args, **kwargs: None)
+
+    expected = ((CallbackBoundary, "fictional callback stop") if cuda == ready_cuda
+                else (ValueError, "READY/source/offline identity differs"))
+    try:
+        with pytest.raises(expected[0], match=expected[1]):
+            inference.run_reviewed_source_inference_cycle(
+                {"execution_mode": "inference", "state_directory": fixture.request["attempt_directory"],
+                 "reviewed_evaluation_request": artifact}, None,
+                owner=OriginalOwner(), source_guard=lambda: None, asset_policy_guard=lambda _: None,
+                current_admission_provider=lambda: fixture.live, deadline_monotonic=time.monotonic() + 10)
+        assert observed == (["selected callback", "released RUN"] if cuda == ready_cuda else [])
+        if cuda != ready_cuda:
+            assert os.read(release_receiver[0], 4) == b""
+        assert terminated == [{"pid": child_pid, "birth": "222"}] and wait_results == [1]
+    finally:
+        for descriptor in release_receiver:
+            os.close(descriptor)
+    assert not Path(fixture.request["output_directory"]).exists()
+
+
+@pytest.mark.parametrize("change", [None, "cpu-budget", "cpu-uuid", "closed", "wrong-device", "wrong-request",
+                                    "changed-entry", "invalid-uuid", "wrong-visible-uuid", "changed-visible-uuid"])
+def test_reviewed_v12_child_routes_only_original_open_cuda_budget(tmp_path, monkeypatch, change):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legacy_span_campaign_resources as resources
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    fixture = (_source_bound_v12_request_data if change in {"cpu-budget", "cpu-uuid"} else
+               _compact_v12_cuda_request_fixture)(tmp_path)
+    worker = fixture.worker
+    row = {"id": "fixture:query", "source_text": "Applicants may renew fishing endorsements every spring."}
+    manifest = splits.LegalIRSplitManifest(
+        examples=(splits.LegalIRSplitExample.from_sample(row),),
+        assignments={row["id"]: splits.HOLDOUT_SPLIT}, config_digest=splits.LegalIREvalSplitConfig().digest)
+    for name, value in (("rows_artifact", [row]), ("split_manifest_artifact", manifest.to_dict()),
+                        ("exposure_artifact", [])):
+        fixture.request[name] = fixture.put(name + ".json", worker._json_bytes(value))
+    artifact = fixture.write_request()
+    events = []
+    budget = resources.CudaDeviceBudget(fixture.request["attempt_directory"],
+                                        device=1 if change == "wrong-device" else 0)
+    other_uuid = "GPU-00000000-1111-2222-3333-444444444444"
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", other_uuid if change == "wrong-visible-uuid" else _V12_CUDA_UUID)
+    cuda_uuid = ("0" if change == "invalid-uuid" else None if change == "cpu-budget" else _V12_CUDA_UUID)
+    expected_digest = artifact["sha256"]
+
+    def execution_guard():
+        events.append("live parent guard")
+        if change == "changed-entry" and len(events) == 2:
+            budget._open_token = object()
+        if change == "changed-visible-uuid" and len(events) == 2:
+            monkeypatch.setenv("CUDA_VISIBLE_DEVICES", other_uuid)
+
+    def forbidden(*_):
+        pytest.fail("invalid CUDA custody crossed the fictional producer boundary")
+
+    parent = SimpleNamespace(execution_guard=execution_guard, current_admission_digest=lambda digest: digest,
+        observation=lambda: {"request_sha256": "1" * 64 if change == "wrong-request" else expected_digest},
+        asset_policy_guard=forbidden)
+
+    def ready_binding(*args, **kwargs):
+        return SimpleNamespace(receipt=lambda: {"status": "ready"})
+
+    class ProducerBoundary(RuntimeError):
+        pass
+
+    runtime = object()
+
+    def load_runtime(**kwargs):
+        assert change is None
+        assert kwargs["cuda_device_budget"] is budget
+        assert kwargs["cuda_device_uuid"] == _V12_CUDA_UUID
+        assert kwargs["runtime_profile"] == _V12_CUDA_PROFILE
+        assert kwargs["spec"] == fixture.spec
+        events.append("V5 CUDA loader")
+        return runtime, {}
+
+    def make_producer(actual_runtime, **kwargs):
+        assert actual_runtime is runtime
+        assert kwargs["expected_checkpoint_job_sha256"] == fixture.spec.canonical_sha256
+        events.append("V5 CUDA producer")
+        raise ProducerBoundary("fictional producer stop")
+
+    monkeypatch.setattr(resources.CudaDeviceBudget, "check", lambda self, *, admission=False: {})
+    monkeypatch.setattr(fixture.consumer, "prepare_reviewed_source_span_consumer_binding_v3", ready_binding)
+    monkeypatch.setattr(structured, "_require_disjoint_reviewed_checkpoint_sources_v12", lambda *a, **kw: None)
+    monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", load_runtime)
+    monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", make_producer)
+    expected = {
+        None: (ProducerBoundary, "fictional producer stop"),
+        "cpu-budget": (ValueError, "device UUID requires"),
+        "cpu-uuid": (ValueError, "device UUID requires"),
+        "closed": (ValueError, "open CUDA budget"),
+        "wrong-device": (ValueError, "open CUDA budget"),
+        "wrong-request": (ValueError, "CUDA request binding differs"),
+        "changed-entry": (ValueError, "CUDA request binding differs"),
+        "invalid-uuid": (ValueError, "CUDA device UUID differs"),
+        "wrong-visible-uuid": (ValueError, "CUDA device UUID differs"),
+        "changed-visible-uuid": (ValueError, "CUDA request binding differs"),
+    }[change]
+    if change not in {"closed", "cpu-uuid"}:
+        budget.__enter__()
+    try:
+        with pytest.raises(expected[0], match=expected[1]):
+            inference._execute_reviewed_evaluation_request(artifact, parent_client=parent,
+                cuda_budget=None if change == "cpu-uuid" else budget, cuda_device_uuid=cuda_uuid)
+    finally:
+        budget.close()
+    if change is None:
+        assert events[-2:] == ["V5 CUDA loader", "V5 CUDA producer"]
+    else:
+        assert "V5 CUDA loader" not in events and "V5 CUDA producer" not in events
+    assert budget.open_token is None
+    assert not Path(fixture.request["output_directory"]).exists()
+
+
+@pytest.mark.parametrize(("changed", "diagnostic"), [
+    ("recipe", "compact T5/GPT2 float32 recipe"),
+    ("model", "compact T5/GPT2 float32 recipe"),
+    ("dtype", "compact T5/GPT2 float32 recipe"),
+    ("parent-identity", "exact compact V5 checkpoint lineage"),
+    ("pair", "exact compact V5 checkpoint lineage"),
+])
+def test_reviewed_v12_compact_cuda_request_rejects_inconsistent_pinned_metadata(tmp_path, changed, diagnostic):
+    fixture = _compact_v12_cuda_request_fixture(tmp_path, changed=changed)
+    with pytest.raises(ValueError, match=diagnostic):
+        inference._read_reviewed_evaluation_request(fixture.write_request())
+
+
+def test_reviewed_v12_cuda_refuses_complete_target_checkpoint(tmp_path):
+    fixture = _source_bound_v12_request_data(tmp_path)
+    fixture.request["runtime_profile"] = _V12_CUDA_PROFILE
+    with pytest.raises(ValueError, match="CUDA requires the compact source-context objective"):
+        inference._read_reviewed_evaluation_request(fixture.write_request())
+
+
+def _compact_v12_cuda_policies(fixture):
+    request, spec, worker = fixture.request, fixture.spec, fixture.worker
+    assets = request["assets"]
+    base = [assets[role] for role in (
+        "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")]
+    pair = [assets["model_checkpoint"], assets["optimizer_checkpoint"]]
+    device = {"runtime_profile": _V12_CUDA_PROFILE, "device": "cuda:0", "dtype": "float32"}
+    common = {"backend_identity": request["backend_identity"], "training_requested": False,
+        "admission_profile": request["admission_profile"]}
+    load = dict(common, **device, schema="reviewed-local-source-bound-decoder-load-policy/v1",
+        assets=base + pair, producer_pins=request["source_sha256"],
+        admission_inputs_sha256=spec.expected_admission_inputs_sha256,
+        bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
+        job_spec_sha256=spec.canonical_sha256, stage_artifact=asdict(spec.stage_artifact),
+        max_model_bytes=request["max_model_bytes"], load_requested=True, restore_requested=True,
+        downloads_requested=False, resource_grant_requested=False)
+    contexts = worker._parse_json(Path(request["source_contexts_artifact"]["path"]).read_bytes())
+    producer = dict(common, **device, schema="reviewed-decoder-source-producer-policy/v2", assets=base,
+        model_checkpoint=pair[0], optimizer_checkpoint=pair[1],
+        source_contexts_sha256=worker._digest(worker._json_bytes(contexts)),
+        admission_inputs_sha256=request["admission_inputs_sha256"],
+        max_source_tokens=request["max_source_tokens"], max_output_tokens=request["max_output_tokens"],
+        operation="heldout_evaluation", restore_requested=False)
+    return load, producer
+
+
+def test_reviewed_v12_compact_cuda_policy_binds_device_in_both_callbacks(tmp_path):
+    fixture = _compact_v12_cuda_request_fixture(tmp_path)
+    for policy in _compact_v12_cuda_policies(fixture):
+        inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
+        for key, different in (("runtime_profile", "builtin-t5-gpt2-float32/v1"),
+                               ("device", "cuda:1"), ("dtype", "bfloat16")):
+            with pytest.raises(ValueError, match="asset policy differs"):
+                inference._check_source_bound_asset_policy(
+                    fixture.request, fixture.spec, dict(policy, **{key: different}))
+            with pytest.raises(ValueError, match="asset policy differs"):
+                inference._check_source_bound_asset_policy(
+                    fixture.request, fixture.spec, {k: v for k, v in policy.items() if k != key})
+
+
+@pytest.mark.parametrize(("changed", "diagnostic"), [
+    (None, None),
+    ("loader-device", "CUDA loader differs"),
+    ("loader-runtime", "CUDA loader differs"),
+    ("loader-limit", "CUDA loader differs"),
+    ("producer-device", "asset policy differs"),
+    ("producer-missing-dtype", "saved generation differs from independent source-bound replay roles"),
+])
+def test_reviewed_v12_saved_compact_cuda_replays_runtime_profile(tmp_path, monkeypatch, changed, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    fixture = _compact_v12_cuda_request_fixture(tmp_path)
+    request, worker = fixture.request, fixture.worker
+    request["exposure_artifact"] = fixture.put("cuda-query-exposure.json", b"[]")
+    request["rows_artifact"] = fixture.put("cuda-query-rows.json", b"[]")
+    request["split_manifest_artifact"] = fixture.put("cuda-query-split.json", b"{}")
+    load, producer = _compact_v12_cuda_policies(fixture)
+    spec = fixture.spec
+    source = inference._source_bound_evaluation_commitment(request)
+    cycle = {"source_bound_evaluation_inputs": source, "current_admission_sha256": source["query_admission"]}
+    loader = dict(schema="reviewed-local-source-bound-decoder-runtime-load/v1",
+        runtime_profile=_V12_CUDA_PROFILE, device="cuda:0", dtype="float32",
+        max_model_bytes=request["max_model_bytes"], job_spec_sha256=spec.canonical_sha256,
+        stage_artifact_sha256=spec.stage_artifact.sha256, parent_checkpoint_sha256=spec.parent_checkpoint_artifact.sha256,
+        artifacts=load["assets"], assets=load["assets"], producer_pins=request["source_sha256"],
+        expected_backend_identity=request["backend_identity"], loaded_backend_identity=request["backend_identity"],
+        staged_bound_component_inputs_sha256=source["checkpoint_bound_component_inputs"],
+        current_bound_component_inputs_sha256=source["checkpoint_bound_component_inputs"],
+        training_input_receipt_sha256="f" * 64, checkpoint_restored=True, matched_pair=True, optimizer_steps=0)
+    loader.update(dict.fromkeys(("training_performed", "downloads_performed", "resource_granted",
+        "license_bytes_are_permission", "pretrained_quality_verified", "legal_meaning_verified", "proof_authority",
+        "convergence_proved", "corpus_admitted"), False))
+    commitment = dict(producer, source_sha256=request["source_sha256"],
+        exposure_sha256=worker._digest(inputs._reviewed_wire([])),
+        supplied_context_supported="empty_permitted_and_retrieved_only", bound_component_identity={},
+        bound_component_inputs_sha256=source["query_bound_component_inputs"],
+        checkpoint_admission_inputs_sha256=source["checkpoint_admission"],
+        checkpoint_bound_component_inputs_sha256=source["checkpoint_bound_component_inputs"])
+    if changed == "loader-device":
+        loader["device"] = "cpu"
+    elif changed == "loader-runtime":
+        loader["runtime_profile"] = "builtin-t5-gpt2-float32/v1"
+    elif changed == "loader-limit":
+        loader["max_model_bytes"] += 1
+    elif changed == "producer-device":
+        commitment["device"] = "cpu"
+    elif changed == "producer-missing-dtype":
+        commitment.pop("dtype")
+    digest = worker._digest(inputs._reviewed_wire(commitment))
+    generation = dict(schema="reviewed-decoder-source-producer-observation/v2", calls=1,
+        admission_profile=request["admission_profile"], input_commitment=commitment,
+        input_commitment_sha256=digest,
+        input_profile_id="reviewed-decoder-source-context-shared-producer/v1:" + digest)
+    generation.update(dict.fromkeys(("training_or_restore_performed", "resource_authority_granted",
+        "pretrained_quality_verified", "process_sandbox"), False))
+    evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metadata={
+        "source_generation_observation": generation, "source_generation_input_commitment_sha256": digest})
+
+    class ReachedIndependentHistory(Exception):
+        pass
+
+    def stop_at_history(request, selected, rows, manifest, **options):
+        assert selected == spec and rows == [] and manifest == {}
+        raise ReachedIndependentHistory
+
+    monkeypatch.setattr(inference, "_check_source_bound_checkpoint_history", stop_at_history)
+    error = pytest.raises(ReachedIndependentHistory) if diagnostic is None else pytest.raises(ValueError, match=diagnostic)
+    with error:
+        inference._check_source_bound_evaluation_outputs(cycle, request, {
+            "loader": loader, "generation": generation, "evaluation": evaluation})
+
+
 @pytest.mark.parametrize("damage", [None, "null", "pins-only", "extra", "role-swap", "changed-checkpoint-source"])
 def test_reviewed_inference_v12_original_owner_ack_commits_four_current_roles(tmp_path, damage):
     from copy import deepcopy
