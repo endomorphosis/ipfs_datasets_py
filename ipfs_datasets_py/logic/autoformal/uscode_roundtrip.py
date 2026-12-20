@@ -6733,9 +6733,8 @@ def main : IO Unit := do
 ''')
 
 
-def _chain_declaration(row,term,*,strategies=False,recipe="reuse"):
+def _chain_components(row,term,recipe,*,prefix=()):
     from . import uscode_definitions as defs
-    from . import legal_relational_contrast as contrast
 
     fields=parse_chain_term(term)
     q=_chain_rule(row["wording"],**{k:row[k] for k in ("kind","flags","container","grouped")})
@@ -6743,14 +6742,16 @@ def _chain_declaration(row,term,*,strategies=False,recipe="reuse"):
             and [v["mode"] for v in q["units"]]==row["modes"]
             and [v["choices"] for v in q["units"]]==row["choices"]
             and len(row["windows"])+1==len(row["modes"]),"unbound modal term")
-    parts=[row["id"],row["wording"],fields[-1]]
-    for i,mode in enumerate(row["modes"]):
-        parts.extend(v[i] for v in fields[:5])
-        parts.extend((mode,fields[6][i],",".join(contrast._CUE_READINGS[mode])))
-    parts.append(";".join(",".join(map(str,w)) for w in row["windows"]))
-    expected=defs._tsv(*parts)
+    cells=_chain_observable(fields,row["modes"])
+    require(cells[-1]==";".join(",".join(map(str,w)) for w in row["windows"]), "changed scope references")
+    expected=defs._tsv(row["id"],*prefix,*cells)
     expression=re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
     ns="Chain"+sha(wire([row["id"],term]))
+    return fields,expected,expression,ns
+
+
+def _chain_declaration(row,term,*,strategies=False,recipe="reuse"):
+    _,expected,expression,ns=_chain_components(row,term,recipe)
     lines=["namespace "+ns,"def emitted : Packet := "+expression]
     names=[]
     for name,body in _CHAIN_BODIES.items():
@@ -6759,6 +6760,171 @@ def _chain_declaration(row,term,*,strategies=False,recipe="reuse"):
             lines.extend(["theorem "+names[-1]+" "+_CHAIN_GOAL+" :=\n  "+body,"#print axioms "+names[-1]])
     lines.append("end "+ns)
     return "\n".join(lines)+"\n",["USCodeChainDecoder."+ns+"."+k for k in names],ns,expected
+
+
+def _scope_chain_source(row):
+    """Validate the original part and every proposed site before emitting a packet.
+
+    The caller must also authenticate the book and prior proof inventories.
+    A syntactically valid modal does not establish the intended clause split.
+    """
+    part, text = row["part"], row["wording"]
+    require(type(part) is list and len(part) == 9 and type(part[8]) is str
+            and all(type(x) is int and x >= 0 for x in part[:7]) and all(part[:3])
+            and row["member"] in source.member_names()
+            and row["id"] == row["source"] == f'{row["member"]}:{part[0]}:{part[5]}'
+            and row["offset"] == part[5] and row["flags"] == part[6]
+            and row["kind"] == part[7] and row["normalized"] == text == "".join(part[8:11])
+            and sha(text.encode()) == row["source_sha256"] and type(row["grouped"]) is bool,
+            "unbound chain occurrence")
+    proposal = _chain_rule(text, **{k:row[k] for k in ("kind","flags","container","grouped")})
+    units = proposal["units"]
+    require(type(row["arity"]) is int and row["arity"] == len(units)
+            and wire(row["positions"]) == wire(proposal["positions"])
+            and row["assumptions"] == proposal["assumptions"]
+            and row["modes"] == [u["mode"] for u in units]
+            and row["choices"] == [u["choices"] for u in units]
+            and row["ambiguous"] is any(len(c)>1 for c in row["choices"])
+            and row["term"] == chain_term(_chain_fields(text, proposal)), "different chain hypothesis")
+    cells = _chain_observable(parse_chain_term(row["term"]),row["modes"])
+    require(len(row["windows"]) == len(units)-1 and all(
+                type(w) is list and all(type(i) is int for i in w) for w in row["windows"])
+            and cells[-1]==";".join(",".join(map(str,w)) for w in row["windows"]),
+            "changed chain alternatives")
+    (parent,) = row["parents"]
+    require(parent["block"] == part[0] and parent.get("split") == row["split"]
+            and (row["split"] is None or row["split"] in _OPERATIONS)
+            and (row["split"] in _OPERATIONS) == (parent["result"]=="unique_literal")
+            and ("parent" in parent) == (row["split"] is not None), "different chain parent")
+    return proposal
+
+
+def bind_scope_chain_prediction(row, forecast):
+    """Bind an unassisted decode and a possible recovery to distinct evidence fields."""
+    text, expected = row["wording"], row["term"]
+    require(forecast["id"]==row["id"] and forecast["row_sha256"]==sha(wire(row))
+            and row["origin"] in ("original","census","additional"), "different chain enrollment")
+    _scope_chain_source(row)
+    observations = forecast["observations"]
+    require(type(observations) is dict and set(observations) <=
+            {"encode","decode","through_lean","through_prose"} and all(
+                all(o.get(k) is False for k in ("teacher_forcing","target_access","fallback_used"))
+                and o.get("status") in ("generated", "invalid_prediction", "invalid_or_incomplete_output",
+                                        "unsupported_input") for o in observations.values()),
+            "unexpected chain generation")
+    term, forward, reverse, left, right = _modal_cycle(observations,text,expected)
+    checks = dict(forward=forward, reverse=reverse, both=forward and reverse,
+                  through_lean=left, through_prose=right)
+    status = ("match" if forward else inspect_chain_prediction(text,term)["status"]
+              if term else observations["encode"]["status"])
+    require(wire(checks)==wire(forecast["checks"]) and status==forecast["status"]
+            and inspect_chain_prediction(text,expected)["supported"], "changed chain result")
+    # A lexical pass can preserve the text while moving an argument or an edge.
+    return dict(id=row["id"], row_sha256=forecast["row_sha256"], forecast_sha256=sha(wire(forecast)),
+                source_sha256=row["source_sha256"], term_sha256=sha(expected.encode()),
+                origin="prediction" if forward else "rule", proposal=row["origin"], status=status,
+                scope_mismatch=status=="supported", cycle_without_relation=left and not forward,
+                checks=checks, split=row["split"], alternatives=row["choices"], windows=row["windows"],
+                assumptions=row["assumptions"], prior_assumptions=row["prior_assumptions"],
+                prior_item_sha256=row["prior_item_sha256"], prior_observed_sha256=row["prior_observed_sha256"],
+                prior_data_sha256=row["prior_data_sha256"], meaning_selected=False, training_allowed=False,
+                governing_attachment_verified=False, source_semantics_verified=False)
+
+
+_SCOPE_CHAIN_THEOREMS = r"""
+-- Activation is supplied separately. Neither a common actor nor a common
+-- conduct follows just from seeing the same string in two source spans.
+def Admitted (p : Packet) (active : Prop) (i : Interpretation E A)
+    (x : E) (t n : Nat) (k : String) : Prop := active ∧ p.support i x t n k
+
+theorem activeReading (p : Packet) (i : Interpretation E A) (x : E) (t n : Nat)
+    (k : String) (live : Prop) (r : Reading) (h : live) (hr : r ∈ p.readings n)
+    (holds : actionClaim i x t k r) : Admitted p live i x t n k :=
+  ⟨h,r,hr,holds⟩
+
+theorem noInactiveEvidence (p : Packet) (i : Interpretation E A) (x : E) (t n : Nat)
+    (k : String) (live : Prop) (off : ¬ live) : ¬ Admitted p live i x t n k :=
+  fun h => off h.1
+
+theorem conflictAt (p q : Packet) (i : Interpretation E A) (x : E) (t n m : Nat)
+    (k : String) (live other : Prop)
+    (conflict : ∀ a ∈ p.readings n, ∀ b ∈ q.readings m,
+       actionClaim i x t k a → ¬ actionClaim i x t k b) :
+    ¬ (Admitted p live i x t n k ∧ Admitted q other i x t m k) :=
+  fun ⟨⟨_,a,ha,left⟩,⟨_,b,hb,right⟩⟩ => conflict a ha b hb left right
+
+theorem dutyAndNoDuty (i : Interpretation E A) (x : E) (t : Nat) (k : String) :
+    ¬ (actionClaim i x t k .required ∧ actionClaim i x t k .noDuty) :=
+  fun h => h.2 h.1
+
+theorem permitAndNoPermission (i : Interpretation E A) (x : E) (t : Nat) (k : String) :
+    ¬ (actionClaim i x t k .allowed ∧ actionClaim i x t k .noPermission) :=
+  fun h => h.2 h.1
+"""
+
+
+def _scope_chain_library():
+    name = "USCodeChainDecoder"
+    extra = [name+"."+k for k in re.findall(r"^theorem (\w+)",_SCOPE_CHAIN_THEOREMS,re.M)]
+    paths = {k:name+".lean" for k in (name+".common", name+".incompatible", *extra)}
+    return dict(module=name, source=_CHAIN_LEAN+_SCOPE_CHAIN_THEOREMS+
+                "".join("#print axioms "+k+"\n" for k in extra)+"end "+name+"\n", paths=paths)
+
+
+def _scope_chain_unit(rows, number, *, recipe="reuse", strategies=False):
+    """Use the prior modal decoder and recheck the entire interleaved reading table in Lean."""
+    require(type(number) is int and 0 < number < 10000 and type(strategies) is bool
+            and 1 <= len(rows) <= 512 and recipe in _CHAIN_BODIES, "invalid chain module")
+    name = f"USCodeScopeChain{number:04d}"
+    lines = ["import USCode","import USCodeChainDecoder","namespace "+name,
+             "open USCodeBody USCodeChainDecoder USCodeConjunctions LegalRelationalAstPreservation",
+             "set_option autoImplicit false"]
+    paths, packets, observations, locations, seen = {}, [], [], [], set()
+    for row in rows:
+        _scope_chain_source(row)
+        key, term = row["id"], row["term"]
+        require(key not in seen, "duplicate chain occurrence")
+        seen.add(key)
+        offsets = [*row["part"][1:5],row["flags"],row["kind"]]
+        _, expected, expression, ns = _chain_components(row,term,recipe,prefix=offsets)
+        declaration = "def emitted : Packet := "+expression
+        require(_emitted_term("chain",declaration)==term, "changed chain spelling")
+        lines.extend(["namespace "+ns,declaration])
+        locations.append(dict(id=key,module=name,namespace=ns,line=len(lines),
+                              source_sha256=row["source_sha256"],term_sha256=sha(term.encode()),
+                              readback_sha256=sha(expected)))
+        names = []
+        for j,choices in enumerate(row["choices"]):
+            choices = "["+", ".join("."+v for v in choices)+"]"
+            names.append("options"+str(j))
+            lines.append(f"theorem options{j} : emitted.readings {j} = {choices} := rfl")
+        for k,body in _CHAIN_BODIES.items():
+            if strategies or k==recipe:
+                names.append(k)
+                lines.extend(("theorem "+k+" "+_CHAIN_GOAL+" :=\n  "+body).splitlines())
+        lines.append("end "+ns)
+        for k in names:
+            theorem = name+"."+ns+"."+k
+            paths[theorem] = name+".lean"
+            lines.append("#print axioms "+theorem)
+        head = "["+", ".join(_list_literal(str(v)) for v in (key,*offsets))+"]"
+        packets.append("("+head+", "+ns+".emitted)")
+        observations.append(expected)
+    lines.extend(["def packets : Array (List String × Packet) := #["+",\n  ".join(packets)+"]",
+                  "end "+name,""])
+    reader = _chain_decoder_readback().split("def main :")[0]
+    reader = "import "+name+"\nopen "+name+"\n"+reader.partition("\n")[2]+r"""
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (key,p) in packets do
+      let some cells := observed p | throw (IO.userError "unreadable chain")
+      h.putStrLn (String.intercalate "\t" (key ++ cells))
+  IO.println "checked modal sites"
+"""
+    require(len(paths)==sum(len(row["choices"]) for row in rows)+len(rows)*(2 if strategies else 1),
+            "missing chain checks")
+    return dict(module=name,source="\n".join(lines),paths=paths,reader=reader,
+                expected=b"".join(observations),locations=locations,message="checked modal sites\n")
 
 
 def _chain_module(rows,forecasts,*,strategies=False,recipe="reuse"):
@@ -12885,6 +13051,31 @@ def read_single_modal_pairs(directory, *, manifest_sha256, partitions, split, op
     return rows
 
 
+def _modal_cycle(observations, text, expected):
+    """Recheck both directions and cycles. The two inputs are independent."""
+    def value(key, source_value):
+        if not source_value:
+            require(key not in observations, "no output for this cycle input")
+            return None
+        record = observations[key]
+        predicted = record.get("value")
+        require(record["input_sha256"] == sha(source_value.encode())
+                and record["generated"] is (record["status"]=="generated") is bool(predicted)
+                and (predicted is None or type(predicted) is str and predicted)
+                and not any(record.get(k, False) is not False
+                            for k in ("target_access", "teacher_forcing", "fallback_used")),
+                "unbound single modal prediction or chain")
+        return predicted
+
+    term, wording = value("encode", text), value("decode", expected)
+    left, right = value("through_lean", term), value("through_prose", wording)
+    forward, reverse = term == expected, wording == text
+    require((not forward or observations["through_lean"] == observations["decode"])
+            and (not reverse or observations["through_prose"] == observations["encode"]),
+            "different response to identical cycle input")
+    return term, forward, reverse, left == text, right == expected
+
+
 def bind_single_modal_prediction(item, forecast):
     """Join a raw two-way decode to one enrolled occurrence before dispatch to Lean.
 
@@ -12900,30 +13091,11 @@ def bind_single_modal_prediction(item, forecast):
             and row["member"] in source.member_names() and row["id"] == row["source"]
             and type(observations) is dict, "changed single modal enrollment")
 
-    def value(key, source_value):
-        if not source_value:
-            require(key not in observations, "no output for this cycle input")
-            return None
-        record = observations[key]
-        predicted = record.get("value")
-        require(record["input_sha256"] == sha(source_value.encode())
-                and record["generated"] is (record["status"]=="generated") is bool(predicted)
-                and (predicted is None or type(predicted) is str and predicted)
-                and not any(record.get(k, False) is not False
-                            for k in ("target_access", "teacher_forcing", "fallback_used")),
-                "unbound single modal prediction")
-        return predicted
-
-    term, wording = value("encode", text), value("decode", expected)
-    left, right = value("through_lean", term), value("through_prose", wording)
-    forward, reverse = term == expected, wording == text
-    require((not forward or observations["through_lean"] == observations["decode"])
-            and (not reverse or observations["through_prose"] == observations["encode"]),
-            "different response to identical cycle input")
+    term, forward, reverse, through_lean, through_prose = _modal_cycle(observations,text,expected)
     checks = dict(forward=forward, reverse=reverse, both=forward and reverse,
-                  through_lean=left==text, through_prose=right==expected,
+                  through_lean=through_lean, through_prose=through_prose,
                   spelling=bool(term and chain_prose(term)==text),
-                  cycle_without_force=left==text and not forward)
+                  cycle_without_force=through_lean and not forward)
     status = (inspect_single_modal_prediction(text,term,flags=row["part"][6])["status"]
               if term else observations["encode"]["status"])
     require((status=="supported") is forward and forecast["status"] == status

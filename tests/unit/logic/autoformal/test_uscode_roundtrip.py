@@ -2121,6 +2121,83 @@ def test_quantity_arity_schedule_preserves_pair_budget_and_forbids_reserved_role
         p._quantity_schedule([dict(rows[0],split="holdout")],"arity")
 
 
+def _scope_chain_case():
+    text = "The clerk may file a report and shall retain it."
+    item = p._chain_rule(text, kind="s",flags=0,container="content",grouped=False)
+    item.update(id="usc01.xml:42:0",member="usc01.xml",parent={"result":"repeated_literal","block":42},
+                excerpt={"text":text},windows=[{"indices":[]}],container="content",
+                kind="s",group="",flags=0,offset=0)
+    row = p._chain_entry(item,b"observation")
+    row.update(part=[42,84,25,10,12,0,0,"s",text], source_sha256=p.sha(text.encode()),
+               origin="census", prior_assumptions=item["assumptions"],positions=item["positions"],
+               prior_item_sha256=p.sha(b"item"), prior_data_sha256=p.sha(b"data"),
+               prior_observed_sha256=p.sha(b"observation"))
+    cells = p._chain_observable(p.parse_chain_term(row["term"]),row["modes"])
+    row["windows"] = [list(map(int,cells[-1].split(",")))]
+    return row
+
+
+def _scope_chain_forecast(row,term):
+    def observation(x,y):
+        return dict(generated=True,input_sha256=p.sha(x.encode()),value=y,status="generated",
+                    target_access=False,teacher_forcing=False,fallback_used=False)
+    text = row["wording"]
+    a = observation(text,term)
+    b = observation(row["term"],text)
+    forward = term==row["term"]
+    return dict(id=row["id"],row_sha256=p.sha(p.wire(row)),
+                observations=dict(encode=a,decode=b,through_lean=observation(term,text),through_prose=a),
+                checks=dict(forward=forward,reverse=True,both=forward,through_lean=True,through_prose=forward),
+                status="match" if forward else p.inspect_chain_prediction(text,term)["status"])
+
+
+def test_scope_chain_reopens_unassisted_cycle_and_preserves_a_changed_edge():
+    row = _scope_chain_case()
+    exact = _scope_chain_forecast(row,row["term"])
+    link = p.bind_scope_chain_prediction(row,exact)
+    assert link["origin"]=="prediction" and not link["meaning_selected"] and not link["training_allowed"]
+    fields = p.parse_chain_term(row["term"])
+    fields[6][0] = "unsplit"
+    fields[4][1] = "parameter"
+    different = p.chain_term(fields)
+    assert different!=row["term"] and p.chain_prose(different)==row["wording"]
+    alternate = _scope_chain_forecast(row,different)
+    recovered = p.bind_scope_chain_prediction(row,alternate)
+    assert recovered["scope_mismatch"] and recovered["cycle_without_relation"]
+    assert not recovered["checks"]["forward"] and recovered["origin"]=="rule"
+    assert recovered["term_sha256"]==link["term_sha256"]
+    wrong = deepcopy(alternate)
+    wrong["checks"]["both"]=True
+    with pytest.raises(ValueError):
+        p.bind_scope_chain_prediction(row,wrong)
+    for k,v in (("input_sha256","0"*64),("teacher_forcing",True),("fallback_used",True),
+                ("target_access",True),("status","unknown")):
+        obs=deepcopy(exact)
+        obs["observations"]["encode"][k]=v
+        with pytest.raises(ValueError):
+            p.bind_scope_chain_prediction(row,obs)
+
+
+def test_scope_chain_checks_addresses_all_readings_and_lean_locations():
+    row = _scope_chain_case()
+    library = p._scope_chain_library()
+    assert len(library["paths"])==7
+    assert "USCodeChainDecoder.conflictAt" in library["paths"]
+    unit = p._scope_chain_unit([row],1,strategies=True)
+    loc, = unit["locations"]
+    assert len(unit["paths"])==4 and loc["readback_sha256"]==p.sha(unit["expected"])
+    assert unit["expected"].startswith(b"usc01.xml:42:0\t84\t25\t10\t12\t0\ts\t")
+    assert p._emitted_term("chain",unit["source"].splitlines()[loc["line"]-1])==row["term"]
+    assert "checked modal sites" in unit["reader"]
+    with pytest.raises(ValueError):
+        p._scope_chain_unit([row,row],1)
+    for k,v in (("windows",[[0]]),("positions",{}),("assumptions",[]),("offset",1),
+                ("kind","f"),("arity",True),("choices",[["noDuty"],["required"]]),
+                ("source_sha256",p.sha(b"other")),("part",[*row["part"][:-1],"different"])):
+        with pytest.raises(ValueError):
+            p._scope_chain_unit([dict(row,**{k:v})],1)
+
+
 def _two_sites(text):
     proposal=p._chain_rule(text)
     fields=p._chain_fields(text,proposal)
