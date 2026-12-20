@@ -32,6 +32,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     SUBJECT_EXCEPTION_UNREPRESENTED,
     _opaque_quoted_view,
     modal_predicate_blockers,
+    passive_by_has_non_actor,
     subject_exception_boundary_view,
     subject_exception_spans,
 )
@@ -6571,7 +6572,7 @@ def _split_leading_complex_mental_state(action: str) -> tuple[str, str]:
 
 def _normalize_passive_clause(subject_text: str, action_text: str) -> tuple[str, str]:
     match = _PASSIVE_BY_RE.match(action_text or "")
-    if not match:
+    if not match or passive_by_has_non_actor(action_text):
         return subject_text, action_text
     participle = match.group(1).lower()
     agent = _clean_phrase(match.group(2))
@@ -6731,6 +6732,7 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
     if norm_type in {"obligation", "permission", "prohibition"}:
         warnings.extend(modal_predicate_blockers(
             element.get("text"), field_spans=element.get("field_spans"), action=element.get("action"),
+            support_span=element.get("support_span"),
         ))
         warnings.extend(duration_blockers(
             element.get("text"), element.get("support_span"), element.get("field_spans"),

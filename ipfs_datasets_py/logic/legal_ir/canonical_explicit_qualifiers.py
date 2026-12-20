@@ -83,7 +83,7 @@ def explicit_qualifier_configuration(profile=PROFILE):
             "atom_spelling": "lowercase_ascii_alphanumeric_underscore",
             "reserved_atom_words": sorted(_RESERVED),
             "case_and_whitespace": "ascii_case_insensitive_whitespace_collapse",
-            "modal_surfaces": dict(_modal_surfaces(profile)), "source_guard": "source-only-attributed-pronoun-pattern/v1",
+            "modal_surfaces": dict(_modal_surfaces(profile)), "source_guard": "source-only-attributed-pronoun-and-passive-role-pattern/v2",
             "max_source_chars": MAX_SOURCE_CHARS, "max_vocabulary_atoms_per_slot": MAX_VOCABULARY_ATOMS,
             "max_parse_attempts": MAX_PARSE_ATTEMPTS, "partial_projection": False,
             "fallback_allowed": False, "model_calls": 0, "native_proof": False,

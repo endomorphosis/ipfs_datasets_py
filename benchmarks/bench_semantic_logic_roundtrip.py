@@ -1648,6 +1648,7 @@ def run_leanstral_cycle(
     nlp: Any | None = None,
     oracle_l1: bool = False,
 ) -> dict[str, Any]:
+    started = time.perf_counter()
     method = (
         "leanstral_oracle_reverse"
         if oracle_l1
@@ -1662,35 +1663,48 @@ def run_leanstral_cycle(
         l1 = encoded.value
         forward_seconds = encoded.elapsed_seconds
         receipts.append({"operation": "encode", **encoded.metadata})
-    realized = _leanstral_realize(client, case, l1)
-    receipts.append({"operation": "realize", **realized.metadata})
-    reencoded = _leanstral_encode(client, case, realized.value, nlp=nlp)
-    receipts.append({"operation": "reencode", **reencoded.metadata})
-    l2 = reencoded.value
-    total_seconds = forward_seconds + realized.elapsed_seconds + reencoded.elapsed_seconds
-    return {
-        "status": "success",
+    timing = {"forward_seconds": round(forward_seconds, 9)}
+    arm = {
         "translator": method,
         "shared_model_resource": "leanstral-119b-one-slot",
         "source_withheld_from_realizer": True,
         "oracle_l1": oracle_l1,
         "l1": l1,
         "l1_cid": cid_for_dag_json(l1),
-        "realization": realized.value,
-        "realization_cid": cid_for_bytes(realized.value.encode("utf-8")),
+        "forward_vs_gold": compare_semantic_ir(case["gold_ir"], l1),
+        "timing": timing,
+        "receipts": receipts,
+    }
+    failure_stage = "realize"
+    try:
+        realized = _leanstral_realize(client, case, l1)
+        receipts.append({"operation": "realize", **realized.metadata})
+        timing["realize_seconds"] = round(realized.elapsed_seconds, 9)
+        arm.update(
+            realization=realized.value,
+            realization_cid=cid_for_bytes(realized.value.encode("utf-8")),
+            source_copy=source_copy_metrics(str(case["source_text"]), realized.value),
+        )
+        failure_stage = "reencode"
+        reencoded = _leanstral_encode(client, case, realized.value, nlp=nlp)
+    except Exception as exc:
+        failure = _arm_failure(method, exc, started)
+        failure["timing"].update(timing)
+        return {**arm, **failure, "failure_stage": failure_stage}
+
+    receipts.append({"operation": "reencode", **reencoded.metadata})
+    l2 = reencoded.value
+    timing.update(
+        recompile_seconds=round(reencoded.elapsed_seconds, 9),
+        total_seconds=round(forward_seconds + realized.elapsed_seconds + reencoded.elapsed_seconds, 9),
+    )
+    return {
+        **arm,
+        "status": "success",
         "l2": l2,
         "l2_cid": cid_for_dag_json(l2),
-        "forward_vs_gold": compare_semantic_ir(case["gold_ir"], l1),
         "cycle_l1_vs_l2": compare_semantic_ir(l1, l2),
         "end_to_end_vs_gold": compare_semantic_ir(case["gold_ir"], l2),
-        "source_copy": source_copy_metrics(str(case["source_text"]), realized.value),
-        "timing": {
-            "forward_seconds": round(forward_seconds, 9),
-            "realize_seconds": round(realized.elapsed_seconds, 9),
-            "recompile_seconds": round(reencoded.elapsed_seconds, 9),
-            "total_seconds": round(total_seconds, 9),
-        },
-        "receipts": receipts,
     }
 
 
@@ -2153,18 +2167,22 @@ def attach_validators(
     return {"status": "success"}
 
 
+def _arm_failure(translator: str, exc: Exception, started: float) -> dict[str, Any]:
+    return {
+        "status": "failed",
+        "translator": translator,
+        "failure_type": type(exc).__name__,
+        "failure_detail": _clean_text(exc)[:1000],
+        "timing": {"total_seconds": round(time.perf_counter() - started, 9)},
+    }
+
+
 def _safe_arm(function: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
     started = time.perf_counter()
     try:
         return function(*args, **kwargs)
     except Exception as exc:
-        return {
-            "status": "failed",
-            "translator": getattr(function, "__name__", "unknown"),
-            "failure_type": type(exc).__name__,
-            "failure_detail": _clean_text(exc)[:1000],
-            "timing": {"total_seconds": round(time.perf_counter() - started, 9)},
-        }
+        return _arm_failure(getattr(function, "__name__", "unknown"), exc, started)
 
 
 def attach_validators_safely(
@@ -2303,15 +2321,22 @@ def _observed_arm_wall_time(records: Sequence[Mapping[str, Any]]) -> dict[str, A
 
 def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     successful = [record for record in records if record.get("status") == "success"]
+    forward_observed = [
+        record for record in records
+        if record.get("status") == "success"
+        or (record.get("status") == "failed" and isinstance(record.get("forward_vs_gold"), Mapping))
+    ]
     l1_covered = [
         record
-        for record in successful
+        for record in forward_observed
         if isinstance(record.get("l1"), Mapping) and bool(record["l1"].get("rules"))
     ]
     l1_and_l2_covered = [
         record
         for record in l1_covered
-        if isinstance(record.get("l2"), Mapping) and bool(record["l2"].get("rules"))
+        if record.get("status") == "success"
+        and isinstance(record.get("l2"), Mapping)
+        and bool(record["l2"].get("rules"))
     ]
     forward_count = sum(record.get("oracle_l1") is not True for record in l1_covered)
     oracle_reverse_count = sum(record.get("oracle_l1") is True for record in l1_and_l2_covered)
@@ -2330,8 +2355,10 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
                 result.append(float(value))
         return result
 
-    def conditional_mean(path: tuple[str, ...]) -> float | None:
-        found = values(successful, path)
+    def conditional_mean(
+        source: Sequence[Mapping[str, Any]], path: tuple[str, ...],
+    ) -> float | None:
+        found = values(source, path)
         return round(sum(found) / len(found), 9) if found else None
 
     def all_case_mean(path: tuple[str, ...], *, missing_value: float) -> float | None:
@@ -2394,13 +2421,13 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
             ("end_to_end_vs_gold", "semantic_loss"), missing_value=1.0
         ),
         "conditional_mean_forward_semantic_score": conditional_mean(
-            ("forward_vs_gold", "semantic_score")
+            forward_observed, ("forward_vs_gold", "semantic_score")
         ),
         "conditional_mean_cycle_semantic_score": conditional_mean(
-            ("cycle_l1_vs_l2", "semantic_score")
+            successful, ("cycle_l1_vs_l2", "semantic_score")
         ),
         "conditional_mean_end_to_end_semantic_score": conditional_mean(
-            ("end_to_end_vs_gold", "semantic_score")
+            successful, ("end_to_end_vs_gold", "semantic_score")
         ),
         **_observed_arm_wall_time(records),
         "timing_scope": "arm_reported_wall_time_on_executed_cases",
@@ -2474,7 +2501,7 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
         "",
         (
             "The scores average comparisons over all cases, with zero for "
-            "failed or missing cases. Source coverage uses L1 translated from "
+            "missing comparisons. Source coverage uses L1 translated from "
             "the source. Oracle reverse coverage uses supplied gold L1 and a "
             "nonempty L2."
         ),

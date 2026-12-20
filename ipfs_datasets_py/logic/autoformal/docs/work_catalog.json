@@ -11841,7 +11841,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-20T08:10:29+00:00",
+  "last_updated_at_utc": "2026-12-20T10:21:47+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -28012,8 +28012,8 @@
             "sha256": "61d76f557c1e04017d17a137062cebf7f3c502c0eab580d2d354cd56ecd8358a"
           },
           "uses": [
-            "10 USC \u00a77213",
-            "10 USC \u00a77214"
+            "10 USC §7213",
+            "10 USC §7214"
           ]
         },
         "evidence_ordinal": 523,
@@ -42670,6 +42670,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "LIR-20. Signed single-component V3 TRAIN replay at the decoder producer and existing V8 aggregate request shape. Local fictional cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 784,
+      "id": "legalir-passive-roles-and-reviewed-measurements-20261220",
+      "observed_bytes": 3088,
+      "observed_sha256": "7cdc69cdd41df21e6702679c74a462bdf119a816b56ef4b79e4bd5719960f4f6",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase36-passive-role-659e15ed-IdOkpcYy/publication/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-14, LIR-20 and LIR-23. Passive roles, same-query governing definitions, complete decoder payload evidence, and forward observations on failed round trips. Local fictional and controlled fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

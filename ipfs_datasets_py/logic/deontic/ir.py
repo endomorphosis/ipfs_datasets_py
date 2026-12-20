@@ -3638,6 +3638,7 @@ class LegalNormIR:
         return modal_predicate_blockers(
             self.source_text if operative else None, field_spans=self.field_spans,
             action=self.action if operative else None, warnings=self.quality.parser_warnings,
+            support_span=self.support_span.to_list(),
         )
 
     @property

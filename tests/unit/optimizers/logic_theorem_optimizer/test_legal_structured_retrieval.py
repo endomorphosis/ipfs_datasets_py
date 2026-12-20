@@ -466,6 +466,7 @@ def rich_case(rich_fixture_owners):
     torch = pytest.importorskip("torch")
     owner, query_owner = rich_fixture_owners
     original = owner.fixtures.reviewed_pair_fixture_v2()
+    _enroll_unindexed_governing_definitions(owner, original, "v2")
     case, query, lane, expected = query_owner._reviewed_structural_query_fixture(owner, original)
     args, inputs = owner.reviewed_mask_arguments_v2(case)
     original_threads = torch.get_num_threads()
@@ -748,6 +749,7 @@ def test_rich_candidate_reports_checkpoint_declared_historical_training_exposure
         lineage_group_id="fixture:reviewed-other-act-lineage",
         sample_id_prefix="sample:other-act-v1:", ledger_id="fixture:other-reviewed-pairs",
     )
+    _enroll_unindexed_governing_definitions(owner, current, "v2")
     historical_query = {"id": "query:historical-train-source", "source_text": source_text,
                         "split_sample_id": "sample:historical-train-source"}
     case, query, lane, expected = query_owner._reviewed_structural_query_fixture(
@@ -1008,6 +1010,81 @@ def test_rich_v3_candidate_preserves_indexed_definition_mixed_AST_and_source(ric
     assert any(e["relational_profile"] == "authored-many-sorted-relational-deontic/v1" for e in examples)
     assert structured.validate_reviewed_rich_context_candidates_v3(result, *args,
         expected_candidate_sha256=structured.joint.checkpoint_digest(result), **inputs) == result
+
+
+@pytest.mark.parametrize("selection", ["definition-example", "definition-and-use", "nested-definition"])
+def test_rich_v3_distinguishes_definition_examples_from_bodies_governing_selected_uses(
+        rich_fixture_owners, monkeypatch, selection):
+    owner, query_owner = rich_fixture_owners
+    if selection == "nested-definition":
+        from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+        from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
+
+        norm_case = mixed.mixed_base.__wrapped__(admission, None)
+        dependent, parent = mixed._reviewed_two_definition_fixture(norm_case, recursive=False)
+        norm_case["preparation"] = mixed.prepare(admission, norm_case)
+        mixed.refresh_signed_reviews(norm_case, admission)
+        examples = tuple(splits.LegalIRSplitExample.from_sample({
+            "sample_id": unit["unit_id"], "source_text": unit["occurrence"]["span_text"],
+            "lineage_group_id": "fixture:nested-definition-training",
+            "jurisdiction": norm_case["declaration"]["governing_context"]["jurisdiction"],
+        }) for unit in norm_case["declaration"]["units"])
+        manifest = splits.LegalIRSplitManifest(examples=examples,
+            assignments={example.sample_id: "train" for example in examples}, config_digest="c" * 64).to_dict()
+        original = owner.fixtures.reviewed_pair_fixture_v3(
+            reviewed_norm_case=norm_case, include_definition=True, shared_split_manifest=manifest,
+            sample_ids_by_unit={example.sample_id: example.sample_id for example in examples})
+    else:
+        original = owner.fixtures.reviewed_pair_fixture_v3(include_definition=True)
+    case, query_row, lane, expected = query_owner._reviewed_structural_query_fixture(
+        owner, original, admission_version="v3")
+    pairs, replay = owner.reviewed_mask_arguments_v2(case)
+    current = owner.subject.compile_reviewed_train_relation_masks_v3(*pairs, **replay)
+    checkpoint = {"schema": structured.joint._reviewed_contract("v3")["schema"], "training_handoff": current}
+    retriever = object.__new__(structured.joint.ReviewedLegalJointRetriever)
+    retriever._checkpoint = checkpoint
+    args, inputs = _rich_call_arguments((owner, case, query_row, lane, expected, retriever), version="v3")
+    units = {unit["unit_id"]: unit for entry in replay["preparation_inputs"]["endpoint_admissions"].values()
+             for unit in entry["report"]["units"]}
+    if selection == "nested-definition":
+        selected_units = [parent["unit_id"], dependent["unit_id"]]
+        assert [units[key]["kind"] for key in selected_units] == ["definition", "definition"]
+        assert any(edge["definition_unit_id"] == parent["unit_id"]
+                   and edge["use_unit_id"] == dependent["unit_id"] and edge["applicability"] == "governing"
+                   for edge in units[dependent["unit_id"]]["canonical_ir"]["definition_uses"])
+    else:
+        definition, = [unit for unit in units.values() if unit["kind"] == "definition"]
+        selected_units = [definition["unit_id"]]
+        if selection == "definition-and-use":
+            use = next(unit for unit in units.values() if any(
+                edge["definition_unit_id"] == definition["unit_id"] and edge["use_unit_id"] == unit["unit_id"]
+                for edge in unit["canonical_ir"]["definition_uses"]))
+            selected_units.append(use["unit_id"])
+    selected = [next(endpoint for endpoint in current["formal_endpoints"] if endpoint["unit_id"] == unit_id)
+                for unit_id in selected_units]
+    inputs["retrieval_inputs"].update(top_k=len(selected), mode="lexical")
+    # Reuse the complete signed TRAIN fixtures with a fixed ordered selection.
+    # No model or optimizer is needed to check the resulting evidence.
+    def rank_selected(self, query_rows, *args, **kwargs):
+        assert self is retriever and query_rows == [query_row]
+        return {"current_index_handoff_sha256": structured.joint.checkpoint_digest(current),
+                "checkpoint_sha256": structured.joint.checkpoint_digest(checkpoint), "model_forward_executed": False,
+                "rows": [{"id": query_row["id"], "status": "retrieved",
+                    "source_sha256": hashlib.sha256(query_row["source_text"].encode()).hexdigest(),
+                    "split_sample_id": query_row["split_sample_id"], "source_exposure_group": "fictional-query",
+                    "query_input_sha256": lane["rows"][0]["input_sha256"],
+                    "retrieved_ids": [endpoint["id"] for endpoint in selected],
+                    "retrieved_endpoint_refs": selected, "weights": [1.0 / len(selected)] * len(selected)}]}
+
+    monkeypatch.setattr(type(retriever), "retrieve", rank_selected)
+    result = structured.build_reviewed_rich_context_candidates_v3(*args, **inputs)
+    assert [example["unit_id"] for example in result["rows"][0]["examples"]] == selected_units
+    assert result["selected_definition_unit_refs"] == [
+        {"admission_id": selected[0]["admission_id"], "unit_id": unit_id}
+        for unit_id in sorted(selected_units) if units[unit_id]["kind"] == "definition"]
+    assert result["governing_definition_bodies_supplied"] is (selection != "definition-example")
+    assert result["controlling_authority_selected"] is result["legal_applicability_verified"] is False
 
 
 @pytest.mark.parametrize("direction", ["v3-to-v2", "v2-to-v3"])

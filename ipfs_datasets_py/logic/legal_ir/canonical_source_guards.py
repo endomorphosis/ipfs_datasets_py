@@ -101,7 +101,18 @@ _NESTED_MODAL_PREDICATE = re.compile(
     re.IGNORECASE,
 )
 UNREPRESENTED_PERFECT_MODAL_PREDICATE = "unrepresented_perfect_modal_predicate"
+UNREPRESENTED_PASSIVE_BY_PHRASE = "unrepresented_passive_by_phrase"
+_PASSIVE_NON_ACTOR_BY = re.compile(
+    r"\s*(?:not\s+)?be\s+(?:[a-z]+ed|sent|made|paid|given|kept|held|written|shown|done)\s+by\s+"
+    r"(?:(?:(?:certified|registered|first[- ]class|postal)\s+)?mail|e-?mail|fax|facsimile"
+    r"|hand(?:\s+delivery)?|personal\s+delivery|(?:electronic|facsimile)\s+transmission"
+    r"|(?:the\s+)?(?:deadline|close\s+of\s+business|end\s+of\s+the\s+(?:day|week|month|quarter|year))"
+    r"|noon|midnight|(?:[01]?[0-9]|2[0-3])(?::[0-5][0-9])?(?:\s*[ap](?:\.?m\.?)?)?)"
+    r"(?=\s*(?:[.,;:!?]|$)|\s+(?:and|or|if|when|unless|before|after|within|as|on|to)\b)",
+    re.IGNORECASE,
+)
 MODAL_PREDICATE_BLOCKER_MESSAGES = {
+    UNREPRESENTED_PASSIVE_BY_PHRASE: "A filing method or deadline cannot supply the actor of a passive rule.",
     UNREPRESENTED_PERFECT_MODAL_PREDICATE: "A modal over prior completion needs a separate interpretation.",
     NESTED_MODAL_PREDICATE_UNREPRESENTED: "The flat profile cannot capture the scope of a modality inside another modality.",
     UNREPRESENTED_DEEMED_PREDICATE: "A deeming clause cannot be represented as an ordinary action under this modal.",
@@ -152,6 +163,7 @@ _REPORTING = (rf"(?:told|tells|informed|informs|notified|notifies|reminded|remin
 _MODAL = (rf"(?:must|shall|may|cannot|can{_SPACE}not|"
           rf"(?:is|are){_SPACE}(?:required|obligated|allowed|permitted){_SPACE}to|"
           rf"(?:is|are){_SPACE}prohibited{_SPACE}from)")
+_SELECTED_MODAL_CUE = re.compile(rf"\b{_MODAL}\b", re.IGNORECASE)
 _ATTRIBUTED = re.compile(
     rf"(?:\A|(?<=[.!?;:,\n]))[^\S\r\n]*"
     rf"(?P<speaker>{_PARTICIPANT}){_SPACE}(?P<reporting>{_REPORTING}){_SPACE}"
@@ -858,12 +870,42 @@ def has_unrepresented_perfect_modal_predicate(
     return any(_verbal_perfect_at(" " + item, 0, len(item) + 1) for item in _observed_actions(action))
 
 
+def passive_by_has_non_actor(action: str) -> bool:
+    """Identify a directly attached method or deadline instead of an agent."""
+    return _PASSIVE_NON_ACTOR_BY.match(action) is not None
+
+
+def _has_unrepresented_passive_by_phrase(
+    source_text: object, *, field_spans: object, action: object, support_span: object,
+) -> bool:
+    if isinstance(source_text, str):
+        length = len(source_text)
+        modal = _local_span(field_spans.get("modal"), length) if isinstance(field_spans, Mapping) else None
+        support = _local_span(support_span, length)
+        if modal is not None:
+            starts = (modal[1],)
+        elif support is not None:
+            # Older normalized actions may already have lost the by phrase.
+            starts = (cue.end() for cue in _SELECTED_MODAL_CUE.finditer(source_text, *support))
+        else:
+            starts = ()
+        quoted = None
+        for start in starts:
+            match = _PASSIVE_NON_ACTOR_BY.match(source_text, start)
+            if match is not None:
+                if quoted is None:
+                    quoted = _quoted_mask(source_text)
+                if not any(quoted[match.start():match.end()]):
+                    return True
+    return any(passive_by_has_non_actor(item) for item in _observed_actions(action))
+
+
 def modal_predicate_blockers(
     source_text: object, *, field_spans: object, action: object = None,
-    warnings: tuple[str, ...] | list[str] = (),
+    warnings: tuple[str, ...] | list[str] = (), support_span: object = None,
 ) -> tuple[str, ...]:
     """Return unresolved scopes consistently for flat compilation and proof readiness."""
-    return tuple(
+    reasons = tuple(
         code for code, check in (
             (UNREPRESENTED_PERFECT_MODAL_PREDICATE, has_unrepresented_perfect_modal_predicate),
             (NESTED_MODAL_PREDICATE_UNREPRESENTED, has_unrepresented_nested_modal_predicate),
@@ -871,6 +913,11 @@ def modal_predicate_blockers(
         )
         if code in warnings or check(source_text, field_spans=field_spans, action=action)
     )
+    if UNREPRESENTED_PASSIVE_BY_PHRASE in warnings or _has_unrepresented_passive_by_phrase(
+        source_text, field_spans=field_spans, action=action, support_span=support_span,
+    ):
+        reasons += (UNREPRESENTED_PASSIVE_BY_PHRASE,)
+    return reasons
 
 
 def wrapped_scope_limit_end(

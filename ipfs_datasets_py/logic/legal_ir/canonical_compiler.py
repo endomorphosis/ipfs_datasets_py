@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope/v44"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v45"
 """Require a complete controlled parse for Boolean condition clauses."""
 
 
@@ -1130,6 +1130,7 @@ def _project_legal_norms(
                 ))
             for reason in modal_predicate_blockers(
                 source_text, field_spans=field_spans, action=data.get("action"), warnings=retained,
+                support_span=data.get("support_span"),
             ):
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{reason}",

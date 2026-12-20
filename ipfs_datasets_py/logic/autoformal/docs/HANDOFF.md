@@ -17340,3 +17340,23 @@ case, missing and changed replay, policy changes and the existing
 CUDA-only SmolLM2 dispatch controls. The physical V8 aggregate
 request keeps its separate parent acknowledgement and can carry a
 bound component. These local fixtures used an inert decoder.
+
+### Preserve passive filing roles and retain measured producer evidence
+
+The flat compiler and formula preparation now withhold a passive rule when
+a filing method or deadline would otherwise become its actor. The selected
+source span still carries the qualifier. An explicit passive actor and an
+independent neighboring rule retain their existing treatment. The flat
+projection uses revision v45.
+
+Rich retrieval distinguishes a selected definition example from a selected
+body that governs another example in the same query and reviewed admission.
+Saved decoder evaluation requires the complete canonical norm payload
+before counting an observed output as completed. The round-trip benchmark
+retains a validated forward artifact even when realization or recompilation
+fails. The terminal failure and reverse coverage stay visible.
+
+The regressions use local authored inputs and signed fictional fixtures.
+Actual Title 10 meaning, proof and corpus admission remain pending
+independent statutory review. These tests do not measure model training
+or external provider performance.

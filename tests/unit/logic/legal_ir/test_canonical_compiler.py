@@ -4385,3 +4385,89 @@ def test_save_for_exception_detection_preserves_verbs_and_titles(modal, operator
     assert result.status is OperationStatus.SUCCESS
     assert result.unsupported_semantics == ()
     assert result.canonical_ir.rules == (CanonicalRule(operator, "agency", action, object_atom),)
+
+
+@pytest.mark.parametrize("instrument", ["mail", "e-mail", "fax", "hand", "noon"])
+def test_passive_method_or_deadline_cannot_be_the_actor_of_a_flat_rule(instrument):
+    target = f"The notice shall be filed by {instrument}."
+    neighbor = "The clerk must retain record."
+    vocab = _vocabulary(actors=(instrument, "clerk"), actions=("file", "retain"),
+                        objects=("notice", "record"))
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(target, vocabulary=vocab))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert [issue.code for issue in strict.unsupported_semantics] == [
+        "typed_deontic.unrepresented_passive_by_phrase",
+    ]
+
+    source = f"{target} {neighbor}"
+    partial = compiler.compile(_request(source, vocabulary=vocab, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    assert [issue.code for issue in partial.unsupported_semantics] == [
+        "typed_deontic.unrepresented_passive_by_phrase",
+    ]
+    assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {
+        neighbor.rstrip("."),
+    }
+
+
+@pytest.mark.parametrize("instrument", [
+    "certified mail", "electronic transmission", "personal delivery",
+    "noon", "the deadline", "the end of the month", "5 p.m.",
+])
+def test_passive_non_actor_filing_qualifiers_withhold_live_and_hydrated_proof(instrument):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = f"The notice shall be filed by {instrument}."
+    element, = extract_normative_elements(source)
+    reason = "unrepresented_passive_by_phrase"
+    assert element["subject"] == ["notice"]
+    assert element["action"][0].startswith("be filed by")
+    assert element["promotable_to_theorem"] is False
+    assert reason in element["parser_warnings"]
+    norm = LegalNormIR.from_parser_element(element)
+    old_norm = replace(norm, actor=instrument, action="file notice", field_spans={}, quality=replace(
+        norm.quality, parser_warnings=[], promotable_to_theorem=True, export_readiness={},
+    ))
+    for candidate in (norm, old_norm):
+        assert candidate.decoder_requires_validation
+        assert not candidate.proof_ready
+        record = build_deontic_formula_record_from_ir(candidate)
+        assert record["proof_ready"] is False
+        assert reason in record["blockers"]
+
+
+@pytest.mark.parametrize(("source", "actor"), [
+    ("The notice shall be filed by the clerk.", "clerk"),
+    ("The notice shall be filed by the Mail Division.", "Mail Division"),
+    ("The notice shall be filed by the Deadline Office.", "Deadline Office"),
+    ("The clerk shall file the notice by mail.", "clerk"),
+    ('The clerk shall file a note titled "Be Filed by Mail".', "clerk"),
+])
+def test_passive_filing_guard_preserves_explicit_actor_and_opaque_titles(source, actor):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    element, = extract_normative_elements(source)
+    assert element["subject"] == [actor]
+    norm = LegalNormIR.from_parser_element(element)
+    assert "unrepresented_passive_by_phrase" not in norm.unresolved_modal_predicate_blockers
+
+
+def test_hydrated_neighbor_retains_its_own_support_without_modal_offsets():
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    text = "The notice shall be filed by mail. The clerk must retain record."
+    bad, good = [replace(LegalNormIR.from_parser_element(row), field_spans={})
+                 for row in extract_normative_elements(text)]
+    assert bad.proof_ready is False
+    assert good.proof_ready is True

@@ -1349,11 +1349,23 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
              "complete rich candidate inputs changed during construction")
     _require(_rich_implementation(_admission_version) == implementation, "full-example implementation changed during construction")
     if _admission_version in ("v3", "v4"):
-        definitions = sorted({(example["admission_id"], example["unit_id"])
-            for row in result_rows for example in row["examples"] if example["unit_kind"] == "definition"})
-        definition_refs = [{"admission_id": identity, "unit_id": unit} for identity, unit in definitions]
+        selected_definitions = set()
+        supplies_governing_definitions = False
+        for row in result_rows:
+            row_definitions = {(example["admission_id"], example["unit_id"])
+                               for example in row["examples"] if example["unit_kind"] == "definition"}
+            selected_definitions.update(row_definitions)
+            # A standalone definition remains an example. Its body only supplies
+            # governing context when the same query also selected a reviewed use.
+            supplies_governing_definitions |= any(
+                edge["use_unit_id"] == example["unit_id"] and edge["applicability"] == "governing"
+                and (example["admission_id"], edge["definition_unit_id"]) in row_definitions
+                for example in row["examples"]
+                for edge in example["canonical_ir"]["definition_uses"])
+        definition_refs = [{"admission_id": identity, "unit_id": unit}
+                           for identity, unit in sorted(selected_definitions)]
         _rich_charge_candidate(budget, definition_refs, overhead=64)
-        common.update(governing_definition_bodies_supplied=bool(definition_refs),
+        common.update(governing_definition_bodies_supplied=supplies_governing_definitions,
             selected_definition_unit_refs=definition_refs)
     result = _rich_bounded_candidate({**common, "rows": result_rows, "blockers": [],
         "retrieval_result_sha256": joint.checkpoint_digest(retrieval),

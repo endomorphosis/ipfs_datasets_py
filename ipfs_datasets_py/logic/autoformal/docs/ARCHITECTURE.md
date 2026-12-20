@@ -3369,3 +3369,13 @@ vertices already matched. The search uses a deterministic budget of
 `comparison_budget_exhausted` and a missing graph metric. The default
 promotion gate and the external benchmark withhold credit even if a
 caller also supplies a perfect graph score.
+
+### Passive filing qualifiers in flat proof readiness
+
+The flat deontic profile has no actor for a filing method or a deadline. A
+passive action followed by “by mail”, “by noon” or another recognized
+non-actor phrase preserves those words for review. The predicate guard
+withholds the corresponding flat rule and formula export. It checks the
+recorded modal or exact supporting source so that an older parse that
+assigned the phrase to the actor cannot be promoted again. Article-bearing
+actor names such as “the Mail Division” keep their existing role.

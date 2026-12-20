@@ -537,6 +537,79 @@ def test_leanstral_encode_budget_is_invariant_to_gold_rule_count() -> None:
     ) == benchmark._semantic_encode_max_tokens(source, second_schema)
 
 
+@pytest.mark.parametrize("failure_stage", ["realize", "reencode"])
+@pytest.mark.parametrize("abstained", [False, True])
+def test_failed_cycle_retains_accepted_source_forward_observation(
+    tmp_path: Path, failure_stage: str, abstained: bool,
+) -> None:
+    case = _case()
+    case["gold_ir"]["rules"].append({
+        **case["gold_ir"]["rules"][0], "modality": "P", "actor": "court",
+        "action": "delete", "object": "record", "exceptions": [],
+    })
+    l1 = {"rules": [] if abstained else [case["gold_ir"]["rules"][0]]}
+    realization = "The agency must file notice except during emergencies."
+    calls = []
+
+    class ScriptedCompletions:
+        def complete_json(self, *, prompt: str, schema_name: str, **_options: object) -> object:
+            calls.append(schema_name)
+            if len(calls) == 1:
+                assert case["source_text"] in prompt
+                return benchmark.TimedResult(deepcopy(l1), 0.0, {"request_cid": "forward"})
+            if schema_name == "semantic_legal_realization":
+                assert case["source_text"] not in prompt
+                if failure_stage == "realize":
+                    return benchmark.TimedResult({"text": ""}, 0.0, {})
+                return benchmark.TimedResult({"text": realization}, 0.0, {"request_cid": "realize"})
+            assert realization in prompt
+            raise benchmark.BenchmarkError("fixture has no recompile output")
+
+    arm = benchmark._safe_arm(benchmark.run_leanstral_cycle, case, ScriptedCompletions())
+    assert arm["status"] == "failed"
+    assert arm["l1"] == l1
+    assert arm["l1_cid"] == benchmark.cid_for_dag_json(l1)
+    assert arm["failure_stage"] == failure_stage
+    assert arm["failure_type"] == "BenchmarkError"
+    assert "l2" not in arm
+    assert arm["receipts"][0]["operation"] == "encode"
+    assert arm["receipts"][0]["attempt_receipts"][0]["status"] == "accepted"
+    assert arm["receipts"][0]["request_cid"] == "forward"
+    if failure_stage == "reencode":
+        assert calls == ["semantic_legal_ir", "semantic_legal_realization", "semantic_legal_ir", "semantic_legal_ir"]
+        assert arm["realization"] == realization
+        assert arm["receipts"][1]["operation"] == "realize"
+        assert "bounded repair" in arm["failure_detail"]
+    else:
+        assert calls == ["semantic_legal_ir", "semantic_legal_realization"]
+        assert "realization" not in arm
+        assert "empty" in arm["failure_detail"]
+
+    cases = [
+        {"arms": {"leanstral_direct": arm}},
+        {"arms": {"leanstral_direct": {"status": "failed"}}},
+    ]
+    report = {
+        "run_id": "fixture",
+        "corpus": {"case_count": 2, "gold_rule_count": 4, "cid": "fixture"},
+        "cases": cases,
+        "summary": benchmark.summarize_cases(cases),
+    }
+    outputs = benchmark.write_report(report, tmp_path / "report")
+    saved = json.loads(Path(outputs["report_path"]).read_bytes())
+    summary = saved["summary"]["leanstral_direct"]
+    assert saved["cases"][0]["arms"]["leanstral_direct"]["l1"] == l1
+    assert summary["success_count"] == 0
+    assert summary["forward_semantic_coverage_count"] == (0 if abstained else 1)
+    assert summary["forward_semantic_coverage_rate"] == (0.0 if abstained else 0.5)
+    assert summary["full_roundtrip_coverage_count"] == 0
+    assert summary["mean_forward_semantic_score"] == (0.0 if abstained else 0.25)
+    assert summary["conditional_mean_forward_semantic_score"] == (0.0 if abstained else 0.5)
+    assert summary["mean_cycle_semantic_score"] == 0.0
+    assert summary["mean_end_to_end_semantic_score"] == 0.0
+    assert summary["timed_case_count"] == 1
+
+
 @pytest.mark.parametrize("rejection", ["generation_rejected", "contract_rejected"])
 def test_leanstral_cycle_timing_includes_recovered_attempt_once(
     monkeypatch: pytest.MonkeyPatch, rejection: str

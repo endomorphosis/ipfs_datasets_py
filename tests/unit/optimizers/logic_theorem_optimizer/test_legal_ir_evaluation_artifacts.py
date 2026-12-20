@@ -2114,6 +2114,45 @@ def test_reviewed_retention_distinguishes_output_limit_and_invalid_generation(re
         }
 
 
+@pytest.mark.parametrize("damage", ["missing-source-binding", "null"])
+def test_reviewed_retention_refuses_nonpayload_reported_as_complete(reviewed_source_contrast_controls, damage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import _canonical_json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        evaluate_complete_norm_payloads,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _CompleteReviewedByteTokenizer,
+    )
+
+    original = reviewed_source_contrast_controls["complete"]
+    offered = original.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    outputs = payload["producer_outputs"]
+    candidate = deepcopy(outputs[0]["candidate"])
+    if damage == "missing-source-binding":
+        del candidate["source_binding"]
+    else:
+        candidate = None
+    outputs[0]["candidate"] = candidate
+    call = offered["metadata"]["source_generation_observation"]["last_call"]
+    call["producer_outputs"] = deepcopy(outputs)
+    text = _canonical_json(candidate)
+    tokenizer = _CompleteReviewedByteTokenizer()
+    call["raw_generation_outputs"][0].update(candidate=deepcopy(candidate), generated_text=text,
+        generated_token_ids=[tokenizer.bos_token_id, *tokenizer.encode(text), tokenizer.eos_token_id])
+    comparison = evaluate_complete_norm_payloads([
+        dict(case_id=row["id"], reference=row["canonical_ir"], candidate=output["candidate"], outcome=output["outcome"])
+        for row, output in zip(payload["reference_population"], outputs, strict=True)
+    ])
+    assert comparison["outcome_counts"]["complete"] == 3
+    assert comparison["malformed_complete_candidate_count"] == 1
+    payload["comparison"] = offered["metrics"]["complete_norm_payload"] = comparison
+    changed = _reseal_reviewed_retention(original, offered)
+
+    with pytest.raises(ValueError, match="complete output requires a full nine-field norm payload"):
+        _compare_reviewed_retention(original, changed)
+
+
 def test_reviewed_source_contrast_refuses_conflicting_decoding_of_repeated_tokens(reviewed_source_contrast_controls):
     original = reviewed_source_contrast_controls["complete"]
     offered = original.to_dict()
@@ -6537,7 +6576,15 @@ def test_reviewed_digest_omitted_contrast_checks_the_observed_invalid_wire(
 
     offered = invalid.to_dict()
     call = offered["metadata"]["source_generation_observation"]["last_call"]
-    call["raw_generation_outputs"][0]["generated_text"] = body
+    observed_rows = call["raw_generation_outputs"]
+    tokenizer = call["input_receipt"]["tokenizer_contract"]
+    # The edited text needs its own synthetic token body under the saved tokenizer.
+    used_tokens = {token for row in observed_rows for token in row["generated_token_ids"]}
+    body_token = next(token for token in range(tokenizer["vocab_size"]) if token not in used_tokens)
+    observed_rows[0].update(
+        generated_text=body,
+        generated_token_ids=[tokenizer["bos_token_id"], body_token, tokenizer["eos_token_id"]],
+    )
     call["output_derivation"][0]["raw_model_text_sha256"] = sha256(body.encode("utf-8")).hexdigest()
     artifact = _recommit_profiled_retention(invalid, offered, prefix=prefix)
     _, pairs, pins = _reviewed_source_contrast_arguments(artifact)

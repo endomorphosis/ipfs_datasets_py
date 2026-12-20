@@ -3869,13 +3869,15 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                         require(stable_digest(assembled) == stable_digest(output["candidate"]),
                                 "normal retention digest-omitted candidate differs from strict raw assembly")
             else:
-                # The full-wire producer accepts complete rows only after an
-                # exact canonical-text round trip. Replay that text commitment.
-                require(all(item["outcome"] != "complete" or (
-                            type(item["generated_text"]) is str
-                            and item["generated_text"] == _canonical_json(item["candidate"]))
-                            for item in raw),
-                        "normal retention complete candidate differs from canonical generated text")
+                # Full-wire generation requires an exact canonical body and
+                # a complete norm payload before reporting a completed row.
+                for item in raw:
+                    if item["outcome"] == "complete":
+                        candidate = item["candidate"]
+                        require(_complete_norm_payload_shape(candidate),
+                                "normal retention complete output requires a full nine-field norm payload")
+                        require(type(item["generated_text"]) is str and item["generated_text"] == _canonical_json(candidate),
+                                "normal retention complete candidate differs from canonical generated text")
         else:
             require(call.get("completed") is False and type(call.get("exception_type")) is str
                     and call["exception_type"] == payload.get("producer_exception_type")
