@@ -1277,13 +1277,15 @@ class ProofFeedbackTrainingTarget:
             raise ProofFeedbackTrustError("checked artifact does not bind the current modal interpretation")
         if SourceReviewStatus.HUMAN_REVIEWED in statuses:
             # Preserve separate fixture replay without granting positive feedback
-            # on human-reviewed sources from a fixture-only kernel result.
+            # on human-reviewed sources from a fixture result or premise.
             payload = binding["result"]["payload"]
             identity = payload["kernel_receipt"]["native_identity"]
             if identity["observation_kind"] != "bounded_native_version_probe":
                 raise ProofFeedbackTrustError("human-reviewed source requires observed native Lean evidence")
             if payload.get("fixture_only", False) is not False:
                 raise ProofFeedbackTrustError("fixture-only proof results cannot support human-reviewed feedback")
+            if SourceReviewStatus.TRUSTED_FIXTURE in statuses:
+                raise ProofFeedbackTrustError("fixture evidence cannot support human-reviewed feedback")
         return KernelReconstructionFeedback(
             status="proved",
             attempted=True,

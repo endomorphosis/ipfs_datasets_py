@@ -3412,10 +3412,19 @@ def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, s
     assert target.matches(offered) is allowed
 
 
-@pytest.mark.parametrize("fixture_sources", [True, False], ids=["fixture-source", "reviewed-source"])
+@pytest.mark.parametrize(("sample_status", "premise_status", "fixture_only", "refusal"), [
+    pytest.param("trusted_fixture", None, True, None, id="fixture-source"),
+    pytest.param("human_reviewed", None, True, "fixture-only", id="reviewed-source"),
+    pytest.param("human_reviewed", "trusted_fixture", False, "fixture evidence",
+                 id="reviewed-with-fixture-premise"),
+    pytest.param("trusted_fixture", "human_reviewed", False, "fixture evidence",
+                 id="fixture-with-reviewed-premise"),
+    pytest.param("human_reviewed", "human_reviewed", False, None, id="fully-reviewed"),
+    pytest.param("human_reviewed", None, False, None, id="reviewed-with-unused-fixture"),
+])
 @pytest.mark.parametrize("entrypoint", ["project", "saved"])
-def test_checked_feedback_keeps_explicit_fixture_result_out_of_reviewed_source_use(
-    samples, monkeypatch, fixture_sources, entrypoint,
+def test_checked_feedback_keeps_fixture_evidence_out_of_reviewed_source_use(
+    samples, monkeypatch, sample_status, premise_status, fixture_only, refusal, entrypoint,
 ):
     from dataclasses import replace
 
@@ -3423,12 +3432,13 @@ def test_checked_feedback_keeps_explicit_fixture_result_out_of_reviewed_source_u
         ProofFeedbackTrustError,
         build_legal_ir_proof_feedback_record,
     )
+    from ipfs_datasets_py.logic.ir_core.claims import Assumption, IRClaim
+    from ipfs_datasets_py.logic.ir_core.protocols import BackendAttempt, BackendRequest, ProofReceipt, ProofResult
     from ipfs_datasets_py.logic.ir_core.provenance import SourceReviewStatus
-    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord, build_legal_proof_binding
     from tests.unit.logic.legal_ir import test_proof_cache as proof_fixture
 
     # Exercise the saved wire shape of a native identity without running Lean.
-    # The result itself is still explicitly marked fixture-only.
     original_identity = proof_fixture._fictional_native_identity
     monkeypatch.setattr(proof_fixture, "_fictional_native_identity", lambda **options: replace(
         original_identity(**options), observation_kind="bounded_native_version_probe",
@@ -3441,21 +3451,41 @@ def test_checked_feedback_keeps_explicit_fixture_result_out_of_reviewed_source_u
     versions = _versions()
     template, target = _current_feedback_fixture(sample, versions)
     artifact = proof_fixture._legal_artifact(sample)
-    if not fixture_sources:
-        source_map = replace(artifact.source_map, sources=tuple(
-            replace(source, review_status=SourceReviewStatus.HUMAN_REVIEWED)
-            for source in artifact.source_map.sources
-        ))
-        artifact = replace(artifact, source_map=source_map)
+    initial, = artifact.source_map.sources
+    selected = replace(initial, review_status=SourceReviewStatus(sample_status))
+    supporting = replace(initial, ref_id=initial.ref_id + ":scope", source_id="feedback-scope",
+        source_uri="fictional:feedback-scope", content_sha256="1" * 64,
+        review_status=SourceReviewStatus(premise_status or "trusted_fixture"))
+    mapping = replace(artifact.source_map, sources=(selected, supporting))
+    premise = Assumption("assumption:reviewed-scope", "A second fictional scope premise.",
+                         source_refs=(supporting.ref_id,))
+    cited = (selected.ref_id, supporting.ref_id) if premise_status else (selected.ref_id,)
     artifact, receipt, binding, context = proof_fixture._bound_fixture(
-        sample=sample, artifact=artifact, obligation_id=target.obligation_id,
+        sample=sample, artifact=replace(artifact, source_map=mapping),
+        obligation_id=target.obligation_id, claim_refs=cited,
+        more_premises=(premise,) if premise_status else (),
+        unused_premises=() if premise_status else (premise,),
     )
+    if not fixture_only:
+        # Reissue the fictional wire coherently so only the selected source
+        # review classes distinguish the acceptance and refusal controls.
+        claim = IRClaim.from_dict(binding["claim"])
+        request = BackendRequest.from_dict(binding["request"])
+        attempt = BackendAttempt.from_dict(binding["attempt"])
+        result = ProofResult.from_dict(binding["result"])
+        result = replace(result, payload={**result.payload.to_dict(), "fixture_only": False})
+        receipt = ProofReceipt.issue(claim, request, attempt, result,
+                                     receipt_id=receipt.receipt_id, verifier=receipt.verifier)
+        binding = build_legal_proof_binding(
+            artifact, receipt, claim=claim, request=request, attempt=attempt,
+            result=result, context=context,
+        )
     proof = LegalProofRecord.build(
         artifact, profile="fictional-bound", jurisdiction="fictional",
         theorem_receipts=(receipt,), proof_bindings=(binding,),
     )
     payload = binding["result"]["payload"]
-    assert payload["fixture_only"] is True
+    assert payload["fixture_only"] is fixture_only
     assert payload["kernel_receipt"]["native_identity"]["observation_kind"] == "bounded_native_version_probe"
     obligation, = artifact.proof_obligations
     assert proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id) == (receipt,)
@@ -3482,11 +3512,11 @@ def test_checked_feedback_keeps_explicit_fixture_result_out_of_reviewed_source_u
         )
 
     if entrypoint == "saved":
-        assert target.matches(offered) is fixture_sources
-    elif fixture_sources:
+        assert target.matches(offered) is (refusal is None)
+    elif refusal is None:
         assert project() == offered
     else:
-        with pytest.raises(ProofFeedbackTrustError, match="fixture-only"):
+        with pytest.raises(ProofFeedbackTrustError, match=refusal):
             project()
 
 

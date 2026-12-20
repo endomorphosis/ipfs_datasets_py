@@ -16377,3 +16377,7 @@ Six matched pairs through the existing callback socket and authored
 scheduler state used about 30 percent less CPU time on the mixed sequence.
 The source passes and acknowledgements matched. GPU decoder wall time
 remains unmeasured for this change.
+
+### Keep fixture premises out of human-reviewed proof feedback
+
+Positive feedback now rejects a selected proof whose bound source closure mixes human-reviewed sources and trusted fixtures. The check applies to newly projected feedback and to an older saved positive record when its current target is replayed. A fixture source outside the checked claim does not affect eligibility. All-fixture engineering replay retains its existing scope. Four focused controls reproduced the previous promotion, and all 619 projection, replay and weight-update software cases passed locally. These are fictional binding controls.
