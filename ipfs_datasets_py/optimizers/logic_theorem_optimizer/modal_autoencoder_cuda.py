@@ -1548,21 +1548,6 @@ def apply_packed_projection_update(
             for name, value in losses.items():
                 accumulated_tensors[name] = accumulated_tensors[name] + value.detach().float()
             accumulated_tensors["total"] = accumulated_tensors["total"] + total.detach().float()
-        packed_loss_metrics = (
-            torch.stack([accumulated_tensors[name] for name in loss_names]).detach().cpu()
-        )
-        _implicit_sync(profiler, report, "cuda_packed_accumulated_loss_metrics")
-        _record_transfer(
-            profiler,
-            report,
-            stage="cuda_packed_accumulated_loss_metrics",
-            bytes_moved=_bytes_for_tensor(packed_loss_metrics),
-        )
-        if not bool(torch.isfinite(packed_loss_metrics).all().item()):
-            raise FloatingPointError("non-finite packed training loss")
-        accumulated = {
-            name: float(packed_loss_metrics[index].item()) for index, name in enumerate(loss_names)
-        }
         report.gradient_accumulation_steps = actual_steps
         gradient_norm = _gradient_norm(torch, session.parameters, device=state.device)
         max_grad_norm = _env_float(
@@ -1572,15 +1557,25 @@ def apply_packed_projection_update(
         )
         torch.nn.utils.clip_grad_norm_(session.parameters, max_grad_norm)
         clipped_gradient_norm = _gradient_norm(torch, session.parameters, device=state.device)
-        gradient_metrics = torch.stack((gradient_norm, clipped_gradient_norm)).cpu()
-        report.gradient_norm, report.clipped_gradient_norm = gradient_metrics.tolist()
-        _implicit_sync(profiler, report, "cuda_packed_gradient_metrics")
+        # Clipping only changes gradients. Check the combined readback before
+        # updating any packed parameter or advancing the optimizer step.
+        packed_metrics = torch.stack((
+            *(accumulated_tensors[name] for name in loss_names),
+            gradient_norm,
+            clipped_gradient_norm,
+        )).detach().cpu()
+        _implicit_sync(profiler, report, "cuda_packed_training_metrics")
         _record_transfer(
             profiler,
             report,
-            stage="cuda_packed_gradient_metrics",
-            bytes_moved=_bytes_for_tensor(gradient_metrics),
+            stage="cuda_packed_training_metrics",
+            bytes_moved=_bytes_for_tensor(packed_metrics),
         )
+        loss_metrics = packed_metrics[:len(loss_names)]
+        if not bool(torch.isfinite(loss_metrics).all().item()):
+            raise FloatingPointError("non-finite packed training loss")
+        accumulated = dict(zip(loss_names, loss_metrics.tolist(), strict=True))
+        report.gradient_norm, report.clipped_gradient_norm = packed_metrics[len(loss_names):].tolist()
         report.kernel_launch_count += 4
         step = min(1.0, max(0.0, float(learning_rate)))
         with torch.no_grad():
