@@ -17186,3 +17186,19 @@ cases, 22 Native route cases and five historical review controls passed.
 The signed HTML fixture completed physical project preparation. Its managed
 Native observation timed out and released its parent lease.
 Title 10 review and authority to admit or train on the real pilot remain pending.
+
+### Keep the retained training row's preparation unchanged
+
+V4 and source-bound V5 continuation now compare the complete preparation
+receipt for each row that retains its identifier. An exact retained
+row reuses its source wire, source and target token digests, and typed
+target identity under the same tokenizer and budgets. The existing
+transition still admits a separately prepared correction with a new row
+identifier. Historical bindings and stage history remain untouched.
+
+Three signed fictional controls reproduced contradictory source-wire,
+source-token and target-token commitments on the old ancestry check.
+Five integrated cases passed, including exact retention through an
+amendment and refusal of mismatched V4 and V5 preparation records.
+These cases verify stage and receipt handling. They use no numerical
+checkpoint restoration or training.

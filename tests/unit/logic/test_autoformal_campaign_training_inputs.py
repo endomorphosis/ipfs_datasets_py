@@ -5262,6 +5262,57 @@ def _source_bound_ancestry_successor(data, parent, directory, *, readmission):
 
 
 @pytest.fixture(scope="module")
+def _source_bound_retained_row_ancestry(tmp_path_factory):
+    path = tmp_path_factory.mktemp("source-bound-retained-row")
+    data = _reviewed_mixed_source_bound_cycle_fixture(path)
+    first = data.kwargs["stage_artifact"]
+    parent = first, _source_bound_ancestry_prepare(data, first)
+    amended, exposures = _source_bound_ancestry_successor(data, first, path / "amended", readmission=False)
+    successor = amended, _source_bound_ancestry_prepare(data, amended, exposures=exposures)
+    options = _reviewed_stage_ancestry_kwargs(data, parent, successor)
+    pins = worker._reviewed_decoder_source_pins(admission_profile=data.options["admission_profile"], source_bound=True)
+    return data, options, pins
+
+
+@pytest.mark.parametrize(("endpoint", "field"), (
+    (None, None),
+    ("parent", "source_wire_sha256"),
+    ("parent", "source_tokens_sha256"),
+    ("current", "target_tokens_sha256"),
+))
+def test_reviewed_v5_ancestry_matches_retained_row_preparation(_source_bound_retained_row_ancestry, endpoint, field):
+    data, original, pins = _source_bound_retained_row_ancestry
+    options = data.deepcopy(original)
+    old, new = (options[name + "_training_binding"] for name in ("parent", "current"))
+    retained, = set(old["training_record_ids"]) & set(new["training_record_ids"])
+    previous, successor = (next(row for row in item["row_commitments"] if row["id"] == retained)
+                           for item in (old, new))
+    assert previous == successor
+    assert old["tokenizer_contract"] == new["tokenizer_contract"]
+    verify = inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5
+    writes = data.registry.stage_calls
+    if endpoint is None:
+        result = verify(data.registry, **options, expected_source_sha256=pins)
+        assert result["stage_chain"][-1]["stage"] == options["stage_artifact"]
+        stage = _reviewed_doc(data.registry, options["stage_artifact"])
+        transition = stage["transition"]
+        assert transition["retained"] == [retained]
+        revised, = transition["corrected"]
+        assert revised["parent_id"] in old["training_record_ids"] and revised["parent_id"] not in new["training_record_ids"]
+        assert revised["successor_id"] in new["training_record_ids"] and revised["successor_id"] not in old["training_record_ids"]
+        assert set(transition["added"]) == set(new["training_record_ids"]) - {retained, revised["successor_id"]}
+    else:
+        selected = previous if endpoint == "parent" else successor
+        selected[field] = "d" * 64
+        assert previous != successor
+        options[f"expected_{endpoint}_training_binding_sha256"] = data.fixtures.digest(
+            options[endpoint + "_training_binding"])
+        with pytest.raises(ValueError, match="retained continuation row preparation differs"):
+            verify(data.registry, **options, expected_source_sha256=pins)
+    assert data.registry.stage_calls == writes
+
+
+@pytest.fixture(scope="module")
 def _reviewed_source_bound_ancestry_fixture(tmp_path_factory):
     path = tmp_path_factory.mktemp("source-bound-ancestry")
     data = _reviewed_mixed_source_bound_cycle_fixture(path)
@@ -5435,7 +5486,7 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
 
 @pytest.mark.parametrize("changed_endpoint", [
     None, "parent", "current", "staged", "intermediate", "intermediate-row-order",
-    "missing-parent-pin", "missing-current-pin",
+    "missing-parent-pin", "missing-current-pin", "retained-target-tokens",
 ])
 def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_endpoint):
     data = _reviewed_mixed_cycle_fixture(tmp_path)
@@ -5447,6 +5498,16 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
     current_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
         **dict(data.kwargs, stage_artifact=current, expected_stage_sha256=current["sha256"]))["receipt"]
     args = _reviewed_stage_ancestry_kwargs(data, original, (current, current_receipt))
+    if changed_endpoint == "retained-target-tokens":
+        binding = args["parent_training_binding"]
+        row = binding["row_commitments"][0]
+        assert row["id"] in current_receipt["training_record_ids"]
+        assert row["target_tokens_sha256"] == current_receipt["row_commitments"][0]["target_tokens_sha256"]
+        row["target_tokens_sha256"] = "d" * 64
+        args["expected_parent_training_binding_sha256"] = data.fixtures.digest(binding)
+        with pytest.raises(ValueError, match="retained continuation row preparation differs"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+        return
     if changed_endpoint in ("missing-parent-pin", "missing-current-pin"):
         role = "parent" if changed_endpoint == "missing-parent-pin" else "current"
         args[f"expected_{role}_training_binding_sha256"] = None

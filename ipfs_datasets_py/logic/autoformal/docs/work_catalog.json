@@ -42627,6 +42627,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-07 and LIR-23. Flat condition and exception connective semantics, exact source rule binding, and partial output. Local software fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 780,
+      "id": "legalir-retained-training-preparation-20261220",
+      "observed_bytes": 2888,
+      "observed_sha256": "cdcd0992fe4b0a4df0fea107b8b75915f9d0bcbd2fefb0346785a20f7e755bca",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase7-retained-row-integrated-c0f126c4-F9H3SX1W/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-22. Retain exact per-row source, token, and typed-target preparations across V4 and V5 decoder continuation. Signed fictional cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

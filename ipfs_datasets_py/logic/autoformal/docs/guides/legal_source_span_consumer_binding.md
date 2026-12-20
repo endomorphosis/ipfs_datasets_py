@@ -244,6 +244,14 @@ digest must match. Decoder preparation checks both the saved stage's
 lineage and the fresh trust replay. A component without an archived trust
 package keeps its existing path.
 
+V4 and source-bound V5 decoder continuation also compare each retained
+row's preparation with the trained parent's preparation. A row that keeps
+its identifier keeps its source wire, source and target token commitments,
+and typed target identity under the pinned tokenizer and budgets. Put
+corrected examples under fresh revision identifiers in the existing stage
+transition. The ancestry check reads preparation records. Live training
+still requires fresh admission and the selected checkpoint pair.
+
 ## Cross-references within reviewed training batches
 
 When several independently reviewed components share a training batch, staging
