@@ -1,5 +1,17 @@
 # Current handoff
 
+## Keep constitutional occurrences separate from legal effect
+
+[Reopen the three Archives transcripts](guides/uscode_source_coordinates.md#locate-a-constitutional-provision-before-interpreting-it)
+with their fixed regions and the current `Outline.Ref` roster. Lean reproduced the ordered source inventory
+from both complete pages and saved regions. Nine of the 139 passages
+also produced typed conditional readings. The generated module compiled
+with 63 empty axiom reports, including the exact-text, inverse and
+interpretation proofs. The shared clock, holder and action hypotheses
+are explicit in `holders_agree` and `docket_effect`. The signed-review and governing-date decisions
+remain open. Preserve all passages, especially repeated grants and the
+historical text of XVIII, when extending coverage.
+
 ## Compare the constitutional witnesses in Lean
 
 Use [the source and proof procedure](guides/uscode_source_coordinates.md#check-the-constitution-alongside-the-us-code). IPFSLogic 0.7 keeps the Constitution separate from the GraphRAG version of the Code. Start with `Constitution.Outline` and `Constitution.Concordance` for 304 source elements, 139 text paragraphs and 148 comparison pairs. Keep the original input, the 16 non-layout differences and the distinction between transcription and interpretation. Source scope is the preamble, articles I–VII and amendments I–XXVII, with ancillary matter retained.
