@@ -541,9 +541,13 @@ def argumentation_semantic_identity(
     """Stable semantic identity including named profile semantics."""
 
     framework = extract_framework(node)
+    identity = framework.to_dict()
+    if profile.semantics is not ArgumentationSemantics.DEFEASIBLE:
+        # Abstract labeling depends on vertices and edges, regardless of their introduction.
+        identity.pop("declared_arguments", None)
     return {
         "family": profile.family_id,
-        "framework": framework.to_dict(),
+        "framework": identity,
         "node_kind": (
             node.kind.value if isinstance(node.kind, NodeKind) else str(node.kind)
         ),
@@ -598,6 +602,10 @@ class ArgumentationFramework:
     rules: tuple[DefeasibleRule, ...] = ()
     queries: tuple[str, ...] = ()
     schema_version: str = ARG_EXTENSION_SET_SCHEMA
+    # The full vertex roster also includes queries and rule references.
+    # Preserve which vertices were actually introduced with arg(...).
+    declared_arguments: tuple[str, ...] | None = None
+    declarations_known: bool = field(default=True, repr=False)
 
     def __post_init__(self) -> None:
         args = tuple(dict.fromkeys(str(a) for a in self.arguments if str(a)))
@@ -628,6 +636,12 @@ class ArgumentationFramework:
         for q in queries:
             if q not in implied:
                 implied.append(q)
+        declared = args if self.declared_arguments is None else self.declared_arguments
+        if (not isinstance(declared, (list, tuple))
+                or any(type(a) is not str or a not in args for a in declared)
+                or len(set(declared)) != len(declared)):
+            raise SyntaxContractError("invalid explicit argument declarations")
+        object.__setattr__(self, "declared_arguments", tuple(declared) if self.declarations_known else ())
         object.__setattr__(self, "arguments", tuple(implied))
         object.__setattr__(self, "attacks", attacks)
         object.__setattr__(self, "supports", supports)
@@ -658,6 +672,7 @@ class ArgumentationFramework:
     def to_dict(self) -> dict[str, Any]:
         return {
             "arguments": list(self.arguments),
+            **({"declared_arguments": list(self.declared_arguments)} if self.declarations_known else {}),
             "attacks": [list(pair) for pair in self.attacks],
             "priorities": [list(pair) for pair in self.priorities],
             "queries": list(self.queries),
@@ -670,8 +685,40 @@ class ArgumentationFramework:
     def from_dict(cls, value: Mapping[str, Any]) -> ArgumentationFramework:
         if not isinstance(value, Mapping):
             raise SyntaxContractError("ArgumentationFramework must be a mapping")
+        if "declared_arguments" in value:
+            # Rebuild the full vertex inventory independently. In particular
+            # an incomplete attack or priority must not silently disappear.
+            names = value["declared_arguments"]
+            if (not isinstance(names, list) or any(type(a) is not str or not a for a in names)
+                    or len(set(names)) != len(names) or not isinstance(value.get("arguments"), list)
+                    or not set(names) <= {a for a in value["arguments"] if type(a) is str}):
+                raise SyntaxContractError("invalid explicit argument declarations")
+            try:
+                rules = []
+                for item in value["rules"]:
+                    if (not isinstance(item, Mapping) or type(item["defeasible"]) is not bool
+                            or type(item["priority"]) is not int):
+                        raise SyntaxContractError("invalid saved defeasible rule")
+                    rules.append(DefeasibleRule.from_dict(item))
+                result = cls(
+                    arguments=tuple(names),
+                    attacks=tuple(value["attacks"]),
+                    supports=tuple(value["supports"]),
+                    priorities=tuple(value["priorities"]),
+                    rules=tuple(rules),
+                    queries=tuple(value["queries"]),
+                )
+            except (KeyError, TypeError, ValueError, OverflowError) as error:
+                raise SyntaxContractError("invalid saved argument framework") from error
+            if result.to_dict() != value:
+                raise SyntaxContractError("inconsistent saved argument framework")
+            return result
+
+        # A legacy roster is sufficient for abstract graph labelings. It
+        # cannot say whether a vertex was a premise or only a reference.
         return cls(
             arguments=tuple(value.get("arguments") or ()),
+            declarations_known=False,
             attacks=tuple(
                 (pair[0], pair[1])
                 for pair in value.get("attacks") or ()
@@ -1144,119 +1191,91 @@ def _enumerate_subsets(arguments: Sequence[str]) -> Iterable[set[str]]:
             yield set(combo)
 
 
+def _higher_priority(framework: ArgumentationFramework) -> dict[str, set[str]]:
+    """Close the explicit strict partial order without ranking unrelated branches."""
+    higher: dict[str, set[str]] = {a: set() for a in framework.arguments}
+    for above, below in framework.priorities:
+        higher[below].add(above)
+    for middle in framework.arguments:
+        for above in higher.values():
+            if middle in above:
+                above.update(higher[middle])
+    if any(a in above for a, above in higher.items()):
+        raise SyntaxContractError("strict priority cycle in defeasible framework")
+    return higher
+
+
 def _evaluate_defeasible(
     framework: ArgumentationFramework,
     profile: ArgumentationProfile,
 ) -> ArgumentationEvaluation:
-    """Priority-aware nonmonotonic rule evaluation.
+    """Use alternating lower and upper bounds for defeasible rule support.
 
-    Strict rules always fire when their body is derived.  Defeasible rules
-    fire unless a higher-priority contrary head is derived.  Arguments not
-    derived remain UNDECIDED (not classical false).
+    A rule body needs positive evidence. Strict rules produce a conclusion
+    whenever their bodies hold. A defeated conclusion cannot serve as a
+    premise. Only defaults can lose on explicit precedence alone. Equal
+    opposing defaults may remain undecided. No ordering of input statements
+    selects one of the alternatives.
     """
+    if not framework.declarations_known:
+        raise SyntaxContractError("defeasible replay needs explicit argument declarations")
+    higher = _higher_priority(framework)
+    attacks = framework.attack_map
+    heads = {rule.head for rule in framework.rules}
+    facts = {a: 0 for a in framework.declared_arguments if a not in heads and not attacks[a]}
 
-    derived: set[str] = set()
-    # Seed: arguments with no rules that are not attacked? For pure rule
-    # programs, start from empty and close under rules.
-    # Also treat bare arguments without rules as contingent facts if no
-    # contrary priority exists — still nonmonotonic, not classical.
-    facts = {
-        arg
-        for arg in framework.arguments
-        if not any(rule.head == arg for rule in framework.rules)
-        and not any(target == arg for _, target in framework.attacks)
-    }
-    derived |= facts
+    def blocked(rule: DefeasibleRule, assumed: dict[str, int]) -> bool:
+        # Higher declared precedence overrides local numeric tie-breaking.
+        # Incoming attacks of equal strength defeat an unprotected conclusion.
+        for opponent, strength in assumed.items():
+            if rule.head in higher[opponent]:
+                continue
+            superior = opponent in higher[rule.head]
+            if superior and rule.defeasible:
+                return True
+            if opponent in attacks[rule.head] and (superior or strength >= rule.priority):
+                return True
+            if rule.defeasible and rule.head in attacks[opponent] and strength > rule.priority:
+                return True
+        return False
 
-    # Priority: higher beats lower.  Build rank (higher rank = preferred).
-    rank: dict[str, int] = {arg: 0 for arg in framework.arguments}
-    for higher, lower in framework.priorities:
-        rank[higher] = max(rank.get(higher, 0), rank.get(lower, 0) + 1)
-        rank.setdefault(lower, 0)
+    def closure(assumed: dict[str, int]) -> dict[str, int]:
+        # Hold negative assumptions fixed while taking the least positive
+        # closure. This prevents a cycle with no support from seeding itself.
+        remaining = [rule for rule in framework.rules if not blocked(rule, assumed)]
+        result = facts.copy()
+        while remaining:
+            waiting = []
+            for rule in remaining:
+                if not all(a in result for a in rule.body):
+                    waiting.append(rule)
+                elif rule.head not in result or result[rule.head] < rule.priority:
+                    result[rule.head] = rule.priority
+            if len(waiting) == len(remaining):
+                break
+            remaining = waiting
+        return result
 
-    # Fixed-point derivation with defeat.
-    changed = True
-    rounds = 0
-    max_rounds = max(8, len(framework.rules) * 4 + 1)
-    while changed and rounds < max_rounds:
-        rounds += 1
-        changed = False
-        # Strict first.
-        for rule in framework.rules:
-            if rule.defeasible:
-                continue
-            if all(atom in derived for atom in rule.body) or not rule.body:
-                if rule.head not in derived:
-                    derived.add(rule.head)
-                    changed = True
-        # Defeasible: body satisfied and not defeated by higher contrary.
-        for rule in framework.rules:
-            if not rule.defeasible:
-                continue
-            if not (all(atom in derived for atom in rule.body) or not rule.body):
-                continue
-            if rule.head in derived:
-                continue
-            defeated = False
-            for other in framework.rules:
-                if other is rule:
-                    continue
-                if other.head == rule.head:
-                    continue
-                # Contrary: other head attacks rule head, or priority lower.
-                contrary = (other.head, rule.head) in framework.attacks or (
-                    rule.head,
-                    other.head,
-                ) in framework.attacks
-                if not contrary and other.head != rule.head:
-                    # Also treat mutual exclusivity via priority pairs.
-                    if (other.head, rule.head) not in framework.priorities and (
-                        rule.head,
-                        other.head,
-                    ) not in framework.priorities:
-                        continue
-                other_ready = all(a in derived for a in other.body) or not other.body
-                if not other_ready and other.defeasible:
-                    continue
-                other_rank = max(
-                    rank.get(other.head, 0),
-                    other.priority,
-                )
-                self_rank = max(rank.get(rule.head, 0), rule.priority)
-                if other_rank > self_rank and (
-                    not other.defeasible or other_ready or other.head in derived
-                ):
-                    defeated = True
-                    break
-                if (
-                    other.head in derived
-                    and other_rank >= self_rank
-                    and (other.head, rule.head) in framework.attacks
-                ):
-                    defeated = True
-                    break
-            if not defeated:
-                # Also defeated if a higher-priority derived attacker exists.
-                for attacker, target in framework.attacks:
-                    if target == rule.head and attacker in derived:
-                        if rank.get(attacker, 0) >= rank.get(rule.head, 0):
-                            defeated = True
-                            break
-            if not defeated:
-                derived.add(rule.head)
-                changed = True
+    # More assumed attackers can only shrink closure (including strength).
+    # Thus the lower bound grows and the upper bound shrinks over a finite
+    # set of heads and strengths, even for cycles through defeat.
+    lower: dict[str, int] = {}
+    upper = closure(lower)
+    while True:
+        certain = closure(upper)
+        possible = closure(certain)
+        if certain == lower and possible == upper:
+            break
+        lower, upper = certain, possible
 
+    strict = {rule.head for rule in framework.rules
+              if not rule.defeasible and all(atom in lower for atom in rule.body)}
     labels: dict[str, ArgumentLabel] = {}
     for arg in framework.arguments:
-        if arg in derived:
-            # OUT if attacked by a higher-priority derived argument.
-            out = False
-            for attacker, target in framework.attacks:
-                if target == arg and attacker in derived:
-                    if rank.get(attacker, 0) >= rank.get(arg, 0):
-                        out = True
-                        break
-            labels[arg] = ArgumentLabel.OUT if out else ArgumentLabel.IN
+        if arg in lower:
+            labels[arg] = ArgumentLabel.IN
+        elif arg in strict and arg not in upper:
+            labels[arg] = ArgumentLabel.OUT
         else:
             labels[arg] = ArgumentLabel.UNDECIDED
 

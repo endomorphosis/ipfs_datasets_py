@@ -489,3 +489,199 @@ def test_evaluate_framework_direct() -> None:
     assert evaluation.extension_count == 2
     assert evaluation.semantics_name == "preferred"
     assert evaluation.classical_entailment is False
+
+
+def _decision(statements):
+    report = parse_argumentation(" and ".join(statements), _defeasible())
+    assert report.ok and report.evaluation is not None, [d.message for d in report.diagnostics]
+    assert report.evaluation.classical_entailment is False
+    return report.evaluation
+
+
+@pytest.mark.parametrize("reference", [
+    "status(waiver)",
+    "strict excused :- waiver",
+    "priority(waiver, required)",
+    "attack(waiver, required)",
+    "support(waiver, excused)",
+])
+def test_rule_references_do_not_supply_waiver_evidence(reference):
+    result = _decision([reference, "status(excused)"])
+    assert result.status_of("waiver") is ArgumentLabel.UNDECIDED
+    assert result.status_of("excused") is ArgumentLabel.UNDECIDED
+
+
+def test_declaring_a_body_atom_changes_its_meaning_and_survives_saved_replay():
+    premise = "strict excused :- waiver and status(excused)"
+    identities = []
+    for declare, status in [("", ArgumentLabel.UNDECIDED), ("arg(waiver) and ", ArgumentLabel.IN)]:
+        parsed, again, ok = parse_print_parse(declare + premise, _defeasible())
+        assert ok and parsed.ok and again.ok
+        identity = argumentation_semantic_identity(parsed.root, _defeasible())
+        assert identity == argumentation_semantic_identity(again.root, _defeasible())
+        revived = ArgumentationFramework.from_dict(identity["framework"])
+        assert revived.to_dict() == identity["framework"]
+        assert evaluate_framework(revived, _defeasible()).queries["excused"] is status
+        assert parsed.evaluation.queries["excused"] is status
+        identities.append(identity)
+    assert identities[0] != identities[1]
+
+
+@pytest.mark.parametrize("chain", [
+    ("priority(order, exception)", "priority(exception, defaultRule)"),
+    ("priority(exception, defaultRule)", "priority(order, exception)"),
+    ("priority(order, exception)", "priority(exception, defaultRule)", "priority(order, exception)"),
+])
+def test_priority_order_and_repetition_preserve_the_higher_rule(chain):
+    result = _decision(["arg(scope)", "defeasible order :- scope", "defeasible exception :- scope",
+                        *chain, "status(order)", "status(exception)"])
+    assert result.queries["order"] is ArgumentLabel.IN
+    assert result.queries["exception"] is ArgumentLabel.UNDECIDED
+
+
+@pytest.mark.parametrize("precedence", [
+    "priority(a, a)", "priority(a, b) and priority(b, a)",
+    "priority(a, b) and priority(b, c) and priority(c, a)",
+])
+def test_impossible_strict_priorities_cannot_issue_a_decision(precedence):
+    parsed = parse_argumentation(precedence, _defeasible())
+    assert not parsed.ok and parsed.evaluation is None
+    assert any("priority" in d.message and "cycle" in d.message for d in parsed.diagnostics)
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_a_delayed_defeater_prevents_leaking_a_stale_conclusion(late):
+    rules = ["defeasible obligation :- scope", "defeasible waiver :- trigger"]
+    if not late:
+        rules.reverse()
+    result = _decision(["arg(scope)", *rules, "defeasible trigger :- scope",
+                        "strict lateFee :- obligation", "attack(waiver, obligation)",
+                        "priority(waiver, obligation)", "status(lateFee)"])
+    assert result.status_of("waiver") is ArgumentLabel.IN
+    assert result.status_of("obligation") is not ArgumentLabel.IN
+    assert result.queries["lateFee"] is ArgumentLabel.UNDECIDED
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_mutually_attacking_equal_defaults_remain_undecided(order):
+    rules = ["defeasible required :- scope", "defeasible excused :- scope"]
+    result = _decision(["arg(scope)", *(rules[i] for i in order), "attack(required, excused)",
+                        "attack(excused, required)", "status(required)", "status(excused)"])
+    assert set(result.queries.values()) == {ArgumentLabel.UNDECIDED}
+
+
+def test_unproved_strict_precondition_does_not_block_default():
+    result = _decision(["arg(scope)", "strict exception :- missing", "strict missing :- missing",
+                        "defeasible required :- scope", "priority(exception, required)", "status(required)"])
+    assert result.queries["required"] is ArgumentLabel.IN
+
+
+def test_all_four_vertex_attack_graphs_agree_with_the_least_defended_extension():
+    """Check default rule conclusions separately from the fixed point implementation."""
+    from itertools import permutations
+    from ipfs_datasets_py.logic.parsers.argumentation import DefeasibleRule
+
+    names = ("a", "b", "c", "d")
+    edges = tuple(permutations(names, 2))
+    rules = tuple(DefeasibleRule("r" + v, v, ("scope",), True) for v in names)
+    for mask in range(1 << len(edges)):
+        arcs = tuple(edge for i, edge in enumerate(edges) if mask & (1 << i))
+        # Compute the least defended set directly from attacks on attackers.
+        accepted = set()
+        for _ in names:
+            neutralized = {b for a, b in arcs if a in accepted}
+            accepted = set(names) - {b for a, b in arcs if a not in neutralized}
+        plain = ArgumentationFramework(arguments=names, attacks=arcs)
+        assert set(evaluate_framework(plain, _grounded()).extensions[0]) == accepted
+        for order in (rules, rules[::-1]):
+            defaults = ArgumentationFramework(arguments=("scope",), rules=order, attacks=arcs)
+            actual = evaluate_framework(defaults, _defeasible())
+            assert set(actual.extensions[0]) == accepted | {"scope"}, arcs
+            assert not actual.classical_entailment
+
+
+def test_precedence_along_an_unrelated_branch_cannot_protect_a_default():
+    choices = ["arg(context)", "defeasible collect :- context", "defeasible waive :- context",
+               "attack(waive, collect)", "status(collect)", "status(waive)"]
+    baseline = _decision(choices)
+    extended = _decision(choices + ["priority(collect, other)"])
+    assert extended.queries == baseline.queries
+    assert extended.queries == {"collect": ArgumentLabel.UNDECIDED, "waive": ArgumentLabel.IN}
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 0, 1), (2, 1, 0)])
+def test_derived_waiver_drops_out_if_a_further_rule_defeats_it(order):
+    terms = ["defeasible required :- scope", "defeasible excuse :- scope", "defeasible expired :- scope"]
+    result = _decision(["arg(scope)", *(terms[i] for i in order), "attack(excuse, required)",
+                        "attack(expired, excuse)", "strict notice :- required", "status(notice)"])
+    assert result.queries["notice"] is ArgumentLabel.IN
+    assert result.status_of("expired") is ArgumentLabel.IN
+    assert result.status_of("excuse") is ArgumentLabel.UNDECIDED
+
+
+def test_negative_dependency_does_not_create_its_own_support():
+    result = _decision(["arg(trigger)", "defeasible request :- trigger", "strict denial :- request",
+                        "attack(denial, request)", "status(request)", "status(denial)"])
+    assert set(result.queries.values()) == {ArgumentLabel.UNDECIDED}
+
+
+def test_attacked_strict_conclusion_cannot_be_used_as_a_premise():
+    result = _decision(["arg(scope)", "arg(order)", "strict duty :- scope", "attack(order, duty)",
+                        "strict fee :- duty", "status(duty)", "status(fee)"])
+    assert result.queries == {"duty": ArgumentLabel.OUT, "fee": ArgumentLabel.UNDECIDED}
+
+
+def test_saved_abstract_framework_is_readable_without_recovering_implicit_facts():
+    # Legacy wires do not record whether a status vertex was also a declaration.
+    abstract = ArgumentationFramework(arguments=("a",), queries=("b",))
+    old = abstract.to_dict()
+    assert old.pop("declared_arguments") == ["a"]
+    recovered = ArgumentationFramework.from_dict(old)
+    assert recovered.to_dict() == old
+    assert evaluate_framework(recovered, _grounded()) == evaluate_framework(abstract, _grounded())
+    with pytest.raises(SyntaxContractError, match="explicit argument"):
+        evaluate_framework(recovered, _defeasible())
+
+
+@pytest.mark.parametrize("declarations", [None, "a", 0, {"a": True}, ["a", "a"], ["a", "other"], [7]])
+def test_bad_declaration_inventory_refused(declarations):
+    current = ArgumentationFramework(arguments=("a",), queries=("b",)).to_dict()
+    with pytest.raises(SyntaxContractError, match="argument declarations"):
+        ArgumentationFramework.from_dict(dict(current, declared_arguments=declarations))
+
+
+@pytest.mark.parametrize("change", [
+    "drop-priority-end", "malformed-attack", "missing-rule", "malformed-body", "defeasible-flag",
+    "priority-number", "roster", "orphan-declared", "status", "wrong-format", "conflicting-member",
+])
+def test_saved_decision_does_not_silently_discard_opposing_evidence(change):
+    parsed = parse_argumentation(
+        "arg(scope) and strict waiver :- scope and defeasible duty :- scope and "
+        "priority(waiver, duty) and attack(waiver, duty) and status(duty)", _defeasible()
+    )
+    assert parsed.ok
+    saved = argumentation_semantic_identity(parsed.root, _defeasible())["framework"]
+    if change == "drop-priority-end":
+        saved["priorities"][0].pop()
+    elif change == "malformed-attack":
+        saved["attacks"][0].append("other")
+    elif change == "missing-rule":
+        saved["rules"][0] = None
+    elif change == "malformed-body":
+        saved["rules"][0]["body"] = "scope"
+    elif change == "defeasible-flag":
+        saved["rules"][0]["defeasible"] = "false"
+    elif change == "priority-number":
+        saved["rules"][0]["priority"] = False
+    elif change == "roster":
+        saved["arguments"].remove("waiver")
+    elif change == "orphan-declared":
+        saved["arguments"].append("extra")
+    elif change == "status":
+        saved["queries"] = "duty"
+    elif change == "wrong-format":
+        saved["schema_version"] = "argumentation.extension-set/unsupported"
+    else:
+        saved["attacker"] = "notWaiver"
+    with pytest.raises(SyntaxContractError):
+        ArgumentationFramework.from_dict(saved)

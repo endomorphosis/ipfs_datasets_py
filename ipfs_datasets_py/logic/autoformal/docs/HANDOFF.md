@@ -1,5 +1,22 @@
 # Current handoff
 
+## Keep queries out of defeasible premises
+
+The existing argumentation evaluator now distinguishes declarations
+from references and closes the priority relation before deriving any
+rule consequences. Reordering tied defaults no longer selects a winner.
+A fee cannot follow solely from a defeated obligation. Saved declarations
+are checked against the regenerated roster, rules and edges. Legacy
+abstract graph evaluation remains available. The source-coordinate guide
+contains a minimal waiver example.
+
+Fifteen evaluation failures and eleven saved-input failures were
+reproduced. The parser and Wave 2 suites passed 239 tests, including
+a comparison against direct defense on all 4,096 loop-free attack
+graphs of four named vertices, in both rule orders. These are software
+checks. No priority or statutory interpretation was selected.
+Next, compare the explicit outcomes with the literal-guard Lean terms.
+
 ## Keep action reports, knowledge and intention separate
 
 The ground action monitor accepts `history=True, perspectives=True`.

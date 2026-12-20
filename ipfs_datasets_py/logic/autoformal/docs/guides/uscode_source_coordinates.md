@@ -184,6 +184,39 @@ Unprojected roles remain visible in `family_roles`. The source bytes
 of v2 remain the prefix of v3. Use the same toolchain and inspect every
 entry in `axiom_queries` when compiling a new panel.
 
+### Distinguish a question from an argument
+
+Use the named `nonmonotonic_defeasible` profile when testing how a
+contrary argument could defeat a default. A mention in a rule body,
+priority, attack, support edge or query supplies a name. Only an
+explicit `arg(...)` declaration can seed a bare unattacked premise.
+A conclusion can also follow from a rule whose premises hold.
+
+```python
+from ipfs_datasets_py.logic.parsers import argumentation as arg
+
+program = "strict Excused :- Waiver and status(Excused)"
+profile = arg.profile_defeasible()
+absent = arg.parse_argumentation(program, profile)
+supplied = arg.parse_argumentation("arg(Waiver) and " + program, profile)
+assert absent.evaluation.status_of("Excused") is arg.ArgumentLabel.UNDECIDED
+assert supplied.evaluation.status_of("Excused") is arg.ArgumentLabel.IN
+```
+
+Priorities specify a strict partial order. A cycle is invalid. An
+unrelated priority cannot change the strength of an incoming attack.
+For a fixed set of possible attackers, the evaluator closes surviving
+rules from the declared facts. It alternates between using all possible
+attackers and only certain ones. A conclusion that depends on an
+unresolved conflict stays undecided. The argumentation result carries
+no classical entailment or legal authority.
+
+Save the full framework including `declared_arguments` for replay.
+Historical rosters lacking declarations remain usable for abstract
+graph labeling. Reparse the original rule statements before making a
+new defeasible decision. Do not infer which vertices were asserted by
+inspecting an old status list.
+
 ## Review passive status words in their original span
 
 An authorization of appropriations and a grant of permission to a person can both contain “is authorized”. The surrounding language determines which question to ask. In the example below the system keeps a funding condition open. It cannot infer from the cue alone that funds were appropriated.
