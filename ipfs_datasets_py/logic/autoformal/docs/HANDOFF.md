@@ -1,5 +1,22 @@
 # Current handoff
 
+## Replay the definition readings in Lean
+
+[Definition replay](guides/uscode_source_coordinates.md#recover-a-definition-from-a-sorted-formula)
+connects the existing model target to sorted TDFOL, then recovers both the
+chosen reading and its text from the formula. The theorem `checks_sound`
+relates an accepted term to the source parse, reconstructed bytes and
+normalized wording. The theorem `alternate_readings` explains why text
+reconstruction alone cannot select a coordination.
+
+The pinned 119-102 TRAIN partition gave 6,044 exact reference replays
+including 1,948 readings outside the earlier 4,096-row fit. All 68
+spelling differences survived the inverse with one cue bit. The CLI
+refused an out-of-order record and a truncated input. No new training,
+reserved split access, legal decision or promotion resulted. Keep the
+selected source occurrence and interpretation separate from the model
+output when scoring predictions.
+
 ## Preserve counted class restrictions across logics
 
 [The Lean translation](guides/uscode_source_coordinates.md#translate-description-logic-to-sorted-first-order-formulas)

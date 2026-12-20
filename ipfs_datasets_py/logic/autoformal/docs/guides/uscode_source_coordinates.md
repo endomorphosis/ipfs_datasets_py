@@ -277,6 +277,52 @@ decidable equality nor a finite domain. Its output grows with the expanded
 count and nested qualifications. Keep large inputs behind the existing
 project limits.
 
+## Recover a definition from a sorted formula
+
+[Definition](../../lean/IPFSLogic/USCode/Definition.lean) lowers equivalence,
+inclusion and exclusion through description logic to a quantified TDFOL
+formula. In “part includes disk and sleeve” under a conjunctive reading,
+membership in both classes suffices for membership in the head class.
+The converse does not follow. Exclusion instead concludes nonmembership
+in the head class. The choice between a literal and a coordinated phrase
+must be supplied independently. A literal may contain unparsed conditions.
+
+```lean
+import IPFSLogic
+open IPFSLogic.USCode.Fiscal IPFSLogic.USCode.Definition
+
+def line := bytes "“part” shall include disk and sleeve."
+def term := bytes "includesClass \"part\" (bothOf \"disk\" \"sleeve\")"
+def norm := bytes "“part” includes disk and sleeve."
+
+#guard checks .coordinated line term norm
+#guard !(checks .opaqueBody line term norm)
+```
+
+[DefinitionText](../../lean/IPFSLogic/USCode/DefinitionText.lean) reads
+the six extracted cues and the existing quoted term format. The labels
+remain contextual predicate names. Use `rename_and_recover` with a left
+inverse for a role dictionary. Supply the interpretation of those names
+at each history and time to `typed_meaning`. No formula stores the
+original sentence. The `shall` bit only restores the spelling in this
+extraction profile. It does not impose an obligation.
+
+From the Lean project root, run `lake build IPFSLogic`, then
+`lake env lean --run Tools/CheckDefinitions.lean readings.tsv`.
+Use UTF-8, tab-separated fields, one LF per record and no header.
+Each record gives a zero-based consecutive index, `opaque` or
+`coordinated`, the extracted wording, a predicted constructor term and
+the normalized wording. The term is data. The checker never executes it.
+Verify every index and the terminal count against an independently
+frozen roster. An unsupported row stays in the denominator.
+
+In release 119-102, the 6,044 TRAIN readings cover 5,368 distinct
+occurrences and include 676 alternate coordinations. Every archived
+reference term passed with its supplied reading. The normalized and
+extracted wordings differ in 68 cases. This measures the codec on the
+extracted text. Scope, surrounding clauses, version applicability,
+selection among competing readings and statutory approval stay external.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
