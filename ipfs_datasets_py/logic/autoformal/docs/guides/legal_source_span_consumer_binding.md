@@ -381,6 +381,14 @@ use the same projection. The saved Qwen and Llama comparators reconstruct the
 visible context from the original full TRAIN records and report the projection
 and its digest.
 
+To measure saved CUDA retention for the compact arm, pass the pristine
+observation and its direct fitted successor to
+`compare_reviewed_source_span_retention`. Each observation must replay the
+same compact TRAIN projection, prompt inputs, tokenized receipt, physical
+device and generation limits under the same reviewed split. A comparison
+between different context profiles uses the same-checkpoint comparator
+described above.
+
 In a managed V16 CUDA job, the same compact projection binds the actual
 model prompt to the pinned TRAIN selection. Both retrieval arms share the
 selected checkpoint and the same total prompt and generation token limit.

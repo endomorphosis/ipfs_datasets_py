@@ -2480,6 +2480,8 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     The CUDA SmolLM2 route pairs ordered pristine and fitted observations
     with exact checkpoint manifest lineage, a common TRAIN stage, identical
     saved tokenized inputs and matching device and allocator commitments.
+    Compact observations must use the same replayed source-exemplar
+    projection and projected TRAIN record digest.
     Completed full-wire observations must retain the candidate's exact
     canonical generated text. Digest-omitted observations replay strict
     saved-text assembly through the pure input owner. Both checks use the
@@ -4041,10 +4043,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             require(prior_generation["checkpoint_selection"] == next_generation["checkpoint_selection"],
                     "CUDA context comparison requires the same checkpoint selection")
         else:
-            require(phases == ("pristine", "fitted") and not other_comparison
-                    and all("context_projection" not in item["fixed_commitment"]
-                            for item in (prior_generation, next_generation)),
+            require(phases == ("pristine", "fitted") and not other_comparison,
                     "CUDA retention requires ordered pristine and fitted checkpoint observations")
+            require(all(prior_generation["fixed_commitment"].get(key) == next_generation["fixed_commitment"].get(key)
+                        for key in _CONTEXT_PROJECTION_FIELDS),
+                    "CUDA retention requires an identical source-exemplar projection")
             if prior_row_phase is not None and next_row_phase is not None:
                 require(all(left["prompt_tokens"] == right["prompt_tokens"] for left, right in
                             zip(prior_row_phase["rows"], next_row_phase["rows"], strict=True)),

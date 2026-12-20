@@ -7702,9 +7702,22 @@ def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_on
 
             compact = observed(dict(options, context_projection=REVIEWED_SOURCE_EXEMPLAR_PROJECTION))
         selected_context, = {policy["context_record_population_sha256"] for policy in fixture.policies}
+        def observe_reordered_compact():
+            from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_SOURCE_EXEMPLAR_PROJECTION
+
+            reordered = dict(fixture.context, retrieval_rows=[
+                dict(row, retrieved_refs=list(reversed(row["retrieved_refs"])))
+                for row in fixture.context["retrieval_rows"]
+            ])
+            commitment = models._aggregate_v4_context_commitment_fixture(reordered, options["context_profile"])
+            return observed(dict(options, context_projection=REVIEWED_SOURCE_EXEMPLAR_PROJECTION,
+                current_context_inputs_provider=lambda: reordered,
+                expected_context_inputs_sha256=_producer_digest(commitment)))
+
         return SimpleNamespace(
             pair=(observed(source_options), before), source_only_split_manifest=source_manifest,
             split_manifest=manifest.to_dict(), context_records_sha256=selected_context, compact=compact,
+            observe_reordered_compact=observe_reordered_compact,
         )
     backend.pair = (b"Second fictional model state", b"Second fictional optimizer state")
     for role, raw in zip(("model_checkpoint", "optimizer_checkpoint"), backend.pair, strict=True):
@@ -8643,6 +8656,57 @@ def test_reviewed_cuda_context_comparison_replays_compact_third_treatment(
     assert result["denominator"] == result["compact_context"]["complete_norm_scores"]["denominator"] == 3
     assert result["compact_context"]["source_generation"]["checkpoint_selection"] == checkpoint
     assert result["compact_context"]["source_generation"]["input_receipt"]["context_mode"] == "compact_profile"
+
+
+@pytest.mark.parametrize(("change", "diagnostic"), (
+    (None, None),
+    ("crossed-representation", "identical source-exemplar projection"),
+    ("reordered-train", "identical source-exemplar projection"),
+    ("projected-digest", "source-exemplar projection differs from reviewed TRAIN records"),
+    ("checkpoint-parent", "pristine checkpoint to be the fitted checkpoint's direct training parent"),
+))
+def test_reviewed_cuda_retention_replays_same_compact_context_across_training(
+        reviewed_cuda_context_replay_panels, change, diagnostic):
+    panels = reviewed_cuda_context_replay_panels
+    after_panel = panels.compact
+    if change == "crossed-representation":
+        after_panel = panels.pair[1]
+    elif change == "reordered-train":
+        after_panel = panels.observe_reordered_compact()
+    before_wire, before_policy, before_checkpoint, _ = _cuda_saved_retention_wire(panels.compact, "pristine")
+    after_wire, after_policy, after_checkpoint, _ = _cuda_saved_retention_wire(after_panel, "fitted")
+    before_policy["cuda_rich_context"] = after_policy["cuda_rich_context"] = True
+    if change == "reordered-train":
+        assert before_policy["context_projection"] == after_policy["context_projection"]
+        assert before_policy["projected_context_records_sha256"] != after_policy["projected_context_records_sha256"]
+    elif change == "projected-digest":
+        observed = after_wire["metadata"]["source_generation_observation"]
+        for part in (after_policy, observed["context"], observed["last_call"]["input_receipt"]):
+            part["projected_context_records_sha256"] = "0" * 64
+    elif change == "checkpoint-parent":
+        after_checkpoint["checkpoint_parent_manifest_sha256"] = "0" * 64
+
+    before = _recommit_profiled_retention(panels.compact, before_wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+    after = _recommit_profiled_retention(after_panel, after_wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+    if diagnostic is not None:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+            _compare_reviewed_retention(before, after)
+        return
+
+    report = _compare_reviewed_retention(before, after)
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    assert report["matched_checkpoint_training_stage"] == {"before": before_checkpoint, "after": after_checkpoint}
+    assert report["matched_checkpoint_manifest_lineage"] == {
+        "pristine_manifest_sha256": before_checkpoint["checkpoint_manifest_sha256"],
+        "fitted_manifest_sha256": after_checkpoint["checkpoint_manifest_sha256"],
+    }
+    before_input, after_input = (
+        report[f"{arm}_source_generation"]["input_receipt"] for arm in ("before", "after")
+    )
+    assert before_input == after_input
+    assert before_input["context_mode"] == "compact_profile"
+    assert before_input["projected_context_records_sha256"] == before_policy["projected_context_records_sha256"]
+    assert report["loaded_checkpoint_identity_verified"] is report["proof_authority"] is False
 
 
 def test_reviewed_llama_context_triplet_replays_the_same_three_rows(

@@ -18464,3 +18464,23 @@ Six fictional examples reproduced incorrect temporal scores across actions,
 conditions, and exceptions. All nine focused examples passed after the fix.
 The owning and downstream benchmark and promotion suites passed 1,034
 distinct local cases. The selected evidence covers software behavior.
+
+### Preserve deadline trigger identity
+
+The TDFOL extractor keeps the distinguishing suffix of a named deadline
+trigger when the normalized name fits the existing anchor grammar. An
+unrepresentable explicit name keeps its unresolved source span. Fictional
+notices numbered 47 and 48 now bind distinct anchors and yield different
+civil due dates in the controlled prose round trip. All 635 local deadline,
+source-guard and round-trip cases passed in the composed source stage.
+
+### Replay saved compact context across checkpoint stages
+
+The CUDA retention comparator can now compare a pristine checkpoint with
+its direct fitted successor under the same compact TRAIN projection. Each
+saved observation still replays its reviewed context, prompt and tokenized
+input receipt. The regression covers an equivalent compact pair, changed
+retrieval order, a forged digest, a full-context substitute and a different
+training parent. All 50 selected saved CUDA checks passed in local fixtures.
+The new comparison verifies saved commitments. Actual model training and
+independent Title 10 review remain pending.

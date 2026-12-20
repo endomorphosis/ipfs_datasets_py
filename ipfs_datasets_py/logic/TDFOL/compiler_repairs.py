@@ -213,7 +213,11 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             attachments.add((start, end))
             continue
         relation = _atom(match.group("relation") or "from_trigger")
-        anchor = _anchor(match.group("anchor") or "governing_event")
+        source_anchor = match["anchor"]
+        anchor = "governing_event" if source_anchor is None else _anchor(source_anchor)
+        if anchor is None:
+            attachments.add((start, end))
+            continue
         add(start, {
             "anchor": anchor,
             "anchor_type": "event",
@@ -223,7 +227,12 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             "unit": _canonical_unit(match.group("unit")),
         })
     for match in _ORDER_RE.finditer(source):
-        if unsupported_candidate(*match.span()) or any(start <= match.start() < end for start, end in occupied):
+        start, end = match.span()
+        if unsupported_candidate(start, end) or any(left <= start < right for left, right in occupied):
+            continue
+        anchor = _anchor(match["anchor"])
+        if anchor is None:
+            attachments.add((start, end))
             continue
         raw_relation = _atom(match.group("relation"))
         relation = (
@@ -231,8 +240,8 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             if raw_relation in {"not_later_than", "no_later_than", "on_or_before"}
             else raw_relation
         )
-        add(match.start(), {
-            "anchor": _anchor(match.group("anchor")),
+        add(start, {
+            "anchor": anchor,
             "anchor_type": "event_or_instant",
             "inclusive": relation in {"before_or_at", "until"},
             "offset": 0,
@@ -270,17 +279,21 @@ def _canonical_unit(value: Any) -> str:
     }.get(unit, unit)
 
 
-def _anchor(value: Any) -> str:
-    text = str(value or "").lower()
+def _anchor(value: str) -> str | None:
     text = re.split(
         r"\s+(?:and|or)\s+(?:(?:the|a|an)\s+)?(?:[a-z]+\s+)?"
         r"(?:shall|must|may|is\s+required\s+to)\b|"
         r"\s+within\s+\d+\b",
-        text,
+        value,
         maxsplit=1,
+        flags=re.IGNORECASE,
     )[0]
-    tokens = re.findall(r"[a-z0-9]+", text)[:10]
-    return "_".join(tokens) or "governing_event"
+    # Keep the legacy lexical separators, including typographic apostrophes.
+    # Check before lowercasing so a non-ASCII name cannot turn into an ASCII ID.
+    if re.search(r"[^\x00-\x7f\s’]", text):
+        return None
+    anchor = "_".join(re.findall(r"[a-z0-9]+", text.lower()))
+    return anchor if re.fullmatch(_DEADLINE_ANCHOR, anchor) else None
 
 
 def _atom(value: Any) -> str:

@@ -1576,6 +1576,13 @@ is possible. A date the parser marks unsupported stays in the evidence
 and blocks promotion. The check covers the parser’s named calendar and
 numeric `by` forms. It does not compute a legal deadline.
 
+The [TDFOL deadline extractor](../../TDFOL/compiler_repairs.py) keeps all
+name tokens that fit the existing 128-character anchor grammar. This
+keeps separately numbered notices distinct in the IR and in civil-date
+observations. An explicit trigger outside that grammar retains its full
+source span in `unresolved_deadline_attachments`. Only a relative clause
+with no named trigger uses `governing_event` by default.
+
 All distinct supported temporal predicates and explicit procedure
 prerequisites survive rendering. Ordering alone remains provenance.
 The existing three-condition and three-exception limits still apply.

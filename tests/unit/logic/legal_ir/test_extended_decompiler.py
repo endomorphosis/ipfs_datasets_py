@@ -1152,6 +1152,89 @@ def test_existing_tdfol_business_day_candidate_retains_legacy_constraint_identit
     }]
 
 
+@pytest.mark.parametrize("cue", ["within 3 calendar days after", "before"])
+def test_tdfol_legacy_long_anchor_keeps_distinguishing_suffix_and_identity(cue):
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import render_temporal_deadline
+
+    items = []
+    for number in (47, 48):
+        clause = (
+            f"{cue} receipt of the final annual internal compliance notice reference number {number}"
+        )
+        result = compile_temporal_deadline(f"File {clause}.", provenance_id="fictional")
+        assert "unresolved_deadline_attachments" not in result
+        [item] = result["constraints"]
+        items.append(item)
+    prefix = "receipt_of_the_final_annual_internal_compliance_notice_reference_number"
+    assert [item["anchor"] for item in items] == [f"{prefix}_47", f"{prefix}_48"]
+    assert items[0]["constraint_id"] != items[1]["constraint_id"]
+    for item in items:
+        deadline = TemporalDeadline.from_dict({k: v for k, v in item.items() if k != "constraint_id"})
+        assert parse_temporal_deadline(render_temporal_deadline(deadline)) == deadline
+
+
+def test_tdfol_legacy_long_anchor_retains_distinct_roundtrip_cutoffs():
+    from datetime import date
+    from ipfs_datasets_py.logic.formalization.autoencoder.ir_legal_text_roundtrip import (
+        score_deadline_legal_text_roundtrip,
+    )
+
+    def norm(number):
+        result = compile_temporal_deadline(
+            "File within 3 calendar days after receipt of the final annual internal compliance "
+            f"notice reference number {number}."
+        )
+        [item] = result["constraints"]
+        deadline = TemporalDeadline.from_dict({k: v for k, v in item.items() if k != "constraint_id"})
+        return ExtendedDeadlineLegalIR((NormV2("O", "clerk", "file", "notice", temporal=(deadline,)),))
+
+    prefix = "receipt_of_the_final_annual_internal_compliance_notice_reference_number"
+    recorded_dates = {f"{prefix}_47": date(2027, 1, 10), f"{prefix}_48": date(2027, 1, 17)}
+    candidate = decompile_extended(norm(48), profile=TYPED_DEADLINE_PROSE_PROFILE)
+    report = score_deadline_legal_text_roundtrip(norm(47), candidate, anchor_dates=recorded_dates)
+    assert report["reference_due_dates"] == ["2027-01-13"]
+    assert report["candidate_due_dates"] == ["2027-01-20"]
+    assert report["measurements"]["due_dates_exact"] is False
+    assert report["measurements"]["complete_typed_structure_exact"] is False
+
+
+@pytest.mark.parametrize("cue", ["within 3 calendar days after", "before"])
+@pytest.mark.parametrize("name", [
+    pytest.param("receipt of form É", id="accented-name-e-acute"),
+    pytest.param("receipt of form È", id="accented-name-e-grave"),
+    pytest.param("receipt of form E\u0301", id="combining-mark"),
+    pytest.param("receipt of form K", id="unicode-lower-folds-to-ascii"),
+    pytest.param("É", id="wholly-non-ascii"),
+    pytest.param("###", id="no-name-tokens"),
+    pytest.param("a" * 129, id="exceeds-anchor-bound"),
+])
+def test_tdfol_legacy_unrepresentable_anchor_retains_complete_span_and_sibling(cue, name):
+    clause = f"{cue} {name}"
+    sibling = "archive after publication"
+    text = f"File {clause}; {sibling}."
+    result = compile_temporal_deadline(text, provenance_id="fictional")
+    assert result["constraints"] == compile_temporal_deadline(
+        sibling, provenance_id="fictional",
+    )["constraints"]
+    [attachment] = result["unresolved_deadline_attachments"]
+    assert text[slice(*attachment["span"])] == clause
+
+
+@pytest.mark.parametrize(("clause", "anchor"), [
+    ("within 3 calendar days", "governing_event"),
+    ("within 3 calendar days after notice (2)", "notice_2"),
+    ("before the clerk's notice", "the_clerk_s_notice"),
+    ("before the clerk’s notice", "the_clerk_s_notice"),
+    ("within 3 calendar days after " + "a" * 128, "a" * 128),
+    ('within 3 calendar days after event "Notice_47"', "Notice_47"),
+])
+def test_tdfol_legacy_anchor_retains_existing_representable_names(clause, anchor):
+    result = compile_temporal_deadline(f"File {clause}.")
+    [item] = result["constraints"]
+    assert item["anchor"] == anchor
+    assert "unresolved_deadline_attachments" not in result
+
+
 @pytest.mark.parametrize("boundary", ["within", "not later than", "no later than"])
 @pytest.mark.parametrize("relation", ["after", "before", "from"])
 def test_tdfol_legacy_calendar_deadline_keeps_its_quantity_unit_and_trigger(boundary, relation):
