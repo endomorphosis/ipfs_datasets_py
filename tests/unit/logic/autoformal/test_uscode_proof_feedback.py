@@ -3650,3 +3650,55 @@ def test_clause_evaluation_replays_the_selected_training_proof_policy(tmp_path, 
             "cache": cache_pin, "policy": policy_pin, "parent": parent, "updates": 1,
         })
     assert policy_path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("text,term", [
+    ("The Office may not file the report.", 'P "The Office" "not" "file the report"'),
+    ("The Agency shall inspect and certify the map.", 'O "The Agency" "inspect" "and certify the map"'),
+    ("The Park Administrator may approve shall approve the licenses of the Park Division.",
+     'O "The Park Administrator may approve" "approve" "the licenses of the Park Division"'),
+    ("The Board must publish the schedule annually.", 'O "The Board" "publish" "the schedule annually"'),
+    ("The Chair may authorize the clerk.", 'P "The Chair" "authorize" "the clerk"'),
+])
+def test_ground_projection_cannot_hide_dependencies_in_quoted_arguments(text, term):
+    # The closed data parser must still describe failed predictions exactly.
+    rule = pr.pairs.parse_lean_term(term)
+    assert pr.pairs.lean_term(rule) == term and pr.pairs.weak_pair(text)[0] is None
+    example = dict(id="hypothesis", text=text, sha256=pr.sha(text.encode()), term=term)
+    with pytest.raises(ValueError, match="source"):
+        pr._projection_rows([example], [_forecasted_reading(example)], 12)
+
+
+@pytest.mark.parametrize("eligible", [True, False])
+def test_ground_projection_checks_actual_source_on_every_attempt(eligible):
+    # "shall" and "must" give exactly the same controlled denotation, but
+    # the source digest belongs to a specific surface form.
+    example = row()
+    current = _forecasted_reading(example)
+    if not eligible:
+        current["source_bound"] = False
+    changed = dict(example, text=example["text"].replace("shall", "must"))
+    assert pr.pairs.weak_pair(changed["text"])[0]["term"] == current["term"]
+    with pytest.raises(ValueError, match="source"):
+        pr._projection_rows([changed], [current], 12)
+
+
+@pytest.mark.parametrize("ended", [1, "false", [False]])
+def test_ground_projection_requires_boolean_termination(ended):
+    example = row()
+    current = _forecasted_reading(example)
+    current["encode"]["ended"] = ended
+    with pytest.raises(ValueError, match="substituted"):
+        pr._projection_rows([example], [current], 12)
+
+
+def test_ground_projection_keeps_an_unbound_generated_term_in_the_denominator():
+    example = row("The Park Administrator may approve the licenses of the Park Division.")
+    current = _forecasted_reading(example)
+    bad = 'O "The Park Administrator may approve" "approve" "the licenses of the Park Division"'
+    rejected = _forecasted_reading(dict(example, term=bad))
+    rejected.update(source_bound=False, encode_exact=False, forward_error="unbound actor")
+    attempts, inputs = pr._projection_rows([example], [rejected], 12)
+    assert not inputs and len(attempts) == 1 and attempts[0]["reason"] == "unbound actor"
+    attempts, inputs = pr._projection_rows([example], [current], 12)
+    assert attempts[0]["batch"] == 0 and inputs[0]["candidate"]["source_sha256"] == example["sha256"]

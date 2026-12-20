@@ -653,16 +653,18 @@ def _projection_rows(rows, predictions, batch_size):
             and len({row["id"] for row in rows}) == len(rows), "bad projection roster")
     attempts, enrolled = [], []
     for row, prediction in zip(rows, predictions, strict=True):
-        require(row["id"] == prediction["id"] and row["sha256"] == prediction["source_sha256"],
+        text = row["text"]
+        require(type(text) is str and row["id"] == prediction["id"]
+                and sha(text.encode()) == row["sha256"] == prediction["source_sha256"],
                 "wrong source for projection")
         item = {"id": row["id"], "source": row["sha256"], "row": sha(wire(row)),
                 "prediction": sha(wire(prediction)), "passed": False}
         if _admissible(row, prediction):
             predicted = pairs.term_from_tokens(prediction["encode"]["tokens"])
             require(pairs.lean_term(predicted) == prediction["term"]
-                    and prediction["encode"]["status"] == "generated" and prediction["encode"]["ended"],
+                    and prediction["encode"]["status"] == "generated" and prediction["encode"]["ended"] is True,
                     "target substituted for a prediction")
-            request = pairs.request_for_rule(row["text"], predicted, identity=row["id"])
+            request = pairs.request_for_rule(text, predicted, identity=row["id"])
             item["batch"] = len(enrolled)//batch_size
             enrolled.append(request)
         else:
