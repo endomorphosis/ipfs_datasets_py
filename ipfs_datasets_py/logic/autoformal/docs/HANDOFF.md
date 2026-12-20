@@ -1,5 +1,17 @@
 # Current handoff
 
+## Score a replayed definition comparison in Lean
+
+[Compact rewards](guides/uscode_source_coordinates.md#compute-compact-proof-rewards-in-lean)
+reproduced all 2,704 scores in the 676 archived TRAIN comparisons with
+zero observed floating-point difference. Both proofs kept the same clause
+and used 7 and 214 UTF-8 bytes respectively. Both checked counterexamples
+scored zero. Fifteen changed or incomplete inputs were refused. Lean proves
+the unit bound, exclusion of rejected lengths and a strict cost increase
+for longer proofs or clauses with the other cost fixed. This run exercised
+stored proof evidence. It did not train a model or select a legal meaning.
+
+
 ## Match role names and archived definition formulas in Lean
 
 [Replay with roles](guides/uscode_source_coordinates.md#match-a-definition-to-an-archived-unaryfol-declaration)

@@ -367,6 +367,52 @@ every interpretation and time. The archive's hypotheses and the choice
 of reading remain explicit.
 
 
+## Compute compact proof rewards in Lean
+
+[Reward](../../lean/IPFSLogic/USCode/Reward.lean) gives the paired-copy
+experiment an exact counterpart to the floating-point reward. Run
+
+```sh
+lake env lean --run Tools/CheckDefinitions.lean input.tsv --roles roles.tsv --score checked.tsv offered.tsv
+```
+
+Use the same text and graph tables as above. First reopen the independent
+TRAIN manifest, source and compiled declaration, the two checked proof
+bodies, the two counterexamples and their dependency reports. Generate
+`checked.tsv` from that replay. Generate `offered.tsv` from the actual
+candidate menu. Preserve both pins. Each row has 18 tab-separated fields.
+Use zero-based row number, comparison scope SHA-256 and four groups in
+the fixed order direct proof, bridge proof, connective rival, direction
+rival. In each group supply the evidence SHA-256, action target, canonical
+clause and lowercase hexadecimal UTF-8 proof bytes. The last field is
+empty on each rival. Use LF even on the final row. Proofs in this
+experiment have at most 512 bytes. The goal and occurrence are covered
+by the original scope digest. The byte comparison assumes external
+evidence authentication and cannot establish it on its own.
+
+Only use results on successful exit with all indices and matching final
+count. A changed member invalidates the whole comparison. Lean verifies
+both supported formulas against the graph and inverse, then emits four
+exact fractions. The last two are zero. For proofs of one goal, take the
+minimum supported proof and clause lengths separately. Divide two by
+the sum of the two ratios to those minima. A longer proof or clause
+with no compensating shortening lowers the reward. For instance
+
+```lean
+import IPFSLogic
+open IPFSLogic.USCode.Reward
+
+#guard compact ⟨7,67⟩ ⟨7,67⟩ == ⟨938,938⟩
+#guard compact ⟨7,67⟩ ⟨214,67⟩ == ⟨938,14807⟩
+#guard compact ⟨7,67⟩ ⟨7,134⟩ == ⟨938,1407⟩
+```
+
+The first two costs occur in the training replay. The third is an
+arithmetic example only. Under a single definition reading, accepted
+terms recover the same complete canonical clause. Deleting information
+fails reconstruction before length can help.
+
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

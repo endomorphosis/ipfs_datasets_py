@@ -4752,7 +4752,7 @@ def _with_independent_views(primary, pins):
 # These bytes are an importable, offline Lake project. Keep legacy source-family
 # request bodies distinct from the library until a producer explicitly imports it.
 _LEAN_LOGIC_SOURCES = (
-    ("IPFSLogic.lean", 1159, "fc531fc36c1deba29ff4baf1c88cc6e89f9028af24d957def05b4b5a6cffb0a2"),
+    ("IPFSLogic.lean", 1190, "f15817a6a528bd825a859d70291ee7ca8ae47c5221ecba7020b61760384fa155"),
     ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
     ("IPFSLogic/Agency.lean", 6335, "4fa8189985fea3c7b0ff967ffa60a9bd4479b3a9ce23e7b084006770fe008713"),
     ("IPFSLogic/Argumentation.lean", 3516, "7d8fc5defd7551c9cdaec72bcf4a899fc40bfceed054e169a87785cd85005c1b"),
@@ -4787,9 +4787,10 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/Ground.lean", 12683, "ccdf0b6ae98223b4b9277ef873907edbaa9d6ff460ffe047e7664bb1ab39fe3b"),
     ("IPFSLogic/USCode/Notice.lean", 7595, "d98d8c9868a509e7b7c1df936639dfaeff9a81c85c18dd31e6a9660b779e2f1d"),
     ("IPFSLogic/USCode/Reading.lean", 5814, "6938fad2b19d0dd82ec0dea13753e66ed41a7f7f624e09e82625939b587691af"),
+    ("IPFSLogic/USCode/Reward.lean", 11486, "c176b9c1bc1473ea0bbd4e055fb853b81eb21f41e9364859636e2c554ed875de"),
     ("IPFSLogic/USCode/Scope.lean", 5264, "a93ea3fd327d418fcc00c05f84248fed1ba60905f270620e2047e7cf8ff55d0f"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 25953, "b6c28fae8fc06f7ab3831d8fcc5af952c17587159ce40e6a1b6315f9c6db0b3a"),
+    ("Tests/Axioms.lean", 27330, "221028c14e431c5aec14c44eecea0d3d5d0ea7115d14f3bc5a45611e69a4371e"),
     ("lakefile.toml", 101, "ec3f26bd392e6ebb31b36e1656b04884386ace6e854eff0925ecff623dd8ea3e"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
 )
