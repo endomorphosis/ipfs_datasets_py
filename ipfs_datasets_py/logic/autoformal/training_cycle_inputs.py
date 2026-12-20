@@ -3701,6 +3701,14 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                  and offered["canonical_ir_sha256"] == hashlib.sha256(_reviewed_wire(row["canonical_ir"])).hexdigest()
                  and offered["target_identities"] == _reviewed_decoder_target_identities(row["canonical_ir"]),
                  "continuation binding historical full-target/source commitments differ")
+    # The replayed transition prevents retiring and reactivating a row ID.
+    # A row present at both endpoints therefore keeps its complete preparation
+    # under the same tokenizer, target codec and source selection.
+    historical_commitments = {row["id"]: row for row in previous["row_commitments"]}
+    for row in current["row_commitments"]:
+        if row["id"] in historical_commitments:
+            need(_reviewed_wire(row) == _reviewed_wire(historical_commitments[row["id"]]),
+                 "retained continuation row preparation differs between training bindings")
     for reference, raw in observed:
         need(_reviewed_read(registry, reference) == raw,
              "continuation registry artifacts changed during final ancestry closure")

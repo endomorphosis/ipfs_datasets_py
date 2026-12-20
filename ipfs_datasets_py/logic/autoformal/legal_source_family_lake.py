@@ -2903,7 +2903,7 @@ def _monitor_source(request):
 
 
 def prepare_action_monitor_comparison(requests, *, toolchain, history=False, perspectives=False, horn=False,
-                                      concurrent=False):
+                                      concurrent=False, independent=False):
     """Relate one ground O/P/F reading to slots, a permission query and explicit observations.
 
     Each row has its own observation trace. The caller supplies the norm's
@@ -2913,6 +2913,8 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
     support program against its ground least model and modal reading.
     With history and concurrent=True, compare adjacent distinct addresses
     under interleaving of positive and negative single-report arrivals.
+    independent=True checks the two local flags in disjoint cells and
+    compares low-equivalent schedules for each fixed occurrence.
     """
     from . import legal_relational_contrast as contrast
     from ..formalization.autoencoder import native_authorization_lean as auth
@@ -2930,6 +2932,9 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
         raise ValueError("ground support requires perspectives")
     if type(concurrent) is not bool or (concurrent and not history):
         raise ValueError("Boolean concurrent option and report history required for concurrency")
+    if type(independent) is not bool or (independent and not concurrent):
+        raise ValueError("Boolean independent option requires concurrent reporting")
+    view_pins = _independent_pins() if independent else None
     concurrency_pins = _concurrent_pins() if concurrent else None
     horn_pins = _horn_pins() if horn else None
     perspective_pins = _perspective_pins() if perspectives else None
@@ -2967,14 +2972,16 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False, per
     base = _with_report_history(monitor, history_pins) if history else monitor
     full = _with_perspectives(base, perspective_pins) if perspectives else base
     result = _with_support(full, horn_pins) if horn else full
-    return _with_concurrent_reports(result, concurrency_pins) if concurrent else result
+    joined = _with_concurrent_reports(result, concurrency_pins) if concurrent else result
+    return _with_independent_views(joined, view_pins) if independent else joined
 
 
 def validate_action_monitor_comparison(report, requests, *, toolchain, history=False, perspectives=False, horn=False,
-                                       concurrent=False):
+                                       concurrent=False, independent=False):
     """Rebuild the complete report from independent source requests before using any row."""
     expected = prepare_action_monitor_comparison(requests, toolchain=toolchain, history=history,
-                                                 perspectives=perspectives, horn=horn, concurrent=concurrent)
+                                                 perspectives=perspectives, horn=horn, concurrent=concurrent,
+                                                 independent=independent)
     try:
         if type(report) is dict and _json(report) == _json(expected):
             return True
@@ -4366,3 +4373,428 @@ def _with_concurrent_reports(primary, pins):
             "scope": primary["scope"] + " Each adjacent pair is a separate finite interleaving model. "
                      "Typed Boolean updates record individual reports. No retractions, fairness, "
                      "authentication or legal priority among norms."}
+
+
+_INDEPENDENT_NS = _CONCURRENT_NS + ".Readback"
+
+
+def _independent_pins():
+    from ..formalization.autoencoder import native_security_lean as emitter
+    from ..ir_core import canonical, claims, identity, provenance
+    from ..software_verification import heap, hyperproperties, separation
+
+    return {str(Path(m.__file__).resolve()): _sha(Path(m.__file__).read_bytes())
+            for m in (emitter, canonical, claims, identity, provenance, heap, hyperproperties, separation)}
+
+
+def _flag_cells(program):
+    """Describe two independent full-permission cells, one per possible breach flag."""
+    from ..ir_core.provenance import SourceRef
+    from ..software_verification import heap as memory, separation as sl
+
+    digest = _sha(_json(program["pairs"]))
+    reference = SourceRef("reports:addresses", "urn:sha256:" + digest, "reports", "adjacent/v1", digest)
+    origins = (reference.ref_id,)
+    locations = tuple(memory.HeapLocation(f"flag:{i}", f"Flag {i}", "address", "boolean",
+                                          source_ref_ids=origins) for i in range(2))
+    values = tuple(memory.HeapValue("bool:" + bit, "boolean", "boolean", bit,
+                                   source_ref_ids=origins) for bit in ("false", "true"))
+    formulas = []
+    roots = []
+    for i, location in enumerate(locations):
+        possibilities = []
+        for value in values:
+            point = sl.SeparationFormula(f"flag:{i}:{value.literal}", "points_to",
+                                         location_id=location.location_id, value_id=value.value_id,
+                                         permission=memory.Permission(1), source_ref_ids=origins)
+            formulas.append(point)
+            possibilities.append(point.formula_id)
+        roots.append(f"flag:{i}:either")
+        formulas.append(sl.SeparationFormula(roots[-1], "or", tuple(possibilities), source_ref_ids=origins))
+    formulas.append(sl.SeparationFormula("independent", "sep_conj", tuple(roots), source_ref_ids=origins))
+    return sl.SeparationLogicIR((reference,), memory.HeapModel(locations, values), tuple(formulas),
+                                "independent").to_dict()
+
+
+def _local_report_traces(program, component, force):
+    """Compare all ordered schedules of length zero to two for one fixed address."""
+    from itertools import product
+    from ..software_verification.hyperproperties import ExecutionTrace
+
+    native, interp = program["native"], program["interpretation"]
+    bits = native["components"][component]["local_variable_ids"]
+    meanings = interp["steps"]
+    constants = {item["expression_id"] for item in interp["expression_program"]["expressions"]
+                 if item["kind"] == "literal" and item["type_ref"] == "boolean"
+                 and item["attributes"].get("value") is True}
+    # The local input is defined by the report label, independently of which cells were updated.
+    if (len(meanings) != 4 or len(bits) != 2 or force not in {"deontic:O", "deontic:P", "deontic:F"}
+            or any(step["guard_expression_id"] not in constants or len(step["updates"]) != 1
+                   or not set(step["updates"].values()) <= constants for step in meanings)):
+        raise ValueError("unsupported local report store or update")
+    traces = []
+    for length in range(3):
+        for word in product(range(4), repeat=length):
+            reports = "".join("p" if k % 2 == 0 else "o" for k in word if k // 2 == component)
+            touched = {var for k in word for var in meanings[k]["updates"]}
+            did, omitted = (var in touched for var in bits)
+            alert = ((force == "deontic:O" and omitted and not did)
+                     or (force == "deontic:F" and did and not omitted))
+            traces.append(ExecutionTrace(
+                f"trace:{len(traces):02d}", {"reports": reports},
+                {"support": did, "against": omitted, "flag": alert},
+                {"schedule": "".join(str(k) for k in word)}))
+    return tuple(traces)
+
+
+def _independent_views(program, frames):
+    from ..formalization.autoencoder import native_security_lean as emitter
+    from ..software_verification import hyperproperties as hp
+
+    policy = hp.InformationFlowPolicy("policy:local", ("reports",), ("schedule",), ("support", "against", "flag"))
+    bound = hp.SelfCompositionBound("bound:short", max_traces=21, max_pairs=210)
+    doc = hp.HyperpropertyIR.noninterference_document(policy=policy, bound=bound)
+    payload, cells = doc.to_dict(), _flag_cells(program)
+    relational, flow = emitter.emit_hyperproperty(payload)
+    spatial, fragment = emitter.emit_separation(cells)
+    if (flow["payload_sha256"] != emitter._digest(payload) or fragment["payload_sha256"] != emitter._digest(cells)
+            or flow["temporal_execution_bound_checked"] or fragment["root_formula_id"] != "independent"
+            or [loc["location_id"] for loc in cells["heap"]["locations"]] != ["flag:0", "flag:1"]):
+        raise ValueError("independent report declarations changed")
+    samples = {}
+    checks = []
+    for i, pair in enumerate(program["pairs"]):
+        views = []
+        for c, key in enumerate(pair):
+            frame = frames[i + c]
+            force = frame["force"]
+            if frame["request"] != key:
+                raise ValueError("independent view assigned to another occurrence")
+            # The same two-slot transition program is reused for every pair. Only force and
+            # slot affect this finite calculation. Each result keeps its own occurrence key.
+            if (c, force) not in samples:
+                sample = doc.evaluate_bounded_noninterference(_local_report_traces(program, c, force))
+                if (sample.bound_hit or sample.authorizes_universal_proof or not sample.bounded
+                        or sample.explored_traces != 21 or sample.explored_pairs != 210
+                        or sample.verdict != hp.HyperpropertyVerdict.HOLDS):
+                    raise ValueError("incomplete or inconsistent bounded report replay")
+                samples[c, force] = sample
+            views.append({"request": key, "component": c, "force": force, "sample": samples[c, force].to_dict()})
+        checks.append({"pair": pair[:], "views": views})
+    return {"checks": checks, "policy": {"native": payload, "emission": flow},
+            "cells": {"native": cells, "emission": fragment}}, spatial, relational
+
+
+_INDEPENDENT_BODY = r'''
+open LegalSourceFamily.Indexed.Monitor.ReportHistory
+
+def layout : HeapInterpretation := ⟨fun key => if key == "flag:0" then 0 else 1⟩
+
+def single (k : Nat) (x : Bool) : Heap := singletonHeap k (.boolean x)
+def pairHeap (x y : Bool) : Heap := unionHeap (single 0 x) (single 1 y)
+
+theorem singleFinite (k : Nat) (x : Bool) : finiteHeap (single k x) := by
+  refine ⟨[k], ?_⟩
+  intro j h
+  by_cases same : j = k
+  · subst j
+    exact .head _
+  · unfold single singletonHeap at h
+    exact (h (ite_eq_right same)).elim
+
+theorem separate (x y : Bool) : disjointHeaps (single 0 x) (single 1 y) := by
+  intro n
+  cases n
+  · exact Or.inr rfl
+  · exact Or.inl rfl
+
+theorem owns (x y : Bool) : separationFormula layout (pairHeap x y) := by
+  refine ⟨⟨[0,1], ?_⟩, single 0 x, single 1 y, singleFinite _ _, singleFinite _ _,
+          separate _ _, rfl, ?_, ?_⟩
+  · intro n h
+    cases n with
+    | zero => exact .head _
+    | succ n =>
+      cases n with
+      | zero => exact .tail _ (.head _)
+      | succ n => exact (h rfl).elim
+  · cases x
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+  · cases y
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+
+-- The schema alone does not require address names to be injective.
+theorem disjointCells (i : HeapInterpretation) (h : Heap) (ok : separationFormula i h) :
+    location_0 i ≠ location_1 i := by
+  obtain ⟨_, left, right, _, _, distinct, _, fst, snd⟩ := ok
+  have leftPresent : left (location_0 i) ≠ none := by
+    rcases fst with l | l
+    · change left = singletonHeap (location_0 i) value_0 at l
+      rw [l, singletonHeap, ite_eq_left rfl]
+      intro e
+      cases e
+    · change left = singletonHeap (location_0 i) value_1 at l
+      rw [l, singletonHeap, ite_eq_left rfl]
+      intro e
+      cases e
+  have rightPresent : right (location_1 i) ≠ none := by
+    rcases snd with q | q
+    · change right = singletonHeap (location_1 i) value_0 at q
+      rw [q, singletonHeap, ite_eq_left rfl]
+      intro e
+      cases e
+    · change right = singletonHeap (location_1 i) value_1 at q
+      rw [q, singletonHeap, ite_eq_left rfl]
+      intro e
+      cases e
+  intro aliasing
+  rcases distinct (location_0 i) with first | second
+  · exact leftPresent first
+  · rw [aliasing] at second
+    exact rightPresent second
+
+def flag (r : Frame) : Observation → Bool
+  | .omitted => decide (r.force = "deontic:O")
+  | .did => decide (r.force = "deontic:F")
+  | .pending => false
+  | .conflict => false
+
+theorem flagSpec (r : Frame) (o : Observation) : flag r o = true ↔ direct r o := by
+  cases o
+  · constructor
+    · intro bad
+      cases bad
+    · rintro (⟨_,h⟩|⟨_,h⟩) <;> cases h
+  · constructor
+    · exact fun h => Or.inr ⟨of_decide_eq_true h, rfl⟩
+    · rintro (⟨_,h⟩|⟨h,_⟩)
+      · cases h
+      · exact decide_eq_true h
+  · constructor
+    · exact fun h => Or.inl ⟨of_decide_eq_true h, rfl⟩
+    · rintro (⟨h,_⟩|⟨_,h⟩)
+      · exact decide_eq_true h
+      · cases h
+  · constructor
+    · intro bad
+      cases bad
+    · rintro (⟨_,h⟩|⟨_,h⟩) <;> cases h
+
+def subject (a b : Frame) : Component → Frame
+  | .c0 => a
+  | .c1 => b
+
+def cell : Component → Nat
+  | .c0 => location_0 layout
+  | .c1 => location_1 layout
+
+def encode (a b : Frame) (s : Store) : Heap :=
+  pairHeap (flag a (reading (bits .c0 s))) (flag b (reading (bits .c1 s)))
+
+theorem readCell (a b : Frame) (s : Store) (c : Component) :
+    encode a b s (cell c) = some (.boolean (flag (subject a b c) (reading (bits c s)))) := by
+  cases c <;> rfl
+
+theorem corresponds (a b : Frame) (s : Store) (c : Component) :
+    (subject a b c).request = address a b c ∧
+    separationFormula layout (encode a b s) ∧
+    (encode a b s (cell c) = some (.boolean true) ↔ direct (subject a b c) (reading (bits c s))) := by
+  refine ⟨by cases c <;> rfl, owns _ _, ?_⟩
+  rw [readCell]
+  constructor
+  · intro h
+    exact (flagSpec _ _).mp (HeapValue.boolean.inj (Option.some.inj h))
+  · intro h
+    rw [(flagSpec _ _).mpr h]
+
+inductive Value where
+  | localInput (xs : List Observation)
+  | schedule (xs : List Step)
+  | bit (b : Bool)
+  | missing
+
+def stored : Option HeapValue → Value
+  | some (.boolean b) => .bit b
+  | some (.integer _) => .missing
+  | none => .missing
+
+def observe (a b : Frame) (s : Store) (c : Component) (key : String) : Value :=
+  if key == "support" then .bit (bits c s).support
+  else if key == "against" then .bit (bits c s).against
+  else if key == "flag" then stored (encode a b s (cell c))
+  else .missing
+
+def snapshot (a b : Frame) (c : Component) (t : Execution) (n : Nat) : ExecutionView Value :=
+  ⟨fun k => if k == "reports" then .localInput (localReports c (events t n)) else .missing,
+   fun k => if k == "schedule" then .schedule (events t n) else .missing,
+   observe a b (t.state n) c⟩
+
+def displays (r : Frame) (s : Signs) : List Value :=
+  [.bit s.support, .bit s.against, .bit (flag r (reading s))]
+
+theorem observation (a b : Frame) (c : Component) (t : Execution) (n : Nat) :
+    observationProjection (snapshot a b c t n) = displays (subject a b c) (bits c (t.state n)) := by
+  cases c <;> rfl
+
+def prefixes (a b : Frame) (c : Component) (v : ExecutionView Value) : Prop :=
+  ∃ (t : Execution) (n : Nat), declaredSpecification t ∧ t.state 0 = empty ∧ v = snapshot a b c t n
+
+-- Both schedules and both stopping indices are arbitrary.
+theorem independent (a b : Frame) (c : Component) : noninterference (prefixes a b c) := by
+  intro left hl right hr same
+  obtain ⟨t,n,ok,zero,rfl⟩ := hl
+  obtain ⟨u,m,good,start,rfl⟩ := hr
+  change [Value.localInput (localReports c (events t n))] =
+         [Value.localInput (localReports c (events u m))] at same
+  have labels := Value.localInput.inj (List.cons.inj same).1
+  rw [observation, observation, observedState t ok zero, observedState u good start, labels]
+
+def elsewhere : Component → Step
+  | .c0 => .s2
+  | .c1 => .s0
+
+theorem witnesses (a b : Frame) (c : Component) :
+    ∃ x y, prefixes a b c x ∧ prefixes a b c y ∧ lowProjection x = lowProjection y ∧
+      x.privateValue "schedule" ≠ y.privateValue "schedule" ∧
+      observationProjection x = observationProjection y := by
+  let stream := fun (_ : Nat) => elsewhere c
+  let t : Execution := ⟨states empty stream, stream⟩
+  let x := snapshot a b c t 0
+  let y := snapshot a b c t 1
+  have first : prefixes a b c x := ⟨t, 0, realizable empty stream, rfl, rfl⟩
+  have second : prefixes a b c y := ⟨t, 1, realizable empty stream, rfl, rfl⟩
+  have eq : lowProjection x = lowProjection y := by cases c <;> rfl
+  refine ⟨x, y, first, second, eq, ?_, independent a b c x first y second eq⟩
+  intro same
+  change Value.schedule [] = .schedule [elsewhere c] at same
+  cases same
+
+-- Keep the inputs and both local bits but read the other address's flag.
+def wrongView (a b : Frame) (t : Execution) (n : Nat) : ExecutionView Value :=
+  let original := snapshot a b .c0 t n
+  ⟨original.publicValue, original.privateValue, fun k =>
+    if k == "flag" then stored (encode a b (t.state n) (cell .c1))
+    else observe a b (t.state n) .c0 k⟩
+
+def wrongInputs (a b : Frame) (v : ExecutionView Value) : Prop :=
+  ∃ (t : Execution) (n : Nat), declaredSpecification t ∧ t.state 0 = empty ∧ v = wrongView a b t n
+
+theorem remoteCounterexample (a b : Frame) (prohibited : b.force = "deontic:F") :
+    ¬ noninterference (wrongInputs a b) := by
+  intro h
+  let stream := fun (_ : Nat) => Step.s2
+  let t : Execution := ⟨states empty stream, stream⟩
+  have x : wrongInputs a b (wrongView a b t 0) := ⟨t, 0, realizable empty stream, rfl, rfl⟩
+  have y : wrongInputs a b (wrongView a b t 1) := ⟨t, 1, realizable empty stream, rfl, rfl⟩
+  have same := h _ x _ y rfl
+  change [Value.bit false, .bit false, .bit false] =
+         [Value.bit false, .bit false, .bit (flag b .did)] at same
+  have bad := Value.bit.inj (List.cons.inj (List.cons.inj (List.cons.inj same).2).2).1
+  have contradiction : false = true := bad.trans (decide_eq_true prohibited)
+  cases contradiction
+
+theorem profile :
+    lowFields = ["reports"] ∧ highFields = ["schedule"] ∧
+    observationFields = ["support", "against", "flag"] ∧ policyIdentifier = "policy:local" ∧
+    quantifierVariableOrder = ["var:pi1", "var:pi2"] ∧ maxTraces = 21 ∧ maxPairs = 210 ∧
+    declaredMaxSteps = none ∧ temporalExecutionBoundChecked = false ∧ universalNoninterferenceProved = false :=
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+def Local (a b : Frame) : Prop :=
+  Disjoint a b ∧ Compared a .c0 ∧ Compared b .c1 ∧
+  (∀ s c, (subject a b c).request = address a b c ∧ separationFormula layout (encode a b s) ∧
+    (encode a b s (cell c) = some (.boolean true) ↔ direct (subject a b c) (reading (bits c s)))) ∧
+  ∀ c, noninterference (prefixes a b c)
+
+theorem localViews (a b : Frame) (h : Disjoint a b) (x : Compared a .c0) (y : Compared b .c1) :
+    Local a b := ⟨h, x, y, corresponds a b, independent a b⟩
+'''
+
+
+def _with_independent_views(primary, pins):
+    frames = [row["frame"] for row in primary["comparisons"]]
+    view, spatial, relational = _independent_views(primary["concurrent_reports"], frames)
+    goals = ["singleFinite", "separate", "owns", "disjointCells", "flagSpec", "readCell", "corresponds",
+             "observation", "independent", "witnesses", "remoteCounterexample", "profile", "localViews"]
+    pieces = [primary["lean_source"], "namespace " + _INDEPENDENT_NS, "set_option autoImplicit false",
+              spatial, relational, _INDEPENDENT_BODY]
+    for i, row in enumerate(view["checks"]):
+        a, b = row["pair"]
+        goals.append(f"pair_{i}")
+        pieces.append(f"""theorem pair_{i} :
+    row_{a}.request = "{a}" ∧ row_{b}.request = "{b}" ∧ Local row_{a} row_{b} := by
+  obtain ⟨first, second, distinct, x, y⟩ := bound_{i}
+  exact ⟨first, second, localViews _ _ distinct x y⟩""")
+    pieces.append("end " + _INDEPENDENT_NS)
+    queries = [_INDEPENDENT_NS + "." + g for g in goals]
+    pieces.extend("#print axioms " + g for g in queries)
+    source = "\n\n".join(pieces) + "\n"
+    expected = primary["axiom_queries"] + queries
+    if (len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source)
+            or len(set(expected)) != len(expected)
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != expected):
+        raise ValueError("invalid independent report comparison")
+    roles = {"hyperproperty": "equal_local_reports_equal_observations",
+             "separation_logic": "two_disjoint_report_flags"}
+    if not roles.keys() <= primary["family_roles"].keys() or _independent_pins() != pins:
+        raise ValueError("independent view producers or families changed")
+    return {**primary, "schema": "legal-source-ground-action-monitor/v6", "independent_views": view,
+            "producer_pins": primary["producer_pins"] | pins, "family_roles": primary["family_roles"] | roles,
+            "axiom_queries": expected, "interleaved_lean_sha256": primary["lean_sha256"],
+            "lean_source": source, "lean_sha256": _sha(source),
+            "scope": primary["scope"] + " Two Boolean cells describe potential breach flags for fixed frames. "
+                     "Bounded samples are separate from the proposed Lean theorem on finite prefixes. "
+                     "No machine memory, information security or actual event is certified."}
+
+
+# These bytes are an importable, offline Lake project. Keep legacy source-family
+# request bodies distinct from the library until a producer explicitly imports it.
+_LEAN_LOGIC_SOURCES = (
+    ("IPFSLogic.lean", 501, "08cd6ace8d64647eb406b298499b7a5e618fffa15a13098ba419719a8856751a"),
+    ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
+    ("IPFSLogic/Core.lean", 5319, "0e0dc01f7b479f2c79cc1131946c7825bcb02b5bb4542ff4e7d7c188d7ed9f1d"),
+    ("IPFSLogic/DCEC.lean", 8215, "543c907aef8ffdb1959455aea88759dbbe6c1d32df9cf1f24202131a734e12fb"),
+    ("IPFSLogic/Datalog.lean", 8044, "7440ccceda55e04cadf1a4225556c0b35f749b275798f48400c59419427f1be1"),
+    ("IPFSLogic/FrameLogic.lean", 3875, "0280a10441c43c8b58190aa1c78ff2cb869e6fbc1abd027e25348b9d0af84c86"),
+    ("IPFSLogic/Native.lean", 1401, "7e9b8145bedad531aa6d8bc72f95f127c39d733fe67bd69142d372a4af696d05"),
+    ("IPFSLogic/TDFOL.lean", 8471, "9bef907d868799aac6efa002c00877aefd25396e5f66b4762b27c18724ac835f"),
+    ("IPFSLogic/USCode/Fiscal.lean", 9243, "37daa9b6db6296a3f45a7cdbc6ad1b047e6e103936ade73544b9d9d5e8739485"),
+    ("IPFSLogic/USCode/Ground.lean", 12678, "01ac9cec8a45cd35dde05244c047f8a54aa955d967241aadc8c3348179180e38"),
+    ("IPFSLogic/USCode/Notice.lean", 7595, "d98d8c9868a509e7b7c1df936639dfaeff9a81c85c18dd31e6a9660b779e2f1d"),
+    ("IPFSLogic/USCode/Reading.lean", 5814, "6938fad2b19d0dd82ec0dea13753e66ed41a7f7f624e09e82625939b587691af"),
+    ("IPFSLogic/USCode/Scope.lean", 5264, "a93ea3fd327d418fcc00c05f84248fed1ba60905f270620e2047e7cf8ff55d0f"),
+    ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
+    ("Tests/Axioms.lean", 10510, "e70f5b790613fbf16b2effd53415c51a9708d8ae9d237271e09268661e8942e0"),
+    ("lakefile.toml", 101, "38bfa516e1cd3f5dd9e64dec834899004a533509729cd53eca45c71396632a5f"),
+    ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
+)
+
+
+def lean_logic_sources() -> dict[str, str]:
+    """Return a fresh, content-checked snapshot for a private Lake workspace."""
+    from stat import S_ISREG
+
+    try:
+        current = _pins()
+    except OSError as exc:
+        raise ValueError("Lean logic producer unavailable") from exc
+    if current != _IMPORTED_PINS:
+        raise ValueError("Lean logic loader changed after import")
+    base = Path(__file__).parent / "lean"
+    sources = {}
+    for name, size, digest in _LEAN_LOGIC_SOURCES:
+        path = base / name
+        try:
+            if (base.is_symlink() or path.parent.is_symlink() or path.is_symlink()
+                    or not S_ISREG(path.stat().st_mode) or path.stat().st_size != size):
+                raise ValueError(f"Lean logic source is not a regular pinned file: {name}")
+            with path.open("rb") as stream:
+                data = stream.read(size + 1)
+        except OSError as exc:
+            raise ValueError(f"Lean logic source unavailable: {name}") from exc
+        if len(data) != size or _sha(data) != digest:
+            raise ValueError(f"Lean logic source changed: {name}")
+        sources[name] = data.decode("utf-8")
+    return sources

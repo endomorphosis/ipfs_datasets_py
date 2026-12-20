@@ -11841,7 +11841,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-19T18:47:33+00:00",
+  "last_updated_at_utc": "2026-12-20T08:10:29+00:00",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42561,6 +42561,83 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "LIR-02 direct official normalized markup region replay. Signed fictional source and meaning fixtures."
+    },
+    {
+      "evidence_ordinal": 774,
+      "id": "legalir-matched-smollm2-cuda-context-20261220",
+      "observed_bytes": 1739,
+      "observed_sha256": "745f503dafe561cf926369d135cacda1fcb954cbe72fc480c33573534a9bc0e8",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase45-matched-cuda-context-hqjwl0bf/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-20 matched CUDA context comparison on one checkpoint. Signed fictional V15 and V16 fixtures and local retained-artifact replay.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 775,
+      "id": "legalir-leanstral-recovered-attempt-cost-20261220",
+      "observed_bytes": 25141,
+      "observed_sha256": "48b6b7411051f5fa43d2931a7582a03b86b354d2517b0c643993c5af541300e5",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase8-roundtrip-retry-cost-de3d2da-EamlfAJE/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-23 recovered Leanstral completion timing. Local injected HTTP and clock controls.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 776,
+      "id": "legalir-historical-review-scope-feedback-20261220",
+      "observed_bytes": 8917,
+      "observed_sha256": "e725f9df177fd54c63228cc0b02ba976ff989e57f5e4f58fb3b4e2b19eb36034",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase2367-replay-scope-feedback-Ya72UwAq/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-21 and LIR-22. Scope refusal, current and archived review replay, and current proof feedback. Local fictional fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 777,
+      "id": "legalir-benchmark-exact-fixture-byte-binding-20261220",
+      "observed_bytes": 2338,
+      "observed_sha256": "1d509cc63fa45fd7920889e24b63e6b97ea3a4ba9ce9640638b7b15b7a3ad91a",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase8-fixture-byte-binding-fY3Xv2Tv/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-23 local round-trip score provenance. One fixture byte snapshot supplies case scoring and both recorded path and full-file CID.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 778,
+      "id": "legalir-reviewed-scope-and-compact-cuda-20261220",
+      "observed_bytes": 9736,
+      "observed_sha256": "e078eeaa3c010c9a37489587e53a02c29ab0002e5ecd84b959527682026f1108",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase235-historical-compound-compact-ppkshtu0/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-20 and LIR-21. Historical review transport, typed condition and citation scope, and matched V16 compact CUDA treatment. Local software fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 779,
+      "id": "legalir-explicit-exception-operands-20261220",
+      "observed_bytes": 3716,
+      "observed_sha256": "079bdce3108f38882b69a10c8d2f687b4820637481fd1696502d99c988f88e64",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase36-exception-connectives-4a7aa939-e8VgvufI/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07 and LIR-23. Flat condition and exception connective semantics, exact source rule binding, and partial output. Local software fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 780,
+      "id": "legalir-retained-training-preparation-20261220",
+      "observed_bytes": 2888,
+      "observed_sha256": "cdcd0992fe4b0a4df0fea107b8b75915f9d0bcbd2fefb0346785a20f7e755bca",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase7-retained-row-integrated-c0f126c4-F9H3SX1W/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-22. Retain exact per-row source, token, and typed-target preparations across V4 and V5 decoder continuation. Signed fictional cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

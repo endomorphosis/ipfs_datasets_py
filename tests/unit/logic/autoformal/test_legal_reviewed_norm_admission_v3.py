@@ -3440,3 +3440,187 @@ def test_direct_official_nested_realization_binds_both_definitions(sibling, mixe
     with pytest.raises(ValueError):
         validator(realization, preserved, graph, admission, *args, expected_realization_sha256=expected,
                   **changed_options)
+
+
+def test_direct_official_multiple_governing_parents_realize_all_six_occurrences(sibling, mixed_case):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as realization_owner
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+
+    dependent, first_parent = _official_two_governing_definitions(sibling, mixed_case)
+    second_parent = _add_second_typed_parent(mixed_case, dependent, first_parent)
+    parents = [first_parent, second_parent]
+    parent_ids = [parent["unit_id"] for parent in parents]
+    dependent_id = dependent["unit_id"]
+    assert dependent["parent_unit_ids"] == parent_ids
+    mixed_case["preparation"] = prepare(sibling, mixed_case)
+    refresh_signed_reviews(mixed_case, sibling)
+    assert_signatures_valid(mixed_case)
+    inputs = _build_official_bound_mixed_case(
+        mixed_case, include_all_definition_context=True,
+        nested_governing_occurrences=[parent["occurrence"]["record_cid"] for parent in parents],
+    )
+    prepared = bindings.prepare_bound_norm_component_v2(**inputs)
+    handoff = {"report": prepared, "expected_report_sha256": norm.norm_review_sha256(prepared),
+               "preparation_inputs": inputs}
+    args, options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_case)
+    admission = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+    assert admission["semantic_use_eligible"] is admission["fixture_only"] is True
+    assert admission["training_mask"] == admission["evaluation_gold_mask"] == 0
+    admitted = {row["unit_id"]: row for row in admission["units"]}
+    assert len({row["occurrence_cid"] for row in admitted.values()}) == len(admitted) == 6
+    custody = {
+        "expected_admission_sha256": norm.norm_review_sha256(admission),
+        "bound_component_inputs": handoff,
+        "expected_bound_component_inputs_sha256": bindings.bound_norm_component_inputs_sha256(handoff),
+    }
+    graph = graphs.build_reviewed_source_bound_norm_graph_v4(admission, *args, **options, **custody)
+    assertions = {row["stable_id"]: row["record_cid"] for row in graph["graph"]["nodes"]
+                  if row["node_type"] == "definition_assertion"}
+    parent_edges = {row["dst_cid"]: row for row in graph["graph"]["edges"]
+                    if row["relation"] == "USES_DEFINITION" and row["src_cid"] == assertions[dependent_id]}
+    assert set(parent_edges) == {assertions[uid] for uid in parent_ids}
+    plan_options = {
+        "expected_graph_sha256": graphs.norm_definition_graph_sha256(graph),
+        "toolchain": "leanprover/lean4:v4.34.1",
+        "instance_identity_profile": realization_owner.REVIEWED_SOURCE_USE_IDENTITY_PROFILE,
+        **options, **custody,
+    }
+    preserved = realization_owner.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
+        graph, admission, *args, **plan_options,
+    )
+    preserved_units = preserved.to_dict()["units"]
+    assert [(unit["unit_id"], unit["source_occurrence_cid"]) for unit in preserved_units] == [
+        (unit_id, row["occurrence_cid"]) for unit_id, row in admitted.items()
+    ]
+    profile = realization_owner.REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
+    assert profile == "nested-multi-parent-whole-norm-definition-expansion/v1"
+    realization_options = {
+        "expected_preservation_sha256": realization_owner.reviewed_preservation_corpus_sha256(preserved),
+        "definition_application_profile": profile, **plan_options,
+    }
+    realization = realization_owner.prepare_reviewed_source_bound_definition_realization_corpus_v2(
+        preserved, graph, admission, *args, **realization_options,
+    )
+    actual = realization.to_dict()
+    assert actual["definition_application_profile"] == profile
+    assert actual["units"] == preserved_units
+    assert actual["proof_status"] == actual["lean_compilation_status"] == "not_executed"
+    assert actual["preparation_only"] is True and actual["semantic_use_eligible"] is False
+    assert not any(actual["authority"].values())
+    assert actual["training_mask"] == actual["evaluation_gold_mask"] == 0
+    assert actual["reviewed_preservation_sha256"] == realization_options["expected_preservation_sha256"]
+    assert actual["reviewed_graph_sha256"] == plan_options["expected_graph_sha256"]
+    assert actual["reviewed_admission_sha256"] == custody["expected_admission_sha256"]
+    selection = actual["selection"]
+    assert selection["definition_unit_id"] == dependent_id
+    assert selection["definition_source_occurrence_cid"] == admitted[dependent_id]["occurrence_cid"]
+    assert [row["definition_unit_id"] for row in selection["governing_definitions"]] == parent_ids
+    assert [row["definition_source_occurrence_cid"] for row in selection["governing_definitions"]] == [
+        admitted[uid]["occurrence_cid"] for uid in parent_ids
+    ]
+    edges = selection["governing_edges"]
+    assert [row["record_cid"] for row in edges] == [parent_edges[assertions[uid]]["record_cid"] for uid in parent_ids]
+    for edge, uid in zip(edges, parent_ids, strict=True):
+        use = edge["use"]
+        assert (use["use_unit_id"], use["definition_unit_id"], use["use_occurrence_cid"]) == (
+            dependent_id, uid, admitted[dependent_id]["occurrence_cid"],
+        )
+        assert use["target_typed_paths"] == [row["typed_path"] for row in edge["occurrences"]]
+    assert [row["unit_id"] for row in selection["source_use_bindings"]] == list(admitted)
+    assert [row["source_use_binding_sha256"] for row in selection["source_use_bindings"]] == [
+        row["source_use_binding_sha256"] for row in preserved_units
+    ]
+
+    norm_ids = [row["unit_id"] for row in mixed_case["declaration"]["units"] if row["kind"] == "norm"]
+    applications = actual["definition_applications"]
+    assert [group["unit_id"] for group in applications] == [dependent_id, *norm_ids]
+    assert [len(group["applications"]) for group in applications] == [2, 2, 1, 1]
+    dependent_steps = applications[0]["applications"]
+    assert [step["definition_unit_id"] for step in dependent_steps] == parent_ids
+    assert [step["definition_edge_cid"] for step in dependent_steps] == [edge["record_cid"] for edge in edges]
+    assert [step["target_typed_paths"] for step in dependent_steps] == [edge["use"]["target_typed_paths"] for edge in edges]
+    intermediate, expanded = [json.loads(step["expanded_typed_expression"]) for step in dependent_steps]
+    for expression, expected in ((intermediate, ["QualifiedForAppointment", "CommissionedOfficer"]),
+                                 (expanded, ["QualifiedForAppointment", "RecordedCommission"])):
+        body = expression["root"]["arguments"][0]["arguments"][1]
+        assert [atom["symbol"] for atom in body["arguments"]] == expected
+    graph_uses = {(row["use_unit_id"], row["definition_unit_id"]): row for row in graph["definition_use_records"]}
+    ordered_uses = mixed_case["declaration"]["definition_uses"]
+    assert {row["definition_use_record_cid"] for row in selection["occurrences"]} == {
+        row["record_cid"] for row in graph_uses.values()
+    }
+    for group in applications:
+        unit_id, steps = group["unit_id"], group["applications"]
+        ir = admitted[unit_id]["canonical_ir"]
+        assert json.loads(steps[0]["original_typed_expression"]) == ir["typed_expression"]
+        assert steps[0]["original_argument_roles"] == ir["argument_roles"]
+        for earlier, later in zip(steps, steps[1:]):
+            assert later["original_typed_expression"] == earlier["expanded_typed_expression"]
+            assert later["original_typed_expression_sha256"] == earlier["expanded_typed_expression_sha256"]
+            assert later["original_argument_roles"] == earlier["expanded_argument_roles"]
+        for step in steps:
+            assert step["unit_id"] == unit_id
+            for field in ("definition", "original", "expanded"):
+                assert fixture.sha(step[field + "_typed_expression"].encode("utf-8")) == step[field + "_typed_expression_sha256"]
+        if unit_id != dependent_id:
+            selected = [row["definition_unit_id"] for row in ordered_uses if row["use_unit_id"] == unit_id]
+            assert [step["definition_unit_id"] for step in steps] == selected
+            for step, uid in zip(steps, selected, strict=True):
+                use = graph_uses[unit_id, uid]
+                assert step["definition_use_record_cid"] == use["record_cid"]
+                assert step["target_typed_paths"] == use["target_typed_paths"]
+                expected_donor = expanded if uid == dependent_id else admitted[uid]["canonical_ir"]["typed_expression"]
+                assert json.loads(step["definition_typed_expression"]) == expected_donor
+
+    definitions = {row["definition_unit_id"]: row for row in [selection, *selection["governing_definitions"]]}
+    witnesses = [row for row in actual["theorem_bindings"] if row["binding"]["kind"] == "exact_definition_body_subtree"]
+    assert len(witnesses) == len({row["theorem"] for row in witnesses}) == len(definitions) == 3
+    assert {row["binding"]["definition_unit_id"] for row in witnesses} == set(definitions)
+    lean_files = dict(realization.files)
+    for witness in witnesses:
+        binding = witness["binding"]
+        definition = definitions[binding["definition_unit_id"]]
+        assert binding["body_typed_sha256"] == definition["body_typed_sha256"]
+        assert definition["definition_instance_module"] + ".typedSourceAst" in witness["declaration"]
+        module, name = witness["theorem"].rsplit(".", 1)
+        assert witness["theorem"] in actual["realization_obligations"]
+        assert witness["declaration"] in lean_files[module.replace(".", "/") + ".lean"]
+        assert f"#print axioms {name}\n" in lean_files[module.replace(".", "/") + ".lean"]
+    conditional = {row["binding"]["unit_id"]: row["binding"] for row in actual["theorem_bindings"]
+                   if row["binding"]["kind"] == "whole_norm_definition_expansion"}
+    assert set(conditional) == {dependent_id, *norm_ids}
+    for group in applications:
+        steps = group["applications"]
+        binding = conditional[group["unit_id"]]
+        donors = [step["definition_unit_id"] for step in steps]
+        assert binding["application_definition_unit_ids"] == donors
+        assert binding["source_definition_unit_ids"] == list(dict.fromkeys(
+            [*donors, *parent_ids] if dependent_id in donors else donors,
+        ))
+        assert binding["desired_equivalence_hypothesis"] is False
+        assert binding["original_typed_expression_sha256"] == steps[0]["original_typed_expression_sha256"]
+        assert binding["expanded_typed_expression_sha256"] == steps[-1]["expanded_typed_expression_sha256"]
+
+    validator = realization_owner.validate_reviewed_source_bound_definition_realization_corpus_v2
+    expected = realization_owner.reviewed_preservation_corpus_sha256(realization)
+    assert validator(realization, preserved, graph, admission, *args,
+                     expected_realization_sha256=expected, **realization_options) == realization
+
+    unchained = deepcopy(applications)
+    first, second = unchained[0]["applications"]
+    for field in ("original_typed_expression", "original_typed_expression_sha256", "original_argument_roles"):
+        second[field] = first[field]
+    with pytest.raises(ValueError, match="preceding expansion"):
+        realization_owner._reviewed_definition_application_rows(
+            unchained, selection, preserved_units, definition_application_profile=profile,
+        )
+    reordered = deepcopy(actual)
+    reordered["selection"]["governing_edges"].reverse()
+    changed = realization_owner.ReviewedPreservationCorpusPreparation(
+        canonical_dag_json_bytes(reordered).decode("utf-8"), realization.files,
+    )
+    with pytest.raises(ValueError, match="independent complete source-bound realization pin differs"):
+        validator(changed, preserved, graph, admission, *args,
+                  expected_realization_sha256=expected, **realization_options)

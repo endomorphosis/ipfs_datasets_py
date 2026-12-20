@@ -4655,6 +4655,41 @@ def test_heldout_handoff_requires_independent_checked_archive_pin(raw, pin, diag
             expected_retained_checked_corpus_archive_sha256=pin)
 
 
+@pytest.mark.parametrize("operation", ["training", "heldout_evaluation"])
+def test_checked_corpus_handoff_preserves_supplied_historical_review_and_archive(operation, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire, legal_release_coordinator_v1 as release,
+    )
+
+    old = {"fixture": "historical review selection"}
+    current = {"retained_checked_corpus_historical_review": {
+        "selection": old, "expected_selection_sha256": hashlib.sha256(release._canonical(old)).hexdigest(),
+    }}
+    archive = {"fixture": "an independently selected checked archive"}
+    raw = wire.encode_parent_replay_value_v1(archive)
+    pin = hashlib.sha256(raw).hexdigest()
+
+    def prepare(request_raw, **inputs):
+        assert inputs["operation"] == operation and inputs["current_review"] == current
+        assert inputs["retained_checked_corpus_archive"] == archive
+        assert inputs["checked_archive_sha256"] == pin
+        return {}, {"training_mask": 0, "heldout_evaluation": {}, "evaluation_gold_mask": 0}
+
+    monkeypatch.setattr(release, "_prepare_reviewed_corpus_consumer_handoff", prepare)
+    options = dict(expected_request_sha256=None, current_review=current, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None, expected_reviewed_corpus_graph=None, split_manifest=None,
+        admission_inputs=None, exposure_records=None, retained_checked_corpus_archive_raw=raw,
+        expected_retained_checked_corpus_archive_sha256=pin)
+    if operation == "training":
+        receipt = release.prepare_reviewed_corpus_training_handoff_v1(b"", training_binding=None,
+            training_rows=None, **options)
+    else:
+        receipt = release.prepare_reviewed_corpus_evaluation_handoff_v1(b"", evaluation_binding=None,
+            evaluation_rows=None, **options)
+    assert receipt["training_mask"] == 0
+    assert receipt["proof_authority"] is receipt["corpus_admitted"] is False
+
+
 @pytest.mark.parametrize(("archive", "pin", "diagnostic"), (
     (None, None, "selected checked corpus archive SHA256"),
     (None, "0" * 64, "checked corpus archive differs from the selected byte identity"),
@@ -11085,7 +11120,8 @@ def _replay_grouped_historical_fixture(packet, options, projection, **retained_i
 
     source_options = release._physical_bound_source_selection(
         options["bound_component_inputs"], options["expected_bound_component_inputs_sha256"])
-    selection = release._physical_v4_current_review_selection(options["current_review"], source_bound=True)
+    selection, historical = release._physical_v4_review_selections(
+        options["current_review"], source_bound=True, checked_archive=True)
     openings = release._physical_source_openings()
     observations = []
 
@@ -11097,7 +11133,7 @@ def _replay_grouped_historical_fixture(packet, options, projection, **retained_i
         # historical projection only inside the existing physical observer.
         historical_replay = release._replay_retained_checked_corpus_review(
             context, selection, review, projection[1], source_options=source_options,
-            opening_reuse=openings)
+            opening_reuse=openings, historical_selection=None if historical is None else historical["selection"])
         scope = release._replay_retained_multi_use_application_scope(context, projection, review)
         observations.append((review, scope, historical_replay))
 
@@ -11210,6 +11246,196 @@ def test_retained_grouped_corpus_replays_the_same_signed_review_at_a_later_time(
     assert retained["retained_receipt_sha256"] == checked["retained_receipt_sha256"]
     assert retained["proof_authority"] is retained["native_execution_performed"] is False
     assert retained["record"]["training_mask"] == retained["record"]["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize(("delta_seconds", "revoked"), [
+    (0, False), (1, False), (1, True),
+], ids=["same-time-healthy", "later-healthy", "later-revoked"])
+def test_retained_grouped_corpus_replays_archived_review_under_new_current_trust(
+        source_bound_physical_multi_use_packet, retained_grouped_corpus_projection, delta_seconds, revoked):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review, legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_multi_use_packet
+    original_options, original, projection = retained_grouped_corpus_projection
+    record, historical, checked, _, _ = projection
+    current = deepcopy(original_options["current_review"])
+    current["at_time_utc"] = _physical_v4_review_time_offset(historical["at_time_utc"], delta_seconds)
+    case = packet["control"]["case"]
+    registry, policy = deepcopy(case["registry"]), deepcopy(case["policy"])
+    registry["generation"] += 1
+    if revoked:
+        registry["revocation_generation"] += 1
+        review_key = case["reviews"][0]["key_id"]
+        key = next(row for row in registry["keys"] if row["key_id"] == review_key)
+        key["revoked_at_utc"] = current["at_time_utc"]
+    policy["registry_sha256"] = review.digest(registry)
+    current["current_trust"] = {
+        "registry": registry, "policy": policy,
+        "expected_registry_sha256": policy["registry_sha256"], "expected_policy_sha256": review.digest(policy),
+    }
+    options = {**original_options, "current_review": current}
+    if revoked:
+        with pytest.raises(release.ReleaseCoordinatorError, match="current review has unresolved admission blockers"):
+            _replay_grouped_historical_fixture(packet, options, projection)
+        return
+
+    result = _replay_grouped_historical_fixture(packet, options, projection)
+    assert result["verified_corpus_row_bindings"] == original["verified_corpus_row_bindings"]
+    assert_release_v3_byte_authority_only(result)
+    fresh = result["current_review_observation"]
+    assert fresh["at_time_utc"] == current["at_time_utc"]
+    assert fresh["registry_sha256"] == policy["registry_sha256"] != historical["registry_sha256"]
+    assert fresh["policy_sha256"] == review.digest(policy) != historical["policy_sha256"]
+    assert fresh["reviews_sha256"] == historical["reviews_sha256"]
+    assert fresh["current_source_binding_trust"]["input_sha256"] == historical["current_source_binding_trust"]["input_sha256"]
+    retained = result["retained_checked_corpus_occurrences"]
+    assert retained["record"] == record
+    assert retained["record"]["current_review_observation_cid"] == historical["record_cid"]
+    assert retained["current_review_observation_cid"] == fresh["record_cid"]
+    assert retained["retained_receipt_sha256"] == checked["retained_receipt_sha256"]
+    assert retained["proof_authority"] is retained["native_execution_performed"] is False
+
+
+def _retained_grouped_corpus_source_trust_successor(original):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as review
+
+    current = deepcopy(original)
+    source_trust = current["current_source_binding_trust"]
+    source_trust["registry"]["generation"] += 1
+    source_trust["expected_registry_sha256"] = review.digest(source_trust["registry"])
+    source_trust["policy"]["registry_sha256"] = source_trust["expected_registry_sha256"]
+    source_trust["expected_policy_sha256"] = review.digest(source_trust["policy"])
+    return current
+
+
+def test_retained_grouped_corpus_requires_exact_archived_trust_overlay(
+        source_bound_physical_multi_use_packet, retained_grouped_corpus_projection):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_multi_use_packet
+    original_options, _, projection = retained_grouped_corpus_projection
+    current = _retained_grouped_corpus_source_trust_successor(original_options["current_review"])
+    options = {**original_options, "current_review": current}
+    # The successor veto is healthy, but neither it nor the original request's
+    # baseline supplies the archived source-binding trust override.
+    report = release._replay_uscode_release_closure_v4(packet["raw"], _checked_grouped_corpus=True, **options)
+    assert report["current_review_observation"]["current_source_binding_trust"]["registry_sha256"] == (
+        current["current_source_binding_trust"]["expected_registry_sha256"])
+    with pytest.raises(release.ReleaseCoordinatorError,
+                       match="retained checked corpus archive differs from current review or verified corpus rows"):
+        _replay_grouped_historical_fixture(packet, options, projection)
+
+
+@pytest.mark.parametrize(("delta_seconds", "revoked"), [(0, False), (1, False), (0, True)],
+                         ids=["same-time-healthy", "later-healthy", "same-time-revoked"])
+def test_source_bound_checked_archive_accepts_pinned_archived_selection(
+        source_bound_physical_multi_use_packet, retained_grouped_corpus_projection,
+        delta_seconds, revoked):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    packet = source_bound_physical_multi_use_packet
+    original_options, original, projection = retained_grouped_corpus_projection
+    record, historical, checked, _, _ = projection
+    original_selection = original_options["current_review"]
+    current = _retained_grouped_corpus_source_trust_successor(original_selection)
+    current["at_time_utc"] = _physical_v4_review_time_offset(historical["at_time_utc"], delta_seconds)
+    if revoked:
+        current["current_source_binding_trust"] = _lir02_current_source_trust(
+            original_options["bound_component_inputs"], current["at_time_utc"], revoked=True)
+    current_pin = hashlib.sha256(release._canonical(current)).hexdigest()
+    current["retained_checked_corpus_historical_review"] = {
+        "selection": original_selection,
+        "expected_selection_sha256": hashlib.sha256(release._canonical(original_selection)).hexdigest(),
+    }
+    assert current["retained_checked_corpus_historical_review"]["expected_selection_sha256"] == (
+        historical["caller_observation_sha256"])
+    options = {**original_options, "current_review": current}
+    if revoked:
+        with pytest.raises(ValueError, match="current_trust_principal_revoked"):
+            _replay_grouped_historical_fixture(packet, options, projection)
+        return
+
+    result = _replay_grouped_historical_fixture(packet, options, projection)
+    assert_release_v3_byte_authority_only(result)
+    assert result["verified_corpus_row_bindings"] == original["verified_corpus_row_bindings"]
+    fresh = result["current_review_observation"]
+    assert fresh["caller_observation_sha256"] == current_pin
+    assert fresh["at_time_utc"] == current["at_time_utc"]
+    assert fresh["current_source_binding_trust"]["input_sha256"] != historical["current_source_binding_trust"]["input_sha256"]
+    retained = result["retained_checked_corpus_occurrences"]
+    assert retained["record"] == record
+    assert retained["record"]["current_review_observation_cid"] == historical["record_cid"]
+    assert retained["current_review_observation_cid"] == fresh["record_cid"]
+    assert retained["retained_receipt_sha256"] == checked["retained_receipt_sha256"]
+    assert retained["proof_authority"] is retained["native_execution_performed"] is False
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("no-archive", "historical review selection requires a retained checked corpus archive"),
+    ("wrong-pin", "historical review differs from the independently selected commitment"),
+    ("repinned-selection", "historical review differs from the archived caller selection"),
+])
+def test_supplied_archived_selection_requires_both_commitments(damage, message, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    original = {"registry_sha256": "1" * 64, "policy_sha256": "2" * 64, "at_time_utc": "2026-10-15T12:03:00Z",
+                "observed_artifact_sha256s": {"source": "3" * 64}, "observed_pins": {}}
+    original_pin = hashlib.sha256(release._canonical(original)).hexdigest()
+    current = {**original, "at_time_utc": "2026-10-15T12:03:01Z"}
+    supplied = {**original, "observed_artifact_sha256s": {"source": "4" * 64}} if damage == "repinned-selection" else original
+    current["retained_checked_corpus_historical_review"] = {
+        "selection": supplied, "expected_selection_sha256": (
+            "0" * 64 if damage == "wrong-pin" else hashlib.sha256(release._canonical(supplied)).hexdigest()),
+    }
+
+    def unreachable(*args, **kwargs):
+        pytest.fail("uncommitted historical review reached the observer")
+
+    monkeypatch.setattr(release, "_observe_physical_v4_current_review", unreachable)
+    with pytest.raises(ValueError, match=message):
+        latest, old = release._physical_v4_review_selections(
+            current, source_bound=True, checked_archive=damage != "no-archive")
+        release._replay_retained_checked_corpus_review(
+            None, latest, {"at_time_utc": latest["at_time_utc"], "caller_observation_sha256": "5" * 64},
+            {"at_time_utc": original["at_time_utc"], "caller_observation_sha256": original_pin},
+            source_options=None, opening_reuse=None, historical_selection=old["selection"])
+
+
+def test_retained_checked_corpus_replays_committed_selection_without_either_current_override(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    original = {
+        "registry_sha256": "1" * 64, "policy_sha256": "2" * 64, "at_time_utc": "2026-10-15T12:03:00Z",
+        "observed_artifact_sha256s": {"source": "3" * 64}, "observed_pins": {},
+    }
+    current = {
+        **original, "at_time_utc": "2026-10-15T12:03:01Z",
+        "current_trust": {"expected_registry_sha256": "4" * 64},
+        "current_source_binding_trust": {"expected_registry_sha256": "5" * 64},
+    }
+    archived = {"at_time_utc": original["at_time_utc"],
+                "caller_observation_sha256": hashlib.sha256(release._canonical(original)).hexdigest()}
+    fresh = {"at_time_utc": current["at_time_utc"],
+             "caller_observation_sha256": hashlib.sha256(release._canonical(current)).hexdigest()}
+    context, opening = object(), object()
+    source = {"expected_bound_component_inputs_sha256": "6" * 64}
+    observed = object()
+
+    def observe(replayed_context, selection, *, source_options, opening_reuse):
+        assert replayed_context is context and opening_reuse is opening and source_options is source
+        assert selection == original
+        assert hashlib.sha256(release._canonical(selection)).hexdigest() == archived["caller_observation_sha256"]
+        return observed
+
+    # Exercise only the commitment-gated selection passed to the verifier.
+    monkeypatch.setattr(release, "_observe_physical_v4_current_review", observe)
+    assert release._replay_retained_checked_corpus_review(
+        context, current, fresh, archived, source_options=source, opening_reuse=opening,
+    ) is observed
 
 
 @pytest.mark.parametrize("damage", [
@@ -11483,7 +11709,7 @@ def test_retained_corpus_requires_the_independently_replayed_upstream_and_applic
     assert not accepted, accepted
 
 
-@pytest.mark.parametrize("selection", ["selected", "absent", "wrong-pin", "null"])
+@pytest.mark.parametrize("selection", ["selected", "selected-history", "absent", "wrong-pin", "null"])
 def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
         tmp_path, capsys, monkeypatch, selection):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -11495,6 +11721,11 @@ def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
     graph_sha256 = hashlib.sha256(b"selected reviewed graph").hexdigest()
     graph_cid = cid("selected reviewed graph")
     review = {"fixture": "selected source review"}
+    if selection == "selected-history":
+        historical = {"fixture": "independently selected historical source review"}
+        review["retained_checked_corpus_historical_review"] = {
+            "selection": historical, "expected_selection_sha256": hashlib.sha256(release._canonical(historical)).hexdigest(),
+        }
     review_raw = canonical_dag_json_bytes(review)
     review_path = tmp_path / "review.json"
     review_path.write_bytes(review_raw)
@@ -11560,8 +11791,8 @@ def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
         assert "closure" not in receipt
     else:
         assert rc == 0 and receipt["status"] == "success"
-        assert calls == [archive if selection == "selected" else None]
-    if selection == "selected":
+        assert calls == [archive if selection in {"selected", "selected-history"} else None]
+    if selection in {"selected", "selected-history"}:
         assert receipt["checked_occurrences_replay"] == {
             "archive_sha256": archive_sha256,
             "occurrences_cid": occurrences["record_cid"],

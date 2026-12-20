@@ -646,7 +646,8 @@ def _build_validated_native(preparation, validated, *, replay,
             source_bound = manifest.get("schema") == realization_schemas[1]
             if definition_application_profile == "modal-whole-norm-definition-expansion/v1":
                 _need(source_bound, "modal realization requires the nonphysical source-bound source-use profile")
-            if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+            if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+                    _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
                 _need(source_bound, "multi-use realization requires the nonphysical source-bound source-use profile")
             if source_bound:
                 _reviewed_source_bound_definition_realization_native_policy(owners[4],
@@ -786,7 +787,9 @@ def _build_validated_native(preparation, validated, *, replay,
     reviewed_execution = {}
     if reviewed_type:
         try:
-            reviewed_execution["reviewed_execution_evidence"] = _reviewed_native_execution_projection(invocation, run, process, physical_realization=physical_realization)
+            reviewed_execution["reviewed_execution_evidence"] = _reviewed_native_execution_projection(
+                invocation, run, process, physical_realization=physical_realization,
+                definition_application_profile=definition_application_profile)
             reviewed_execution["reviewed_execution_projection_error"] = None
         except (ValueError, TypeError, KeyError, OSError, UnicodeError, RecursionError) as error:
             passed = False
@@ -2495,12 +2498,14 @@ def _reviewed_native_lifecycle_from_dict(value, process):
     return result
 
 
-def _reviewed_native_execution_projection(invocation, run, process, *, physical_realization=False):
+def _reviewed_native_execution_projection(invocation, run, process, *, physical_realization=False,
+        definition_application_profile=None):
     """Pure, lossless sidecar identities; binary artifacts are never text-decoded.
 
     Capturing a result records its supplied interface and lifecycle. This is not
     independent execution attestation or a persisted-receipt qualification.
     """
+    module_limit, _ = _reviewed_realization_population_limits(definition_application_profile)
     _need(type(physical_realization) is bool, "closed physical projection domain required")
     from dataclasses import fields
     from types import MappingProxyType
@@ -2515,7 +2520,7 @@ def _reviewed_native_execution_projection(invocation, run, process, *, physical_
                                   "termination_reason", "native_lifecycle")), "typed ordinary original runner fields required")
     _need(len(invocation.input_files) <= MAX_REVIEWED_PRESERVATION_FILES
           and type(run.output_files) in (dict, MappingProxyType)
-          and len(run.output_files) <= MAX_REVIEWED_PRESERVATION_FILES + MAX_REVIEWED_PRESERVATION_MODULES,
+          and len(run.output_files) <= MAX_REVIEWED_PRESERVATION_FILES + module_limit,
           "bounded ordinary raw source/output mappings required")
     _need(all(type(getattr(run, name)) is str for name in ("stdout", "stderr", "error")),
           "ordinary raw diagnostic text required")
@@ -2531,7 +2536,7 @@ def _reviewed_native_execution_projection(invocation, run, process, *, physical_
     _need(sum(len(raw) for raw in sources.values()) <= MAX_PROJECT_BYTES,
           "complete projected source byte bound exceeded")
     outputs = dict(run.output_files)
-    _need(len(outputs) <= MAX_REVIEWED_PRESERVATION_FILES + MAX_REVIEWED_PRESERVATION_MODULES
+    _need(len(outputs) <= MAX_REVIEWED_PRESERVATION_FILES + module_limit
           and all(type(name) is str and type(raw) is bytes for name, raw in outputs.items())
           and sum(len(raw) for raw in outputs.values()) <= invocation.limits.max_workspace_bytes,
           "complete raw projected output population bound exceeded")
@@ -2558,13 +2563,15 @@ def _reviewed_native_execution_projection(invocation, run, process, *, physical_
     return result
 
 
-def _reviewed_native_execution_from_projection(value, *, sources, outputs, logs, process, physical_realization=False):
+def _reviewed_native_execution_from_projection(value, *, sources, outputs, logs, process, physical_realization=False,
+        definition_application_profile=None):
     """Reconstruct ordinary typed metadata and raw bytes, with no tool execution.
 
     The future persisted loader must still bind full current project semantics,
     independently trusted receipt/owner evidence, strict proof reports and all
     producer/toolchain/closure identities. This helper grants none of those.
     """
+    module_limit, _ = _reviewed_realization_population_limits(definition_application_profile)
     _need(type(physical_realization) is bool, "closed physical projection domain required")
     from dataclasses import fields
     _bound_tree({"projection": value, "sources": sources, "outputs": outputs, "logs": logs},
@@ -2595,7 +2602,7 @@ def _reviewed_native_execution_from_projection(value, *, sources, outputs, logs,
     _need(type(invocation["argv"]) is list and type(invocation["output_paths"]) is list
           and type(metadata["command"]) is list and type(invocation["environment"]) is dict,
           "ordinary original invocation arrays and environment required")
-    _need(0 < len(invocation["argv"]) <= 256 and len(invocation["output_paths"]) <= MAX_REVIEWED_PRESERVATION_FILES + MAX_REVIEWED_PRESERVATION_MODULES
+    _need(0 < len(invocation["argv"]) <= 256 and len(invocation["output_paths"]) <= MAX_REVIEWED_PRESERVATION_FILES + module_limit
           and len(metadata["command"]) <= 256 and len(invocation["environment"]) <= 64,
           "bounded original argument/path/environment population required")
     for parts in (invocation["argv"], metadata["command"]):
@@ -2626,7 +2633,8 @@ def _reviewed_native_execution_from_projection(value, *, sources, outputs, logs,
         native_lifecycle=_reviewed_native_lifecycle_from_dict(metadata["native_lifecycle"], process),
         stdout=texts["stdout.txt"], stderr=texts["stderr.txt"], error=texts["runner-error.txt"], output_files=outputs)
     result = process.ToolRunResult(**record)
-    _need(_reviewed_native_execution_projection(request, result, process, physical_realization=physical_realization) == value,
+    _need(_reviewed_native_execution_projection(request, result, process, physical_realization=physical_realization,
+          definition_application_profile=definition_application_profile) == value,
           "complete original execution projection differs after typed raw reconstruction")
     return request, result
 
@@ -2688,10 +2696,11 @@ def reviewed_norm_preservation_receipt_bytes_v2(receipt, *, instance_identity_pr
     return _wire(receipt, MAX_RECEIPT_BYTES)
 
 
-def _reviewed_retained_packet(packet_files):
+def _reviewed_retained_packet(packet_files, *, definition_application_profile=None):
+    module_limit, _ = _reviewed_realization_population_limits(definition_application_profile)
     _need(type(packet_files) in (tuple, list)
           and 1 <= len(packet_files) <= 2 * MAX_REVIEWED_PRESERVATION_FILES
-              + MAX_REVIEWED_PRESERVATION_MODULES + 5,
+              + module_limit + 5,
           "bounded complete reviewed-native byte packet required")
     pairs, names = [], []
     for item in packet_files:
@@ -3305,17 +3314,19 @@ def _live_read_persisted_packet(output, checked, receipt, transport, *, reviewed
                 contents[name] = raw
         sources = {name for name, _ in checked.files}
         compiled = {name.removeprefix("compiled/") for name in receipt["artifact_files"].values()}
+        module_limit, _ = _reviewed_realization_population_limits(definition_application_profile)
         for directory, names, maximum in (
                 ("project", sources | {transport.MANIFEST_FILE}, MAX_REVIEWED_PRESERVATION_FILES + 1),
                 ("executed-inputs", sources, MAX_REVIEWED_PRESERVATION_FILES),
-                ("compiled", compiled, MAX_REVIEWED_PRESERVATION_MODULES)):
+                ("compiled", compiled, module_limit)):
             files = transport._read_files(output / directory, names, maximum_files=maximum)
             contents.update((directory + "/" + name, raw) for name, raw in files.items())
         transport._check_directories(output, root_fd)
     finally:
         os.close(root_fd)
     packet = tuple(sorted(contents.items()))
-    (_reviewed_physical_retained_packet_v2 if reviewed_version in (5, 7) else _reviewed_retained_packet)(packet)
+    read_packet = _reviewed_physical_retained_packet_v2 if reviewed_version in (5, 7) else _reviewed_retained_packet
+    read_packet(packet, definition_application_profile=definition_application_profile)
     selected = _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
     formatter = _live_success_domain(reviewed_version, **selected)[9]
     if reviewed_version == 7:
@@ -3335,14 +3346,16 @@ def _live_handle_entry(handle, *, reviewed_version=2, instance_identity_profile=
     if modal:
         _need(reviewed_version in (6, 7) and instance_identity_profile == "reviewed-source-use/v1",
               "modal application requires a nonphysical source-bound live handle or its signed physical counterpart with source-use identity")
-    if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+    if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+            _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
         _need(reviewed_version in (6, 7) and instance_identity_profile == "reviewed-source-use/v1",
               "multi-use application requires a source-bound live handle with source-use identity")
     if reviewed_version in (5, 7):
         _need(instance_identity_profile == "reviewed-source-use/v1"
               and (definition_application_profile == "whole-norm-definition-expansion/v1"
-                   or (reviewed_version == 7 and (modal or definition_application_profile
-                       == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE))),
+                   or (reviewed_version == 7 and (modal or definition_application_profile in (
+                       _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+                       _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE)))),
               "physical live handle requires fixed joint source-use whole-norm profiles")
     # This check intentionally precedes every owner import and preparation read.
     _need(type(handle) is _LIVE_HANDLE_CLASS
@@ -3724,7 +3737,10 @@ def _build_verified_reviewed_norm_preservation_native(preparation, graph, admiss
                         raise _LiveNativeObserverRefusal(str(error)) from error
                     raise
             observed["projection"] = _wire(_reviewed_native_execution_projection(
-                invocation, values["run"], process, physical_realization=reviewed_version in (5, 7)), MAX_RECEIPT_BYTES)
+                invocation, values["run"], process, physical_realization=reviewed_version in (5, 7),
+                definition_application_profile=definition_application_profile), MAX_RECEIPT_BYTES)
+
+    module_limit, theorem_limit = _reviewed_realization_population_limits(definition_application_profile)
 
     def execute(checked, replay, custody):
         integrity_fence(owners)
@@ -3755,8 +3771,7 @@ def _build_verified_reviewed_norm_preservation_native(preparation, graph, admiss
             flags=dict(PARENT_FALSE_FLAGS),
             receipt_binding=lambda manifest: receipt_binding(manifest, admission, **receipt_options),
             maximum_files=MAX_REVIEWED_PRESERVATION_FILES,
-            maximum_modules=MAX_REVIEWED_PRESERVATION_MODULES,
-            maximum_theorems=MAX_REVIEWED_PRESERVATION_THEOREMS,
+            maximum_modules=module_limit, maximum_theorems=theorem_limit,
             producer_pin_reader=(pin_reader if not receipt_options else
                 lambda owners, manifest: pin_reader(owners, manifest, **receipt_options)),
             preparation_document_reader=_reviewed_preservation_native_document,
@@ -3875,7 +3890,8 @@ def _load_verified_reviewed_norm_preservation_native(handle, packet_files, prepa
     (build_schema, native_profile, live_schema, live_profile, receipt_binding, pin_reader,
      packet_hasher, retained_loader, validator, formatter, receipt_scope) = domain
     authority_snapshot = dict(AUTHORITY)
-    contents, _ = (_reviewed_physical_retained_packet_v2 if reviewed_version in (5, 7) else _reviewed_retained_packet)(packet_files)
+    read_packet = _reviewed_physical_retained_packet_v2 if reviewed_version in (5, 7) else _reviewed_retained_packet
+    contents, _ = read_packet(packet_files, definition_application_profile=definition_application_profile)
     packet = tuple(sorted(contents.items()))
     _need(packet == entry[2], "exact issued live success packet required")
     def bound_original_inputs(candidate):
@@ -4328,7 +4344,8 @@ def _validate_reviewed_native_retained_domain(
                          (expected_packet_sha256, "whole retained reviewed packet")):
         _pin(value, label)
     _bound_tree(expected_binary_sha256, MAX_RECORD_BYTES)
-    contents, inventory = (_reviewed_physical_retained_packet_v2 if reviewed_version in (5, 7) else _reviewed_retained_packet)(packet_files)
+    read_packet = _reviewed_physical_retained_packet_v2 if reviewed_version in (5, 7) else _reviewed_retained_packet
+    contents, inventory = read_packet(packet_files, definition_application_profile=definition_application_profile)
     _need(_sha(_wire(inventory, MAX_RECORD_BYTES)) == expected_packet_sha256,
           "independent complete retained packet commitment differs")
     _need(type(receipt_raw) is bytes and 0 < len(receipt_raw) <= MAX_RECEIPT_BYTES
@@ -4413,7 +4430,8 @@ def _validate_reviewed_native_retained_domain(
           and all(len(raw) <= (8 * 1024**2 if reviewed_version in (5, 7) else 3 * MAX_CAPTURE_BYTES) for raw in logs.values()),
           "complete retained mixed outputs and diagnostics exceed original capture bounds")
     invocation, run = _reviewed_native_execution_from_projection(receipt["reviewed_execution_evidence"],
-        sources=sources, outputs=outputs, logs=logs, process=process, physical_realization=reviewed_version in (5, 7))
+        sources=sources, outputs=outputs, logs=logs, process=process, physical_realization=reviewed_version in (5, 7),
+        definition_application_profile=definition_application_profile)
     expected_interface = ("synthetic-unit-boundary/v1" if observation_profile == _REVIEWED_REPLAY_FICTIONAL
                           else process.BOUNDED_TOOL_RUNNER_VERSION)
     _need(run.interface_version == expected_interface and run.runtime is process.ToolRuntime.NATIVE
@@ -4474,7 +4492,7 @@ def _validate_reviewed_native_retained_domain(
           "retained diagnostics or truncation frame differs")
     axioms, errors, passed = _axiom_observations(run.stdout, run.stderr,
         {"conditional_theorems": manifest["preservation_obligations"]},
-        maximum_theorems=MAX_REVIEWED_PRESERVATION_THEOREMS, reviewed=True)
+        maximum_theorems=_reviewed_realization_population_limits(definition_application_profile)[1], reviewed=True)
     _need(passed is True and errors == receipt["axiom_observation_errors"] == []
           and axioms == receipt["theorem_axiom_dependencies"],
           "retained exact preservation obligation/axiom reports differ")
@@ -4607,17 +4625,29 @@ _REVIEWED_DEFINITION_REALIZATION_CORE_FIELDS = (
 
 
 _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE = "nested-multi-use-whole-norm-definition-expansion/v1"
+_REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE = "nested-multi-parent-whole-norm-definition-expansion/v1"
+
+
+def _reviewed_realization_population_limits(definition_application_profile):
+    if (type(definition_application_profile) is str
+            and definition_application_profile == _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
+        return 13, 64
+    return MAX_REVIEWED_PRESERVATION_MODULES, MAX_REVIEWED_PRESERVATION_THEOREMS
 
 
 def _reviewed_definition_application_kwargs(definition_application_profile):
     if definition_application_profile is None:
         return {}
-    _need(_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE == "nested-multi-use-whole-norm-definition-expansion/v1",
-          "fixed source-bound multi-use definition application domain required")
+    _need((_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+           _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE) == (
+               "nested-multi-use-whole-norm-definition-expansion/v1",
+               "nested-multi-parent-whole-norm-definition-expansion/v1"),
+          "fixed source-bound grouped definition application domains required")
     _need(type(definition_application_profile) is str
           and definition_application_profile in (
               "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1",
-              "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE),
+              "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+              _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE),
           "explicit supported whole-norm definition application profile required")
     return {"definition_application_profile": definition_application_profile}
 
@@ -4640,12 +4670,13 @@ def _reviewed_definition_application_manifest(manifest, definition_application_p
     if not selected:
         _need(not fields.intersection(manifest), "legacy realization cannot acquire definition application witnesses")
         return {}
+    module_limit, theorem_limit = _reviewed_realization_population_limits(definition_application_profile)
     _need(fields <= set(manifest)
           and manifest["definition_application_profile"] == definition_application_profile
           and type(manifest["definition_applications"]) is list
-          and 1 <= len(manifest["definition_applications"]) <= MAX_REVIEWED_PRESERVATION_MODULES
+          and 1 <= len(manifest["definition_applications"]) <= module_limit
           and type(manifest["definition_application_obligations"]) is list
-          and 2 <= len(manifest["definition_application_obligations"]) <= MAX_REVIEWED_PRESERVATION_THEOREMS,
+          and 2 <= len(manifest["definition_application_obligations"]) <= theorem_limit,
           "complete explicitly selected whole-norm application witnesses required")
     return {key: manifest[key] for key in sorted(fields)}
 
@@ -4676,7 +4707,8 @@ def _reviewed_definition_realization_scope(definition_application_profile):
         return _REVIEWED_DEFINITION_REALIZATION_SCOPE
     if definition_application_profile == "nested-whole-norm-definition-expansion/v1":
         return ("The dependent norm uses both independently denoted original definitions under the same interpretation. The intermediate definition is derived. The direct parent use requires only that original definition. No unconditional equivalence, statutory meaning, model training, proof admission or release follows.")
-    if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+    if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+            _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
         return ("Each combined occurrence obligation requires its exact source projection and constructed-body "
                 "equivalence. Whole-norm obligations retain the ordered definition applications under the "
                 "independently denoted original source premises and unchanged atom interpretations. "
@@ -4702,7 +4734,8 @@ def _reviewed_definition_realization_native_policy(shared=None, *, instance_iden
     if definition_application_profile == "modal-whole-norm-definition-expansion/v1":
         _need(source_bound and instance_identity_profile == "reviewed-source-use/v1",
               "modal realization requires the nonphysical source-bound source-use profile")
-    if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+    if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+            _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
         _need(source_bound and instance_identity_profile == "reviewed-source-use/v1",
               "multi-use realization requires the nonphysical source-bound source-use profile")
     _reviewed_mixed_native_policy(shared, **_reviewed_source_use_kwargs(instance_identity_profile))
@@ -4807,12 +4840,16 @@ def _reviewed_definition_realization_native_pins(owners, manifest, *, instance_i
     return pins
 
 
-def _reviewed_multi_use_realization_theorem_bindings(manifest, application):
+def _reviewed_multi_use_realization_theorem_bindings(manifest, application, *, multi_parent=False):
     """Check the exact source and signed uses covered by the combined native obligations."""
     bindings = manifest["theorem_bindings"]
     selection = manifest["selection"]
     occurrences = selection["occurrences"]
-    for entry, occurrence in zip(bindings[4:4 + len(occurrences)], occurrences, strict=True):
+    governing = (selection["governing_definitions"] if multi_parent else [selection["governing_definition"]])
+    governing_ids = [row["definition_unit_id"] for row in governing]
+    first_occurrence = 2 * (len(governing) + 1)
+    for entry, occurrence in zip(bindings[first_occurrence:first_occurrence + len(occurrences)],
+            occurrences, strict=True):
         path = occurrence["typed_path"]
         _need(type(path) is str and re.fullmatch(r"/root(?:/arguments/[01])*", path),
               "exact nonmodal source path required for each combined occurrence witness")
@@ -4823,7 +4860,6 @@ def _reviewed_multi_use_realization_theorem_bindings(manifest, application):
 
     groups = application["definition_applications"]
     entries = bindings[-2 * len(groups):]
-    governing = selection["governing_definition"]["definition_unit_id"]
     dependent = selection["definition_unit_id"]
     for group, source_entry, conditional_entry in zip(groups, entries[::2], entries[1::2], strict=True):
         steps = group["applications"]
@@ -4841,13 +4877,76 @@ def _reviewed_multi_use_realization_theorem_bindings(manifest, application):
             _need(type(binding) is dict and binding.get("kind") == kind
                   and all(binding.get(key) == value for key, value in expected.items()),
                   "whole-norm theorem differs from its complete ordered signed definition applications")
-        premises = [*donors, governing] if dependent in donors and governing not in donors else donors
+        premises = [*donors, *(uid for uid in governing_ids if uid not in donors)] if dependent in donors else donors
         _need(conditional.get("source_definition_unit_ids") == premises
               and conditional.get("desired_equivalence_hypothesis") is False,
               "whole-norm expansion requires the exact independent original definition premises")
 
 
-def _reviewed_realization_definition_instances(manifest, *, nested):
+def _reviewed_multi_parent_realization_definitions(manifest):
+    """Join each original definition, exact typed body and governing use to one ordered unit."""
+    selection = manifest["selection"]
+    units = [unit for unit in manifest["units"] if unit["kind"] == "definition"]
+    by_id = {unit["unit_id"]: unit for unit in units}
+    support = manifest["support_profile"]
+    governing = selection.get("governing_definitions")
+    edges = selection.get("governing_edges")
+    _need(type(governing) is list and type(edges) is list
+          and 2 <= len(governing) == len(edges)
+          and len(governing) + 1 == len(units) == len(by_id)
+          and all(type(row) is dict for row in governing)
+          and "governing_definition" not in selection and "governing_edge" not in selection
+          and support.get("nested_unary_Object_definitions") is True
+          and support.get("single_unary_Object_definition") is False,
+          "exact ordered distinct governing definitions and their reviewed edges required")
+
+    shapes = [*governing, selection]
+    definition_ids = [shape.get("definition_unit_id") for shape in shapes]
+    _need(all(type(uid) is str for uid in definition_ids)
+          and len(set(definition_ids)) == len(definition_ids)
+          and set(definition_ids) == set(by_id),
+          "every original definition requires one exact realization body")
+    for uid, shape in zip(definition_ids, shapes, strict=True):
+        unit = by_id[uid]
+        _need(shape.get("definition_instance_module") == unit["instance_module"]
+              and shape.get("definition_source_occurrence_cid") == unit["source_occurrence_cid"]
+              and shape.get("definition_ir_sha256") == unit["complete_ir_sha256"]
+              and shape.get("body_typed_path") == "/root/arguments/0/arguments/1"
+              and type(shape.get("body_typed_node")) is dict
+              and shape.get("body_typed_sha256") == _sha(_wire(shape["body_typed_node"], MAX_RECORD_BYTES)),
+              "exact complete original definition instance and body required")
+
+    dependent = by_id[definition_ids[-1]]
+    _need(dependent["parent_unit_ids"] == definition_ids[:-1]
+          and all(by_id[uid]["parent_unit_ids"] == [] for uid in definition_ids[:-1]),
+          "exact ordered one-level governing declaration dependencies required")
+    edge_cids, target_paths = set(), set()
+    for parent, edge in zip(governing, edges, strict=True):
+        _need(type(edge) is dict and set(edge) == {"record_cid", "use", "occurrences"}
+              and type(edge["record_cid"]) is str and edge["record_cid"] not in edge_cids
+              and type(edge["use"]) is dict and type(edge["occurrences"]) is list and edge["occurrences"]
+              and all(type(row) is dict for row in edge["occurrences"]),
+              "exact distinct governing graph edge and source occurrence rows required")
+        use = edge["use"]
+        paths = [row.get("typed_path") for row in edge["occurrences"]]
+        _need(use.get("definition_unit_id") == parent["definition_unit_id"]
+              and use.get("defined_predicate") == parent["head_symbol"]
+              and use.get("use_unit_id") == dependent["unit_id"]
+              and use.get("use_occurrence_cid") == dependent["source_occurrence_cid"]
+              and use.get("applicability") == "governing"
+              and all(row.get("unit_id") == dependent["unit_id"] for row in edge["occurrences"])
+              and all(type(path) is str for path in paths)
+              and paths == use.get("target_typed_paths")
+              and len(set(paths)) == len(paths) and target_paths.isdisjoint(paths),
+              "governing edge must bind the exact distinct typed source paths for its parent")
+        edge_cids.add(edge["record_cid"])
+        target_paths.update(paths)
+    return dependent
+
+
+def _reviewed_realization_definition_instances(manifest, *, nested, multi_parent=False):
+    if multi_parent:
+        return _reviewed_multi_parent_realization_definitions(manifest)
     units = manifest["units"]
     selection = manifest["selection"]
     support = manifest["support_profile"]
@@ -4871,18 +4970,32 @@ def _reviewed_realization_definition_instances(manifest, *, nested):
     return None
 
 
-def _reviewed_realization_theorem_roster(manifest, upstream, application, instance, *, dependent, multi_use):
+def _reviewed_realization_theorem_roster(manifest, upstream, application, instance, *, dependent, multi_use,
+        multi_parent=False, theorem_limit=MAX_REVIEWED_PRESERVATION_THEOREMS):
     units = manifest["units"]
     selection = manifest["selection"]
     occurrences = selection["occurrences"]
-    _need(type(occurrences) is list and 1 <= len(occurrences) <= MAX_REVIEWED_PRESERVATION_THEOREMS
+    _need(type(occurrences) is list and 1 <= len(occurrences) <= theorem_limit
           and all(type(row["ordinal"]) is int for row in occurrences)
           and [row["ordinal"] for row in occurrences] == list(range(len(occurrences)))
           and set(row["unit_id"] for row in occurrences) == set(unit["unit_id"] for unit in units if unit["kind"] == "norm")
           and all(row["definition_use_record_cid"] in upstream["definition_use_record_cids"] for row in occurrences),
           "every exact reviewed head occurrence and physical norm use required")
     suffixes = ["definition_body_source_exact", "definition_realized"]
-    if dependent is not None:
+    if multi_parent:
+        parents = selection["governing_definitions"]
+        suffixes = [f"governing_{index}_{suffix}" for index in range(len(parents)) for suffix in suffixes] + suffixes
+        bindings = manifest["theorem_bindings"]
+        _need(type(bindings) is list and len(bindings) >= len(suffixes),
+              "complete original definition theorem bindings required")
+        for index, shape in enumerate([*parents, selection]):
+            body = {"kind": "exact_definition_body_subtree", "definition_unit_id": shape["definition_unit_id"],
+                    "body_typed_sha256": shape["body_typed_sha256"]}
+            realized = {"kind": "constructed_definition_model", "definition_unit_id": shape["definition_unit_id"],
+                        "desired_equivalence_hypothesis": False}
+            _need(bindings[2 * index]["binding"] == body and bindings[2 * index + 1]["binding"] == realized,
+                  "each exact definition body and constructed model theorem must name its original definition")
+    elif dependent is not None:
         suffixes = ["governing_definition_body_source_exact", "governing_definition_realized", *suffixes]
     for ordinal in range(len(occurrences)):
         if multi_use:
@@ -4903,11 +5016,11 @@ def _reviewed_realization_theorem_roster(manifest, upstream, application, instan
     new = [instance + "." + suffix for suffix in suffixes]
     _need(manifest["realization_obligations"] == new
           and manifest["preservation_obligations"] == upstream["preservation_obligations"] + new
-          and len(set(manifest["preservation_obligations"])) == len(manifest["preservation_obligations"]) <= 40
+          and len(set(manifest["preservation_obligations"])) == len(manifest["preservation_obligations"]) <= theorem_limit
           and [row["theorem"] for row in manifest["theorem_bindings"]] == new,
           "exact complete source-equality, realization, occurrence and child obligations required")
     if multi_use:
-        _reviewed_multi_use_realization_theorem_bindings(manifest, application)
+        _reviewed_multi_use_realization_theorem_bindings(manifest, application, multi_parent=multi_parent)
 
 
 def _reviewed_definition_realization_native_manifest(manifest, shared, *, instance_identity_profile=None,
@@ -4943,9 +5056,11 @@ def _reviewed_definition_realization_native_manifest(manifest, shared, *, instan
     else:
         _need(not any(key in selection for key in ("instance_identity_profile", "source_use_bindings")),
               "legacy realization selection cannot acquire source-use identity")
-    multi_use = definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    multi_parent = definition_application_profile == _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
+    multi_use = multi_parent or definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
     nested = multi_use or definition_application_profile == "nested-whole-norm-definition-expansion/v1"
-    dependent = _reviewed_realization_definition_instances(manifest, nested=nested)
+    dependent = _reviewed_realization_definition_instances(manifest, nested=nested, multi_parent=multi_parent)
+    module_limit, theorem_limit = _reviewed_realization_population_limits(definition_application_profile)
     extra = [name for name in manifest["expected_modules"] if name not in upstream["expected_modules"]]
     _need(len(extra) == 2 and extra[1] == "LegalReviewedDefinitionRealization"
           and re.fullmatch(r"LegalReviewedDefinitionRealization\.Instance[0-9a-f]{64}", extra[0]),
@@ -4962,7 +5077,7 @@ def _reviewed_definition_realization_native_manifest(manifest, shared, *, instan
     _need(instance == "LegalReviewedDefinitionRealization.Instance" + identity,
           "exact explicitly selected realization theorem identity required")
     _need(manifest["expected_modules"] == upstream["expected_modules"] + extra
-          and len(set(manifest["expected_modules"])) == len(manifest["expected_modules"]) <= 11,
+          and len(set(manifest["expected_modules"])) == len(manifest["expected_modules"]) <= module_limit,
           "complete original and new realization module population required")
     wanted_imports = dict(upstream["module_imports"])
     wanted_imports[instance] = [unit["instance_module"] for unit in units]
@@ -4970,7 +5085,7 @@ def _reviewed_definition_realization_native_manifest(manifest, shared, *, instan
     _need(manifest["module_imports"] == wanted_imports,
           "exact original sub-DAG and realization import closure required")
     _reviewed_realization_theorem_roster(manifest, upstream, application, instance,
-        dependent=dependent, multi_use=multi_use)
+        dependent=dependent, multi_use=multi_use, multi_parent=multi_parent, theorem_limit=theorem_limit)
     support = manifest["support_profile"]
     application_support = {"conditional_whole_norm_obligations", "source_definition_premise_required", "original_atom_interpretations_unchanged"}
     _need((all(support.get(key) is True for key in application_support) if application
@@ -4981,7 +5096,7 @@ def _reviewed_definition_realization_native_manifest(manifest, shared, *, instan
           and support["implicit_namespace_coercion"] is False and support["opaque_modal_rewrite"] is False
           and support["single_binder_quantifier_nodes_only"] is True
           and (support["max_units"], support["max_files"], support["max_modules"], support["max_obligations"],
-               support["max_project_utf8_bytes"]) == (8, 78, 11, 40, 8 * 1024**2)
+               support["max_project_utf8_bytes"]) == (8, 78, module_limit, theorem_limit, 8 * 1024**2)
           and manifest["preparation_only"] is True and manifest["proof_status"] == "not_executed"
           and manifest["lean_compilation_status"] == "not_executed" and manifest["semantic_use_eligible"] is False
           and type(manifest["training_mask"]) is int and manifest["training_mask"] == 0
@@ -5070,7 +5185,8 @@ def _reviewed_definition_realization_native_operation(preparation, preservation,
         "_reviewed_definition_realization_native_policy", "_reviewed_mixed_native_policy",
         "_reviewed_definition_realization_native_manifest", "_reviewed_definition_realization_native_operation",
         "_reviewed_realization_definition_instances", "_reviewed_realization_theorem_roster",
-        "_reviewed_multi_use_realization_theorem_bindings",
+        "_reviewed_multi_use_realization_theorem_bindings", "_reviewed_multi_parent_realization_definitions",
+        "_reviewed_realization_population_limits",
         "_reviewed_preservation_native_document", "_reviewed_definition_realization_native_pins",
         "_reviewed_definition_realization_receipt_binding", "_reviewed_source_use_kwargs",
         "_reviewed_source_use_domain", "_reviewed_source_use_manifest",
@@ -5209,6 +5325,8 @@ def _build_reviewed_definition_realization_native(preparation, preservation, gra
         pin_reader = _reviewed_definition_realization_native_pins
     _need(type(timeout_seconds) in (int, float) and math.isfinite(timeout_seconds)
           and 0 < timeout_seconds <= 60, "finite compiler timeout in (0,60] required")
+    module_limit, theorem_limit = _reviewed_realization_population_limits(definition_application_profile)
+
     def execute(checked, replay, custody):
         return _build_validated_native(preparation, checked, replay=replay,
             expected_preparation_sha256=expected_realization_sha256, toolchain=toolchain,
@@ -5218,8 +5336,7 @@ def _build_reviewed_definition_realization_native(preparation, preservation, gra
             profile=_reviewed_realization_domain(profile, instance_identity_profile, definition_application_profile),
             flags=dict(PARENT_FALSE_FLAGS),
             receipt_binding=lambda manifest: binding(manifest, admission, **selected),
-            maximum_files=MAX_REVIEWED_PRESERVATION_FILES, maximum_modules=MAX_REVIEWED_PRESERVATION_MODULES,
-            maximum_theorems=MAX_REVIEWED_PRESERVATION_THEOREMS,
+            maximum_files=MAX_REVIEWED_PRESERVATION_FILES, maximum_modules=module_limit, maximum_theorems=theorem_limit,
             producer_pin_reader=(pin_reader if not selected else
                 lambda owners, manifest: pin_reader(owners, manifest, **selected)),
             preparation_document_reader=_reviewed_preservation_native_document,
@@ -5286,7 +5403,7 @@ def reviewed_definition_realization_packet_sha256_v1(packet_files, *, instance_i
     _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
     _need(definition_application_profile not in (
         "nested-whole-norm-definition-expansion/v1", "modal-whole-norm-definition-expansion/v1",
-        _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE),
+        _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE, _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE),
           "selected packet identity requires the source-bound realization domain")
     contents, inventory = _reviewed_retained_packet(packet_files)
     return _sha(_wire(inventory, MAX_RECORD_BYTES))
@@ -5342,10 +5459,11 @@ __all__ += ["REVIEWED_DEFINITION_REALIZATION_BUILD_SCHEMA", "REVIEWED_DEFINITION
     "build_verified_reviewed_definition_realization_native_v1", "load_verified_reviewed_definition_realization_native_v1"]
 
 
-def _reviewed_physical_retained_packet_v2(packet_files):
+def _reviewed_physical_retained_packet_v2(packet_files, *, definition_application_profile=None):
+    module_limit, _ = _reviewed_realization_population_limits(definition_application_profile)
     _need(type(packet_files) in (tuple, list)
           and 1 <= len(packet_files) <= 2 * MAX_REVIEWED_PRESERVATION_FILES
-              + MAX_REVIEWED_PRESERVATION_MODULES + 5,
+              + module_limit + 5,
           "bounded complete reviewed-native byte packet required")
     pairs, names = [], []
     for item in packet_files:
@@ -5403,7 +5521,9 @@ def _reviewed_physical_source_options(bound_component_inputs, expected_bound_com
 
 def _reviewed_physical_realization_preparation_domain(source_bound, definition_application_profile):
     if source_bound:
-        if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+        if definition_application_profile == _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE:
+            profile = "reviewed-source-bound-joint-source-use-multi-parent-whole-norm-physical-definition-realization/v1"
+        elif definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
             profile = "reviewed-source-bound-joint-source-use-multi-use-whole-norm-physical-definition-realization/v1"
         elif definition_application_profile == "modal-whole-norm-definition-expansion/v1":
             profile = "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
@@ -5418,7 +5538,9 @@ def _reviewed_physical_realization_context_domain(source_bound, definition_appli
     if not source_bound:
         return ("legal-reviewed-physical-realization-context/v2",
                 "source-use-whole-norm-physical-crosswalk-evidence-only/v1")
-    if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+    if definition_application_profile == _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE:
+        profile = "source-bound-source-use-multi-parent-whole-norm-physical-crosswalk-evidence-only/v1"
+    elif definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
         profile = "source-bound-source-use-multi-use-whole-norm-physical-crosswalk-evidence-only/v1"
     elif definition_application_profile == "modal-whole-norm-definition-expansion/v1":
         profile = "source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
@@ -5442,7 +5564,8 @@ def _reviewed_physical_definition_realization_native_policy(shared=None, *, inst
     _need(instance_identity_profile == "reviewed-source-use/v1"
           and (definition_application_profile == "whole-norm-definition-expansion/v1"
                or (source_bound and definition_application_profile in (
-                   "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE))),
+                   "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+                   _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE))),
           "physical realization requires fixed joint source-use whole-norm profiles")
     if shared is not None:
         _need((shared.REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2, shared.REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2,
@@ -5514,8 +5637,11 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
     else:
         _need(not any(key in selection for key in ("instance_identity_profile", "source_use_bindings")),
               "legacy realization selection cannot acquire source-use identity")
-    multi_use = definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
-    dependent = _reviewed_realization_definition_instances(manifest, nested=multi_use)
+    multi_parent = definition_application_profile == _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
+    multi_use = multi_parent or definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    nested = multi_use
+    dependent = _reviewed_realization_definition_instances(manifest, nested=nested, multi_parent=multi_parent)
+    module_limit, theorem_limit = _reviewed_realization_population_limits(definition_application_profile)
     extra = [name for name in manifest["expected_modules"] if name not in upstream["expected_modules"]]
     _need(len(extra) == 2 and extra[1] == "LegalReviewedDefinitionRealization"
           and re.fullmatch(r"LegalReviewedDefinitionRealization\.Instance[0-9a-f]{64}", extra[0]),
@@ -5544,7 +5670,7 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
     _need(instance == "LegalReviewedDefinitionRealization.Instance" + identity,
           "exact explicitly selected realization theorem identity required")
     _need(manifest["expected_modules"] == upstream["expected_modules"] + extra
-          and len(set(manifest["expected_modules"])) == len(manifest["expected_modules"]) <= 11,
+          and len(set(manifest["expected_modules"])) == len(manifest["expected_modules"]) <= module_limit,
           "complete original and new realization module population required")
     wanted_imports = dict(upstream["module_imports"])
     wanted_imports[instance] = [unit["instance_module"] for unit in units]
@@ -5552,7 +5678,7 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
     _need(manifest["module_imports"] == wanted_imports,
           "exact original sub-DAG and realization import closure required")
     _reviewed_realization_theorem_roster(manifest, upstream, application, instance,
-        dependent=dependent, multi_use=multi_use)
+        dependent=dependent, multi_use=multi_use, multi_parent=multi_parent, theorem_limit=theorem_limit)
     support = manifest["support_profile"]
     application_support = {"conditional_whole_norm_obligations", "source_definition_premise_required", "original_atom_interpretations_unchanged"}
     _need((all(support.get(key) is True for key in application_support) if application
@@ -5563,7 +5689,7 @@ def _reviewed_physical_definition_realization_native_manifest(manifest, shared, 
           and support["implicit_namespace_coercion"] is False and support["opaque_modal_rewrite"] is False
           and support["single_binder_quantifier_nodes_only"] is True
           and (support["max_units"], support["max_files"], support["max_modules"], support["max_obligations"],
-               support["max_project_utf8_bytes"]) == (8, 78, 11, 40, 8 * 1024**2)
+               support["max_project_utf8_bytes"]) == (8, 78, module_limit, theorem_limit, 8 * 1024**2)
           and manifest["preparation_only"] is True and manifest["proof_status"] == "not_executed"
           and manifest["lean_compilation_status"] == "not_executed" and manifest["semantic_use_eligible"] is False
           and type(manifest["training_mask"]) is int and manifest["training_mask"] == 0
@@ -5641,7 +5767,8 @@ def _reviewed_physical_definition_realization_native_operation(preparation, pres
         "_reviewed_physical_realization_preparation_domain", "_reviewed_physical_realization_context_domain",
         "_reviewed_preservation_native_document", "_reviewed_physical_definition_realization_native_pins",
         "_reviewed_realization_definition_instances", "_reviewed_realization_theorem_roster",
-        "_reviewed_multi_use_realization_theorem_bindings",
+        "_reviewed_multi_use_realization_theorem_bindings", "_reviewed_multi_parent_realization_definitions",
+        "_reviewed_realization_population_limits",
         "_reviewed_physical_definition_realization_receipt_binding", "_reviewed_source_use_kwargs",
         "_reviewed_source_use_domain", "_reviewed_source_use_manifest",
         "_reviewed_definition_application_kwargs", "_reviewed_realization_kwargs",
@@ -5725,7 +5852,8 @@ def build_reviewed_physical_definition_realization_native_v2(preparation, preser
         instance_identity_profile, definition_application_profile, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, **kwargs):
     """Check the reviewed physical project's full obligation roster using the native runner."""
-    _need(definition_application_profile != _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+    _need(definition_application_profile not in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+          _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE),
           "physical multi-use realization requires an existing SDK parent lease")
     source_options = _reviewed_physical_source_options(bound_component_inputs, expected_bound_component_inputs_sha256)
     selected = dict(instance_identity_profile=instance_identity_profile,
@@ -5780,7 +5908,8 @@ def reviewed_physical_definition_realization_receipt_bytes_v2(receipt, *, instan
         _need(_reviewed_realization_source_binding(receipt, source_bound=True)
               == _reviewed_realization_source_binding(receipt["physical_context"], source_bound=True),
               "physical native receipt must retain the exact crosswalk source history")
-    if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+    if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+            _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
         context = receipt["physical_context"]
         schema, profile = _reviewed_physical_realization_context_domain(source_bound, definition_application_profile)
         _need(context.get("schema") == schema and context.get("profile") == profile
@@ -5799,12 +5928,14 @@ def reviewed_physical_definition_realization_packet_sha256_v2(packet_files, *,
     _reviewed_realization_kwargs(instance_identity_profile, definition_application_profile)
     _need(type(source_bound) is bool, "explicit physical packet domain required")
     source_only_application = definition_application_profile in (
-        "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
+        "modal-whole-norm-definition-expansion/v1", _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+        _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE)
     _need(definition_application_profile != "nested-whole-norm-definition-expansion/v1"
           and (not source_only_application or (source_bound
               and instance_identity_profile == "reviewed-source-use/v1")),
           "selected packet identity requires its explicit source-bound realization domain")
-    contents, inventory = _reviewed_physical_retained_packet_v2(packet_files)
+    contents, inventory = _reviewed_physical_retained_packet_v2(packet_files,
+        definition_application_profile=definition_application_profile)
     if source_only_application:
         raw = contents.get("build-receipt.json")
         _need(type(raw) is bytes, "original complete physical native receipt required")
@@ -5862,7 +5993,8 @@ def load_reviewed_physical_definition_realization_native_v2(packet_files, prepar
     source_options = _reviewed_physical_source_options(bound_component_inputs, expected_bound_component_inputs_sha256)
     _reviewed_physical_definition_realization_native_policy(instance_identity_profile=instance_identity_profile,
         definition_application_profile=definition_application_profile, source_bound=bool(source_options))
-    contents, _ = _reviewed_physical_retained_packet_v2(packet_files)
+    contents, _ = _reviewed_physical_retained_packet_v2(packet_files,
+        definition_application_profile=definition_application_profile)
     _need("build-receipt.json" in contents, "original complete realization native receipt required")
     return validate_reviewed_physical_definition_realization_native_receipt_v2(contents["build-receipt.json"],
         preparation, preservation, graph, admission, *args, packet_files=packet_files,
@@ -5877,7 +6009,8 @@ def reviewed_source_bound_definition_realization_packet_sha256_v2(
     """Hash the complete retained packet inventory for this replay domain."""
     _reviewed_source_bound_definition_realization_native_policy(
         **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
-    _, inventory = _reviewed_retained_packet(packet_files)
+    _, inventory = _reviewed_retained_packet(packet_files,
+        definition_application_profile=definition_application_profile)
     return _sha(_wire(inventory, MAX_RECORD_BYTES))
 
 
@@ -5938,7 +6071,8 @@ def load_reviewed_source_bound_definition_realization_native_v2(
     """Load and check the canonical receipt from its complete retained packet."""
     _reviewed_source_bound_definition_realization_native_policy(
         **_reviewed_realization_kwargs(instance_identity_profile, definition_application_profile))
-    contents, _ = _reviewed_retained_packet(packet_files)
+    contents, _ = _reviewed_retained_packet(packet_files,
+        definition_application_profile=definition_application_profile)
     _need("build-receipt.json" in contents, "original complete source-bound realization native receipt required")
     return validate_reviewed_source_bound_definition_realization_native_receipt_v2(
         contents["build-receipt.json"], preparation, preservation, graph, admission, *args,
@@ -6388,10 +6522,12 @@ def _bind_live_success_independent_guard_v1():
             _need(definition_application_profile != "modal-whole-norm-definition-expansion/v1"
                   or planned_request is expected_planned_request_sha256 is None,
                   "physical modal realization requires a whole-project observation without a planned request")
-            if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+            if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+                    _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
                 _need(planned_request is expected_planned_request_sha256 is None,
                       "physical multi-use realization requires a whole-project observation without a planned request")
-            if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+            if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+                    _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
                 _need(parent_lease is not None and reviewed_version == 7,
                       "physical multi-use realization requires an existing SDK parent lease")
             _need(parent_lease is None or reviewed_version == 7,
@@ -6527,7 +6663,8 @@ def _bind_live_success_independent_guard_v1():
             _need(definition_application_profile != "modal-whole-norm-definition-expansion/v1"
                   or planned_request is expected_planned_request_sha256 is None,
                   "physical modal realization requires a whole-project observation without a planned request")
-            if definition_application_profile == _REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+            if definition_application_profile in (_REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+                    _REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
                 _need(planned_request is expected_planned_request_sha256 is None,
                       "physical multi-use realization requires a whole-project observation without a planned request")
             if (globals().get("_live_handle_entry") is not original_handle_entry

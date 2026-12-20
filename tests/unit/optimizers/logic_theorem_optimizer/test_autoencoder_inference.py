@@ -9031,7 +9031,7 @@ def test_reviewed_pristine_llama_v14_request_requires_exact_zero_step_pair(tmp_p
     assert not Path(request["output_directory"]).exists()
 
 
-def _smollm2_rich_context_fixture(fixture, query_rows):
+def _smollm2_rich_context_fixture(fixture, query_rows, *, compact=False):
     from dataclasses import replace
 
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
@@ -9094,6 +9094,14 @@ def _smollm2_rich_context_fixture(fixture, query_rows):
     request["training_context"] = dict(profile=profile, transport="shared_json_v4", components=component_refs,
         admission_inputs_sha256=digest(live), context_inputs_sha256=wire_sha(commitment),
         retrieval_rows_artifact=fixture.put("v16-retrieval.json", inputs._reviewed_wire(selections)))
+    if compact:
+        payload = structured.consume_reviewed_contexts_v4(**aggregate, expected_query_rows_sha256=wire_sha(queries),
+            expected_retrieval_rows_sha256=wire_sha(selections), consumer=lambda value: value)
+        population = [dict(id=row["id"], context={"permitted": [], "retrieved": [
+            {"id": example["id"], "content": example} for example in row["examples"]
+        ]}) for row in payload["rows"]]
+        request["training_context"].update(context_projection=inputs.REVIEWED_SOURCE_EXEMPLAR_PROJECTION,
+            projected_context_records_sha256=wire_sha(inputs._project_reviewed_source_exemplars(population)))
     expected_ids = [[ref["id"] for ref in choice["retrieved_refs"]] +
                     [component["training_rows"][0]["id"] for component in components] for choice in selections]
     return SimpleNamespace(live=live, commitment=commitment, expected_ids=expected_ids)
@@ -9114,8 +9122,14 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
         _select_cuda_smollm2_heldout(fixture, "pristine" if pristine else "fitted")
         grant, budget, budget_events = _mock_smollm2_cuda_grant(monkeypatch, request)
     rich = None
+    compact = rich_case in ("compact", "compact-crossed-pin", "compact-missing-pin")
     if rich_case is not None:
-        rich = _smollm2_rich_context_fixture(fixture, retained.query_rows)
+        rich = _smollm2_rich_context_fixture(fixture, retained.query_rows, compact=compact)
+        context = request["training_context"]
+        if rich_case == "compact-crossed-pin":
+            context["projected_context_records_sha256"] = "f" * 64
+        elif rich_case == "compact-missing-pin":
+            context.pop("projected_context_records_sha256")
         request["schema"] = "reviewed-source-evaluation-request/v16"
         request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
             **inference._reviewed_evaluation_lifecycle_options(request))
@@ -9240,6 +9254,7 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
         assert options["expected_checkpoint_bound_component_inputs_sha256"] == replay["checkpoint_bound_component_inputs_sha256"]
         assert asdict(options["model_checkpoint"]) == request["assets"]["model_checkpoint"]
         assert asdict(options["optimizer_checkpoint"]) == request["assets"]["optimizer_checkpoint"]
+        projection = {}
         if rich is not None:
             from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
             from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as training_fixtures
@@ -9247,6 +9262,7 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             assert options["context_profile"] == structured.AGGREGATE_CONTEXT_V4_PROFILE
             assert options["context_transport"] == "shared_json_v4"
             assert options["cuda_rich_context"] is True
+            assert options.get("context_projection") == context.get("context_projection")
             assert options["expected_context_inputs_sha256"] == context["context_inputs_sha256"]
             live_context = options["current_context_inputs_provider"]()
             assert training_fixtures._aggregate_v4_context_commitment_fixture(
@@ -9275,6 +9291,9 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
                 assert worker._reviewed_generation_context_wire(wire, query_ids) == inputs._reviewed_wire(packed).decode()
                 assert inputs.unpack_reviewed_context_json_v4(packed) == body
                 population.append(dict(id=row["id"], context=body))
+            if compact:
+                projection = dict(context_projection=options["context_projection"],
+                    projected_context_records_sha256=wire_sha(inputs._project_reviewed_source_exemplars(population)))
             _, rich_policy = _reviewed_frontend_selected_shared_policy(4096, "shared_json_v4")
             rich_arguments = [dict(id=row["id"], source_text=row["source_text"], context=item["context"])
                               for row, item in zip(payload["rows"], population, strict=True)]
@@ -9292,7 +9311,7 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
                 context_source_sha256=context_pins, max_source_tokens=request["max_source_tokens"],
                 max_output_tokens=request["max_output_tokens"], training_requested=False, heldout_requested=True,
                 heldout_dependency_group_sha256=heldout["dependency_group_sha256"],
-                training_dependency_manifest_sha256=payload["training_dependency_manifest_sha256"])
+                training_dependency_manifest_sha256=payload["training_dependency_manifest_sha256"], **projection)
             assert options["context_policy_guard"](rich_policy) is None
             saved_payloads.append(dict(producer_arguments=rich_arguments, reference_population=retained.query_rows,
                 admission_before=options["binding"].receipt(), empty_context_enforced_at_argument_boundary=False,
@@ -9331,7 +9350,8 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
                 max_context_bytes=worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
                 context_source_sha256=context_pins, shared_context_schema=rich_policy["shared_context_schema"],
                 max_expanded_context_bytes=rich_policy["max_expanded_context_bytes"],
-                supplied_context_supported="complete_replayed_TRAIN_rich_examples")
+                supplied_context_supported=(inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE if compact
+                                            else "complete_replayed_TRAIN_rich_examples"), **projection)
         digest = worker._digest(inputs._reviewed_wire(commitment))
         prefix = ("reviewed-decoder-smollm2-cuda-producer/v1:" if cuda
                   else "reviewed-decoder-profiled-producer/v1:" if pristine
@@ -9346,7 +9366,7 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
                 context_records_sha256=wire_sha(population), context_source_sha256=context_pins,
                 full_replays=len(saved_payloads), provider_checks=len(training_replays),
                 policy_checks=len(approved_context), context_permission_source="trusted_caller_callback_only",
-                heldout_context_supported=True, context_policy_certified=False)
+                heldout_context_supported=True, context_policy_certified=False, **projection)
         evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metadata=dict(
             source_generation_observation=deepcopy(generation), source_generation_input_commitment_sha256=digest))
         calls.append("profiled heldout producer")
@@ -9360,6 +9380,14 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", loader)
     monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", producer)
     input_artifact = fixture.write_request()
+    if rich_case in ("compact-crossed-pin", "compact-missing-pin"):
+        diagnostic = ("projection differs from the pinned request" if rich_case == "compact-crossed-pin"
+                      else "exact reviewed source-exemplar projection and digest required")
+        with pytest.raises(ValueError, match=diagnostic):
+            inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
+        assert calls == (["V5 pair"] if rich_case == "compact-crossed-pin" else [])
+        assert not approved_context and not Path(request["output_directory"]).exists()
+        return
     if rich_case == "crossed-train":
         with pytest.raises(ValueError, match="original parent current aggregate TRAIN replay differs"):
             inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
@@ -9394,6 +9422,10 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             cycle, request, generation, saved_payloads[0], manifest, approved_context[0])
         assert restored["profile"] == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
         assert list(restored["retrieved_examples"]) == [row["id"] for row in retained.query_rows]
+        if compact:
+            assert (generation["input_commitment"]["projected_context_records_sha256"]
+                    == approved_context[0]["projected_context_records_sha256"]
+                    == context["projected_context_records_sha256"])
         crossed = deepcopy(generation)
         crossed["input_commitment"]["context_records_sha256"] = "f" * 64
         with pytest.raises(ValueError, match="saved TRAIN context differs from the original parent policy"):
@@ -9537,6 +9569,11 @@ def test_reviewed_smollm2_v16_child_composes_signed_train_with_owned_cuda(tmp_pa
 
 def test_reviewed_smollm2_v16_child_refuses_crossed_live_train_before_cuda(tmp_path, monkeypatch):
     _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, cuda=True, rich_case="crossed-train")
+
+
+@pytest.mark.parametrize("selection", ("compact", "compact-crossed-pin", "compact-missing-pin"))
+def test_reviewed_smollm2_v16_child_binds_the_compact_treatment(tmp_path, monkeypatch, selection):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, cuda=True, rich_case=selection)
 
 
 @pytest.mark.parametrize("damage", ["original-grant", "allocator", "scratch"])

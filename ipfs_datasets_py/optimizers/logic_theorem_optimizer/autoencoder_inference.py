@@ -1074,7 +1074,8 @@ def _check_cuda_evaluation_selection(request):
             or any(type(value) is not int or not 0 <= value < 2**31 for value in device["compute_capability"])
             or type(device["runtime_version"]) is not str
             or re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?", device["runtime_version"]) is None):
-        raise ValueError("reviewed CUDA evaluation requires an exact checkpoint phase, device and allocator budget")
+        scope = request["schema"].rsplit("/", 1)[-1]
+        raise ValueError(f"{scope} requires an exact CUDA checkpoint phase, device and allocator budget")
 
 
 def _check_fitted_llama_checkpoint(request, spec):
@@ -1957,6 +1958,7 @@ def _check_saved_cuda_rich_context(cycle, request, generation, payload, manifest
 
     context = request["training_context"]
     _check_reviewed_context_transport_policy(context, approved)
+    projection = _reviewed_context_projection(context)
     commitment = generation["input_commitment"]
     arguments = payload["producer_arguments"]
     if any(type(item["context"]) is not dict or set(item["context"]) != {"permitted", "retrieved"}
@@ -1992,7 +1994,7 @@ def _check_saved_cuda_rich_context(cycle, request, generation, payload, manifest
         "rich_payload_sha256": commitment["rich_payload_sha256"],
         "context_records_sha256": population_digest, "context_source_sha256": context_pins,
         "context_permission_source": "trusted_caller_callback_only",
-        "heldout_context_supported": True, "context_policy_certified": False,
+        "heldout_context_supported": True, "context_policy_certified": False, **projection,
     }
     counters = {"full_replays", "provider_checks", "policy_checks"}
     if (type(observed_context) is not dict or set(observed_context) != expected_observation.keys() | counters
@@ -2016,6 +2018,7 @@ def _check_saved_cuda_rich_context(cycle, request, generation, payload, manifest
     }
     if (set(context_pins) != source_names
             or any(digest(approved.get(key)) != digest(value) for key, value in expected_policy.items())
+            or _reviewed_context_projection(commitment) != projection
             or any(digest(commitment[key]) != digest(approved[key]) for key in (
                 "context_profile", "context_transport", "shared_context_schema", "context_inputs_sha256",
                 "context_source_sha256", "max_context_tokens", "max_context_bytes", "max_expanded_context_bytes"))
@@ -2177,7 +2180,10 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
         bound_keys.update({"context_profile", "context_inputs_sha256", "context_records_sha256",
             "rich_payload_sha256", "context_source_sha256", "max_context_tokens", "max_context_bytes",
             "context_transport", "max_expanded_context_bytes", "shared_context_schema"})
-        supplied_context = "complete_replayed_TRAIN_rich_examples"
+        projection = _reviewed_context_projection(request["training_context"])
+        bound_keys.update(projection)
+        supplied_context = (inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE if projection
+                            else "complete_replayed_TRAIN_rich_examples")
     exposure = worker._parse_json(read(request["exposure_artifact"]))
     if (generation.get("schema") != observation_schema
             or type(generation.get("calls")) is not int or generation["calls"] != 1
@@ -2548,8 +2554,7 @@ def _check_reviewed_aggregate_training_context(request, context):
     context_fields = {"profile", "transport", "components", "admission_inputs_sha256",
                       "context_inputs_sha256", "retrieval_rows_artifact"}
     cuda_rich = schema == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
-    if not cuda_rich:
-        context_fields.update(_reviewed_context_projection(context))
+    context_fields.update(_reviewed_context_projection(context))
     if schema == "reviewed-source-evaluation-request/v10":
         context_fields.add("context_budget_profile")
         if context.get("context_budget_profile") != request["generation_policy"]["context_budget_profile"]:

@@ -468,6 +468,90 @@ def test_changed_declared_input_executes_with_explicitly_empty_external_groups()
     assert second.metrics.avoided_nodes == ()
 
 
+@pytest.fixture
+def pass_override_pipeline():
+    def spec(name, order, input_path, output_path):
+        return LegalIRPassSpec(pass_id=name, title=name, kind=LegalIRPassKind.COMPILER,
+            order=order, declared_inputs=(input_path,), declared_outputs=(output_path,))
+
+    return LegalIRIncrementalCompiler(
+        (spec("calculate", 10, "number", "calculated"),
+         spec("dependent", 20, "calculated", "derived"),
+         spec("independent", 30, "neighbor", "unchanged")),
+        {"calculate": lambda state: {"calculated": 2 * state["number"]},
+         "dependent": lambda state: {"derived": state["calculated"] + 1},
+         "independent": lambda state: {"unchanged": state["neighbor"]}},
+    )
+
+
+def test_explicit_pass_override_executes_and_refreshes_its_dependents(pass_override_pipeline):
+    compiler = pass_override_pipeline
+    state = {"number": 7, "neighbor": 5}
+    first = compiler.compile(state)
+    second = compiler.compile(state, previous=first.snapshot, pass_functions={
+        "calculate": lambda current: {"calculated": 3 * current["number"]},
+    })
+
+    assert second.successful and second.output_state == {**state, "calculated": 21, "derived": 22, "unchanged": 5}
+    assert second.metrics.executed_nodes == ("pass:calculate", "pass:dependent")
+    assert second.metrics.avoided_nodes == ("pass:independent",)
+
+
+def test_removed_pass_override_does_not_supply_the_default_cache(pass_override_pipeline):
+    compiler = pass_override_pipeline
+    state = {"number": 7, "neighbor": 5}
+    selected = compiler.compile(state, pass_functions={
+        "calculate": lambda current: {"calculated": 3 * current["number"]},
+    })
+    restored = compiler.compile(state, previous=selected.snapshot.to_dict())
+
+    assert selected.output_state["derived"] == 22
+    assert restored.successful and restored.output_state["derived"] == 15
+    assert restored.metrics.executed_nodes == ("pass:calculate", "pass:dependent")
+    assert restored.metrics.avoided_nodes == ("pass:independent",)
+    reused = compiler.compile(state, previous=restored.snapshot)
+    assert reused.metrics.executed_nodes == ()
+    assert reused.snapshot.compile_digest == restored.snapshot.compile_digest
+
+
+def test_repeated_pass_override_executes_even_with_the_same_output(pass_override_pipeline):
+    compiler = pass_override_pipeline
+    state = {"number": 7, "neighbor": 5}
+    calls = []
+
+    def selected(current):
+        calls.append(current["number"])
+        return {"calculated": 2 * current["number"]}
+
+    first = compiler.compile(state, pass_functions={"calculate": selected})
+    second = compiler.compile(state, previous=first.snapshot, pass_functions={"calculate": selected})
+
+    assert calls == [7, 7]
+    assert first.output_state == second.output_state
+    assert second.metrics.executed_nodes == ("pass:calculate",)
+    assert set(second.metrics.avoided_nodes) == {"pass:dependent", "pass:independent"}
+
+
+def test_failing_override_blocks_dependents_without_reusing_old_output(pass_override_pipeline):
+    compiler = pass_override_pipeline
+    state = {"number": 7, "neighbor": 5}
+    first = compiler.compile(state)
+
+    def reject(_current):
+        raise ValueError("override refused this input")
+
+    rejected = compiler.compile(state, previous=first.snapshot, pass_functions={"calculate": reject})
+
+    assert not rejected.successful
+    assert rejected.output_state == {**state, "unchanged": 5}
+    assert set(rejected.snapshot.pass_outputs) == {"independent"}
+    assert rejected.metrics.executed_nodes == ("pass:calculate",)
+    assert rejected.metrics.avoided_nodes == ("pass:independent",)
+    assert {diagnostic.code for diagnostic in rejected.diagnostics} == {
+        "incremental_pass_execution_failed", "incremental_pass_dependency_failed",
+    }
+
+
 @pytest.mark.parametrize("damage", ["output_payload", "output_digest"])
 def test_cached_output_integrity_mismatch_executes_instead_of_reusing(damage) -> None:
     first = compile_legal_ir_incremental(_state(), _functions({}), passes=_passes())

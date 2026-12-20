@@ -775,6 +775,13 @@ ipfs_datasets_py = [
     "logic/intent_ir/intent_ir.schema.json",
     # Canonical LegalIR navigation and its bounded migration archive.
     "logic/autoformal/README.md",
+    "logic/autoformal/lean/*.lean",
+    "logic/autoformal/lean/IPFSLogic/*.lean",
+    "logic/autoformal/lean/IPFSLogic/USCode/*.lean",
+    "logic/autoformal/lean/Tests/*.lean",
+    "logic/autoformal/lean/Tools/*.lean",
+    "logic/autoformal/lean/lakefile.toml",
+    "logic/autoformal/lean/lean-toolchain",
     "logic/autoformal/docs/*.md",
     "logic/autoformal/docs/*.json",
     "logic/autoformal/docs/guides/*.md",

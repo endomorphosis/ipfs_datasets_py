@@ -1598,33 +1598,35 @@ def test_compiler_does_not_use_reordered_token_bag_as_an_exact_match(
     [("if", "condition"), ("unless", "exception")],
 )
 @pytest.mark.parametrize(
-    ("qualifier", "substitute"),
+    ("qualifier", "substitute", "component_atoms"),
     [
-        ("the trustee does not approve the lender", "the trustee approves the lender"),
-        ("the trustee approves the lender", "the trustee does not approve the lender"),
-        ("the trustee approves only one lender", "the trustee approves two lenders"),
-        ("the trustee approves the lender and notice is filed", "the trustee approves the lender"),
-        ("notice is filed", "notice is filed and counsel concurs"),
-        ("the threshold is 2.5 percent", "the threshold is 25 percent"),
+        ("the trustee does not approve the lender", "the trustee approves the lender", ()),
+        ("the trustee approves the lender", "the trustee does not approve the lender", ()),
+        ("the trustee approves only one lender", "the trustee approves two lenders", ()),
+        ("the trustee approves the lender {connector} notice is filed", "the trustee approves the lender",
+         ("the_trustee_approves_the_lender", "notice_is_filed")),
+        ("notice is filed", "notice is filed and counsel concurs", ()),
+        ("the threshold is 2.5 percent", "the threshold is 25 percent", ()),
     ],
     ids=("lost-negation", "added-negation", "changed-count",
-         "lost-conjunct", "added-conjunct", "changed-decimal"),
+         "lost-branch", "added-conjunct", "changed-decimal"),
 )
 def test_compiler_preserves_the_complete_condition_or_exception_surface(
-    marker: str, field: str, qualifier: str, substitute: str,
+    marker: str, field: str, qualifier: str, substitute: str, component_atoms: tuple[str, ...],
 ) -> None:
     compiler = TypedDeonticCanonicalCompiler()
+    qualifier = qualifier.format(connector="and" if field == "condition" else "or")
     source = f"The agency shall submit backup report {marker} {qualifier}."
     exact_atom = qualifier.replace(" ", "_")
 
     accepted = compiler.compile(
-        _request(source, vocabulary=_vocabulary(qualifiers=(exact_atom,)))
+        _request(source, vocabulary=_vocabulary(qualifiers=(exact_atom, *component_atoms)))
     )
     assert accepted.status is OperationStatus.SUCCESS
     assert accepted.canonical_ir is not None
     [rule] = accepted.canonical_ir.rules
     facet = "conditions" if field == "condition" else "exceptions"
-    assert getattr(rule, facet) == (exact_atom,)
+    assert getattr(rule, facet) == (tuple(sorted(component_atoms)) if component_atoms else (exact_atom,))
 
     changed = compiler.compile(
         _request(source, vocabulary=_vocabulary(qualifiers=(substitute,)))
@@ -1632,7 +1634,8 @@ def test_compiler_preserves_the_complete_condition_or_exception_surface(
     assert changed.status is OperationStatus.ABSTAINED
     assert changed.canonical_ir is None
     assert [issue.code for issue in changed.unsupported_semantics] == [
-        f"typed_deontic.unmapped_{field}",
+        f"typed_deontic.unrepresented_{field}_connective"
+        if component_atoms else f"typed_deontic.unmapped_{field}",
     ]
 
 
@@ -1677,6 +1680,165 @@ def test_typed_reconstruction_retains_all_controlled_clause_boundaries() -> None
     rebuilt = compiler.compile(_request(rendered.text, vocabulary=vocabulary))
     assert rebuilt.canonical_ir == first.canonical_ir
     assert not first.unsupported_semantics and not rebuilt.unsupported_semantics
+
+
+@pytest.mark.parametrize("aggregate_declared", [False, True])
+def test_compound_condition_conjunction_reconstructs_individual_atoms(aggregate_declared):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    qualifiers = ("emergency", "legal_hold")
+    if aggregate_declared:
+        qualifiers += ("legal_hold_and_emergency", "emergency_and_legal_hold")
+    vocabulary = _vocabulary(qualifiers=qualifiers)
+    compiler = TypedDeonticCanonicalCompiler()
+    source = "The agency may file notice if legal hold and emergency."
+    original = compiler.compile(_request(source, vocabulary=vocabulary))
+
+    assert original.status is OperationStatus.SUCCESS
+    assert original.unsupported_semantics == ()
+    assert original.canonical_ir.rules == (
+        CanonicalRule("P", "agency", "file", "notice", conditions=("emergency", "legal_hold")),
+    )
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(original.canonical_ir, "compound-condition")
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == "Agency may file notice if emergency and legal hold."
+    rebuilt = compiler.compile(_request(rendered.text, vocabulary=vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.unsupported_semantics == ()
+    assert rebuilt.canonical_ir == original.canonical_ir
+
+
+@pytest.mark.parametrize(("clause", "individual_atoms"), [
+    ("emergency or legal hold", ("emergency", "legal_hold")),
+    ("emergency and legal hold or public interest", ("emergency", "legal_hold", "public_interest")),
+    ("emergency and legal hold", ()),
+], ids=("disjunction", "mixed-connectives", "aggregate-only-conjunction"))
+def test_compound_condition_refuses_opaque_vocabulary_fallback(clause, individual_atoms):
+    vocabulary = _vocabulary(qualifiers=(*individual_atoms, clause.replace(" ", "_")))
+    compiler = TypedDeonticCanonicalCompiler()
+    source = f"The agency may file notice if {clause}."
+    for allow_partial in (False, True):
+        result = compiler.compile(_request(
+            source, vocabulary=vocabulary, allow_explicit_partial=allow_partial,
+        ))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_condition_connective",
+        ]
+
+
+@pytest.mark.parametrize("aggregate_declared", [False, True])
+def test_compound_exception_preserves_disjunction_and_roundtrips(aggregate_declared):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    qualifiers = ("emergency", "legal_hold")
+    if aggregate_declared:
+        qualifiers += ("legal_hold_or_emergency", "emergency_or_legal_hold")
+    vocabulary = _vocabulary(qualifiers=qualifiers)
+    compiler = TypedDeonticCanonicalCompiler()
+    original = compiler.compile(_request(
+        "The agency must file notice unless legal hold or emergency.", vocabulary=vocabulary,
+    ))
+    assert original.status is OperationStatus.SUCCESS
+    assert original.unsupported_semantics == ()
+    assert original.canonical_ir.rules == (
+        CanonicalRule("O", "agency", "file", "notice", exceptions=("emergency", "legal_hold")),
+    )
+
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(original.canonical_ir, "compound-exception"),
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == "Agency must file notice unless emergency or legal hold."
+    rebuilt = compiler.compile(_request(rendered.text, vocabulary=vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.unsupported_semantics == ()
+    assert rebuilt.canonical_ir == original.canonical_ir
+
+
+@pytest.mark.parametrize(("exception", "individual_atoms"), [
+    ("emergency and legal hold", ("emergency", "legal_hold")),
+    ("emergency or legal hold", ()),
+], ids=("conjunction", "aggregate-only-disjunction"))
+def test_compound_exception_refuses_opaque_fallback_and_keeps_independent_rule(exception, individual_atoms):
+    affected = f"The agency must file notice unless {exception}."
+    source = f"{affected} Company A must submit backup report."
+    vocabulary = _vocabulary(qualifiers=(*individual_atoms, exception.replace(" ", "_")))
+    compiler = TypedDeonticCanonicalCompiler()
+
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "company_a", "submit", "backup_report"),)
+    for result in (strict, partial):
+        issue, = result.unsupported_semantics
+        assert issue.code == "typed_deontic.unrepresented_exception_connective"
+        assert source[issue.start:issue.end].rstrip(".") == affected[:-1]
+
+
+@pytest.mark.parametrize("quoted_operator", ["and", "or"])
+def test_compound_exception_guard_preserves_quoted_literals(quoted_operator):
+    exception = f'event titled "Emergency {quoted_operator} Legal Hold"'
+    vocabulary = _vocabulary(qualifiers=(exception,))
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"The agency must file notice unless {exception}.", vocabulary=vocabulary,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.unsupported_semantics == ()
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "agency", "file", "notice", exceptions=(exception,)),
+    )
+
+
+@pytest.mark.parametrize("quoted_operator", ["and", "or"])
+def test_compound_condition_guard_preserves_quoted_literals(quoted_operator):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    object_atom = 'notice titled "Emergency or Legal Hold"'
+    qualifier = f'event titled "{quoted_operator}"'
+    vocabulary = _vocabulary(objects=(object_atom,), qualifiers=(qualifier,))
+    source = f'Agency may file {object_atom} if {qualifier}.'
+    compiler = TypedDeonticCanonicalCompiler()
+    original = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert original.status is OperationStatus.SUCCESS
+    assert original.unsupported_semantics == ()
+    assert original.canonical_ir.rules == (
+        CanonicalRule("P", "agency", "file", object_atom, conditions=(qualifier,)),
+    )
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(original.canonical_ir, "quoted-condition")
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == source
+    rebuilt = compiler.compile(_request(rendered.text, vocabulary=vocabulary))
+    assert rebuilt.status is OperationStatus.SUCCESS
+    assert rebuilt.unsupported_semantics == ()
+    assert rebuilt.canonical_ir == original.canonical_ir
+
+
+@pytest.mark.parametrize("separator", [". ", "; "], ids=("separate-sentence", "same-sentence"))
+def test_compound_condition_partial_omits_affected_rule(separator):
+    source = (
+        f"The clerk may file notice if emergency or legal hold{separator}"
+        "The agency shall retain record."
+    )
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency"), actions=("file", "retain"), objects=("notice", "record"),
+        qualifiers=("emergency", "legal_hold", "emergency_or_legal_hold"),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=vocabulary, allow_explicit_partial=True)
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "retain", "record"),)
+    issue, = result.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_connective"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
 
 
 @pytest.mark.parametrize(("marker", "facet"), [("if", "conditions"), ("unless", "exceptions")])
@@ -1946,6 +2108,23 @@ def test_flat_compiler_refuses_unrepresented_condition_operator(source):
     for allow_partial in (False, True):
         result = TypedDeonticCanonicalCompiler().compile(
             _request(source, allow_explicit_partial=allow_partial),
+        )
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_condition_direction",
+        ]
+
+
+@pytest.mark.parametrize("qualification", ["an emergency", "whether an emergency exists"])
+def test_flat_compiler_refuses_regardless_scope_inside_an_allowed_object(qualification):
+    object_surface = f"notice regardless of {qualification}"
+    source = f"The agency may file {object_surface}."
+    vocabulary = _vocabulary(objects=("notice", object_surface.replace(" ", "_")))
+
+    for allow_partial in (False, True):
+        result = TypedDeonticCanonicalCompiler().compile(
+            _request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial),
         )
         assert result.status is OperationStatus.ABSTAINED
         assert result.canonical_ir is None
@@ -2543,9 +2722,11 @@ def test_subordinate_alternatives_are_not_promoted_to_a_top_level_modal_group():
     condition = "the clerk is authorized to retain record or the director is authorized to file report"
     source = f"The agency must file notice if {condition}."
     result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=_vocabulary(qualifiers=(condition,))))
-    assert result.status is OperationStatus.SUCCESS
-    assert result.canonical_ir.rules == (CanonicalRule("O", "agency", "file", "notice", conditions=(condition,)),)
-    assert result.unsupported_semantics == ()
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.unrepresented_condition_connective",
+    ]
 
 
 def test_flat_compiler_rejects_modal_alternatives_across_wrapped_explicit_subjects():

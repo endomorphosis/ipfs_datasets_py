@@ -416,7 +416,7 @@ def test_saved_compiler_primary_requires_comparable_family_support(case):
         ) is (case == "matched")
 
 
-def test_ablation_runs_all_matched_arms_and_gates_trainer_writes() -> None:
+def test_ablation_runs_all_matched_arms_without_authorizing_legacy_writes() -> None:
     train, holdout = _samples()
     versions = _versions()
     autoencoder = AdaptiveModalAutoencoder()
@@ -481,9 +481,9 @@ def test_ablation_runs_all_matched_arms_and_gates_trainer_writes() -> None:
         ablation_evidence=report,
     )
 
-    assert update.applied_count == 2
-    assert update.write_to_autoencoder_weights is True
-    assert update.block_reasons == {}
+    assert update.applied_count == 0
+    assert update.write_to_autoencoder_weights is False
+    assert update.block_reasons == {"proof_feedback_current_target_required": 2}
 
 
 def test_ablation_blocks_when_correct_labels_do_not_beat_shuffled_control() -> None:
@@ -880,12 +880,11 @@ def test_feedback_update_matches_the_measured_trial(change):
         items, {train.sample_id: train}, ablation_evidence=wire,
         production_weight_writes_enabled=True,
     )
+    assert result.applied_count == 0
+    assert result.guardrail_blocked_count == 2
+    assert model.state.to_dict() == before
     if change == "unchanged":
-        assert result.applied_count == 2
-    else:
-        assert result.applied_count == 0
-        assert result.guardrail_blocked_count == 2
-        assert model.state.to_dict() == before
+        assert result.block_reasons == {"proof_feedback_current_target_required": 2}
 
 
 def test_feedback_comparison_cannot_claim_gain_without_any_updates():
@@ -965,7 +964,8 @@ def test_feedback_comparison_uses_conservative_repeat_gain():
         items, {train.sample_id: train}, ablation_evidence=report,
         production_weight_writes_enabled=True,
     )
-    assert update.applied_count == 2
+    assert update.applied_count == 0
+    assert update.block_reasons == {"proof_feedback_current_target_required": 2}
 
 
 def test_feedback_comparison_stops_at_an_intervening_committed_state(monkeypatch):
@@ -986,8 +986,9 @@ def test_feedback_comparison_stops_at_an_intervening_committed_state(monkeypatch
         return result
 
     monkeypatch.setattr(ModalAutoencoderStateTransaction, "commit", advance)
-    update = TrustedFeedbackTrainer(model, expected_versions=_versions()).train(
+    update = TrustedFeedbackTrainer(model, expected_versions=_versions())._train(
         items, {train.sample_id: train}, ablation_evidence=report,
+        legacy_ablation_arm=True,
         production_weight_writes_enabled=True,
     )
     assert competing == [True]
@@ -1360,8 +1361,11 @@ def test_ablation_keeps_feedback_batch_guards_in_each_arm(restriction):
             update = trainer.train(
                 [selected, independent], {train.sample_id: train}, ablation_evidence=report,
             )
-            # Equivalent trust values cannot substitute for the measured input.
-            assert update.applied_count == (2 if selected is guarded else 0)
+            # Even the exact measured legacy input cannot authorize writes.
+            # Equivalent trust values still cannot substitute for that input.
+            assert update.applied_count == 0
+            reason = "proof_feedback_current_target_required" if selected is guarded else "heldout_ablation_not_passed"
+            assert update.block_reasons == {reason: 2}
 
 
 @pytest.mark.parametrize("rejected", [False, True])

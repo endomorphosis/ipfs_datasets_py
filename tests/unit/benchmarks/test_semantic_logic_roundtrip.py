@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import sys
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.request import Request
 
 import pytest
 
@@ -266,6 +269,56 @@ def test_fixture_has_five_complexity_strata_and_24_rules() -> None:
     assert all(case["source_text_cid"].startswith("bafk") for case in cases)
 
 
+@pytest.mark.parametrize("change", ["rewrite", "retarget"])
+def test_benchmark_binds_the_fixture_bytes_used_for_scoring(tmp_path, monkeypatch, change):
+    original = _case()
+    replacement = deepcopy(original)
+    replacement["source_text"] = "Court may delete record."
+    replacement["gold_ir"]["rules"][0].update(
+        modality="P", actor="court", action="delete", object="record", exceptions=[],
+    )
+    original_bytes = (json.dumps([original], indent=2) + "\n").encode("utf-8")
+    replacement_bytes = json.dumps([replacement]).encode("utf-8")
+    fixture = tmp_path / "cases.json"
+    if change == "retarget":
+        original_path = tmp_path / "original.json"
+        fixture.symlink_to(original_path)
+    else:
+        original_path = fixture
+    original_path.write_bytes(original_bytes)
+    seen = []
+
+    def execute_arm(_runner, case, **_options):
+        if not seen:
+            if change == "rewrite":
+                fixture.write_bytes(replacement_bytes)
+            else:
+                updated = tmp_path / "updated.json"
+                updated.write_bytes(replacement_bytes)
+                fixture.unlink()
+                fixture.symlink_to(updated)
+        seen.append((case["source_text"], deepcopy(case["gold_ir"])))
+        return {"status": "unsupported"}
+
+    monkeypatch.setattr(benchmark, "capability_inventory", lambda **_options: {"lean": {}})
+    monkeypatch.setattr(benchmark, "_git_state", lambda: {})
+    monkeypatch.setattr(benchmark, "_safe_arm", execute_arm)
+    args = benchmark._parser().parse_args([
+        "--fixture", str(fixture), "--output-directory", str(tmp_path / "report"),
+        "--mode", "deterministic", "--skip-validation",
+    ])
+
+    report = benchmark.run_benchmark(args)
+
+    assert seen and all(pair == (original["source_text"], original["gold_ir"]) for pair in seen)
+    assert fixture.read_bytes() == replacement_bytes
+    assert report["corpus"]["fixture"] == report["run_configuration"]["fixture"] == str(original_path)
+    assert report["corpus"]["fixture_file_cid"] == benchmark.cid_for_bytes(original_bytes)
+    row, = report["cases"]
+    assert row["source_text_cid"] == benchmark.cid_for_bytes(original["source_text"].encode("utf-8"))
+    assert row["gold_ir_cid"] == benchmark.cid_for_dag_json(original["gold_ir"])
+
+
 def test_leanstral_encode_token_budget_never_reads_gold_ir() -> None:
     class GoldReadTrap(dict):
         def __getitem__(self, key: object) -> object:
@@ -313,6 +366,71 @@ def test_leanstral_encode_budget_is_invariant_to_gold_rule_count() -> None:
     assert benchmark._semantic_encode_max_tokens(
         source, first_schema
     ) == benchmark._semantic_encode_max_tokens(source, second_schema)
+
+
+@pytest.mark.parametrize("rejection", ["generation_rejected", "contract_rejected"])
+def test_leanstral_cycle_timing_includes_recovered_attempt_once(
+    monkeypatch: pytest.MonkeyPatch, rejection: str
+) -> None:
+    case = _case()
+    gold = case["gold_ir"]
+    wrong_atom = deepcopy(gold)
+    wrong_atom["rules"][0]["action"] = "unlisted"
+    generation_rejected = rejection == "generation_rejected"
+    model = "fixture-model"
+    replies = iter(
+        [
+            (1.25, "length" if generation_rejected else "stop", wrong_atom),
+            (2.5, "stop", gold),
+            (4.0, "stop", {"text": "The agency must file a notice, except in emergencies."}),
+            (8.0, "stop", gold),
+        ]
+    )
+    now = 0.0
+    prompts = []
+
+    def urlopen(request: Request, *, timeout: float) -> io.BytesIO:
+        nonlocal now
+        assert timeout == 1
+        payload = json.loads(request.data)
+        prompts.append(payload["messages"][-1]["content"])
+        elapsed, finish_reason, content = next(replies)
+        now += elapsed
+        response = {
+            "model": model,
+            "choices": [
+                {"finish_reason": finish_reason, "message": {"content": json.dumps(content)}}
+            ],
+        }
+        return io.BytesIO(json.dumps(response).encode())
+
+    monkeypatch.setattr(benchmark.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(benchmark, "time", SimpleNamespace(perf_counter=lambda: now))
+    client = benchmark.LeanstralClient("http://127.0.0.1:1/v1", model, timeout_seconds=1)
+    arm = benchmark.run_leanstral_cycle(case, client)
+
+    assert arm["status"] == "success"
+    assert len(prompts) == 4
+    assert "SAFE_REPAIR_CLASS" not in prompts[0]
+    assert "SAFE_REPAIR_CLASS" in prompts[1]
+    assert arm["timing"] == {
+        "forward_seconds": 3.75,
+        "realize_seconds": 4.0,
+        "recompile_seconds": 8.0,
+        "total_seconds": 15.75,
+    }
+    attempts = arm["receipts"][0]["attempt_receipts"]
+    assert [attempt["status"] for attempt in attempts] == [rejection, "accepted"]
+    assert [attempt["elapsed_seconds"] for attempt in attempts] == [1.25, 2.5]
+    summary = benchmark.summarize_cases([{"arms": {"leanstral_direct_cycle": arm}}])
+    assert summary["leanstral_direct_cycle"]["timed_case_count"] == 1
+    assert summary["leanstral_direct_cycle"]["mean_total_seconds"] == 15.75
+
+    if not generation_rejected:
+        replay = benchmark.run_leanstral_cycle(case, client)
+        assert replay["status"] == "success"
+        assert replay["timing"]["total_seconds"] == 0.0
+        assert len(prompts) == 4
 
 
 def test_symai_reverse_is_source_withheld_strict_and_secret_safe() -> None:

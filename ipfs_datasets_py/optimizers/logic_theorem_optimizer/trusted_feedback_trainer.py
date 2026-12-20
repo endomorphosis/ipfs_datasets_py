@@ -5,7 +5,9 @@ Hammer/Leanstral features.  This module is the production boundary around that
 primitive.  It pins the proof-feedback version, keeps frozen holdout samples
 out of training, deduplicates content-addressed receipts, rejects source-copy
 signals, requires the referenced sample, and checks a held-out ablation before
-any persistent state is changed.
+any persistent state is changed. Production also requires a current typed
+proof selection. Archived status-only guidance remains usable in isolated
+ablation arms.
 
 No prover or model is called from this module.  It consumes already persisted
 feedback and ablation receipts, making replay deterministic and safe to run in
@@ -223,8 +225,25 @@ class TrustedFeedbackTrainer:
         production_weight_writes_enabled: Optional[bool] = None,
         learning_rate: Optional[float] = None,
     ) -> TrustedFeedbackUpdateReport:
-        """Apply a batch using independently selected current targets for typed feedback."""
+        """Apply feedback only against independently selected current proof targets."""
+        return self._train(
+            feedback, samples_by_id, ablation_evidence=ablation_evidence,
+            current_proof_targets=current_proof_targets,
+            production_weight_writes_enabled=production_weight_writes_enabled,
+            learning_rate=learning_rate,
+        )
 
+    def _train(
+        self,
+        feedback: Any,
+        samples_by_id: Mapping[str, Any],
+        *,
+        ablation_evidence: TrustedFeedbackAblationEvidence | Mapping[str, Any] | None = None,
+        current_proof_targets: Mapping[str, ProofFeedbackTrainingTarget] | None = None,
+        production_weight_writes_enabled: Optional[bool] = None,
+        learning_rate: Optional[float] = None,
+        legacy_ablation_arm: bool = False,
+    ) -> TrustedFeedbackUpdateReport:
         enabled = (
             self.config.production_weight_writes_enabled
             if production_weight_writes_enabled is None
@@ -374,6 +393,9 @@ class TrustedFeedbackTrainer:
                         continue
                 if step <= 0.0:
                     block("guardrail_blocked_count", "learning_rate_disabled")
+                    continue
+                if proof_record is None and not legacy_ablation_arm:
+                    block("guardrail_blocked_count", "proof_feedback_current_target_required")
                     continue
 
                 transaction = None

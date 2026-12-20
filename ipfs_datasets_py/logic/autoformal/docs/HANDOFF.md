@@ -1,5 +1,74 @@
 # Current handoff
 
+## Lean ground clauses and source-withheld reconstruction
+
+`IPFSLogic.USCode.Ground` now reads restricted source sentences and
+quoted rule terms in Lean, preserves the modal spelling with one bit
+and lowers a rule to a sorted TDFOL sentence under an explicit reading.
+See the [source guide](guides/uscode_source_coordinates.md) for
+the grammar limits and interpretation choices.
+
+On the frozen 119-102 syntax cohort, all 76 training and eight previously
+exposed validation sentences matched their original rule terms, normalized
+renderings and exact byte inverses in Lean. Each of the 84 computational
+checks included 11 comparisons, including refusal of added exceptions
+and trailing material. Separate kernel theorems checked rendering, term
+encoding, normalization and typed interpretation for all 84 explicit
+rules. The library and these theorems had 264 empty axiom reports under
+Lean 4.34.1. This was a local syntax replay with no access to reserved
+splits. No statutory authority or measured model gain follows.
+
+Next, use the independent source-rule comparison in Lean to gate
+reconstruction and length rewards. Preserve refusals and test changed
+actors, negation and shortened but incorrect proposals.
+
+## Check a duty through all five initial Lean families
+
+The [guarded notice example](guides/uscode_source_coordinates.md#check-a-guarded-notice-across-the-five-families)
+joins a checked positive Datalog answer, a frame signature, sorted TDFOL,
+DCEC and a visible TLA action. The result concerns an ideal behavior.
+The discrete event query and successor rule have a proved boundary at
+time zero. Absence before Datalog closure stays unknown.
+
+Lean 4.34.1 reported empty dependencies for all 144 selected declarations,
+including 98 from the first library. The original project built and six
+deliberate changes failed in their owning modules. The Python loader
+only transports pinned bytes. No real notice, time unit, official
+interpretation, compliance finding or training authorization was supplied.
+
+## Import the five initial logic families in Lean
+
+[IPFSLogic](../lean/IPFSLogic.lean) supplies initial TDFOL, DCEC, frame,
+action and Datalog semantics in Lean. The fiscal example carries one
+source key and one reading through all five. Its [guide](guides/uscode_source_coordinates.md#import-the-shared-logic-directly-in-lean)
+links the reproducible proof cache. The native compiler checked 98 named
+library theorems, 15 fixture theorems and 225 sample obligations without
+axiom dependencies. An anonymous download reproduced all 40 files.
+
+Of the 807 fit inputs, 19 sentence occurrences round-tripped and 788
+remain open. Keep the mixed fiscal cases open. Existing Python clients
+retain their own published contracts. Extend the Lean library with
+explicit semantics and counterexamples as further families are ported.
+
+## Check addressed flags under different schedules
+
+[Two-trace comparison](guides/uscode_source_coordinates.md#compare-observations-across-different-schedules)
+uses the existing separation logic and hyperproperty emitters. The Lean
+statements connect the flag to the frame, separate two cells and compare
+observations across arbitrary execution prefixes. The wrong-reader example
+retains the same local reports and changes only the flag it reads. Lean
+4.34.1 rejected nine mutations and checked the positive three-frame project
+with 70 empty axiom reports. The first version had an overlapping pattern
+whose generated elimination required propositional extensionality. The
+final explicit Boolean, integer and absent cases avoid it.
+
+The complete ground profile assigns 23 specific roles among 35 registered
+families. A separate finite check enumerates 21 schedules. No memory
+allocation, legal decision, authenticated event or new training follows.
+Keep the independent analysis distinct from confirmation of any statutory
+meaning. The next step is to make shared logic definitions importable
+directly in Lean, preserving compatibility with existing project receipts.
+
 ## Separate concurrent reports on adjacent occurrences
 
 The [addressed report example](guides/uscode_source_coordinates.md#separate-reports-about-different-occurrences)
@@ -16960,3 +17029,176 @@ Local qualification uses fictional signed admissions and an inert model with
 the pinned tokenizer. It exercises the evidence joins and counts abstentions.
 Numerical quality, current statutory meaning, and corpus admission require
 their own evidence.
+
+The legacy temporal scorer distinguishes explicit calendar days from business
+days in rule prose and structured windows and keeps each period attached to
+the rule and clause that reported it. The same 57 focused cases went from
+50 passes and seven failures to 57 passes, and all 535 model-free tests in the
+owning file passed on the current V16 base. The scorer compares reported
+durations. It does not compute deadlines or resolve a legal calendar.
+
+### Execute explicitly selected incremental compiler passes
+
+A per-call pass replacement now executes even when its input digest would
+otherwise match the previous snapshot. Its stored input digest occupies a
+separate namespace. Dependents use the new output digest and can still
+reuse unchanged results. The existing failure path blocks dependents if a
+selected pass refuses. Snapshots made with a per-call replacement before
+this change need a fresh configured run before reuse.
+
+The same 15 local compiler tests went from 11 passes to 15. All 22 selected
+corpus-wrapper controls also passed. These results cover compiler scheduling
+and cache reuse on software fixtures.
+
+### Compare CUDA context on one checkpoint
+
+LIR-20 uses the existing Llama comparison for a source-only V15 arm and a
+complete reviewed TRAIN V16 arm. The two saved artifacts must bind the same
+checkpoint selection, physical CUDA device, decoder inputs and generation
+budgets. The source-only split must be the exact held-out projection of the
+full TRAIN split. The original pristine-to-fitted retention check still
+requires ordered checkpoint lineage.
+
+Both original verifiers accepted the matched three-case fictional fixture.
+The comparator reproduced the saved source-only prompts of 468, 457 and
+478 tokens and the rich prompts of 3,793, 3,782 and 4,140 tokens. Every case
+abstained in both arms. The tokenizer and context measurements qualify the
+comparison path. Model accuracy and GPU performance remain unmeasured here.
+
+### Count rejected Leanstral attempts in benchmark timing
+
+LIR-23 now retains elapsed time for each encoding attempt, including a
+completion rejected before a structured result returns. The benchmark counts
+that time once when a later retry succeeds. In the injected HTTP control,
+the 1.25-second rejected attempt raises the reported cycle time from 14.50
+to 15.75 seconds. Cache hits still contribute zero completion time.
+Historical receipts without attempt durations retain their published totals.
+
+### Refresh source provenance and diagnostics in the public incremental compiler
+
+The public compiler includes the selected citation, document identity,
+source-map inputs and supported text aliases in the ingest key. Lowering
+tracks explicit proof-obligation inputs and caller-provided LegalIR views.
+Per-call replacements use the incremental engine's separate override
+scope. The default explain pass binds the current diagnostic and reconstruction
+inputs. Unchanged JSON inputs still reuse the configured pipeline.
+
+The same 226 local software cases went from 209 passes to 226. These
+controls compare warm and clean compilation after changes to public API
+inputs, including a refused callback and new or withdrawn diagnostics.
+
+### Preserve archived review, concessive scope and current proof feedback
+
+Retained checked corpus replay verifies current trust first. Historical replay
+then requires the exact caller selection committed at the archived evaluation
+time. A healthy registry advance can preserve the original observation.
+Revocation, rollback and historical selections that cannot be recovered still
+refuse. Fourteen grouped controls exercised both signed fictional review orders.
+
+The shared flat typed guard rejects unquoted “regardless of” clauses that would
+otherwise enter an opaque object label. This applies to compilation and
+source-withheld decompilation. Quoted titles and ordinary conditions still
+round-trip. The local compiler, decompiler and source guard suite passed 1,370
+cases.
+
+Production feedback weight updates require an independently selected current
+typed proof target. Status-only Hammer and Leanstral mappings stop before the
+weight transaction. Legacy ablations still measure effects on isolated copies.
+Historical fictional proof wires remain readable and cannot authorize a current
+update outside the proof-cache source scope. The final 538 feedback cases all
+passed. The initial 24 baseline fixture errors and their corrected issuance,
+archive and consumer checks remain linked in the [qualification](/home/barberb/codex-recovery/2026-12-16/phase2367-replay-scope-feedback-Ya72UwAq/qualification.json).
+These checks use fictional inputs. Actual statutory admission still requires
+independent substantive review.
+
+### CUDA execution in isolated LegalIR worktrees
+
+The hyperparameter CLI uses the launcher interpreter for trial workers when
+the checkout has no dedicated CUDA environment. Explicit trial interpreters
+and existing checkout CUDA environments retain precedence. The established
+CUDA preflight and child device requirement still gate training. The same
+18 local cases went from 17 passes to 18.
+
+Separately, the current compact T5 decoder used the NVIDIA GB10 under an
+existing CUDA evaluation lease. Its retained fictional-fixture checkpoint
+matched the top token at all 54 checked prefixes, with 31 batched forward
+calls instead of 54 singleton calls. The lease closed and live GPU tensor
+allocations returned to zero. This comparison measured fixed-prefix inference.
+
+### Bind round-trip scores to their original fixture bytes
+
+The round-trip benchmark resolves its fixture path once and uses one byte
+snapshot for case scoring and the full-file CID. Rewriting the file or
+retargeting its symlink during a callback formerly let the report name a
+different fixture from the one scored. Both regressions reproduced on the
+previous revision. All 23 offline benchmark cases passed. The tests use
+fictional inputs and injected callbacks for the two mutation controls.
+[Qualification](/home/barberb/codex-recovery/2026-12-16/phase8-fixture-byte-binding-fY3Xv2Tv/qualification.json)
+
+### Preserve the archived review and the selected CUDA treatment
+
+A retained checked-corpus archive can carry its exact earlier source-bound
+review selection through the current V4 review input. Replay validates current
+trust before using the historical commitment. Existing training and held-out
+handoffs forward the same archived inputs. Signed fictional replay passed in
+both review orders, including a current source revocation refusal.
+
+The compiler preserves supported conjunctions as separate condition atoms and
+abstains on unsupported disjunctions. A leading parenthesized citation
+exception keeps the regulated actor and its citation offsets. Unresolved
+exceptions remain outside proof readiness. The integrated compiler and parser
+passed 1,840 local checks.
+
+Managed V16 SmolLM2 comparisons can add a compact source-exemplar arm on the
+same checkpoint and TRAIN selection. In three fictional cases, the real
+tokenizer produced 1,221–1,235 compact prompt tokens and 3,782–4,140 full prompt
+tokens. The software qualification used inert model and CUDA custody
+fixtures. The managed training profile requires CUDA device identity, native
+BF16 and an admitted GPU budget. All 28 local policy tests passed, including
+CPU training refusal and lost admission. See the source-span consumer guide
+for both input contracts and the catalog for receipt-backed evidence.
+
+### Keep each exception alternative visible
+
+The typed compiler now preserves each declared alternative in a supported
+disjunctive exception. A supplied vocabulary entry for the whole clause
+cannot hide its connective. Conjunctive exceptions and unresolved
+alternatives withhold the affected rule. Explicit partial mode can retain
+independent rules and records the omission. Quoted connectives retain their
+literal text. Projection v42 has a separate configuration identity, and
+previous receipts retain their original version. Three controls reproduced the
+old behavior. All 1,846 final local compiler, renderer and parser cases passed.
+The evidence concerns the controlled source projection and reconstruction.
+
+### Realize two independently governed definitions in one reviewed component
+
+The explicit multi-parent profile preserves all six source occurrences in
+the controlled fixture. Two original governing definitions feed one
+dependent definition through ordered, separately bound typed-path rewrites.
+The realization preserves the complete original child modules and binds
+each exact definition-body declaration to its source unit. The managed
+physical profile still requires the existing SDK parent and whole-project
+observation.
+
+The local proof project compiled 13 modules and produced 54 exact empty
+axiom reports under the original definition premises. The two software
+cases, 22 Native route cases and five historical review controls passed.
+The signed HTML fixture completed physical project preparation. Its managed
+Native observation timed out and released its parent lease.
+Title 10 review and authority to admit or train on the real pilot remain pending.
+
+### Keep the retained training row's preparation unchanged
+
+V4 and source-bound V5 continuation now compare the complete preparation
+receipt for each row that retains its identifier. An exact retained
+row reuses its source wire, source and target token digests, and typed
+target identity under the same tokenizer and budgets. The existing
+transition still admits a separately prepared correction with a new row
+identifier. Historical bindings and stage history remain untouched.
+
+Three signed fictional controls reproduced contradictory source-wire,
+source-token and target-token commitments on the old ancestry check.
+Five integrated cases passed, including exact retention through an
+amendment and refusal of mismatched V4 and V5 preparation records.
+These cases verify stage and receipt handling. They use no numerical
+checkpoint restoration or training.

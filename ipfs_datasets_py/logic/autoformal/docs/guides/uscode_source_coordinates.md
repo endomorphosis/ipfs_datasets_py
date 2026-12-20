@@ -1,5 +1,141 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Import the shared logic directly in Lean
+
+[IPFSLogic](../../lean/IPFSLogic.lean) is a Lean 4.34.1 library. From the
+`logic/autoformal/lean` directory of a source checkout, use the pinned
+toolchain. Run each command locally and check the exit status.
+
+```sh
+lake build
+lake env lean Tests/Axioms.lean
+lake env lean Tests/Contracts.lean
+lake env lean --run Tests/Run.lean
+```
+
+Use `import IPFSLogic` from a client. The library depends only on Lean's
+standard distribution. Existing generated projects can continue to embed
+their original prelude. The body of `IPFSLogic.Native` reproduces the
+interpretation contract in `native_family_lean_emitters.PRELUDE`. Its
+functions are namespaced to avoid shadowing legacy declarations.
+
+| Lean module | What the first version checks | Assumptions and limits |
+| --- | --- | --- |
+| `Core`, `TDFOL` | Time and modal operators, typed terms, binders and deontic formulas | Discrete time, constant domains, explicit accessibility |
+| `DCEC` | Agent attitudes, norms and event effects, including inertia | Initiation and termination require a consistent history with a successor law |
+| `FrameLogic` | Class membership, inheritance, scalar and set-valued fields | Positive fragment with explicit interpretation requirements |
+| `Actions` | Temporal Logic of Actions behaviors, stuttering, fairness, invariants and refinement | User-supplied states, actions and observations |
+| `Datalog` | Horn rule execution and a certificate of closure | Positive ground rules. An arbitrary number of rounds need not suffice |
+| `USCode` modules | Reversible fiscal wording, typed queries, countermodels and an example review policy | One controlled sentence grammar. Evidence about authority, scope and consequences remains separate |
+
+See [the checked example](../../lean/Tests/Contracts.lean). Replacing
+“2021 and 2024” by “2021 through 2024” changes the answer to the 2022
+query. Both readings preserve the amount. A frame query and a Datalog
+derivation characterize the same wording test. Even in the presence of
+interpretation evidence, two models can agree on the wording and disagree
+about funding. The action model proves a property of an explicit review
+protocol. It supplies none of the premises needed to use that protocol.
+
+The [first proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b91fb078040314587e63dbef6ac8fc2c2fee75bb/experiments/20261220-ipfs-uscode-logic-library-v1)
+has an offline verification guide, sources, compiler receipts, original
+position keys, prefixes and example terms. The SHA-256 of `index.json` is
+`ce22ad911cb53f04039bb2311ac3323929403771a1d68bc30d36e21662807771`.
+The verifier digest is
+`e73a39c595fc90953f1ae3bea511511cc4c4e95e685f1042d5cbd70b160b8243`.
+Build fresh when checking proofs. The original local run used direct,
+serial Lean invocations. It checked 98 library declarations, 15 fixture
+theorems and 225 sample obligations. Each reported an empty axiom list.
+The executable test suite checked 1,709 cases. Earlier failures are
+recorded in the index.
+
+The fit sample has 807 selected occurrences from the pinned
+`ipfs_uscode` index. The parser reconstructed 19 sentence occurrences
+exactly, with 18 distinct sentences and 111 year labels. Context before
+each sentence is preserved separately. The 788 open inputs include the
+two mixed readings at ranks 36861 and 234008. Neither a successful
+round trip nor a kernel check authenticates a passage, certifies legal
+meaning or approves it as a training target. These checks establish no
+held-out accuracy or equivalence with the complete Python implementations.
+
+## Check a guarded notice across the five families
+
+[Notice.lean](../../lean/IPFSLogic/USCode/Notice.lean) is a schematic
+example. In `due_transition`, the query has to establish the recipient,
+applicability and explicit nonexemption for the same party and document.
+The frame signature types the recipient. A temporal deontic rule gives
+a bounded duty. The DCEC interpretation must preserve both the events
+and the ideal histories. The action must change the selected TLA view.
+The conclusion concerns a visible transition in an **ideal** behavior.
+It leaves actual delivery, statutory applicability and the time unit open.
+
+`TDFOL.within p n` uses disjunction and next. `within_iff` proves it
+includes exactly offsets zero through `n`. An offset of zero means now.
+The library also checks why distributing permission over parties or
+moving an exception inside the ideal-world operator can change meaning.
+
+`DCEC.clipping_agreement` relates the strictly open interval in the CEC
+history query to the successor rule. The two agree under `Evolution` if
+an initially supported fluent cannot stop at time zero. In
+`zero_boundary`, that premise fails and the queries disagree at time one.
+Keep the two policies explicit.
+
+`Datalog.query rules facts rounds atom` returns `some true` with a
+derivable answer, `some false` for absence after checked closure, and
+`none` for unresolved absence. The last two results never supply a
+statutory exception or its negation. The proofs use the same
+`Datalog.run` as the fiscal example.
+
+The local checks above also cover these declarations.
+`legal_source_family_lake.lean_logic_sources()` returns an independent
+snapshot of the pinned library, toolchain file, Lake manifest source and
+axiom queries. It accepts no caller-supplied programs. In the isolated
+build check, the audit source is byte-identical under the name
+`ProofAudit.lean` so the Lake progress line for a module named
+`Tests.Axioms` cannot be mistaken for a dependency report.
+Existing emitted projects and their historical receipts retain their
+original inputs.
+
+## Read a complete ground clause in Lean
+
+[USCode.Ground](../../lean/IPFSLogic/USCode/Ground.lean) handles a
+restricted active-voice sentence with one actor, one modal expression,
+one action and one object. An example using invented wording follows.
+
+```lean
+import IPFSLogic
+open IPFSLogic.USCode.Fiscal IPFSLogic.USCode.Ground
+#eval forward (bytes "The Registrar shall seal the register.")
+#eval inverse (encode (O "The Registrar" "seal" "the register")) true
+#check source_withheld
+#check typed_denotation
+#check faithful
+```
+
+`forward` returns a rule with its original slot bytes and a spelling bit.
+The bit is true for `shall` and false for `must` or `may`. It never changes
+the modal tag. `normalized` uses `must` for both duty spellings.
+`inverse` receives only the quoted constructor bytes and the bit. It
+requires exact re-encoding and a valid spelling for that rule. Use
+`readTerm` for a prediction, never evaluate text supplied by a model.
+
+This profile rejects dependencies such as exceptions, deadlines and
+coordinated clauses. Keep each refusal and its original source context.
+A match supplies a syntax hypothesis. It cannot settle the applicable
+edition, a legal referent or whether an apparent slot contains a further
+legal qualification.
+
+`opaqueReading` lets the three labels have independent interpretations.
+For an explicit modal reading, `statement` builds a closed TDFOL sentence.
+The `Reading` supplies the domains, rigid referents, action relation and
+time-dependent ideal alternatives. Obligation quantifies universally
+over those alternatives, permission existentially and prohibition
+universally over the negated action. No seriality assumption is made.
+`faithful` proves that equality of the rule is equivalent to agreement
+in all such two-history tests. A single interpretation may still identify
+different names. For a learned candidate, compare it to an independently
+grounded target before using proof length. A candidate's own successful
+inverse alone gives no evidence that it conveyed the source rule.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
@@ -267,6 +403,49 @@ The model concerns reports. It does not settle what happened or resolve a
 conflict between laws. Only the stated projections participate. To exercise
 the installed case and its seven mutations, use the same native Lake setup
 as above and select `test_native_concurrent_reports_preserve_per_address_information`.
+
+### Compare observations across different schedules
+
+Starting with `two`, `settings` and `concurrent` above, add the independence
+check at both boundaries.
+
+```python
+views = lake.prepare_action_monitor_comparison(two, **settings, concurrent=True, independent=True)
+assert lake.validate_action_monitor_comparison(
+    views, two, **settings, concurrent=True, independent=True)
+assert views["interleaved_lean_sha256"] == concurrent["lean_sha256"]
+check = views["independent_views"]["checks"][0]["views"][0]
+assert check["request"] == a
+assert check["sample"]["explored_pairs"] == 210
+assert not check["sample"]["authorizes_universal_proof"]
+```
+
+For a fixed frame and component the public input is its ordered list of
+reports. Compare schedules with the same local input. The observable result
+contains both evidence bits and the potential breach flag. A flag means
+only unopposed reported omission under an obligation or unopposed reported
+performance under a prohibition. The Boolean flag alone loses information
+about silence and conflicts.
+
+The v6 comparison uses the native finite-heap interpretation. Each flag
+occupies one cell with full permission. Lean proves the separating
+conjunction for the two-cell encoding, rules out aliasing in any satisfying
+heap and checks the value read at each address against the direct monitor.
+These cells describe a logical representation. No physical memory or
+access-control claim follows.
+
+The two-trace policy compares the 21 schedules of length at most two, 210
+unordered pairs per local view. The separate Lean theorem uses arbitrary
+valid executions from an empty store and independent prefix lengths. A
+witness changes only the other address. A counterexample swaps only the
+flag reader. If the other frame prohibits its action, a performance report
+there can then change the first display without any local input. The native
+emitter keeps its bounded evidence flags. Only the specialized theorem
+concerns arbitrary prefixes in this model.
+
+For an installed check use `test_native_independent_report_cells_and_counterexample`.
+The negative cases alter the address function, force, field and schedule
+bindings, the counterexample or the claimed authority.
 
 ### Replay numbered proof feedback
 

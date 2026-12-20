@@ -1,0 +1,6 @@
+name = "ipfsLogic"
+version = "0.1.0"
+defaultTargets = ["IPFSLogic"]
+
+[[lean_lib]]
+name = "IPFSLogic"

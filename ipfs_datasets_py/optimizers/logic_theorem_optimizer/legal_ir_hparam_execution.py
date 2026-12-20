@@ -1706,7 +1706,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-id")
     parser.add_argument("--rescore-from", type=Path)
     parser.add_argument("--repo-root", type=Path)
-    parser.add_argument("--python", type=Path)
+    parser.add_argument(
+        "--python", type=Path,
+        help="Trial interpreter (default: checkout .venv-cuda, or the launcher interpreter)",
+    )
     parser.add_argument("--baseline-evidence", type=Path)
     parser.add_argument("--baseline-summary", type=Path)
     parser.add_argument("--baseline-state", type=Path)
@@ -1740,7 +1743,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         python = None
         baseline_evidence = baseline_summary = baseline_state = work_root = None
     else:
-        python = args.python or repo_root / ".venv-cuda/bin/python"
+        checkout_python = repo_root / ".venv-cuda/bin/python"
+        python = args.python
+        if python is None:
+            # Reuse the launcher that runs CUDA preflight when the checkout
+            # has no dedicated environment, as in isolated agent worktrees.
+            python = checkout_python if checkout_python.is_file() else Path(sys.executable)
         defaults = _default_paths(repo_root, args.run_id)
         baseline_evidence = (args.baseline_evidence or defaults["evidence"]).resolve()
         baseline_summary = (args.baseline_summary or defaults["summary"]).resolve()

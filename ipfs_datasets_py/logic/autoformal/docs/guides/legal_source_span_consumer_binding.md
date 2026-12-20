@@ -183,6 +183,14 @@ continues to receive source and permitted context. The attachment records
 conditional checks of the reviewed references, and candidate proof status
 remains a separate measurement.
 
+When a checked archive requires its original review selection, add
+`retained_checked_corpus_historical_review` to `current_review`. Provide
+`selection` as the exact source-bound review mapping used at the archived
+evaluation time and `expected_selection_sha256` as the SHA256 of that
+mapping's canonical UTF-8 JSON. For V4 CLI replay, pass the expanded review
+file and its independently selected file digest through `--current-review`
+and `--current-review-sha256`. Current trust can still refuse the replay.
+
 Saved physical handoff checks require one repository revision, release point
 and manifest. Each Parquet path identifies one shard digest, and each corpus
 entry identifies one source row. Distinct reviewed occurrences can refer to
@@ -235,6 +243,14 @@ and revocation generations. When both counters are unchanged, the registry
 digest must match. Decoder preparation checks both the saved stage's
 lineage and the fresh trust replay. A component without an archived trust
 package keeps its existing path.
+
+V4 and source-bound V5 decoder continuation also compare each retained
+row's preparation with the trained parent's preparation. A row that keeps
+its identifier keeps its source wire, source and target token commitments,
+and typed target identity under the pinned tokenizer and budgets. Put
+corrected examples under fresh revision identifiers in the existing stage
+transition. The ancestry check reads preparation records. Live training
+still requires fresh admission and the selected checkpoint pair.
 
 ## Cross-references within reviewed training batches
 
@@ -349,6 +365,14 @@ full selection and rich payload commitments. Plain and shared JSON transport
 use the same projection. The saved Qwen and Llama comparators reconstruct the
 visible context from the original full TRAIN records and report the projection
 and its digest.
+
+In a managed V16 CUDA job, the same compact projection binds the actual
+model prompt to the pinned TRAIN selection. Both retrieval arms share the
+selected checkpoint and the same total prompt and generation token limit.
+Managed SmolLM2-135M training uses
+`builtin-smollm2-135m-bfloat16-adamw-cuda/v1`. It requires an admitted GPU
+budget, one selected CUDA device UUID and native BF16 support. If CUDA
+admission fails, the training worker refuses the job.
 
 For a three-arm comparison, pass the full-context artifact as
 `reviewed_context` and the compact artifact and its independent digest as

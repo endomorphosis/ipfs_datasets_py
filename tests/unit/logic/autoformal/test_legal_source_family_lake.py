@@ -3633,3 +3633,349 @@ def test_native_concurrent_reports_preserve_per_address_information(edit):
         assert text.count(old) == 1
         text = text.replace(old, new)
     _native_comparison(report, text, edit == "original", 55)
+
+
+def _view_requests(force, obj):
+    from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as pairs
+
+    term = pairs.CanonicalRule(force, "The Agency", "retain", obj)
+    cue = {"O": "must", "P": "may", "F": "shall not"}[force]
+    source = f"The Agency {cue} retain {obj}."
+    request = pairs.request_for_rule(source, term, identity="view-" + obj)
+    return [dict(request, family=f) for f in bridge.SUPPORTED_FAMILIES]
+
+
+@pytest.mark.parametrize("extended", [False, True])
+def test_distinct_report_views_emit_the_native_separation_and_relational_policies(extended):
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_security_lean as emitter
+    from ipfs_datasets_py.logic.software_verification.hyperproperties import HyperpropertyIR
+    from ipfs_datasets_py.logic.software_verification.separation import SeparationLogicIR
+
+    req = _concurrent_requests() + _monitor_requests("F") + _view_requests("P", "reports")
+    opts = dict(toolchain=TOOLCHAIN, history=True, concurrent=True, horn=extended, perspectives=extended)
+    old = gate.prepare_action_monitor_comparison(req, **opts)
+    assert "independent_views" not in old
+    r = gate.prepare_action_monitor_comparison(req, independent=True, **opts)
+    assert gate.validate_action_monitor_comparison(r, req, independent=True, **opts)
+    assert r["schema"] == "legal-source-ground-action-monitor/v6"
+    assert r["lean_source"].startswith(old["lean_source"])
+    assert r["interleaved_lean_sha256"] == old["lean_sha256"]
+    assert r["concurrent_reports"] == old["concurrent_reports"]
+    assert {k for k, v in r["family_roles"].items() if v != old["family_roles"][k]} == {
+        "hyperproperty", "separation_logic"}
+    assert not any(r[k] for k in ("admitted", "actual_event_occurrence_asserted", "authorization_granted",
+                                     "source_semantics_verified", "proof_authority", "backend_executed"))
+    view = r["independent_views"]
+    for kind, owner, emit in [("cells", SeparationLogicIR, emitter.emit_separation),
+                              ("policy", HyperpropertyIR, emitter.emit_hyperproperty)]:
+        item = view[kind]
+        assert owner.from_dict(item["native"]).to_dict() == item["native"]
+        code, detail = emit(item["native"])
+        assert code in r["lean_source"] and item["emission"] == detail
+        assert any(k.endswith("/native_security_lean.py") for k in r["producer_pins"])
+    cells = view["cells"]["native"]
+    root = next(f for f in cells["formulas"] if f["formula_id"] == cells["root_formula_id"])
+    assert root["kind"] == "sep_conj" and len(root["operand_ids"]) == 2
+    assert len(cells["heap"]["locations"]) == 2
+    assert all(f["permission"]["numerator"] == f["permission"]["denominator"] == 1
+               for f in cells["formulas"] if f["kind"] == "points_to")
+    policy = view["policy"]["native"]["information_flow_policy"]
+    assert policy["low_input_fields"] == ["reports"]
+    assert policy["high_input_fields"] == ["schedule"]
+    assert policy["observation_fields"] == ["support", "against", "flag"]
+    assert [row["pair"] for row in view["checks"]] == r["concurrent_reports"]["pairs"]
+    assert len(r["family_roles"]) == 35
+    assert sum(v != "not_projected" for v in r["family_roles"].values()) == (23 if extended else 16)
+    for i, row in enumerate(view["checks"]):
+        for c, entry in enumerate(row["views"]):
+            frame = r["comparisons"][i+c]["frame"]
+            assert entry["request"] == row["pair"][c] == frame["request"]
+            assert entry["force"] == frame["force"] and entry["component"] == c
+            sample = entry["sample"]
+            assert sample["explored_traces"] == 21 and sample["explored_pairs"] == 210
+            assert sample["verdict"] == "holds" and not sample["bound_hit"]
+            assert sample["bounded"] and not sample["authorizes_universal_proof"]
+            assert "private_inputs" not in json.dumps(sample)
+    assert "theorem independent" in r["lean_source"] and "theorem disjointCells" in r["lean_source"]
+    assert len(r["axiom_queries"]) == len(set(r["axiom_queries"]))
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(r, req, **opts)
+
+
+@pytest.mark.parametrize("c", [0, 1])
+@pytest.mark.parametrize("force,alert", [("O", "o"), ("F", "p"), ("P", None)])
+def test_distinct_report_views_compare_actual_steps_with_a_wrong_remote_reader(c, force, alert):
+    from ipfs_datasets_py.logic.software_verification.hyperproperties import HyperpropertyIR
+
+    req = _monitor_requests(force) + _view_requests(force, "letters")
+    r = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, concurrent=True,
+                                               independent=True)
+    policy = HyperpropertyIR.from_dict(r["independent_views"]["policy"]["native"])
+    traces = gate._local_report_traces(r["concurrent_reports"], c, "deontic:" + force)
+    assert len(traces) == 21
+    visible = {dict(t.public_inputs)["reports"]: dict(t.observations) for t in traces}
+    assert set(visible) == {"", "p", "o", "pp", "po", "op", "oo"}
+    for seq, observation in visible.items():
+        assert observation == {"support": "p" in seq, "against": "o" in seq,
+                               "flag": alert is not None and set(seq) == {alert}}
+    assert policy.evaluate_bounded_noninterference(traces).verdict.value == "holds"
+    other = gate._local_report_traces(r["concurrent_reports"], 1-c, "deontic:" + force)
+    wrong = tuple(replace(t, observations=dict(o.observations)) for t, o in zip(traces, other, strict=True))
+    rejected = policy.evaluate_bounded_noninterference(wrong)
+    assert rejected.verdict.value == "violated" and rejected.witness_bundle is not None
+    assert "private_inputs" not in json.dumps(rejected.to_dict())
+
+
+@pytest.mark.parametrize("switch", [True, 1, "True", None, []])
+def test_distinct_report_views_require_exact_switch_and_concurrent_history(switch):
+    with pytest.raises(ValueError, match="independent"):
+        gate.prepare_action_monitor_comparison(_concurrent_requests(), toolchain=TOOLCHAIN,
+                                               history=True, concurrent=switch is not True, independent=switch)
+
+
+@pytest.mark.parametrize("edit", ["alias", "or", "fraction", "value", "public", "observed", "budget",
+                                   "pair", "force", "authority", "component", "sample", "observation",
+                                   "omit", "membership", "rebind", "role", "source", "queries", "lowering"])
+def test_distinct_report_views_rebuild_authority_pair_sample_and_heap(edit):
+    req = _concurrent_requests() + _monitor_requests("F")
+    opts = dict(toolchain=TOOLCHAIN, history=True, concurrent=True, independent=True)
+    r = gate.prepare_action_monitor_comparison(req, **opts)
+    v = r["independent_views"]
+    formulas = v["cells"]["native"]["formulas"]
+    points = [x for x in formulas if x["kind"] == "points_to"]
+    policy = v["policy"]["native"]["information_flow_policy"]
+    first = v["checks"][0]["views"][0]
+    if edit == "alias":
+        points[-1]["location_id"] = points[0]["location_id"]
+    elif edit == "or":
+        next(x for x in formulas if x["kind"] == "sep_conj")["kind"] = "or"
+    elif edit == "fraction":
+        points[0]["permission"]["denominator"] = 2
+    elif edit == "value":
+        points[0]["value_id"] = points[1]["value_id"]
+    elif edit == "public":
+        policy["low_input_fields"].append("schedule")
+    elif edit == "observed":
+        policy["observation_fields"].remove("flag")
+    elif edit == "budget":
+        v["policy"]["native"]["self_composition_bound"]["max_pairs"] += 1
+    elif edit == "pair":
+        v["checks"][0]["pair"].reverse()
+    elif edit == "force":
+        first["force"] = "deontic:P"
+    elif edit == "authority":
+        first["sample"]["authorizes_universal_proof"] = True
+    elif edit == "component":
+        first["component"] = False
+    elif edit == "sample":
+        first["sample"]["explored_pairs"] -= 1
+    elif edit == "observation":
+        first["sample"]["witness_bundle"] = None
+    elif edit == "omit":
+        v["checks"][0]["views"].pop()
+    elif edit == "membership":
+        v["checks"].reverse()
+    elif edit == "rebind":
+        r["interleaved_lean_sha256"] = "f"*64
+    elif edit == "role":
+        r["family_roles"]["hyperproperty"] = "not_projected"
+    elif edit == "source":
+        r["lean_source"] = r["lean_source"].replace("theorem independent ", "theorem unverified ")
+        r["lean_sha256"] = gate._sha(r["lean_source"])
+    elif edit == "queries":
+        r["axiom_queries"].pop()
+    else:
+        v["cells"]["emission"]["admitted"] = True
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(r, req, **opts)
+
+
+def test_distinct_report_views_detect_just_the_crossed_prohibition_flag():
+    from ipfs_datasets_py.logic.software_verification.hyperproperties import HyperpropertyIR
+
+    req = _view_requests("O", "files") + _view_requests("F", "reports")
+    r = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, concurrent=True,
+                                               independent=True)
+    doc = HyperpropertyIR.from_dict(r["independent_views"]["policy"]["native"])
+    left = gate._local_report_traces(r["concurrent_reports"], 0, "deontic:O")
+    right = gate._local_report_traces(r["concurrent_reports"], 1, "deontic:F")
+    assert dict(left[0].public_inputs) == dict(left[3].public_inputs) == {"reports": ""}
+    assert dict(left[0].observations) == dict(left[3].observations)
+    # No event, then a report of performance at the other, prohibited address.
+    bad = tuple(replace(left[i], observations=dict(left[i].observations, flag=right[i].observations["flag"]))
+                for i in (0, 3))
+    check = doc.evaluate_bounded_noninterference(bad)
+    assert check.verdict.value == "violated"
+    assert check.witness_bundle.differences[0].field == "flag"
+    assert "theorem remoteCounterexample" in r["lean_source"]
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("change", [
+    "original", "alias", "force", "flag_cell", "read_bits", "extra_input", "omit_flag",
+    "same_schedule", "private_flag", "overclaim",
+])
+def test_native_independent_report_cells_and_counterexample(change):
+    req = _concurrent_requests() + _view_requests("F", "reports")
+    r = gate.prepare_action_monitor_comparison(req, toolchain=TOOLCHAIN, history=True, concurrent=True,
+                                               perspectives=True, horn=True, independent=True)
+    text = r["lean_source"]
+    if change != "original":
+        before, after = {
+            "alias": ('key == "flag:0" then 0 else 1', 'key == "flag:0" then 0 else 0'),
+            "force": ('.omitted => decide (r.force = "deontic:O")', '.omitted => decide (r.force = "deontic:P")'),
+            "flag_cell": ("(encode a b s (cell c))\n  else", "(encode a b s (cell .c0))\n  else"),
+            "read_bits": ('.bit (bits c s).against', '.bit (bits c s).support'),
+            "extra_input": ('lowFields : List String := ["reports"]', 'lowFields : List String := ["schedule"]'),
+            "omit_flag": ('["support", "against", "flag"]', '["support", "against"]'),
+            "same_schedule": (".schedule (events t n)", ".schedule []"),
+            "private_flag": ("(encode a b (t.state n) (cell .c1))", "(encode a b (t.state n) (cell .c0))"),
+            "overclaim": ("universalNoninterferenceProved : Bool := false",
+                          "universalNoninterferenceProved : Bool := true"),
+        }[change]
+        assert before in text
+        text = text.replace(before, after, 1)
+    _native_comparison(r, text, change == "original", 70)
+
+
+def test_lean_logic_library_is_closed_over_tracked_sources():
+    import tomllib
+    files = gate.lean_logic_sources()
+    assert {"IPFSLogic.lean", "Tests/Axioms.lean", "IPFSLogic/USCode/Notice.lean",
+            "IPFSLogic/TDFOL.lean", "lakefile.toml", "lean-toolchain"} <= files.keys()
+    assert files["lean-toolchain"].strip() == TOOLCHAIN
+    assert "require" not in tomllib.loads(files["lakefile.toml"])
+    assert "#print axioms" in files["Tests/Axioms.lean"]
+    for name, body in files.items():
+        assert (Path(gate.__file__).parent / "lean" / name).read_bytes() == body.encode()
+        if name.endswith(".lean"):
+            for line in body.splitlines():
+                if line.startswith("import "):
+                    assert line[7:].replace(".", "/") + ".lean" in files
+                assert not line.strip().startswith(("axiom ", "unsafe ", "sorry", "admit", "partial def "))
+    files["IPFSLogic.lean"] = "axiom anything : False\n"
+    assert "anything" not in gate.lean_logic_sources()["IPFSLogic.lean"]
+
+
+@pytest.mark.parametrize("edit", ["truncate", "replace", "symlink", "missing"])
+def test_lean_logic_library_refuses_drift(edit, tmp_path, monkeypatch):
+    files = gate.lean_logic_sources()
+    for name, body in files.items():
+        path = tmp_path / "lean" / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(body.encode())
+    import importlib.util
+    import sys
+
+    owner = tmp_path / "legal_source_family_lake.py"
+    owner.write_bytes(Path(gate.__file__).read_bytes())
+    spec = importlib.util.spec_from_file_location(gate.__package__ + "._isolated_library", owner)
+    local = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, local)
+    spec.loader.exec_module(local)
+    assert local.lean_logic_sources() == files
+    module = tmp_path / "lean" / "IPFSLogic" / "TDFOL.lean"
+    raw = module.read_bytes()
+    module.unlink()
+    if edit == "truncate":
+        module.write_bytes(raw[:-1])
+    if edit == "replace":
+        module.write_bytes(b" " + raw[1:])
+    if edit == "symlink":
+        (tmp_path / "alias").write_bytes(raw)
+        module.symlink_to(tmp_path / "alias")
+    with pytest.raises(ValueError, match="Lean logic"):
+        local.lean_logic_sources()
+
+
+def test_lean_logic_library_covers_theorem_queries_and_packaging():
+    import re
+    import tomllib
+
+    sources = gate.lean_logic_sources()
+    root = Path(gate.__file__).resolve().parents[3]
+    expected = set()
+    for path, body in sources.items():
+        if not path.startswith("IPFSLogic/"):
+            continue
+        scope = []
+        for line in body.splitlines():
+            match = re.fullmatch(r"namespace (\S+)", line)
+            if match:
+                scope.append(match[1])
+            if line.startswith("end "):
+                assert line.split()[1] == scope.pop()
+            declared = re.match(r"theorem (\S+)", line)
+            if declared:
+                symbol = ".".join([*scope, declared[1]])
+                assert symbol not in expected
+                expected.add(symbol)
+        assert not scope
+    queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
+               if line.startswith("#print axioms ")]
+    assert len(queries) == len(set(queries)) >= 180 and expected <= set(queries)
+    patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
+    dist = (root / "MANIFEST.in").read_text().splitlines()
+    setup = (root / "setup.py").read_text().splitlines()
+    files = set()
+    for pattern in patterns["ipfs_datasets_py"]:
+        if not pattern.startswith("logic/autoformal/lean/"):
+            continue
+        assert f"include ipfs_datasets_py/{pattern}" in dist
+        assert any(line.strip() == f'"{pattern}",' for line in setup)
+        files.update(p.relative_to(root / "ipfs_datasets_py/logic/autoformal/lean").as_posix()
+                     for p in (root / "ipfs_datasets_py").glob(pattern))
+    assert set(sources) <= files
+    assert {path for path in files if path.startswith("IPFSLogic")} == set(sources) - {
+        "lean-toolchain", "lakefile.toml", "Tests/Axioms.lean"}
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("module,old,new", [
+    ("", "", ""),
+    ("USCode/Notice", "(.there .here)", ".here"),
+    ("USCode/Ground", "(Name.patient r.object)", "(Name.patient r.actor)"),
+    ("USCode/Ground", "| .permission => .permissible", "| .permission => .obligatory"),
+    ("USCode/Ground", "then some (render r shall) else none", "then some (render r false) else none"),
+    ("TDFOL", "offset ≤ n ∧ p w", "offset < n ∧ p w"),
+    ("DCEC", "s < j ∧ j < t", "s < j ∧ j ≤ t"),
+    ("Actions", "a s s' ∨ unchanged", "a s s' ∧ unchanged"),
+    ("Datalog", "⟨5, [4]⟩", "⟨5, []⟩"),
+    ("FrameLogic", "| .field x k y => m.contains x k y", "| .field x k y => m.value x k = some y"),
+])
+def test_lean_logic_library_native_checks(module, old, new):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    files = gate.lean_logic_sources()
+    if module:
+        path = f"IPFSLogic/{module}.lean"
+        assert files[path].count(old) == 1
+        files[path] = files[path].replace(old, new)
+    # A build banner for Tests.Axioms would itself look like a dependency
+    # observation. Keep the exact source and give it a neutral build target.
+    files["ProofAudit.lean"] = files.pop("Tests/Axioms.lean")
+    files["lakefile.toml"] += '\n[[lean_lib]]\nname = "ProofAudit"\n'
+    executable, binaries, _ = gate.shared._installed_toolchain(
+        Path(os.environ["LEGAL_SOURCE_FAMILY_NATIVE_LAKE"]), TOOLCHAIN, admitted_probe_memory_bytes=768 << 20)
+    result = ResourceAdmittedToolRunner().run(process.ToolRunRequest(
+        argv=(str(executable), "build", "ProofAudit"), input_files=files, output_paths=tuple(files),
+        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
+            max_output_bytes=262144, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20)))
+    assert result.native_lifecycle is not None, result.error
+    assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
+    assert result.workspace_cleaned and not result.output_truncated and not result.timed_out
+    assert not result.resource_exhausted and not result.cancelled and not result.unavailable
+    assert result.output_files == {name: body.encode() for name, body in files.items()}
+    assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
+    if module:
+        assert not result.ok and result.returncode == 1
+        assert "error: " + path + ":" in result.stdout + result.stderr
+        return
+    assert result.ok, result.stdout + result.stderr
+    source = "ProofAudit.lean"
+    goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
+    observed, problems, clean = corpus._empty_axiom_observations(
+        result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
+    assert clean and not problems and len(observed) == len(goals) >= 180, (problems, result.stdout, result.stderr)

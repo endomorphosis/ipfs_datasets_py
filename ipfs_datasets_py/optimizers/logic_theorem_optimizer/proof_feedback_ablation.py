@@ -472,12 +472,12 @@ def run_proof_feedback_ablation(
                     _TypedControlTrainer(clone, expected, trainer_config, control_distributions)
                     if control_arm else TrustedFeedbackTrainer(clone, expected_versions=expected, config=trainer_config)
                 )
-                training_report = trainer.train(
-                    feedback_for_arm,
-                    samples_by_id,
-                    current_proof_targets=live_targets if typed else None,
-                    production_weight_writes_enabled=True,
-                    learning_rate=cfg.learning_rate,
+                # The legacy arm can measure historical status-only guidance
+                # on this clone. Its observation cannot authorize a live update.
+                training_report = trainer._train(
+                    feedback_for_arm, samples_by_id, current_proof_targets=live_targets if typed else None,
+                    production_weight_writes_enabled=True, learning_rate=cfg.learning_rate,
+                    legacy_ablation_arm=not typed,
                 ).to_dict()
                 if typed:
                     applied_typed_ids.update(training_report["applied_feedback_ids"])

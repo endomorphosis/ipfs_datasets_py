@@ -54,7 +54,7 @@ _NECESSITY_TAIL = r"\b(?:(?:and|but)\s+)?(?:not\s+)?only\s+then\b"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:only\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
     rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
-    r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
+    r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|(?:irrespective|regardless)\s+of)\b"
     r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\bas\s+a\s+condition\s+of\b"
     r"|\b(?P<punctuated_biconditional>if\s*[,–—]\s*and\s+only\s+if\s*[,–—])"
@@ -532,7 +532,9 @@ def subject_exception_spans(source: object) -> dict[int, tuple[int, int, int]]:
         if not cue:
             continue
         prefix = syntax[clause.start():cue.start()].rstrip()
-        if not prefix.strip(" \n\r\t,"):
+        # An opening parenthesis can precede a fronted exception without
+        # introducing an actor whose class is being restricted.
+        if not prefix.strip(" \n\r\t,("):
             continue
         # A preceding condition can itself include an operator. Inspect the
         # current subject, leaving an earlier independent predicate alone.

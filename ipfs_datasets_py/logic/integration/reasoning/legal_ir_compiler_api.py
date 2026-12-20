@@ -8,12 +8,13 @@ deterministic and proof-aware.
 
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import json
 import math
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Final
@@ -37,7 +38,7 @@ from .legal_ir_incremental_compiler import (
     IncrementalPassCallable,
     LegalIRIncrementalCompilationSnapshot,
     LegalIRIncrementalCompileResult,
-    compile_legal_ir_incremental,
+    LegalIRIncrementalCompiler,
 )
 from .legal_ir_pass_manager import (
     LegalIRInvalidationRule,
@@ -63,6 +64,8 @@ from .legal_ir_source_maps import (
 
 LEGAL_IR_COMPILER_API_SCHEMA_VERSION: Final = "legal-ir-compiler-api-v1"
 LEGAL_IR_COMPILER_ARTIFACT_SCHEMA_VERSION: Final = "legal-ir-compiler-artifact-v1"
+_SOURCE_TEXT_FIELDS = ("raw_document", "source", "text", "normalized_text")
+_SOURCE_MAP_FIELDS = ("source_map", "payload.source_map")
 
 
 class LegalIRCompilerExitCode(int, Enum):
@@ -228,9 +231,9 @@ class LegalIRCompilerAPI:
                 ],
             }
         resolved_passes = tuple(passes or default_legal_ir_api_passes())
-        resolved_functions = {**_default_pass_functions(), **dict(pass_functions or {})}
-        if passes is not None and pass_functions is None:
-            resolved_functions = {}
+        configured_functions = (
+            _default_pass_functions() if passes is None or pass_functions is not None else {}
+        )
         if self.options.learned_guidance:
             initial["learned_guidance"] = _learned_guidance_state(
                 active=True,
@@ -240,17 +243,40 @@ class LegalIRCompilerAPI:
             initial.setdefault("learned_guidance", _learned_guidance_state(active=False))
 
         try:
-            compile_result = compile_legal_ir_incremental(
-                initial,
-                resolved_functions,
+            overrides = dict(pass_functions or {})
+            explain_id = "legal_ir.api.explain"
+            if passes is None and explain_id not in overrides:
+                # Explain reads caller-supplied diagnostic artifacts recursively.
+                # Bind the same detached input that the compiler will receive.
+                initial = deepcopy(initial)
+                if _is_plain_json(initial):
+                    # Diagnostic messages can render nested mappings as text.
+                    artifact_json = json.dumps(dict(sorted(initial.items())), ensure_ascii=False,
+                                               allow_nan=False, separators=(",", ":"))
+                    digest = hashlib.sha256(artifact_json.encode("utf-8", "surrogatepass")).hexdigest()
+                    resolved_passes = tuple(
+                        replace(spec, metadata={**spec.metadata, "artifact_input_sha256": digest})
+                        if spec.pass_id == explain_id else spec
+                        for spec in resolved_passes
+                    )
+                else:
+                    # Supported Python values can have distinct diagnostic behavior
+                    # despite sharing a JSON representation.
+                    overrides[explain_id] = _pass_explain
+            compiler = LegalIRIncrementalCompiler(
                 passes=resolved_passes,
+                pass_functions=configured_functions,
+                max_workers=self.options.max_workers,
+                resource_limits=self.options.resource_limits,
+            )
+            compile_result = compiler.compile(
+                initial,
                 previous=previous,
                 sources=sources,
                 citations=citations,
                 symbols=symbols,
                 temporal=temporal,
-                max_workers=self.options.max_workers,
-                resource_limits=self.options.resource_limits,
+                pass_functions=overrides,
             )
         except Exception as exc:  # noqa: BLE001 - public API normalizes failures
             diagnostics = _exception_report(
@@ -541,7 +567,14 @@ def default_legal_ir_api_passes() -> tuple[LegalIRPassSpec, ...]:
             title="Ingest LegalIR API source",
             kind=LegalIRPassKind.COMPILER,
             order=10,
-            declared_inputs=("raw_document", "source"),
+            declared_inputs=(
+                *_SOURCE_TEXT_FIELDS,
+                "normalized_document.normalized_text",
+                "citation",
+                "source_document_id",
+                "document_id",
+                *_SOURCE_MAP_FIELDS,
+            ),
             declared_outputs=("normalized_document", "source_map"),
             invalidation_rules=(
                 LegalIRInvalidationRule(
@@ -558,7 +591,14 @@ def default_legal_ir_api_passes() -> tuple[LegalIRPassSpec, ...]:
             title="Lower daemon-free LegalIR views",
             kind=LegalIRPassKind.COMPILER,
             order=20,
-            declared_inputs=("normalized_document", "source_map", "obligations"),
+            declared_inputs=(
+                "normalized_document",
+                *_SOURCE_TEXT_FIELDS,
+                *_SOURCE_MAP_FIELDS,
+                "obligations",
+                "proof_obligations",
+                "legal_ir_outputs",
+            ),
             declared_outputs=("obligations", "proof_obligations", "legal_ir_outputs"),
             invalidation_rules=(
                 LegalIRInvalidationRule(
@@ -1117,7 +1157,7 @@ def _source_map_from_payload(payload: Mapping[str, Any]) -> LegalIRSourceMap | N
 
 
 def _source_text(payload: Mapping[str, Any]) -> str:
-    for key in ("raw_document", "source", "text", "normalized_text"):
+    for key in _SOURCE_TEXT_FIELDS:
         value = payload.get(key)
         if isinstance(value, str) and value:
             return value
@@ -1217,6 +1257,16 @@ def _json_ready(value: Any) -> Any:
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return [_json_ready(item) for item in value]
     return str(value)
+
+
+def _is_plain_json(value: Any) -> bool:
+    if type(value) is dict:
+        return all(type(key) is str and _is_plain_json(item) for key, item in value.items())
+    if type(value) is list:
+        return all(_is_plain_json(item) for item in value)
+    if type(value) is float:
+        return math.isfinite(value)
+    return value is None or type(value) in (str, int, bool)
 
 
 def _stable_hash(value: Any) -> str:
