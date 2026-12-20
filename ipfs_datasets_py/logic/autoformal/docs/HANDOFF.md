@@ -16301,3 +16301,20 @@ Source adjudication now compares supplied evidence against the exact SHA-256 in 
 The canonical compiler now rechecks explicit condition and exception boundaries with reversible spellings for space-spelled vocabulary atoms. The result retains the original atoms and keeps conditions and exceptions in their separate typed slots. Ambiguous vocabulary spellings still cause abstention. All 1,392 local compiler, decompiler and reconstruction cases passed.
 
 The saved V4 retrieval evaluator now requires each protected split sample to appear once in the eligibility population. A second transport ID for the same sample previously inflated the denominator. Distinct samples may share an exposure group. The saved actual GTE panel replayed with the same lexical, raw and joint ranking orders. The retained rich-context projection still lacks two governing-definition bodies, so eligibility for that richer input remains pending.
+
+### Retain computed semantic coverage across comparisons
+
+A successor now fails the comparison gate if it loses a facet the raw-IR
+baseline computed. Removing the scenario, offering only an explicit scalar,
+or returning an unavailable facet cannot satisfy that baseline. Legacy
+explicit-score comparisons and gaps already present in the raw baseline
+keep their previous behavior. Five cases reproduced the defect. The final
+scoped scorer and downstream suites passed 300 and 532 cases respectively.
+
+### Preserve the parent dependency search order in the process checks
+
+The existing campaign dependency contract preserves the active parent
+search order, including a known user site ahead of the interpreter site.
+The updated owning check covers that sequence in both parent discovery and
+child setup, and retains refusal checks for duplicate and unknown roots.
+All 158 campaign process cases passed.

@@ -3811,3 +3811,51 @@ def test_reported_round_trip_preserves_the_formal_surface(reference_formal, cand
                if facet != DECOMPILER_ROUND_TRIP_PRESERVATION)
     assert result.detail["round_trip_evidence"]["independently_recompiled"] is False
     assert result.scores[DECOMPILER_ROUND_TRIP_PRESERVATION] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(("change", "require_complete", "lost"), [
+    pytest.param("missing-report", False, SEMANTIC_EQUIVALENCE_METRICS, id="partial-missing-report"),
+    pytest.param("scalar-only", False, SEMANTIC_EQUIVALENCE_METRICS, id="partial-scalar-detachment"),
+    pytest.param("scalar-only", True, SEMANTIC_EQUIVALENCE_METRICS, id="strict-scalar-detachment"),
+    pytest.param("omitted-scenario", False, (COUNTEREXAMPLE_EQUIVALENCE,), id="partial-scenario-loss"),
+    pytest.param("unsupported-surface", False, (STRUCTURAL_EQUIVALENCE, OBLIGATION_EQUIVALENCE),
+                 id="partial-diagnostic-is-not-a-measurement"),
+    pytest.param("unchanged-gap", False, (), id="partial-existing-gap"),
+    pytest.param("new-measurement", False, (), id="partial-new-measurement"),
+])
+def test_semantic_gate_retains_previously_computed_facet_coverage(change, require_complete, lost):
+    reference = _reference_ir()
+    reference["counterexamples"] = []
+    complete = {"reference_ir": reference, "candidate_ir": deepcopy(reference)}
+    partial = deepcopy(complete)
+    del partial["candidate_ir"]["counterexamples"]
+    before, after = complete, complete
+    if change == "missing-report":
+        after = {}
+    elif change == "scalar-only":
+        after = _all_semantic_scores()
+    elif change == "omitted-scenario":
+        after = partial
+    elif change == "unsupported-surface":
+        after = deepcopy(complete)
+        after["candidate_ir"]["rules"][0]["arguments"] = ["agency", "notice"]
+    elif change == "unchanged-gap":
+        before = after = partial
+    elif change == "new-measurement":
+        before = partial
+
+    def wrap(item):
+        return {"view_family_metrics": {"deontic": item}}
+
+    # Isolate evidence coverage from the policy's numeric score tolerance.
+    policy = SemanticEquivalenceConfig(
+        families=("deontic",), regression_tolerance=1.0, require_complete_metrics=require_complete,
+    )
+    gate = compare_legal_ir_semantic_equivalence(wrap(before), wrap(after), config=policy)
+    observed = gate.family_results["deontic"]
+    assert gate.accepted is (not lost)
+    assert gate.block_reasons == (("deontic:semantic_equivalence_coverage_regressed",) if lost else ())
+    assert observed.to_dict().get("lost_computed_metrics", []) == list(lost)
+    if lost:
+        assert gate.failed_families == ("deontic",)
+        assert observed.passed is False

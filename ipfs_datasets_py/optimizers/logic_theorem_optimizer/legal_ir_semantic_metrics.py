@@ -245,6 +245,16 @@ class SemanticEquivalenceFamilyComparison:
         return tuple(metric for metric in SEMANTIC_EQUIVALENCE_METRICS if metric in missing)
 
     @property
+    def lost_computed_metrics(self) -> tuple[str, ...]:
+        """Find baseline measurements the successor no longer computes."""
+        if "computed_ir_pair" not in self.before.evidence_sources:
+            return ()
+        baseline = set(self.before.scores) - set(self.before.missing_metrics)
+        if "computed_ir_pair" in self.after.evidence_sources:
+            baseline -= set(self.after.scores) - set(self.after.missing_metrics)
+        return tuple(metric for metric in SEMANTIC_EQUIVALENCE_METRICS if metric in baseline)
+
+    @property
     def semantic_regressed(self) -> bool:
         return bool(self.regressions or self.threshold_failures)
 
@@ -258,12 +268,14 @@ class SemanticEquivalenceFamilyComparison:
 
     @property
     def passed(self) -> bool:
-        return not self.missing_metrics and not self.semantic_regressed
+        return not (self.missing_metrics or self.lost_computed_metrics or self.semantic_regressed)
 
     @property
     def status(self) -> str:
         if self.missing_metrics:
             return "semantic_equivalence_evidence_missing"
+        if self.lost_computed_metrics:
+            return "semantic_equivalence_coverage_regressed"
         if self.threshold_failures:
             return "semantic_equivalence_threshold_failed"
         if self.regressions:
@@ -271,6 +283,7 @@ class SemanticEquivalenceFamilyComparison:
         return "passed"
 
     def to_dict(self) -> dict[str, Any]:
+        lost = self.lost_computed_metrics
         return {
             "after": self.after.to_dict(),
             "before": self.before.to_dict(),
@@ -280,6 +293,7 @@ class SemanticEquivalenceFamilyComparison:
             "family": self.family,
             "metric_deltas": _round_mapping(self.metric_deltas),
             "missing_metrics": list(self.missing_metrics),
+            **({"lost_computed_metrics": list(lost)} if lost else {}),
             "passed": self.passed,
             "regressions": _json_ready(self.regressions),
             "status": self.status,
@@ -890,6 +904,8 @@ def _semantic_block_reasons(
             reasons.append(f"{family}:invalid_raw_ir_pair")
         if config.require_complete_metrics and result.missing_metrics:
             reasons.append(f"{family}:semantic_equivalence_evidence_missing")
+        if result.lost_computed_metrics:
+            reasons.append(f"{family}:semantic_equivalence_coverage_regressed")
         if result.threshold_failures:
             reasons.append(f"{family}:semantic_equivalence_threshold_failed")
         if result.regressions:
