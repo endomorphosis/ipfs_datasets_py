@@ -221,6 +221,73 @@ example : ¬ Case1.formula_0 permitOnly 0 := by
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_real_lake_preserves_exclusive_choice_inside_a_conditional_obligation(tmp_path):
+    executable = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not executable:
+        pytest.skip("set explicit installed Lake executable")
+    source = [emitter.PRELUDE]
+    for namespace, text in (
+        ("ExclusiveNotice", "Ready -> O((xor NoticeFiled HearingHeld))"),
+        ("InclusiveNotice", "Ready -> O((NoticeFiled or HearingHeld))"),
+    ):
+        checked = routes.prepare_native_fragment(
+            family="deontic_fol", formula=text, expected_ast=expected_ast("deontic_fol", text)
+        )
+        source.append(f"namespace {namespace}\n{checked['lean_body']}\nend {namespace}")
+
+    source.append(r'''
+def noticeAt (hasHearing : Bool) : Interpretation Unit Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ body => body
+  constant := fun _ => ()
+  function := fun _ _ => ()
+  atom := fun name _ t =>
+    if name = "Ready" then t = 0 else
+    if name = "NoticeFiled" then t = 1 else
+    if name = "HearingHeld" then hasHearing = true ∧ t = 1 else False
+  modal := fun label _ _ body t => label = "deontic:O" ∧ body (t + 1)
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+theorem xorExactlyOne : ExclusiveNotice.formula_0 (noticeAt false) 0 := by
+  intro _
+  refine ⟨rfl, Or.inl ⟨rfl, ?_⟩⟩
+  intro hearing
+  cases hearing.1
+
+theorem xorBothRefuses : ¬ ExclusiveNotice.formula_0 (noticeAt true) 0 := by
+  intro h
+  rcases (h rfl).2 with ⟨_, noHearing⟩ | ⟨noNotice, _⟩
+  · exact noHearing ⟨rfl, rfl⟩
+  · exact noNotice rfl
+
+theorem orBothAdmits : InclusiveNotice.formula_0 (noticeAt true) 0 := by
+  intro _
+  exact ⟨rfl, Or.inl rfl⟩
+
+theorem xorOutsideTrigger : ExclusiveNotice.formula_0 (noticeAt true) 1 := by
+  intro ready
+  cases ready
+
+#print axioms xorExactlyOne
+#print axioms xorBothRefuses
+#print axioms orBothAdmits
+#print axioms xorOutsideTrigger
+''')
+    (tmp_path / "ExclusiveChoice.lean").write_text("\n".join(source), encoding="utf-8")
+    (tmp_path / "lakefile.toml").write_text(
+        'name = "native_exclusive_choice"\nversion = "0.1.0"\n'
+        '[[lean_lib]]\nname = "legal"\nroots = ["ExclusiveChoice"]\n', encoding="utf-8")
+    result = subprocess.run([str(Path(executable).resolve()), "build", "legal"], cwd=tmp_path,
+                            text=True, capture_output=True, timeout=60)
+    (tmp_path / "lean-build.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    assert result.returncode == 0, result.stdout + result.stderr
+    for theorem in ("xorExactlyOne", "xorBothRefuses", "orBothAdmits", "xorOutsideTrigger"):
+        assert f"'{theorem}' does not depend on any axioms" in result.stdout
+
+
 @pytest.mark.parametrize("force", ["O", "P", "F"])
 @pytest.mark.parametrize("guard", ["Allowed(Term)", "not(Allowed(Term))"])
 def test_opted_in_dcec_guard_reparses_to_prefix_ast_and_keeps_polarity(guard, force):

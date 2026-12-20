@@ -132,6 +132,78 @@ def test_aggregation_separates_execution_and_roundtrip_coverage() -> None:
     assert aggregate["mean_forward_semantic_score"] == pytest.approx(2 / 3)
     assert aggregate["mean_cycle_semantic_score"] == pytest.approx(1 / 3)
     assert aggregate["conditional_mean_forward_semantic_score"] == 1.0
+    assert aggregate["mean_total_seconds"] == pytest.approx(2.5 / 3)
+    assert aggregate["timed_case_count"] == 3
+
+
+@pytest.mark.parametrize("arm_id", ["typed_deontic", "symai_forward"])
+def test_summary_includes_timed_failures_but_not_unavailable_placeholders(
+    arm_id: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    readings = iter((10.0, 19.0))
+    monkeypatch.setattr(benchmark.time, "perf_counter", lambda: next(readings))
+
+    def fail() -> dict:
+        raise RuntimeError("retained failure")
+
+    failed = benchmark._safe_arm(fail)
+    assert failed["timing"]["total_seconds"] == 9.0
+    records = [
+        {"status": "success", "timing": {"total_seconds": 1.0},
+         "forward_vs_gold": {"semantic_score": 1.0}, "gold_atom_lexical_recall": 1.0},
+        failed,
+        {"status": "skipped", "timing": {"total_seconds": None}},
+        {"status": "unavailable", "timing": {"total_seconds": 0}},
+    ]
+    summary = benchmark.summarize_cases([{"arms": {arm_id: row}} for row in records])[arm_id]
+
+    assert summary["case_count"] == 4
+    assert summary["success_count"] == 1
+    assert summary["timed_case_count"] == 2
+    assert summary["mean_total_seconds"] == 5.0
+    score = "mean_gold_atom_lexical_recall" if arm_id == "symai_forward" else "mean_forward_semantic_score"
+    assert summary[score] == 0.25
+
+
+def test_timing_counts_measured_unsupported_and_zero_without_imputing_unobserved() -> None:
+    records = [
+        {"status": "unsupported", "timing": {"total_seconds": 2.0}},
+        {"status": "success", "timing": {"total_seconds": 0}},
+        {"status": "success"},
+        *({"status": "failed", "timing": {"total_seconds": value}}
+          for value in (None, True, -1, float("nan"), float("inf"))),
+    ]
+
+    summary = benchmark._aggregate_standard_arm(records)
+
+    assert summary["timed_case_count"] == 2
+    assert summary["mean_total_seconds"] == 1.0
+
+
+@pytest.mark.parametrize("failed_time", [9.0, None])
+def test_write_report_retains_all_failed_symai_run(
+    tmp_path: Path, failed_time: float | None,
+) -> None:
+    cases = [{"case_id": "failed", "arms": {"symai_forward": {
+        "status": "failed", "timing": {"total_seconds": failed_time},
+    }}}]
+    report = {"run_id": "all-failed", "corpus": {"case_count": 1, "gold_rule_count": 1, "cid": "fixture"},
+              "cases": cases, "summary": benchmark.summarize_cases(cases)}
+
+    outputs = benchmark.write_report(report, tmp_path / "artifacts")
+    saved = json.loads(Path(outputs["report_path"]).read_bytes())
+    manifest = json.loads(Path(outputs["manifest_path"]).read_bytes())
+    markdown = Path(outputs["summary_path"]).read_text()
+
+    assert saved["cases"] == cases
+    assert saved["summary"]["symai_forward"]["mean_total_seconds"] == failed_time
+    assert saved["summary"]["symai_forward"]["timed_case_count"] == int(failed_time is not None)
+    assert "| symai_forward | 0/1 |" in markdown
+    assert ("| 9.000 | 1 |" if failed_time is not None else "| n/a | 0 |") in markdown
+    for role in ("report", "summary"):
+        data = Path(outputs[role + "_path"]).read_bytes()
+        assert manifest[role]["bytes"] == len(data)
+        assert manifest[role]["cid"] == benchmark.cid_for_bytes(data)
 
 
 def test_validator_failure_is_persisted_on_arm(

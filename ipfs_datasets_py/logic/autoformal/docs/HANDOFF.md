@@ -16858,3 +16858,33 @@ All 501 local reader cases passed, including the 36 that failed before the chang
 The 23 checked Lean statements cover reversible character edits and the observed
 section counts. An independent House source supplies the missing text. Keep it
 separate from decoder output when measuring round-trip reconstruction loss.
+
+### Keep exclusive choice in the native Lean interpretation
+
+The TDFOL parser already produced an exclusive-or AST, but the Lean
+emitter refused it. The emitter now lowers binary XOR constructively and
+emits each operand once, preserving time and modality. Lean 4.34.1
+checked an exactly-one case, a both-true XOR refusal, the corresponding
+inclusive disjunction, and a case outside the trigger. All four checked
+declarations have empty axiom dependency reports. These are fictional
+interpretation witnesses. The [exact witnesses and build receipt](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/dd450b08d547186ea7389d052f4c4435fc7bc69c)
+were verified by anonymous download.
+
+### Restart a stale feedback-queue read from its first page
+
+The feedback loop discards partial counts when the native page cursor
+becomes stale or the observed revision changes. It tries up to three
+read-only snapshots. Persistent conflict and malformed cursors still
+refuse. A controlled run of the existing native pagination code changed
+the revision after the first read, reproduced the original refusal, and
+then returned all 101 current rows from one revision.
+
+### Count every measured round-trip attempt
+
+The semantic round-trip benchmark averages observed arm wall times for
+successful, failed and unsupported attempts, excludes skipped or
+unavailable placeholders, and shows the timing denominator. Reports
+retain all-failed SyMAI results with or without recorded times.
+Semantic scoring uses its existing denominators. The combined scoped
+software and native selections passed 197 tests with one existing
+environment-gated skip.
