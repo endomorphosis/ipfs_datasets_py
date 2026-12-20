@@ -459,6 +459,57 @@ def test_sealed_campaign_keeps_literal_document_ids_out_of_overlap_checks(tmp_pa
     assert validate_legal_ir_eval_splits(manifest).passed
 
 
+@pytest.mark.parametrize(("coordinates", "expected_training", "expected_key"), [
+    pytest.param({"source_span": {"start": 30, "end": 45, "char_start": 30, "char_end": 45}},
+                 TRAIN_SPLIT, "30:45", id="same-coordinates"),
+    pytest.param({"source_span": {"start": 30, "char_end": 45}, "span_end": None, "source_start": ""},
+                 TRAIN_SPLIT, "30:45", id="mixed-coordinates"),
+    pytest.param({"source_span": {"start": 4, "end": 9, "char_start": "4", "char_end": "+9"},
+                  "span_start": "4", "span_end": 9}, EXTERNAL_TEST_SPLIT, "4:9", id="agreeing-overlap"),
+    pytest.param({"source_span": {"char_start": 0, "char_end": 9}, "span_start": 0, "source_end": "+9"},
+                 EXTERNAL_TEST_SPLIT, "0:9", id="zero-offset"),
+    pytest.param({"source_span": {"span_id": "named-excerpt"}}, EXTERNAL_TEST_SPLIT, "named-excerpt", id="named-span"),
+    pytest.param({"source_span": {"start": 30, "end": 45, "char_start": 4, "char_end": 9}},
+                 None, None, id="conflicting-coordinates"),
+    pytest.param({"source_span": {"start": 30, "end": 45, "char_start": False, "char_end": 45}},
+                 None, None, id="invalid-legacy-offset"),
+    pytest.param({"source_span": {"start": 30, "end": 45}, "span_start": 4, "span_end": 9},
+                 None, None, id="conflicting-top-level"),
+    pytest.param({"source_span": {"start": 30, "end": 45}, "span": {"char_start": 4, "char_end": 9}},
+                 None, None, id="conflicting-span-mappings"),
+])
+def test_sealed_grouped_campaign_reconciles_coordinate_aliases(tmp_path, coordinates, expected_training, expected_key):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import (
+        DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE,
+    )
+
+    source_id = "fictional:common-document"
+    samples = [
+        {"sample_id": "training-excerpt", "text": "Quays report tides.",
+         "source_document_id": source_id, "span_start": 0, "span_end": 12},
+        {"sample_id": "external-excerpt", "text": "Boards seal registers.",
+         "source_document_id": source_id, "source_label": "external", **coordinates},
+    ]
+    config = LegalIREvalSplitConfig(
+        train_ratio=1, validation_ratio=0, canary_ratio=0, holdout_ratio=0,
+        statute_family_ratio=0, jurisdiction_ratio=0, temporal_ratio=0,
+    )
+    options = {"config": config, "split_profile": DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE}
+    if expected_training is None:
+        with pytest.raises(ValueError, match="source span"):
+            seal_ir_campaign_splits(samples, tmp_path, **options)
+        assert not (tmp_path / "split_root.json").exists()
+    else:
+        sealed = seal_ir_campaign_splits(samples, tmp_path, **options)
+        saved = sealed["payload"]["legal_ir_split_manifest"]
+        manifest = LegalIRSplitManifest.from_mapping(saved)
+        assert manifest.assignments == {"external-excerpt": EXTERNAL_TEST_SPLIT, "training-excerpt": expected_training}
+        external = next(item for item in manifest.examples if item.sample_id == "external-excerpt")
+        assert external.source_span_key == f"{source_id}:{expected_key}"
+        assert manifest.digest == saved["split_manifest_digest"]
+        assert validate_legal_ir_eval_splits(manifest).passed
+
+
 @pytest.mark.parametrize("train_ranges", [("0:10", "0:10"), ("0:15", "0:20")])
 def test_split_guard_reports_every_sample_at_a_shared_overlap(train_ranges):
     witnesses = (

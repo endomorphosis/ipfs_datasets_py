@@ -352,13 +352,25 @@ def _source_span_offset(value: Any) -> int | None:
 
 
 def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
-    raw_span = _get(sample, "source_span", "span", default=None)
-    start: Any = _get(sample, "span_start", "source_start", "char_start", "start", default=None)
-    end: Any = _get(sample, "span_end", "source_end", "char_end", "end", default=None)
+    span_alias = _get(sample, "span")
+    raw_span = _get(sample, "source_span", default=span_alias)
+    span_mappings = (raw_span,) if raw_span is span_alias else (raw_span, span_alias)
+
+    def coordinate(name: str) -> int | None:
+        # Each spelling describes the same coordinate. Validate all supplied
+        # values so the selected spelling cannot hide a different range.
+        aliases = (f"span_{name}", f"source_{name}", f"char_{name}", name)
+        values = [_get(sample, alias) for alias in aliases]
+        for span in span_mappings:
+            if isinstance(span, Mapping):
+                values.extend((span.get(name), span.get(f"char_{name}")))
+        offsets = {offset for value in values if (offset := _source_span_offset(value)) is not None}
+        if len(offsets) > 1:
+            raise ValueError(f"conflicting source span {name} offsets")
+        return next(iter(offsets), None)
+
     span_id = ""
     if isinstance(raw_span, Mapping):
-        start = raw_span.get("start", raw_span.get("char_start", start))
-        end = raw_span.get("end", raw_span.get("char_end", end))
         span_id = _string(raw_span.get("span_id") or raw_span.get("id"))
     elif raw_span is not None:
         span_id = _string(raw_span)
@@ -375,8 +387,8 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
             default="",
         )
     )
-    resolved_start = _source_span_offset(start)
-    resolved_end = _source_span_offset(end)
+    resolved_start = coordinate("start")
+    resolved_end = coordinate("end")
     if (resolved_start is None) != (resolved_end is None) or (
         resolved_start is not None and resolved_end is not None and resolved_start >= resolved_end
     ):

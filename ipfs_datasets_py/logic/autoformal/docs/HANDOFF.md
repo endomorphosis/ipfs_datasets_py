@@ -1,5 +1,12 @@
 # Current handoff
 
+## Keep one physical span when building source-grouped splits
+
+The split builder checks every supplied offset alias for the same physical
+span. Agreeing spellings preserve the original split and manifest bytes.
+Conflicting or invalid coordinates stop sealing before the campaign can
+claim train and holdout isolation.
+
 ## Require a complete receipt for verified native reconstruction
 
 A policy that requires verified native reconstruction looks for one
