@@ -2202,3 +2202,126 @@ def test_external_round_trip_facet_counts_changed_formal_identifier_in_measured_
     assert measured["measured_pair_count"] == measured["packet_count"] == 2
     assert measured["consistent_accepted_measured_packet_count"] == 1
     assert measured["fixed_cohort_validity_score"] == 0.5
+
+
+
+def test_external_facet_summary_keeps_partial_measurements_in_original_cohort():
+    from dataclasses import replace
+
+    selected, control = _packets()
+    reference = {**selected.reference_ir, "graph": {"nodes": [], "edges": []}}
+    selected = replace(selected, reference_ir=reference)
+    missing_graph = {key: value for key, value in reference.items() if key != "graph"}
+    different = replace(selected, packet_id="fixture:external-wrong-round-trip")
+    candidate = different.to_dict()["reference_ir"]
+    candidate["round_trip"]["recompiled_ir"] = "O(agency, Publish_notice)"
+    omitted = replace(control, packet_id="fixture:external-omitted-prediction")
+    report = evaluate_external_legal_expert_benchmark(
+        [selected, different, control, omitted],
+        [
+            {**_prediction(selected), "candidate_ir": missing_graph},
+            {**_prediction(different), "candidate_ir": candidate},
+            _prediction(control),
+        ],
+    ).to_dict()
+
+    assert report["measured_validity"]["measured_pair_count"] == 2
+    assert report["generation_dispositions"]["counts"]["missing"] == 1
+    summary = report["semantic_facet_coverage"]
+    assert summary["packet_count"] == 4
+    assert summary["facets"]["graph_isomorphism"] == {
+        "measured_packet_count": 2,
+        "exact_match_packet_count": 2,
+        "unavailable_packet_count": 2,
+        "measured_exact_match_rate": 1.0,
+        "cohort_exact_match_rate": 0.5,
+    }
+    assert summary["facets"]["decompiler_round_trip_preservation"] == {
+        "measured_packet_count": 3,
+        "exact_match_packet_count": 2,
+        "unavailable_packet_count": 1,
+        "measured_exact_match_rate": pytest.approx(2 / 3),
+        "cohort_exact_match_rate": 0.5,
+    }
+
+
+def test_external_facet_summary_excludes_unmeasured_similarity_diagnostics():
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    reference = packet.to_dict()["reference_ir"]
+    reference["rules"][0]["arguments"] = ["agency", "notice"]
+    packet = replace(packet, reference_ir=reference)
+    report = evaluate_external_legal_expert_benchmark([packet], [_prediction(packet)])
+    semantic = report.packet_results[0].detail["semantic_equivalence"]
+    assert semantic["scores"]["structural_equivalence"] == 1.0
+    assert "structural_equivalence" in semantic["missing_metrics"]
+
+    facets = report.to_dict()["semantic_facet_coverage"]["facets"]
+    assert facets["structural_equivalence"] == {
+        "measured_packet_count": 0,
+        "exact_match_packet_count": 0,
+        "unavailable_packet_count": 1,
+        "measured_exact_match_rate": None,
+        "cohort_exact_match_rate": 0.0,
+    }
+    assert facets["decompiler_round_trip_preservation"]["exact_match_packet_count"] == 1
+
+
+@pytest.mark.parametrize("damage", ["inflated-count", "boolean-count", "omitted-result-row"])
+def test_external_facet_summary_replay_refuses_changed_accounting(damage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packets = _packets()
+    report = evaluate_external_legal_expert_benchmark(packets, [_prediction(p) for p in packets]).to_dict()
+    results = report["external_validity"]["packet_results"]
+    assert external_benchmark_measurement_mismatches(results, report) == ()
+
+    summary = report["semantic_facet_coverage"]
+    assert summary["packet_count"] == 2
+    if damage == "omitted-result-row":
+        results = results[1:]
+    else:
+        facet = summary["facets"]["graph_isomorphism"]
+        facet["measured_packet_count"] = 3 if damage == "inflated-count" else True
+    assert "semantic_facet_coverage" in external_benchmark_measurement_mismatches(results, report)
+
+
+@pytest.mark.parametrize("removed", [1, 2], ids=["one-commitment", "all-commitments"])
+def test_external_facet_summary_replay_requires_every_prediction_commitment(removed):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packets = _packets()
+    report = evaluate_external_legal_expert_benchmark(packets, [_prediction(p) for p in packets]).to_dict()
+    results = report["external_validity"]["packet_results"]
+    assert report["accepted"] is True
+    assert report["semantic_facet_coverage"]["facets"]["obligation_equivalence"]["exact_match_packet_count"] == 2
+    for row in results[:removed]:
+        del row["prediction_digest"]
+
+    assert "semantic_facet_coverage" in external_benchmark_measurement_mismatches(results, report)
+
+
+def test_external_facet_summary_preserves_legacy_replay_and_marks_empty_rates_unavailable():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packet = _packets()[0]
+    saved = evaluate_external_legal_expert_benchmark([packet], [_prediction(packet)]).to_dict()
+    del saved["semantic_facet_coverage"]
+    assert external_benchmark_measurement_mismatches(saved["external_validity"]["packet_results"], saved) == ()
+
+    empty = evaluate_external_legal_expert_benchmark([], []).to_dict()["semantic_facet_coverage"]
+    assert empty["packet_count"] == 0
+    assert all(facet == {
+        "measured_packet_count": 0,
+        "exact_match_packet_count": 0,
+        "unavailable_packet_count": 0,
+        "measured_exact_match_rate": None,
+        "cohort_exact_match_rate": None,
+    } for facet in empty["facets"].values())

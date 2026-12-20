@@ -633,6 +633,8 @@ class ExternalBenchmarkReport:
                 "packet_results": packet_rows,
             },
             "measured_validity": _measured_validity(packet_rows, self.missing_prediction_packet_ids),
+            **({"semantic_facet_coverage": _semantic_facet_coverage(packet_rows)}
+               if all("prediction_digest" in row for row in packet_rows) else {}),
             "generation_dispositions": _generation_dispositions(packet_rows, self.missing_prediction_packet_ids),
             "source_anchor_coverage": _source_anchor_coverage(packet_rows),
             "hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
@@ -1625,6 +1627,44 @@ def _measured_validity(
     }
 
 
+def _semantic_facet_coverage(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Count each measured facet independently over the selected packet cohort."""
+    measured = dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0)
+    exact = dict.fromkeys(SEMANTIC_EQUIVALENCE_METRICS, 0)
+    for row in rows:
+        if row.get("prediction_digest") is None or "prediction_not_complete" in row["block_reasons"]:
+            continue
+        semantic = _mapping(_mapping(row.get("detail")).get("semantic_equivalence"))
+        missing = semantic.get("missing_metrics")
+        if (semantic.get("evidence_sources") != ["computed_ir_pair"] or type(missing) is not list
+                or any(name not in SEMANTIC_EQUIVALENCE_METRICS for name in missing)
+                or semantic.get("complete") is not (missing == [])):
+            continue
+        scores = _mapping(semantic.get("scores"))
+        for name in SEMANTIC_EQUIVALENCE_METRICS:
+            score = scores.get(name)
+            if name not in missing and type(score) in (int, float) and 0 <= score <= 1:
+                measured[name] += 1
+                exact[name] += int(score == 1)
+
+    total = len(rows)
+    return {
+        "schema_version": "legal-ir-external-benchmark-semantic-facet-coverage/v1",
+        "scope": "computed_reported_ir_pair_scores",
+        "packet_count": total,
+        "facets": {
+            name: {
+                "measured_packet_count": count,
+                "exact_match_packet_count": exact[name],
+                "unavailable_packet_count": total - count,
+                "measured_exact_match_rate": round(exact[name] / count, 12) if count else None,
+                "cohort_exact_match_rate": round(exact[name] / total, 12) if total else None,
+            }
+            for name, count in measured.items()
+        },
+    }
+
+
 def _same_measurement_summary(observed: Any, expected: Any) -> bool:
     if isinstance(expected, dict):
         return (
@@ -1649,10 +1689,10 @@ def external_benchmark_measurement_mismatches(
 ) -> tuple[str, ...]:
     """Require and replay cohort summaries for prediction-bound result rows."""
     mismatches = []
+    complete_commitments = all("prediction_digest" in row for row in rows)
     # Historical rows do not distinguish an omitted prediction from an
     # explicitly supplied empty prediction. Keep their existing read path.
     if any("prediction_digest" in row for row in rows):
-        complete_commitments = all("prediction_digest" in row for row in rows)
         missing = frozenset(row["packet_id"] for row in rows if row.get("prediction_digest") is None)
         for name, summarize in (
             ("measured_validity", _measured_validity),
@@ -1666,6 +1706,18 @@ def external_benchmark_measurement_mismatches(
                 except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
                     pass
             mismatches.append(name)
+    # Historical reports may omit this aggregate. A supplied aggregate
+    # requires prediction commitments for every result row.
+    if "semantic_facet_coverage" in report:
+        try:
+            matches = complete_commitments and _same_measurement_summary(
+                _snapshot_prediction(report["semantic_facet_coverage"], persisted=True),
+                _semantic_facet_coverage(rows),
+            )
+        except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+            matches = False
+        if not matches:
+            mismatches.append("semantic_facet_coverage")
     if any("source_anchor_counts" in row for row in rows):
         try:
             observed = _snapshot_prediction(report.get("source_anchor_coverage"), persisted=True)
