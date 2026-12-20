@@ -17560,3 +17560,14 @@ contradictory suite totals. The archive contract check verifies the exact
 17 damage cases. Local verification used malformed and healthy reports and
 the JUnit from 26 passing software cases. These checks did not launch Lean
 or a hosted CI job.
+
+### Bind reviewed TRAIN split coordinates to the occurrence
+
+The existing reviewed relation preparation now checks a split key that
+names an authenticated source version against the admitted occurrence.
+An explicit interval must be the original nonempty half-open range.
+A shifted, reversed, empty or nonnumeric range, or a different verified
+version, cannot produce training masks. Document-only keys and external
+grouping keys retain the existing interpretation. Fictional controls keep
+equivalent labels positive and permit negatives only for explicit
+incompatibility.

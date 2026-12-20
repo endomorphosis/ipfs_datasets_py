@@ -1107,6 +1107,81 @@ def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
         assert report["controlling_authority"] is False
 
 
+@pytest.mark.parametrize("mode", [
+    "exact", "shifted", "different_version", "reversed_range", "empty_range", "nondecimal_range",
+    "document", "named", "opaque", "opaque_range",
+])
+def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pair_case_v4, mode):
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    case = reviewed_pair_clone_v2(reviewed_pair_case_v4)
+    inputs = case["preparation_inputs"]
+    body = inputs["body"]
+    endpoint = body["source_endpoints"][0]
+    declaration = inputs["endpoint_admissions"][endpoint["admission_id"]]["kwargs"]["preparation_inputs"]["declaration"]
+    units = declaration["units"]
+    unit = next(row for row in units if row["unit_id"] == endpoint["unit_id"])
+    version = unit["source_version"]["record_cid"]
+    occurrence = unit["occurrence"]
+    first, last = occurrence["start_char"], occurrence["end_char"]
+    if mode == "shifted":
+        first, last = first + 1, last + 1
+    elif mode == "different_version":
+        version = next(row["source_version"]["record_cid"] for entry in inputs["endpoint_admissions"].values()
+                       for row in entry["kwargs"]["preparation_inputs"]["declaration"]["units"]
+                       if row["source_version"]["record_cid"] != version)
+    elif mode == "opaque":
+        version = "fixture:external-source-coordinate-id"
+    key = f"{version}:{first}:{last}"
+    if mode == "document":
+        key = version
+    elif mode == "named":
+        key = f"{version}:fixture-named-span"
+    elif mode == "reversed_range":
+        key = f"{version}:{last}:{first}"
+    elif mode == "empty_range":
+        key = f"{version}:{first}:{first}"
+    elif mode == "nondecimal_range":
+        key = f"{version}:unknown:{last}"
+    elif mode == "opaque_range":
+        key = "fixture:external-source-coordinate-id:20:10"
+
+    original = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
+    changed = replace(original, examples=tuple(
+        replace(sample, source_span_key=key) if sample.sample_id == endpoint["split_sample_id"] else sample
+        for sample in original.examples))
+    assert changed.guard_result().passed
+    assert all(partition == "train" for partition in changed.assignments.values())
+    split = changed.to_dict()
+    split_pin = subject._digest(split)
+    inputs.update(split_manifest=split, expected_split_manifest_sha256=split_pin)
+    body["split_manifest_sha256"] = split_pin
+    split_id = body["ledger_id"] + ":split"
+    next(row for row in inputs["dependency_manifest"]["artifacts"]
+         if row["artifact_id"] == split_id)["artifact_sha256"] = split_pin
+    case["observed_artifacts"][split_id] = split_pin
+    if mode in ("shifted", "different_version", "reversed_range", "empty_range", "nondecimal_range"):
+        try:
+            _refresh_reviewed_pair_ledger(case, "v4")
+        except ValueError as exc:
+            assert str(exc) == "split source coordinates differ from reviewed endpoint"
+        else:
+            report = reviewed_mask_compile_v4(case)
+            pytest.fail(f"contradictory split coordinates reached the reviewed handoff: "
+                        f"ready={report['reviewed_objective_mask_ready']}, "
+                        f"negative_pairs={report['objective_permitted_negative_pair_count']}")
+    else:
+        _refresh_reviewed_pair_ledger(case, "v4")
+        report = reviewed_mask_compile_v4(case)
+        assert report["reviewed_objective_mask_ready"] is True
+        assert report["objective_positive_mask"] == case["expected_positive_mask"]
+        for row_index, row in enumerate(report["objective_permitted_negative_mask"]):
+            for column, negative in enumerate(row):
+                pair = report["pair_rows"][row_index * len(row) + column]
+                assert negative is (pair["relation"] == "incompatible")
+
+
 @pytest.mark.parametrize("version", ["v2", "v3", "v4"])
 @pytest.mark.parametrize("enrollment", [
     "protected_dependency", "train_dependency", "unrelated_protected",

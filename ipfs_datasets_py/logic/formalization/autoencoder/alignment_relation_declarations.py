@@ -343,6 +343,7 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
     _require(type(copied["endpoint_admissions"]) is dict and 1 <= len(copied["endpoint_admissions"]) <= MAX_TRAIN_ROWS,
              "bounded complete endpoint admission mapping required")
     validated, authors, clocks, artifact_pins = {}, list(value["author_actors"]), set(), {}
+    verified_source_versions = set()
     _require(type(value["author_actors"]) is list and 1 <= len(value["author_actors"]) <= 32,
              "explicit pair declaration author inventory required")
     for actor in value["author_actors"]:
@@ -363,6 +364,7 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
                  "all endpoints need current explicit semantic training permission")
         _require(result["provenance_kind"] == value["provenance_kind"], "endpoint and pair provenance differ")
         declaration = entry["kwargs"]["preparation_inputs"]["declaration"]
+        verified_source_versions.update(unit["source_version"]["record_cid"] for unit in declaration["units"])
         authors.extend(declaration["source_actors"])
         clock = entry["kwargs"]["at_time_utc"]
         _require(declared >= review._time(clock), "pair declaration predates endpoint admission snapshot")
@@ -434,6 +436,19 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
             _require(sample is not None and sample.content_hash == content_hash
                 and sample.lineage_group_id and endpoint["exposure_group"] == sample.lineage_group_id,
                 "endpoint exposure group or exact source differs from split population")
+            # A known source-version CID can enroll a document, a named span,
+            # or an exact half-open range. Check its prefix even if an offered
+            # range cannot be parsed. External grouping keys remain opaque.
+            split_version, separator, span_key = sample.source_span_key.partition(":")
+            if split_version in verified_source_versions:
+                declared_unit = next(row for row in declaration["units"] if row["unit_id"] == unit["unit_id"])
+                version = declared_unit["source_version"]["record_cid"]
+                occurrence = declared_unit["occurrence"]
+                expected_span = (version, occurrence["start_char"], occurrence["end_char"])
+                declares_range = separator and (not span_key or ":" in span_key)
+                _require(split_version == version and (not declares_range or
+                    splits._source_interval(sample.source_span_key) == expected_span),
+                    "split source coordinates differ from reviewed endpoint")
             split_jurisdiction = splits._safe_key(sample.jurisdiction)
             _require(bool(split_jurisdiction) and split_jurisdiction == splits._safe_key(jurisdiction),
                      "split jurisdiction missing or differs from reviewed endpoint")

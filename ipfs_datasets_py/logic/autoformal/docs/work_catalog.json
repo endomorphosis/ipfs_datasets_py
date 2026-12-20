@@ -42737,6 +42737,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-07, LIR-14, LIR-20 and LIR-23. Archived grounding replay, exact held-out judgment roles and fixed Lean JUnit completion. Local software evidence.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 790,
+      "id": "legalir-reviewed-alignment-source-coordinates-20261220",
+      "observed_bytes": 1595,
+      "observed_sha256": "0f51dfa63c18287322daba4ef616020b65e22fcb3c7866cab71975ee5ff8f873",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase4-admitted-masks-5076-lowryYaL/explicit-range-successor/publication-after-bb0a/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-20. Source-version and exact interval identity in reviewed V4 relation preparation and existing masked supervision. Local fictional evidence.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
