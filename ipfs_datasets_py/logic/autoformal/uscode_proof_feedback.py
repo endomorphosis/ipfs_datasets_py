@@ -1642,8 +1642,9 @@ def _load_update_models(path, report, summary, parent, inputs):
 _CLAUSE_MATCHED = "legal-uslm-qualifier-updates/v1"
 
 
-def _clause_controls(stage, comparisons, links, matrix, *, compact=False):
+def _clause_controls(stage, comparisons, links, matrix, *, compact=False, project_guard=False):
     """Bind training-only choices to actual finite observations and the checked lexical inventory."""
+    require(type(project_guard) is bool, "invalid guard projection switch")
     choices, certificates, seen = [], {}, {}
     for row in stage:
         key = row["id"]
@@ -1655,8 +1656,17 @@ def _clause_controls(stage, comparisons, links, matrix, *, compact=False):
                 sha(("\t".join([key, *fields])+"\n").encode()) == link["record_sha256"]
                 and all(link["links"][profile] == list(typ) for profile in ("shared", "independent")),
                 "unbound training clause")
+        # Bind the *source* term first. The projection deliberately omits
+        # two wording choices and is not an identity for an archived row.
+        item = row
+        if project_guard:
+            item = dict(row, term=pairs.project_guard_clause(row["term"]))
         contrasts = []
         for changed in pairs._changed_clause(fields):
+            if project_guard and changed[-1] == "PN":
+                # Negative permission isn't in the projected grammar. Use
+                # obligation as the rival, with its own active separation.
+                changed[5], changed[-1] = "shall", "O"
             other = pairs.clause_term(changed)
             rival = (changed[0], changed[-1])
             if (typ, rival) not in seen:
@@ -1667,14 +1677,23 @@ def _clause_controls(stage, comparisons, links, matrix, *, compact=False):
             contrasts.append({**seen[typ, rival], "term": other, "rival_mode": changed[-1],
                               "rival_qualifier": changed[0], "changed_roles": [j for j in range(8)
                                                                           if fields[j] != changed[j]]})
+            if project_guard:
+                projection = pairs.project_guard_clause(other)
+                require(projection != item["term"], "spelling-only rival")
+                contrasts[-1]["projection"] = projection
         certificates[key] = {"row_sha256": sha(wire(row)), "observations": contrasts}
+        if project_guard:
+            certificates[key]["projection"] = item["term"]
         for direction in ("encode", "decode"):
             forward = direction == "encode"
-            sample = pairs._clause_pair(row, direction, compact=compact)
-            _, table = pairs._clause_stream(row["wording"] if forward else row["term"], direction, compact=compact)
+            sample = pairs._clause_pair(item, direction, compact=compact)
+            _, table = pairs._clause_stream(item["wording"] if forward else item["term"], direction, compact=compact)
             rejected = []
             for contrast in contrasts:
-                value = contrast["term"] if forward else pairs.clause_prose(contrast["term"])
+                if forward:
+                    value = contrast["projection" if project_guard else "term"]
+                else:
+                    value = pairs.clause_prose(contrast["term"])
                 tokens, _ = pairs._clause_stream(value, "decode" if forward else "encode", compact=compact,
                                                 inputs={v: k for k, v in table.items()})
                 require(pairs._clause_output(tokens.split(), direction, table) == value,
