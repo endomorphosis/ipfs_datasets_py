@@ -54,3 +54,4 @@ import IPFSLogic.USCode.ModalMeaning
 import IPFSLogic.USCode.RuleBridge
 import IPFSLogic.USCode.RuleWitness
 import IPFSLogic.USCode.Pointer
+import IPFSLogic.DCECFormula
