@@ -1,4 +1,4 @@
-"""Explicit, idle-only reconciliation to an already selected disk policy.
+"""Explicit, idle-only reconciliation of an existing disk ledger.
 
 The default is a read-only plan. No reservation object is constructed, no
 scheduler lease is acquired, and no retained record is released or rewritten.
@@ -12,6 +12,10 @@ The filesystem census is cooperative and point-in-time, not an atomic global
 snapshot. A successful migration grants no workload admission. Any error once
 replacement is attempted requires inspecting durable state; do not blindly
 retry or claim rollback. All paths and scheduler state must already exist.
+
+Root rebinding requires independently selected old and replacement identities
+for one recreated directory on the same device. Only that root identity may
+change. It preserves every promise even if current capacity is insufficient.
 """
 from __future__ import annotations
 
@@ -303,20 +307,28 @@ def _retired(ledger):
               "storage_capacity_original_group_present")
 
 
-def _census(paths, ledger, new_limit):
+def _census(paths, ledger, new_limit, *, require_capacity=True):
     inventory = resources._inventory(paths)
     observed = _integer(inventory["apparent_bytes"], "storage_capacity_inventory_bytes", minimum=0)
     outstanding = sum(row["storage_bytes"] for row in ledger["reservations"].values()
                       if row["status"] != "released")
     free = min(resources.shutil.disk_usage(root).free for root in paths)
     _integer(free, "storage_capacity_filesystem_free", minimum=0)
-    _need(observed + outstanding <= new_limit, "storage_capacity_target_insufficient")
-    _need(free >= outstanding, "storage_capacity_filesystem_free_insufficient")
-    return {"observed_apparent_bytes": observed,
+    if require_capacity:
+        _need(observed + outstanding <= new_limit, "storage_capacity_target_insufficient")
+        _need(free >= outstanding, "storage_capacity_filesystem_free_insufficient")
+    accounting = {"observed_apparent_bytes": observed,
         "outstanding_full_reservations_bytes": outstanding, "additional_requested_bytes": 0,
         "charged_bytes": observed + outstanding, "limit_bytes": new_limit,
         "minimum_filesystem_free_bytes": free, "inventory": deepcopy(inventory),
         "scope": "named_roots_only_apparent_bytes", "admitted": False}
+    if not require_capacity:
+        accounting.update(
+            storage_capacity_exceeded=observed + outstanding > new_limit,
+            storage_capacity_deficit_bytes=max(0, observed + outstanding - new_limit),
+            filesystem_free_insufficient=free < outstanding,
+            filesystem_free_deficit_bytes=max(0, outstanding - free))
+    return accounting
 
 
 @contextmanager
@@ -399,17 +411,57 @@ def expand_storage_capacity(ledger_path, *, roots, expected_ledger_sha256,
     refuses live scheduler activity too; it never recovers stale state.
     The returned successor hash is a prediction until a durable apply succeeds.
     """
+    _need(_integer(previous_limit_bytes, "storage_capacity_previous_limit")
+          < _integer(new_limit_bytes, "storage_capacity_requested_target"),
+          "storage_capacity_explicit_increase_required")
+    _need(new_limit_bytes >= _integer(expected_backend_limit_bytes, "storage_capacity_expected_backend_limit"),
+          "storage_capacity_selected_policy_downgrade_refused")
+    return _reconcile_storage(ledger_path, roots=roots, expected_ledger_sha256=expected_ledger_sha256,
+        previous_limit_bytes=previous_limit_bytes, new_limit_bytes=new_limit_bytes,
+        expected_backend_limit_bytes=expected_backend_limit_bytes, scheduler_state_path=scheduler_state_path,
+        expected_scheduler_policy_sha256=expected_scheduler_policy_sha256,
+        expected_source_pins=expected_source_pins, backup_path=backup_path, apply=apply)
+
+
+def rebind_recreated_storage_root(ledger_path, *, roots, recorded_root, replacement_root,
+        expected_ledger_sha256, expected_limit_bytes, scheduler_state_path,
+        expected_scheduler_policy_sha256, expected_source_pins, backup_path=None, apply=False):
+    """Plan or apply an explicit replacement of one lost root's inode.
+
+    The operator supplies old and replacement identities for the same absolute
+    path and device. A plan is read-only. Apply requires the same idle policy,
+    exact source and ledger pins, and exact sibling backup as capacity expansion.
+    Limits, reservation rows and historical attempt identities are preserved.
+    Capacity deficits are reported without granting or reserving resources.
+    """
+    def root_pin(value):
+        _need(type(value) is dict and set(value) == {"path", "device", "inode"},
+              "storage_capacity_typed_root_identity")
+        path = _path(value["path"])
+        _need(type(value["path"]) is str, "storage_capacity_typed_root_identity")
+        return {"path": str(path),
+                "device": _integer(value["device"], "storage_capacity_root_device", minimum=0),
+                "inode": _integer(value["inode"], "storage_capacity_root_inode")}
+
+    previous, replacement = root_pin(recorded_root), root_pin(replacement_root)
+    _need(previous["path"] == replacement["path"] and previous["device"] == replacement["device"],
+          "storage_capacity_same_root_path_and_device_required")
+    _need(previous["inode"] != replacement["inode"], "storage_capacity_distinct_replacement_inode_required")
+    _integer(expected_limit_bytes, "storage_capacity_expected_limit")
+    return _reconcile_storage(ledger_path, roots=roots, expected_ledger_sha256=expected_ledger_sha256,
+        previous_limit_bytes=expected_limit_bytes, new_limit_bytes=expected_limit_bytes,
+        expected_backend_limit_bytes=resources.MAX_STORAGE_BYTES, scheduler_state_path=scheduler_state_path,
+        expected_scheduler_policy_sha256=expected_scheduler_policy_sha256, expected_source_pins=expected_source_pins,
+        backup_path=backup_path, apply=apply, root_replacement=(previous, replacement))
+
+
+def _reconcile_storage(ledger_path, *, roots, expected_ledger_sha256,
+        previous_limit_bytes, new_limit_bytes, expected_backend_limit_bytes, scheduler_state_path,
+        expected_scheduler_policy_sha256, expected_source_pins, backup_path, apply, root_replacement=None):
     _need(type(apply) is bool, "storage_capacity_explicit_apply_bool")
-    _integer(previous_limit_bytes, "storage_capacity_previous_limit")
-    _integer(new_limit_bytes, "storage_capacity_requested_target")
-    _integer(expected_backend_limit_bytes, "storage_capacity_expected_backend_limit")
     _need(type(resources.MAX_STORAGE_BYTES) is int
           and resources.MAX_STORAGE_BYTES == expected_backend_limit_bytes,
           "storage_capacity_backend_policy_changed")
-    _need(previous_limit_bytes < new_limit_bytes,
-          "storage_capacity_explicit_increase_required")
-    _need(new_limit_bytes >= expected_backend_limit_bytes,
-          "storage_capacity_selected_policy_downgrade_refused")
     _need(type(expected_ledger_sha256) is str and _SHA.fullmatch(expected_ledger_sha256),
           "storage_capacity_exact_ledger_sha256")
     path, scheduler_path = _path(ledger_path), _path(scheduler_state_path)
@@ -425,9 +477,17 @@ def expand_storage_capacity(ledger_path, *, roots, expected_ledger_sha256,
             "storage_capacity_unused_sibling_backup_required")
     _sources(expected_source_pins)
     expected_source_pins = deepcopy(expected_source_pins)
-    backend_ready = type(resources.MAX_STORAGE_BYTES) is int and resources.MAX_STORAGE_BYTES == new_limit_bytes
+    rebinding = root_replacement is not None
+    backend_ready = rebinding or resources.MAX_STORAGE_BYTES == new_limit_bytes
     _need(not apply or backend_ready, "storage_capacity_target_backend_required")
     paths, identities = _roots(roots)
+    previous_identities = identities
+    changed_field = "limit_bytes"
+    if rebinding:
+        previous, replacement = root_replacement
+        _need(replacement in identities, "storage_capacity_replacement_root_changed")
+        previous_identities = [previous if identity == replacement else identity for identity in identities]
+        changed_field = "roots"
     # The genuine public facade validates the stored typed policy. Opening it
     # creates no resource allocation and does not reconfigure any policy.
     # Require its sibling lock before opening so even planning creates no file.
@@ -461,11 +521,11 @@ def expand_storage_capacity(ledger_path, *, roots, expected_ledger_sha256,
             original_raw, original_identity = _read_file(path, resources.MAX_LEDGER_BYTES)
             _need(hashlib.sha256(original_raw).hexdigest() == expected_ledger_sha256,
                   "storage_capacity_ledger_preimage_changed")
-            ledger = _ledger(original_raw, identities, previous_limit_bytes)
+            ledger = _ledger(original_raw, previous_identities, previous_limit_bytes)
             original_decoded_sha256 = _digest(ledger)
-            preserved = {key: deepcopy(value) for key, value in ledger.items() if key != "limit_bytes"}
+            preserved = {key: deepcopy(value) for key, value in ledger.items() if key != changed_field}
             successor = deepcopy(ledger)
-            successor["limit_bytes"] = new_limit_bytes
+            successor[changed_field] = deepcopy(identities) if rebinding else new_limit_bytes
             successor_raw = _canonical(successor) + b"\n"
             outcome_digests["successor"] = hashlib.sha256(successor_raw).hexdigest()
             _need(len(successor_raw) <= resources.MAX_LEDGER_BYTES, "storage_capacity_successor_byte_bound")
@@ -477,7 +537,7 @@ def expand_storage_capacity(ledger_path, *, roots, expected_ledger_sha256,
                 _need(type(resources.MAX_STORAGE_BYTES) is int
                       and resources.MAX_STORAGE_BYTES == expected_backend_limit_bytes,
                       "storage_capacity_backend_policy_changed")
-                _need(not apply or resources.MAX_STORAGE_BYTES == new_limit_bytes,
+                _need(rebinding or not apply or resources.MAX_STORAGE_BYTES == new_limit_bytes,
                       "storage_capacity_target_backend_changed")
                 _need(_roots(paths)[1] == identities, "storage_capacity_roots_changed")
                 current_raw, current_identity = _read_file(path, resources.MAX_LEDGER_BYTES)
@@ -490,13 +550,18 @@ def expand_storage_capacity(ledger_path, *, roots, expected_ledger_sha256,
                 _retired(ledger)
 
             unchanged()
-            first = _census(paths, ledger, new_limit_bytes)
+            def census():
+                if rebinding:
+                    return _census(paths, ledger, new_limit_bytes, require_capacity=False)
+                return _census(paths, ledger, new_limit_bytes)
+
+            first = census()
             unchanged()
             backup_pin = _backup(backup, original_raw) if apply else None
             unchanged()
-            final = _census(paths, ledger, new_limit_bytes)
+            final = census()
             unchanged()
-            _need({key: value for key, value in successor.items() if key != "limit_bytes"} == preserved,
+            _need({key: value for key, value in successor.items() if key != changed_field} == preserved,
                   "storage_capacity_preserved_state_changed")
             report = {"schema": "explicit-idle-disk-capacity-expansion/v1", "applied": False,
                 "status": "ready_explicit_apply" if backend_ready else "plan_requires_target_backend",
@@ -515,6 +580,10 @@ def expand_storage_capacity(ledger_path, *, roots, expected_ledger_sha256,
                 "reservation_records_changed": False, "scheduler_state_changed": False,
                 "outputs_deleted": False, "atomic_global_snapshot": False,
                 "continuous_custody_proved": False, "actual_postwrite_capacity_census_required": bool(apply)}
+            if rebinding:
+                report.update(schema="explicit-idle-storage-root-rebind/v1",
+                    recorded_root=deepcopy(previous), replacement_root=deepcopy(replacement))
+                del report["target_backend_aligned"]
             if apply:
                 _replace(path, successor_raw, outcome)
                 written_raw, _ = _read_file(path, resources.MAX_LEDGER_BYTES)
@@ -528,5 +597,5 @@ def expand_storage_capacity(ledger_path, *, roots, expected_ledger_sha256,
             return report
 
 
-__all__ = ["expand_storage_capacity", "StorageCapacityExpansionError",
+__all__ = ["expand_storage_capacity", "rebind_recreated_storage_root", "StorageCapacityExpansionError",
            "StorageCapacityWriteOutcomeUnknown"]

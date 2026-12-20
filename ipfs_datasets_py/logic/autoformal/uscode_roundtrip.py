@@ -12841,7 +12841,87 @@ def main : IO Unit := do
                 locations=locations,reader=reader,expected=b"".join(actual),message="checked reference interpretations\n")
 
 
-def _citation_reader(module, *, finite=False):
+_PRINTED_USC = r"""namespace USCodePrinted
+set_option autoImplicit false
+
+structure Mention where
+  first : Nat
+  stop : Nat
+  title : String
+  sectionId : String
+  subdivisions : List String
+  see : Bool
+  etSeq : Bool
+
+def Mention.tokens (m : Mention) : List String :=
+  ["["] ++ (if m.see then ["see "] else []) ++ [m.title, " U.S.C. ", m.sectionId] ++
+  m.subdivisions.flatMap (fun k => ["(", k, ")"]) ++
+  (if m.etSeq then [" et seq."] else []) ++ ["]"]
+
+def Mention.atSource (m : Mention) := (m.first, m.stop, m.tokens)
+
+def Mention.sliceOf {α : Type} (m : Mention) (w : List α) :=
+  (w.drop m.first).take (m.stop - m.first)
+
+def Mention.matchesText {α : Type} [DecidableEq α] (m : Mention)
+    (w : List α) (decode : String → List α) : Bool :=
+  decide (m.first < m.stop ∧ m.stop ≤ w.length ∧ m.sliceOf w = m.tokens.flatMap decode)
+
+theorem matched {α : Type} [DecidableEq α] (m : Mention) (w : List α)
+    (decode : String → List α) (checked : m.matchesText w decode = true) :
+    m.first < m.stop ∧ m.stop ≤ w.length ∧ m.sliceOf w = m.tokens.flatMap decode :=
+  of_decide_eq_true checked
+
+end USCodePrinted
+#print axioms USCodePrinted.matched
+"""
+
+
+def _printed_usc_library():
+    """The reader instantiates the checked slice comparison with Unicode characters."""
+    return dict(module="USCodePrinted", source="import USCode\n"+_PRINTED_USC,
+                paths={"USCodePrinted.matched":"USCodePrinted.lean"})
+
+
+def _printed_usc_marks(text, references):
+    """Render typed fields and independently tokenize the exact printed spellings."""
+    def literal_list(parts):
+        return "["+", ".join(map(_list_literal, parts))+"]"
+
+    marks, expected, cells = [], [], [len(references)]
+    for ref in references:
+        first, stop = ref["span"]
+        title, section, parts = ref["title"], ref["section"], ref["subdivisions"]
+        see, series = str(ref["see"]).lower(), str(ref["et_seq"]).lower()
+        marks.append(f"⟨{first}, {stop}, {_list_literal(title)}, {_list_literal(section)}, "
+                     f"{literal_list(parts)}, {see}, {series}⟩")
+        raw = text[first:stop]
+        tokens = [s for s in re.split(r"(\[|\]|(?<=\[)see | U\.S\.C\. | et seq\.|\(|\))", raw) if s]
+        expected.append(f"({first}, {stop}, {literal_list(tokens)})")
+        cells.extend([first, stop, *ref["utf8_span"], title, section, ".".join(parts), see, series, raw])
+    declaration = "def marks : List USCodePrinted.Mention := ["+", ".join(marks)+"]"
+    proof = ("theorem printed : marks.map USCodePrinted.Mention.atSource = ["
+             +", ".join(expected)+"] := rfl")
+    return declaration, proof, cells
+
+
+_PRINTED_READBACK = r"""      let chars := p.words.toList
+      let mut cursor := 0
+      cells := cells ++ [toString marks.length]
+      for m in marks do
+        unless cursor ≤ m.first && m.matchesText chars String.toList do
+          throw (IO.userError "printed reference disagrees with compiled wording")
+        let left := (String.ofList (chars.take m.first)).utf8ByteSize
+        let raw := String.ofList (m.sliceOf chars)
+        cells := cells ++ [toString m.first, toString m.stop, toString left,
+                         toString (left + raw.utf8ByteSize), m.title, m.sectionId,
+                         String.intercalate "." m.subdivisions, toString m.see, toString m.etSeq, raw]
+        cursor := m.stop
+"""
+
+
+def _citation_reader(module, *, finite=False, bracketed_usc=False):
+    require(type(bracketed_usc) is bool and (not bracketed_usc or finite), "invalid printed references")
     reader = "import "+module+"\nopen "+module+r"""
 open USCodeReferences
 set_option autoImplicit false
@@ -12861,6 +12941,10 @@ def main : IO Unit := do
 """
 
 
+    if bracketed_usc:
+        reader = (reader.replace("for (key,p) in packets", "for (key,p,marks) in packets")
+                  .replace("      h.putStrLn", _PRINTED_READBACK+"      h.putStrLn")
+                  .replace("checked scoped references", "checked finite predicates and printed references"))
     if finite:
         return (reader.replace("open USCodeReferences","open USCodeFinite")
                 .replace("l.spelling, l.label","l.subject, l.predicate").replace("l.loc)","l.form)")
@@ -12872,11 +12956,11 @@ def _citation_unit(rows,number,*,strategies=False,recipe="reuse"):
     return _site_unit(rows,number,strategies=strategies,recipe=recipe,finite=False)
 
 
-def _finite_unit(rows,number,*,strategies=False,recipe="reuse"):
-    return _site_unit(rows,number,strategies=strategies,recipe=recipe,finite=True)
+def _finite_unit(rows,number,*,strategies=False,recipe="reuse",bracketed_usc=False):
+    return _site_unit(rows,number,strategies=strategies,recipe=recipe,finite=True,bracketed_usc=bracketed_usc)
 
 
-def _site_unit(rows,number,*,strategies,recipe,finite):
+def _site_unit(rows,number,*,strategies,recipe,finite,bracketed_usc=False):
     """The reading families and applicability hypotheses remain indexed by use.
 
     The only unconditional statement about the source here is preservation
@@ -12884,11 +12968,17 @@ def _site_unit(rows,number,*,strategies,recipe,finite):
     """
     from . import uscode_definitions as d, legal_relational_contrast as contrast
 
+    require(type(bracketed_usc) is bool and (not bracketed_usc or finite), "invalid site module")
     if finite:
         profile,base = "finite","USCodeFinite"
         bodies,choices = _FINITE_BODIES,contrast._FINITE_CHOICES
         inspect,parse,sites = inspect_finite_prediction,parse_finite_term,source.finite_sites
         message = "checked finite predicates\n"
+        if bracketed_usc:
+            from functools import partial
+            sites = partial(sites, bracketed_usc=True)
+            inspect = partial(inspect, bracketed_usc=True)
+            message = "checked finite predicates and printed references\n"
         target = ["theorem translated {E : Type} (i : USCodeModal.Context E) (e : E) (t j : Nat) (l : Link) (v : View) :",
                   "    emitted.offers j l v i e t ↔ AtSite emitted.links j l ∧ v ∈ l.role.views ∧ Sentence v i t :=",
                   "  lifted emitted j l v i e t"]
@@ -12902,8 +12992,10 @@ def _site_unit(rows,number,*,strategies,recipe,finite):
                   "  lifted emitted j l v i t"]
     require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 256
             and recipe in bodies and type(strategies) is bool, "invalid site module")
-    module = f"{base}{number:04d}"
-    lines = ["import USCode","import "+base,"namespace "+module,
+    suffix = "Printed" if bracketed_usc else ""
+    module = f"{base}{suffix}{number:04d}"
+    extra_import = ["import USCodePrinted"] if bracketed_usc else []
+    lines = ["import USCode","import "+base,*extra_import,"namespace "+module,
              "open "+base+" LegalRelationalAstPreservation",
              "set_option autoImplicit false"]
     seen, paths, packets, locs, observed = set(), {}, [], [], []
@@ -12915,8 +13007,8 @@ def _site_unit(rows,number,*,strategies,recipe,finite):
                 and re.fullmatch(r"usc[0-9]{2}[aA]?\.xml:[0-9]+:[0-9]+",key)
                 and site["owner"] and site["text_sha256"]==row["source_sha256"]==sha(text.encode())
                 and site["stop"] == site["offset"]+len(text) and text==site["text"]
-                and analysis==site["analysis"] and inspect(text,term)["supported"],
-                "unbound "+profile+" declaration")
+                and analysis==site["analysis"] and (not bracketed_usc or wire(analysis)==wire(site["analysis"]))
+                and inspect(text,term)["supported"], "unbound "+profile+" declaration")
         seen.add(key)
         ns = "Local"+sha(wire([key,term]))
         declaration = "def emitted : Packet := "+re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
@@ -12928,6 +13020,10 @@ def _site_unit(rows,number,*,strategies,recipe,finite):
             views = choices[e[3]]
             cells.extend((*e,",".join(views)))
             options.append("["+", ".join("."+x for x in views)+"]")
+        if bracketed_usc:
+            refs = analysis["references"]
+            marks, printed, fields = _printed_usc_marks(text, refs)
+            cells.extend(fields)
         expected = d._tsv(*cells,tail,text)
         observed.append(expected)
         locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=site["text_sha256"],
@@ -12936,6 +13032,10 @@ def _site_unit(rows,number,*,strategies,recipe,finite):
         lines.extend(["theorem options : emitted.links.map (fun l => l.role.views) = ["+", ".join(options)+"] := rfl",
                       *target])
         names = ["options","translated"]
+        if bracketed_usc:
+            locs[-1].update(references=len(refs), open_series=sum(r["et_seq"] for r in refs))
+            lines.extend([marks, printed])
+            names.append("printed")
         for k,body in bodies.items():
             if strategies or k==recipe:
                 names.append(k)
@@ -12945,10 +13045,14 @@ def _site_unit(rows,number,*,strategies,recipe,finite):
             theorem = module+"."+ns+"."+k
             paths[theorem] = module+".lean"
             lines.append("#print axioms "+theorem)
-        packets.append("("+_list_literal(key)+", "+ns+".emitted)")
-    lines.extend(["def packets : Array (String × Packet) := #["+",\n  ".join(packets)+"]","end "+module,""])
-    require(len(paths)==len(rows)*(2+(len(bodies) if strategies else 1)), "missing reference checks")
-    return dict(module=module,source="\n".join(lines),paths=paths,reader=_citation_reader(module,finite=finite),
+        extra = ", "+ns+".marks" if bracketed_usc else ""
+        packets.append("("+_list_literal(key)+", "+ns+".emitted"+extra+")")
+    entry = "String × Packet"+(" × List USCodePrinted.Mention" if bracketed_usc else "")
+    lines.extend(["def packets : Array ("+entry+") := #["+",\n  ".join(packets)+"]","end "+module,""])
+    checks = 2 + int(bracketed_usc) + (len(bodies) if strategies else 1)
+    require(len(paths)==len(rows)*checks, "missing reference checks")
+    return dict(module=module,source="\n".join(lines),paths=paths,
+                reader=_citation_reader(module,finite=finite,bracketed_usc=bracketed_usc),
                 expected=b"".join(observed),locations=locs,message=message)
 
 

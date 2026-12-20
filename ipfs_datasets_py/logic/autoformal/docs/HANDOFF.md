@@ -1,5 +1,25 @@
 # Current handoff
 
+## Printed citations and finite verb readings
+
+The [occurrence check](guides/uscode_source_coordinates.md#check-printed-references-against-the-xml-and-lean)
+joins the finite residual to 3,716 predicate frames and 2,173 printed
+references across 1,755 passages. Replaying the inventory on the merged
+checkout preserved both files and the 18 planned Lean sources byte for
+byte by digest. The five-row installed-Lean probe checked literal
+recovery and rejected four substitutions. That probe used a small
+standalone projection. Count the full imported proof run only after
+the new receipt and independent replay succeed.
+
+The [copy ID experiment](TRAINING_HISTORY.md#renumbering-copied-words)
+improved robustness on the previously seen residual. On new fictional
+examples, the model often reconstructed the entire sentence while
+dropping negation in its role tags. Keep both updates experimental.
+The next comparison should vary negation and status constructions
+within each TRAIN group and preserve the source-based check. No
+review, training permission or governing address follows from these
+occurrences.
+
 ## Check predicate labels even when every word comes back
 
 The [printed-reference pass](guides/uscode_source_coordinates.md#read-finite-predicates-around-printed-us-code-references)
@@ -16173,3 +16193,73 @@ precedent out of the existing retrieval selection at its recorded effective
 boundary. Local controls cover both dates before, on and after the transition,
 with existing conservative handling for undated links. The cases use
 fictional records.
+
+### Rebind an explicitly selected recreated validation storage root
+
+The existing storage administrator can now plan an inode rebind for a
+recreated directory on the same path and device. An explicit apply checks
+the old and replacement pins, the idle scheduler and stopped owner groups.
+It saves the exact original ledger before changing the single root identity.
+All reservations and attempt history remain charged. Remaining capacity
+shortfalls are reported and still prevent ordinary admission. The local
+storage cohorts passed 316 checks. A read-only check on the current host
+refused while the scheduler was active and left the ledger byte-identical.
+
+Four existing local workflow cases passed on installed AArch64 Lean 4.34.1.
+The owner recorded five version queries and ten compiler calls, six accepted
+axiom-free propositions, three expected type errors and a proof-dependency
+refusal after compilation. The compiler processes and Source lease closed.
+The run used fictional fixtures.
+
+Positive proof feedback for a human-reviewed source now refuses an explicitly
+fixture-only result even when the receipt has a Native toolchain identity.
+The focused tests cover both initial projection and matching an older saved
+positive record. They use fictional packets and preserve the all-fixture path.
+
+A model-free replay matched all 34 retained fields of the saved Qwen
+comparison. Each arm kept three enrolled cases and reproduced zero complete
+exact outputs. Source-only rows stopped at the output limit, and rows with
+reviewed TRAIN context stopped at the time limit. The retained cohort is
+fictional. This adds no new model run or checkpoint transition.
+
+### Qualify all ten generic Native Lean workflow cases locally
+
+AArch64 Lean 4.34.1 passed all ten generic kernel workflow cases locally
+across three exact recorded selections. The 56 native calls covered toolchain
+identity, declaration and proposition checks, allowed proof dependencies,
+expected Lean type failures, complete registry audit and proof-cache reuse.
+All Source leases and native processes closed. The earlier registry run was
+retained. The five registry and policy cases were run again after the imported
+proof-feedback owner changed, so every executed role from the three selected
+receipts matches the published source. These checks qualify fictional CI
+fixtures. Independent statutory review and corpus admission remain pending.
+
+### Validate claimed viewer provenance when the schema tag is absent
+
+V4 release validation checks any viewer row that asserts source provenance
+against the full corpus-record contract, including rows without a schema
+tag. The established minimal legacy projections remain readable and
+selected statutory rows require the supported version and their independently
+reviewed source pins. The 28 source-only viewer and projection controls
+passed, including the three reproduced omissions.
+
+### Preserve CUDA memory pressure in failure custody
+
+The reviewed CUDA child reports its existing memory-headroom refusal over
+the original private callback, after any entered budget has closed. The
+parent validates the frame against the original child, request and active
+lease. The ordinary failure receipt records the specific observation
+after the original child has been reaped. CPU and mismatched callbacks
+cannot supply this observation. The report grants no scheduler authority.
+Ten focused controls passed after five failures on the unchanged source.
+The wider local cohort recorded 127 passes and one dependency-prefix
+failure reproduced on the unchanged source.
+
+### Keep opaque citation locators distinct in benchmark scoring
+
+The external benchmark preserves printed dot, hyphen and slash separators
+between digits in opaque citation labels. Two different printed locators
+can require separate anchors even when they use the same source span.
+Saved repeated-label results remain replayable when their original
+anchors identify one consistent locator. The 532 benchmark and downstream
+software cases passed, including six focused locator controls.

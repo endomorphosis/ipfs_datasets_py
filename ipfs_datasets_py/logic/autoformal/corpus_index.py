@@ -4712,7 +4712,112 @@ def _scope_location(site,ctx):
     return text,start,body
 
 
-def _finite_scope_links(site,ctx,edges,totals):
+def _printed_finite_links(site, ctx, addresses, archive_sha256, totals):
+    """Join printed locators to XML anchors by occurrence without extending a target.
+
+    The view inside the brackets excludes "see " and " et seq.". A span
+    or address mismatch remains a separate observation, including a USLM
+    target that covers only the prefix of a printed number. Agreement
+    neither chooses an XML node nor identifies a rule in force.
+    """
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, sha, wire
+
+    require(all(type(site.get(k)) is int for k in ("block", "node", "owner", "offset", "stop"))
+            and type(site.get("position")) is list and len(site["position"]) == 2
+            and all(type(i) is int for i in site["position"]), "invalid printed coordinates")
+    text, start, row = _scope_location(site, ctx)
+    require(site["id"] == f'{ctx.key}:{start}' and site["status"] == "hypothesis"
+            and site["owner"]
+            and start >= 0 and site["stop"] == start + len(site["text"]) <= len(text),
+            "foreign printed hypothesis")
+    analysis = u.finite_sites(site["text"], kind=site["kind"], flags=site["flags"], bracketed_usc=True)
+    require(analysis and analysis["status"] == "hypothesis" and wire(analysis) == wire(site["analysis"]),
+            "different printed pointers")
+    block = _block_links(ctx, addresses, {}, [], archive_sha256)
+    # A consumer may edit one result while the generator is still using the
+    # same address book for later blocks. Each occurrence owns its rows.
+    xml = [dict(link, destinations=[list(node) for node in link["destinations"]])
+           for link in (block["references"] if block else ())
+           if link["range"][0] < site["stop"] and link["range"][1] > start]
+    printed = []
+    for p in analysis["references"]:
+        lo, hi = (start+i for i in p["span"])
+        a = lo + 1 + (len("see ") if p["see"] else 0)
+        b = hi - 1 - (len(" et seq.") if p["et_seq"] else 0)
+        identifier = "/us/usc/t"+p["title"]+"/s"+p["section"]+"".join("/"+k for k in p["subdivisions"])
+        hits = [i for i,link in enumerate(xml) if link["range"][0] < hi and lo < link["range"][1]]
+        if len(hits) != 1:
+            status = "ambiguous" if hits else "absent"
+        else:
+            link = xml[hits[0]]
+            if link["range"] != [a,b]:
+                status = "partial"
+            else:
+                status = "concordant" if link["target"] == identifier else "different_target"
+                if status == "concordant":
+                    totals["printed_node:"+link["status"]] += 1
+        totals["printed_xml:"+status] += 1
+        printed.append(dict(pointer=p, bracket=d._span(text,lo,hi), label=d._span(text,a,b),
+                            identifier=identifier, xml=hits, status=status))
+    # Only the address lane is populated here. Keep dependencies on definitions open.
+    evidence = dict(xml=xml, printed=printed, source_sha256=sha(wire([archive_sha256,ctx.member,ctx.path,row])),
+                    site_sha256=sha(wire(site)), definition_search_performed=False)
+    edges = dict(references=xml, mention_candidates=[])
+    links = _finite_scope_links(site,ctx,edges,totals,printed_context=sha(wire(evidence)))
+    return dict(id=site["id"], links=links, **evidence, **_USLM_LIMITS)
+
+
+def printed_finite_links(directory, *, inventory, coverage, crosswalk, counts):
+    """Revisit the finite residual on the pinned body, inventory and physical crosswalk.
+
+    Exhaust the generator for whole-population checks. No pair, label or
+    training eligibility is issued. Each frame records both the XML link
+    observations and the spelling and offsets a Lean reader can recover.
+    """
+    from collections import Counter
+    from pathlib import Path
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    require(not counts, "fresh printed counts required")
+    root = custody._canonical(Path(inventory).absolute(),directory=True)
+    books = d._pinned_json(custody._canonical(Path(directory).absolute()/"corpus/books.json"),
+                           u._PUBLIC_BOOKS_SHA256)
+    manifest = u.open_inventory(root, manifest_sha256=books["inventory_sha256"])
+    require(manifest["archive_sha256"] == books["archive_sha256"], "foreign printed inventory")
+    for entry in manifest["members"]:
+        custody._canonical(root/(entry["member"]+".jsonl"))
+    census = Counter()
+    pending = [site for site in finite_sources(directory,coverage=coverage,crosswalk=crosswalk,
+                                               counts=census,bracketed_usc=True)
+               if site["status"] == "hypothesis"]
+    require(len(pending) == census["hypothesis"] == len({s["id"] for s in pending}) > 0
+            and all(s["parent"] is not None for s in pending), "unbound printed population")
+    addresses = _addresses(root,manifest,u)
+    totals = Counter()
+    pos = 0
+    for entry in manifest["members"]:
+        for ctx in u.contexts(root,entry):
+            totals["inventory_blocks"] += 1
+            while pos < len(pending):
+                site = pending[pos]
+                if (site["member"],site["block"]) != (ctx.member,ctx.row["block"]):
+                    break
+                result = _printed_finite_links(site,ctx,addresses,manifest["archive_sha256"],totals)
+                totals["physical:"+site["parent"]["result"]] += 1
+                totals["printed_references"] += len(result["printed"])
+                pos += 1
+                yield site, result
+    require(pos == len(pending) and totals["inventory_blocks"] == census["blocks"]
+            and totals["predicate_sites"] == census["links"]
+            and totals["printed_references"] == census["printed_usc"], "incomplete printed population")
+    counts.update(census)
+    counts.update(totals)
+
+
+def _finite_scope_links(site,ctx,edges,totals,*,printed_context=None):
     """Bind every printed operator without selecting its actor or semantic argument.
 
     Offsets in the output are relative to the whole printed block. A
@@ -4723,7 +4828,9 @@ def _finite_scope_links(site,ctx,edges,totals):
     from .uscode_uslm import require, wire, sha
 
     text,start,body = _scope_location(site,ctx)
-    require(site["analysis"]==u.finite_sites(site["text"],kind=site["kind"],flags=site["flags"])
+    expected = u.finite_sites(site["text"], kind=site["kind"], flags=site["flags"],
+                              bracketed_usc=printed_context is not None)
+    require(expected and wire(site["analysis"])==wire(expected)
             and site["analysis"]["status"]=="hypothesis" and site["text_sha256"]==sha(site["text"].encode())
             and sha(text.encode())==body["sha256"], "different verb analysis")
     result = []
@@ -4744,9 +4851,12 @@ def _finite_scope_links(site,ctx,edges,totals):
                            site_with_address=int(any(refs.values()))))
         subject = "verb"+sha(wire([site["id"],j,site["text_sha256"]]))
         anchor = dict(position=site["position"],node=body["node"],member=ctx.member,owner=body["owner"],site=j)
+        context = [site["id"],ranges,mentions,refs,sorted(evidence)]
+        if printed_context is not None:
+            context.append(printed_context)
         slots = dict(anchor="a"+sha(wire(anchor)),block="b"+body["sha256"],
                      complement="p"+sha(wire(spans["following"])),
-                     context="c"+sha(wire([site["id"],ranges,mentions,refs,sorted(evidence)])),
+                     context="c"+sha(wire(context)),
                      form="f"+form,operator="o"+sha(wire(spans["operator"])),role="r"+role,
                      subject="s"+sha(wire([ranges["marker"],spans["marker"]])))
         require(sorted(slots)==list(contrast._FINITE_SLOTS),"different finite slots")

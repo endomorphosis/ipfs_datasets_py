@@ -1264,10 +1264,9 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
     elif packaged_corpus_variant in (
         "unselected-addition", "unselected-admitted", "unselected-quarantined",
-        "unselected-duplicate-entry-cid", "unselected-published-complete",
-        "unselected-published-missing-admission", "unselected-published-wrong-release",
-        "unselected-published-wrong-identity", "unselected-published-unverified",
-        "unselected-published-foreign-schema",
+        "unselected-duplicate-entry-cid",
+    ) or (
+        packaged_corpus_variant is not None and packaged_corpus_variant.startswith("unselected-published-")
     ):
         extra_entry_cid = (
             corpus_rows[0]["entry_cid"]
@@ -1291,16 +1290,31 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 admission_reason="fictional extra viewer row",
                 source_checksum=hashlib.sha256(extra["text"].encode("utf-8")).hexdigest(),
                 verification_result="verified", acquisition_time="2024-01-01T00:00:00Z")
-            if packaged_corpus_variant == "unselected-published-missing-admission":
-                del extra["admission_status"]
-            elif packaged_corpus_variant == "unselected-published-wrong-release":
+            variant = packaged_corpus_variant.removeprefix("unselected-published-")
+            missing_fields = {
+                "missing-admission": ("admission_status",),
+                "missing-schema": ("schema_version",),
+                "missing-schema-and-verification": ("schema_version", "verification_result"),
+                "missing-schema-and-checksum": ("schema_version", "source_checksum"),
+            }
+            if variant in missing_fields:
+                for field in missing_fields[variant]:
+                    del extra[field]
+            elif variant == "wrong-release":
                 extra["release_point"] = "us/pl/117/263"
-            elif packaged_corpus_variant == "unselected-published-wrong-identity":
+            elif variant == "wrong-identity":
                 extra["title"] = "41"
-            elif packaged_corpus_variant == "unselected-published-unverified":
+            elif variant == "unverified":
                 extra["verification_result"] = "failed"
-            elif packaged_corpus_variant == "unselected-published-foreign-schema":
+            elif variant == "foreign-schema":
                 extra["schema_version"] = "fictional-other-corpus/v1"
+            elif variant == "null-schema":
+                extra["schema_version"] = None
+            elif variant == "unverified-missing-schema":
+                extra["verification_result"] = "failed"
+                del extra["schema_version"]
+            else:
+                assert variant == "complete"
     elif packaged_corpus_variant is not None and packaged_corpus_variant.startswith("status-"):
         corpus_rows[0]["admission_status"] = packaged_corpus_variant.removeprefix("status-")
     elif packaged_corpus_variant is not None:
@@ -7215,7 +7229,12 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
     ("wrong-release", "release point differs"),
     ("wrong-identity", "published row legal identity"),
     ("unverified", "published row source verification is not verified"),
+    ("missing-schema", None),
+    ("unverified-missing-schema", "published row source verification is not verified"),
+    ("missing-schema-and-verification", "invalid published row shape or identity"),
+    ("missing-schema-and-checksum", "invalid published row shape or identity"),
     ("foreign-schema", "published row schema version"),
+    ("null-schema", "published row schema version"),
 ])
 def test_physical_v4_checks_unselected_published_viewer_rows(physical_closure_material_v3, variant, message):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release

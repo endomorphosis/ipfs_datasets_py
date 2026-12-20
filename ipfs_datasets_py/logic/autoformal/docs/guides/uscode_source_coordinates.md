@@ -1098,6 +1098,62 @@ reload checked the outputs. Keep the `paired_cuda_v1` entry with
 legal interpretation. At `usc02.xml:1977:222` the wording still
 reconstructs exactly while the formal relation fails.
 
+## Check printed references against the XML and Lean
+
+A passage can spell out a longer section number than the XML link
+covers. Keep both observations. To inspect every occurrence, pass the
+published books root, the inventory and physical crosswalk roots, and
+the previous finite coverage directory to the existing index.
+
+```python
+from collections import Counter
+from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+
+counts = Counter()
+for site, record in ci.printed_finite_links(
+        books, inventory=inventory, crosswalk=crosswalk,
+        coverage=coverage, counts=counts):
+    for mention in record["printed"]:
+        if mention["status"] != "concordant":
+            print(site["id"], mention["bracket"], mention["status"])
+print(counts["printed_usc"])
+```
+
+Exhaust the iterator for complete totals. Each printed observation has
+the bracketed span, the narrower citation label and indices into the
+same record's XML links. All block offsets are half-open. The XML
+target must match the label boundaries and the printed identifier.
+A missing local address, multiple possible nodes or a partial text
+match leaves the destination unresolved. Even a unique address needs
+a separate assessment of scope and applicability.
+
+On the 119-102 inventory, 2,160 of 2,173 locators agreed with their
+XML label and target. Of those, 2,085 had one local address and 75 had
+none. The other 13 had partial XML spans. The physical crosswalk
+reported 1,692 matches only after dropping whitespace and citations,
+62 missing section candidates and one text difference. None supplies
+a unique literal training origin.
+
+For local Lean verification use `uscode_proof_feedback.check_printed_finite`
+with the same four inputs, the pinned finite `release`, a `local` dictionary
+for the rebuilt corpus and a fresh `out` directory. Supply the original
+`proof` directory and `proof_sha256`, the fresh `rebuilt` directory and
+`rebuilt_sha256` of its receipt, and the installed `lake_executable`.
+Use the admitted native runner. Retain an independent digest of
+`out / "receipt.json"`. In another process, use `reopen_printed_finite`
+with `cache_dir` and `cache_sha256` in place of `out`. This rebuilds
+the input data in memory and checks the saved files without executing
+archived objects.
+
+The occurrence ledger, F-logic frames and Lean declaration index retain
+their own hashes. `USCodePrinted.Mention` preserves title, section,
+ordered subdivisions, `see`, the open series flag and character bounds.
+The reader checks the literal slice and recovers its byte positions.
+Changing the section in both the term and its expected value can leave
+a reflexive proof intact. Checking the slice against the passage
+detects that substitution. These checks preserve printed hypotheses.
+They do not decide what the law means or reward the model.
+
 ## Read finite predicates around printed US Code references
 
 The optional `bracketed_usc=True` pass handles passages such as

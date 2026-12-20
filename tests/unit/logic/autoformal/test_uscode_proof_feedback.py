@@ -3702,3 +3702,120 @@ def test_ground_projection_keeps_an_unbound_generated_term_in_the_denominator():
     assert not inputs and len(attempts) == 1 and attempts[0]["reason"] == "unbound actor"
     attempts, inputs = pr._projection_rows([example], [current], 12)
     assert attempts[0]["batch"] == 0 and inputs[0]["candidate"]["source_sha256"] == example["sha256"]
+
+
+def _printed_join_fixture():
+    from collections import Counter
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+    u = pr.pairs.source
+    words = "The clerk shall retain the café list [7 U.S.C. 123(b) et seq.]."
+    pin, member = pr.sha(words.encode()), "usc07.xml"
+    parent = dict(block=24,sha256=pin,result="text_mismatch")
+    ctx = u.Context(member, dict(node=4,owner=3,block=24,sha256=pin,text=words,links=[],
+                                char=23,utf8=25,status_in_path=None), ())
+    site = dict(id=ctx.key+":0",member=member,node=4,block=24,owner=3,offset=0,stop=len(words),kind="s",
+                flags=0,text=words,text_sha256=pin,block_sha256=pin,status="hypothesis",position=[23,25],
+                analysis=u.finite_sites(words,bracketed_usc=True),parent=parent,split=None)
+    counts = Counter(hypothesis=1, printed_usc=1, links=1, printed_et_seq=1)
+    record = ci._printed_finite_links(site,ctx,{},"a"*64,counts)
+    return [(site,record)], counts
+
+
+def test_printed_finite_proof_inventory_is_source_bound_and_not_a_train_pair():
+    joined, counts = _printed_join_fixture()
+    rows, data = pr._printed_ledger(iter(joined),counts)
+    site, record = joined[0]
+    row, = rows
+    assert row["site"] == site and row["wording"]==pr.pairs.finite_prose(row["term"])
+    assert row["term"] == pr.pairs.finite_rule(site["text"],bracketed_usc=True)
+    assert b'"training_qualified":false' in data["occurrences.jsonl"]
+    assert data["occurrences.flr"]==(record["links"][0]["frame"]+"\n").encode()
+    unit = pr.pairs._finite_unit(rows,1,bracketed_usc=True)
+    pos, = unit["locations"]
+    assert pos["id"] == site["id"] and pos["references"]==1 and pos["open_series"]==1
+    assert pos["term_sha256"]==pr.sha(row["term"].encode())
+    with pytest.raises(ValueError):
+        pr.pairs._scope_pair_record(site,citations=False,finite=True)
+
+
+@pytest.mark.parametrize("change",["empty","duplicate","foreign","count","pointer","series","sites",
+                                    "selected","credited","split","position","resolved","argument"])
+def test_printed_finite_proof_inventory_refuses_unbound_joins_and_credit(change):
+    joined, counts = _printed_join_fixture()
+    site, rec = joined[0]
+    if change=="empty":
+        joined.clear()
+    elif change=="duplicate":
+        joined *= 2
+        counts["hypothesis"]=2
+    elif change=="foreign":
+        rec["id"]="usc07.xml:23:0"
+    elif change=="count":
+        counts["hypothesis"] = True
+    elif change=="pointer":
+        rec["printed"][0]["pointer"]["title"]="8"
+    elif change=="series":
+        counts["printed_et_seq"]=0
+    elif change=="sites":
+        rec["links"].clear()
+    elif change=="selected":
+        rec["meaning_selected"]=True
+    elif change=="credited":
+        rec["training_qualified"]=0
+    elif change=="split":
+        site["split"]="train"
+    elif change=="position":
+        site["position"][0] += 1
+    elif change=="resolved":
+        rec["printed"][0]["pointer"]["binding_resolved"]=True
+    else:
+        rec["links"][0]["argument_assigned"]=True
+    with pytest.raises(ValueError):
+        pr._printed_ledger(iter(joined),counts)
+
+
+@pytest.mark.parametrize("stage", ["build","reader"])
+@pytest.mark.parametrize("case",["clean","unreaped","pid","remaining","parent","clock"])
+def test_printed_capture_recounts_native_cleanup_and_leader(monkeypatch,tmp_path,stage,case):
+    """Isolate the extra printed-cache check after the common proof checks."""
+    from ipfs_datasets_py.logic.backends import process
+
+    monkeypatch.setattr(pr, "_reopen_effect_unit", lambda *a: None)
+    unit = {"module":"USCodePrintedExample","reader":"reader"}
+    dest = tmp_path / unit["module"]
+    dest.mkdir()
+
+    def write(name,row):
+        raw = pr.wire(row)
+        (dest/name).write_bytes(raw)
+        return pr.sha(raw)
+
+    def observation(kind,filename):
+        leader = process.NativeProcessIdentity(24,12,5,24,24)
+        lifecycle = process.NativeToolLifecycleObservation(5,10,leader,(),True,True,True,(),(),
+                                                            2,2,0,0,1,3,True).to_dict()
+        run = dict(elapsed_seconds=1.0,pid=24,native_lifecycle=lifecycle)
+        if kind==stage:
+            if case=="unreaped":
+                lifecycle["leader_reaped"] = False
+            elif case=="pid":
+                run["pid"] += 1
+            elif case=="remaining":
+                lifecycle["remaining_group_members"].append(leader.to_dict())
+            elif case=="parent":
+                lifecycle["parent"]["pid"] += 1
+            elif case=="clock":
+                run["elapsed_seconds"] = True
+        return write(filename,run)
+
+    receipt = dict(module=unit["module"],source_sha256="1"*64,paths_sha256="2"*64,rows=1,
+                   axiom_reports=4,seconds=1.0,read_seconds=1.0,reader_sha256="3"*64,readback_sha256="4"*64,
+                   build_sha256=write("build.json",dict(imported_objects=241,native_seconds=1.0,
+                                           process_sha256=observation("build","process.json"))),
+                   dispatch_sha256=write("dispatch.json",dict(expected=1,rows=1,seconds=1.0,
+                                                process_sha256=observation("reader","replay.json"))))
+    if case=="clean":
+        pr._check_printed_capture(tmp_path,receipt,unit,{},241)
+    else:
+        with pytest.raises(ValueError):
+            pr._check_printed_capture(tmp_path,receipt,unit,{},241)

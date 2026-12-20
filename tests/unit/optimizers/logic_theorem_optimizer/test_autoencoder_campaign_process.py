@@ -1526,11 +1526,60 @@ def test_reviewed_cuda_callback_pins_scope_at_every_ack(reviewed_callback_channe
     assert channel.server.observation()["acknowledged_requests"] == 1
 
 
+@pytest.mark.parametrize("reviewed_callback_channel", ["explicit"], indirect=True)
+def test_reviewed_cuda_callback_reports_headroom_as_a_terminal_failure(reviewed_callback_channel):
+    channel = reviewed_callback_channel
+    request = _reviewed_callback_frame(channel, "CUDA_HEADROOM")
+    os.write(channel.peer.fileno(), module.canonical(request) + b"\n")
+    with pytest.raises(RuntimeError, match="reviewed CUDA child reported memory headroom pressure") as error:
+        channel.server.poll()
+    assert type(error.value).__name__ == "ReviewedCudaChildHeadroomError"
+    response = json.loads(os.read(channel.peer.fileno(), 1024))
+    assert response["operation"] == "CUDA_HEADROOM" and response["admission_sha256"] is None
+    observation = channel.server.observation()
+    assert observation["operations"]["CUDA_HEADROOM"] == 1
+    assert observation["operations"]["FINISH"] == 0 and not channel.server.finished
+    assert not observation["resource_authority_granted"]
+    assert not observation["storage_release_authorized"]
+    assert channel.owner._entered and not channel.owner._lease._released
+
+
+def test_reviewed_cpu_callback_refuses_a_cuda_headroom_frame(reviewed_callback_channel):
+    channel = reviewed_callback_channel
+    request = _reviewed_callback_frame(channel, "CUDA_HEADROOM")
+    os.write(channel.peer.fileno(), module.canonical(request) + b"\n")
+    with pytest.raises(RuntimeError, match="closed reviewed callback request"):
+        channel.server.poll()
+    assert os.read(channel.peer.fileno(), 1024) == b""
+    assert channel.server.observation()["acknowledged_requests"] == 0
+
+
+@pytest.mark.parametrize("reviewed_callback_channel", ["explicit"], indirect=True)
+@pytest.mark.parametrize("fault", ["payload", "request_identity", "stale_lease"])
+def test_reviewed_cuda_headroom_rejects_unbound_failure_evidence(reviewed_callback_channel, fault):
+    channel = reviewed_callback_channel
+    request = _reviewed_callback_frame(channel, "CUDA_HEADROOM")
+    if fault == "payload":
+        request["payload"] = {"gpu_memory_mb": 1024}
+    elif fault == "request_identity":
+        request["request_sha256"] = "b" * 64
+    else:
+        channel.owner._lease.gpu_memory_mb += 1
+    os.write(channel.peer.fileno(), module.canonical(request) + b"\n")
+    with pytest.raises(RuntimeError) as error:
+        channel.server.poll()
+    assert type(error.value).__name__ != "ReviewedCudaChildHeadroomError"
+    assert "memory headroom pressure" not in str(error.value)
+    assert os.read(channel.peer.fileno(), 1024) == b""
+    assert channel.server.observation()["acknowledged_requests"] == 0
+
+
 @pytest.fixture
 def reviewed_child_bootstrap(tmp_path, monkeypatch):
     """Fictional owner/FD/runtime hooks around the actual reviewed child entry."""
     import builtins
     import site
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaHeadroomPressure
 
     child = _bootstrap()
     events = []
@@ -1556,13 +1605,15 @@ def reviewed_child_bootstrap(tmp_path, monkeypatch):
     deadline = child.time.monotonic() + 60
     args = [reference["path"], digest, "2", "11", "12", "13", "51", "101", str(deadline),
             network_sha, str(prefix), json.dumps([str(dependencies)])]
-    state = SimpleNamespace(fail_at=None, ready=None, entered_budget=None, torch_origin=torch_origin,
+    state = SimpleNamespace(fail_at=None, pressure_at=None, bad_pressure_reply=False, ready=None, entered_budget=None, torch_origin=torch_origin,
         device_properties_uuid=device_uuid.removeprefix("GPU-").upper())
 
     def record(event):
         events.append(event)
         if event == state.fail_at:
             raise RuntimeError(event)
+        if event == state.pressure_at:
+            raise CudaHeadroomPressure("insufficient observed CUDA memory headroom")
 
     class Callback:
         def __init__(self, fd, **kwargs):
@@ -1575,6 +1626,12 @@ def reviewed_child_bootstrap(tmp_path, monkeypatch):
 
         def finish(self):
             record("finish")
+
+        def report_cuda_headroom(self):
+            assert state.entered_budget is None
+            record("report-cuda-headroom")
+            if state.bad_pressure_reply:
+                raise ValueError("malformed CUDA pressure acknowledgement")
 
         def close(self):
             record("callback-close")
@@ -1629,7 +1686,7 @@ def reviewed_child_bootstrap(tmp_path, monkeypatch):
         if name.endswith(".legacy_span_campaign_resources"):
             assert "full-filter" in events and "guard-after-init" in events
             record("budget-import")
-            return SimpleNamespace(CudaDeviceBudget=Budget)
+            return SimpleNamespace(CudaDeviceBudget=Budget, CudaHeadroomPressure=CudaHeadroomPressure)
         return real_import(name, *args, **kwargs)
 
     def ready(fd, value):
@@ -1660,6 +1717,7 @@ def reviewed_child_bootstrap(tmp_path, monkeypatch):
         find_spec=lambda name: SimpleNamespace(origin=str(state.torch_origin)) if name == "torch" else None)))
     monkeypatch.setattr(builtins, "__import__", controlled_import)
     return SimpleNamespace(child=child, args=args, job=job, state=state, events=events, tmp_path=tmp_path,
+        pressure_error=CudaHeadroomPressure,
         ready={"schema": child._REVIEWED_CALLBACK_READY, "identity": child_identity,
             "owner_pid": 51, "owner_birth": "101", "request_sha256": digest,
             "canonical_root": str(child.ROOT), "python_dependency_prefix": str(prefix),
@@ -1690,6 +1748,26 @@ def test_reviewed_cuda_bootstrap_filters_guard_and_budget_order(reviewed_child_b
         "budget-enter", "evaluate", "finish", "budget-exit", "callback-close",
     ]
     assert fixture.state.entered_budget is None
+
+
+@pytest.mark.parametrize(("stage", "bad_reply"), [
+    pytest.param("budget-enter", False, id="budget-enter"),
+    pytest.param("evaluate", False, id="evaluate"),
+    pytest.param("evaluate", True, id="unacknowledged"),
+])
+def test_reviewed_cuda_bootstrap_reports_headroom_after_releasing_budget(reviewed_child_bootstrap, stage, bad_reply):
+    fixture = reviewed_child_bootstrap
+    fixture.state.pressure_at = stage
+    fixture.state.bad_pressure_reply = bad_reply
+    with pytest.raises(fixture.pressure_error, match="insufficient observed CUDA memory headroom") as primary:
+        fixture.child._reviewed_evaluation_main(fixture.cuda_argv())
+    assert "finish" not in fixture.events
+    assert fixture.events[-2:] == ["report-cuda-headroom", "callback-close"]
+    if stage == "evaluate":
+        assert fixture.events[-3] == "budget-exit"
+    assert fixture.state.entered_budget is None
+    if bad_reply:
+        assert "original parent did not acknowledge the CUDA headroom report" in primary.value.__notes__
 
 
 def test_reviewed_cuda_bootstrap_refuses_a_different_physical_device(reviewed_child_bootstrap):

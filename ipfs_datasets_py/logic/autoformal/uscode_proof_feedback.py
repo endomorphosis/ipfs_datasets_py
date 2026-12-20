@@ -7972,6 +7972,156 @@ def _finite_units(rows,release,cases,*,chunk=112,first=1,recipe="reuse"):
         yield pairs._finite_unit(rows[j:j+chunk],first+j//chunk,recipe=recipe)
 
 
+def _printed_ledger(joined,counts):
+    """Keep deterministic terms independent of any prediction or fit population."""
+    from . import corpus_index as ci, uscode_definitions as d
+
+    rows, keys = [], set()
+    graph, frames = bytearray(), bytearray()
+    refs = series = cues = 0
+    for site, record in joined:
+        key, text, origin = site["id"], site["text"], site["parent"]
+        analysis = pairs.source.finite_sites(text,kind=site["kind"],flags=site["flags"],bracketed_usc=True)
+        require(analysis and analysis["status"] == site["status"] == "hypothesis"
+                and wire(analysis) == wire(site["analysis"]) and key not in keys and key == record["id"]
+                and site["text_sha256"] == sha(text.encode()) and sha(wire(site)) == record["site_sha256"]
+                and site["block"] == origin["block"] and site["block_sha256"] == origin["sha256"]
+                and site["split"] == (origin["split"] if d._joint_section([origin]) else None)
+                and all(record[k] is False for k in ci._USLM_LIMITS)
+                and wire([r["pointer"] for r in record["printed"]]) == wire(analysis["references"])
+                and len(record["links"]) == len(analysis["sites"]), "unbound printed occurrence")
+        for n, (link, cue) in enumerate(zip(record["links"], analysis["sites"], strict=True)):
+            require(link["site"] == n and link["role"] == cue["role"] and link["form"] == cue["form"]
+                    and link["argument_assigned"] is link["meaning_selected"] is link["applicability_assessed"] is False,
+                    "different printed interpretation")
+            frames.extend((link["frame"]+"\n").encode())
+        keys.add(key)
+        refs += len(analysis["references"])
+        series += sum(r["et_seq"] for r in analysis["references"])
+        cues += len(analysis["sites"])
+        term = pairs.finite_rule(text,bracketed_usc=True)
+        require(pairs.finite_prose(term) == text, "lossy printed hypothesis")
+        graph.extend(wire(dict(site=site, join=record, term=term)))
+        rows.append(dict(id=key,source_sha256=site["text_sha256"],site=site,term=term,wording=text))
+    expected = dict(hypothesis=len(rows),links=cues,printed_usc=refs,printed_et_seq=series)
+    require(rows and wire(expected) == wire({k:counts[k] for k in expected}), "incomplete printed census")
+    return rows, {"occurrences.jsonl":bytes(graph),"occurrences.flr":bytes(frames)}
+
+
+def _printed_units(rows, release):
+    yield pairs._finite_library(release)
+    yield pairs._printed_usc_library()
+    for j in range(0,len(rows),112):
+        yield pairs._finite_unit(rows[j:j+112],1+j//112,bracketed_usc=True)
+
+
+def _check_printed_capture(folder, record, unit, binaries, imports):
+    """Recount the local build, typed reader, tool closure and observed clocks."""
+    from . import uscode_definitions as d
+    from .legal_corpus_definition_use_native_v2 import _reviewed_native_lifecycle_from_dict
+    from ..backends import process
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    fields = "module source_sha256 build_sha256 axiom_reports seconds paths_sha256 rows"
+    if "reader" in unit:
+        fields += " readback_sha256 dispatch_sha256 reader_sha256 read_seconds"
+    d._replay_fields(record,fields)
+    _reopen_effect_unit(folder,record,unit,binaries)
+    path = folder/unit["module"]
+    def read(file, digest):
+        return _pinned(custody._canonical(path/file),digest,canonical=True)
+
+    def elapsed(report, file, key):
+        saved = read(file, report["process_sha256"])
+        observed = _reviewed_native_lifecycle_from_dict(saved.get("native_lifecycle"), process)
+        require(observed is not None and observed.cleanup_confirmed
+                and observed.leader.parent_pid == observed.parent_pid
+                and type(saved.get("pid")) is int and observed.leader.pid == saved["pid"]
+                and type(saved.get("elapsed_seconds")) in (int,float)
+                and type(report.get(key)) in (int,float)
+                and saved["elapsed_seconds"] == report[key], "unconfirmed printed process")
+        return saved["elapsed_seconds"]
+
+    build = read("build.json",record["build_sha256"])
+    require(type(build["imported_objects"]) is int and build["imported_objects"] == imports
+            and record["seconds"] == elapsed(build, "process.json", "native_seconds"),
+            "different printed build observation")
+    if "reader" in unit:
+        replay = read("dispatch.json",record["dispatch_sha256"])
+        require(type(replay["rows"]) is type(replay["expected"]) is int
+                and record["read_seconds"] == elapsed(replay, "replay.json", "seconds"),
+                "different printed readback observation")
+
+
+def check_printed_finite(books, *, inventory, crosswalk, coverage, release, local, out):
+    """Compile occurrence hypotheses, check their reader and save local observations.
+
+    No training data, model credit, resolution of an address or review decision
+    is issued. Use a fresh destination and locally rebuilt imports only.
+    """
+    return _printed_finite_check(books,inventory,crosswalk,coverage,release,local,out,None)
+
+
+def reopen_printed_finite(books, *, inventory, crosswalk, coverage, release, local, cache_dir, cache_sha256):
+    """Regenerate the complete graph and Lean inputs without executing saved objects."""
+    require(type(cache_sha256) is str and len(cache_sha256)==64, "expected printed receipt pin")
+    return _printed_finite_check(books,inventory,crosswalk,coverage,release,local,cache_dir,cache_sha256)
+
+
+def _printed_finite_check(books,inventory,crosswalk,coverage,release,local,folder,pin):
+    from collections import Counter
+    from . import corpus_index as ci, uscode_uslm as u
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    if pin is None:
+        saved = None
+    else:
+        folder = custody._canonical(folder,directory=True)
+        saved = _pinned(custody._canonical(folder/"receipt.json"),pin,canonical=True)
+        require(type(saved) is dict and type(saved.get("reports")) is list, "wrong printed receipt")
+    counts = Counter()
+    joined = ci.printed_finite_links(books,inventory=inventory,coverage=coverage,crosswalk=crosswalk,counts=counts)
+    rows, files = _printed_ledger(joined,counts)
+    checked = _effect_local(local)
+    if saved is None:
+        folder = _effect_destination(folder,books,inventory,crosswalk,coverage,release,local["proof"],local["rebuilt"])
+    imports, reports, locations = dict(checked["inputs"]), [], []
+    for n, unit in enumerate(_printed_units(rows,release)):
+        name = unit["module"]
+        if saved is None:
+            report, compiled = _check_group_unit(checked,imports,unit,folder/name)
+        else:
+            require(n < len(saved["reports"]), "missing printed module")
+            report = saved["reports"][n]
+        _check_printed_capture(folder,report,unit,checked["binaries"],len(checked["inputs"])+min(2,n))
+        if "reader" in unit:
+            locations.extend(unit["locations"])
+        elif saved is None:
+            imports.update(compiled)
+        reports.append(report)
+    require([r["id"] for r in locations] == [r["id"] for r in rows]
+            and sum(r["links"] for r in locations) == counts["links"]
+            and sum(r["references"] for r in locations) == counts["printed_usc"]
+            and sum(r["open_series"] for r in locations) == counts["printed_et_seq"]
+            and all(file_sha(Path(k)) == v for k,v in checked["binaries"].items()), "incomplete printed evidence")
+    files["index.json"] = wire(locations)
+    report = dict(schema="legal-uslm-printed-finite-preservation/v1", books_sha256=u._PUBLIC_BOOKS_SHA256,
+                  coverage_sha256=ci._BRACKETED_USC_PRIOR, proof_sha256=local["proof_sha256"],
+                  rebuilt_sha256=local["rebuilt_sha256"], binaries_sha256=sha(wire(checked["binaries"])),
+                  files={name:sha(body) for name,body in files.items()}, reports=reports,
+                  counts=dict(counts), axiom_reports=sum(r["axiom_reports"] for r in reports),
+                  passed=True, model_invoked=False, complete_clause=False, **ci._USLM_LIMITS)
+    for name, data in files.items():
+        if saved is None:
+            u._snapshot_write(folder/name,data)
+        require(file_sha(custody._canonical(folder/name)) == report["files"][name], "different printed file")
+    if saved is None:
+        u._snapshot_write(folder/"receipt.json",wire(report))
+    else:
+        require(wire(saved)==wire(report) and file_sha(folder/"receipt.json")==pin, "different printed evidence")
+    return report
+
+
 def _site_protocol(directory,pin,partitions,release,finite):
     from . import legal_relational_contrast as contrast
     if finite:

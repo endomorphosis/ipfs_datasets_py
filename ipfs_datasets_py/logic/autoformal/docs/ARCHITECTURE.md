@@ -2167,6 +2167,19 @@ preparation, root and scheduler policy checks, admission and cleanup.
 A saved selection conveys no lease, budget renewal or permission to
 run a model. See [worker setup](HANDOFF.md#reuse-an-approved-validation-binding-after-a-restart).
 
+If a restart recreated one of those directories, the storage administrator
+can inspect a root rebind with
+`autoencoder_storage_capacity.rebind_recreated_storage_root`. The operator
+supplies the original and replacement inode commitments for the same path and
+device, the exact old ledger digest, the current limit, and the pinned
+scheduler policy and owner sources. The default is a read-only plan. An
+explicit apply also requires an idle scheduler, stopped owners and child
+groups, and a new sibling backup of the original bytes. Every reservation,
+charge and historical attempt identity is preserved. The resulting binding
+still requires fresh capacity checks and normal resource admission. A
+replacement can be recorded even while the preserved claims exceed free
+space, so those claims remain available for ordinary reconciliation.
+
 ## Separate a purpose clause from a decision event
 
 For LIR-07 and LIR-23 the [deontic parser](../../deontic/utils/deontic_parser.py)

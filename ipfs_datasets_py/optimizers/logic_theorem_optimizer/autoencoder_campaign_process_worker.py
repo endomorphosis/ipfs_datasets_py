@@ -412,10 +412,10 @@ class _ReviewedParentCallbackClient:
             acquired = remaining > 0 and self._lock.acquire(timeout=remaining)
             _require(acquired, "original reviewed callback deadline expired waiting for its one exchange")
             self._current()
-            _require(operation in ("GUARD", "ASSET", "ADMISSION", "TRAIN_ADMISSION", "CONTEXT", "FINISH"),
-                     "unsupported reviewed callback operation")
-            if operation in ("GUARD", "FINISH"):
-                _require(payload is None, "GUARD/FINISH callback accepts no payload")
+            _require(operation in ("GUARD", "ASSET", "ADMISSION", "TRAIN_ADMISSION", "CONTEXT",
+                                   "FINISH", "CUDA_HEADROOM"), "unsupported reviewed callback operation")
+            if operation in ("GUARD", "FINISH", "CUDA_HEADROOM"):
+                _require(payload is None, operation + " callback accepts no payload")
             elif operation in ("ASSET", "CONTEXT"):
                 _require(type(payload) is dict, "ordinary " + operation + " policy callback payload required")
             else:
@@ -497,6 +497,9 @@ class _ReviewedParentCallbackClient:
 
     def finish(self):
         self._exchange("FINISH", None)
+
+    def report_cuda_headroom(self):
+        self._exchange("CUDA_HEADROOM", None)
 
     def close(self):
         if not self._closed:
@@ -628,12 +631,21 @@ def _reviewed_evaluation_main(argv):
             _execute_reviewed_evaluation_request(reference, parent_client=client)
             client.finish()
         else:
-            from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
-            with CudaDeviceBudget(Path.cwd(), device=0, budget_bytes=cuda_job["gpu_memory_mb"] * 1024**2,
-                                  safety_bytes=2 * 1024**3) as budget:
-                _execute_reviewed_evaluation_request(reference, parent_client=client, cuda_budget=budget,
-                    cuda_device_uuid=cuda_job["cuda_device_uuid"])
-                client.finish()
+            from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import (
+                CudaDeviceBudget, CudaHeadroomPressure,
+            )
+            try:
+                with CudaDeviceBudget(Path.cwd(), device=0, budget_bytes=cuda_job["gpu_memory_mb"] * 1024**2,
+                                      safety_bytes=2 * 1024**3) as budget:
+                    _execute_reviewed_evaluation_request(reference, parent_client=client, cuda_budget=budget,
+                        cuda_device_uuid=cuda_job["cuda_device_uuid"])
+                    client.finish()
+            except CudaHeadroomPressure as pressure:
+                try:
+                    client.report_cuda_headroom()
+                except (OSError, RuntimeError, ValueError):
+                    pressure.add_note("original parent did not acknowledge the CUDA headroom report")
+                raise
         return 0
     finally:
         client.close()

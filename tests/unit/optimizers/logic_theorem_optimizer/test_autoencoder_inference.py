@@ -1296,6 +1296,38 @@ def test_reviewed_inference_refuses_parent_receipt_when_final_validation_uses_de
     }
 
 
+@pytest.mark.parametrize("observed", [True, False])
+def test_reviewed_inference_retains_typed_cuda_pressure_after_reaping(reviewed_physical_owner, monkeypatch, observed):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
+
+    facts = reviewed_physical_owner
+    cli = _reviewed_physical_cli(monkeypatch)
+    packet = _reviewed_physical_packet(facts)
+    error_type = getattr(processes, "ReviewedCudaChildHeadroomError", processes.CampaignProcessError)
+    pressure = error_type("reviewed CUDA child reported memory headroom pressure")
+
+    poll = processes._ReviewedParentCallbackServer.poll
+
+    def observe_pressure(server):
+        if not poll(server):
+            return False
+        if observed:
+            server._record["operations"]["CUDA_HEADROOM"] = 1
+        raise pressure
+
+    monkeypatch.setattr(processes._ReviewedParentCallbackServer, "poll", observe_pressure)
+    with pytest.raises(processes.CampaignProcessError) as caught:
+        _reviewed_physical_run(cli, facts, packet)
+    assert caught.value is pressure
+    _reviewed_physical_assert_stopped(facts)
+    assert facts.owner.to_dict()["status"] == "active"
+    assert not (facts.attempt / "outputs").exists()
+    failure = json.loads((facts.attempt / "reviewed-failure.json").read_bytes())
+    assert failure["failure_kind"] == ("cuda_headroom_pressure" if observed else "error")
+    assert failure["original_child_waited"] is True
+    assert failure["completed"] is failure["resource_release_performed"] is False
+
+
 def test_reviewed_inference_original_private_native_cancellation_stops_before_asset_ack(reviewed_physical_owner, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_campaign_process as processes
     facts = reviewed_physical_owner
