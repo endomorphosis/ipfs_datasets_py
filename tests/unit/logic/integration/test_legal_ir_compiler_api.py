@@ -6,6 +6,8 @@ import json
 import subprocess
 import sys
 
+import pytest
+
 from ipfs_datasets_py.logic.integration.reasoning import (
     LEGAL_IR_COMPILER_API_SCHEMA_VERSION,
     LEGAL_IR_COMPILER_ARTIFACT_SCHEMA_VERSION,
@@ -27,6 +29,111 @@ SOURCE = {
     "raw_document": "The agency shall disclose records within 30 days.",
     "source_document_id": "doc-api",
 }
+
+
+@pytest.mark.parametrize("field, replacement", [
+    ("citation", "fixture:revised-citation"),
+    ("citation", None),
+    ("source_document_id", "fixture-revised-document"),
+    ("document_id", "fixture-revised-alias"),
+    ("text", "The agency may disclose records."),
+    ("normalized_text", "The agency may disclose records."),
+    ("normalized_document", {"normalized_text": "The agency may disclose records."}),
+])
+def test_incremental_ingest_rebinds_each_source_input(field, replacement):
+    original = dict(SOURCE)
+    if field == "document_id":
+        original[field] = original.pop("source_document_id")
+    if field in {"text", "normalized_text", "normalized_document"}:
+        text = original.pop("raw_document")
+        original[field] = {"normalized_text": text} if field == "normalized_document" else text
+    offered = {**original, field: replacement}
+    if replacement is None:
+        del offered[field]
+    first = compile_legal_ir(original)
+    warm = compile_legal_ir(offered, previous=first.payload["incremental_snapshot"])
+    fresh = compile_legal_ir(offered)
+
+    assert first.successful and warm.successful and fresh.successful
+    assert warm.payload["compiled"] == fresh.payload["compiled"]
+    assert warm.source_map.to_dict() == fresh.source_map.to_dict()
+    assert warm.payload["compiled"]["normalized_document"] != first.payload["compiled"]["normalized_document"]
+    assert "pass:legal_ir.api.ingest" in warm.payload["compile"]["metrics"]["executed_nodes"]
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["direct", "payload-fallback"])
+def test_incremental_ingest_uses_the_current_supplied_source_map(wrapped):
+    old_map = compile_legal_ir(SOURCE).source_map.to_dict()
+    new_map = compile_legal_ir({**SOURCE, "citation": "fixture:alternate-source-map"}).source_map.to_dict()
+
+    def with_map(source_map):
+        return {**SOURCE, **({"payload": {"source_map": source_map}} if wrapped else {"source_map": source_map})}
+
+    first = compile_legal_ir(with_map(old_map))
+    warm = compile_legal_ir(with_map(new_map), previous=first.payload["incremental_snapshot"])
+    fresh = compile_legal_ir(with_map(new_map))
+
+    assert first.successful and warm.successful and fresh.successful
+    assert warm.source_map.to_dict() == fresh.source_map.to_dict() == new_map
+    assert warm.payload["compiled"] == fresh.payload["compiled"]
+
+
+@pytest.mark.parametrize("field, original, updated", [
+    ("proof_obligations", [{"obligation_id": "original", "statement": "The agency shall disclose records."}],
+     [{"obligation_id": "revised", "statement": "The agency may disclose records."}]),
+    ("legal_ir_outputs", {"deontic": {"properties": ["original"]}},
+     {"deontic": {"properties": ["revised"]}}),
+])
+def test_incremental_lowering_uses_current_explicit_proof_inputs(field, original, updated):
+    first = compile_legal_ir({**SOURCE, field: original})
+    offered = {**SOURCE, field: updated}
+    warm = compile_legal_ir(offered, previous=first.payload["incremental_snapshot"])
+    fresh = compile_legal_ir(offered)
+
+    assert first.successful and warm.successful and fresh.successful
+    assert warm.payload["compiled"] == fresh.payload["compiled"]
+    assert "pass:legal_ir.api.ingest" in warm.payload["compile"]["metrics"]["avoided_nodes"]
+    assert "pass:legal_ir.api.lower" in warm.payload["compile"]["metrics"]["executed_nodes"]
+
+
+def test_public_compile_executes_the_explicit_override_with_a_warm_snapshot():
+    first = compile_legal_ir(SOURCE)
+
+    def refuse(_state):
+        raise ValueError("explicit lowering refused the current input")
+
+    rejected = compile_legal_ir(SOURCE, previous=first.payload["incremental_snapshot"],
+                                pass_functions={"legal_ir.api.lower": refuse})
+
+    assert not rejected.successful
+    assert any(diagnostic.message == "explicit lowering refused the current input"
+               for diagnostic in rejected.diagnostics.diagnostics)
+    assert "proof_obligations" not in rejected.payload["compiled"]
+
+
+def test_public_compile_does_not_reuse_an_override_after_it_is_removed():
+    def override(_state):
+        return {"obligations": [], "proof_obligations": [],
+                "legal_ir_outputs": {"deontic": {"fixture": "override"}}}
+
+    first = compile_legal_ir(SOURCE, pass_functions={"legal_ir.api.lower": override})
+    warm = compile_legal_ir(SOURCE, previous=first.payload["incremental_snapshot"])
+    fresh = compile_legal_ir(SOURCE)
+
+    assert first.successful and warm.successful and fresh.successful
+    assert first.payload["compiled"]["proof_obligations"] == []
+    assert warm.payload["compiled"] == fresh.payload["compiled"]
+    assert len(warm.payload["compiled"]["proof_obligations"]) == 1
+
+
+def test_public_compile_reuses_the_configured_pipeline_for_an_unchanged_request():
+    first = compile_legal_ir(SOURCE)
+    warm = compile_legal_ir(SOURCE, previous=first.payload["incremental_snapshot"], pass_functions={})
+
+    assert first.successful and warm.successful
+    assert warm.payload["compiled"] == first.payload["compiled"]
+    assert warm.metadata["compile_digest"] == first.metadata["compile_digest"]
+    assert warm.payload["compile"]["metrics"]["executed_nodes"] == []
 
 
 def test_compile_validate_decompile_and_explain_emit_stable_json_surfaces() -> None:

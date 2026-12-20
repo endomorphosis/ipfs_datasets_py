@@ -17023,3 +17023,15 @@ that time once when a later retry succeeds. In the injected HTTP control,
 the 1.25-second rejected attempt raises the reported cycle time from 14.50
 to 15.75 seconds. Cache hits still contribute zero completion time.
 Historical receipts without attempt durations retain their published totals.
+
+### Refresh source provenance in the public incremental compiler
+
+The public compiler includes the selected citation, document identity,
+source-map inputs and supported text aliases in the ingest key. Lowering
+tracks explicit proof-obligation inputs and caller-provided LegalIR views.
+Per-call replacements use the incremental engine's separate override
+scope. An unchanged configured pipeline still reuses its previous passes.
+
+The same 221 local software cases went from 209 passes to 221. These
+controls compare warm and clean compilation after changes to public API
+inputs, including a selected callback that refuses the current input.
