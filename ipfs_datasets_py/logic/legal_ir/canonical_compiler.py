@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v50"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v51"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -1513,6 +1513,69 @@ def _duration_diagnostic(reason: str) -> str:
     return "The deadline and its attached qualification require independent scope resolution."
 
 
+def _quoted_projection_issue(source, offsets, item) -> _UnsupportedProjection | None:
+    """Check literal values in original spans before accepting a projected rule."""
+    from .canonical_source_guards import _local_span, _quoted_mask
+
+    data = _norm_data(item.norm)
+    fields = data.get("field_spans")
+    if not isinstance(fields, Mapping):
+        return None
+    origin, finish = offsets[0], offsets[-1]
+
+    def value_key(value):
+        # The measured flat profile has historically folded ASCII case.
+        # Preserve that presentation rule while keeping literal spacing.
+        return value.lower() if value.isascii() else value
+
+    def quoted_values(text):
+        return [(match.start(), match.end(), value_key(text[match.start() + 1:match.end() - 1]))
+                for match in re.finditer(b"\x01+", _quoted_mask(text, include_unclosed=False))]
+
+    observed = quoted_values(source[origin:finish])
+    if not observed:
+        return None
+    rule = item.rule
+    for facet, spans, atoms in (
+        ("actor", (fields.get("subject"),), (rule.actor,)),
+        ("predicate", (fields.get("action"),), (rule.action, rule.object)),
+        ("condition", (value.get("span") for value in _many_values(data.get("conditions"))
+                       if isinstance(value, Mapping)), rule.conditions),
+        ("exception", (value.get("span") for value in _many_values(data.get("exceptions"))
+                       if isinstance(value, Mapping)), rule.exceptions),
+    ):
+        local = (_local_span(span, len(offsets) - 1) for span in spans)
+        ranges = [(offsets[span[0]] - origin, offsets[span[1]] - origin)
+                  for span in local if span is not None]
+        covered = [(start, end, literal) for start, end, literal in observed
+                   if any(begin < end and start < finish for begin, finish in ranges)]
+        if not covered:
+            continue
+        expected = {literal for _, _, literal in covered}
+        projected = {literal for atom in atoms for _, _, literal in quoted_values(atom)}
+        if not projected:
+            # The core projection already allows framing a complete bare noun
+            # in quotes. A selected bare atom must still preserve that value.
+            candidates = {value_key(atom) for atom in atoms}
+            projected = {value for value in candidates
+                         if value in expected or value.replace("_", " ") in expected}
+        remaining = projected - expected
+        # Match unchanged values first. Decode each other vocabulary atom
+        # once so one token cannot represent two different source literals.
+        required = expected - projected
+        if len(remaining) == len(required) and {value.replace("_", " ") for value in remaining} == required:
+            continue
+        start, end, _ = covered[0]
+        return _UnsupportedProjection(
+            code="source.unrepresented_quoted_literal",
+            message=f"The vocabulary selection changes a quoted value in the {facet}.",
+            norm=item.norm,
+            norm_index=item.norm_index,
+            source_span=(origin + start, origin + end),
+        )
+    return None
+
+
 def _project_source_legal_norms(
     norms: Sequence[object], vocabulary: CanonicalAtomVocabulary, source: str,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
@@ -1558,6 +1621,7 @@ def _project_source_legal_norms(
     modified_norms: set[int] = set()
     disjunctive_norms: set[int] = set()
     norm_spans: list[tuple[int, int]] = []
+    literal_offsets: dict[int, Sequence[int]] = {}
     # A wrapped name can start a new parser segment after its exclusion
     # cue. Bind through the original operator, never the surname alone.
     excluded_modals = {span[2] for span in subject_exception_spans(source).values()}
@@ -1591,6 +1655,8 @@ def _project_source_legal_norms(
             if offset < 0 or source.find(local_source, offset + 1, finish) >= 0:
                 continue
             offsets = range(offset, offset + len(local_source) + 1)
+        if any(quoted[offsets[0]:offsets[-1]]):
+            literal_offsets[index] = offsets
         field_spans = data.get("field_spans")
         if index in modified_norms:
             scope = verified_day_count_duty_scope(local_source, data.get("support_span"), field_spans)
@@ -1715,8 +1781,20 @@ def _project_source_legal_norms(
             for span in unrepresented
         )
     withheld = disjunctive_norms.union(fronted_temporal_norms, quoted_norms, modified_norms, wrapped_scope_norms)
+    literal_withheld = set()
+    diagnosed_core = {record.norm_index for record in existing if record.code in (
+        "typed_deontic.unrepresented_actor_surface", "typed_deontic.unrepresented_predicate_surface",
+    )}
+    for item in projected:
+        offsets = literal_offsets.get(item.norm_index)
+        if offsets is not None and item.norm_index not in withheld:
+            issue = _quoted_projection_issue(source, offsets, item)
+            if issue is not None:
+                literal_withheld.add(item.norm_index)
+                if item.norm_index not in diagnosed_core:
+                    observations.append(issue)
     return (
-        tuple(item for item in projected if item.norm_index not in withheld),
+        tuple(item for item in projected if item.norm_index not in withheld | literal_withheld),
         tuple(item for item in existing if item.norm_index not in withheld) + tuple(observations),
     )
 

@@ -4694,3 +4694,48 @@ def test_hydrated_neighbor_retains_its_own_support_without_modal_offsets():
                  for row in extract_normative_elements(text)]
     assert bad.proof_ready is False
     assert good.proof_ready is True
+
+
+@pytest.mark.parametrize("facet", ["object", "condition", "exception"])
+@pytest.mark.parametrize("change", ["case", "spacing", "underscore", "exact", "legacy-spelling", "partial"])
+def test_flat_projection_binds_original_quoted_reference(facet, change):
+    observed, offered = {
+        "case": ("Permit a", "Permit A"),
+        "spacing": ("Permit  A", "Permit A"),
+        "underscore": ("Permit_A", "Permit A"),
+        "exact": ("Permit  A", "Permit  A"),
+        "legacy-spelling": ("Permit A", "Permit_A"),
+        "partial": ("Permit  A", "Permit A"),
+    }[change]
+    obj, qualifiers = "notice", ()
+    source = "The clerk must retain notice"
+    if facet == "object":
+        source += f' titled "{observed}"'
+        obj += f' titled "{offered}"'
+    else:
+        marker = "if" if facet == "condition" else "unless"
+        source += f' {marker} recording code is "{observed}"'
+        qualifiers = (f'recording code is "{offered}"',)
+    source += "."
+    partial = change == "partial"
+    if partial:
+        source += " The officer must send records."
+    vocabulary = CanonicalAtomVocabulary(("clerk", "officer"), ("retain", "send"), (obj, "records"), qualifiers)
+    request = CompilerRequest(source, "bind-original-literal", vocabulary, allow_explicit_partial=partial)
+    result = TypedDeonticCanonicalCompiler().compile(request)
+
+    if change in {"case", "exact", "legacy-spelling"}:
+        assert result.status is OperationStatus.SUCCESS
+        rule, = result.canonical_ir.rules
+        assert rule.object == obj
+        assert rule.conditions == (qualifiers if facet == "condition" else ())
+        assert rule.exceptions == (qualifiers if facet == "exception" else ())
+    else:
+        if partial:
+            assert result.status is OperationStatus.SUCCESS
+            rule, = result.canonical_ir.rules
+            assert (rule.actor, rule.action, rule.object) == ("officer", "send", "records")
+        else:
+            assert result.status is OperationStatus.ABSTAINED
+            assert result.canonical_ir is None
+        assert "source.unrepresented_quoted_literal" in {item.code for item in result.unsupported_semantics}

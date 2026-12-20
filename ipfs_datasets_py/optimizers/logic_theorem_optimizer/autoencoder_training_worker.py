@@ -1230,6 +1230,10 @@ def _reviewed_mixed_decoder_continuation_state(spec, registry, parent_reference,
             if progress["optimizer_steps"] == offset + 1:
                 need(document["parent_checkpoint_sha256"] == prior_ref["sha256"],
                      "first stage update checkpoint parent differs from its authenticated predecessor")
+            elif source_bound:
+                parent_sha256 = document["parent_checkpoint_sha256"]
+                need(type(parent_sha256) is str and re.fullmatch(r"[0-9a-f]{64}", parent_sha256) is not None,
+                     "resumed stage checkpoint requires an immediate parent SHA256")
             prior = read_manifest(prior_ref)
             validate(prior, prior_ref, depth=depth+1)
             need(prior["training_binding"] is not None and offset == prior["progress"]["optimizer_steps"]

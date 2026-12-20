@@ -18062,3 +18062,24 @@ from the validated CPU token capture. This removes a per-row transfer after
 the CUDA forward. A matched GB10 fixture comparison preserved all 103 token and
 FP32 vector results across source, formal and query inputs. Both bounded leases
 closed. The managed decoder fit still needs a selected validation binding.
+
+### Keep the reviewed split, quoted source and checkpoint parent bound
+
+Reviewed relation masks now exclude a component when a governing source
+shares an identical nonempty fingerprint with a held-out source in a
+legacy split manifest. Configured near-duplicate thresholds still apply.
+The 331-case local relation-mask and declaration run included held-out
+and TRAIN-only alias controls for V2, V3 and V4.
+
+Flat projection now preserves the original quoted reference when spacing,
+underscores or partial matching would change it. The wider local
+compiler, decompiler and round-trip suite passed 2,193 authored cases.
+
+A later source-bound V5 stage checkpoint must record an immediate parent
+SHA-256 digest. The first update still checks the exact authenticated
+predecessor. All 11 selected continuation metadata cases passed.
+Historical receipts keep their existing producer bindings.
+
+These separate local software results leave the current reviewed CUDA
+fit and checkpoint evidence pending. Independent statutory review and
+native proof retain their existing evidence requirements.

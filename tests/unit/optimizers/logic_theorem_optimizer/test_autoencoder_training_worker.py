@@ -15799,6 +15799,19 @@ def test_reviewed_source_bound_v5_first_stage_update_retains_its_immediate_paren
         assert state["stage_transition_performed"] is False
 
 
+@pytest.mark.parametrize("parent_digest", (None, "detached-stage-parent"), ids=("missing", "malformed"))
+def test_reviewed_source_bound_v5_later_resume_requires_its_parent_digest(
+        _reviewed_source_bound_stage_checkpoint_pair, tmp_path, parent_digest):
+    registry, options, first, _ = _reviewed_source_bound_stage_checkpoint_pair
+    candidate = dict(first, parent_checkpoint_sha256=parent_digest,
+        progress={"epochs_completed": 1, "row_cursor": 0, "optimizer_steps": 3})
+    reference = _complete_reviewed_artifact(tmp_path / "selected-parent.json", worker._json_bytes(candidate))
+    spec = worker.TrainingJobSpec.from_dict(dict(options, parent_checkpoint_artifact=reference))
+    with pytest.raises(worker.TrainingJobValidationError, match="resumed stage checkpoint requires an immediate parent SHA256"):
+        worker._reviewed_mixed_decoder_continuation_state(
+            spec, registry, spec.parent_checkpoint_artifact, candidate, candidate["training_binding"])
+
+
 @pytest.mark.slow
 def test_reviewed_source_bound_v5_persists_selected_miniature_successor():
     """Use the existing owner-selected fixture bounds to persist one successor step."""

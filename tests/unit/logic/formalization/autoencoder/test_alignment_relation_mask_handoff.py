@@ -1186,6 +1186,7 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
 @pytest.mark.parametrize("enrollment", [
     "protected_dependency", "train_dependency", "unrelated_protected",
     "protected_dependency_alias", "train_dependency_alias",
+    "protected_dependency_legacy_alias", "train_dependency_legacy_alias",
     "protected_dependency_subspan", "train_dependency_subspan",
     "protected_dependency_named_subspan", "train_dependency_named_subspan", "unrelated_named_subspan",
     "protected_dependency_malformed_subspan",
@@ -1224,13 +1225,17 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
             span = {"source_document_id": version_cid, "source_span": {"start": start, "end": end}}
     if enrollment.endswith("_alias"):
         source_text += "!"
-        metadata = {**manifest.metadata, "near_duplicate_jaccard_threshold": 0.82,
-                    "campaign_split_profile": splits.DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE}
-        texts = {splits._content_hash(unit["source_text"]): unit["source_text"]
-                 for admission in inputs["endpoint_admissions"].values() for unit in admission["report"]["units"]}
-        manifest = replace(manifest, metadata=metadata, examples=tuple(
-            replace(sample, token_fingerprint=splits.legal_ir_split_source_fingerprint(
-                texts[sample.content_hash], metadata=metadata)[1]) for sample in manifest.examples))
+        if enrollment.endswith("_legacy_alias"):
+            metadata = manifest.metadata
+            assert "near_duplicate_jaccard_threshold" not in metadata
+        else:
+            metadata = {**manifest.metadata, "near_duplicate_jaccard_threshold": 0.82,
+                        "campaign_split_profile": splits.DEDUPLICATED_CAMPAIGN_SPLIT_PROFILE}
+            texts = {splits._content_hash(unit["source_text"]): unit["source_text"]
+                     for admission in inputs["endpoint_admissions"].values() for unit in admission["report"]["units"]}
+            manifest = replace(manifest, metadata=metadata, examples=tuple(
+                replace(sample, token_fingerprint=splits.legal_ir_split_source_fingerprint(
+                    texts[sample.content_hash], metadata=metadata)[1]) for sample in manifest.examples))
         definition_hash, definition_fingerprint = splits.legal_ir_split_source_fingerprint(
             definition["source_text"], metadata=metadata)
         alias_hash, alias_fingerprint = splits.legal_ir_split_source_fingerprint(source_text, metadata=metadata)
@@ -1242,6 +1247,8 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         "jurisdiction": definition["canonical_ir"]["governing_context"]["jurisdiction"],
         **span,
     })
+    if enrollment.endswith("_legacy_alias"):
+        assert example.token_fingerprint == alias_fingerprint
     if enrollment == "protected_dependency_malformed_subspan":
         example = replace(example, source_span_key=f"{version_cid}:{end}:{start}")
     assert example.content_hash not in {sample.content_hash for sample in manifest.examples}

@@ -440,13 +440,14 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
             return True
 
     metadata = split_manifest["metadata"]
-    threshold = metadata.get("near_duplicate_jaccard_threshold")
-    if threshold is None:
-        return False
+    # Legacy manifests have no near-duplicate policy. An identical nonempty
+    # fingerprint still identifies content present in both populations.
+    threshold = metadata.get("near_duplicate_jaccard_threshold", 1.0)
 
     # Signed components may rely on definitions outside both vector lanes
     # and the enrolled split rows. Replay the selected fingerprint grouping
     # for those dependencies without rewriting the signed split manifest.
+    # A legacy manifest can retain fingerprints without a threshold.
     component_rows = []
     for index, text in enumerate(sources):
         content_hash, fingerprint = splits.legal_ir_split_source_fingerprint(text, metadata=metadata)
