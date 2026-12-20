@@ -1468,3 +1468,227 @@ def test_bracketed_usc_preserves_existing_ownership_and_explicit_mode():
         assert u.finite_sites(text, flags=flag, bracketed_usc=True)["gap"] == "owner_or_boundary"
     x = u.finite_sites(text, kind="f", bracketed_usc=True)
     assert "fragment" in x["assumptions"] and "reference_resolution" in x["assumptions"]
+
+
+def _table_fixture(tmp_path, monkeypatch, *, change=None, corrupt=None):
+    member = "usc01.xml"
+    monkeypatch.setattr(u, "member_names", lambda: (member,))
+    grid = """<table xmlns="http://www.w3.org/1999/xhtml">
+<colgroup><col/><col/></colgroup>
+<thead><tr class="title"><th colspan="2"><p>Schedule α</p></th></tr>
+<tr class="header"><th><p>Label</p></th><th><p>Size<a href="#n">(1)</a></p></th></tr></thead>
+<tfoot><tr><td colspan="2"><p><a name="n"/>(1) Subject to review.</p></td></tr></tfoot>
+<tbody><tr><td><p><b>É</b></p><p>leaf</p></td><td><p>42</p></td></tr>
+<tr><td><p>É leaf</p></td><td><p>43</p></td></tr></tbody>
+</table>"""
+    content = f"<p>{grid}</p>{grid}{grid.replace('Schedule α', 'Schedule β')}"
+    xml = ("""<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t1">
+<meta><docNumber>1</docNumber><docPublicationName>Online@119-102</docPublicationName></meta>
+<main><title><section id="section" identifier="/us/usc/t1/s2"><paragraph id="rowset">
+<content>""" + content + "</content></paragraph></section></title></main></uscDoc>")
+    if change:
+        xml = xml.replace(*change)
+    data = xml.encode()
+    archive = tmp_path / "tables.zip"
+    with ZipFile(archive, "w") as z:
+        z.writestr(member, data)
+    records = list(u.parse_member(data, member=member, release="119-102", inventory=Counter()))
+    blocks = [r for r in records if "block" in r]
+    project = tmp_path / "lean/library"
+    (project / "USCodeBooks").mkdir(parents=True)
+    (tmp_path / "corpus").mkdir()
+    rows = []
+    for r in blocks:
+        supplied = r.copy()
+        if corrupt and r["block"] == 1:
+            supplied[corrupt] += 1
+        ctx = u.Context(member, supplied, ())
+        rows.append((ctx, {}, u._candidates(ctx, "1"*64, {})))
+    entry = dict(member=member, counts=dict(blocks=len(rows)), xml_sha256=u.sha(data),
+                 view_sha256=u.sha(b"".join(b["text"].encode() + b"\n" for b in blocks)))
+    files, _, books, _ = u._book_files(rows, [entry], "leanprover/lean4:v4.34.1")
+    pins = {}
+    for k, text in files.items():
+        (project/k).write_text(text)
+        pins[k] = u.sha(text.encode())
+    index = tmp_path / "corpus/books.json"
+    index.write_bytes(u.wire(dict(schema=u.BODY_SCHEMA, passed=True, members=books,
+                                  archive_sha256=u.file_sha(archive), lake=dict(sources=pins))))
+    monkeypatch.setattr(u, "_PUBLIC_BOOKS_SHA256", u.file_sha(index))
+    return archive, blocks
+
+
+def test_published_whole_table_group_with_repeated_unicode_cells(tmp_path, monkeypatch):
+    archive, blocks = _table_fixture(tmp_path, monkeypatch)
+    assert len(blocks) == 2
+    for i, block in enumerate(blocks, 1):
+        args = dict(member="usc01.xml", block=i)
+        row = u.published_table_rows(tmp_path, archive, **args)
+        assert row["node"]["xml_id"] == "rowset" and row["piece"] == i-1
+        assert len(row["tables"]) == i
+        assert [v["path"] for v in row["tables"]] == ([[0, 0]] if i == 1 else [[1], [2]])
+        assert all(row[k] is False for k in ("edition_admitted", "dependencies_resolved",
+                   "original_block_replaced", "training_qualified", "model_executed", "formalized"))
+        text = block["text"]
+        reconstructed = []
+        for table in row["tables"]:
+            assert table["proposal"]["status"] == "proposed"
+            assert "caller_requires_context_resolution" in table["proposal"]["dependencies"]
+            a, b, lo, hi = table["span"]
+            assert u.sha(text[a:b].encode()) == u.sha(text.encode()[lo:hi]) == table["sha256"]
+            assert [r["group"] for r in table["rows"]] == ["thead", "thead", "tfoot", "tbody", "tbody"]
+            indices = []
+            for r in table["rows"]:
+                left, right, x, y = r["span"]
+                assert text[left:right] == text.encode()[x:y].decode() == " ".join(c["text"] for c in r["cells"])
+                assert sum(c["colspan"] for c in r["cells"]) == 2
+                for c in r["cells"]:
+                    a, b, u0, u1 = c["span"]
+                    assert text[a:b] == text.encode()[u0:u1].decode() == c["text"]
+                    reconstructed.append(c["text"])
+                    if c["text"] == "É leaf":
+                        indices.append(a)
+            assert len(indices) == 2 and indices[0] < indices[1]
+            assert table["rows"][1]["cells"][1]["anchors"][0]["href"] == "#n"
+            assert table["rows"][2]["cells"][0]["anchors"][0]["name"] == "n"
+        assert " ".join(reconstructed) == text
+        assert u.validate_published_table_rows(row, tmp_path, archive, **args) == row
+
+
+@pytest.mark.parametrize("change", ["cell", "note", "href", "alias", "offset", "order", "owner",
+                                     "authority", "proposal", "drop", "digest"])
+def test_published_tables_rebuild_complete_scope(tmp_path, monkeypatch, change):
+    archive, _ = _table_fixture(tmp_path, monkeypatch)
+    kw = dict(member="usc01.xml", block=2)
+    row = u.published_table_rows(tmp_path, archive, **kw)
+    table = row["tables"][0]
+    data = table["rows"]
+    if change == "cell":
+        data[-1]["cells"][-1]["text"] = "42"
+    if change == "note":
+        data[2]["cells"][0]["text"] = "(1) no review."
+    if change == "href":
+        data[1]["cells"][1]["anchors"][0]["href"] = "#other"
+    if change == "alias":
+        data[-1]["cells"][0]["column"] = False
+    if change == "offset":
+        data[-1]["cells"][0]["span"] = data[-2]["cells"][0]["span"]
+    if change == "order":
+        data[-1], data[-2] = data[-2], data[-1]
+    if change == "owner":
+        row["owner"]["node"] += 1
+    if change == "authority":
+        row["formalized"] = True
+    if change == "proposal":
+        table["proposal"]["labels"] = []
+    if change == "drop":
+        row["tables"].pop()
+    row.pop("projection_sha256")
+    row["projection_sha256"] = "0"*64 if change == "digest" else u.sha(u.wire(row))
+    with pytest.raises(ValueError, match="projection changed"):
+        u.validate_published_table_rows(row, tmp_path, archive, **kw)
+
+
+@pytest.mark.parametrize("old,new,error", [
+    ('colspan="2"', 'colspan="3"', "column span"),
+    ('colspan="2"', 'colspan="1"', "table width"),
+    ('colspan="2"', 'colspan="02"', "column span"),
+    ("<td>", '<td rowspan="1">', "table cell"),
+    ("<thead>", "<thead>extra", "structure text"),
+    ("<content>", "<content>lost", "unassigned"),
+    ("<col/>", '<col span="2"/>', "colgroup"),
+    ("<p>43</p>", "<p> </p>", "blank"),
+    ("<p>42</p>", "<p><em>42</em></p>", "inline markup"),
+    pytest.param('<tfoot><tr><td colspan="2"><p><a name="n"/>(1) Subject to review.</p></td></tr></tfoot>',
+                 "", "group order", id="<tfoot>-<tbody>-group order"),
+    ('id="rowset"', 'id="section"', "ambiguous"),
+])
+def test_published_table_refuses_partial_grid(tmp_path, monkeypatch, old, new, error):
+    archive, _ = _table_fixture(tmp_path, monkeypatch, change=(old, new))
+    with pytest.raises(ValueError, match=error):
+        u.published_table_rows(tmp_path, archive, member="usc01.xml", block=2)
+
+
+def test_published_table_retains_exhausted_proposal(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_source_representability as legal
+    archive, _ = _table_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(legal, "MAX_EVIDENCE", 0)
+    row = u.published_table_rows(tmp_path, archive, member="usc01.xml", block=2)
+    assert len(row["tables"]) == 2 and row["formalized"] is False
+    for table in row["tables"]:
+        assert table["proposal"]["status"] == "unresolved"
+        assert "evidence bound exceeded" in table["proposal"]["error"]
+
+
+def test_published_tables_check_both_sources(tmp_path, monkeypatch):
+    archive, _ = _table_fixture(tmp_path, monkeypatch)
+    kw = dict(member="usc01.xml", block=2)
+    original = archive.read_bytes()
+    archive.write_bytes(original + b"x")
+    with pytest.raises(ValueError, match="archive"):
+        u.published_table_rows(tmp_path, archive, **kw)
+    archive.write_bytes(original)
+    table = tmp_path / "lean/library/USCodeBooks/T01.tsv"
+    table.write_bytes(table.read_bytes()+b"x")
+    with pytest.raises(ValueError, match="changed book"):
+        u.published_table_rows(tmp_path, archive, **kw)
+
+
+def test_published_table_preserves_adjacent_qualification(tmp_path, monkeypatch):
+    lead = "Subject to clause (β), the schedule shall be as follows:"
+    # Also exercise supplementary records preceding the selected content.
+    replace = ("<content><p>", "<notes><note>Editorial.</note></notes><content><p>  " + lead)
+    archive, blocks = _table_fixture(tmp_path, monkeypatch, change=replace)
+    first, second = [u.published_table_rows(tmp_path, archive, member="usc01.xml", block=i)
+                     for i in (1, 2)]
+    assert first["content_pieces"] == second["content_pieces"]
+    assert first["original_book_parts"] == second["original_book_parts"]
+    for record, block in zip(second["original_book_parts"], blocks, strict=True):
+        assert record["block"] == block["block"]
+        assert record["parts"][0]["char"] == block["char"]
+        assert record["parts"][0]["utf8"] == block["utf8"]
+        assert all("markup_or_references" in p["reasons"] for p in record["parts"])
+    pieces = first["content_pieces"]
+    assert [p["sha256"] for p in pieces] == [b["sha256"] for b in blocks]
+    assert [p["block"] for p in pieces] == [1, 2]
+    assert [p["count"] for p in pieces] == [1, 2]
+    assert [p["lead"] for p in pieces] == [lead, ""]
+    assert pieces[0]["lead_span"] == [0, len(lead), 0, len(lead.encode())]
+    left, right, a, b = first["tables"][0]["span"]
+    text = blocks[0]["text"]
+    assert left == len(lead)+1 and a == len(lead.encode())+1
+    assert text == lead+" "+text[left:right] and text.encode() == lead.encode()+b" "+text.encode()[a:b]
+    assert second["tables"][0]["span"][0] == 0
+    assert not second["dependencies_resolved"]
+    second["content_pieces"][0]["lead"] = "No exceptions."
+    second.pop("projection_sha256")
+    second["projection_sha256"] = u.sha(u.wire(second))
+    with pytest.raises(ValueError, match="projection changed"):
+        u.validate_published_table_rows(second, tmp_path, archive, member="usc01.xml", block=2)
+
+
+@pytest.mark.parametrize("insert", ["Exception.", "  £  "])
+def test_published_table_refuses_unattributed_tail(tmp_path, monkeypatch, insert):
+    archive, _ = _table_fixture(tmp_path, monkeypatch, change=("</table></p>", "</table>"+insert+"</p>"))
+    with pytest.raises(ValueError, match="paragraph tail"):
+        u.published_table_rows(tmp_path, archive, member="usc01.xml", block=2)
+
+
+@pytest.mark.parametrize("field", ["node", "owner", "char", "utf8"])
+def test_published_table_refuses_changed_preceding_coordinates(tmp_path, monkeypatch, field):
+    archive, _ = _table_fixture(tmp_path, monkeypatch, corrupt=field)
+    with pytest.raises(ValueError, match="table source coordinates"):
+        u.published_table_rows(tmp_path, archive, member="usc01.xml", block=2)
+
+
+def test_published_table_cannot_clear_prior_warning(tmp_path, monkeypatch):
+    archive, _ = _table_fixture(tmp_path, monkeypatch)
+    kw = dict(member="usc01.xml", block=2)
+    result = u.published_table_rows(tmp_path, archive, **kw)
+    earlier = result["original_book_parts"][0]["parts"][0]
+    assert "markup_or_references" in earlier["reasons"]
+    earlier.update(reasons=[], flags=0)
+    result.pop("projection_sha256")
+    result["projection_sha256"] = u.sha(u.wire(result))
+    with pytest.raises(ValueError, match="projection changed"):
+        u.validate_published_table_rows(result, tmp_path, archive, **kw)

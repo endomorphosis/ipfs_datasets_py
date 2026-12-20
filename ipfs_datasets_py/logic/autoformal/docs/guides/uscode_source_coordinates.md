@@ -9434,3 +9434,53 @@ requires its authenticated worksheet input records, original unanswered
 question IDs and independently pinned alternative inventory.
 
 Each selected unit lies inside one inventory span. The two §101 units share a containing span, so four unit selectors link to three spans; none is identical to its entire containing span. Preserve the full overlap population and each original USC ID, source-version/unit/occurrence CID, context reference, blank-guide reference and unanswered review question. The selected labels do not resolve their source roles, governing definition, meaning or applicability. Coordinates establish no encoded-HTML or Parquet-file byte mapping, registered occurrence alias, historical Hugging Face join, entity annotation, semantic graph edge or Lean admission; training/evaluation masks remain zero. This data worker observed ten ordinary project origins, twelve checked compile buffers and four initializer bypasses, with multiformats 0.3.1 from the trusted installed runtime; Arrow and NumPy remained absent. These runtime observations do not attest whole third-party binaries or qualify a model/profile.
+
+## Grouped source tables
+
+In [House release 119–102](https://uscode.house.gov/download/119-102.html), the
+introductory language for 7 USC §136w–8(b)(3)(B) and the first table occupy book
+block 3656. The next 18 tables share block 3657. The original whole-block
+representation exceeded the evidence bound. Recover individual printed tables
+using the archive and the [pinned books](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b67cdfdac96effd75ec0c4461230c48ebf53bb58/releases/uslm-119-102-files-v1)
+together. Use the directory containing `corpus/books.json` and `lean/library/`.
+
+```python
+from ipfs_datasets_py.logic.autoformal import uscode_uslm
+
+def read_tables(book_directory, xml_archive):
+    for block in (3656, 3657):
+        identity = dict(member="usc07.xml", block=block)
+        view = uscode_uslm.published_table_rows(book_directory, xml_archive, **identity)
+        yield uscode_uslm.validate_published_table_rows(
+            view, book_directory, xml_archive, **identity
+        )
+```
+
+Keep both views. The reader only accepts table groups supported by this
+layout. It checks the source and book bytes, ownership and grouping. Each
+view retains the shared introduction in `content_pieces` and all 60 piece
+coordinates and warning masks in `original_book_parts`. The offsets of a
+table, row or cell use half-open code point and UTF-8 intervals in the
+normalized **block**. Part coordinates refer to the normalized **title**.
+The intervals do not identify byte positions in the XML or in a GraphRAG
+record. Match repeated values by occurrence.
+
+The [offline proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/92a90fb36813c1febc9327e97f000d6b51114963/experiments/20261220-ipfs-uscode-title-seven-grids-v1)
+has index SHA-256 `e101e1d23360663218314957408a76b94f23c45e8ab38c5c73fbf1a1d3f29558`.
+Check `verify.py.txt` against SHA-256
+`360b609656170950cc2d263e81b10e5368bd8eb333d8002e8de794a051236a77`.
+The full replay takes the index digest and three original inputs. The
+separate Lean 4.34.1 check compares the typed rows with independently
+extracted fields. Its reader recovered 5,973 and 106,897 UTF-8 bytes exactly.
+The archive distinguishes the build on the first view from the successor
+that also carries book flags. After checking those flags, the verifier
+reconstructs the earlier bytes from the successor.
+
+The 1,338 cells include 38 heading rows, 94 note rows and 226 data rows.
+Each table proposal stayed within the original 256-item bound, using
+at most 95 items. All 19 have unresolved context. An anchor alone does
+not establish a note's operative scope. Two references point outside
+the title. The introductory qualification, paragraph (6), dates and
+legal effect require their own evidence. Retain the original error,
+all dependency flags and the prohibition on promoting these readings
+to legal ground truth.
