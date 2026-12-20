@@ -495,9 +495,16 @@ def _binding_authority_matches_context(
 def _binding_matches_compiler_request(binding: Mapping[str, Any]) -> bool:
     """Check request-specific resource claims at issuance and every reuse boundary."""
     kernel = binding["result"]["payload"]["kernel_receipt"]
+    fictional = kernel["native_identity"]["observation_kind"] == "trusted_fictional_identity_fixture"
+    if not fictional:
+        # The native runner counts the full UTF-8 streams. An attempt cannot
+        # report fewer output bytes than the dependency message it retained.
+        report_bytes = len(kernel["axiom_report"]["report_text"].encode("utf-8"))
+        if binding["attempt"]["usage"]["output_bytes"] < report_bytes:
+            return False
     return _recorded_resources_match(
         kernel["toolchain"], request_memory=binding["request"]["bounds"]["max_memory_bytes"],
-        fictional=kernel["native_identity"]["observation_kind"] == "trusted_fictional_identity_fixture",
+        fictional=fictional,
     )
 
 
@@ -658,7 +665,7 @@ def _validate_proof_binding(
         if (not _native_compiler_profile_matches(kernel.toolchain)
                 or not (kernel.toolchain.command_template or fictional)
                 or (not retain_archived_profile and not _binding_matches_compiler_request(binding))):
-            raise LegalProofIntegrityError("proof toolchain does not match the supported Lean compiler profile")
+            raise LegalProofIntegrityError("proof compiler profile or reported output differs from the selected Lean request")
     # Replay the same source-alias and encoding policy as a fresh backend run;
     # an archival receipt cannot bypass a stricter current request boundary.
     try:

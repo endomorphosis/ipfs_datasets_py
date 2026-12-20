@@ -3780,7 +3780,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     By default exclusions are producer reports. Supply the independently
     pinned V4 preparation, split and dependency manifests, expected query
     split and query payload as eligibility_evidence to recompute them and
-    count each selected protected split sample once. This checks consistency,
+    count each selected protected split sample once. An exact reference
+    payload must already be outside the replayed eligible TRAIN population.
+    This checks consistency,
     without authenticating the original review or run.
     Recorded scores must agree with rank order and weights. With the
     retained formal vectors the selected context must match their weighted
@@ -3989,6 +3991,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
                 lexical_inputs = _retained_lexical_documents(evidence, index, ranked.get("lexical"))
         except (KeyError, TypeError, IndexError, AttributeError) as exc:
             raise ValueError("malformed retained V4 retrieval evidence") from exc
+        for qid, (_, _, exclusions, _, _, _) in expected_rows.items():
+            reference_pin = formal_pin(refs[qid])
+            excluded_ids = {row["id"] for row in exclusions}
+            need(not any(digest == reference_pin and cid not in excluded_ids
+                         for cid, digest in formal_hashes.items()),
+                 "exact evaluation reference remains eligible for retrieval")
 
     if replay_random:
         random_seed = _retained_random_seed(

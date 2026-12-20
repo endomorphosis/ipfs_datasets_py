@@ -1509,6 +1509,28 @@ def _reviewed_producer_measurement_scope():
             cost_per_correctly_accepted_formalization=None))
 
 
+def _reviewed_producer_timing(artifact, payload, *, scope):
+    callback_seconds = payload.get("producer_callback_seconds")
+    comparison_seconds = payload.get("comparison_seconds")
+    combined_seconds = artifact.get("metric_seconds")
+    try:
+        valid = all(type(value) in (int, float) and math.isfinite(value) and value >= 0
+                    for value in (callback_seconds, comparison_seconds, combined_seconds))
+    except OverflowError:
+        valid = False
+    if not valid or callback_seconds + comparison_seconds != combined_seconds:
+        raise InvalidEvaluationArtifactError(f"{scope} producer timing differs from the saved callback and comparison")
+    return dict(producer_callback_seconds=callback_seconds, comparison_seconds=comparison_seconds,
+                callback_and_comparison_seconds=combined_seconds)
+
+
+def _check_reviewed_producer_deadlines(raw, callback_seconds, row_seconds, *, scope):
+    # The decoder clocks its rows in sequence inside the producer callback.
+    deadline_rows = sum(item.get("reason") == "generation_time_limit_without_eos" for item in raw)
+    if deadline_rows and (row_seconds is None or callback_seconds < deadline_rows * row_seconds):
+        raise InvalidEvaluationArtifactError(f"{scope} generation deadlines exceed the saved producer callback duration")
+
+
 def _check_saved_physical_corpus_handoff(evidence, admission, references):
     """Check the saved receipt against the observed admission, without replaying law files."""
     from hashlib import sha256
@@ -3266,18 +3288,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         scope = _reviewed_producer_measurement_scope()
         require(all(field in payload and payload[field] == value for field, value in scope.items()),
                 "retention producer compute and cost claims differ")
-        callback_seconds = payload.get("producer_callback_seconds")
-        comparison_seconds = payload.get("comparison_seconds")
-        combined_seconds = offered["metric_seconds"]
-        try:
-            valid_seconds = all(type(value) in (int, float) and math.isfinite(value) and value >= 0
-                                for value in (callback_seconds, comparison_seconds, combined_seconds))
-        except OverflowError:
-            valid_seconds = False
-        require(valid_seconds and callback_seconds + comparison_seconds == combined_seconds,
-                "retention producer timing differs from the saved callback and comparison")
-        observation = dict(producer_callback_seconds=callback_seconds, comparison_seconds=comparison_seconds,
-                           callback_and_comparison_seconds=combined_seconds, **scope)
+        observation = {**_reviewed_producer_timing(offered, payload, scope="retention"), **scope}
         config = payload["configuration"]
         rich_profile = type(config.get("profile")) is str and config["profile"] in {
             "reviewed-source-span-producer-heldout-rich-TRAIN/v1",
@@ -3969,11 +3980,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     require(observed_decodings.setdefault(key, text) == text,
                             scope + " identical observed token bodies have conflicting decodings")
             if profiled_generation:
-                # The decoder runs these row clocks in sequence inside one
-                # timed callback. Other work can only add to its elapsed time.
-                deadline_rows = sum(item["reason"] == "generation_time_limit_without_eos" for item in raw)
-                require(payload["producer_callback_seconds"] >= deadline_rows * seconds,
-                        scope + " generation deadlines exceed the saved producer callback duration")
+                _check_reviewed_producer_deadlines(raw, payload["producer_callback_seconds"], seconds, scope=scope)
         row_phase = _check_observed_row_phase_progress(
             call, generation_profile=generation["generation_profile"] if profiled_generation else None)
         require(not fitted_llama or call.get("completed") is not True or row_phase is not None,

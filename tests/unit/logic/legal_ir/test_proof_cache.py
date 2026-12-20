@@ -526,7 +526,7 @@ def _fictional_native_identity(*, executable="/fictional/lean", version="test"):
         version_returncode=0,observation_kind="trusted_fictional_identity_fixture")
 
 
-def _fictional_kernel_receipt(request, *, toolchain=None):
+def _fictional_kernel_receipt(request, *, toolchain=None, native_identity=None):
     from ipfs_datasets_py.logic.backends.kernel import lean
     from ipfs_datasets_py.logic.backends.kernel.wasm import CapabilityPlane,KernelSourceTreeBinding,KernelToolchainBinding
     payload=request.payload.to_dict()
@@ -537,7 +537,7 @@ def _fictional_kernel_receipt(request, *, toolchain=None):
     guard=lean.lean_expected_obligation_declaration(source,name,proposition)
     compiled=lean.instrument_lean_source_for_axioms(source,name,expected_proposition=proposition)
     proof=lean.extract_generated_proof(source,name);policy=lean.lean_axiom_policy_digest(())
-    identity=_fictional_native_identity(version="fictional")
+    identity=native_identity if native_identity is not None else _fictional_native_identity(version="fictional")
     return lean.LeanKernelReceipt(request_digest=request.digest,source_binding=lean.LeanSourceBinding.bind(request,source),
         theorem_name=name,theorem_digest=lean.content_digest(source),imports=lean.extract_lean_imports(source),
         generated_proof=proof,generated_proof_digest=lean.content_digest(proof),
@@ -584,7 +584,8 @@ def _bound_fixture(*, extra_obligation: bool = False,
                    more_premises: tuple[Assumption, ...] = (),
                    unused_premises: tuple[Assumption, ...] = (),
                    retained_wire: bool = False,
-                   artifact: FormalizationArtifact | None = None):
+                   artifact: FormalizationArtifact | None = None,
+                   native_report_output_offset: int | None = None):
     if sample is None:
         sample = _reviewed_fixture(sample_id="fictional-cache-provision", citation="FICTIONAL Test Act 1", section="1")
     if artifact is None:
@@ -601,6 +602,14 @@ def _bound_fixture(*, extra_obligation: bool = False,
         obligations += (replace(obligation, obligation_id="obligation:unproved-second"),)
     artifact = replace(artifact, assumptions=(*selected_premises, *unused_premises), proof_obligations=obligations)
     toolchain = replace(_fictional_cache_toolchain(), **(toolchain_fields or {}))
+    native_identity = None
+    if native_report_output_offset is not None:
+        # Model the wire used by an actual observation without running Lean.
+        native_identity = replace(_fictional_native_identity(version="fictional"),
+                                  observation_kind="bounded_native_version_probe")
+        toolchain = replace(toolchain, command_template="{lean} --json {source_file}",
+                            metadata={**toolchain.metadata.to_dict(),
+                                      "native_identity_digest": native_identity.identity_digest})
     policy = toolchain.metadata["axiom_policy_digest"]
     if native_resource_profile is not None:
         toolchain = replace(toolchain, metadata={**toolchain.metadata.to_dict(),
@@ -631,10 +640,13 @@ def _bound_fixture(*, extra_obligation: bool = False,
     if kernel_native_resource_profile is not None:
         kernel_toolchain = replace(toolchain, metadata={**toolchain.metadata.to_dict(),
             "native_resource_profile": deepcopy(kernel_native_resource_profile)})
-    kernel = _fictional_kernel_receipt(request, toolchain=kernel_toolchain)
+    kernel = _fictional_kernel_receipt(request, toolchain=kernel_toolchain, native_identity=native_identity)
+    output_bytes = 40
+    if native_report_output_offset is not None:
+        output_bytes = len(kernel.axiom_report.report_text.encode("utf-8")) + native_report_output_offset
     attempt = BackendAttempt(attempt_id="attempt:fictional-cache", request_digest=request.digest, backend_id="lean",
         backend_version="fictional", status=AttemptStatus.SUCCEEDED, bounds=request.bounds,
-        usage=ResourceUsage(elapsed_ms=1, steps=1, peak_memory_bytes=1024, output_bytes=40),
+        usage=ResourceUsage(elapsed_ms=1, steps=1, peak_memory_bytes=1024, output_bytes=output_bytes),
         output_digest=stable_digest({"authored_kernel_fixture": kernel.to_dict()}))
     result = ProofResult.for_attempt(request, attempt, result_id="result:fictional-cache",
         authority=ResultAuthority(kind=AuthorityKind.THEOREM_PROOF, issuer="fictional-test",
@@ -2012,6 +2024,7 @@ def test_bound_migration_does_not_alias_distinct_receipts_with_omitted_addresses
     ("bound-v2-coherent-coverage/v11", True),
     ("bound-v2-coherent-coverage/v12", True),
     ("bound-v2-coherent-coverage/v13", True),
+    ("bound-v2-coherent-coverage/v15", True),
 ])
 def test_old_aggregate_cache_authority_is_unusable_but_retained(legacy_version, had_complete_context):
     from ipfs_datasets_py.logic.common.duckdb_proof_migration import (
@@ -5185,6 +5198,24 @@ def test_bound_proof_checks_managed_profile_against_request(tmp_path, entry, cha
     assert binding["result"]["authority"]["configuration_digest"] == stable_digest(context)
     assert binding["receipt_digest"] == receipt.digest
     _assert_bound_proof_coverage(tmp_path, entry, changed == "unchanged", *fixture, refusal="compiler profile")
+
+
+@pytest.mark.parametrize("entry", ["issue", "cold", "shadow", "migration"])
+@pytest.mark.parametrize("report_output_offset", [-1, 0, 1])
+def test_bound_native_proof_output_includes_retained_dependency_report(
+    tmp_path: Path, entry: str, report_output_offset: int,
+) -> None:
+    """An authored report body must fit the outer protocol's reported output."""
+    fixture = _bound_fixture(retained_wire=True, native_report_output_offset=report_output_offset)
+    _, _, binding, _ = fixture
+    kernel = binding["result"]["payload"]["kernel_receipt"]
+    report_size = len(kernel["axiom_report"]["report_text"].encode("utf-8"))
+    assert kernel["native_identity"]["observation_kind"] == "bounded_native_version_probe"
+    assert binding["attempt"]["usage"]["output_bytes"] == report_size + report_output_offset
+    assert binding["attempt"]["usage"] == binding["result"]["usage"]
+    _assert_bound_proof_coverage(
+        tmp_path, entry, report_output_offset >= 0, *fixture, refusal="compiler profile",
+    )
 
 
 @pytest.mark.parametrize("mode", ["promoted", "export-only"])

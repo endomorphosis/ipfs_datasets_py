@@ -374,6 +374,11 @@ Managed SmolLM2-135M training uses
 budget, one selected CUDA device UUID and native BF16 support. If CUDA
 admission fails, the training worker refuses the job.
 
+On saved evaluation readback, the parent checks the query count against
+the original source rows. The reported callback and comparison times
+must sum to the recorded total. Sequential row deadlines must fit
+within the callback time. These checks apply to the recorded observations.
+
 For a three-arm comparison, pass the full-context artifact as
 `reviewed_context` and the compact artifact and its independent digest as
 `compact_context` and `expected_compact_context_sha256`. The v2 report

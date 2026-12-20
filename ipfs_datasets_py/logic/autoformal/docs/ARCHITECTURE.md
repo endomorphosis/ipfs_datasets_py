@@ -770,7 +770,7 @@ stores. Either way the worker and coordinator must agree on both.
 For current reuse the authority configuration in the proved result must
 match the digest of the selected context. Validate and compare a single
 snapshot of the dependency revisions. The coverage projection uses
-`bound-v2-coherent-coverage/v14`. For each binding, the claim's reference
+`bound-v2-coherent-coverage/v16`. For each binding, the claim's reference
 IDs must include every source of the selected obligation and of the
 assumptions it cites. An assumption may come from another provision.
 An unused assumption imposes no such requirement. All references must
@@ -2378,7 +2378,7 @@ axioms, execution limits and existing receipt IDs unchanged.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
 `LeanKernelBackend@1`. Verifier v2 through v11 receipts remain readable as
-history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v14`.
+history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v16`.
 Keep archived CIDs and policy weights intact. To refresh the ground
 forecast from its original v8 inputs, issue fresh checked observations
 under `feedback-v12-train-01/` and derive a new pinned policy at

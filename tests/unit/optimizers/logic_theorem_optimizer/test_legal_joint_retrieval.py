@@ -3285,6 +3285,34 @@ def test_reviewed_v4_posthoc_eligibility_replays_profiled_source_and_forbidden_a
     assert report["methods"]["raw"]["cases"][0]["eligible_candidate_count"] == row["eligible_rows"]
 
 
+@pytest.mark.parametrize("exclude_reference", [False, True], ids=["eligible-target", "excluded-target"])
+def test_reviewed_v4_posthoc_requires_exact_reference_to_be_outside_eligible_index(exclude_reference):
+    evidence = {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        evidence_out=evidence, exclude_artifact=exclude_reference)
+    target = bank[-1]
+    refs[0]["canonical_ir"] = copy.deepcopy(target["canonical_ir"])
+    depth = 2 if exclude_reference else len(bank)
+    rankings = retrieve(("raw",), depth)
+    row, = rankings["raw"]["rows"]
+    assert (target["id"] in row["retrieved_ids"]) is not exclude_reference
+
+    def score():
+        digest = retrieval.checkpoint_digest
+        return _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=depth, current_index_handoff=index,
+            expected_current_index_handoff_sha256=digest(index),
+            eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence))
+
+    if exclude_reference:
+        report = score()
+        assert report["eligibility_evidence_replayed"] is True
+        assert report["methods"]["raw"]["cases"][0]["eligible_candidate_count"] == row["eligible_rows"]
+    else:
+        with pytest.raises(ValueError, match="exact evaluation reference remains eligible for retrieval"):
+            score()
+
+
 @pytest.mark.parametrize("training_jurisdiction,query_jurisdiction,eligible", [
     (None, "fictional-jurisdiction", True),
     ("Fictional Jurisdiction", "fictional-jurisdiction", True),

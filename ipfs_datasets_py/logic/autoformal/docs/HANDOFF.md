@@ -17457,3 +17457,30 @@ The [CUDA request preflight](guides/legal_source_span_consumer_binding.md#check-
 now measures the complete references for a sealed request without loading a
 model. V15 also measures the source-only context reservation. V16 prompt
 capacity still depends on the separately selected and replayed TRAIN inputs.
+
+### Match proof, source and decoder evidence at readback
+
+Reviewed proof-cache reuse now checks that a native attempt's reported
+output is large enough to contain its observed dependency report. The
+bound applies to current native evidence. Existing archival receipts and
+trusted fictional fixtures retain their declared scope. The new SQL
+coverage version requires replay of the original attempt before reuse.
+Older summaries remain in the history.
+
+The direct source bridge requires distinct spans for the actor and object
+in an occurrence. The same entity can fill both roles when it appears at
+two distinct spans. The checked mutation reused an identical interval for
+both roles.
+
+Independently replayed V4 retrieval comparisons require the complete
+held-out reference payload to be absent from the eligible TRAIN index.
+An exact reference already excluded by the original ranking remains a
+valid comparison. The old fixed-vector control retrieved the target
+itself and credited it as an exact formalization.
+
+Original evaluation readback now joins the source-bound case count to
+the request and uses the same callback timing checks as saved retention.
+A reported deadline consumes its selected time within the serial callback.
+A contradictory count, duration or total refuses the observation. These
+results measure local software behavior. Independently reviewed statutory
+admission and model quality remain separate.

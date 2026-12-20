@@ -125,6 +125,16 @@ def test_same_entity_in_two_argument_roles_has_one_symbol_and_two_span_bindings(
     assert facets["actor"]["start_char"] != facets["object"]["start_char"]
 
 
+@pytest.mark.parametrize("reused_role", ["actor", "object"])
+def test_distinct_argument_roles_cannot_reuse_one_source_span(reused_role):
+    request = case(qualified=False, actor="Agency", action="notify", obj="Agency")
+    facets = request[2][0]["facets"]
+    other_role = "object" if reused_role == "actor" else "actor"
+    facets[other_role] = deepcopy(facets[reused_role])
+    with pytest.raises(ValueError, match="distinct actor and object source spans"):
+        prepare(request)
+
+
 def test_absent_object_is_unary_and_requires_no_invented_span():
     request = case(qualified=False, obj="")
     report = prepare(request)

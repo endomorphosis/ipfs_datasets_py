@@ -191,11 +191,14 @@ def _parent_typed_structure_source_pins():
 
 
 def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpoint_declarations, *,
-                                           source_only=False, allow_pre_generation_error=False):
-    """Join the original inputs and outputs and verify the stored structural measurement."""
+                                           source_only=False, allow_pre_generation_error=False,
+                                           row_deadline_seconds=None):
+    """Join original inputs and outputs and verify the saved measurements."""
     from . import autoencoder_training_worker as worker
     from . import legal_ir_semantic_metrics as metrics
-    from .legal_ir_evaluation_artifacts import _reviewed_producer_measurement_scope
+    from .legal_ir_evaluation_artifacts import (
+        _check_reviewed_producer_deadlines, _reviewed_producer_measurement_scope, _reviewed_producer_timing,
+    )
     artifacts = evaluation.get("compiler_artifact") if type(evaluation) is dict else None
     payload = artifacts.get("reviewed_source_span_producer_evaluation") if type(artifacts) is dict else None
     configuration = payload.get("configuration") if type(payload) is dict else None
@@ -208,6 +211,7 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
     if any(field not in payload or payload[field] != value
            for field, value in _reviewed_producer_measurement_scope().items()):
         raise ValueError("parent typed-structure producer compute and cost claims differ")
+    timing = _reviewed_producer_timing(evaluation, payload, scope="parent")
     outputs = payload.get("producer_outputs")
     last = generation.get("last_call")
     if type(last) is not dict:
@@ -247,6 +251,9 @@ def _reviewed_evaluation_measurement_cases(rows, evaluation, generation, checkpo
         if source_only and argument["context"] != {"permitted": [], "retrieved": []}:
             raise ValueError("parent typed-structure saved source-only producer arguments require empty supplied context")
         cases.append(dict(case_id=row["id"], reference=row["canonical_ir"], candidate=output["candidate"], outcome=output["outcome"]))
+    if last["completed"] is True:
+        _check_reviewed_producer_deadlines(
+            raw, timing["producer_callback_seconds"], row_deadline_seconds, scope="parent")
     exact = metrics.evaluate_complete_norm_payloads(cases)
     if (worker._json_bytes(exact) != worker._json_bytes(stored_metrics.get("complete_norm_payload"))
             or worker._json_bytes(exact) != worker._json_bytes(payload.get("comparison"))):
@@ -315,7 +322,8 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
     if type(rows) is not list or type(cycle.get("input_count")) is not int or cycle["input_count"] != len(rows):
         raise ValueError(f"{family} evaluation population differs from the original request")
     _reviewed_evaluation_measurement_cases(rows, evaluation, generation, request["checkpoint_declarations"],
-        source_only=scope in ("v7", "v9"), allow_pre_generation_error=True)
+        source_only=scope in ("v7", "v9"), allow_pre_generation_error=True,
+        row_deadline_seconds=request["generation_policy"].get("max_generation_seconds"))
 
     payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
     last = generation["last_call"]
@@ -398,7 +406,8 @@ def _build_parent_typed_structure_audit(cycle, request, cycle_reference, request
     evaluation = read(cycle["output_artifacts"]["evaluation"])
     generation = read(cycle["output_artifacts"]["generation"])
     cases, join_scope = _reviewed_evaluation_measurement_cases(
-        rows, evaluation, generation, request["checkpoint_declarations"])
+        rows, evaluation, generation, request["checkpoint_declarations"],
+        row_deadline_seconds=request.get("generation_policy", {}).get("max_generation_seconds"))
     report = metrics.evaluate_complete_norm_typed_structure(cases)
     return dict(schema="reviewed-original-parent-typed-structure-audit/v1",
         profile=metrics.CANONICAL_TYPED_STRUCTURE_PROFILE, request_sha256=request_sha256,
@@ -2231,6 +2240,8 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
             raise ValueError("saved checkpoint selection differs from the original request and V5 receipt")
 
     rows = worker._parse_json(read(request["rows_artifact"]))
+    if type(rows) is not list or type(cycle.get("input_count")) is not int or cycle["input_count"] != len(rows):
+        raise ValueError("saved source-bound evaluation population differs from the original request")
     manifest = worker._parse_json(read(request["split_manifest_artifact"]))
     context_training_rows = None
     if cuda_rich:
@@ -2242,7 +2253,8 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     if not cuda_rich:
         _check_source_bound_generation_rows(generation, request, rows, commitment["source_contexts_sha256"])
     _reviewed_evaluation_measurement_cases(
-        rows, evaluation, generation, request["checkpoint_declarations"], source_only=not cuda_rich)
+        rows, evaluation, generation, request["checkpoint_declarations"], source_only=not cuda_rich,
+        row_deadline_seconds=request.get("generation_policy", {}).get("max_generation_seconds"))
     payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
     configuration = payload["configuration"]
     last = generation["last_call"]
@@ -2510,7 +2522,8 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
             if type(rows) is not list or type(cycle.get("input_count")) is not int or cycle["input_count"] != len(rows):
                 raise ValueError("v11 evaluation population differs from the original request")
             _reviewed_evaluation_measurement_cases(
-                rows, evaluation, generation, request["checkpoint_declarations"], source_only=True)
+                rows, evaluation, generation, request["checkpoint_declarations"], source_only=True,
+                row_deadline_seconds=request["generation_policy"].get("max_generation_seconds"))
             payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
             if (payload.get("declared_compiler_identity") != request["compiler_commit"]
                     or worker._digest(inputs._reviewed_wire(payload["producer_arguments"])) != generation["last_call"]["source_arguments_sha256"]):

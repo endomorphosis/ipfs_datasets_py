@@ -207,6 +207,10 @@ def _occurrences(values, candidate):
                 _require(facets[facet] is None, "absent object must have no source span")
             else:
                 _span(facets[facet], source, start, end, rule[facet], modality=facet == "modality")
+        actor, obj = facets["actor"], facets["object"]
+        if obj is not None:
+            _require((actor["start_char"], actor["end_char"]) != (obj["start_char"], obj["end_char"]),
+                     "distinct actor and object source spans required")
         for facet in ("conditions", "exceptions", "temporal"):
             _require(type(facets[facet]) is list and len(facets[facet]) == len(rule[facet]),
                      "complete ordered qualifier source spans required")

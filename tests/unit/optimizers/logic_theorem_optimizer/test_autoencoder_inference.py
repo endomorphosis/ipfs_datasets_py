@@ -3133,8 +3133,11 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
     payload = dict(configuration={"checkpoint_declarations": request["checkpoint_declarations"]},
         producer_arguments=arguments, producer_outputs=outputs, reference_population=rows, comparison=comparison,
         declared_compiler_identity=request["compiler_commit"], producer_exception_type=call["exception_type"],
+        producer_callback_seconds=sum(item["reason"] == "generation_time_limit_without_eos" for item in raw)
+            * request["generation_policy"]["max_generation_seconds"], comparison_seconds=0.25,
         **_reviewed_producer_measurement_scope())
     evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metrics={"complete_norm_payload": comparison},
+        metric_seconds=payload["producer_callback_seconds"] + payload["comparison_seconds"],
         compiler_artifact={"reviewed_source_span_producer_evaluation": payload},
         metadata={"source_generation_observation": generation, "source_generation_input_commitment_sha256": commitment_sha})
 
@@ -4574,8 +4577,13 @@ def _reviewed_v11_saved_evaluation(worker, inputs, request, generation):
         "reference_population": rows, "producer_arguments": arguments, "producer_outputs": outputs,
         "declared_compiler_identity": request["compiler_commit"], "comparison": comparison,
         **_reviewed_producer_measurement_scope()}
+    deadline_rows = sum(item["reason"] == "generation_time_limit_without_eos"
+                        for item in generation["last_call"]["raw_generation_outputs"])
+    payload["producer_callback_seconds"] = deadline_rows * request["generation_policy"]["max_generation_seconds"]
+    payload["comparison_seconds"] = 0.25
     return {"schema_version": "legal-ir-evaluation-artifact-v1",
         "compiler_artifact": {"reviewed_source_span_producer_evaluation": payload},
+        "metric_seconds": payload["producer_callback_seconds"] + payload["comparison_seconds"],
         "metrics": {"complete_norm_payload": comparison},
         "metadata": {"source_generation_observation": generation,
             "source_generation_input_commitment_sha256": worker._digest(inputs._reviewed_wire(generation["input_commitment"]))}}
@@ -7126,6 +7134,13 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
             change_saved_output("evaluation", lambda artifact: artifact.update(saved["evaluation"]), deepcopy(cycle))
     assert not accepted, f"saved evaluation accepted substituted identities: {accepted}"
 
+    for count in (None, True, len(rows) + 1):
+        tampered = dict(cycle, input_count=count)
+        if count is None:
+            tampered.pop("input_count")
+        with pytest.raises(ValueError, match="source-bound evaluation population differs from the original request"):
+            inference._check_reviewed_evaluation_outputs(tampered, request)
+
     for damage, message in (
             ("unit", "v12 exact raw unit"),
             ("missing_tokens", "v12 exact raw unit"),
@@ -8477,6 +8492,10 @@ def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_tra
         input_commitment_sha256=commitment_sha,
         input_profile_id="reviewed-decoder-profiled-producer/v1:" + commitment_sha)
     evaluation["metadata"]["source_generation_input_commitment_sha256"] = commitment_sha
+    deadline_rows = sum(item["reason"] == "generation_time_limit_without_eos"
+                        for item in call["raw_generation_outputs"])
+    payload["producer_callback_seconds"] = deadline_rows * request["generation_policy"]["max_generation_seconds"]
+    evaluation["metric_seconds"] = payload["producer_callback_seconds"] + payload["comparison_seconds"]
     return worker, request, generation, evaluation, write
 
 
@@ -8525,6 +8544,36 @@ def test_reviewed_inference_llama_joins_saved_generation_measurement(tmp_path, r
     else:
         with pytest.raises(ValueError, match=diagnostic):
             inference._check_reviewed_evaluation_outputs(cycle, request)
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    (None, None),
+    ("negative", "timing differs from the saved callback and comparison"),
+    ("boolean", "timing differs from the saved callback and comparison"),
+    ("missing", "timing differs from the saved callback and comparison"),
+    ("bad-sum", "timing differs from the saved callback and comparison"),
+    ("short-deadline", "generation deadlines exceed the saved producer callback duration"),
+])
+def test_reviewed_inference_llama_readback_checks_saved_producer_timing(tmp_path, damage, diagnostic):
+    worker, request, generation, evaluation, write = _reviewed_llama_saved_output_case(
+        tmp_path, rich=False, bounded=True)
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    assert sum(row["reason"] == "generation_time_limit_without_eos"
+               for row in generation["last_call"]["raw_generation_outputs"]) == 1
+    seconds = request["generation_policy"]["max_generation_seconds"]
+    callback = {"negative": -1.0, "boolean": True, "short-deadline": seconds - 0.5}.get(damage, seconds)
+    payload.update(producer_callback_seconds=callback, comparison_seconds=1.25)
+    evaluation["metric_seconds"] = callback + payload["comparison_seconds"]
+    if damage == "missing":
+        del payload["comparison_seconds"]
+    if damage == "bad-sum":
+        evaluation["metric_seconds"] += 1
+    saved = write()
+    if diagnostic is None:
+        inference._check_reviewed_evaluation_outputs(saved, request)
+    else:
+        with pytest.raises(ValueError, match=diagnostic):
+            inference._check_reviewed_evaluation_outputs(saved, request)
 
 
 @pytest.mark.parametrize("rich", [False, True], ids=["source-v7", "full-v8"])

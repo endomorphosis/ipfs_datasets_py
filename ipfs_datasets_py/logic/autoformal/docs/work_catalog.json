@@ -11841,7 +11841,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-20T10:40:23Z",
+  "last_updated_at_utc": "2026-12-20T10:57:18Z",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42692,6 +42692,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "LIR-02, LIR-20, LIR-21 and LIR-23. Revision identity, V4 viewer identity, and six source-only heldout prompt budgets. Controlled fictional evidence.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 786,
+      "id": "legalir-proof-source-and-evaluation-evidence-20261220",
+      "observed_bytes": 6097,
+      "observed_sha256": "6258e5d791a9eb50f52b774dc4526abb71ca725fb62bf689d9182e519eba8498",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase8-original-evaluation-accounting-d990-04wx6dj2/publication/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-02, LIR-14, LIR-20 and LIR-23. Native report output bounds, direct source-role spans, fixed-vector reference isolation and original evaluation readback.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

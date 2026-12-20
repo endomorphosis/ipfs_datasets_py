@@ -1909,7 +1909,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the omitted-address legacy migration controls: b283718137c224eb3ad83b315c43d8af0bb8cacd3620c09f1a600fb7d511ba04
 # Before the restored proof address and collection type checks: e7f0543fd6c3cbc111c022b612dad01e9c575d04d9074564213fbce00fdcba1d
 # Before the persisted proof index interface controls: ab2f93531416ca807e934925be38238ba87d703a9c998c5e51fba57b82316bdf
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "05eebcd7fe3f54b4eaba5e0256dba665f8e7581544d2b66eb67e516be3d19b1f"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "b5d92dc7dfa471142feb1a8c5636bcaaf7e796c65fda05ad170d12c0d10cc4a0"
 
 
 def _load_native_proof_cache_fixture_owner():
