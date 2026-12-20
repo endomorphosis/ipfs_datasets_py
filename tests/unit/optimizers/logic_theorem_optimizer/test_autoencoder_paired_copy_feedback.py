@@ -176,3 +176,62 @@ def test_malformed_rewards_and_shifted_population_are_rejected(inputs, tmp_path)
         f._encode(train, choices*2, parent["config"]["vocabulary"])
     with pytest.raises(ValueError, match="population"):
         f.train_updates(train[::-1], choices, **args, out=tmp_path/"mismatch")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_charge_only_extra_tokens_in_rejected_continuations(inputs, reverse):
+    """The shorter omission still loses the comparison and never earns a rebate."""
+    import torch
+    train, original, args = inputs
+    choices = deepcopy(original)
+    if reverse:
+        choices[0]["rejected"].reverse()
+    parent = f.aligned.load_paired_copy_continuation(args["parent_descriptor"])
+    vocab = parent["config"]["vocabulary"]
+    _, selected = f._encode(train, choices, vocab)
+    model = parent["model"]
+    baseline, raw, _ = f._policy(torch, model, selected, vocab)
+    adjusted, pi, _ = f._policy(torch, model, selected, vocab, excess_penalty=0.75)
+    extra = int(reverse)
+    torch.testing.assert_close(raw, pi)
+    expected = baseline - (1 - raw[0, extra]) * 0.75 / 5 / 2
+    torch.testing.assert_close(adjusted, expected)
+    assert adjusted < baseline
+    derivative = torch.autograd.grad(adjusted, pi)[0]
+    assert derivative[0, 1-extra].item() == pytest.approx(0.5)
+    assert derivative[0, extra].item() == pytest.approx((1+0.75/5)/2)
+
+
+def test_length_charge_is_bounded_and_separate_from_admission(inputs, tmp_path):
+    import torch
+    train, choices, args = inputs
+    for i, bad in enumerate((True, False, -0.01, 1.001, "0.1", float("nan"), float("inf"))):
+        target = tmp_path / str(i)
+        with pytest.raises(ValueError):
+            f.train_updates(train, choices, out=target, **args, epochs=1, excess_penalty=bad)
+        assert not target.exists()
+    parent = f.aligned.load_paired_copy_continuation(args["parent_descriptor"])
+    vocab = parent["config"]["vocabulary"]
+    _, selected = f._encode(train, choices, vocab)
+    # Both candidates remain wrong even when one has fewer tokens.
+    wrong = torch.zeros((1, 2), requires_grad=True)
+    reward = f._choice_reward(wrong, selected, excess_penalty=1.0)
+    assert reward.item() == pytest.approx(-0.1)
+    assert f._choice_reward(torch.ones_like(wrong), selected, excess_penalty=1.0).item() == 1.0
+
+
+def test_charge_retains_schedule_but_changes_training(inputs, results, tmp_path):
+    train, choices, args = inputs
+    original = f.load_update(results[1], **args)["training"]
+    charged = f.train_updates(train, choices, **args, out=tmp_path/"charged", epochs=3, excess_penalty=0.75)
+    result = f.load_update(charged, **args)["training"]
+    assert original["final_state_sha256"] != result["final_state_sha256"]
+    assert result["excess_penalty"] == 0.75
+    assert result["excess_unit"] == "extra_over_rejected_tokens"
+    assert result["authority"] is result["evaluation_used_for_updates"] is False
+    for k in ("schedule_sha256", "updates", "choices_sha256", "parent_weights_sha256"):
+        assert original[k] == result[k]
+    assert result["initial"]["choice_probability_by_control"] == original["initial"]["choice_probability_by_control"]
+    assert result["initial"]["mean_reward"] < original["initial"]["mean_reward"]
+    assert result["initial"]["expected_excess"] > 0
+    assert result["updates"] == 3

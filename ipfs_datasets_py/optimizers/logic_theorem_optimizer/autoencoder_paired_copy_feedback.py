@@ -44,7 +44,27 @@ def _encode(train, choices, vocabulary):
     return train, selected
 
 
-def _policy(torch, model, selected, vocabulary):
+def _expected_excess(pi, selected):
+    """Expected extra token fraction on losses only, excluding control tokens."""
+    costs = pi.new_tensor([
+        [max(0, len(alt) - len(rows[0][2])) / len(alt) for _, _, alt in rows[1:]]
+        for rows, _ in selected
+    ])
+    require(costs.shape == pi.shape, "one length cost per rejected alternative required")
+    return ((1 - pi) * costs).mean()
+
+
+def _choice_reward(pi, selected, *, excess_penalty):
+    """Keep every required token free. Shortening a rejection cannot earn positive credit."""
+    require(aligned._number(excess_penalty, maximum=1), "bounded excess penalty required")
+    reward = pi.new_tensor([r for _, r in selected]).unsqueeze(-1)
+    expected = (pi * reward).mean()
+    if excess_penalty:
+        expected = expected - excess_penalty * _expected_excess(pi, selected)
+    return expected
+
+
+def _policy(torch, model, selected, vocabulary, *, excess_penalty=0.0):
     """Exact expected reward over two pairwise finite policies, with no sampling.
 
     Score each completion from the *first differing token*, through EOS,
@@ -67,8 +87,7 @@ def _policy(torch, model, selected, vocabulary):
     right = (logps[:, 1:] * neg).sum(-1) / neg.sum(-1)
     difference = left - right
     pi = torch.sigmoid(difference)
-    reward = pi.new_tensor([r for _, r in selected]).unsqueeze(-1)
-    return (pi * reward).mean(), pi, difference
+    return _choice_reward(pi, selected, excess_penalty=excess_penalty), pi, difference
 
 
 def _weights(model):
@@ -79,17 +98,20 @@ def _identity(model):
     return sha(raw(_weights(model)))
 
 
-def _measure(torch, model, selected, vocab):
+def _measure(torch, model, selected, vocab, *, excess_penalty=0.0):
     model.eval()
-    margins, probabilities, rewards = [], [], []
+    margins, probabilities, rewards, costs = [], [], [], []
     with torch.inference_mode():
         for i in range(0, len(selected), 32):
             batch = selected[i:i+32]
-            expected, pi, delta = _policy(torch, model, batch, vocab)
+            expected, pi, delta = _policy(torch, model, batch, vocab, excess_penalty=excess_penalty)
+            if excess_penalty:
+                costs.append(len(batch) * float(_expected_excess(pi, batch)))
             rewards.append(len(batch)*float(expected))
             margins.extend(delta.tolist())
             probabilities.extend(pi.tolist())
-    return {"mean_reward": math.fsum(rewards)/len(selected),
+    return {**({"expected_excess": math.fsum(costs)/len(selected)} if costs else {}),
+            "mean_reward": math.fsum(rewards)/len(selected),
             "choice_probability_by_control": [math.fsum(x)/len(selected) for x in zip(*probabilities)],
             "mean_margin_by_control": [math.fsum(x)/len(selected) for x in zip(*margins)],
             "correctly_ranked": sum(m > 0 for row in margins for m in row), "comparisons": 2*len(selected)}
@@ -102,13 +124,14 @@ def _state(config, **kwargs):
 
 
 def train_updates(training_pairs, choices, *, parent_descriptor, evidence_sha256, out, epochs=20,
-                  reward_weight=0.5, learning_rate=0.00075, seed=1729, max_seconds=180):
+                  reward_weight=0.5, learning_rate=0.00075, seed=1729, max_seconds=180, excess_penalty=0.0):
     """Full inherited tensors, matched updates, no evaluation examples or selection."""
     import torch
     from .modal_autoencoder_cuda import _gradient_norm
     from .modal_autoencoder_batching import plan_gradient_accumulation
 
     require(type(epochs) is int and 1 <= epochs <= 200 and aligned._digest(evidence_sha256)
+            and aligned._number(excess_penalty, maximum=1)
             and type(seed) is int and 0 <= seed < 2**31 and aligned._number(reward_weight, maximum=2)
             and aligned._number(learning_rate, maximum=0.01) and learning_rate > 0
             and type(max_seconds) is int and 0 < max_seconds <= 1800, "bounded feedback parameters required")
@@ -132,12 +155,14 @@ def train_updates(training_pairs, choices, *, parent_descriptor, evidence_sha256
         learning_rate=learning_rate, reward_weight=reward_weight, seed=seed, max_seconds=max_seconds,
         torch=str(torch.__version__), optimizer="fresh_adam", gradient_clip=5.0,
         copy_dropout=config["copy_dropout"], evaluation_used_for_updates=False)
+    if excess_penalty:
+        config_record.update(excess_penalty=excess_penalty, excess_unit="extra_over_rejected_tokens")
     (target/"settings.json").write_bytes(raw(config_record))
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(seed)
         model, _ = aligned._transfer(torch, parent, config)
         require(_identity(model) == before, "parent tensor transfer differs")
-        initial = _measure(torch, model, selected, vocab)
+        initial = _measure(torch, model, selected, vocab, excess_penalty=excess_penalty)
         optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
         generator = torch.Generator().manual_seed(seed)
         history, maximum_norm, updates = [], 0.0, 0
@@ -155,7 +180,7 @@ def train_updates(training_pairs, choices, *, parent_descriptor, evidence_sha256
                 batch = alignment.batch(torch, rows, vocab, generator=generator, dropout=config["copy_dropout"])
                 optimizer.zero_grad(set_to_none=True)
                 base, _, count = alignment.loss(torch, model, batch, config["alignment_objective"])
-                expected = _policy(torch, model, block, vocab)[0]
+                expected = _policy(torch, model, block, vocab, excess_penalty=excess_penalty)[0]
                 loss = base - reward_weight * expected
                 require(bool(torch.isfinite(loss)), "nonfinite feedback loss")
                 loss.backward()
@@ -171,7 +196,7 @@ def train_updates(training_pairs, choices, *, parent_descriptor, evidence_sha256
             history.append({"epoch": epoch+1, "tokens": total_tokens, "aligned_loss": total_loss/total_tokens,
                             "expected_reward": total_reward/len(selected)})
             require(time.monotonic()-started < max_seconds, "incomplete matched budget")
-        final = _measure(torch, model, selected, vocab)
+        final = _measure(torch, model, selected, vocab, excess_penalty=excess_penalty)
     require(_identity(parent["model"]) == before and sha(pointer._read(Path(parent_descriptor["path"])))
             == parent_descriptor["sha256"], "parent changed during feedback")
     require(torch.equal(model.lexical, parent["model"].lexical), "changed lexical buffer")
@@ -214,6 +239,12 @@ def load_update(descriptor, *, parent_descriptor, evidence_sha256):
             and training["training_pairs_sha256"] == parent["training"]["training_pairs_sha256"]
             and training["parent_weights_sha256"] == parent["training"]["final_state_sha256"]
             and training["evaluation_used_for_updates"] is False, "feedback evidence or lineage differs")
+    if "excess_penalty" in training or "excess_unit" in training:
+        require(aligned._number(training.get("excess_penalty"), maximum=1)
+                and training["excess_penalty"] > 0
+                and training.get("excess_unit") == "extra_over_rejected_tokens"
+                and training.get("update") == "same_pairs_aligned_expected_pairwise_reward",
+                "malformed rejection cost")
     model = parent["model"]
     expected = model.state_dict()
     require(type(weights) is dict and sha(raw(weights)) == training["final_state_sha256"]
@@ -240,6 +271,7 @@ def matched_blend(control, treatment, *, parent_descriptor, evidence_sha256, out
     a, b = left["training"], right["training"]
     require(a["update"] == b["update"] == "same_pairs_aligned_expected_pairwise_reward"
             and a["reward_weight"] == 0 < b["reward_weight"]
+            and a.get("excess_penalty", 0.0) == b.get("excess_penalty", 0.0)
             and all(a[k] == b[k] for k in ("choices_sha256", "epochs", "learning_rate", "seed",
                 "torch", "copy_dropout", "schedule_sha256", "updates", "train_count", "choices", "optimizer")),
             "unmatched feedback donors")
