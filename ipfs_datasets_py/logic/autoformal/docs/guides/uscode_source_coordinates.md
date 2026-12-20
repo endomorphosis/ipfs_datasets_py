@@ -1161,6 +1161,81 @@ normalized sentence. `pricePrediction` also requires this zero
 before returning the checked menu. Neither mode chooses a legal reading
 or grants permission to train on a source.
 
+## Locate a constitutional provision before interpreting it
+
+[Archives.lean](../../lean/IPFSLogic/Constitution/Archives.lean) reads three
+specific National Archives transcripts. Each passage has a division, a
+section (zero for an unsectioned text) and a one-based paragraph within
+that section. Paragraphs are positions in the captured transcription.
+The wire format uses zero for an absent section. Lean keeps the optional
+section on the existing `Outline.Ref`. `without_omission` proves that
+the three complete accepted pages reproduce the existing citation list
+in order. Headings and their levels also come from the shared outline.
+
+| Input | Bytes in captured page | Half-open byte range | Passages |
+| --- | ---: | ---: | ---: |
+| [Original and preamble](https://www.archives.gov/founding-docs/constitution-transcript) | 70555 | [25683, 53665) | 85 |
+| [Amendments I–X](https://www.archives.gov/founding-docs/bill-of-rights-transcript) | 47279 | [32482, 35847) | 10 |
+| [Amendments XI–XXVII](https://www.archives.gov/founding-docs/amendments-11-27) | 57662 | [25271, 45971) | 44 |
+
+The saved regions exclude page navigation, signatures and the proposal
+preamble to the Bill of Rights. The 88 headings, 17 date rows, nine notes
+and two footnotes have their own records. Historical text stays in place.
+The ordered comparison against the repository's older plain text found
+all 139 passages when ignoring whitespace. Two original-page lines,
+413 and 547, require retaining a whitespace discrepancy. Six passages
+have wording that occurs more than once. A match by text alone cannot
+identify their referents.
+
+First authenticate the saved region independently. The reader accepts
+only this layout and the supported HTML projection. Give it a new output
+path. With a full page as the last argument it checks the exact window
+against the saved bytes. Without that argument it reopens an extract.
+The extractor cannot certify a new edition or the rest of a web page.
+
+```sh
+sha256sum later.html
+lake env lean --run Tools/ReadConstitution.lean later later.html later.bin
+lake env lean --run Tools/ReadConstitution.lean powers later.html Exercises.lean
+lake env lean Exercises.lean
+```
+
+Use `later.html` for the **region** with SHA256
+`ca6e27ab89455e7da5d4accd659093545de3efd68abae8b334498b755249b7b0`.
+The other two region digests are
+`c74dda9f8894595875a773641c09c19caf6327c225e65af16fec761b17a239a2`
+and `43d4fbda4cfa006137005d2a60c629bad1d953677e3d23ec93362bcae60bbccf`.
+The `original`, `rights` and `later` modes write ten NUL-separated
+fields per record in page order. These give the page, row kind, division
+kind and number, section, paragraph, physical line, byte start and stop,
+and normalized wording. Output has no trailing separator.
+
+The `powers` mode emits nine conditional Lean readings from the later
+region. It recognizes the full enforcement paragraphs of XIII, XIV, XV,
+XVIII, XIX, XXIII, XXIV and XXVI, plus XXI section 1. For example, the
+same wording occurs in XIII section 2 and in XIX paragraph 2. The
+competences have distinct objects. XIV names the provisions of the
+article. XVIII also requires concurrency and state holders. The model
+supplies which holders qualify. All eight readings retain the restriction
+to appropriate legislation. The counterinterpretations distinguish these
+conditions and show why competence alone cannot establish performance or
+an obligation to act.
+
+For each reading, Lean checks the text and location against the typed
+effect, reconstructs both without the input, and proves that the sorted
+temporal formula agrees with its interpretation for arbitrary models
+and times. Separately, a two-stage example in the temporal logic of
+actions couples XXI becoming effective with withdrawal of XVIII.
+Positive Datalog reaches all three sections of XVIII from that
+premise. `docket_effect` joins that result to the existing ratification
+model and its non-revival theorem under an explicit calendar link.
+`holders_agree` relates the sorted formula for XVIII section 2 to the
+DCEC power relation across time, given matching holders, dates and
+legislative acts. It retains an extra conjunct for concurrency. Absence of a derivation supplies no contrary legal ruling.
+The source does not select a timeline, resolve the scope of enactments
+or supply independent review. The remaining 130 passages have
+coordinates only in this profile.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
