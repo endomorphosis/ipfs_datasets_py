@@ -1,5 +1,16 @@
 # Current handoff
 
+## Close the current whole-project Lean artifact selection
+
+The physical V4 replay retains the independent map of compiled artifacts it
+checks at opening. Before returning a joined Native and viewer observation it
+also checks that the caller still selects those same compiled paths and
+hashes. Reordering an unchanged map is accepted. A changed, added, removed,
+or malformed pin refuses the observation after the existing custody checks.
+The regression uses a locally compiled fictional component and a modeled
+viewer readback. Its conditional Lean result leaves statutory review and
+admission pending.
+
 ## Check which text a reverse translation used
 
 [Construction cycles](guides/uscode_source_coordinates.md#check-both-turns-of-a-construction-reading)

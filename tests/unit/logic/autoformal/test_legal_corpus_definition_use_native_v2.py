@@ -7550,6 +7550,50 @@ def test_reviewed_physical_native_refuses_changed_release_pins(
     record_physical_build(live_case["pins"]["expected_receipt_sha256"])
 
 
+@pytest.mark.parametrize("change", (None, "reorder", "replace", "remove", "add", "invalid"))
+def test_reviewed_physical_native_closes_whole_project_artifact_selection(
+        reviewed_legacy_physical_native_live_case_v2, reviewed_physical_realization_native_control_v2,
+        change, record_physical_build):
+    from tests.unit.logic.autoformal import test_corpus_release_cli as viewer_fixture
+
+    live_case = reviewed_legacy_physical_native_live_case_v2
+    control = reviewed_physical_realization_native_control_v2
+    _, modeled = viewer_fixture._modeled_immutable_law_viewer_v4(control["physical_request"])
+    readback = viewer_fixture._immutable_law_viewer_receipt_wire(modeled)
+    compiled = live_case["compiled_pins"].copy()
+    path = next(iter(compiled))
+    seen = []
+
+    def verify_viewer(raw, digest):
+        assert (raw, digest) == (readback["receipt_raw"], readback["expected_receipt_sha256"])
+        seen.append(digest)
+        if change == "reorder":
+            compiled[path] = compiled.pop(path)
+        elif change == "replace":
+            compiled[path] = sha(b"updated compiled-artifact observation")
+        elif change == "remove":
+            del compiled[path]
+        elif change == "add":
+            compiled["compiled/Additional.olean"] = sha(b"additional compiled-artifact observation")
+        elif change == "invalid":
+            compiled[path] = [compiled[path]]
+        return True
+
+    options = dict(whole_project_artifact_sha256s=compiled, law_viewer_readback=readback,
+                   verify_original_law_viewer_readback=verify_viewer)
+    if change in (None, "reorder"):
+        report = live_case["observe_release"](**options)
+        assert report["immutable_law_viewer_readback_verified"]
+        whole = report["checked_whole_project_observation"]
+        assert {row["path"]: row["sha256"] for row in whole["compiled_artifacts"]} == compiled
+        assert report["admitted"] is report["proof_verified"] is False
+    else:
+        with pytest.raises(ValueError, match="whole-project compiled artifact selection changed during physical replay"):
+            live_case["observe_release"](**options)
+    assert seen == [readback["expected_receipt_sha256"]]
+    record_physical_build(live_case["pins"]["expected_receipt_sha256"])
+
+
 @pytest.fixture(scope="module")
 def reviewed_official_dual_view_realization_native_control_v2(bound_norm_installed_lake, tmp_path_factory):
     # Resolve the existing installed toolchain opt-in before materializing the

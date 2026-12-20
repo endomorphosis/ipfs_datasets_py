@@ -3973,7 +3973,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     An independent path-to-digest mapping of every compiled packet member
     opts into a separate whole-project observation from that same live
-    handle, without changing the selected theorem or its eligibility.
+    handle, without changing the selected theorem or its eligibility. The same
+    compiled-artifact selection must still be current after the closing replay.
 
     With replay_retained_artifacts, use the exact reviewed Parquet bodies in
     the pinned request after the original local files are unavailable. The
@@ -4090,6 +4091,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
           "retained physical artifact replay cannot acquire Native authority")
     _need(checked_native is None or current_review is not None,
           "checked Native requires independently selected current review")
+    whole_project_selection = None
     if whole_project_artifact_sha256s is not None:
         _need(checked_native is not None, "whole-project requires checked Native")
         from . import corpus_contracts as contracts, legal_corpus_definition_use_native_v2 as native
@@ -4097,8 +4099,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(type(whole_project_artifact_sha256s) is dict
               and 0 < len(whole_project_artifact_sha256s) <= native.MAX_REVIEWED_PRESERVATION_MODULES,
               "whole-project requires bounded independent compiled artifact pins")
-        whole_project_artifact_sha256s = dict(whole_project_artifact_sha256s)
-        for path, sha256 in whole_project_artifact_sha256s.items():
+        whole_project_selection = dict(whole_project_artifact_sha256s)
+        for path, sha256 in whole_project_selection.items():
             _need(type(path) is str and len(path) <= 512 and path.startswith("compiled/")
                   and path.endswith(".olean"), "whole-project requires compiled packet paths")
             contracts.require_sha256(sha256, "independent compiled artifact")
@@ -4133,7 +4135,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             if native_selection is not None:
                 checked, whole_project = _observe_physical_v4_checked_native(
                     context, request_raw, native_selection, review,
-                    whole_project_artifact_sha256s=whole_project_artifact_sha256s)
+                    whole_project_artifact_sha256s=whole_project_selection)
             observations.append((review, checked, whole_project, historical_replay))
 
     viewer_observer = None
@@ -4212,6 +4214,14 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
               and type(law_viewer_readback.get("expected_receipt_sha256")) is str
               and law_viewer_readback == {"receipt_raw": viewer_raw, "expected_receipt_sha256": viewer_sha256},
               "law viewer readback selection changed during physical replay")
+    if whole_project_selection is not None:
+        message = "whole-project compiled artifact selection changed during physical replay"
+        _need(len(whole_project_artifact_sha256s) == len(whole_project_selection), message)
+        observed_pins = whole_project_artifact_sha256s.copy()
+        _need(len(observed_pins) == len(whole_project_selection)
+              and all(type(path) is str and type(pin) is str
+                      and whole_project_selection.get(path) == pin
+                      for path, pin in observed_pins.items()), message)
     if observer is not None:
         current, current_historical = _physical_v4_review_selections(current_review,
             source_bound=source_options is not None, checked_archive=archived is not None)
