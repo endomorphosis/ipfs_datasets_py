@@ -1,5 +1,57 @@
 # Training and experiment history
 
+## Suffix clauses with and without checked feedback
+
+The local paired copy model used 55,686 parameters and width 16. The
+119-102 source partition supplied 5,792 training and 461 development
+clauses. The suffix profile excluded 3,813 and 298 respectively. Earlier
+pilot exposure removed 22 and two more. Two training clauses lost their
+syntax hypothesis when a comma was removed. This left 1,923 for fitting,
+32 for training diagnostics and 161 for development. None of the 161 had
+a matching training record, cluster, normalized role tuple or compact
+input. These are syntax hypotheses from a previously seen development
+split. No held-out or reviewed statutory score is claimed.
+
+From identical warmed weights, each arm made 122 Adam updates on the same
+3,846 pairs. Both arms used supervised, alignment and coverage losses.
+The second also optimized expected reward over two pairwise comparisons
+per program, scored on the differing suffix through the end token.
+The alternatives had different truth sets in an active cached context.
+The control ranked 7,101 of 7,692 training comparisons correctly, the
+reward arm 7,231 and the midpoint of their weights 7,151.
+
+| Development method | Exact projected term | Exact original wording | Both exact |
+| --- | ---: | ---: | ---: |
+| Free generation before the matched updates | 23 | 22 | 11 |
+| Free control | 26 | 21 | 13 |
+| Free with feedback | 27 | 21 | 13 |
+| Free midpoint | 26 | 22 | 14 |
+| Grammar ranking before the matched updates | 133 | 119 | 95 |
+| Grammar control | 133 | 117 | 93 |
+| Grammar with feedback | 142 | 114 | 102 |
+| Grammar midpoint | 133 | 113 | 91 |
+| Parser and canonical spelling | 161 | 123 | 123 |
+
+The two free arms with copying disabled scored zero in each direction.
+The mean normalized UTF-8 edit loss for free generation went from 0.6331
+to 0.6262 forward and from 0.2969 to 0.2979 in reverse. Invalid or
+incomplete outputs cost one. A successful cycle sometimes hid a changed
+subject. The optional word penalty changed no winner. A separate spelling
+index restored all 161 original strings.
+
+Grammar ranking recovered 10 of 28 negative obligations with feedback,
+up from zero. It also lost one positive obligation. None of the free arms
+recovered a negative obligation in the control or reward comparison.
+The next experiment should test negation on matched training contrasts
+and measure possible new false negations. Keep the parser as a control.
+
+Separate proof-choice experiment on 64 training examples with unchanged
+spelling used only the nine exact in both directions. Lean checked both
+bodies per goal. The 30-byte reuse proof and the 190-byte expanded proof
+raised the reuse probability from 0.5 to 0.6373 under the existing length
+reward. This updated the proof strategy alone. See the
+[spelling and proof checks](guides/uscode_source_coordinates.md#preserve-the-wording-of-a-trailing-guard).
+
 ## Definition reconstruction and proof choice on CUDA
 
 The [definition release](guides/uscode_source_coordinates.md#generate-and-test-two-readings-of-a-quoted-definition)

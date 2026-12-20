@@ -4022,3 +4022,56 @@ def test_training_exercise_requires_exact_fictional_roster(tmp_path,change):
     else:
         with pytest.raises(ValueError):
             prepare()
+
+
+def test_projected_clause_controls_keep_verified_source_and_reject_wrong_formula():
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as c
+
+    p = pr.pairs
+    first = c.qualifier_contrasts()
+    formulas = {key.split("_")[0]+"_"+s+"_"+key.split("_")[1]: obs
+                for key, ctx in first["contexts"].items() for s, obs in ctx["reports"].items()}
+    table = c.joint_qualifier_contrasts(formulas, first)
+    _, _, matrix = c.joint_proof_source(table)
+    rows, links = [], {}
+    for i, text in enumerate(("The carrier must deliver goods, unless the road closes.",
+                              "The carrier is allowed to send a notice if the road closes.",
+                              "The carrier shall not send a notice, if the road closes.")):
+        fields = p._direct_clause(text)
+        key = f"usc02.xml:{i+1}:0"
+        rows.append(dict(id=key, source=key, wording=text, split="train", term=p.clause_term(fields)))
+        links[key] = {"links": {k: [fields[0], fields[-1]] for k in ("shared", "independent")},
+                      "record_sha256": p.sha(("\t".join([key, *fields])+"\n").encode())}
+
+    def run(sample):
+        return pr._clause_controls(sample, table, links, matrix, compact=True, project_guard=True)
+
+    choices, certs = run(rows)
+    assert len(choices) == 6 and len(certs) == 3
+    for i, row in enumerate(rows):
+        normal = p.project_guard_clause(row["term"])
+        assert normal != row["term"]
+        data = certs[row["id"]]
+        assert data["row_sha256"] == p.sha(p.wire(row)) and data["projection"] == normal
+        for d, observation in zip(("encode", "decode"), choices[2*i:2*i+2]):
+            pair = p._clause_pair(dict(row, term=normal), d, compact=True)
+            assert observation["target"] == pair["target"] and observation["id"] == pair["id"]
+            source = row["wording"] if d == "encode" else normal
+            _, words = p._clause_stream(source, d, compact=True)
+            for proof, negative in zip(data["observations"], observation["rejected"], strict=True):
+                spelling = p._clause_output(negative.split(), d, words)
+                term = spelling if d == "encode" else p.clause_term(p._direct_clause(spelling))
+                assert term == proof["projection" if d == "encode" else "term"]
+                assert p.project_guard_clause(term) == proof["projection"] != normal
+                assert proof["original_truth"] is not proof["rival_truth"]
+                assert len(proof["references"]) == 2 and set(proof["references"]) <= set(matrix.values())
+    # Check original lexical binding before masking the spelling.
+    with pytest.raises(ValueError, match="unbound training clause"):
+        run([dict(rows[0], split="validation")])
+    with pytest.raises(ValueError, match="unbound training clause"):
+        term = p.project_guard_clause(rows[0]["term"])
+        run([dict(rows[0], term=term, wording=p.clause_prose(term))])
+    with pytest.raises(ValueError):
+        run([rows[0], rows[0]])
+    with pytest.raises(ValueError):
+        pr._clause_controls(rows, table, links, matrix, compact=True, project_guard=1)

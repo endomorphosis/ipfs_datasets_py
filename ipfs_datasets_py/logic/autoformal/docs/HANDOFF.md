@@ -1,5 +1,21 @@
 # Current handoff
 
+## Preserve negation in suffix clauses
+
+The [paired experiment](TRAINING_HISTORY.md#suffix-clauses-with-and-without-checked-feedback)
+improved grammar ranking by nine of 161 projected terms. Eighteen of the
+19 remaining errors dropped negation. Free generation remained at 13
+exact pairs in both matched arms. Run a separate negation contrast before
+scaling. Retain the independent parser, the copy-disabled control and the
+fixed denominator.
+
+For the [guard projection](guides/uscode_source_coordinates.md#preserve-the-wording-of-a-trailing-guard),
+Lean 4.34.1 checked 1,132 declarations with empty axiom reports across the
+161 development cases and general statements. Two earlier builds had 486
+dependencies on `propext`. Enumerating all modal branches removed them.
+These are conditional checks on supplied syntax. No governing meaning,
+training approval or statutory review follows from them.
+
 ## Keep disputed guards conditional
 
 The [guard dispute comparison](guides/uscode_source_coordinates.md#compare-disputed-evidence-about-one-guard)

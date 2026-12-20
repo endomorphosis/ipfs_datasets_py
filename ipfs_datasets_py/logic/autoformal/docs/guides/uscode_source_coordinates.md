@@ -4742,6 +4742,48 @@ selected interval. An English dependency parser also disagreed with
 209 of the 613 proposed action tokens. The parser is a review aid and
 can share an error with the decoder.
 
+## Preserve the wording of a trailing guard
+
+Use `uscode_roundtrip.project_guard_clause` on an independently parsed
+suffix with lowercase *if* or *unless*. The supported modal groups are
+*shall / must*, *may / is allowed to* and *shall not / must not*. The last
+group retains both readings. Keep the original row and its independent
+TSV link. The projection removes the comma choice and selects the first
+spelling in each group. It checks the result by parsing the new prose
+again, including the exact subject, action and guard boundaries.
+
+For example, “The carrier must not act, unless it rains.” projects to the
+same term as “The carrier shall not act unless it rains.” A renderer given
+only that term cannot recover which one the source used. Measure three
+different operations.
+
+1. Generate from the input alone and score the complete output, including
+   failures to produce a final stop or end token.
+2. Use `rank_guard_clause` to compare complete programs or wordings in the
+   grammar. The parser supplies the literal spans. Report its direct choice
+   separately. During rendering, `concise=True` charges one bit per word
+   beyond the shortest available spelling. The alternatives must retain
+   the same roles, including negation.
+3. Use `guard_clause_wordings` with a separately retained index for exact
+   reconstruction. This is a lossless storage control, with up to four
+   choices. Do not feed that index to a blind decoder.
+
+Given authenticated input rows and links, prepare a batch of up to 256
+with `prepare_guard_projection_unit(rows, projections, links)`. Key each
+map by the exact occurrence ID. The unit reuses the original declaration
+and emits a Lean check for the supplied normalized term, the inverse with
+both spelling flags, and the same interpretation for all scopes and
+readings. It also proves the two spellings cannot always be recovered from
+the normalized term alone. Compilation needs the same imported corpus
+objects as the clause decoder. The checks leave the legal interpretation
+and applicability of every clause open.
+
+The optional `project_guard=True` mode of the existing clause feedback
+builder still requires the original term and its source link. It compares
+the projected training answer with alternatives distinguished by cached
+truth observations. A spelling change alone earns no preference. A
+prediction with altered roles cannot receive credit from the inverse.
+
 ## Compare disputed evidence about one guard
 
 Use `prepare_literal_guard_comparison(requests, toolchain=toolchain, include_dcec=True, disputes=True)`
