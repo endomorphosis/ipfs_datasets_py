@@ -568,6 +568,33 @@ class TestParserQuantifiers:
         assert formula.formula.operator == LogicOperator.IMPLIES
 
 
+@pytest.mark.parametrize(("keyword", "quantifier"), [
+    ("forall", Quantifier.FORALL),
+    ("∃", Quantifier.EXISTS),
+])
+def test_hyphenated_names_remain_bound_inside_modal_predicates(keyword, quantifier):
+    source = f"{keyword} filing-officer, reviewing-officer. O(Notify(filing-officer, reviewing-officer))"
+    formula = parse_tdfol(source)
+    assert formula.quantifier == formula.formula.quantifier == quantifier
+    assert formula.formula.formula.formula.arguments == (
+        Variable("filing-officer"), Variable("reviewing-officer"),
+    )
+    assert parse_tdfol(formula.to_string()) == formula
+
+
+def test_hyphenated_binders_do_not_escape_their_lexical_scope():
+    formula = parse_tdfol(
+        "forall filing-officer. (exists reviewing-officer. Checks(filing-officer, reviewing-officer))"
+        " & By(filing-officer, reviewing-officer, 2026-03-20)"
+    )
+    assert formula.formula.left.formula.arguments == (
+        Variable("filing-officer"), Variable("reviewing-officer"),
+    )
+    assert formula.formula.right.arguments == (
+        Variable("filing-officer"), Constant("reviewing-officer"), Constant("2026-03-20"),
+    )
+
+
 class TestParserLogicOperators:
     """Test parsing logical operators."""
 

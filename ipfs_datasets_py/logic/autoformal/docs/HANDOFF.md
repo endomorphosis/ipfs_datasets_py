@@ -17963,3 +17963,22 @@ Offline proof fixtures refuse competing proof records for one source and profile
 Legacy round-trip scoring preserves quoted reference values in reported decompiled prose, actors and actions. Case and spacing outside quotes still normalize. These checks cover the reported surfaces. Typed semantic preservation and statutory fidelity require their separate evidence.
 
 US Code release packaging advertises only the retained legacy Parquet files that it can serve. It checks that the card frontmatter, Viewer configuration and DatasetInfo agree with the package. Retained legacy metadata stays in the release even when there is no legacy Viewer configuration. This is local package validation. It carries no new Hub release, corpus admission, native proof, or model result.
+
+### Preserve quantified roles and temporal attachment
+
+The TDFOL parser now keeps a hyphenated term bound when its name matches
+an in-scope quantifier. The same spelling outside that scope can still
+denote the existing literal, and dates keep their literal meaning.
+Four new tests passed. Lean checked agreement with an independently
+written quantified interpretation and distinguished a constant-only
+reading on an authored two-element model. Both proofs reported no
+axiom dependencies. The broader parser selection recorded 294 passes
+and the same two failures as the exact 290-pass baseline.
+
+The source-withheld decompiler abstains when recognizable timing in an
+opaque action or object would add a temporal facet on reparse or make
+the output impossible to reparse. This includes a duration spanning the
+action and object and a numeric deadline embedded in a longer phrase.
+Both flat profiles keep quoted dates literal and preserve separately
+typed timing. All ten focused cases and the 968-case local selection
+passed on authored fixtures.

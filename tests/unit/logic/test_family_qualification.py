@@ -79,6 +79,25 @@ def test_tdfol_qualification_and_lean_lowering_follow_explicit_implication_scope
     assert lowerings[0] != lowerings[2]
 
 
+def test_tdfol_bound_role_spelling_preserves_lean_quantification():
+    from ipfs_datasets_py.logic.TDFOL.tdfol_parser import parse_tdfol
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_family_lean_emitters import native_modal
+    from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
+
+    source = "forall filing-officer. HasPermit(filing-officer) -> O(FileNotice(filing-officer))"
+    alpha_renamed = source.replace("filing-officer", "filing_officer")
+    literal = "forall filing_officer. HasPermit(filing-officer) -> O(FileNotice(filing-officer))"
+    lowerings = []
+    for text in (source, alpha_renamed, literal):
+        report = qualification.validate_family_artifact("tdfol", text)
+        assert report["passed"] and report["consumed_all_input"]
+        declarations, _ = native_modal({"source": text, "ast": _ast(parse_tdfol(text))}, "tdfol")
+        lowerings.append(declarations)
+
+    assert lowerings[0] == lowerings[1]
+    assert lowerings[0] != lowerings[2]
+
+
 @pytest.mark.parametrize(("family", "formula"), [
     ("fol", ""),
     ("fol", "   "),

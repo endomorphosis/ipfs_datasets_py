@@ -387,6 +387,7 @@ class TDFOLParser:
         self.tokens = tokens
         self.position = 0
         self._last_quantifier_colon_separator = False
+        self._bound_term_names: frozenset[str] = frozenset()
 
     def current_token(self) -> Token:
         """Get current token."""
@@ -499,16 +500,22 @@ class TDFOLParser:
     def parse_forall(self) -> Formula:
         """Parse universal quantification."""
         self.expect(TokenType.FORALL)
-        variables = self.parse_quantifier_variables()
-        formula = self.parse_formula()
-        return self._nest_quantified_formula(Quantifier.FORALL, variables, formula)
+        return self._parse_quantifier_body(Quantifier.FORALL)
 
     def parse_exists(self) -> Formula:
         """Parse existential quantification."""
         self.expect(TokenType.EXISTS)
+        return self._parse_quantifier_body(Quantifier.EXISTS)
+
+    def _parse_quantifier_body(self, quantifier: Quantifier) -> Formula:
         variables = self.parse_quantifier_variables()
-        formula = self.parse_formula()
-        return self._nest_quantified_formula(Quantifier.EXISTS, variables, formula)
+        outer_names = self._bound_term_names
+        self._bound_term_names = outer_names.union(variable.name for variable in variables)
+        try:
+            formula = self.parse_formula()
+        finally:
+            self._bound_term_names = outer_names
+        return self._nest_quantified_formula(quantifier, variables, formula)
 
     def parse_quantifier_variables(self) -> List[Variable]:
         """Parse one or more comma-separated quantifier variables."""
@@ -722,9 +729,9 @@ class TDFOLParser:
                     qualified_name = self.parse_colon_qualified_symbol(qualified_name)
                 return Constant(qualified_name)
             else:
-                # Dates and similar tokens are constants; standard identifiers
-                # remain variables for backward compatibility.
-                if name and (name[0].isdigit() or "-" in name):
+                # A local binder takes precedence over the legacy convention
+                # for dates and hyphenated literal names.
+                if name not in self._bound_term_names and name and (name[0].isdigit() or "-" in name):
                     return Constant(name)
                 return Variable(name)
 

@@ -2406,3 +2406,75 @@ def test_flat_qualifier_resegmentation_refuses_colliding_atom_spellings():
     ))
     assert restored.status is OperationStatus.ABSTAINED
     assert restored.canonical_ir is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "qualifier"), [
+    ("retain_annually", "files", "annually"),
+    ("retain_for", "10_days_files", "for_10_days"),
+], ids=("adverb-in-action", "duration-across-action-and-object"))
+def test_opaque_timing_in_or_across_an_action_cannot_add_a_temporal_facet(
+    calendar_profile, action, object_atom, qualifier,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", action, object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    text = f"Clerk must {action.replace('_', ' ')} {object_atom.replace('_', ' ')}."
+    vocabulary = CanonicalAtomVocabulary(("clerk",), (action,), (object_atom,), (qualifier,))
+    restored = TypedDeonticCanonicalCompiler().compile(CompilerRequest(text, "medial-predicate-timing", vocabulary))
+    assert restored.status is OperationStatus.SUCCESS
+    assert restored.canonical_ir.rules == (
+        CanonicalRule("O", "clerk", action, object_atom, temporal=(qualifier,)),
+    )
+    assert restored.canonical_ir != ir
+
+    refused, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_action_timing"}
+    assert refused.request_cid == request.request_cid
+    assert refused.text is None and refused.text_cid is None and refused.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("object_atom", [
+    "notice_by_01/15/2027_in_the_registry",
+    "notice_by_13/41/2027",
+], ids=("medial-date", "unsupported-date"))
+def test_opaque_numeric_deadline_refuses_an_unreconstructable_predicate(calendar_profile, object_atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    text = f"Clerk must file {object_atom.replace('_', ' ')}."
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file",), (object_atom,), ())
+    restored = TypedDeonticCanonicalCompiler().compile(CompilerRequest(text, "opaque-numeric-deadline", vocabulary))
+    assert restored.status is OperationStatus.ABSTAINED
+    assert "typed_deontic.unmapped_temporal" in {issue.code for issue in restored.unsupported_semantics}
+
+    refused, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert refused.error.details == {"facet": "temporal", "delimiter": "opaque_object_timing"}
+    assert refused.request_cid == request.request_cid
+    assert refused.text is None and refused.text_cid is None and refused.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+def test_quoted_numeric_date_remains_literal_in_the_predicate(calendar_profile):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", 'notice_titled_"Submit_by_01/15/2027_in_the_registry"')
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS and receipt is not None
+    assert result.text == 'Clerk must file notice titled "Submit by 01/15/2027 in the registry".'
+    vocabulary = CanonicalAtomVocabulary((rule.actor,), (rule.action,), (rule.object,), ())
+    restored = TypedDeonticCanonicalCompiler().compile(CompilerRequest(
+        result.text, "quoted-numeric-date", vocabulary,
+    ))
+    assert restored.status is OperationStatus.SUCCESS and restored.canonical_ir == ir

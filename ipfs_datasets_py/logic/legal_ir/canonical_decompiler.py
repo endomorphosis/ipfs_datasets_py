@@ -446,20 +446,25 @@ def _temporal_not_already_in_object(rule: CanonicalRule) -> tuple[str, ...]:
     quoted = _quoted_mask(rendered_prior, include_unclosed=False)
     for timing in extract_temporal_constraint_details(rendered_prior):
         start, end = timing["span"]
+        kind = timing["temporal_kind"]
         if end == len(rendered_prior) and (
-            timing["type"] in {"duration", "period"} or timing["temporal_kind"] == "by_numeric_date"
+            timing["type"] in {"duration", "period"} or kind == "by_numeric_date"
         ):
             raise _UnsupportedQualifierSurface(
                 "temporal", "opaque_temporal_suffix",
                 message="opaque timing suffix requires a separate typed temporal facet",
             )
-        # A medial duration or "annually" can attach to the action on
-        # reparse. Adjectival periods such as "weekly schedule" stay opaque.
-        if (start >= object_start and (timing["type"] == "duration" or timing["temporal_kind"] == "annually")
-                and not any(quoted[start:end])):
+        # The inverse can find timing anywhere in the predicate, including a
+        # duration spanning the action/object boundary. Adjectival periods
+        # such as "weekly schedule" retain their existing opaque behavior.
+        predicate_timing = timing["type"] == "duration" or kind in {
+            "annually", "by_numeric_date", "unsupported_numeric_date",
+        }
+        if predicate_timing and not any(quoted[start:end]):
+            delimiter = "opaque_action_timing" if start < object_start else "opaque_object_timing"
             raise _UnsupportedQualifierSurface(
-                "temporal", "opaque_object_timing",
-                message="timing inside an opaque object requires a separate typed temporal facet",
+                "temporal", delimiter,
+                message="timing inside an opaque predicate requires a separate typed temporal facet",
             )
     return rule.temporal
 
