@@ -2299,6 +2299,27 @@ def test_chain_score_preserves_misleading_cycles_and_failed_terms(monkeypatch):
     assert score(False)["counts"]["short"]["both"]==0
 
 
+def test_window_telemetry_does_not_promote_a_changed_prediction_or_missing_event(monkeypatch):
+    expected = {"all":{"rechecks":0,"changed":0,"both":7}}
+    direct = {"all":{"rechecks":1,"changed":0,"both":7}}
+    monkeypatch.setattr(p,"_CHAIN_DIRECT_COUNTS",p.sha(p.wire(direct)))
+    def check(counts,digest=p._CHAIN_DIRECT_RECHECKS,reference=expected):
+        return p._chain_counts_comparison(dict(counts=counts,direct_rechecks_sha256=digest),
+                                          reference,corpus=True)
+    report = check(direct)
+    assert report["counts_matched"] and report["direct_rechecks_matched"]
+    assert report["historical_outcomes_matched"] and not report["historical_counts_matched"]
+    assert not check(direct,digest="0"*64)["counts_matched"]
+    assert not check(expected)["counts_matched"]
+    for key in ("both","changed"):
+        copy=deepcopy(direct)
+        copy["all"][key]+=1
+        assert not check(copy)["counts_matched"]
+    bad=deepcopy(expected)
+    bad["all"]["both"]=8
+    assert not check(direct,reference=bad)["counts_matched"]
+
+
 def test_chain_score_refuses_changed_inputs_and_wrong_profile(tmp_path,monkeypatch):
     (tmp_path/"manifest.json").write_text("{}")
     with pytest.raises(ValueError,match="SHA256"):

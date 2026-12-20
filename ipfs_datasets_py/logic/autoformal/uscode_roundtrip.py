@@ -14400,6 +14400,28 @@ def _chain_diagnostic_groups(index):
     return list(groups.values())
 
 
+# The first diagnostic wrapper kept the predicted values but dropped the
+# scalar flags. Preserve its counts separately from the instrumented replay.
+_CHAIN_DIRECT_COUNTS = "a7bb666205d84e16e3dd56c5b8b3852dfc6e0b158e6da7fbd32209fbc6730d69"
+_CHAIN_DIRECT_RECHECKS = "094fe890f2fb224bc95e401ea3b02dd95b96d72a7c05011343cfb9bc69d2a2bf"
+
+
+def _chain_counts_comparison(score, historical, *, corpus):
+    """Check the replay telemetry independently of the original, incomplete counters."""
+    current = score["counts"]
+    matched = current==historical
+    checks = dict(historical_counts_matched=matched,counts_matched=matched)
+    if corpus:
+        def outcomes(counts):
+            return {k:{f:n for f,n in row.items() if f not in ("rechecks","changed")}
+                    for k,row in counts.items()}
+        checks.update(historical_outcomes_matched=outcomes(current)==outcomes(historical),
+                      direct_rechecks_matched=score["direct_rechecks_sha256"]==_CHAIN_DIRECT_RECHECKS,
+                      counts_matched=sha(wire(current))==_CHAIN_DIRECT_COUNTS)
+        checks["counts_matched"] &= checks["historical_outcomes_matched"] and checks["direct_rechecks_matched"]
+    return checks
+
+
 def _chain_diagnostic_score(model, groups, *, corpus):
     """Compare free outputs after inference. Hash every observation, including errors."""
     import hashlib
@@ -14408,6 +14430,7 @@ def _chain_diagnostic_score(model, groups, *, corpus):
     start = time.monotonic()
     counts = defaultdict(Counter)
     digest = hashlib.sha256()
+    rechecks = []
     size = 512 if "cuda_inference" in model else 64
     for rows in groups:
         for offset in range(0,len(rows),size):
@@ -14430,6 +14453,13 @@ def _chain_diagnostic_score(model, groups, *, corpus):
                     bits["decode:"+dec["status"]] = 1
                     bits["rechecks"] = sum(o.get("scalar_recheck",False) for o in (enc,dec))
                     bits["changed"] = sum(o.get("scalar_changed",False) for o in (enc,dec))
+                    for direction,pred in (("encode",enc),("decode",dec)):
+                        if pred.get("scalar_recheck"):
+                            fields = {k:pred[k] for k in ("artifact_sha256","state_sha256","input_sha256",
+                                      "chain_arm","status","scalar_recheck","scalar_changed","batch_size")}
+                            event = dict(fields,direction=direction,id=row["id"],split=row["split"],
+                                         batch_start=offset,output_sha256=sha(pred.get("value","").encode()))
+                            rechecks.append(event)
                     observation = [row["id"],status,dict(checks,both=forward and reverse),values]
                 else:
                     keys = ("all",str(row["arity"]),"short" if row["arity"]<3 else "long")
@@ -14437,8 +14467,12 @@ def _chain_diagnostic_score(model, groups, *, corpus):
                 for key in keys:
                     counts[key].update(bits)
                 digest.update(wire(observation))
-    return dict(counts=dict(counts),observations=digest.hexdigest(),batch_size=size,
-                generation_and_checks_seconds=time.monotonic()-start)
+    result = dict(counts=dict(counts),observations=digest.hexdigest(),batch_size=size,
+                  generation_and_checks_seconds=time.monotonic()-start)
+    if corpus:
+        result.update(direct_rechecks_sha256=sha(wire(rechecks)),direct_rechecks=len(rechecks),
+                      recheck_examples=rechecks[:8])
+    return result
 
 
 def score_chain_windows(directory, *, budget=None, index=None):
@@ -14472,8 +14506,8 @@ def score_chain_windows(directory, *, budget=None, index=None):
             groups = [rows]
         score = _chain_diagnostic_score(model,groups,corpus=corpus)
         scores[name] = dict(score,reference_sha256=pin,expected_observations=reference,
-                            counts_matched=score["counts"]==expected["counts"],
-                            observations_matched=score["observations"]==reference)
+                            observations_matched=score["observations"]==reference,
+                            **_chain_counts_comparison(score,expected["counts"],corpus=corpus))
     return dict(scores=scores,selection_sha256=model["selection_sha256"],
                 all_matched=all(v["counts_matched"] and v["observations_matched"] for v in scores.values()),
                 blind=False,meaning_selected=False,training_allowed=False)
