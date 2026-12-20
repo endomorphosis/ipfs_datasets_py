@@ -123,15 +123,51 @@ preview could not safely produce a result. Inspect conflicting edits to a
 consumer separately. The preview reads Git objects offline. It leaves
 working trees, refs and recorded evidence untouched.
 
+The substitution change in `1034095e9b8` also reaches the compact
+decoder through the bytes of `TDFOL/tdfol_core.py`. The prior comparison
+missed this path. Keep both sides of the revision and recheck that
+instantiating a quantifier preserves the free names of the replacement.
+Continue to reject even a same-length edit to a fixed source.
+
+For the change from `0c26321d625b4a8b1e664df8ea67be09a6ef3381` to
+`15b1626cbe3750747002d72ab2b3921abac1a4b7`, the initial TDFOL comparison found five changed sources.
+It left four more stale paths in the installed producer tests. Checking
+the declared sources also reached the logic router, legacy modal parser
+and embedding production and runtime modules. Together the nine inputs
+generated 187 literal edits on 186 edges across 69 files. The corrected
+comparison found 192 path and hash pairs. Rerunning it on the proposed
+tree left zero pending changes.
+For another revision, compute its own dependency graph and check that
+the reviewed baseline still covers the required sources. This procedure
+does not update historical receipts or establish numerical compatibility.
+
+The training worker at that comparison is 725,112 bytes. The old
+640 KiB inventory limit still rejected those exact bytes. A second,
+separately reviewed change gives only that module a 768 KiB limit. All
+other inventory modules keep 512 KiB. Regular-file checks, link count,
+source witnesses and hash checks still apply. Compare the corrected first
+tree against an otherwise identical tree with that single limit change.
+The same preview then follows two links from the inventory and its cache
+reader. Apply those two digest replacements last. A single comparison
+across both changes will refuse to overwrite a changed consumer.
+
 The comparison follows exact SHA-256 literals from changed Python files in
-`logic/syntax_core`, `optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py`,
+`logic/syntax_core`, `logic/TDFOL/tdfol_core.py`,
+`optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py`,
 `optimizers/logic_theorem_optimizer/autoencoder_training_worker.py`,
 `logic/autoformal/legal_source_span_entity_join_v1.py`,
 and the direct inputs of both compact cache profiles
 into `logic/autoformal`, `logic/formalization/autoencoder`
-and `tests/unit/logic/autoformal`. It cannot discover a digest that was
-already stale at the start, a dynamically computed hash, or a consumer
-outside these paths. Review every changed source and test expectation.
+and `tests/unit/logic/autoformal`. It also inspects production tuples and
+lists containing adjacent literal Python paths under `logic/` or
+`optimizers/` and a lowercase SHA-256 string. The preview reads these
+paths from the selected commits, checks the baseline and verifies the
+projected references after propagation. It adds external producers and
+internal leaves with no digest literals as inputs. It rejects unresolvable
+references and concurrent changes to reached consumers. Review changes to
+intermediate modules separately. A stale bare hash, a dynamic reference or
+a reader outside this search can still be missed.
+Review every changed source and test expectation.
 Run the producer tests and the affected decoder, split and syntax tests
 locally before integration. Keep old model and proof receipts bound to their
 original inputs. This comparison cannot establish compatibility of a

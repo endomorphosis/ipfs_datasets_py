@@ -36,11 +36,11 @@ AUTHORITY = {name: False for name in (
     "heldout_accuracy", "graph_admission", "Lean_admission", "native_admission")}
 SPECS = (
     ("head", "logic/formalization/autoencoder/legal_compact_content_head_v1.py",
-     "9110e1d4173b3f6d1ae15237864485eb98100f4be63f1d56ab2cce1921ff2d54"),
+     "a163435a7ee226b46fbad7cb612eb85bfccdb2ceca44973328a431a466088c60"),
     ("trainer", "logic/formalization/autoencoder/legal_compact_content_training_v2.py",
-     "c9565015abba2ccd1dab1bef9db6e947f77d9d8d182ebcde232027d5644f0318"),
+     "6c8649fa6c44e317a1e1e94ac6373c2d8914c36b6518a8dfb7fabd33a0f5d882"),
     ("runtime", "logic/formalization/autoencoder/legal_compact_content_trained_runtime_v2.py",
-     "e67f42a7fdc3e3cc0ae9f574648c6b3d9138073540c546a0d65c6c942db92525"),
+     "a1ecfaebebbd71f468c7b5160d7e3880ad7adb437a0a2c2ac47744b672100a6d"),
     ("numerical", "optimizers/logic_theorem_optimizer/modal_latent_formula.py",
      "ec5bdcd752d157c9fc0257a45551cfe9ce7be172af767e8ed769bf1bc8a31d36"),
 )

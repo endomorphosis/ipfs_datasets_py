@@ -225,6 +225,7 @@ def test_installed_compact_paths_bind_typed_syntax_and_reject_drift(tmp_path, ro
         legal_compact_catalog_tokens_v1 as tokens,
         legal_compact_catalog_trained_scoring_v1 as scoring,
     )
+    from ipfs_datasets_py.logic.TDFOL import tdfol_core
     from ipfs_datasets_py.logic.syntax_core import algebra, ast
 
     if route == "compact":
@@ -239,7 +240,7 @@ def test_installed_compact_paths_bind_typed_syntax_and_reject_drift(tmp_path, ro
             observed = {"tokens": tokens, "selection": selection}[route]._source_snapshots()
         pins = {path: record[0] for path, record in observed.items()}
 
-    for module in ((ast, algebra) if route in batch.PROFILES else (ast,)):
+    for module in ((ast, algebra, tdfol_core) if route in batch.PROFILES else (ast, tdfol_core)):
         source = Path(module.__file__).resolve()
         original = source.read_bytes()
         expected = pins[str(source)]
@@ -570,3 +571,214 @@ def test_cache_preview_refuses_one_sided_observation_sources(name, missing):
     (after if missing == "before" else before)[pins.CONSUMERS[0] + name + ".py"] = b"CHECK = 7\n"
     with pytest.raises(ValueError, match="missing " + name.replace("_", "-")):
         pins.preview(before, after)
+
+
+def test_preview_reaches_tdfol_through_the_current_compact_contract():
+    from ipfs_datasets_py.logic.autoformal import legal_compact_content_v1 as compact
+
+    pins, *_ = _syntax_pin_snapshots()
+    actual, = [path for module, path, _ in compact._OWNER_SPECS
+               if module == "ipfs_datasets_py.logic.TDFOL.tdfol_core"]
+    assert pins.TDFOL_CORE == "ipfs_datasets_py/" + actual
+
+
+def test_preview_combines_a_tdfol_change_with_typed_syntax():
+    from hashlib import sha256
+
+    pins, (syntax, direct, caller, test), original, _, target = _syntax_pin_snapshots()
+    tdfol = "ipfs_datasets_py/logic/TDFOL/tdfol_core.py"
+
+    def encode(*values):
+        return ("OWNERS = " + repr([sha256(v).hexdigest() for v in values]) + "\n").encode()
+
+    def graph(quantifier, variable):
+        decision = encode(quantifier, variable)
+        projection = encode(quantifier, decision)
+        return {tdfol: quantifier, syntax: variable, direct: decision, caller: projection, test: encode(projection)}
+
+    old = graph(b"QUANTIFIER = 0\n", original[syntax])
+    new = graph(b"QUANTIFIER = 1\n", target[syntax])
+    pending = old | {k: new[k] for k in (tdfol, syntax)}
+    observed, edits = pins.preview(old, pending)
+    assert set(observed["input_changes"]) == {tdfol, syntax}
+    assert observed["consumers"][direct]["sources"] == sorted([tdfol, syntax])
+    assert observed["consumers"][caller]["sources"] == sorted([tdfol, direct])
+    assert set(edits) == {direct, caller, test}
+    assert pending | edits == new
+    assert pins.preview(old, new)[1] == {}
+    with pytest.raises(ValueError, match="independent change"):
+        pins.preview(old, pending | {direct: new[direct] + b"# other edit\n"})
+
+
+@pytest.mark.parametrize("missing", ["before", "after"])
+def test_preview_refuses_a_disappearing_tdfol_core(missing):
+    pins, _, before, after, _ = _syntax_pin_snapshots()
+    side = after if missing == "before" else before
+    side["ipfs_datasets_py/logic/TDFOL/tdfol_core.py"] = b"CHANGED = 1\n"
+    with pytest.raises(ValueError, match="missing TDFOL core source"):
+        pins.preview(before, after)
+
+
+def _declared_inputs():
+    from hashlib import sha256
+
+    pins, (syntax, caller, chained, check), base, _, _ = _syntax_pin_snapshots()
+    parser = "ipfs_datasets_py/logic/parsers/reviewed_parser.py"
+    route = pins.CONSUMERS[0] + "reviewed_router.py"
+    worker = "ipfs_datasets_py/optimizers/demo/selected_embedding.py"
+
+    def state(n):
+        leaves = {path: f"{key.upper()} = {n}\n".encode()
+                  for key, path in (("route", route), ("parser", parser), ("worker", worker))}
+
+        def fixed(*sources):
+            items = [(path.removeprefix("ipfs_datasets_py/"), sha256(leaves[path]).hexdigest())
+                     for path in sources]
+            return ("SOURCES = " + repr(items) + "\n").encode()
+
+        leaves[caller] = fixed(route, parser)
+        leaves[chained] = fixed(caller, worker)
+        leaves[check] = f'HASH = "{sha256(leaves[chained]).hexdigest()}"\n'.encode()
+        return {syntax: base[syntax], **leaves}
+
+    return pins, (parser, route, worker), (caller, chained, check), state(0), state(1)
+
+
+def test_preview_discovers_new_internal_and_external_leaves_without_a_path_list():
+    pins, inputs, (caller, chained, suite), old, expected = _declared_inputs()
+    partial = old | {path: expected[path] for path in inputs}
+    report, proposed = pins.preview(old, partial)
+    assert set(report["input_changes"]) == set(inputs)
+    assert report["consumers"][caller]["sources"] == sorted(inputs[:2])
+    assert report["consumers"][chained]["sources"] == sorted((caller, inputs[2]))
+    assert set(proposed) == {caller, chained, suite}
+    assert partial | proposed == expected
+    assert pins.preview(old, expected)[1] == {}
+    assert pins.preview(expected, expected)[1] == {}
+    with pytest.raises(ValueError, match="independent change"):
+        pins.preview(old, partial | {caller: expected[caller] + b"# concurrent change\n"})
+
+
+@pytest.mark.parametrize("error", ["missing", "stale", "wrong_path"])
+def test_preview_refuses_unbound_source_declarations(error):
+    pins, (parser, _, _), (caller, _, _), old, expected = _declared_inputs()
+    if error == "missing":
+        del old[parser]
+    elif error == "stale":
+        old[parser] = b"PARSER = 5\n"
+    else:
+        old[caller] = old[caller].replace(b"reviewed_parser.py", b"other_parser.py")
+    with pytest.raises(ValueError, match="missing declared producer|unresolved fixed source"):
+        pins.preview(old, expected)
+
+
+def test_declaration_scope_ignores_comments_docstrings_and_nonmodule_paths():
+    pins, (parser, _, _), (caller, _, _), old, _ = _declared_inputs()
+    name = parser.removeprefix("ipfs_datasets_py/")
+    spec, = [s for s in pins._declared(old) if s[1] == parser]
+    def pair(key):
+        return repr((key, spec[2]))
+
+    test = pins.CONSUMERS[2] + "test_data.py"
+    data = ("# " + pair(name) + "\n" + repr(pair(name)) + "\n" +
+            "\n".join("ROW = " + pair(k) for k in (
+                "/" + name, name + "/..", "logic/../example.py", "logic/.data.py",
+                "extra/test.py", "logic/asset.bin", "logic/a.py[0]",
+            ))).encode()
+    assert list(pins._declared({caller: data, test: old[caller]})) == []
+
+
+def test_snapshot_adds_only_declared_external_paths(monkeypatch, tmp_path):
+    from hashlib import sha256
+
+    pins, (parser, _, embed), _, initial, _ = _declared_inputs()
+    files = initial | {pins.SPLITS: b"POLICY = True\n"}
+    commit = "a" * 40
+    index = {sha256(data).hexdigest().encode(): data for data in files.values()}
+    additional = []
+
+    def objects(repo, *args, query=b""):
+        assert repo == tmp_path
+        if args == ("cat-file", "-t", commit):
+            return b"commit\n"
+        if args[:2] == ("cat-file", "--batch"):
+            return b"".join(key + b" blob " + str(len(index[key])).encode() + b"\n" + index[key] + b"\n"
+                            for key in query.splitlines())
+        assert args[:6] == ("ls-tree", "-r", "-z", "-l", commit, "--")
+        paths = args[6:]
+        if pins.SYNTAX not in paths:
+            additional.append(paths)
+        return b"".join(b"100644 blob " + sha256(value).hexdigest().encode() + b" " +
+                        str(len(value)).encode() + b"\t" + path.encode() + b"\0"
+                        for path, value in files.items() if path.startswith(paths))
+
+    monkeypatch.setattr(pins, "_git", objects)
+    assert pins._snapshot(tmp_path, commit) == files
+    assert additional == [tuple(sorted((parser, embed)))]
+    del files[embed]
+    with pytest.raises(ValueError, match="expected exact declared producer paths"):
+        pins._snapshot(tmp_path, commit)
+
+
+def test_live_route_and_embedding_specs_are_in_the_preview():
+    from pathlib import Path
+    from ipfs_datasets_py.logic.autoformal import legal_relational_batch_core_v1 as batch
+
+    pins, *_ = _syntax_pin_snapshots()
+    base = Path(batch.__file__).resolve().parents[3]
+    selected = {}
+    for module in (batch, source_binding):
+        path = Path(module.__file__).resolve()
+        selected[path.relative_to(base).as_posix()] = path.read_bytes()
+    targets = {source for _, source, _ in pins._declared(selected)}
+    assert {
+        "ipfs_datasets_py/logic/autoformal/legal_family_routes.py",
+        "ipfs_datasets_py/logic/parsers/legacy_modal.py",
+        "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_embedding_production.py",
+        "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_embedding_runtime.py",
+    } <= targets
+    observed = {key: (base / key).read_bytes() for key in targets}
+    for reader, key, digest in pins._declared(selected):
+        assert reader in selected and pins._sha(observed[key]) == digest
+
+
+@pytest.mark.parametrize("worker", [False, True])
+def test_inventory_bounds_are_per_source_and_include_the_last_byte(monkeypatch, tmp_path, worker):
+    from hashlib import sha256
+    from ipfs_datasets_py.logic.autoformal import legal_compact_source_context_inventory_v1 as inventory
+
+    name = "autoencoder_training_worker.py"
+    relative = "optimizers/logic_theorem_optimizer/" + (name if worker else "other_" + name)
+    limit = (768 if worker else 512) * 1024
+    target = tmp_path / relative
+    target.parent.mkdir(parents=True)
+    error = inventory.CompactSourceContextInventoryError
+
+    def put(size):
+        body = b" " * size
+        target.write_bytes(body)
+        monkeypatch.setattr(inventory, "_SOURCE_SPECS", ((None, None, relative, sha256(body).hexdigest()),))
+
+    put(limit)
+    assert str(target) in inventory._sources(tmp_path)[1]
+    put(limit + 1)
+    with pytest.raises(error, match="bounded single-link producer"):
+        inventory._sources(tmp_path)
+
+
+def test_inventory_changes_propagate_without_external_producer_changes():
+    from hashlib import sha256
+
+    pins, (_, _, child, _), old, _, _ = _syntax_pin_snapshots()
+    name = pins.CONSUMERS[0] + "legal_compact_source_context_inventory_v1.py"
+    old[name] = b"LIMIT = 1\n"
+
+    def consumer(module):
+        return f'INVENTORY = "{sha256(module).hexdigest()}"\n'.encode()
+
+    old[child] = consumer(old[name])
+    new = old | {name: b"LIMIT = 2\n"}
+    report, edits = pins.preview(old, new)
+    assert set(report["input_changes"]) == {name}
+    assert edits == {child: consumer(new[name])}
+    assert pins.preview(old, new | edits)[1] == {}

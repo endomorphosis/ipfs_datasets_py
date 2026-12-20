@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Preview literal source-pin updates between two local Git commits.
 
-The first commit must already have reviewed pins. Changes to syntax_core,
+The first commit must already have reviewed pins. Changes to syntax_core, TDFOL core,
 legal_ir_eval_splits, autoencoder_training_worker, the source span entity
 join and the input modules of both compact cache profiles seed this comparison.
+Other producers declared by literal path and digest are also checked.
 Review edits to any reached consumer separately. No checkout, ref, model, cache, checkpoint or receipt is modified.
 """
 from __future__ import annotations
@@ -23,9 +24,11 @@ import sys
 
 
 SYNTAX = "ipfs_datasets_py/logic/syntax_core/"
+TDFOL_CORE = "ipfs_datasets_py/logic/TDFOL/tdfol_core.py"
 SPLITS = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py"
 WORKER = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
 SPAN_JOIN = "ipfs_datasets_py/logic/autoformal/legal_source_span_entity_join_v1.py"
+INVENTORY = "ipfs_datasets_py/logic/autoformal/legal_compact_source_context_inventory_v1.py"
 SUPERVISOR_TODO = "ipfs_datasets_py/logic/autoformal/supervisor_todo.py"
 CONSUMERS = (
     "ipfs_datasets_py/logic/autoformal/",
@@ -49,6 +52,45 @@ CACHE_INPUTS = (SUPERVISOR_TODO,) + tuple(
 DIGEST = re.compile(rb"(?<![\da-fA-F])[\da-f]{64}(?![\da-fA-F])")
 
 
+# Detect other fixed inputs from the owners themselves. A path inside a
+# docstring or comment cannot expand the set of files read from the tree.
+_SOURCE_NAME = re.compile(r"(?:logic|optimizers)/(?:[a-zA-Z0-9_]+/)*[a-zA-Z0-9_]+\.py\Z")
+
+
+def _declared(files: dict[str, bytes]):
+    """Yield adjacent literal file and digest fields of production source tuples."""
+    for consumer, data in files.items():
+        if not consumer.startswith(CONSUMERS[:2]) or not DIGEST.search(data) or b".py" not in data:
+            continue
+        for node in ast.walk(ast.parse(data, consumer)):
+            if not isinstance(node, (ast.Tuple, ast.List)):
+                continue
+            for name, pin in zip(node.elts, node.elts[1:]):
+                if (isinstance(name, ast.Constant) and isinstance(name.value, str)
+                        and _SOURCE_NAME.fullmatch(name.value)
+                        and isinstance(pin, ast.Constant) and isinstance(pin.value, str)
+                        and DIGEST.fullmatch(pin.value.encode())):
+                    yield consumer, "ipfs_datasets_py/" + name.value, pin.value
+
+
+def _validate_declarations(files: dict[str, bytes]) -> None:
+    for consumer, source, digest in _declared(files):
+        if source not in files or _sha(files[source]) != digest:
+            raise ValueError(f"unresolved fixed source {source} in {consumer}")
+
+
+def _declared_leaves(before: dict[str, bytes], after: dict[str, bytes]) -> set[str]:
+    """Propagate independent changes without treating updated consumers as leaves."""
+    paths = {name for state in (before, after) for _, name, _ in _declared(state)}
+    for path in sorted(paths):
+        if path not in before or path not in after:
+            raise ValueError(f"missing declared producer {path}")
+    # A changed internal consumer must still be checked against every parent.
+    # Do not start propagation at arbitrary edited intermediate modules.
+    return {path for path in paths
+            if not path.startswith(CONSUMERS[:2]) or not DIGEST.search(before[path])}
+
+
 def _sha(body: bytes) -> str:
     return sha256(body).hexdigest()
 
@@ -68,7 +110,20 @@ def _snapshot(repo: Path, commit: str) -> dict[str, bytes]:
         raise ValueError("supply full local commit IDs")
     if _git(repo, "cat-file", "-t", commit) != b"commit\n":
         raise ValueError("expected a commit object")
-    rows = _git(repo, "ls-tree", "-r", "-z", "-l", commit, "--", SYNTAX, SPLITS, WORKER, *CONSUMERS)
+    result = _read_files(repo, commit, (SYNTAX, TDFOL_CORE, SPLITS, WORKER, *CONSUMERS))
+    if SYNTAX + "ast.py" not in result or SPLITS not in result:
+        raise ValueError("missing typed syntax or split-policy source")
+    extra = sorted({path for _, path, _ in _declared(result)} - result.keys())
+    if extra:
+        more = _read_files(repo, commit, tuple(extra))
+        if set(more) != set(extra):
+            raise ValueError("expected exact declared producer paths")
+        result.update(more)
+    return result
+
+
+def _read_files(repo: Path, commit: str, paths: tuple[str, ...]) -> dict[str, bytes]:
+    rows = _git(repo, "ls-tree", "-r", "-z", "-l", commit, "--", *paths)
     files = {}
     for row in rows.split(b"\0"):
         if not row.endswith(b".py"):
@@ -79,8 +134,6 @@ def _snapshot(repo: Path, commit: str) -> dict[str, bytes]:
             raise ValueError(f"expected a regular Python file at {name!r}")
         files[name.decode("ascii")] = (oid, int(size))
 
-    if SYNTAX + "ast.py" not in files or SPLITS not in files:
-        raise ValueError("missing typed syntax or split-policy source")
     raw = _git(repo, "cat-file", "--batch", query=b"".join(oid + b"\n" for oid, _ in files.values()))
     result = {}
     offset = 0
@@ -120,13 +173,16 @@ def preview(before: dict[str, bytes], after: dict[str, bytes]) -> tuple[dict, di
     sources = {p for p in before if p.startswith(SYNTAX)}
     if not sources or sources != {p for p in after if p.startswith(SYNTAX)}:
         raise ValueError("expected matching syntax_core source paths")
-    optional = [(SPLITS, "split-policy"), (WORKER, "training-worker"), (SPAN_JOIN, "span-join")]
+    optional = [(TDFOL_CORE, "TDFOL core"), (SPLITS, "split-policy"), (WORKER, "training-worker"), (SPAN_JOIN, "span-join")]
+    optional.append((INVENTORY, "context-inventory"))
     optional.extend((p, Path(p).stem.replace("_", "-")) for p in CACHE_INPUTS)
     for path, label in optional:
         if (path in before) != (path in after):
             raise ValueError(f"missing {label} source")
         if path in before:
             sources.add(path)
+    sources.update(_declared_leaves(before, after))
+    _validate_declarations(before)
     changed = sorted(p for p in sources if before[p] != after[p])
     # The current tree can introduce a new reference to a stale digest, so
     # inspect both trees. Edited consumers never receive a partial rewrite.
@@ -174,6 +230,7 @@ def preview(before: dict[str, bytes], after: dict[str, bytes]) -> tuple[dict, di
     inputs = {p: dict(before=_sha(before[p]), after=_sha(after[p])) for p in changed}
     report = dict(schema="compact-producer-pin-preview/v1", input_changes=inputs,
                   scope=list(CONSUMERS), consumers=pins, pending=len(draft))
+    _validate_declarations({**after, **draft})
     return report, draft
 
 

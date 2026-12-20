@@ -1,5 +1,30 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Replay constitutional rule proposals
+
+IPFSLogic 0.8 records one or more typed readings for each of the 139 text paragraphs identified below. This is a source index for review. Every proposed reading has open questions. No reading is certified as a correct statement of the law.
+
+### Recover the exact inputs
+
+1. Follow the 304-element [source procedure](#reproduce-the-source-check). Retain the unmodified HTML of all three pages alongside `blocks.bin`. Verify the three page hashes and the block hash before executing Lean.
+2. For each text paragraph in outline order, encode the citation, one tab and the lowercase SHA-256 of the exact rendered UTF-8 paragraph. Use address keys such as `preamble.p1`, `article-1.s1.p1` and `amendment-1.p1`. Join the 139 rows with NUL, without a trailing separator. Save as `hashes.tsv` and check its 11,347 bytes against `c5bce202ebc8013aba3b4062db6bf87a5436c209f0e8c5e03605b03f27569d5b`. The transport computes and checks the digests. The Lean code checks the supplied values against its register.
+3. With the compiled package run `lake env lean --run Tools/InspectRegister.lean blocks.bin hashes.tsv articles.bin rights.bin further.bin readings.bin pair.tsv`. Here the three page inputs are the original HTML. A changed upstream page needs a separate comparison.
+4. Check the two output digests. The 160,955 bytes of `readings.bin` hash to `4421646f8125be32ece13cc54c4dfbb8be286f5d27144140f1149386d01da437`. The 49,515 bytes of `pair.tsv` hash to `01f5a5ac506aa268834c8fd7148011c019ee154f0935f639e478b9e284b3dcbb`. Both use NUL between rows and tabs between fields.
+
+### Read a rule and its evidence
+
+The twelve fields are `CR1`, paragraph address, paragraph digest, start, stop, rule number, review topics, bearer, guard, effect kind, effect body and source fragment. Start and stop are half-open UTF-8 byte coordinates within the paragraph. Rule numbers start at one **per interval**. Group repeated source spans before concatenation. Check each fragment against the original byte slice, reject gaps and overlaps and require the final stop to equal the paragraph size. The 410 rows cover 251 intervals and reconstruct all 42,669 paragraph bytes. Other document elements remain in the block inventory.
+
+`Constitution.Clauses` checks the splits. `Constitution.Register.address_order` ties the ordered table to the outline. `ProvisionTape` serializes guards and content in postfix order. Atomic probes name a fact, test a quantity or compare a ratio. The operators `&`, `|` and `!` denote conjunction, disjunction and negation. `Conditions` retains unknown evidence, including an invalid electorate or missing measurement. `Provision` binds the rule to its source, bearer and case in temporal deontic first-order logic. Its DCEC bridge states the assumptions needed to change the actor perspective. A collective bearer remains a collective. Power, permission, purpose and assertion have separate constructors. Effectivity, interpretation of the vocabulary, institutional facts, priority, dates and exceptions still need independent evidence.
+
+The second reader, `Constitution.Archives`, takes raw HTML. In the comparison file each row records address, HTML line, raw byte start and stop, text comparison, recognition result, proposal count and independently rendered text. Of 139 paragraphs, 116 have identical rendered bytes. On these inputs, collapsing whitespace runs and trimming ends reconciled the other 23. Both originals remain available. Nine paragraphs also match the independent narrow effect recognizer. `Constitution.Matched` requires the exact ordered expansion, including joint competence where specified. The remaining 130 are outside that recognizer. This check does not decide whether either representation is legally adequate.
+
+### Recheck the Code experiment separately
+
+Keep the [GraphRAG source](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) at index SHA-256 `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. The [checkpoint package](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/8bb3d1f5b67ee6a572fa4d58fe6c08f5699ee23f/experiments/20261220-ipfs-uscode-separator-gb10-v1) describes its ordered marker task and the complete inputs to `Tools/ScoreSeparator.lean` and `Tools/ReplaySeparator.lean`. The former prepares reference actions and the latter checks proposed actions in Lean. A missing boundary, wrong position or failure to reconstruct in either direction loses exact credit. The costed reward discounts extra proof and clause material after complete recovery. These length experiments concern permitted renderings of a restricted syntax only.
+
+Nine small GPU fits used 862 occurrences. All 218 internal development occurrences are from separate components in the original fitting allocation. The reward and weight edits gave mixed results across seeds. Preserve the supervised control. No untouched evaluation split was used, and neither corpus has a corpus-wide reconstruction or semantic accuracy result.
+
 ## Check the Constitution alongside the U.S. Code
 
 The two corpora have separate identities. IPFSLogic 0.7 reads the [original Constitution](https://www.archives.gov/founding-docs/constitution-transcript), [Bill of Rights](https://www.archives.gov/founding-docs/bill-of-rights-transcript) and [amendments XI through XXVII](https://www.archives.gov/founding-docs/amendments-11-27) from the National Archives. Two comparison sources are the project's earlier `legal_ir_autoencoder/inputs/constitution.txt` (SHA-256 `9dd8624bf0ef83dd135772f7c19aeef0496c3164d04d4bc0d6d8f1de91746e4b`) and the [Congressional literal print](https://constitution.congress.gov/static/files/Literal_Print_of_Constitution_MCT_1.9.26.pdf) (PDF SHA-256 `4d85f1cbfcb9789f10bf306e379e97ff150ea235249190a188b0c05923fd6f19`). Keep the project file as evidence, including its repeated navigation headings. It does not determine the document boundaries.

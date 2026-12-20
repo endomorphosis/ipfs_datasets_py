@@ -71,10 +71,10 @@ _OUTPUT_FIELDS = {"schema", "profile", "status", "inputs", "population", "refere
     "generation_claims_are_declarations_only", "metric_reference_access", "limitations"}
 
 _SOURCE_SPECS = (
-    ('ipfs_datasets_py.logic.autoformal.legal_relational_batch_evaluation_v1', 'logic/autoformal/legal_relational_batch_evaluation_v1.py', '39390a5e1e4c66334e082b572b1f9b8be01b9175c9fc4a654c2d094f804ef13c'),
+    ('ipfs_datasets_py.logic.autoformal.legal_relational_batch_evaluation_v1', 'logic/autoformal/legal_relational_batch_evaluation_v1.py', '107257fa1ad3ca53421c2a4c1fb53ddb5eaa34e01578ceb5ca5c6a7199b505a3'),
     ('ipfs_datasets_py.logic.autoformal.legal_relational_norm_v1', 'logic/autoformal/legal_relational_norm_v1.py', '252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a'),
     ('ipfs_datasets_py.logic.autoformal.legal_relational_reconstruction_v1', 'logic/autoformal/legal_relational_reconstruction_v1.py', '80679cc3ad01409c8f67e343901dcf375f06ce3713e3e9880edc2434e6ad5bef'),
-    ('ipfs_datasets_py.logic.autoformal.legal_family_routes', 'logic/autoformal/legal_family_routes.py', '6c37adb3f1859a44ce8713eb6fb77e798b3c159cfdebffa73ac32dc8cdf9a8d9'),
+    ('ipfs_datasets_py.logic.autoformal.legal_family_routes', 'logic/autoformal/legal_family_routes.py', 'cbe7790889f018ec0ef3e3ebd70cf02f742c495335e796d9cbaebeaaf972e940'),
     ('ipfs_datasets_py.logic.syntax_core', 'logic/syntax_core/__init__.py', '20dd418d90360cdb42c64ba8b87bedcdb640228b460ef6c6ae60312365130e81'),
     ('ipfs_datasets_py.logic.parsers', 'logic/parsers/__init__.py', 'e75f0c2ffea0f0706a3d1768a794849e6c013b6647dc59ba331f44797c233386'),
     ('ipfs_datasets_py.logic.syntax_core.ast', 'logic/syntax_core/ast.py', 'ebb07747287f03f88e0dbaef689e4f2610e7f012637e2ef2c266a471b23a0cd9'),
@@ -85,16 +85,16 @@ _SOURCE_SPECS = (
     ('ipfs_datasets_py.logic.syntax_core.lexer', 'logic/syntax_core/lexer.py', 'f666e9759323508f4e90964c0d71164645af9ce1de60bed778e5f64f7f4a3aea'),
     ('ipfs_datasets_py.logic.syntax_core.registry', 'logic/syntax_core/registry.py', 'eff5ca12d748eff1e9463b737a8243c97d89cac51e1b604fe2c765aed885cb44'),
     ('ipfs_datasets_py.logic.families.namespaces', 'logic/families/namespaces.py', 'ba097e653158a812d66ead978d6405d61adaa293521305333579b19bd69a432d'),
-    ('ipfs_datasets_py.logic.parsers.legacy_modal', 'logic/parsers/legacy_modal.py', '7b18812ea6fcba8b65ed7dc5c3407e0ad06ac9760c5c66441e9677463f9eb66e'),
+    ('ipfs_datasets_py.logic.parsers.legacy_modal', 'logic/parsers/legacy_modal.py', '280747ef6905690f3c116e588d2bb5179382d345cffa3abb637a1fc4e1b74953'),
     ('ipfs_datasets_py.logic.parsers.modal', 'logic/parsers/modal.py', '3131ff1dd516ebdf52071215c2c7983f9cf317d86bb138ff9437faae9b227942'),
     ('ipfs_datasets_py.logic.parsers.event_calculus', 'logic/parsers/event_calculus.py', '8bd7217febef6daf86f76bae7e03ab0cbf7eb22a1b64f3040fd26a3d2ebfc390'),
-    ('ipfs_datasets_py.logic.TDFOL.tdfol_core', 'logic/TDFOL/tdfol_core.py', '67be350d1fb0422a64ab040349b2d51c4008fbeeb8b59a99b8901d681d7d71c7'),
+    ('ipfs_datasets_py.logic.TDFOL.tdfol_core', 'logic/TDFOL/tdfol_core.py', 'a24945084d18d5b8cf6e90585d576f493f30500593a2b9b7100711e5ba7c0a4d'),
     ('ipfs_datasets_py.logic.intent_ir.formalize.modal_projections', 'logic/intent_ir/formalize/modal_projections.py', '7337b9266ed4f171ec7ee763828f8b637bf57930d8b89fa0d47139650996a14d'),
-    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1', 'logic/formalization/autoencoder/legal_compact_content_tokens_v1.py', '622342f35fc8357f6fe44d1420a7bdd94f7afe226cc454fdfc46ada70a3df6e2'),
-    ('ipfs_datasets_py.logic.autoformal.legal_compact_content_v1', 'logic/autoformal/legal_compact_content_v1.py', 'f3b560a127158517f714f193130bb8f7cbec5baa79fe21f54da896086a14ebca'),
-    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_tokens_v1', 'logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py', 'f83780d74ffb15eb5c007d37d8a4e2288782dae887a86436aeee4220e9bdfc4b'),
+    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1', 'logic/formalization/autoencoder/legal_compact_content_tokens_v1.py', '2d0fbcb547a124ac495b234125064fb62849d82ff7d0a4871b709f2bfbe38dfd'),
+    ('ipfs_datasets_py.logic.autoformal.legal_compact_content_v1', 'logic/autoformal/legal_compact_content_v1.py', '7fe8d08f0fbbe18da36bf9de920a2e29987e445c9e471d2fa3855dd94d5389de'),
+    ('ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_tokens_v1', 'logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py', 'd94c9a6df9e6b552e2e30f5082716f46f924467eda6d26f5e0d3bd83e092f1fa'),
 )
-_LEGACY_SHA = "39390a5e1e4c66334e082b572b1f9b8be01b9175c9fc4a654c2d094f804ef13c"
+_LEGACY_SHA = "107257fa1ad3ca53421c2a4c1fb53ddb5eaa34e01578ceb5ca5c6a7199b505a3"
 _SELF_PATH = Path(__file__).absolute()
 _ROOT = _SELF_PATH.parents[2]
 _SHA = re.compile(r"[0-9a-f]{64}\Z")

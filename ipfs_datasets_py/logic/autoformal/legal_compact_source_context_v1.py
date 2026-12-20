@@ -17,7 +17,7 @@ import unicodedata
 
 CATALOG_SCHEMA = "legal-compact-source-catalog/v1"
 REPORT_SCHEMA = "legal-compact-source-context/v1"
-CONTEXT_OWNER_SHA256 = "f3b560a127158517f714f193130bb8f7cbec5baa79fe21f54da896086a14ebca"
+CONTEXT_OWNER_SHA256 = "7fe8d08f0fbbe18da36bf9de920a2e29987e445c9e471d2fa3855dd94d5389de"
 MAX_SOURCE_BYTES = 65536
 MAX_CATALOG_BYTES = 524288
 MAX_SYMBOLS = 64

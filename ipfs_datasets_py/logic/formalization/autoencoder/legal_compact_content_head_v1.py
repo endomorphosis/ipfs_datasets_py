@@ -41,10 +41,10 @@ _DIRECT_SPECS = (
      "66c5ee320f9c7aacd3b246d0666c7fc3ee928e4679892e1e90c838e1b291dbc6"),
     ("tokens", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1",
      "logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "622342f35fc8357f6fe44d1420a7bdd94f7afe226cc454fdfc46ada70a3df6e2"),
+     "2d0fbcb547a124ac495b234125064fb62849d82ff7d0a4871b709f2bfbe38dfd"),
     ("selection", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_selection_v1",
      "logic/formalization/autoencoder/legal_compact_content_selection_v1.py",
-     "57a63d47bd08300b3a9c737edfac1cf3a7f69ee876787e49b36c32111c099e16"),
+     "93fe7e7b2f2127cbe57a44a08f7b4da0051d6e432edd47d8472cc71429ea7aad"),
 )
 _SHAPE_FIELDS = ("hidden_size", "token_embedding_dim", "projection_width")
 _LEXICAL = ("output.bias", "output.weight", "target_embedding.weight")

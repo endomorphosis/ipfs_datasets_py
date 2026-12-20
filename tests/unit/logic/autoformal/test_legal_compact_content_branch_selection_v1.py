@@ -358,5 +358,5 @@ def test_returned_candidate_and_certificate_observations_are_detached_from_input
 
 
 def test_qualified_current_budget_and_witness_sources_are_byte_exact():
-    assert hashlib.sha256(Path(legacy.__file__).read_bytes()).hexdigest() == "3b90ff1767e5979dd5108141dfb0147fc18e235731fce6d0b7e23bfa2c65f6cf"
-    assert hashlib.sha256(Path(witness.__file__).read_bytes()).hexdigest() == "83301945223bf11d20edf9251872b1c7801fee5abf4108ab05b89f5090c2b605"
+    assert hashlib.sha256(Path(legacy.__file__).read_bytes()).hexdigest() == "4a5a900ed0a476a8d8222ccf86c36b2d68bb622cf696a741bced9c79703b9a1b"
+    assert hashlib.sha256(Path(witness.__file__).read_bytes()).hexdigest() == "9261d282cad06d1c84cbe8206183cd9ed6a2a3a5e0cb3ae94932cde7a7a74533"

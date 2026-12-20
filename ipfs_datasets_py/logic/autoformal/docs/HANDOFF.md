@@ -1,5 +1,13 @@
 # Current handoff
 
+## Inspect the 410 proposed constitutional rules
+
+Start with [the replay steps](guides/uscode_source_coordinates.md#replay-constitutional-rule-proposals) and IPFSLogic 0.8. Keep the three original HTML digests, 139 paragraph digests and raw interval bytes with each proposed rule. The 251 intervals cover 42,669 paragraph bytes. Use the full address, paragraph digest, half-open byte range and rule number as the key. Distinct rules can share a span. The nine narrower reader matches check a second representation. All 410 proposals require substantive review.
+
+For the Code, `USCode.Separator` measures bidirectional reconstruction of ordered marker sequences on an internal subset. The [local GPU run](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/8bb3d1f5b67ee6a572fa4d58fe6c08f5699ee23f/experiments/20261220-ipfs-uscode-separator-gb10-v1) has separate training, inference and Lean replay evidence. Do not count repeated predictions, wording variants or restarts as new provisions. Preserve the split and all rejected rows.
+
+For the recent producer mismatch see [the source pin procedure](guides/legal_compact_content_source_binding_v1.md). Quantified substitution now avoids variable capture. Recheck the TDFOL source, the cache and worker inputs and all reachable literal pins together before replaying the decoder. Previous checkpoints keep their original bindings.
+
 ## Read voting protections and powers together
 
 The [ballots command](guides/uscode_source_coordinates.md#check-voting-restrictions-with-the-accompanying-enforcement-power)

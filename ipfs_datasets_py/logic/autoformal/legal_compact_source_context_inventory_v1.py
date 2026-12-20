@@ -43,13 +43,13 @@ _BASE = "ipfs_datasets_py."
 _SOURCE_SPECS = (
     ("lexical", "logic.autoformal.legal_compact_source_context_v1",
      "logic/autoformal/legal_compact_source_context_v1.py",
-     "58e2c36998e4b2a2e182cb6cf2603aac9b33159684837de63c467b5dcfb058da"),
+     "be2e99fddaf646d13d0b42501e1ad7375665e57cca727f136cd6a0f1c9270756"),
     ("compact", "logic.autoformal.legal_compact_content_v1",
      "logic/autoformal/legal_compact_content_v1.py",
-     "f3b560a127158517f714f193130bb8f7cbec5baa79fe21f54da896086a14ebca"),
+     "7fe8d08f0fbbe18da36bf9de920a2e29987e445c9e471d2fa3855dd94d5389de"),
     ("codec", "optimizers.logic_theorem_optimizer.autoencoder_embedding_production",
      "optimizers/logic_theorem_optimizer/autoencoder_embedding_production.py",
-     "e5498424935ad01964fcd84f8982d39967d432e809fd560a6ca3b3f3c2f4e1ff"),
+     "1c6d972f09c3d1da5b46b6866f06a72881084fafb725a2de40f79da65a19fffa"),
     ("partitions", "optimizers.logic_theorem_optimizer.autoencoder_source_partitions",
      "optimizers/logic_theorem_optimizer/autoencoder_source_partitions.py",
      "d696c3af565d09be1825a00bdbf979ff97c12bb1a6ab1054564a9946b824875a"),
@@ -63,7 +63,7 @@ _SOURCE_SPECS = (
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_corpus_manifest.py",
      "b067f05b3cfc28cb213a83519530f7148b2a5fa7d5b25809e87e1f7c286f9a5d"),
     (None, None, "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py",
-     "66c41b0de273d22afd58f6863b299a39b037e1ded8ce83e04c03374f28d327d1"),
+     "ae81b26cf2ce2bba3d2b1d372ca4278da6c6648c42c59abd53bdfd017e7300d0"),
     (None, None, "optimizers/logic_theorem_optimizer/legal_ir_eval_splits.py",
      "04c83ec2c15bedd2b2b69f2f62d0a62f14549a1a995cb4bd3032c37d3f4f3069"),
 )
@@ -151,7 +151,7 @@ def _sources(root=None):
     _need(root is not None and root.resolve(strict=True) == root, "canonical existing owner tree required")
     sources = {str(_SELF_PATH): _source_pin(_SELF_PATH, _SELF_SHA)}
     for _, _, relative, expected in _SOURCE_SPECS:
-        maximum_bytes = 640 * 1024 if relative == (
+        maximum_bytes = 768 * 1024 if relative == (
             "optimizers/logic_theorem_optimizer/autoencoder_training_worker.py"
         ) else 512 * 1024
         sources[str(root / relative)] = _source_pin(root / relative, expected, maximum_bytes=maximum_bytes)

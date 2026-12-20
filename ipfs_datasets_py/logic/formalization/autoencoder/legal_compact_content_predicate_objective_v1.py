@@ -25,7 +25,7 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _PACKAGE = 'ipfs_datasets_py.logic.formalization.autoencoder'
 _LEGACY_NAME = 'legal_compact_content_role_warmstart_training_v1'
-_LEGACY_SHA = '0fe2402747aff67b97773c3ac2f98fb960b4e02b926da306c7b6b8f8ff073071'
+_LEGACY_SHA = '7bfde70d2fa72541b85eb06a79efdf5915b44479ae41b18e5da731b4aeeffff6'
 _ROLE_POLICY_SHA = '578562275ac7497b52e564028f4dae560b444aca5d0e59275683f5134dfc51ed'
 AUTHORITY = dict.fromkeys(('source_encoder_authenticated', 'source_semantics_verified',
     'training_gold_qualified', 'evaluation_gold_qualified', 'heldout_accuracy',
