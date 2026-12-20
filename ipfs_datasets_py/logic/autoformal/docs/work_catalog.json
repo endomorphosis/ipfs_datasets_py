@@ -42660,6 +42660,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-07, LIR-14 and LIR-23. Consistent unsupported modal predicates across proof readiness and flat compilation, and source-generated versus oracle benchmark coverage. Local fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 783,
+      "id": "legalir-v3-bound-train-decoder-20261220",
+      "observed_bytes": 4338,
+      "observed_sha256": "a2f5b985d12d266b5cd2b5ea933baa027bbf5e5c222d34b86c01426dcbad6587",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase4-v3-integrated-107fb0f1-LUNA4SH3/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-20. Signed single-component V3 TRAIN replay at the decoder producer and existing V8 aggregate request shape. Local fictional cases.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

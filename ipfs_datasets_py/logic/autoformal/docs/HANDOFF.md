@@ -17284,3 +17284,19 @@ coverage requires a first logic record produced from source. The
 benchmark retains the per-case comparisons and facet scores. Both
 old coverage errors reproduced on pinned local fixtures. The combined
 compiler, readiness and round-trip suite passed all 2,255 cases.
+
+### Replay source-bound TRAIN context in the V3 decoder producer
+
+The single-component V3 producer now reads both bound replay fields
+from its current TRAIN context provider. It checks the independent
+digest against the consumer binding before handing the complete
+selected examples to the decoder. The context consumer replays the
+same source at its existing boundaries. An unbound provider retains
+its earlier seven fields.
+
+The healthy signed fictional binding previously stopped before
+decoding. The integrated run covers the signed handoff, the unbound
+case, missing and changed replay, policy changes and the existing
+CUDA-only SmolLM2 dispatch controls. The physical V8 aggregate
+request keeps its separate parent acknowledgement and can carry a
+bound component. These local fixtures used an inert decoder.

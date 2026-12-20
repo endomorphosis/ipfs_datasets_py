@@ -452,6 +452,16 @@ context replay before replacing the retriever's checkpoint. The archived
 selection remains tied to the original ranking. Live decoder admission
 continues to use its separate policy checks.
 
+For a source-bound single-component V3 context, the in-process decoder
+producer's current TRAIN input provider includes `bound_component_inputs`
+and `expected_bound_component_inputs_sha256`. The producer compares the
+replay digest with the binding receipt and forwards the same inputs to the
+existing context consumer. A missing, changed or newly attached replay
+cannot satisfy a different binding. Unbound contexts keep their existing
+fields. For a managed physical request, the V8 aggregate format can carry
+one bound component and its parent acknowledgement includes its replay
+commitment.
+
 The same ranked reference exclusions apply after complete context assembly.
 If a selected norm requires an independently excluded governing definition,
 V3 and V4 refuse the context before returning the decoder input recipe.

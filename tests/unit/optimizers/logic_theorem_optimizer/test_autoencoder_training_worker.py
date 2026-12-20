@@ -9762,15 +9762,30 @@ class _AggregateV4StructuralBackend:
             generated_token_ids=[],generated_text="",reason="fictional non-neural transport abstention") for row in records]
 
 
-def _aggregate_v4_structural_factory_case(tmp_path, *, tokenizer=None, context_transport="shared_json_v2",
-        source_bound_training=None):
+def _reviewed_context_structural_factory_case(tmp_path, *, tokenizer=None, context_transport="shared_json_v2",
+        source_bound_training=None, aggregate=True):
     from copy import deepcopy
     from types import SimpleNamespace
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    ch,options,payload=evaluation._aggregate_v4_heldout_case(source_bound_training=source_bound_training)
+    if aggregate:
+        _, options, payload = evaluation._aggregate_v4_heldout_case(source_bound_training=source_bound_training)
+        profile = structured.AGGREGATE_CONTEXT_V4_PROFILE
+    else:
+        _, options, _, _, _ = evaluation._rich_v3_heldout_case(source_bound_training=source_bound_training)
+        profile = consumer.REVIEWED_V3_HELDOUT_CONTEXT_PROFILE
+        payload = None
     context=options["reviewed_training_context"];state={"policy_revoked":False};policies=[]
+    digest = evaluation._producer_digest
+    if aggregate:
+        commitment = _aggregate_v4_context_commitment_fixture(context, profile)
+    else:
+        commitment = dict(schema="reviewed-decoder-rich-context-inputs/v1", profile=profile,
+            binding_receipt_sha256=digest(context["binding"].receipt()),
+            admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(context["admission_inputs"]),
+            **{f"{field}_sha256": digest(context[field]) for field in (
+                "training_rows", "split_manifest", "exposure_records", "query_rows", "retrieval_rows")})
     def artifact(name,raw):
         path=tmp_path/name;path.write_bytes(raw)
         return worker.CheckpointArtifact(path=str(path),sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw))
@@ -9787,7 +9802,6 @@ def _aggregate_v4_structural_factory_case(tmp_path, *, tokenizer=None, context_t
         selection_mode="identifier_only"),rows=[dict(id=row["id"],unit_id=row["unit_id"],
             governing_context=deepcopy(row["canonical_ir"]["governing_context"]),
             source_binding=deepcopy(row["canonical_ir"]["source_binding"])) for row in references])
-    profile=structured.AGGREGATE_CONTEXT_V4_PROFILE
     def policy(value):
         policies.append(deepcopy(value))
         if state["policy_revoked"]:raise PermissionError("fictional aggregate context policy revoked")
@@ -9798,14 +9812,14 @@ def _aggregate_v4_structural_factory_case(tmp_path, *, tokenizer=None, context_t
         backend_identity=backend.identity(),assets=(asset,),model_checkpoint=model,optimizer_checkpoint=optimizer,
         max_source_tokens=65536,max_output_tokens=3,allow_heldout_evaluation=True,
         context_profile=profile,current_context_inputs_provider=lambda:context,
-        expected_context_inputs_sha256=evaluation._producer_digest(_aggregate_v4_context_commitment_fixture(context,profile)),
+        expected_context_inputs_sha256=digest(commitment),
         context_policy_guard=policy,context_transport=context_transport)
     return SimpleNamespace(runtime=runtime,backend=backend,kwargs=kwargs,options=options,context=context,
         state=state,policies=policies,evaluation=evaluation,payload=payload)
 
 
 def test_aggregate_v4_structural_factory_retains_complete_byte_context_refusal(tmp_path):
-    fixture=_aggregate_v4_structural_factory_case(tmp_path)
+    fixture=_reviewed_context_structural_factory_case(tmp_path)
     producer=worker.make_reviewed_decoder_source_producer_v3(fixture.runtime,**fixture.kwargs)
     arguments=tuple(dict(id=row["id"],source_text=row["source_text"],context=dict(permitted=[],
         retrieved=fixture.options["retrieved_examples"][row["id"]])) for row in fixture.options["rows"])
@@ -9829,7 +9843,7 @@ def test_aggregate_v4_structural_factory_refuses_policy_mutation_without_public_
         tmp_path, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
 
-    fixture = _aggregate_v4_structural_factory_case(tmp_path)
+    fixture = _reviewed_context_structural_factory_case(tmp_path)
     original_policy = fixture.kwargs["context_policy_guard"]
 
     def forbid_public_consumer(*args, **kwargs):
@@ -9854,7 +9868,7 @@ def test_aggregate_v4_structural_factory_refuses_policy_mutation_without_public_
 @pytest.mark.parametrize("damage",["unknown-profile","no-heldout","wrong-commitment","query-revoked","checkpoint-bytes"])
 def test_aggregate_v4_structural_factory_refuses_before_backend_on_invalid_custody(tmp_path,damage):
     from copy import deepcopy
-    fixture=_aggregate_v4_structural_factory_case(tmp_path)
+    fixture=_reviewed_context_structural_factory_case(tmp_path)
     options=dict(fixture.kwargs);runtime=fixture.runtime
     if damage=="unknown-profile":options["context_profile"]="unknown-aggregate-profile"
     elif damage=="no-heldout":options["allow_heldout_evaluation"]=False
@@ -9906,7 +9920,7 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     tokenizer = _aggregate_v4_existing_public_fast_tokenizer(require_frozen_pipeline=False)
-    fixture = _aggregate_v4_structural_factory_case(
+    fixture = _reviewed_context_structural_factory_case(
         tmp_path, tokenizer=tokenizer, context_transport="shared_json_v4")
     options = dict(fixture.kwargs, max_source_tokens=8192)
     digest = consumer.reviewed_admission_inputs_sha256
@@ -10062,11 +10076,73 @@ def signed_official_aggregate_training():
                   "preparation_inputs": arguments}
 
 
+@pytest.mark.parametrize("case", ["bound", "unbound", "missing-replay", "stale-replay", "repinned-replay", "policy-change"])
+def test_v3_decoder_replays_signed_train_context(tmp_path, signed_official_aggregate_training, case):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    healthy = case in {"bound", "unbound"}
+    current, replay = signed_official_aggregate_training
+    fixture = _reviewed_context_structural_factory_case(tmp_path, aggregate=False,
+        source_bound_training=None if case == "unbound" else (current, deepcopy(replay)),
+        context_transport="shared_json_v3",
+        tokenizer=_aggregate_v4_existing_public_fast_tokenizer(require_frozen_pipeline=False) if healthy else None)
+    context = fixture.context
+    if case == "missing-replay":
+        del context["bound_component_inputs"]
+        message = "closed fresh TRAIN context consumer inputs"
+    elif case == "stale-replay":
+        context["bound_component_inputs"]["expected_report_sha256"] = "0" * 64
+        message = "current bound component inputs differ from independent commitment"
+    elif case == "repinned-replay":
+        context["expected_bound_component_inputs_sha256"] = "0" * 64
+        message = "independent bound component commitment differs from TRAIN binding"
+    elif case == "policy-change":
+        original_policy = fixture.kwargs["context_policy_guard"]
+        current = dict(context)
+        fixture.kwargs["current_context_inputs_provider"] = lambda: current
+
+        def change_after_policy(commitment):
+            original_policy(commitment)
+            changed = deepcopy(context["bound_component_inputs"])
+            changed["expected_report_sha256"] = "0" * 64
+            current["bound_component_inputs"] = changed
+
+        fixture.kwargs["context_policy_guard"] = change_after_policy
+        message = "current bound component inputs differ from independent commitment"
+    if not healthy:
+        with pytest.raises(ValueError, match=message):
+            worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
+        assert fixture.backend.calls == []
+        assert len(fixture.policies) == (1 if case == "policy-change" else 0)
+        return
+
+    producer = worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
+    declarations = {"encoder": {"id": "fixture:declared-encoder", "sha256": "b" * 64},
+        "decoder": {"id": fixture.backend.identity()["backend_id"], "sha256": fixture.kwargs["model_checkpoint"].sha256}}
+    artifact = producer.evaluate(compiler_commit="fixture:signed-v3-train-context", checkpoint_declarations=declarations)
+    assert fixture.evaluation._producer_payload(artifact)["comparison"]["outcome_counts"]["abstained"] == 3
+    records, = fixture.backend.calls
+    assert len(records) == 3
+    for record, reference in zip(records, fixture.options["rows"], strict=True):
+        source = json.loads(record["source_wire"])
+        assert source["source_text"] == reference["source_text"]
+        observed = inputs.unpack_reviewed_context_json_v3(source["context"])
+        expected = {"permitted": [], "retrieved": fixture.options["retrieved_examples"][reference["id"]]}
+        assert observed == expected
+        assert any(example["content"]["selection_role"] == "governing_definition_of_training_example"
+                   for example in observed["retrieved"])
+        assert "bound_component_inputs" not in record["source_wire"]
+    assert producer.observation()["last_call"]["exit_pair_match"] is True
+    assert not producer.observation()["training_or_restore_performed"]
+
+
 def test_aggregate_v4_decoder_replays_signed_train_and_tokenizes_complete_context(tmp_path, signed_official_aggregate_training):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
 
     tokenizer = _aggregate_v4_existing_public_fast_tokenizer()
-    fixture = _aggregate_v4_structural_factory_case(tmp_path, tokenizer=tokenizer, context_transport="shared_json_v3",
+    fixture = _reviewed_context_structural_factory_case(tmp_path, tokenizer=tokenizer, context_transport="shared_json_v3",
                                                     source_bound_training=signed_official_aggregate_training)
     producer = worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
     declarations = {"encoder": {"id": "fixture:declared-encoder", "sha256": "b" * 64},
@@ -10096,7 +10172,7 @@ def test_aggregate_v4_decoder_refuses_incomplete_or_stale_signed_train_before_ba
         tmp_path, signed_official_aggregate_training, damage):
     from copy import deepcopy
 
-    fixture = _aggregate_v4_structural_factory_case(tmp_path, source_bound_training=signed_official_aggregate_training)
+    fixture = _reviewed_context_structural_factory_case(tmp_path, source_bound_training=signed_official_aggregate_training)
     component = fixture.context["components"][0]
     if damage == "missing-replay":
         del component["bound_component_inputs"]
@@ -10121,7 +10197,7 @@ def test_aggregate_v4_public_fast_tokenizer_factory_complete_context_budget_by_t
     """Original resource owner only: native tokenizer and inert structural backend."""
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     tokenizer=_aggregate_v4_existing_public_fast_tokenizer()
-    fixture=_aggregate_v4_structural_factory_case(tmp_path,tokenizer=tokenizer,
+    fixture=_reviewed_context_structural_factory_case(tmp_path,tokenizer=tokenizer,
         context_transport=context_transport)
     producer=worker.make_reviewed_decoder_source_producer_v3(fixture.runtime,**fixture.kwargs)
     arguments=tuple(dict(id=row["id"],source_text=row["source_text"],context=dict(permitted=[],
