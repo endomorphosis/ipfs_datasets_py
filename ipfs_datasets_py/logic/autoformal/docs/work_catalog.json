@@ -42638,6 +42638,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-22. Retain exact per-row source, token, and typed-target preparations across V4 and V5 decoder continuation. Signed fictional cases.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 781,
+      "id": "legalir-nested-scope-retrieval-and-roundtrip-20261220",
+      "observed_bytes": 5215,
+      "observed_sha256": "7dfc6f9c1df1b9aa192cc3dc216bf21ecfacf34f17c5b25bbbdf79badf16100f",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase136-nested-normative-scope-4024f796-c2m87Mbj/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-20 and LIR-23. Nested normative scope, matched reported TRAIN roles, and full-population roundtrip facet measurement. Local fictional tests and retained ranking replay.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

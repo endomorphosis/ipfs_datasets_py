@@ -17202,3 +17202,25 @@ Five integrated cases passed, including exact retention through an
 amendment and refusal of mismatched V4 and V5 preparation records.
 These cases verify stage and receipt handling. They use no numerical
 checkpoint restoration or training.
+
+### Preserve nested modality and measure the complete population
+
+In “must not be required to file”, the outer prohibition qualifies
+a requirement. The parser and formula readiness checks retain that
+unresolved scope instead of promoting an opaque predicate. Both flat
+compilers and the source-withheld renderer report it explicitly.
+A supported neighboring rule remains available in partial mode.
+Direct prohibitions, ordinary passive actions and literal titles
+keep their existing treatment. Projection v43 identifies this boundary.
+
+The round-trip benchmark measures all seven facets in the forward,
+cycle and end-to-end comparisons. It includes cases that omit a rule,
+abstain or never reach a comparison. The retrieval scorer separates
+judgments for distinct reported TRAIN roles even when two payloads
+have identical bytes. Sparse links cannot choose an evidenced role.
+
+All 2,622 selected integrated tests passed. The saved three-arm
+panel still agrees on the first candidate across lexical, raw GTE
+and learned alignment. Raw GTE reverses the last two positions.
+Those observations compare saved rankings. Independent relevance
+and applicability judgments for that panel remain unset.

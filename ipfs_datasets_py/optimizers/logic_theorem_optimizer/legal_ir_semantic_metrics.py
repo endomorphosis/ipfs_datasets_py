@@ -3439,7 +3439,8 @@ _SEMANTIC_JUDGMENT_LANES = {
 _APPLICABILITY_JUDGMENT_LANES = {label: label for label in ("applicable", "inapplicable", "unknown")}
 
 
-def _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, indexed_endpoints):
+def _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, indexed_endpoints, *,
+                                         reported_endpoints=None):
     # The verified producer row digest includes the retrieval row ID.
     # It binds that physical row but does not distinguish TRAIN roles.
     role = {
@@ -3447,6 +3448,26 @@ def _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, inde
                                           if key not in {"id", "producer_row_sha256"}})
         for cid, endpoint in indexed_endpoints.items()
     }
+    if not indexed_endpoints and reported_endpoints:
+        # Historical results may report only the ID and payload hash. Keep
+        # their payload grouping unless the saved links distinguish TRAIN roles.
+        values_by_payload = {}
+        for cid, endpoint in reported_endpoints.items():
+            fields = values_by_payload.setdefault(formal_hashes[cid], {})
+            for key, value in endpoint.items():
+                if key not in {"id", "producer_row_sha256"}:
+                    fields.setdefault(key, set()).add(value)
+        disputed_fields = {digest: sorted(key for key, values in fields.items() if len(values) > 1)
+                           for digest, fields in values_by_payload.items()}
+        for cid, digest in formal_hashes.items():
+            fields = disputed_fields.get(digest)
+            if fields:
+                endpoint = reported_endpoints.get(cid, {})
+                if all(key in endpoint for key in fields):
+                    role[cid] = tuple(endpoint[key] for key in fields)
+                else:
+                    # A sparse link cannot choose between conflicting roles.
+                    role[cid] = cid
     aliases = {}
     for qid, eligible in eligible_by_query.items():
         # Collapse exact complete payloads only within identical frozen TRAIN roles.
@@ -3485,7 +3506,8 @@ def _reviewed_retrieval_judgment_template(commitments, query_bindings, aliases,
 
 
 def _reviewed_retrieval_judgment_population(
-        ledger, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints):
+        ledger, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints, *,
+        reported_endpoints=None):
     """Join each declared evaluation judgment to its eligible, frozen endpoint."""
     if (set(ledger) != {"schema", "purpose", "input_commitments", "queries"}
             or ledger["schema"] != _RETRIEVAL_JUDGMENT_SCHEMA or ledger["purpose"] != "evaluation"
@@ -3493,7 +3515,8 @@ def _reviewed_retrieval_judgment_population(
             or len(ledger["queries"]) != len(query_bindings)):
         raise ValueError("closed evaluation-only judgment ledger must bind the comparison inputs")
 
-    aliases = _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, indexed_endpoints)
+    aliases = _reviewed_retrieval_candidate_aliases(
+        eligible_by_query, formal_hashes, indexed_endpoints, reported_endpoints=reported_endpoints)
     populations = {}
     evidence_pin = re.compile(r"[0-9a-f]{64}").fullmatch
     for (qid, binding), query in zip(query_bindings.items(), ledger["queries"], strict=True):
@@ -3805,6 +3828,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     Each eligible distinct candidate has an explicit semantic relation and a separate applicability
     label, each with an evidence digest. The first eligible ID in lexical order
     represents byte-equivalent full payloads with the same indexed role.
+    For observations without an index handoff, reported endpoint fields that
+    distinguish byte-equivalent candidates require separate judgments. If a
+    link omits a distinguishing field, it requires its own judgment.
     The caller selects and authenticates the review evidence. This API checks
     its ledger binding and does not authenticate signatures, make legal
     judgments, or turn the labels into training masks.
@@ -4212,7 +4238,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
              "evaluation judgments require complete candidate payloads including their source and scope")
     if has_judgments:
         population = _reviewed_retrieval_judgment_population(
-            judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints)
+            judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints,
+            reported_endpoints=reported_endpoints)
         query_groups = {qid: binding["source_exposure_group"] for qid, binding in query_bindings.items()}
         reviewed_metrics = {}
         for metric, field, lanes, positive in (

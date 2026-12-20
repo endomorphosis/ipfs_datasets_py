@@ -284,10 +284,12 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
                 start = end + 1
 
     from .canonical_source_guards import (
+        NESTED_MODAL_PREDICATE_UNREPRESENTED,
         UNREPRESENTED_PERFECT_MODAL_PREDICATE,
         has_deemed_predicate,
         has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
+        has_unrepresented_nested_modal_predicate,
         has_unrepresented_perfect_modal_predicate,
     )
 
@@ -320,6 +322,11 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
         raise _UnsupportedQualifierSurface(
             "action", UNREPRESENTED_PERFECT_MODAL_PREDICATE,
             message="A modal over prior completion needs a separate interpretation.",
+        )
+    if has_unrepresented_nested_modal_predicate(sentence, field_spans=field_spans):
+        raise _UnsupportedQualifierSurface(
+            "action", NESTED_MODAL_PREDICATE_UNREPRESENTED,
+            message="The flat profile cannot capture the scope of a modality inside another modality.",
         )
     if has_deemed_predicate(sentence, field_spans=field_spans):
         raise _UnsupportedQualifierSurface(

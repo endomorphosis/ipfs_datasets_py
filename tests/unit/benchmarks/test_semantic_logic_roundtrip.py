@@ -85,6 +85,45 @@ def test_compare_penalizes_consistently_wrong_round_trip() -> None:
     assert forward["facet_survival"]["exceptions"] == 0.0
 
 
+@pytest.mark.parametrize(
+    ("field", "changed"),
+    [
+        ("modality", "P"),
+        ("actor", "court"),
+        ("action", "delete"),
+        ("object", "record"),
+        ("conditions", ["emergency"]),
+        ("exceptions", []),
+        ("temporal", ["within_10_days"]),
+    ],
+)
+def test_facet_accuracy_detects_each_changed_rule_field(field: str, changed: object) -> None:
+    reference = _case()["gold_ir"]
+    candidate = deepcopy(reference)
+    candidate["rules"][0][field] = changed
+
+    comparison = benchmark.compare_semantic_ir(reference, candidate)
+
+    assert comparison["facet_accuracy"] == {
+        name: float(name != field) for name in benchmark.RULE_FIELDS
+    }
+
+
+@pytest.mark.parametrize(
+    ("reference_count", "candidate_count", "accuracy"),
+    [(2, 1, 0.5), (1, 2, 0.5), (1, 0, 0.0), (0, 0, 0.0)],
+)
+def test_facet_accuracy_counts_unmatched_rules(
+    reference_count: int, candidate_count: int, accuracy: float,
+) -> None:
+    rule = _case()["gold_ir"]["rules"][0]
+    comparison = benchmark.compare_semantic_ir(
+        {"rules": [rule] * reference_count}, {"rules": [rule] * candidate_count},
+    )
+
+    assert comparison["facet_accuracy"] == dict.fromkeys(benchmark.RULE_FIELDS, accuracy)
+
+
 def test_maximum_weight_rule_matching_avoids_greedy_local_optimum() -> None:
     assignment = benchmark._maximum_weight_assignment([[0.90, 0.80], [0.85, 0.0]])
 
@@ -137,6 +176,71 @@ def test_aggregation_separates_execution_and_roundtrip_coverage() -> None:
     assert aggregate["conditional_mean_forward_semantic_score"] == 1.0
     assert aggregate["mean_total_seconds"] == pytest.approx(2.5 / 3)
     assert aggregate["timed_case_count"] == 3
+
+
+def test_roundtrip_report_aggregates_facet_accuracy_over_selected_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fixture_cases = []
+    for case_id in ("complete", "partial", "unsupported", "failed"):
+        case = _case()
+        case["id"] = case_id
+        case["gold_ir"]["rules"].append({
+            **case["gold_ir"]["rules"][0],
+            "modality": "P", "actor": "court", "action": "delete",
+            "object": "record", "exceptions": [],
+        })
+        fixture_cases.append(case)
+    fixture = tmp_path / "cases.json"
+    fixture.write_text(json.dumps(fixture_cases), encoding="utf-8")
+
+    def execute_arm(_runner: object, case: dict, **_options: object) -> dict:
+        if case["id"] in {"unsupported", "failed"}:
+            return {"status": case["id"]}
+        gold = case["gold_ir"]
+        l1 = deepcopy(gold)
+        if case["id"] == "complete":
+            l1["rules"][0]["actor"] = "court"
+            l2 = deepcopy(l1)
+            l2["rules"][0]["object"] = "record"
+        else:
+            l1["rules"].pop()
+            l2 = {"rules": []}
+        return {
+            "status": "success",
+            "l1": l1,
+            "l2": l2,
+            "forward_vs_gold": benchmark.compare_semantic_ir(gold, l1),
+            "cycle_l1_vs_l2": benchmark.compare_semantic_ir(l1, l2),
+            "end_to_end_vs_gold": benchmark.compare_semantic_ir(gold, l2),
+        }
+
+    monkeypatch.setattr(benchmark, "capability_inventory", lambda **_options: {"lean": {}})
+    monkeypatch.setattr(benchmark, "_git_state", lambda: {})
+    monkeypatch.setattr(benchmark, "_safe_arm", execute_arm)
+    output = tmp_path / "report"
+    args = benchmark._parser().parse_args([
+        "--fixture", str(fixture), "--output-directory", str(output),
+        "--mode", "deterministic", "--skip-validation",
+    ])
+
+    report = benchmark.run_benchmark(args)
+    outputs = benchmark.write_report(report, output)
+    saved = json.loads(Path(outputs["report_path"]).read_bytes())
+    summary = saved["summary"]["typed_deontic"]
+
+    assert summary["case_count"] == 4
+    assert summary["mean_facet_accuracy"] == {
+        "forward_vs_gold": {**dict.fromkeys(benchmark.RULE_FIELDS, 0.375), "actor": 0.25},
+        "cycle_l1_vs_l2": {**dict.fromkeys(benchmark.RULE_FIELDS, 0.25), "object": 0.125},
+        "end_to_end_vs_gold": {
+            **dict.fromkeys(benchmark.RULE_FIELDS, 0.25), "actor": 0.125, "object": 0.125,
+        },
+    }
+    markdown = Path(outputs["summary_path"]).read_text(encoding="utf-8")
+    assert "| typed_deontic | Forward | 0.375 | 0.250 | 0.375 | 0.375 |" in markdown
+    assert "| typed_deontic | Cycle | 0.250 | 0.250 | 0.250 | 0.125 |" in markdown
+    assert "| typed_deontic | End-to-end | 0.250 | 0.125 | 0.250 | 0.125 |" in markdown
 
 
 @pytest.mark.parametrize("arm_id", ["typed_deontic", "symai_forward"])

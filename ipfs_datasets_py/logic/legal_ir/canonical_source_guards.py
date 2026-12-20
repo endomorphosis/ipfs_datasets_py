@@ -91,6 +91,14 @@ _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
 _SUBJECT_TO_DUTY = re.compile(r"(?:is|are)\s+subject\s+to\s+(?:(?:a|the)\s+)?duty\s+to", re.IGNORECASE)
 _POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
 _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
+NESTED_MODAL_PREDICATE_UNREPRESENTED = "unrepresented_nested_modal_predicate"
+_NESTED_MODAL_PREDICATE = re.compile(
+    r"\s*(?:(?:not|[a-z]+ly)\s+){0,3}be\s+(?:(?:not|[a-z]+ly)\s+){0,3}"
+    r"(?:(?:required|obligated|compelled|authorized|entitled|allowed|permitted|forbidden)\s+to"
+    r"|(?:prohibited|forbidden|excused|exempt(?:ed)?)\s+from"
+    r"|(?:under|subject\s+to)\s+(?:an?|the|no)\s+(?:obligation|duty)\s+to)\b",
+    re.IGNORECASE,
+)
 UNREPRESENTED_PERFECT_MODAL_PREDICATE = "unrepresented_perfect_modal_predicate"
 _POST_MODAL_PERFECT = re.compile(
     r"\s+(?:(?P<leading>already|previously)\s+)?have\s+"
@@ -797,6 +805,21 @@ def has_deemed_predicate(source_text: object, *, field_spans: object) -> bool:
     modal = _local_span(field_spans.get("modal"), len(source_text))
     match = _POST_MODAL_DEEMED.match(source_text, modal[1]) if modal is not None else None
     return match is not None and not any(_quoted_mask(source_text)[match.start():match.end()])
+
+
+def has_unrepresented_nested_modal_predicate(
+    source_text: object, *, field_spans: object, action: object = None,
+) -> bool:
+    """Detect a modal predicate within an already selected operative action."""
+    if isinstance(source_text, str) and isinstance(field_spans, Mapping):
+        span = _local_span(field_spans.get("action"), len(source_text))
+        if span is not None:
+            match = _NESTED_MODAL_PREDICATE.match(source_text, *span)
+            if match is not None and not any(_quoted_mask(source_text)[match.start():match.end()]):
+                return True
+    # Older records can retain the action without its source offsets.
+    actions = action if isinstance(action, (list, tuple)) else (action,)
+    return any(isinstance(item, str) and _NESTED_MODAL_PREDICATE.match(item) for item in actions)
 
 
 def has_unrepresented_perfect_modal_predicate(source_text: object, *, field_spans: object) -> bool:
