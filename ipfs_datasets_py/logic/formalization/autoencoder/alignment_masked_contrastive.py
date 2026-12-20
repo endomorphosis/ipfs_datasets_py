@@ -1,7 +1,8 @@
 """Mask-aware positive-mass contrastive arithmetic, separate from admission.
 
-Inputs are CPU float32/float64 representations; this loss never normalizes
-them. Projection owners supply any unit-vector contract. Finite-domain checks
+The public loss takes CPU float32/float64 representations. The private CUDA
+entry takes float32 tensors already on CUDA device 0. Neither normalizes the
+inputs. Projection owners supply any unit-vector contract. Finite-domain checks
 include every pair logit, even unknown pairs. Unknown pairs contribute to
 neither direction of the objective and have exactly zero pair-logit gradient.
 Finite forward values do not guarantee finite backward values for arbitrary
@@ -37,19 +38,21 @@ def _torch():
     return torch
 
 
-def _tensor(value, torch):
-    return (isinstance(value, torch.Tensor) and value.device.type == "cpu"
+def _tensor(value, torch, device_type):
+    return (isinstance(value, torch.Tensor) and value.device.type == device_type
+            and (device_type != "cuda" or value.device.index == 0)
             and value.layout == torch.strided and not value.is_nested)
 
 
-def _relations(positive_mask, permitted_negative_mask, torch):
-    _require(_tensor(positive_mask, torch) and _tensor(permitted_negative_mask, torch)
+def _relations(positive_mask, permitted_negative_mask, torch, *, device_type="cpu"):
+    device_label = "CPU" if device_type == "cpu" else "CUDA:0"
+    _require(_tensor(positive_mask, torch, device_type) and _tensor(permitted_negative_mask, torch, device_type)
              and positive_mask.dtype == permitted_negative_mask.dtype == torch.bool
              and positive_mask.ndim == permitted_negative_mask.ndim == 2
              and positive_mask.shape == permitted_negative_mask.shape
              and 1 <= positive_mask.shape[0] <= MAX_ROWS and 1 <= positive_mask.shape[1] <= MAX_ROWS
              and positive_mask.requires_grad is False and permitted_negative_mask.requires_grad is False,
-             "matching bounded CPU bool NxM relation masks required")
+             f"matching bounded {device_label} bool NxM relation masks required")
     _require(not bool((positive_mask & permitted_negative_mask).any()), "positive and permitted-negative masks overlap")
     _require(bool(positive_mask.any(dim=1).all()) and bool(positive_mask.any(dim=0).all()),
              "every row and column requires at least one positive")
@@ -116,6 +119,23 @@ def masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings,
     Retain the existing path when values and normalized pair masses agree
     within dtype roundoff and the subtraction is well conditioned.
     """
+    return _masked_multi_positive_contrastive_loss(
+        source_embeddings, formal_embeddings, positive_mask=positive_mask,
+        permitted_negative_mask=permitted_negative_mask, temperature=temperature,
+        negative_weights=negative_weights, device_type="cpu")
+
+
+def _cuda_masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings, *, positive_mask,
+                                                 permitted_negative_mask, temperature=0.07, negative_weights=None):
+    """Use the same objective on caller-owned CUDA:0 float32 inputs."""
+    return _masked_multi_positive_contrastive_loss(
+        source_embeddings, formal_embeddings, positive_mask=positive_mask,
+        permitted_negative_mask=permitted_negative_mask, temperature=temperature,
+        negative_weights=negative_weights, device_type="cuda")
+
+
+def _masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings, *, positive_mask,
+                                            permitted_negative_mask, temperature, negative_weights, device_type):
     torch = _torch()
     _require(type(temperature) in (int, float), "finite positive temperature required")
     try:
@@ -123,28 +143,34 @@ def masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings,
     except OverflowError as error:
         raise ValueError("finite representable positive temperature required") from error
     _require(valid_temperature, "finite positive temperature required")
-    _require(_tensor(source_embeddings, torch) and _tensor(formal_embeddings, torch)
+    if device_type == "cpu":
+        dtypes = (torch.float32, torch.float64)
+        device_label, dtype_label = "CPU", "float32/float64"
+    else:
+        dtypes = (torch.float32,)
+        device_label, dtype_label = "CUDA:0", "float32"
+    _require(_tensor(source_embeddings, torch, device_type) and _tensor(formal_embeddings, torch, device_type)
              and source_embeddings.dtype == formal_embeddings.dtype
-             and source_embeddings.dtype in (torch.float32, torch.float64)
+             and source_embeddings.dtype in dtypes
              and source_embeddings.ndim == formal_embeddings.ndim == 2
              and 1 <= source_embeddings.shape[0] <= MAX_ROWS and 1 <= formal_embeddings.shape[0] <= MAX_ROWS
              and source_embeddings.shape[1] == formal_embeddings.shape[1]
              and 1 <= source_embeddings.shape[1] <= MAX_DIMENSION
              and bool(torch.isfinite(source_embeddings).all()) and bool(torch.isfinite(formal_embeddings).all()),
-             "matching-width bounded finite CPU float32/float64 representations required")
-    _relations(positive_mask, permitted_negative_mask, torch)
+             f"matching-width bounded finite {device_label} {dtype_label} representations required")
+    _relations(positive_mask, permitted_negative_mask, torch, device_type=device_type)
     _require(positive_mask.shape == (source_embeddings.shape[0], formal_embeddings.shape[0]),
              "relation mask shape differs from source/formal pair grid")
     safe_weights = None
     if negative_weights is not None:
-        _require(_tensor(negative_weights, torch) and negative_weights.shape == positive_mask.shape
+        _require(_tensor(negative_weights, torch, device_type) and negative_weights.shape == positive_mask.shape
                  and negative_weights.dtype == source_embeddings.dtype and negative_weights.requires_grad is False,
-                 "fixed matching CPU floating NxM negative weights required")
+                 f"fixed matching {device_label} floating NxM negative weights required")
         permitted = negative_weights[permitted_negative_mask]
         _require(bool(torch.isfinite(permitted).all()) and bool((permitted >= 1).all()),
                  "permitted-negative weights must be finite and at least one")
         safe_weights = torch.where(permitted_negative_mask, negative_weights, torch.ones_like(negative_weights))
-    with torch.autocast(device_type="cpu", enabled=False):
+    with torch.autocast(device_type=device_type, enabled=False):
         logits = source_embeddings @ formal_embeddings.T / temperature
         _require(bool(torch.isfinite(logits).all()), "all computed pair logits must be finite, including unknown pairs")
         if not bool(permitted_negative_mask.any()):

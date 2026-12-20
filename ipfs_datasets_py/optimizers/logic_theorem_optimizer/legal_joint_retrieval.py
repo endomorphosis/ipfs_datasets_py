@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import ast
+from contextlib import nullcontext
 import hashlib
 import json
 import math
@@ -415,6 +416,11 @@ REVIEWED_V3_ARCHITECTURE = "two-linear-normalized-reviewed-masked-retrievers/v3"
 REVIEWED_V4_SCHEMA = "legal-joint-retrieval-checkpoint/v4"
 REVIEWED_V4_ARCHITECTURE = "two-linear-normalized-reviewed-masked-retrievers/v4"
 REVIEWED_MAX_ROWS = 128
+REVIEWED_V4_CUDA_FIT_PROFILE = "reviewed-v4-resident-cuda-fp32/v1"
+_PREDECESSOR_CPU_OWNER_SHA256 = "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5de723bf8c79e9efc36"
+_PREDECESSOR_CPU_OBJECTIVE_SHA256 = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500"
+_CUDA_CAPABLE_OBJECTIVE_SHA256 = "578b20f24a29a6656bff44485be50f93162e0068ec90d832d8d89c86720255ce"
+_PREDECESSOR_REVIEWED_READER_AST_SHA256 = "6970fd7dcd93320d2313297c3c01b105a77bc203ccafbaf663a7c85bd7e2c62f"
 
 
 def _reviewed_contract(version="v2"):
@@ -461,6 +467,45 @@ def _reviewed_implementation(_admission_version="v2"):
         path = Path(module.__file__).resolve()
         result["reviewed_owners"][str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
     return result
+
+
+def _predecessor_cpu_owner(current):
+    return {**current, "files": {**current["files"], "legal_joint_retrieval.py": _PREDECESSOR_CPU_OWNER_SHA256}}
+
+
+def _reviewed_cpu_reader_ast_sha256():
+    """Identify the CPU numerical, input and ranking bodies shared with the archived reader."""
+    tree = ast.parse(Path(__file__).read_bytes())
+    names = {"_raw", "checkpoint_digest", "_config", "_model", "_state", "_reviewed_contract",
+             "_reviewed_checkpoint_version", "_reviewed_config", "_validate_reviewed_mask_grid",
+             "_reviewed_arrays", "_require_distinguishable_reviewed_inputs", "_reviewed_input_tensors"}
+    selected = {node.name: ast.dump(node, include_attributes=False) for node in tree.body
+                if isinstance(node, ast.FunctionDef) and node.name in names}
+    reader = next(node for node in tree.body
+                  if isinstance(node, ast.ClassDef) and node.name == "ReviewedLegalJointRetriever")
+    retrieve = next(node for node in reader.body
+                    if isinstance(node, ast.FunctionDef) and node.name == "retrieve")
+    selected["ReviewedLegalJointRetriever.retrieve"] = ast.dump(retrieve, include_attributes=False)
+    return checkpoint_digest(selected)
+
+
+def _reviewed_implementation_compatible(checkpoint, current):
+    offered = checkpoint["implementation"]
+    if offered == current:
+        return True
+    config = checkpoint.get("config")
+    if (type(config) is not dict or "fit_execution_profile" in config
+            or set(current) != {"legacy_numerical_owner", "reviewed_owners"}):
+        return False
+    owners = current["reviewed_owners"]
+    objective = [path for path, digest in owners.items() if Path(path).name == "alignment_masked_contrastive.py"
+                 and digest == _CUDA_CAPABLE_OBJECTIVE_SHA256]
+    if len(objective) != 1:
+        return False
+    predecessor = {"legacy_numerical_owner": _predecessor_cpu_owner(current["legacy_numerical_owner"]),
+                   "reviewed_owners": {**owners, objective[0]: _PREDECESSOR_CPU_OBJECTIVE_SHA256}}
+    return (offered == predecessor
+            and _reviewed_cpu_reader_ast_sha256() == _PREDECESSOR_REVIEWED_READER_AST_SHA256)
 
 
 def _reviewed_config(torch, *, _admission_version="v2", **values):
@@ -594,7 +639,7 @@ def _restore_reviewed(checkpoint, *, _admission_version=None):
         "schema", "config", "implementation", "training_handoff", "training_handoff_sha256",
         "initial_model_state_sha256", "model_state", "progress"}
         and checkpoint["schema"] == contract["schema"], "closed reviewed retrieval checkpoint required")
-    _require(checkpoint["implementation"] == _reviewed_implementation(version),
+    _require(_reviewed_implementation_compatible(checkpoint, _reviewed_implementation(version)),
              "reviewed retrieval source pins differ")
     arrays = _reviewed_arrays(checkpoint["training_handoff"], _admission_version=version)
     _require(checkpoint["training_handoff_sha256"] == checkpoint_digest(checkpoint["training_handoff"]),
@@ -610,11 +655,17 @@ def _restore_reviewed(checkpoint, *, _admission_version=None):
     import torch
     expected = _reviewed_config(torch, _admission_version=version, **{key: config[key] for key in (
         "seed", "joint_dimension", "learning_rate", "temperature")})
+    if "fit_execution_profile" in config:
+        _require(version == "v4" and config["fit_execution_profile"] == REVIEWED_V4_CUDA_FIT_PROFILE,
+                 "closed reviewed V4 CUDA fit profile required")
+        expected["fit_execution_profile"] = REVIEWED_V4_CUDA_FIT_PROFILE
     _require(config == expected and _raw(config) == _raw(expected), "reviewed config/runtime differs")
     progress = checkpoint["progress"]
     _require(type(progress) is dict and set(progress) == {"optimizer_steps", "optimizer_state_retained"}
              and type(progress["optimizer_steps"]) is int and 0 <= progress["optimizer_steps"] <= 10000
              and progress["optimizer_state_retained"] is False, "invalid reviewed optimizer progress")
+    _require("fit_execution_profile" not in config or progress["optimizer_steps"] > 0,
+             "reviewed CUDA fit checkpoint requires an optimizer update")
     if progress["optimizer_steps"]:
         _require_distinguishable_reviewed_inputs(*arrays)
         _reviewed_input_tensors(torch, *arrays, check_labels=True)
@@ -686,11 +737,58 @@ def _reviewed_input_tensors(torch, source_rows, formal_rows, positive_rows, nega
     return source, formal
 
 
+def _bind_reviewed_v4_cuda_budget(budget, uuid, execution_guard):
+    from .legacy_span_campaign_resources import CudaDeviceBudget
+
+    _require(type(budget) is CudaDeviceBudget and budget.device == 0 and budget.open_token is not None,
+             "open exact CUDA:0 device budget required for V4 fit")
+    _require(type(uuid) is str and re.fullmatch(r"GPU-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", uuid),
+             "explicit physical CUDA device UUID required for V4 fit")
+    token, budget_bytes, safety_bytes = budget.open_token, budget.budget_bytes, budget.safety_bytes
+
+    def require_current_budget():
+        _require(budget.open_token is token and budget.device == 0
+                 and budget.budget_bytes == budget_bytes and budget.safety_bytes == safety_bytes,
+                 "V4 CUDA device budget changed")
+
+    def guard():
+        require_current_budget()
+        _require(execution_guard() is None, "V4 CUDA execution guard must return None or raise")
+        require_current_budget()
+
+    return guard
+
+
+def _admit_reviewed_v4_cuda_fit(torch, budget, uuid, owner_guard):
+    from .autoencoder_training_worker import _reviewed_cuda_device
+    from .legacy_span_campaign_resources import admit_cuda_device
+
+    identity = _reviewed_cuda_device(torch, uuid, model_label="reviewed V4 retrieval")
+    _require(torch.get_float32_matmul_precision() == "highest", "reviewed V4 CUDA fit requires IEEE float32 matmul")
+    budget.check(admission=True)
+    allocator = admit_cuda_device(0, budget_bytes=budget.budget_bytes, safety_bytes=budget.safety_bytes,
+                                  torch_module=torch)
+
+    def guard():
+        owner_guard()
+        budget.check()
+        _require(os.environ.get("CUDA_VISIBLE_DEVICES") == uuid
+                 and torch.cuda.get_per_process_memory_fraction(0) == allocator["allocator_fraction"]
+                 and torch.get_float32_matmul_precision() == "highest",
+                 "reviewed V4 CUDA fit numerical or allocator profile changed")
+
+    record = {"profile": REVIEWED_V4_CUDA_FIT_PROFILE, "device": "cuda:0", "dtype": "float32",
+              "score_device": "cpu", "physical_device": identity,
+              "allocator_admission": allocator, "caller_execution_guard_used": True}
+    return guard, record
+
+
 def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
         expected_preparation_sha256, preparation_inputs, expected_registry_sha256,
         expected_policy_sha256, expected_reviews_sha256, at_time_utc,
         observed_artifact_sha256s, observed_pins, evidence_artifacts, current_endpoint_observations,
-        steps=0, seed=2718, learning_rate=.003, joint_dimension=64, temperature=.1, _admission_version="v2"):
+        steps=0, seed=2718, learning_rate=.003, joint_dimension=64, temperature=.1, _admission_version="v2",
+        cuda_budget=None, cuda_device_uuid=None, execution_guard=None):
     """Fit the existing projections using a complete canonical reviewed replay.
 
     Callers own the existing resource admission for numerical execution. Mask
@@ -700,6 +798,13 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     eligibility checks at the caller's admission/retrieval boundary.
     """
     _require(type(steps) is int and 0 <= steps <= 10000, "steps must be an integer in [0, 10000]")
+    owner_guard = None
+    if cuda_budget is not None or cuda_device_uuid is not None or execution_guard is not None:
+        _require(_admission_version == "v4" and cuda_budget is not None and cuda_device_uuid is not None
+                 and callable(execution_guard),
+                 "complete V4 CUDA fit selection requires budget, UUID and execution guard")
+        _require(steps > 0, "V4 CUDA fit requires at least one optimizer update")
+        owner_guard = _bind_reviewed_v4_cuda_budget(cuda_budget, cuda_device_uuid, execution_guard)
     objective, owner, _, _ = _reviewed_owners(_admission_version)
     contract = _reviewed_contract(_admission_version)
     compile_masks = getattr(owner, "compile_reviewed_train_relation_masks_" + _admission_version)
@@ -716,13 +821,22 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     if steps:
         _require_distinguishable_reviewed_inputs(source_rows, formal_rows, positive_rows, negative_rows)
     pins = _reviewed_implementation(_admission_version)
+    if owner_guard is not None:
+        owner_guard()
     import torch
     config = _reviewed_config(torch, _admission_version=_admission_version, seed=seed, joint_dimension=joint_dimension,
         learning_rate=learning_rate, temperature=temperature)
+    cuda_guard, cuda_fit = None, None
+    loss_function = objective.masked_multi_positive_contrastive_loss
+    if owner_guard is not None:
+        cuda_guard, cuda_fit = _admit_reviewed_v4_cuda_fit(torch, cuda_budget, cuda_device_uuid, owner_guard)
+        config["fit_execution_profile"] = REVIEWED_V4_CUDA_FIT_PROFILE
+        loss_function = objective._cuda_masked_multi_positive_contrastive_loss
     # Keep the reviewed numerical path in float32 and enable autograd for
     # requested updates even inside a caller's inference context.
+    cuda_autocast = torch.autocast(device_type="cuda", enabled=False) if cuda_guard is not None else nullcontext()
     with (torch.inference_mode(False), torch.set_grad_enabled(steps > 0),
-          torch.autocast(device_type="cpu", enabled=False)):
+          torch.autocast(device_type="cpu", enabled=False), cuda_autocast):
         source, formal = _reviewed_input_tensors(
             torch, source_rows, formal_rows, positive_rows, negative_rows, check_labels=bool(steps))
         with torch.device("cpu"):
@@ -730,24 +844,45 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
         initial = _state(model)
         positive = torch.tensor(positive_rows, dtype=torch.bool, device="cpu")
         negative = torch.tensor(negative_rows, dtype=torch.bool, device="cpu")
+        if cuda_guard is not None:
+            cuda_guard()
+            model.to("cuda:0")
+            fit_source, fit_formal, fit_positive, fit_negative = (
+                tensor.to("cuda:0") for tensor in (source, formal, positive, negative))
+            normalize = torch.nn.functional.normalize
+            _require_distinguishable_reviewed_inputs(
+                normalize(fit_source, dim=-1).cpu().tolist(), normalize(fit_formal, dim=-1).cpu().tolist(),
+                positive_rows, negative_rows)
+            cuda_guard()
+        else:
+            fit_source, fit_formal, fit_positive, fit_negative = source, formal, positive, negative
         optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
         losses, started = [], time.monotonic()
         model.train()
         for _ in range(steps):
+            if cuda_guard is not None:
+                cuda_guard()
             optimizer.zero_grad(set_to_none=True)
-            projected_source, projected_formal = model(source, formal)
+            projected_source, projected_formal = model(fit_source, fit_formal)
             # The canonical objective is already symmetric. Call it once.
-            loss = objective.masked_multi_positive_contrastive_loss(projected_source, projected_formal,
-                positive_mask=positive, permitted_negative_mask=negative, temperature=temperature)
+            loss = loss_function(projected_source, projected_formal,
+                positive_mask=fit_positive, permitted_negative_mask=fit_negative, temperature=temperature)
             _require(bool(torch.isfinite(loss)), "nonfinite reviewed retrieval loss")
             loss.backward()
             _require(all(parameter.grad is not None and bool(torch.isfinite(parameter.grad).all())
                          for parameter in model.parameters()), "nonfinite or missing reviewed retrieval gradients")
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5, error_if_nonfinite=True)
+            if cuda_guard is not None:
+                cuda_guard()
             optimizer.step()
             _require(all(bool(torch.isfinite(parameter).all()) for parameter in model.parameters()),
                      "nonfinite reviewed retrieval parameters")
             losses.append(float(loss.detach()))
+            if cuda_guard is not None:
+                cuda_guard()
+        if cuda_guard is not None:
+            model.to("cpu")
+            cuda_guard()
         model.eval()
         with torch.no_grad():
             projected_source, projected_formal = model(source, formal)
@@ -791,6 +926,8 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
     if _admission_version == "v4":
         report.update(endpoint_admission_version="v3", context_set_sha256=handoff["context_set_sha256"],
             legal_applicability_verified=False, controlling_authority=False)
+    if cuda_fit is not None:
+        report["fit_execution"] = cuda_fit
     return {"checkpoint": checkpoint, "report": report}
 
 
@@ -909,7 +1046,8 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
     if checkpoint.get("implementation") == current:
         return source_profile is None
     if source_profile is None:
-        return False
+        return (checkpoint.get("implementation") == _predecessor_cpu_owner(current)
+                and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)
     return type(source_profile) is dict and _raw(source_profile) == _raw(expected)
 
@@ -936,8 +1074,8 @@ class ReviewedLegalJointRetriever:
     def _integrity(self):
         _require(checkpoint_digest(self._checkpoint) == self._checkpoint_sha256,
                  "reviewed ranking checkpoint mutated")
-        _require(self._checkpoint["implementation"] == _reviewed_implementation(
-            _reviewed_checkpoint_version(self._checkpoint)),
+        _require(_reviewed_implementation_compatible(self._checkpoint, _reviewed_implementation(
+            _reviewed_checkpoint_version(self._checkpoint))),
                  "reviewed ranking source pins changed")
         _require(checkpoint_digest(_state(self._model)) == self._state_sha256,
                  "reviewed ranking parameters mutated")
@@ -1360,6 +1498,9 @@ def train_reviewed_retriever_v4(
         learning_rate=0.003,
         joint_dimension=64,
         temperature=0.1,
+        cuda_budget=None,
+        cuda_device_uuid=None,
+        execution_guard=None,
 ):
     """Fit canonical reviewed V4 masks under caller-owned runtime admission."""
     return _train_reviewed_retriever(
@@ -1383,4 +1524,7 @@ def train_reviewed_retriever_v4(
         joint_dimension=joint_dimension,
         temperature=temperature,
         _admission_version="v4",
+        cuda_budget=cuda_budget,
+        cuda_device_uuid=cuda_device_uuid,
+        execution_guard=execution_guard,
     )
