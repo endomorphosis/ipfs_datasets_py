@@ -3785,18 +3785,29 @@ def _same_checked_corpus_review(original, replayed):
 
 def _replay_retained_checked_corpus_review(context, selection, current_review, archived_review, *,
         source_options, opening_reuse):
-    """Reassess a different archived time under the current selection."""
+    """Reassess the exact archived trust selection after current review."""
     from .legal_graph_review import _time
 
     archived_time = archived_review.get("at_time_utc")
-    if archived_time == current_review["at_time_utc"]:
+    archived_selection_pin = archived_review.get("caller_observation_sha256")
+    if (archived_time == current_review["at_time_utc"]
+            and archived_selection_pin == current_review["caller_observation_sha256"]):
         return None
-    _need(_time(archived_time) < _time(current_review["at_time_utc"]),
+    _need(_time(archived_time) <= _time(current_review["at_time_utc"]),
           "current review predates the retained checked corpus observation")
-    # Both assessments use the same selected trust and dependency observations.
-    historical_selection = {**selection, "at_time_utc": archived_time}
-    return _observe_physical_v4_current_review(context, historical_selection,
-        source_options=source_options, opening_reuse=opening_reuse)
+    # Current trust has already vetted reuse. An overlay supplied for that
+    # check may have been absent when the archived observation was issued.
+    # Reopen only a selection proved by the archived caller commitment.
+    overlays = ("current_trust", "current_source_binding_trust")
+    for omitted in ((), (overlays[0],), (overlays[1],), overlays):
+        if any(key not in selection for key in omitted):
+            continue
+        historical_selection = {key: value for key, value in selection.items() if key not in omitted}
+        historical_selection["at_time_utc"] = archived_time
+        if hashlib.sha256(_canonical(historical_selection)).hexdigest() == archived_selection_pin:
+            return _observe_physical_v4_current_review(context, historical_selection,
+                source_options=source_options, opening_reuse=opening_reuse)
+    raise ReleaseCoordinatorError("retained checked corpus archive differs from current review or verified corpus rows")
 
 
 def _require_retained_checked_corpus_context(record, receipt, context):
@@ -3894,10 +3905,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     A retained checked corpus archive can attach the original conditional
     observations to those same rows after verifying the archived byte and
-    record bindings under the current review. A later evaluation also
-    replays the archived evaluation time with the same selected review
-    inputs. The saved toolchain must match the independently replayed physical
-    request, and formal assumptions must match the replayed admission.
+    record bindings. Current review applies the selected trust vetoes first.
+    Historical replay uses the caller selection committed at the archived
+    evaluation time. An archive whose historical trust selection cannot be
+    reconstructed is refused. The saved toolchain must match the independently
+    replayed physical request, and formal assumptions must match the replayed admission.
     The archived realization must include the exact replayed upstream
     preservation manifest and its original project files. Replay derives the
     selected occurrences and typed definition applications from the signed

@@ -1712,6 +1712,14 @@ def test_non_suffix_or_unrecognized_timing_remains_in_its_opaque_facet(object_at
     (CanonicalRule("P", "agency", "file", "notice_during_an_emergency_only"), "during"),
     (CanonicalRule("O", "clerk", "file", "notice_as_long_as_emergency"), "condition_direction"),
     (CanonicalRule("O", "clerk", "file", "notice_irrespective_of_emergency"), "condition_direction"),
+    pytest.param(
+        CanonicalRule("P", "agency", "file", "notice_regardless_of_an_emergency"),
+        "condition_direction", id="regardless-of",
+    ),
+    pytest.param(
+        CanonicalRule("P", "agency", "file", "notice_regardless_of_whether_an_emergency_exists"),
+        "condition_direction", id="regardless-of-whether",
+    ),
     (CanonicalRule("O", "clerk", "only_file", "notice", conditions=("emergency",)), "condition_direction"),
     (CanonicalRule("O", "clerk", "be_deemed_to_file", "notice"), "deemed"),
     (CanonicalRule("O", "whether_or_not_emergency,_clerk", "file", "notice"), "condition_direction"),
@@ -1724,6 +1732,29 @@ def test_flat_decompiler_refuses_unrepresented_operator(calendar_profile, rule, 
     assert result.error.details["delimiter"] == delimiter
     assert result.text is None and result.text_cid is None and receipt is None
     assert result.request_cid == request.request_cid
+
+
+@pytest.mark.parametrize(("object_atom", "conditions", "text"), [
+    ('notice titled "regardless of an emergency"', (),
+     'Agency may file notice titled "regardless of an emergency".'),
+    ("notice", ("emergency",), "Agency may file notice if emergency."),
+], ids=("quoted-regardless-title", "ordinary-condition"))
+def test_condition_direction_controls_round_trip(object_atom, conditions, text):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("P", "agency", "file", object_atom, conditions=conditions)
+    request = _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler().decompile_with_receipt(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == text and receipt is not None
+
+    vocabulary = CanonicalAtomVocabulary(("agency",), ("file",), (object_atom,), conditions)
+    inverse = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(result.text, "condition-direction-control", vocabulary)
+    )
+    assert inverse.status is OperationStatus.SUCCESS
+    assert inverse.canonical_ir == request.canonical_ir
+    assert inverse.unsupported_semantics == ()
 
 
 @pytest.mark.parametrize("atom", [

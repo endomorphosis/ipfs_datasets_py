@@ -150,43 +150,37 @@ def test_ablation_requires_fixed_isolated_heldout_benefit(samples) -> None:
     assert "train_holdout_overlap" in leaked.block_reasons
 
 
-def test_production_updates_apply_accepted_hammer_and_verified_leanstral(samples) -> None:
+@pytest.mark.parametrize("entry", ["trainer", "trainer_no_ablation", "one_shot"])
+def test_production_refuses_status_only_feedback_before_primary_update(samples, monkeypatch, entry):
     train, holdout = samples
     versions = _versions()
     autoencoder = AdaptiveModalAutoencoder()
-    trainer = TrustedFeedbackTrainer(
-        autoencoder,
-        expected_versions=versions,
-        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
-    )
+    initial = autoencoder.state.state_identity()
     feedback = [
-        _hammer(train.sample_id, "feedback-hammer-applied", versions),
-        _leanstral(train.sample_id, "feedback-leanstral-applied", versions),
+        _hammer(train.sample_id, "feedback-hammer-claimed", versions),
+        _leanstral(train.sample_id, "feedback-leanstral-claimed", versions),
     ]
+    population = {train.sample_id: train, holdout.sample_id: holdout}
+    ablation = _ablation(train.sample_id, holdout.sample_id)
 
-    report = trainer.train(
-        feedback,
-        {train.sample_id: train, holdout.sample_id: holdout},
-        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
-    )
+    def unexpected_update(*args, **kwargs):
+        pytest.fail("status-only feedback reached the primary weight update")
 
-    assert report.status == "applied"
-    assert report.schema_version == TRUSTED_FEEDBACK_TRAINER_SCHEMA_VERSION
-    assert report.applied_count == 2
+    monkeypatch.setattr(TrustedFeedbackTrainer, "_update_primary", unexpected_update)
+    if entry != "one_shot":
+        trainer = TrustedFeedbackTrainer(autoencoder, expected_versions=versions,
+            config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True,
+                require_ablation=entry != "trainer_no_ablation"))
+        report = trainer.train(feedback, population, ablation_evidence=ablation)
+    else:
+        report = apply_trusted_feedback_weight_updates(
+            autoencoder, feedback, population, expected_versions=versions, ablation_evidence=ablation)
+
+    assert report.applied_count == 0
+    assert report.block_reasons == {"proof_feedback_current_target_required": 2}
     assert report.accounted_count == report.candidate_count == 2
-    assert report.write_to_autoencoder_weights is True
-    assert report.trainable_legal_ir_head_norms["finite"] is True
-    assert report.trainable_legal_ir_head_norms["nonzero_update"] is True
-    assert report.update_norms_by_head["legal_ir_view_logits"] > 0.0
-    assert report.update_norms_by_head["feature_legal_ir_view_logits"] > 0.0
-    assert report.head_family_update_norms["compiler_facing_legal_ir_view"] > 0.0
-    assert report["skipped_stale_count"] == 0
-    assert autoencoder.state.applied_leanstral_guidance_ids == [
-        "feedback-hammer-applied",
-        "feedback-leanstral-applied",
-    ]
-    assert autoencoder.state.feature_legal_ir_view_logits
-    assert train.text not in json.dumps(autoencoder.state.feature_legal_ir_view_logits)
+    assert report.write_to_autoencoder_weights is False
+    assert autoencoder.state.state_identity() == initial
 
 
 @pytest.mark.parametrize("explicit_null", (False, True), ids=["legacy", "typed-null"])
@@ -227,8 +221,8 @@ def test_trusted_feedback_does_not_fall_back_when_selected_proof_is_null(
         assert report.invalid_count == 1
         assert report.block_reasons == {"invalid_feedback": 1}
     else:
-        assert updates == [item["guidance_id"]]
-        assert report.block_reasons == {"no_bounded_learning_target": 1}
+        assert updates == []
+        assert report.block_reasons == {"proof_feedback_current_target_required": 1}
 
 
 @pytest.mark.parametrize("explicit_null", (False, True), ids=["legacy", "typed-null"])
@@ -263,13 +257,8 @@ def test_all_required_skip_counters_are_explicit_and_weights_are_unchanged(sampl
     autoencoder = AdaptiveModalAutoencoder()
     good = _hammer(train.sample_id, "feedback-duplicate", versions)
     ablation = _ablation(train.sample_id, holdout.sample_id)
-    apply_trusted_feedback_weight_updates(
-        autoencoder,
-        [good],
-        {train.sample_id: train},
-        expected_versions=versions,
-        ablation_evidence=ablation,
-    )
+    # State retained from an earlier run can still supply duplicate accounting.
+    autoencoder.state.applied_leanstral_guidance_ids.append(good["guidance_id"])
     before = autoencoder.state.to_dict()
     feedback = [
         good,
@@ -523,7 +512,7 @@ def test_nested_feedback_outer_rejection_prevents_weight_updates(
 @pytest.mark.parametrize(
     "nested_key", ("guidance", "feedback"), ids=("guidance-valid", "feedback-valid")
 )
-def test_nested_feedback_valid_envelope_preserves_weight_updates(samples, nested_key) -> None:
+def test_production_refuses_nested_status_only_feedback(samples, nested_key) -> None:
     train, holdout = samples
     versions = _versions()
     autoencoder = AdaptiveModalAutoencoder()
@@ -544,19 +533,14 @@ def test_nested_feedback_valid_envelope_preserves_weight_updates(samples, nested
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
 
-    assert report.applied_count == 1
+    assert report.applied_count == 0
     assert report.untrusted_count == 0
     assert report.candidate_count == report.accounted_count == 1
-    assert report.block_reasons == {}
-    assert report.write_to_autoencoder_weights is True
-    assert report.trainable_legal_ir_head_norms["finite"] is True
-    assert report.trainable_legal_ir_head_norms["nonzero_update"] is True
-    assert report.update_norms_by_head["legal_ir_view_logits"] > 0.0
-    assert report.update_norms_by_head["feature_legal_ir_view_logits"] > 0.0
-    assert autoencoder.state.applied_leanstral_guidance_ids == [feedback_id]
+    assert report.block_reasons == {"proof_feedback_current_target_required": 1}
+    assert report.write_to_autoencoder_weights is False
     assert json.dumps(
         autoencoder.state.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False
-    ) != before
+    ) == before
 
 
 def _trusted_feedback_record_for_nested_envelope(train, versions):
@@ -981,7 +965,7 @@ def test_nested_feedback_guard_metadata_never_enters_real_update_payload(
         )
 
     monkeypatch.setitem(namespace, "_apply_bounded_sample_update", recording_update)
-    report = trainer.train(
+    report = trainer._train(
         [{
             "accepted": True,
             "trusted": True,
@@ -989,6 +973,7 @@ def test_nested_feedback_guard_metadata_never_enters_real_update_payload(
             nested_key: inner,
         }],
         {train.sample_id: train, holdout.sample_id: holdout},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
 
@@ -1234,6 +1219,22 @@ def test_current_target_metadata_without_checked_receipt_never_reaches_update(sa
     }
 
 
+def _check_feedback_fixture_issuance(artifact, receipt, binding, *, allowed):
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import (
+        LegalProofIntegrityError,
+        build_legal_proof_binding,
+    )
+
+    assert (binding["result"]["payload"]["kernel_receipt"]["native_identity"]["observation_kind"]
+            == "trusted_fictional_identity_fixture")
+    evidence = {key: binding[key] for key in ("claim", "request", "attempt", "result", "context")}
+    if allowed:
+        assert build_legal_proof_binding(artifact, receipt, **evidence) == binding
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="observation scope"):
+            build_legal_proof_binding(artifact, receipt, **evidence)
+
+
 @pytest.mark.parametrize(
     ("scenario", "producer_error"),
     [
@@ -1246,8 +1247,8 @@ def test_current_target_metadata_without_checked_receipt_never_reaches_update(sa
         ("missing_source_citation", "checked obligation does not bind the current sample citation"),
         ("changed_interpretation", "failed current receipt replay"),
         ("changed_dependency", "failed current receipt replay"),
-        ("unreviewed_source", "requires a reviewed sample source"),
-        ("human_reviewed_fictional_proof", "human-reviewed source requires observed native Lean evidence"),
+        ("unreviewed_source", "failed current receipt replay"),
+        ("human_reviewed_fictional_proof", "failed current receipt replay"),
         ("missing_modal_binding", "does not bind the current modal interpretation"),
     ],
 )
@@ -1261,9 +1262,9 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
         build_legal_ir_proof_feedback_record,
     )
     from ipfs_datasets_py.logic.ir_core.claims import stable_digest
-    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofIntegrityError, LegalProofRecord
     from ipfs_datasets_py.logic.ir_core.provenance import SourceReviewStatus
-    from tests.unit.logic.legal_ir.test_proof_cache import _bound_feedback_fixture, _legal_artifact
+    from tests.unit.logic.legal_ir.test_proof_cache import _bound_feedback_fixture, _bound_fixture, _legal_artifact
 
     train, holdout = samples
     train, proof, obligation, context = _bound_feedback_fixture(
@@ -1383,7 +1384,8 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
         "unreviewed_source", "human_reviewed_fictional_proof", "missing_modal_binding", "missing_source_citation",
     }:
         artifact = _legal_artifact(train)
-        if scenario in {"unreviewed_source", "human_reviewed_fictional_proof"}:
+        scope_refused = scenario in {"unreviewed_source", "human_reviewed_fictional_proof"}
+        if scope_refused:
             review_status = (SourceReviewStatus.HUMAN_REVIEWED if scenario == "human_reviewed_fictional_proof"
                              else SourceReviewStatus.UNREVIEWED)
             source_map = replace(
@@ -1407,31 +1409,42 @@ def test_checked_legal_proof_producer_and_consumers_bind_exact_current_evidence(
             metadata = artifact.metadata.to_dict()
             metadata.pop("legacy_modal_ir_canonical_hash")
             artifact = replace(artifact, metadata=metadata)
-        _, altered_proof, altered_obligation, altered_context = _bound_feedback_fixture(
-            train, obligation.obligation_id, artifact=artifact,
+        artifact, altered_receipt, binding, altered_context = _bound_fixture(
+            sample=train, obligation_id=obligation.obligation_id, artifact=artifact, retained_wire=True,
         )
-        assert altered_obligation == obligation and altered_context == context
-        if scenario == "human_reviewed_fictional_proof":
-            binding, = altered_proof.proof_bindings
-            identity = binding["result"]["payload"]["kernel_receipt"]["native_identity"]
-            assert identity["observation_kind"] == "trusted_fictional_identity_fixture"
-        checked_receipt, = altered_proof.theorem_receipt_results(
-            expected_context=context, obligation_id=obligation.obligation_id,
+        assert artifact.proof_obligations == (obligation,) and altered_context == context
+        _check_feedback_fixture_issuance(artifact, altered_receipt, binding, allowed=not scope_refused)
+        retained = LegalProofRecord.build(
+            artifact, profile="fictional-bound", jurisdiction="fictional",
+            theorem_receipts=(altered_receipt,), proof_bindings=(binding,),
         )
+        altered_proof = LegalProofRecord.from_dict(retained.to_dict())
+        assert altered_proof.to_dict() == retained.to_dict()
+        if scope_refused:
+            with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+                altered_proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id)
+        else:
+            assert altered_proof.theorem_receipt_results(
+                expected_context=context, obligation_id=obligation.obligation_id,
+            ) == (altered_receipt,)
         target = replace(
             target,
             legal_proof_record=altered_proof,
             expected_artifact_digest=altered_proof.artifact_digest,
             expected_legal_proof_digest=altered_proof.content_digest,
-            expected_proof_receipt_digest=checked_receipt.digest,
+            expected_proof_receipt_digest=altered_receipt.digest,
         )
 
     if producer_error is not None:
         with pytest.raises(ProofFeedbackTrustError, match=producer_error):
             project(target)
-        # Rebind the offered record's two structural pins so the consumers
-        # must replay checked evidence before they can refuse it.
-        offered = replace(record, record_id="", obligation_digest=target.obligation_digest)
+        # Pin the retained receipt and target in the offered record so the
+        # consumers must replay the checked evidence to refuse it.
+        ref = "protocol-proof-sha256:" + target.expected_proof_receipt_digest
+        offered = replace(
+            record, record_id="", obligation_digest=target.obligation_digest, receipt_ids=(ref,),
+            kernel_reconstruction=replace(record.kernel_reconstruction, receipt_id=ref),
+        )
         offered = replace(offered, record_id=offered.expected_record_id)
     else:
         offered = record
@@ -1626,9 +1639,10 @@ def test_independent_feedback_trainers_preserve_committed_receipt_on_rollback(
     monkeypatch.setitem(first.train.__globals__, "_apply_bounded_sample_update", numerical_update)
 
     def apply(trainer, feedback_id):
-        return trainer.train(
+        return trainer._train(
             [_hammer(train.sample_id, feedback_id, versions)],
             {train.sample_id: train},
+            legacy_ablation_arm=True,
             ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
         )
 
@@ -1693,9 +1707,10 @@ def test_feedback_trainer_cannot_replace_or_mutate_another_state_writer(samples,
 
     def competing_writer():
         try:
-            reports.append(trainer.train(
+            reports.append(trainer._train(
                 [_hammer(train.sample_id, "held-state-writer", versions)],
                 {train.sample_id: train},
+                legacy_ablation_arm=True,
                 ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
             ))
         except BaseException as exc:
@@ -1745,9 +1760,10 @@ def test_feedback_commit_capture_failure_restores_state_and_releases_writer(samp
 
     monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", numerical_update)
     monkeypatch.setattr(ModalAutoencoderStateTransaction, "capture_patch", failed_postimage_capture)
-    report = trainer.train(
+    report = trainer._train(
         [_hammer(train.sample_id, "failed-commit-capture", versions)],
         {train.sample_id: train},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
     assert len(captures) == 1
@@ -1811,9 +1827,10 @@ def test_feedback_trainer_propagates_failed_state_restoration(samples, monkeypat
         monkeypatch.setattr(ModalAutoencoderStateTransaction, "capture_patch", fail_capture)
 
     with pytest.raises(OSError) as caught:
-        trainer.train(
+        trainer._train(
             [_hammer(train.sample_id, tag, versions) for tag in ("restoration-fails", "next-receipt")],
             {train.sample_id: train},
+            legacy_ablation_arm=True,
             ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
         )
 
@@ -1861,9 +1878,10 @@ def test_uncommitted_shared_feedback_id_is_not_a_completed_duplicate(
     monkeypatch.setitem(first.train.__globals__, "_apply_bounded_sample_update", numerical_update)
 
     def apply(trainer):
-        return trainer.train(
+        return trainer._train(
             [_hammer(train.sample_id, feedback_id, versions)],
             {train.sample_id: train},
+            legacy_ablation_arm=True,
             ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
         )
 
@@ -2751,9 +2769,10 @@ def test_feedback_envelope_accepts_at_most_one_nested_payload(samples, variant, 
         autoencoder,
         expected_versions=versions,
         config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
-    ).train(
+    )._train(
         [alternatives[variant]],
         {train.sample_id: train, holdout.sample_id: holdout},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
 
@@ -2840,9 +2859,10 @@ def test_serialized_ablation_requires_an_explicit_training_sample_scope(
     encoder = AdaptiveModalAutoencoder()
     before = json.dumps(encoder.state.to_dict(), sort_keys=True, allow_nan=False)
 
-    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions)._train(
         [_hammer(train.sample_id, "ablation-training-scope", versions)],
         {train.sample_id: train},
+        legacy_ablation_arm=True,
         ablation_evidence=evidence,
         production_weight_writes_enabled=True,
     )
@@ -2889,9 +2909,10 @@ def test_ablation_receipt_scope_binds_the_resolved_training_sample(
             other_id, holdout.sample_id
         ).to_dict()
 
-    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions)._train(
         [feedback],
         {train.sample_id: resolved},
+        legacy_ablation_arm=True,
         ablation_evidence=evidence,
         production_weight_writes_enabled=True,
     )
@@ -3061,9 +3082,10 @@ def test_typed_ablation_accepts_higher_is_better_and_rounded_gains(after, sample
     versions = _versions()
     report = TrustedFeedbackTrainer(
         AdaptiveModalAutoencoder(compute_device="python"), expected_versions=versions,
-    ).train(
+    )._train(
         [_hammer(train.sample_id, "higher-is-better", versions)],
         {train.sample_id: train}, ablation_evidence=evidence.to_dict(),
+        legacy_ablation_arm=True,
         production_weight_writes_enabled=True,
     )
     assert report.applied_count == 1
@@ -3075,7 +3097,7 @@ def test_typed_ablation_accepts_higher_is_better_and_rounded_gains(after, sample
     "late-reason", "deep", "report", "rejected", "pending", "unknown-trust",
     "late-ineligible", "late-numeric-eligibility",
 ])
-def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
+def test_legacy_ablation_requires_all_feedback_guards(samples, decision, wrapped):
     train, holdout = samples
     versions = _versions()
     guidance = _hammer(train.sample_id, "feedback-guards", versions)
@@ -3117,8 +3139,9 @@ def test_weight_writes_require_all_feedback_guards(samples, decision, wrapped):
         config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True),
     )
     initial = json.dumps(autoencoder.state.to_dict(), sort_keys=True)
-    report = trainer.train(
+    report = trainer._train(
         [envelope], {train.sample_id: train, holdout.sample_id: holdout},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
     assert report.accounted_count == report.candidate_count == 1
@@ -3154,9 +3177,10 @@ def test_legacy_feedback_binds_selected_modal_ir(samples, location, hash_field, 
 
     autoencoder = AdaptiveModalAutoencoder(compute_device="python")
     initial = autoencoder.state.state_identity()
-    report = TrustedFeedbackTrainer(autoencoder, expected_versions=versions).train(
+    report = TrustedFeedbackTrainer(autoencoder, expected_versions=versions)._train(
         feedback,
         {train.sample_id: train, holdout.sample_id: holdout},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
         production_weight_writes_enabled=True,
     )
@@ -3231,7 +3255,7 @@ def test_batch_feedback_retains_each_selection_boundary(samples, kind, case):
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
     assert report.accounted_count == report.candidate_count == 1
-    if case in {"matching", "plain"}:
+    if kind == "typed" and case in {"matching", "plain"}:
         assert report.applied_count == 1 and report.write_to_autoencoder_weights
         assert bool(autoencoder.state.proof_auxiliary_head_logits) == (kind == "typed")
     else:
@@ -3270,8 +3294,9 @@ def test_batch_restrictions_cannot_become_child_approvals(samples, case):
             require_explicit_train_partition=True,
         ),
     )
-    report = trainer.train(
+    report = trainer._train(
         offered, {train.sample_id: train},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
     assert report.applied_count == (0 if case == "multiple" else 1)
@@ -3293,10 +3318,12 @@ def test_batch_conflict_cannot_serve_as_a_caller_selected_version(samples, confl
         autoencoder, envelope, {train.sample_id: train}, expected_versions=name,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
     )
-    assert report.applied_count == int(not conflict)
+    assert report.applied_count == 0
+    assert autoencoder.state.to_dict() == before
     if conflict:
         assert report.stale_count == 1
-        assert autoencoder.state.to_dict() == before
+    else:
+        assert report.block_reasons == {"proof_feedback_current_target_required": 1}
 
 
 @pytest.mark.parametrize(
@@ -3308,7 +3335,7 @@ def test_batch_conflict_cannot_serve_as_a_caller_selected_version(samples, confl
     ["unreviewed", "machine_extracted", "quarantined", "rejected", "human_reviewed", "trusted_fixture"],
 )
 def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, status):
-    """A formally checked fixture can cite another source besides the training sample."""
+    """Check issuance and retained feedback across the complete selected source lineage."""
     from dataclasses import replace
     from hashlib import sha256
 
@@ -3318,7 +3345,7 @@ def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, s
     )
     from ipfs_datasets_py.logic.ir_core.claims import Assumption
     from ipfs_datasets_py.logic.ir_core.provenance import ProvenanceBinding, SourceReviewStatus, SourceSpan
-    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
+    from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofIntegrityError, LegalProofRecord
     from tests.unit.logic.legal_ir.test_proof_cache import _bound_fixture, _legal_artifact
 
     train, holdout = samples
@@ -3349,19 +3376,27 @@ def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, s
         claim_refs=both if use != "unused" else (current.ref_id,),
         obligation_refs=both if use == "obligation" else (current.ref_id,),
         more_premises=(premise,) if use == "premise" else (),
-        unused_premises=(premise,) if use == "unused" else (),
+        unused_premises=(premise,) if use == "unused" else (), retained_wire=True,
     )
     obligation, = artifact.proof_obligations
     assert binding["claim"]["assumptions"][0]["source_refs"] == [current.ref_id]
     assert (support.ref_id in binding["claim"]["source_refs"]) is (use != "unused")
     assert (premise.assumption_id in obligation.assumption_ids) is (use == "premise")
-    proof = LegalProofRecord.build(
+    allowed = use == "unused" or status == "trusted_fixture"
+    _check_feedback_fixture_issuance(artifact, receipt, binding, allowed=allowed)
+    retained = LegalProofRecord.build(
         artifact, profile="fictional-bound", jurisdiction="fictional",
         theorem_receipts=(receipt,), proof_bindings=(binding,),
     )
-    assert proof.theorem_receipt_results(
-        expected_context=context, obligation_id=obligation.obligation_id,
-    ) == (receipt,)
+    proof = LegalProofRecord.from_dict(retained.to_dict())
+    assert proof.to_dict() == retained.to_dict()
+    if allowed:
+        assert proof.theorem_receipt_results(
+            expected_context=context, obligation_id=obligation.obligation_id,
+        ) == (receipt,)
+    else:
+        with pytest.raises(LegalProofIntegrityError, match="no proved obligation"):
+            proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id)
     target = replace(
         target, legal_proof_record=proof, formal_obligation_sha256=obligation.digest,
         expected_legal_proof_digest=proof.content_digest, expected_artifact_digest=artifact.digest,
@@ -3396,7 +3431,6 @@ def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, s
             partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
         )
 
-    allowed = use == "unused" or status == "trusted_fixture"
     if allowed:
         assert project() == offered
         assert report.applied_count == auxiliary["applied_count"] == 1
@@ -3406,8 +3440,7 @@ def test_checked_feedback_replays_review_of_all_selected_sources(samples, use, s
         assert report.block_reasons == {"proof_feedback_current_target_mismatch": 1}
         assert auxiliary["skipped_current_target_count"] == 1
         assert encoder.state.to_dict() == before
-        message = "observed native Lean evidence" if status == "human_reviewed" else "reviewed"
-        with pytest.raises(ProofFeedbackTrustError, match=message):
+        with pytest.raises(ProofFeedbackTrustError, match="failed current receipt replay"):
             project()
     assert target.matches(offered) is allowed
 
@@ -3533,9 +3566,9 @@ def test_checked_feedback_uses_claim_on_selected_receipt_only(samples, reverse):
     from ipfs_datasets_py.logic.legal_ir.proof_cache import LegalProofRecord
     from tests.unit.logic.legal_ir.test_proof_cache import _bound_fixture, _legal_artifact
 
-    train, _ = samples
+    train, holdout = samples
     versions = _versions()
-    _, target = _current_feedback_fixture(train, versions)
+    template, target = _current_feedback_fixture(train, versions)
     initial = _legal_artifact(train)
     first = initial.source_map.sources[0]
     quarantine = replace(
@@ -3545,27 +3578,52 @@ def test_checked_feedback_uses_claim_on_selected_receipt_only(samples, reverse):
     shared = replace(initial, source_map=replace(initial.source_map, sources=(first, quarantine)))
     args = dict(sample=train, artifact=shared, obligation_id=target.obligation_id)
     artifact, ok, accepted, context = _bound_fixture(**args)
-    same, bad, refused, other_context = _bound_fixture(**args, claim_refs=(first.ref_id, quarantine.ref_id))
+    same, bad, refused, other_context = _bound_fixture(
+        **args, claim_refs=(first.ref_id, quarantine.ref_id), retained_wire=True,
+    )
     assert artifact.digest == same.digest and context == other_context
     assert ok.receipt_id == bad.receipt_id and ok.digest != bad.digest
+    _check_feedback_fixture_issuance(artifact, bad, refused, allowed=False)
     obligation, = artifact.proof_obligations
-    proof = LegalProofRecord.build(
+    retained = LegalProofRecord.build(
         artifact, profile="fictional-bound", jurisdiction="fictional", theorem_receipts=(ok, bad),
         proof_bindings=(refused, accepted) if reverse else (accepted, refused),
     )
-    assert proof.theorem_receipt_results(expected_context=context) == (ok, bad)
+    proof = LegalProofRecord.from_dict(retained.to_dict())
+    assert proof.to_dict() == retained.to_dict()
+    assert proof.theorem_receipt_results(expected_context=context) == (ok,)
 
     def select(receipt):
-        selected = replace(
+        return replace(
             target, legal_proof_record=proof, expected_artifact_digest=artifact.digest,
             expected_legal_proof_digest=proof.content_digest, expected_proof_receipt_digest=receipt.digest,
             expected_feedback_record_id="",
         )
-        return build_legal_ir_proof_feedback_record(obligation, training_target=selected, versions=versions)
 
-    assert select(ok).receipt_ids == ("protocol-proof-sha256:" + ok.digest,)
-    with pytest.raises(ProofFeedbackTrustError, match="reviewed"):
-        select(bad)
+    current = build_legal_ir_proof_feedback_record(obligation, training_target=select(ok), versions=versions)
+    assert current.receipt_ids == ("protocol-proof-sha256:" + ok.digest,)
+    selected = select(bad)
+    with pytest.raises(ProofFeedbackTrustError, match="exact checked receipt and formal obligation"):
+        build_legal_ir_proof_feedback_record(obligation, training_target=selected, versions=versions)
+
+    ref = "protocol-proof-sha256:" + bad.digest
+    offered = replace(
+        template, record_id="", receipt_ids=(ref,), obligation_digest=selected.obligation_digest,
+        kernel_reconstruction=replace(template.kernel_reconstruction, receipt_id=ref),
+    )
+    offered = replace(offered, record_id=offered.expected_record_id)
+    selected = replace(selected, expected_feedback_record_id=offered.record_id)
+    assert not selected.matches(offered)
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = encoder.state.state_identity()
+    report = apply_trusted_feedback_weight_updates(
+        encoder, [offered.to_dict()], {train.sample_id: train},
+        current_proof_targets={selected.obligation_id: selected}, expected_versions=versions,
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert report.applied_count == 0
+    assert report.block_reasons == {"proof_feedback_current_target_mismatch": 1}
+    assert encoder.state.state_identity() == before
 
 
 @pytest.mark.parametrize(
@@ -3640,9 +3698,10 @@ def test_legacy_feedback_cannot_switch_the_enclosing_legal_ir_view(samples, monk
         return False
 
     monkeypatch.setattr(TrustedFeedbackTrainer, "_update_primary", update_probe)
-    result = TrustedFeedbackTrainer(encoder, expected_versions=versions).train(
+    result = TrustedFeedbackTrainer(encoder, expected_versions=versions)._train(
         offered,
         {train.sample_id: train},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
         production_weight_writes_enabled=True,
     )
@@ -3670,8 +3729,9 @@ def test_unrestricted_legacy_feedback_preserves_direct_mixed_view_hints(samples,
     monkeypatch.setattr(TrustedFeedbackTrainer, "_update_primary", update_probe)
     result = TrustedFeedbackTrainer(
         AdaptiveModalAutoencoder(compute_device="python"), expected_versions=versions,
-    ).train(
+    )._train(
         child, {train.sample_id: train},
+        legacy_ablation_arm=True,
         ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
         production_weight_writes_enabled=True,
     )

@@ -42583,6 +42583,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-23 recovered Leanstral completion timing. Local injected HTTP and clock controls.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 776,
+      "id": "legalir-historical-review-scope-feedback-20261220",
+      "observed_bytes": 8917,
+      "observed_sha256": "e725f9df177fd54c63228cc0b02ba976ff989e57f5e4f58fb3b4e2b19eb36034",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase2367-replay-scope-feedback-Ya72UwAq/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-21 and LIR-22. Scope refusal, current and archived review replay, and current proof feedback. Local fictional fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

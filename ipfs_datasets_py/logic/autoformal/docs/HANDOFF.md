@@ -17050,3 +17050,27 @@ inputs. Unchanged JSON inputs still reuse the configured pipeline.
 The same 226 local software cases went from 209 passes to 226. These
 controls compare warm and clean compilation after changes to public API
 inputs, including a refused callback and new or withdrawn diagnostics.
+
+### Preserve archived review, concessive scope and current proof feedback
+
+Retained checked corpus replay verifies current trust first. Historical replay
+then requires the exact caller selection committed at the archived evaluation
+time. A healthy registry advance can preserve the original observation.
+Revocation, rollback and historical selections that cannot be recovered still
+refuse. Fourteen grouped controls exercised both signed fictional review orders.
+
+The shared flat typed guard rejects unquoted “regardless of” clauses that would
+otherwise enter an opaque object label. This applies to compilation and
+source-withheld decompilation. Quoted titles and ordinary conditions still
+round-trip. The local compiler, decompiler and source guard suite passed 1,370
+cases.
+
+Production feedback weight updates require an independently selected current
+typed proof target. Status-only Hammer and Leanstral mappings stop before the
+weight transaction. Legacy ablations still measure effects on isolated copies.
+Historical fictional proof wires remain readable and cannot authorize a current
+update outside the proof-cache source scope. The final 538 feedback cases all
+passed. The initial 24 baseline fixture errors and their corrected issuance,
+archive and consumer checks remain linked in the [qualification](/home/barberb/codex-recovery/2026-12-16/phase2367-replay-scope-feedback-Ya72UwAq/qualification.json).
+These checks use fictional inputs. Actual statutory admission still requires
+independent substantive review.

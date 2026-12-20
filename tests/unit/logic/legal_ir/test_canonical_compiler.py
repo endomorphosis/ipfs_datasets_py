@@ -1954,6 +1954,23 @@ def test_flat_compiler_refuses_unrepresented_condition_operator(source):
         ]
 
 
+@pytest.mark.parametrize("qualification", ["an emergency", "whether an emergency exists"])
+def test_flat_compiler_refuses_regardless_scope_inside_an_allowed_object(qualification):
+    object_surface = f"notice regardless of {qualification}"
+    source = f"The agency may file {object_surface}."
+    vocabulary = _vocabulary(objects=("notice", object_surface.replace(" ", "_")))
+
+    for allow_partial in (False, True):
+        result = TypedDeonticCanonicalCompiler().compile(
+            _request(source, vocabulary=vocabulary, allow_explicit_partial=allow_partial),
+        )
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.canonical_ir is None
+        assert [issue.code for issue in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_condition_direction",
+        ]
+
+
 @pytest.mark.parametrize(("unsupported", "separator"), [
     ("The agency must file notice even if emergency", ". "),
     ("The agency must file notice even if emergency", "; "),

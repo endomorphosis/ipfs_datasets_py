@@ -54,7 +54,7 @@ _NECESSITY_TAIL = r"\b(?:(?:and|but)\s+)?(?:not\s+)?only\s+then\b"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:only\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
     rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
-    r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|irrespective\s+of)\b"
+    r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|(?:irrespective|regardless)\s+of)\b"
     r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\bas\s+a\s+condition\s+of\b"
     r"|\b(?P<punctuated_biconditional>if\s*[,–—]\s*and\s+only\s+if\s*[,–—])"
