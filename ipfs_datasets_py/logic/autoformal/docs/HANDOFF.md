@@ -15841,3 +15841,30 @@ jurisdiction and expired-endpoint handling in V4. These cases exercised
 contracts on declared fixtures. The separate fixed GTE comparison has
 measured rankings for one held-out reference and awaits independent
 semantic and applicability judgments.
+
+### Verify the checkpoint parent in matched SmolLM2 held-out evaluation
+
+New V13 and V14 runs record the exact loaded V5 checkpoint manifest digest
+and the manifest's declared parent. The original inference owner checks
+that evidence against the pinned manifest when the child returns. Saved
+comparisons report direct lineage only when both arms carry the evidence
+and the fitted checkpoint names the pristine manifest as its direct
+training parent. A different or absent fitted parent fails this comparison.
+Archived selection records still support their original stage-matched
+comparison, with ancestry left unverified.
+
+Thirty-three local checks exercised the permitted paths, changed manifest and
+parent digests, an unrelated fitted checkpoint on the same TRAIN stage,
+and refusal to downgrade a fresh result to an archived record. These are
+software fixture checks. The existing CUDA admission, actual fitted state
+and held-out inference require their own run receipts.
+
+The current V13 and V14 generation paths require CPU checkpoint runtime
+identities. A CUDA SmolLM2 checkpoint also binds its CUDA worker, device
+and device RNG. The paired CUDA evaluation still needs an explicit shared
+generation profile and an original owner that admits and observes the
+actual callback child. This requirement applies before sealing a new
+checkpoint for the comparison. The latest official-source guard changes
+two roles in the earlier 264-file CUDA preflight frame. That receipt
+continues to cover its original Source; a current-frame run requires
+the current signed inputs.

@@ -8070,7 +8070,8 @@ def _fitted_llama_source_bound_request(tmp_path, *, retained=None, steps=1):
         "model_state": assets["model_checkpoint"], "optimizer_state": assets["optimizer_checkpoint"],
         "training_binding": binding, "progress": {
             "epochs_completed": steps // count, "row_cursor": steps % count, "optimizer_steps": steps},
-        "batch_size": 1, "seed": specifications["seed"], "parent_checkpoint_sha256": None,
+        "batch_size": 1, "seed": specifications["seed"],
+        "parent_checkpoint_sha256": None if steps == 0 else "a" * 64,
         "producer_pins": request["source_sha256"], "token_budgets": {
             "max_source_tokens": specifications["max_source_tokens"],
             "max_target_tokens": specifications["max_target_tokens"], "tokenizer_contract": {}},
@@ -8439,11 +8440,13 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     key = "source_generation_checkpoint_selection"
     metadata = outputs["evaluation"]["metadata"]
     marker = {
-        "schema": "reviewed-source-generation-checkpoint-selection/v1",
+        "schema": "reviewed-source-generation-checkpoint-selection/v2",
         "checkpoint_phase": "pristine" if pristine else "fitted",
         "checkpoint_job_sha256": spec.canonical_sha256,
         "checkpoint_stage_sha256": spec.stage_artifact.sha256,
         "optimizer_steps": fixture.fitted_steps,
+        "checkpoint_manifest_sha256": spec.parent_checkpoint_artifact.sha256,
+        "checkpoint_parent_manifest_sha256": None if pristine else "a" * 64,
     }
     assert metadata[key] == marker
     assert metadata["source_generation_observation"] == outputs["generation"]
@@ -8456,7 +8459,25 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     monkeypatch.setattr(inference, "_check_source_bound_generation_rows", saved_replay)
     with pytest.raises(ReachedSavedReplay):
         inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    with pytest.raises(ReachedSavedReplay):
+        inference._check_source_bound_evaluation_outputs(
+            cycle, request, outputs, require_checkpoint_manifest_lineage=True)
+    historical = {name: value for name, value in marker.items()
+                  if name not in ("checkpoint_manifest_sha256", "checkpoint_parent_manifest_sha256")}
+    metadata[key] = dict(historical, schema="reviewed-source-generation-checkpoint-selection/v1")
+    with pytest.raises(ReachedSavedReplay):
+        inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    with pytest.raises(ValueError, match="live SmolLM2 evaluation requires exact checkpoint manifest lineage"):
+        inference._check_source_bound_evaluation_outputs(
+            cycle, request, outputs, require_checkpoint_manifest_lineage=True)
+    for field in ("checkpoint_manifest_sha256", "checkpoint_parent_manifest_sha256"):
+        metadata[key] = dict(marker, **{field: "f" * 64})
+        with pytest.raises(ValueError, match="saved checkpoint selection differs"):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
     metadata.pop(key)
+    with pytest.raises(ValueError, match="live SmolLM2 evaluation requires exact checkpoint manifest lineage"):
+        inference._check_source_bound_evaluation_outputs(
+            cycle, request, outputs, require_checkpoint_manifest_lineage=True)
     if pristine:
         with pytest.raises(ValueError, match="saved checkpoint selection differs"):
             inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
