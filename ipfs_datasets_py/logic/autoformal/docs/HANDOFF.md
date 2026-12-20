@@ -1,5 +1,19 @@
 # Current handoff
 
+## Recheck definition answers after a change of evidence
+
+[Definition revision in Lean](guides/uscode_source_coordinates.md#recheck-a-definition-after-evidence-changes)
+connects the Datalog answer and F-Logic/TDFOL semantics to a TLA
+behavior and an event calculus with two separate observation fluents.
+The checker validated 43,742 hypothetical histories over the prior
+62 profiles. All 174,968 observations matched the direct queries,
+including 2,661 changes of scoped outcome on withdrawal. No earlier
+proof was reused after an edit, even when the same premises returned.
+These revisions concern evidence, with no finding about statutory
+time or governing meaning. An actionable follow-up is to ask when
+an agent must act given knowledge of a current condition, keeping
+the identity of each actor and the time of each observation explicit.
+
 ## Query definition use with missing evidence
 
 The [Lean membership solver](guides/uscode_source_coordinates.md#query-a-definition-under-partial-evidence)

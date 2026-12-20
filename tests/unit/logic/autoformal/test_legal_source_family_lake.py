@@ -3913,7 +3913,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 635 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 671 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3962,6 +3962,11 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/DefinitionUse", "| .inclusion => [⟨h, [a,b]⟩]", "| .inclusion => [⟨h, [b]⟩]"),
     ("USCode/DefinitionUse", "query db [x] fuel .conflict", "query db [] fuel .conflict"),
     ("USCode/DefinitionUse", "Definition.Phrase.literal (Atom.body r.meaning)", "Definition.Phrase.literal (Atom.body r.scope)"),
+    ("USCode/DefinitionRevision", "e.before ≠ e.after then some (revised s e)", "e.before = e.after then some (revised s e)"),
+    ("USCode/DefinitionRevision", "receipt.revision = s.revision ∧ receipt.scope", "receipt.revision ≤ s.revision ∧ receipt.scope"),
+    ("USCode/DefinitionRevision", "receipt.premises = reading s links then", "receipt.premises.length = (reading s links).length then"),
+    ("USCode/DefinitionRevision", "f.1 = edit.clause ∧ edit.after = some f.2", "f.1 = edit.clause ∧ edit.before = some f.2"),
+    ("USCode/DefinitionRevision", "active := s.current r.clause", "active := s.current r.scope"),
     ("USCode/Ground", "| .permission => .permissible", "| .permission => .obligatory"),
     ("USCode/Ground", "then some (render r shall) else none", "then some (render r false) else none"),
     ("TDFOL", "offset ≤ n ∧ p w", "offset < n ∧ p w"),
@@ -4005,7 +4010,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 635, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 671, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
