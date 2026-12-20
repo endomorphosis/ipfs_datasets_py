@@ -1271,7 +1271,8 @@ def test_definition_contrast_measures_scope_with_same_formula(single_site):
     ("missing", "missing"), ("partial", "invalid"), ("reversed", "invalid"),
     ("wrong-symbol", "invalid"), ("competing", "invalid"), ("nonlocal", "invalid"),
     ("non-governing", "invalid"), ("self-reference", "invalid"),
-    ("wrong-interpretation", "invalid"), ("abstained", "not_measured"),
+    ("wrong-interpretation", "invalid"), ("other-interpretation", "invalid"),
+    ("other-arm-interpretation", "invalid"), ("abstained", "not_measured"),
 ])
 def test_definition_contrast_detects_missing_copied_and_conflicting_governors(change, status):
     owner, rows, pairs = _governing_definition_contrast()
@@ -1300,6 +1301,16 @@ def test_definition_contrast_detects_missing_copied_and_conflicting_governors(ch
         right["definition_unit_id"] = right["use_unit_id"]
     elif change == "wrong-interpretation":
         right["interpretation_id"] = "another-reading"
+    elif change in {"other-interpretation", "other-arm-interpretation"}:
+        if change == "other-arm-interpretation":
+            left_reference = rows[0]["reference"]
+            left_reference["interpretation_id"] = "fixture:left-reading"
+            left_reference["definition_uses"][0]["interpretation_id"] = "fixture:left-reading"
+            rows[0]["candidate"] = deepcopy(left_reference)
+            alternate = left_reference["interpretation_id"]
+        else:
+            alternate = "fixture:alternate-reading"
+        right["interpretation_id"] = rows[1]["candidate"]["interpretation_id"] = alternate
     else:
         rows[1].update(outcome="abstained", candidate=None)
 
@@ -1376,10 +1387,9 @@ def test_definition_contrast_retains_separate_typed_denominator_and_independent_
         typed_pairs[0][side] = {key: row[key] for key in ("case_id", "source_sha256")}
     typed_pairs[0]["pair_id"] = "legacy-structure"
 
-    # These contextual labels change exact payload equality without changing a
-    # declared local binding or its formula.
+    # Evidence annotations affect literal equality independently of the
+    # selected interpretation, local binding, and formula.
     candidate = rows[1]["candidate"]
-    candidate["interpretation_id"] = candidate["definition_uses"][0]["interpretation_id"] = "renamed"
     candidate["definition_uses"][0]["evidence_refs"] = [{"artifact_id": "different", "sha256": "c" * 64}]
     report = _score_source_contrasts(owner, rows + typed_rows, pairs + typed_pairs)
     assert report["pair_denominator"] == 2 and report["typed_pair_denominator"] == 1
