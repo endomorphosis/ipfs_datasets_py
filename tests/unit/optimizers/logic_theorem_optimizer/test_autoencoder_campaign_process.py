@@ -1158,8 +1158,7 @@ def test_reviewed_dependency_prefix_uses_only_parent_environment_and_preserves_l
     with pytest.raises(RuntimeError, match="dependency prefix"):
         child._configure_dependency_paths(parent_prefix=str(tmp_path))
     assert calls == [[str(prefix)]]  # Refusal precedes any alternate discovery.
-    # Only fallback directories active in the original parent's known site
-    # roots are transferred; their order follows the interpreter site first.
+    # Transfer only active known site roots, in the original parent's search order.
     monkeypatch.setattr(site, "getusersitepackages", lambda: str(user))
     def known_sites(*, prefixes):
         if prefixes == [str(prefix)]:
@@ -1176,10 +1175,18 @@ def test_reviewed_dependency_prefix_uses_only_parent_environment_and_preserves_l
     assert child._configure_dependency_paths(parent_prefix=str(prefix), parent_paths=list(original)) == original
     assert child.sys.path == [str(child.ROOT), "/stdlib", *original]
     assert child.sys.prefix == child.sys.exec_prefix == str(prefix)  # Explicit CHILD setup restores.
-    with pytest.raises(RuntimeError, match="interpreter site directories first"):
-        child._configure_dependency_paths(parent_prefix=str(prefix), parent_paths=[str(user), str(packages)])
-    with pytest.raises(RuntimeError, match="unknown or repeated"):
-        child._configure_dependency_paths(parent_prefix=str(prefix), parent_paths=[str(packages), str(tmp_path)])
+    # An active user site can precede the interpreter site. Preserve that
+    # precedence from the parent, and leave the inactive system site out.
+    child.sys.path[:] = [str(child.ROOT), "/stdlib", str(user), str(packages)]
+    user_first = child._reviewed_dependency_paths(str(prefix))
+    assert user_first == (str(user), str(packages))
+    child.sys.path[:] = ["/stdlib"]
+    assert child._configure_dependency_paths(parent_prefix=str(prefix), parent_paths=list(user_first)) == user_first
+    assert child.sys.path == [str(child.ROOT), "/stdlib", *user_first]
+
+    for unexpected in (str(tmp_path), str(packages)):
+        with pytest.raises(RuntimeError, match="unknown or repeated"):
+            child._configure_dependency_paths(parent_prefix=str(prefix), parent_paths=[str(packages), unexpected])
     # The original no-argument/default v8 branch still asks for user then
     # ordinary global site directories, in exactly its previous order.
     legacy = []
