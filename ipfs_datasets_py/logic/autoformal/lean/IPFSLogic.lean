@@ -72,3 +72,4 @@ import IPFSLogic.USCode.FairWorkflow
 import IPFSLogic.FrameProgram
 import IPFSLogic.Strata
 import IPFSLogic.DefaultQuery
+import IPFSLogic.USCode.DesignationRefinement

@@ -1021,6 +1021,66 @@ surface matches across 13 XML members, usc20.xml block 7487 had mask
 profile flags, 18 also retain dependency flags. Nothing here resolves a
 reference, selects law, certifies legal equivalence or authorizes training.
 
+## Compare two readings of a naming clause
+
+[DesignationRefinement](../../lean/IPFSLogic/USCode/DesignationRefinement.lean)
+checks the intersection of the modal action grammar M2 and the naming
+grammar N1. Both grammars recover
+the sample sentence below. The text leaves open whether the name already applies or
+must apply in every ideal alternative. In the shared fragment, two
+successful parses cause the unselected reader to abstain.
+
+The `agrees` theorem interprets the M2 action as having the indicated
+frame designation. It proves equality of the two typed TDFOL meanings
+for the obligation reading and the binder chosen by M2. `erasure`
+supplies a countermodel for changing required to current even though
+the words round-trip. `Certificate` ties the chosen expression to the
+occurrence, its meaning in every such model, and the inverse result.
+The caller must establish the occurrence, applicability, referents,
+class members, frame interpretation and legal choice independently.
+
+| Code | Subject | Time and world of the designation |
+| --- | --- | --- |
+| `E=` | One entity | Current |
+| `E!` | One entity | All ideal alternatives |
+| `A=` | Each current member of a class | Current |
+| `A!` | Each current member of a class | All ideal alternatives |
+
+From the Lean project, use a fresh output path for every command.
+
+```sh
+lake build IPFSLogic
+printf '%s' 'The map shall be known as the “Harbor Chart”.' > example.bin
+lake env lean --run Tools/CheckDesignationReadings.lean inspect example.bin inspected.bin
+printf 'E!\tN1\tThe map\tthe\t1\tHarbor Chart' > candidate.bin
+lake env lean --run Tools/CheckDesignationReadings.lean invert candidate.bin inverse.bin
+```
+
+Separate UTF-8 fields with NUL and omit the trailing delimiter. For
+`inspect`, each input sentence yields the M2 and N1 expressions (empty
+if absent), the reader decision, cycle flag and compatible M2 code
+(`-` outside the shared fragment). For `invert`, supply only tagged
+N1 terms (code, tab, N1) or shared M2 terms. Each returns the code and
+sentence, or `-` and an empty field. Both modes allow up to 512 inputs
+of 1–4,224 bytes. Every file is limited to 4 MiB on input.
+
+`price tasks.bin out.bin checked.bin observed.bin` compares at most 128
+distinct keys. A task is a key, sentence and supplied code. Each aligned
+record repeats those three fields and then four groups of five fields
+(scope key, option ID, target ID, proof bytes in UTF-8, clause bytes).
+Use the tagged field route first. The second uses M2 when the supplied
+code matches its reading and a different proof of the field route
+otherwise. The remaining two omit the code and reverse the modal
+choice respectively. They earn zero. `both_certified` derives the
+two positive certificates and excludes the other two. Changed records
+abort the whole batch. Each output field holds four tab-separated
+fractions, computed with the existing proof and clause costs.
+
+The checked file must come from an independently validated proof
+replay. This command compares data and never runs submitted proof text.
+Making two identical files cannot establish provenance, proof checking
+or permission to train.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

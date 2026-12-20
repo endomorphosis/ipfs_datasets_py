@@ -1,5 +1,17 @@
 # Current handoff
 
+## Require the selected interpretation on both naming routes
+
+[The Lean comparison](guides/uscode_source_coordinates.md#compare-two-readings-of-a-naming-clause)
+found both M2 and N1 on all 28 normalized naming matches. Without
+selection the shared reader abstained on all 28. Lean recovered the
+wording from all 112 tagged N1 terms and 28 M2 terms without access
+to source text. The action reading required a designation for one
+entity in 23 cases and each class member in five. Those counts describe
+the grammar. No legal choice follows. A fictional price check and
+43 refusal cases exercise the command. Actual reward use still requires
+independently verified proof and split evidence.
+
 [Check inference steps in Lean](guides/uscode_source_coordinates.md#check-inference-steps-in-lean) covers the IPFSLogic 0.6 migration of cognitive, temporal, modal and deontic rules. The new proofs connect TLA progress with the existing evidence workflow, compile positive F-logic to Datalog, and relate a finite default evaluator to stable interpretations. A past witness can precede the observation. A permitted action need never occur. Keep the exact frame, time, agent and exception premises with each inference. The examples supply no new statute labels or legal decisions.
 
 ## Check naming clauses through frame logic and TDFOL
