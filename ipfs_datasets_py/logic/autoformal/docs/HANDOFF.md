@@ -1,5 +1,24 @@
 # Current handoff
 
+## Distinguish recognition from a unique interpretation
+
+[The passage reader](guides/uscode_source_coordinates.md#keep-every-reversible-reading-of-a-passage)
+keeps all successful grammars. On the earlier 17,577 open Code
+addresses, 1,467 matched one reader, 141 matched two and 15,969 had
+no result, including three above the size limit. A separate Lean
+process recovered the exact normalized bytes from all 1,749 terms
+and 19 controls. Only 23 addresses also passed the earlier structural
+filter. The 1,275 standalone construction sentences are disjoint from
+this list. A previously held construction result remains held.
+
+The fiscal parser now examines numeric fields without depending on
+propositional extensionality in its checked declarations. A comparison
+with its predecessor exercised 414 valid and 414 damaged sentences.
+All valid terms round-tripped. Appending a space to each of the 414
+terms caused inversion to fail. The next review step is to check the parent provision
+and competing meanings before selecting any one reader. No training,
+statutory approval or change to earlier coverage indexes.
+
 ## Reopen source-bound training artifacts before returning the stage
 
 V5 staging now rereads the new rows, metadata, and transport sidecars
