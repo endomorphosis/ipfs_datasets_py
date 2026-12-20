@@ -433,6 +433,27 @@ def test_single_modal_reconstruction_does_not_hide_force_or_bearer_errors():
         p.single_modal_hypothesis(sentence,flags=True)
 
 
+def test_single_modal_grammar_fixtures_are_closed_and_have_no_corpus_address():
+    rows = p.single_modal_grammar_examples()
+    assert len(rows) == len({r["wording"] for r in rows}) == 192
+    assert all(r["synthetic"] and not r["meaning_selected"] and
+               "parents" not in r and "split" not in r for r in rows)
+    assert set(r["modes"][0] for r in rows) == {"O","P","ON","PN","NRequired",
+                                                "NMust","NShall","NMay","NAllowed","NPermitted"}
+    assert len(p._chain_examples(rows)) == 384
+    unit = p._single_modal_unit(rows,1,fixtures=True)
+    assert unit["module"] == "USCodeSingleModalFixtures"
+    assert len(unit["paths"]) == 576
+    assert len(unit["locations"]) == 192
+    with pytest.raises(ValueError):
+        p._single_modal_unit(rows,1)
+    for wrong in (rows[1:],list(reversed(rows)),[dict(rows[0],member="usc01.xml"),*rows[1:]]):
+        with pytest.raises(ValueError):
+            p._single_modal_unit(wrong,1,fixtures=True)
+    with pytest.raises(ValueError):
+        p._single_modal_unit(rows,2,fixtures=True)
+
+
 def test_single_modal_feedback_requires_disjoint_active_countermodels_and_bound_examples():
     from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as proof
     from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast

@@ -7024,6 +7024,37 @@ def single_modal_hypothesis(text, *, flags=0):
                 meaning_selected=False, training_allowed=False)
 
 
+def single_modal_grammar_examples():
+    """Pair each supported surface with invented actors, independently of any statute.
+
+    Placeholder offsets are local to this synthetic alphabet. No source parent,
+    training split, evidence of applicability or reward is attached.
+    """
+    scenes = (
+        ("archivist", "catalog a blue map"), ("steward", "label a green box"),
+        ("courier", "carry a folded note"), ("clerk", "stamp a yellow card"),
+        ("guide", "record a trail number"), ("editor", "list the new chapters"),
+        ("agent", "return a paper ticket"), ("keeper", "count the wooden keys"),
+    )
+    rows = []
+    for actor, action in scenes:
+        for phrase, modes in (("Each ", source._MODES), ("If eligible, the ", source._MODES),
+                              ("No ", source._NEG_MODES)):
+            for cue, mode in modes.items():
+                before, after = phrase + actor + " ", " " + action + "."
+                text = before + cue + after
+                parsed = single_modal_hypothesis(text)
+                require(parsed["status"] == "hypothesis" and parsed["mode"] == mode,
+                        "unsupported single modal grammar control")
+                n = len(rows) + 1
+                rows.append(dict(id=f"fixture:{n}:0", member="fixture", synthetic=True,
+                                 wording=text, source_sha256=sha(text.encode()),
+                                 part=[n, 1, 0, 0, 0, 0, 0, "s", before, cue, after, mode],
+                                 term=parsed["term"], choices=[parsed["readings"]], modes=[mode],
+                                 positions=parsed["positions"], meaning_selected=False))
+    return rows
+
+
 def inspect_single_modal_prediction(text, term, *, flags=0):
     """Require the literal, cue, force and proposed scope. Never change the model's output."""
     expected = single_modal_hypothesis(text, flags=flags)
@@ -13259,17 +13290,22 @@ def main : IO Unit := do
 """
 
 
-def _single_modal_unit(rows, number, *, strategies=False, recipe="reuse"):
+def _single_modal_unit(rows, number, *, strategies=False, recipe="reuse", fixtures=False):
     """Relate each prediction to the source Part and retain every admitted reading."""
     from . import uscode_definitions as d
     require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 512
             and recipe in _NEGATIVE_BODIES and type(strategies) is bool, "invalid single modal module")
-    module = f"USCodeSingleModal{number:04d}"
+    require(type(fixtures) is bool, "invalid fixture flag")
+    if fixtures:
+        require(number == 1 and not strategies and recipe == "reuse"
+                and wire(rows) == wire(single_modal_grammar_examples()),
+                "different grammar controls")
+    module = "USCodeSingleModalFixtures" if fixtures else f"USCodeSingleModal{number:04d}"
     lines = ["import USCode","import USCodeSingleModal","namespace "+module,
              "open USCodeBody USCodeNegative USCodeModal USCodeConjunctions USCodeSingleModal",
              "set_option autoImplicit false"]
     paths, observed, packets, locs, seen = {}, [], [], [], set()
-    members = set(source.member_names())
+    members = {"fixture"} if fixtures else set(source.member_names())
     for row in rows:
         key, text, term, member, part = (row[k] for k in ("id","wording","term","member","part"))
         require(len(part)==12 and all(type(x) is int and x>=0 for x in part[:7])
