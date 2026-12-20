@@ -2153,7 +2153,7 @@ def test_reviewed_source_contrast_joins_the_saved_rows_and_retains_unpaired_obse
     assert report["proof_authority"] is report["generator_invoked_by_scorer"] is False
 
 
-@pytest.mark.parametrize("decoded", ["own", "copied", "missing", "competing", "other-use"])
+@pytest.mark.parametrize("decoded", ["own", "copied", "missing", "competing", "other-use", "other-interpretation"])
 def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors(decoded):
     from hashlib import sha256
 
@@ -2178,6 +2178,11 @@ def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors
             right["definition_uses"].append(dict(right["definition_uses"][0], definition_unit_id=second["unit_id"]))
         elif decoded == "other-use":
             right["definition_uses"][0]["use_unit_id"] = first["unit_id"]
+        elif decoded == "other-interpretation":
+            use, = right["definition_uses"]
+            alternate = "fixture:alternate-interpretation"
+            assert right["interpretation_id"] == use["interpretation_id"] != alternate
+            right["interpretation_id"] = use["interpretation_id"] = alternate
 
     artifact = _saved_reviewed_source_contrast_controls(current=case, edit_outputs=alter,
         outcomes=("complete",))["complete"]
@@ -2210,7 +2215,7 @@ def test_reviewed_source_contrast_scores_genuine_same_formula_distinct_governors
     assert pair["both_definition_bindings_observed"] == (decoded in {"own", "copied"})
     assert pair["right"]["definition_use_status"] == {
         "own": "available", "copied": "available", "missing": "missing", "competing": "invalid",
-        "other-use": "invalid",
+        "other-use": "invalid", "other-interpretation": "invalid",
     }[decoded]
     assert report["generator_invoked_by_scorer"] is report["causal_source_dependence_established"] is False
     assert report["heldout_generalization_established"] is report["proof_authority"] is False

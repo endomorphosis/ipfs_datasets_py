@@ -1,5 +1,18 @@
 # Current handoff
 
+## Match governing definitions to the selected interpretation
+
+The paired governing-definition scorer requires the candidate's interpretation
+ID to match the enrolled reference for that source. A consistently substituted
+ID in the candidate and its definition-use record earns no governing-definition
+credit, even when the formula and source custody match. The typed-structure
+score and the evidence-annotation comparison remain separate.
+
+The public saved-observation regression keeps the two source-token commitments
+distinct and changes only the reported interpretation. Preserve historical
+results with their scorer revisions because replay can now change the
+governing-definition counts on the same saved inputs.
+
 ## Replay the enumerated powers against all eighteen paragraphs
 
 The [congress command](guides/uscode_source_coordinates.md#check-the-enumerated-powers-and-their-limits)
