@@ -197,6 +197,101 @@ def _passage_release(tmp_path, monkeypatch, *, fault=None):
     return tmp_path / "release", key
 
 
+def _find_fixture(tmp_path, monkeypatch, fault=None):
+    from ipfs_datasets_py.logic.autoformal import uscode_uslm as u
+
+    repo, key = _passage_release(tmp_path, monkeypatch, fault=fault)
+    member = "usc01.xml"
+    monkeypatch.setattr(u, "_PUBLIC_BOOKS_SHA256", "8" * 64)
+    text = "There may not be a hearing."
+    alternate = "None of the documents in the office may be copied."
+    pieces = [(7, 3, "s", alternate), (8, 0, "f", text), (9, 0, "f", "文é字"), (10, 0, "s", text)]
+    entries = []
+    for i, (name, _, _) in enumerate(hub._passage_indexes()):
+        folder = repo / name
+        header = folder / "manifest.json"
+        manifest = json.loads(header.read_bytes())
+        table = folder / "parts/usc01.xml.tsv"
+        if not i:
+            lines = table.read_text().splitlines()
+            lines[-1] = lines[-1].replace("c" * 64, u.sha("文é字".encode()))
+            lines.append(f"{member}:10:0\t{len(text)}\ts\t0\t{u.sha(text.encode())}\toutside\t\t\t\topen")
+            table.write_text("\n".join(lines) + "\n")
+            manifest["books"][member].update(parts_sha256=u.file_sha(table), parts_bytes=table.stat().st_size)
+        elif fault != "prior":
+            manifest.update(prior_index_sha256=entries[-1][1])
+        header.write_bytes(u.wire(manifest))
+        entries.append((name, u.file_sha(header), header.stat().st_size))
+    monkeypatch.setattr(hub, "_passage_indexes", lambda: tuple(entries))
+
+    def blocks(root, *, member):
+        assert root == repo and member == "usc01.xml"
+        for number, flags, kind, words in pieces:
+            if fault == "late" and number == 10:
+                words += "!"
+            yield member, number, words, [(number, 1, 1, 0, 0, 0, flags, kind, words)]
+        if fault == "view":
+            raise ValueError("incomplete book")
+
+    monkeypatch.setattr(u, "published_body_blocks", blocks)
+    return repo, member
+
+
+def test_find_passages_keeps_occurrences_and_reads_terms_only_after_selection(tmp_path, monkeypatch, capsys):
+    root, member = _find_fixture(tmp_path, monkeypatch)
+    for path in root.rglob("terms/*.jsonl"):
+        path.unlink()
+    first = hub.find_passages(root, member, "a hearing", limit=1)
+    assert (first["parts_checked"], first["total"], first["next_offset"]) == (4, 2, 1)
+    hit, = first["matches"]
+    assert hit["id"] == member + ":8:0" and (hit["base_status"], hit["status"]) == ("open", "available")
+    assert hit["records"] == [1] and hit["index"] == "finite/v1/passages"
+    assert not first["training_allowed"] and not first["model_invoked"] and not first["legal_meaning_verified"]
+    more = hub.find_passages(root, member, "a hearing", limit=1, offset=1)
+    assert more["next_offset"] is None and more["matches"][0]["status"] == "open"
+    assert more["matches"][0]["records"] == [] and more["matches"][0]["id"] == member + ":10:0"
+    assert hub.find_passages(root, member, "Hearing")["total"] == 0
+    assert hub.find_passages(root, member, "the")["total"] == 1
+    assert hub.find_passages(root, member, "may")["total"] == 3
+    args = ["--release", str(root), "--book", member, "--find", "é"]
+    hub._passage_cli(args)
+    hit, = json.loads(capsys.readouterr().out)["matches"]
+    assert hit["first_match"] == [1, 2] and hit["status"] == "earlier_only"
+    assert hit["excerpt"] == "文é字"
+    with pytest.raises(SystemExit):
+        hub._passage_cli(args + ["--record", "1"])
+    with pytest.raises(SystemExit):
+        hub._passage_cli(["--release", str(root), "--id", member + ":7:0", "--limit", "5"])
+
+
+@pytest.mark.parametrize(("fault", "message"), [
+    ("prior", "predecessor"), ("overlap", "overlapping"), ("flags", "original occurrence"),
+    ("late", "normalized book"), ("view", "incomplete book"),
+])
+def test_search_validates_after_first_result_and_on_no_hit(tmp_path, monkeypatch, fault, message):
+    root, member = _find_fixture(tmp_path, monkeypatch, fault)
+    for phrase in ("office", "unseen"):
+        with pytest.raises(ValueError, match=message):
+            hub.find_passages(root, member, phrase, limit=1)
+
+
+def test_search_does_not_mix_receipts_or_fetch_bad_inputs(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import uscode_uslm as u
+
+    root, member = _find_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(u, "_PUBLIC_BOOKS_SHA256", "9" * 64)
+    with pytest.raises(ValueError, match="receipt"):
+        hub.find_passages(root, member, "office")
+    for change in (dict(member="../usc01.xml"), dict(member="usc53.xml"), dict(phrase="\n"),
+                   dict(phrase=" "), dict(phrase=True), dict(phrase="x" * 513), dict(limit=101),
+                   dict(limit=0), dict(offset=-1), dict(offset=True), dict(fetch=1)):
+        kw = dict(member=member, phrase="office", fetch=True)
+        kw.update(change)
+        with pytest.raises(ValueError):
+            hub.find_passages(tmp_path / "new", **kw, download=lambda **k: pytest.fail("unexpected request"))
+    assert not (tmp_path / "new").exists()
+
+
 def test_resolve_passage_offline_and_fetch_exactly_one_title(tmp_path, monkeypatch, capsys):
     repo, key = _passage_release(tmp_path, monkeypatch)
     seen = []

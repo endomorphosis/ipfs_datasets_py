@@ -1917,17 +1917,80 @@ def _passage_indexes():
     )
 
 
-def _passage_part(base, member, pins, identifier):
+def _passage_lines(base, member, pins):
     from io import BytesIO
 
     parts = BytesIO(_group_bytes(base / "parts" / (member + ".tsv"), pins["parts_sha256"]))
     _require(parts.readline() == ("\t".join(_PASSAGE_FIELDS) + "\n").encode(), "changed passage columns")
+    return parts
+
+
+def _part_fields(raw):
+    return dict(zip(_PASSAGE_FIELDS, raw.decode().removesuffix("\n").split("\t"), strict=True))
+
+
+def _passage_part(base, member, pins, identifier):
     prefix = identifier.encode() + b"\t"
-    hits = [v for v in parts if v.startswith(prefix)]
+    hits = [v for v in _passage_lines(base, member, pins) if v.startswith(prefix)]
     _require(len(hits) <= 1, "ambiguous part address")
     if hits:
-        fields = hits[0].decode().removesuffix("\n").split("\t")
-        return dict(zip(_PASSAGE_FIELDS, fields, strict=True))
+        return _part_fields(hits[0])
+
+
+def _passage_tables(root, member, ensure):
+    """Check the common book receipt and the ordered chain before choosing a row."""
+    entries = []
+    for folder, pin, size in _passage_indexes():
+        ensure(folder + "/manifest.json", pin, size)
+        index = json.loads(_group_bytes(root / folder / "manifest.json", pin))
+        _require(
+            index["schema"] == "legal-uslm-passage-index/v1"
+            and index["release"] == "119-102"
+            and member in index["books"],
+            "unknown passage book",
+        )
+        key = (index["release"], index["books_sha256"], index["flags"])
+        if entries:
+            _require(
+                key == source and index["prior_index_sha256"] == entries[-1][1],
+                "different passage source or predecessor",
+            )
+        else:
+            source = key
+        pins = index["books"][member]
+        ensure(folder + "/parts/" + member + ".tsv", pins["parts_sha256"], pins["parts_bytes"])
+        entries.append((folder, pin, pins))
+    return entries, source[1]
+
+
+def _passage_choice(tables, original, increments):
+    _require(original is not None, "no unique nonblank body part at this address")
+    chosen, row = tables[0], original
+    for table, hit in zip(tables[1:], increments, strict=True):
+        if hit is None:
+            continue
+        _require(
+            original["status"] == "open"
+            and not original["records"]
+            and hit["status"] == "available"
+            and hit["records"]
+            and all(original[k] == hit[k] for k in _PASSAGE_FIELDS[:6]),
+            "increment changed the original occurrence",
+        )
+        _require(row is original, "overlapping passage indexes")
+        chosen, row = table, hit
+    return chosen, row
+
+
+def _passage_reader(directory, member, fetch, download):
+    root, get = _paired_fetcher(directory, not fetch, download)
+
+    def ensure(name, digest, size):
+        if fetch:
+            get(name, dict(kind="dataset", revision=_PASSAGE_REVISION, sha256=digest, bytes=size))
+
+    tables, books = _passage_tables(root, member, ensure)
+    return root, tables, books, ensure
 
 
 def resolve_passage(directory, identifier, *, record=None, fetch=False, download=None):
@@ -1942,58 +2005,10 @@ def resolve_passage(directory, identifier, *, record=None, fetch=False, download
         type(fetch) is bool and (record is None or (type(record) is int and record > 0)),
         "choose a positive physical record or request choices",
     )
-    root, get = _paired_fetcher(directory, not fetch, download)
-
-    def ensure(name, digest, size):
-        if fetch:
-            get(name, dict(kind="dataset", revision=_PASSAGE_REVISION, sha256=digest, bytes=size))
-
-    entries = _passage_indexes()
-    chosen = None
-    indexes = []
-    for folder, pin, size in entries:
-        ensure(folder + "/manifest.json", pin, size)
-        base = root / folder
-        index = json.loads(_group_bytes(base / "manifest.json", pin))
-        _require(
-            index["schema"] == "legal-uslm-passage-index/v1"
-            and index["release"] == "119-102"
-            and member in index["books"],
-            "unknown passage book",
-        )
-        key = (index["release"], index["books_sha256"], index["flags"])
-        if indexes:
-            _require(
-                key == source and index["prior_index_sha256"] == indexes[-1],
-                "different passage source or predecessor",
-            )
-        else:
-            source = key
-        indexes.append(pin)
-        pins = index["books"][member]
-        ensure(folder + "/parts/" + member + ".tsv", pins["parts_sha256"], pins["parts_bytes"])
-        hit = _passage_part(base, member, pins, identifier)
-        if len(indexes) == 1:
-            _require(hit is not None, "no unique nonblank body part at this address")
-            original = hit
-        elif hit is None:
-            continue
-        else:
-            _require(
-                original["status"] == "open"
-                and not original["records"]
-                and hit["status"] == "available"
-                and hit["records"]
-                and all(original[k] == hit[k] for k in _PASSAGE_FIELDS[:6]),
-                "increment changed the original occurrence",
-            )
-        if hit["status"] == "available":
-            _require(chosen is None, "overlapping passage indexes")
-            chosen = (folder, pin, pins)
-    if chosen is None:
-        folder, pin, _ = entries[0]
-    else:
-        folder, pin, pins = chosen
+    root, tables, _, ensure = _passage_reader(directory, member, fetch, download)
+    original, *rest = [_passage_part(root / name, member, pins, identifier) for name, _, pins in tables]
+    (folder, pin, pins), selected = _passage_choice(tables, original, rest)
+    if selected["status"] == "available":
         ensure(folder + "/terms/" + member + ".jsonl", pins["terms_sha256"], pins["terms_bytes"])
     result = read_passage(root / folder, identifier, record=record)
     result.update(
@@ -2001,9 +2016,87 @@ def resolve_passage(directory, identifier, *, record=None, fetch=False, download
         index_sha256=pin,
         dataset_revision=_PASSAGE_REVISION,
         base_status=original["status"],
-        indexes_checked=indexes,
+        indexes_checked=[entry[1] for entry in tables],
     )
     return result
+
+
+def find_passages(directory, member, phrase, *, limit=10, offset=0, fetch=False, download=None):
+    """Find literal wording inside nonblank parts of one verified USLM book.
+
+    Use the paired runtime and a --book download. Only the index files can
+    be fetched here. Count each occurrence once in source order and finish
+    checking the title even when the requested result page is full.
+    """
+    _require(type(member) is str and re.fullmatch(r"usc[0-9]{2}[Aa]?\.xml", member),
+             "expected one USLM member")
+    _require(type(phrase) is str and 1 <= len(phrase) <= 512 and phrase.strip()
+             and not re.search(r"[\x00-\x1f\x7f]", phrase), "expected literal wording within a single part")
+    _require(type(fetch) is bool and type(limit) is int and 1 <= limit <= 100
+             and type(offset) is int and offset >= 0, "expected a limit of 1 to 100 and a nonnegative offset")
+    try:
+        from ipfs_datasets_py.logic.autoformal import uscode_uslm as source
+    except ImportError as exc:
+        raise ValueError("wording search needs the paired runtime on PYTHONPATH") from exc
+
+    _require(member in source.member_names(), "unknown USLM member")
+    root, tables, books, _ = _passage_reader(directory, member, fetch, download)
+    _require(books == source._PUBLIC_BOOKS_SHA256, "different passage book receipt")
+    # Keep only sparse increments in memory. Stream the larger base in
+    # lockstep with the normalized body and verify even the nonmatches.
+    first, *later = (_passage_lines(root / folder, member, pins) for folder, _, pins in tables)
+    additions = []
+    for lines in later:
+        delta = {}
+        for raw in lines:
+            item = _part_fields(raw)
+            _require(item["id"] not in delta, "duplicate passage increment")
+            delta[item["id"]] = item
+        additions.append(delta)
+
+    matches, total, checked = [], 0, 0
+    for name, block, text, parts in source.published_body_blocks(root, member=member):
+        for part in parts:
+            if part[7] in ("b", "g"):
+                continue
+            start = part[5]
+            words = "".join(part[8:11])
+            stop = start + len(words)
+            identifier = f"{name}:{block}:{start}"
+            original = _part_fields(next(first, b""))
+            _require(
+                original["id"] == identifier and original["kind"] == part[7]
+                and int(original["flags"]) == part[6] and int(original["stop"]) == stop
+                and text[start:stop] == words and hashlib.sha256(words.encode()).hexdigest() == original["text_sha256"],
+                "passage does not match normalized book",
+            )
+            (folder, pin, _), row = _passage_choice(tables, original, (d.pop(identifier, None) for d in additions))
+            checked += 1
+            pos = words.find(phrase)
+            if pos == -1:
+                continue
+            total += 1
+            if total <= offset or len(matches) == limit:
+                continue
+            records = [int(n) for n in row["records"].split(",") if n]
+            _require(row["status"] in ("available", "open", "earlier_only")
+                     and bool(records) == (row["status"] == "available")
+                     and len(records) == len(set(records)) and all(n > 0 for n in records),
+                     "inconsistent passage numbers")
+            matches.append(dict(
+                id=identifier, stop=stop, text_sha256=row["text_sha256"], flags=part[6], kind=part[7],
+                index=folder, index_sha256=pin, records=records, status=row["status"], base_status=original["status"],
+                first_match=[start + pos, start + pos + len(phrase)],
+                excerpt=words[max(0, pos - 48):pos + len(phrase) + 48],
+            ))
+    _require(not first.readline() and not any(additions), "extra passage outside the book")
+    end = offset + len(matches)
+    return dict(
+        member=member, books_sha256=books, dataset_revision=_PASSAGE_REVISION,
+        indexes_checked=[entry[1] for entry in tables], parts_checked=checked,
+        offset=offset, total=total, next_offset=end if end < total else None, matches=matches,
+        model_invoked=False, legal_meaning_verified=False, training_allowed=False,
+    )
 
 
 def read_passage(directory, identifier, *, record=None):
@@ -2111,7 +2204,12 @@ def _passage_cli(argv):
     p.add_argument(
         "--fetch", action="store_true", help="fetch missing title files from the pinned public revision"
     )
-    p.add_argument("--id", required=True, help="member:block:start, for example usc01.xml:49:0")
+    action = p.add_mutually_exclusive_group(required=True)
+    action.add_argument("--id", help="member:block:start, for example usc01.xml:49:0")
+    action.add_argument("--find", help="literal wording within one normalized source part")
+    p.add_argument("--book", help="one downloaded USLM member for --find, e.g. usc28.xml")
+    p.add_argument("--limit", type=int, help="1 to 100 results for --find (default 10)")
+    p.add_argument("--offset", type=int, help="skip this many matching parts for --find")
     p.add_argument("--record", type=int, help="one of the returned JSONL line numbers")
     p.add_argument("--lean-out", type=Path, help="create one standalone Lean 4 data file")
     p.add_argument("--text-out", type=Path, help="create the corresponding normalized passage")
@@ -2120,6 +2218,15 @@ def _passage_cli(argv):
         outputs = [(f, k) for f,k in ((args.lean_out, "document"), (args.text_out, "text")) if f is not None]
         _require(not outputs or args.record is not None, "choose a record before writing")
         _require(not args.fetch or args.release is not None, "--fetch requires --release")
+        if args.find is not None:
+            _require(args.release is not None and args.book is not None and args.record is None and not outputs,
+                     "--find needs --release and --book, select an --id before extraction")
+            result = find_passages(args.release, args.book, args.find, fetch=args.fetch,
+                                   limit=10 if args.limit is None else args.limit,
+                                   offset=0 if args.offset is None else args.offset)
+            print(json.dumps(result, sort_keys=True, ensure_ascii=False))
+            return
+        _require(args.book is args.limit is args.offset is None, "--book, --limit and --offset need --find")
         result = (
             read_passage(args.index, args.id, record=args.record)
             if args.index is not None
