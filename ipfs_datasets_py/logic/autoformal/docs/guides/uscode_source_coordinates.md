@@ -95,6 +95,47 @@ build check, the audit source is byte-identical under the name
 Existing emitted projects and their historical receipts retain their
 original inputs.
 
+## Read a complete ground clause in Lean
+
+[USCode.Ground](../../lean/IPFSLogic/USCode/Ground.lean) handles a
+restricted active-voice sentence with one actor, one modal expression,
+one action and one object. An example using invented wording follows.
+
+```lean
+import IPFSLogic
+open IPFSLogic.USCode.Fiscal IPFSLogic.USCode.Ground
+#eval forward (bytes "The Registrar shall seal the register.")
+#eval inverse (encode (O "The Registrar" "seal" "the register")) true
+#check source_withheld
+#check typed_denotation
+#check faithful
+```
+
+`forward` returns a rule with its original slot bytes and a spelling bit.
+The bit is true for `shall` and false for `must` or `may`. It never changes
+the modal tag. `normalized` uses `must` for both duty spellings.
+`inverse` receives only the quoted constructor bytes and the bit. It
+requires exact re-encoding and a valid spelling for that rule. Use
+`readTerm` for a prediction, never evaluate text supplied by a model.
+
+This profile rejects dependencies such as exceptions, deadlines and
+coordinated clauses. Keep each refusal and its original source context.
+A match supplies a syntax hypothesis. It cannot settle the applicable
+edition, a legal referent or whether an apparent slot contains a further
+legal qualification.
+
+`opaqueReading` lets the three labels have independent interpretations.
+For an explicit modal reading, `statement` builds a closed TDFOL sentence.
+The `Reading` supplies the domains, rigid referents, action relation and
+time-dependent ideal alternatives. Obligation quantifies universally
+over those alternatives, permission existentially and prohibition
+universally over the negated action. No seriality assumption is made.
+`faithful` proves that equality of the rule is equivalent to agreement
+in all such two-history tests. A single interpretation may still identify
+different names. For a learned candidate, compare it to an independently
+grounded target before using proof length. A candidate's own successful
+inverse alone gives no evidence that it conveyed the source rule.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
