@@ -5640,22 +5640,30 @@ class AdaptiveModalAutoencoder:
         """Train from verifier feedback matching independently selected current targets.
 
         The first accepted version pins an empty head state.  A caller may pin
-        it explicitly with ``expected_versions``.  Once pinned, records from a
-        different compiler/toolchain fingerprint are rejected. Holdout rows
-        are reserved for evaluation.
+        it explicitly with ``expected_versions`` or
+        ``expected_version_fingerprint``. Both pins must agree when supplied
+        together. Once pinned, records from a different compiler/toolchain
+        fingerprint are rejected. Holdout rows are reserved for evaluation.
         """
 
         if require_train_partition is not True:
             raise ValueError("proof auxiliary training requires the TRAIN partition")
+
+        explicit_fingerprint = str(expected_version_fingerprint or "").strip()
+        versions_fingerprint = _proof_feedback_expected_fingerprint(expected_versions)
+        if (
+            explicit_fingerprint
+            and versions_fingerprint
+            and explicit_fingerprint != versions_fingerprint
+        ):
+            raise ValueError("expected proof-feedback version fingerprints differ")
+        requested_fingerprint = explicit_fingerprint or versions_fingerprint
 
         from ...logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackTrainingTarget
 
         live_targets = current_proof_targets if current_proof_targets is not None else {}
         targets = dict(live_targets)
         raw_records = _proof_feedback_record_items(feedback_records)
-        requested_fingerprint = str(
-            expected_version_fingerprint or ""
-        ).strip() or _proof_feedback_expected_fingerprint(expected_versions)
         pinned_fingerprint = self.state.proof_feedback_version_fingerprint
         expected_fingerprint = requested_fingerprint or pinned_fingerprint
         protected_before = _proof_protected_objective_fingerprint(self.state)

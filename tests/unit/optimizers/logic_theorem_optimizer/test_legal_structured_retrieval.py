@@ -2285,7 +2285,10 @@ def test_aggregate_v4_checks_profiled_query_source_before_dispatch(aggregate_v4_
     assert calls == [] and case["torch_attempts"] == []
 
 
-@pytest.mark.parametrize("variant", ["extra-declaration", "reordered-declarations", "unrelated-expression"])
+@pytest.mark.parametrize("variant", [
+    "extra-declaration", "reordered-declarations", "used-symbol-metadata", "unrelated-expression",
+    "unrelated-symbol-metadata",
+])
 def test_reviewed_producer_screens_heldout_formula_in_different_signature(monkeypatch, variant):
     import json
 
@@ -2295,7 +2298,7 @@ def test_reviewed_producer_screens_heldout_formula_in_different_signature(monkey
 
     _, original, populations, _, _ = evaluation._rich_v3_heldout_case()
     heldout = original["rows"][2]["canonical_ir"]["typed_expression"]
-    unrelated = variant == "unrelated-expression"
+    unrelated = variant.startswith("unrelated-")
     example = populations["train"][2]["canonical_ir"]["typed_expression"] if unrelated else heldout
     payload = evaluation._reidentify_heldout_expression(example)
     del payload["content_digest"]
@@ -2303,6 +2306,10 @@ def test_reviewed_producer_screens_heldout_formula_in_different_signature(monkey
     if variant == "reordered-declarations":
         assert len(declarations) >= 2
         declarations.reverse()
+    elif variant in ("used-symbol-metadata", "unrelated-symbol-metadata"):
+        used_symbols = {node.symbol for node in TypedExpression.from_dict(example).root.walk()}
+        declaration = next(row for row in declarations if row["name"] in used_symbols)
+        declaration["metadata"] = {**declaration.get("metadata", {}), "display_label": "TRAIN example"}
     else:
         declarations.append(dict(declarations[0], name="additional_context_symbol"))
     assert payload["signature"]["symbols"] != example["signature"]["symbols"]

@@ -568,11 +568,17 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
             return None
 
     def structure_key(root, signature, symbols):
-        # A larger or reordered signature can still carry the same typed answer.
+        # Extra declarations, ordering and symbol annotations do not change
+        # the vocabulary used by the typed answer.
         used_symbols = {node.symbol for node in root.walk()
                         if node.kind in (NodeKind.CONSTANT, NodeKind.APPLICATION, NodeKind.PREDICATE)}
+        declarations = []
+        for name in sorted(used_symbols & symbols.keys()):
+            declaration = symbols[name].to_dict()
+            declaration.pop("metadata", None)
+            declarations.append(declaration)
         vocabulary = {"family": signature.family.to_dict(), "profile": signature.profile.to_dict(),
-                      "symbols": [symbols[name].to_dict() for name in sorted(used_symbols & symbols.keys())]}
+                      "symbols": declarations}
         return bound._guard(vocabulary).sha256, semantic_identity(root)
 
     for row in reference_rows:

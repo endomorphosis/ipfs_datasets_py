@@ -17816,3 +17816,27 @@ checkpoint authenticated by its continuation proof. Missing or substituted
 parents are refused before numerical checkpoint inspection. Later resumes
 on the same stage may name their own immediate predecessor. All 13 focused
 checkpoint cases passed on signed fictional inputs.
+
+### Keep reviewed inference and proof feedback tied to current evidence
+
+Saved held-out comparisons apply the live admission field and provenance
+rules after checking the frozen exposure digest. Five malformed records
+with internally consistent digests now fail before rescoring.
+
+Rich TRAIN context rejects an alpha-equivalent held-out answer when only
+the annotation on a used symbol declaration changes. The comparison still
+binds the symbol types and logical profile. Unrelated typed expressions
+with annotations remain usable.
+
+Auxiliary proof-feedback updates require the explicit fingerprint and the
+resolved current-version fingerprint to agree when both are present. The
+checked TRAIN fixture previously applied one record under conflicting
+pins. It now leaves the state unchanged. Single pins, agreeing pins and
+the existing checkpoint version mismatch control remain covered.
+
+The first local integration passed 459 saved replay and context cases.
+Eight legacy fixtures needed their recorded tokenizer 0.21.4 after setup
+refused the current tokenizer. After incorporating concurrent source-interval
+and retrieval receipt changes, 73 focused review cases and
+636 proof feedback cases passed on the publication base. The Title 10
+reviewer returns and managed CUDA comparison remain pending.

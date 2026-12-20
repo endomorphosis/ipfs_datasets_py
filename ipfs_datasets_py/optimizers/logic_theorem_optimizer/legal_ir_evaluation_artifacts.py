@@ -3130,6 +3130,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         evaluate_complete_norm_payloads, evaluate_complete_norm_typed_structure,
         evaluate_complete_norm_candidate_syntax,
     )
+    from . import legal_span_consumer_binding as consumer
     from .legal_span_consumer_binding import (REVIEWED_HELDOUT_EXPOSURE, REVIEWED_HELDOUT_PURPOSE,
         REVIEWED_SCHEMA, REVIEWED_PROFILE, REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE,
         REVIEWED_HELDOUT_CONTEXT_PURPOSE, REVIEWED_HELDOUT_CONTEXT_PROFILE,
@@ -4239,6 +4240,12 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             exposure_records = [row["exposure"] for row in observed_rows]
             require(stable_digest(exposure_records) == config["input_sha256s"].get("exposure"),
                     "retention exposure records differ from the frozen holdout commitment")
+            try:
+                for exposure in exposure_records:
+                    consumer._closed(exposure, consumer._EXPOSURE_FIELDS, "reviewed exposure record")
+                    consumer._text(exposure["provenance_ref"], "exposure provenance_ref", 8192)
+            except consumer.SourceSpanConsumerBindingError as error:
+                raise InvalidEvaluationArtifactError(f"retention exposure record is malformed: {error}") from error
             if "physical_corpus_handoff" in config:
                 _check_saved_physical_corpus_handoff(config["physical_corpus_handoff"], admission, references)
         metric_schema = COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA

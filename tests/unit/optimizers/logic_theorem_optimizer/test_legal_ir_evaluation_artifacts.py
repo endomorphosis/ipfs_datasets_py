@@ -2476,6 +2476,41 @@ def test_reviewed_retention_binds_ordered_exposures_to_the_heldout_pin(reviewed_
             _compare_reviewed_retention(*panels)
 
 
+@pytest.mark.parametrize("changes", (
+    pytest.param(None, id="missing-reference"),
+    pytest.param({"provenance_ref": " \t"}, id="blank-reference"),
+    pytest.param({"provenance_ref": 17}, id="non-text-reference"),
+    pytest.param({"provenance_ref": "x" * 8193}, id="oversized-reference"),
+    pytest.param({"extra": "unknown"}, id="extra-field"),
+))
+def test_reviewed_retention_refuses_resealed_malformed_exposure(reviewed_retention_artifacts, changes):
+    before, after, _ = reviewed_retention_artifacts
+    panels = []
+    exposure_pins = set()
+    for artifact in (before, after):
+        offered = artifact.to_dict()
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        config = payload["configuration"]
+        old_pin = config["input_sha256s"]["exposure"]
+        for field in ("admission_before", "admission_after"):
+            admission = payload[field]
+            exposure = admission["rows"][0]["exposure"]
+            if changes is None:
+                del exposure["provenance_ref"]
+            else:
+                exposure.update(changes)
+            pin = _producer_digest([row["exposure"] for row in admission["rows"]])
+            assert pin != old_pin
+            admission["input_sha256s"]["exposure"] = pin
+            config["input_sha256s"]["exposure"] = pin
+            exposure_pins.add(pin)
+        panels.append(_reseal_reviewed_retention(artifact, offered))
+
+    assert len(exposure_pins) == 1
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="retention exposure record is malformed"):
+        _compare_reviewed_retention(*panels)
+
+
 def test_reviewed_retention_joins_typed_expression_and_source_matches_on_each_frozen_case():
     _, _, _, _, rows, _, options = _producer_public_heldout_case()
     before_outputs = _producer_exact_outputs(rows)

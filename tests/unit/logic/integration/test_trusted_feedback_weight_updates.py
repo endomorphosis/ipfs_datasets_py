@@ -3794,3 +3794,50 @@ def test_unrestricted_legacy_feedback_preserves_direct_mixed_view_hints(samples,
     assert seen == [("deontic.ir", "TDFOL.prover")]
     assert result.block_reasons == {"no_bounded_learning_target": 1}
     assert result.applied_count == 0 and not result.write_to_autoencoder_weights
+
+
+@pytest.mark.parametrize(
+    "selection",
+    ["versions", "fingerprint", "agreeing", "conflicting", "checkpoint-conflict"],
+)
+def test_proof_auxiliary_training_reconciles_version_pins(samples, selection):
+    sample, _ = samples
+    previous = _versions()
+    current = _versions("trusted-feedback-compiler-v2")
+    record, target = _current_feedback_fixture(sample, previous)
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    options = {}
+    if selection in {"versions", "agreeing"}:
+        options["expected_versions"] = previous
+    if selection in {"fingerprint", "agreeing", "conflicting", "checkpoint-conflict"}:
+        options["expected_version_fingerprint"] = previous.fingerprint
+    if selection == "conflicting":
+        options["expected_versions"] = current
+    if selection == "checkpoint-conflict":
+        encoder.state.proof_feedback_version_fingerprint = current.fingerprint
+    before = encoder.state.to_dict()
+    targets = {target.obligation_id: target}
+
+    if selection == "conflicting":
+        try:
+            report = encoder.train_proof_auxiliary_heads([record], current_proof_targets=targets, **options)
+        except ValueError as exc:
+            assert str(exc) == "expected proof-feedback version fingerprints differ"
+        else:
+            pytest.fail(
+                f"Conflicting pins applied {report['applied_count']} records "
+                f"with state changed: {encoder.state.to_dict() != before}"
+            )
+        assert encoder.state.to_dict() == before
+        return
+
+    report = encoder.train_proof_auxiliary_heads([record], current_proof_targets=targets, **options)
+    if selection == "checkpoint-conflict":
+        assert report["configuration_version_mismatch"] is True
+        assert report["applied_count"] == 0
+        assert encoder.state.to_dict() == before
+    else:
+        assert report["applied_count"] == 1
+        assert encoder.state.applied_proof_feedback_ids == [record.record_id]
+        assert encoder.state.proof_feedback_version_fingerprint == previous.fingerprint
+        assert encoder.state.to_dict() != before
