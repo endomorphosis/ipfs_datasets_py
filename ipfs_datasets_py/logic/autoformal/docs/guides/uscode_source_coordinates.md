@@ -1273,6 +1273,54 @@ compares both directions and both cycles. The proof checks refer to
 agreement with the specified reading under a closed grammar. They
 supply no independent legal interpretation.
 
+## Copy names without copying an answer
+
+Use the `Copy` namespace in `IPFSLogic.USCode.Designation`. A mask is a
+pair of distinct temporary names. The production under study takes two
+opaque fields, the complete subject and the complete label. Substitute
+by field position. Never replace substrings in an untrusted token stream.
+
+`Copy.encodeInput` reads the sentence with the existing grammar. The
+reverse path `Copy.decodeInput` reads a typed TDFOL expression and a
+presentation hint containing only the article and quotation bit.
+It extracts the names again from the expression. Legal force and
+entity versus class scope remain supplied choices.
+
+### Input and output frames
+
+`Tools/CheckDesignationReadings.lean` accepts up to 128 rows after a
+two-field header containing the temporary subject and temporary label.
+Use the same NUL framing as `witness`. An empty last field still needs
+its preceding separator. Keys are unique within the call.
+
+| Command | Row fields after the header | Result for each row |
+| --- | --- | --- |
+| `copy-source` | key, sentence, choice, empty | key, subject, label, proxy sentence, question including choice |
+| `copy-formula` | key, N1 term, choice, empty | key, subject, label, proxy constructor, choice suffix for the return trip |
+| `copy-term` | key, subject, label, generated terms | key, tagged N1, inverse sentence, method |
+| `copy-prose` | key, subject, label, generated prose | key, reconstructed sentence |
+| `copy-score` | key, sentence, choice, four generated outputs | key, total misses, tab-separated misses, formula agreement, reference N1 with choice, reference sentence |
+
+Use the same four-output order as `score`. Send only the model prompt
+to inference. Keep the copy fields under their original occurrence key
+with the exact mask, direction, input digest and batch order. The two
+output commands decode the supplied copy fields. They cannot establish
+that a caller supplied the correct ones. Use `copy-score` on independent
+sources and the saved, unmodified generations to check that join.
+
+A missing marker or a misplaced literal produces no decoded candidate.
+A changed interpretation remains wrong after otherwise successful
+copying. The theorem `Copy.semantics` identifies exact TDFOL equality
+in this grammar. `Copy.agreement` also requires the presentation.
+`Copy.steps` takes the return trip through the actual first result, so
+a failed first step also loses its dependent endpoint. `Copy.complete`
+and `Copy.cost_bound` require the full cycle and the checked comparison
+before any length reward. These properties assume an external check of
+the independent proof menu and give no authority to use a statute.
+
+See [the fixed-weight comparison](../TRAINING_HISTORY.md#copying-subjects-and-labels)
+for the effect of changing the two temporary names.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
