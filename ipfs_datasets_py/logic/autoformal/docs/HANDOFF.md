@@ -1928,6 +1928,12 @@ process fixture and establish no new native or statutory result.
 
 ## USLM 119-102
 
+[Run the 18 paired models on CUDA](guides/uscode_source_coordinates.md#run-paired-decoders-on-cuda).
+Use `paired_cuda_v1` in the evidence index for download pins, two-way
+counts, memory stops and negative controls. The v6 runtime supports
+the v5 parent checkpoints. All 36 example overlays reproduced on the
+GB10 and loaded on CPU. These are unpromoted development examples.
+
 For USLM 119-102, start with the [finite-verb study](guides/uscode_source_coordinates.md#decode-a-finite-verb-and-check-its-reading).
 The [evidence index](../../../../docs/autoformalization/evidence/legal-ir-uslm-119-102.json)
 records `paired_cpu_v9`, `finite_study_v1`, `finite_coverage_v8`,

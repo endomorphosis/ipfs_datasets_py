@@ -898,6 +898,69 @@ the nine subject-dependent answers. An anonymous download of all
 running Lean. This adds no coverage and leaves interpretation open.
 See `public_group_build_v9` for the file commitments and toolchain.
 
+## Run paired decoders on CUDA
+
+[Run text → Lean → text](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/8a4da30e40c2d03beb8bc2da74c4c8da8be44eb1/releases/uslm-119-102-files-v1/unified/v6/README.md) or [train all 18 profiles and verify
+the updates](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e26cb61a630a30b1b3a4ca23e11ab9974e54ab96/releases/uslm-119-102-files-v1/unified/v6/replay/README.md). The public `unified/v6` directory contains
+a pinned runtime from this repository, plain Lean, JSON tensor files,
+JSON Lines examples and executable checks. In a new shell use the
+linked environment and download commands. Set `ROOT` to the verified
+download. The quick start also creates `Passage.txt`.
+
+```bash
+export PYTHONPATH="$ROOT/unified/v6/runtime"
+export CUBLAS_WORKSPACE_CONFIG=:4096:8
+export USLM_LOCK="${USLM_LOCK:-$PWD}"
+python -m ipfs_datasets_py.logic.autoformal.uscode_roundtrip \
+  --model-dir "$ROOT" --profile finite --device cuda --cuda-lock-dir "$USLM_LOCK" \
+  roundtrip --input-file Passage.txt --lean-out Example.lean
+lean Example.lean
+```
+
+Use a dedicated worker. The CLI acquires a trainer lease and a
+campaign lock. Share the same existing lock directory across local
+workers on the same device. The first visible GPU performs the
+float32 GRU forward pass, copy attention, decoding, loss and gradient
+updates. Tokenization, literal tables, packed sequence lengths, close
+decisions and the proof checker run on the host. The memory guard
+keeps 2 GiB free in addition to the 2 GiB allocator budget on admission.
+Two full attempts and a shorter repeat stopped under pressure. Retain
+any completed files and retry in a fresh directory after pressure falls.
+
+The CLI prefers CUDA for inference, `score` and `fit` when available.
+An explicit CUDA request fails if the worker cannot acquire its device.
+Use `--device cpu` for the CPU reference. Keep historical retraining
+recipes on their pinned CPU runtimes. With `effect`, pass
+`--feedback-arm locked` for the published selection in this comparison.
+
+On a GB10 the chain decoder reached median rates of 2,715 legal
+inputs and 2,886 reverse inputs per second at batch 512. The same
+1,024 one-site training examples took five warm passes per arm.
+CPU batch 64 with one thread reached 1,531 and 1,691. At the same
+batch 64 CUDA reached 1,983 and 2,133. These timings include the
+codec and exclude startup, hashing and proof checks.
+
+| Source of rows | Rows | Both directions exact |
+| --- | ---: | ---: |
+| Validation in 15 profiles | 6,015 | 5,691 |
+| Internal development in three profiles | 1,838 | 1,813 |
+| Four examples per profile after update two | 72 | 71 |
+
+The first two rows use the original parent models. Their counts matched
+the CPU report for each profile. Five of 31,174 decoder predictions went
+to the scalar CPU check for a margin at most 0.0001, changing one.
+The finite encoder could not represent one target type, so its forward
+loss is unavailable. The last row includes an enumeration miss. It
+uses a subset of the earlier rows and adds no new observations.
+
+The two 16-row windows per profile produced 36 head overlays in
+78 optimizer steps. A second GPU run with the smaller training-only
+download reproduced all overlay bytes. An anonymous fetch and CPU-only
+reload checked the outputs. Keep the `paired_cuda_v1` entry with
+`paired_cpu_v9`. Neither changes the source coverage or resolves a
+legal interpretation. At `usc02.xml:1977:222` the wording still
+reconstructs exactly while the formal relation fails.
+
 ## Decode a finite verb and check its reading
 
 [Generate Lean and train on CPU](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md) · [Extract a declaration](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/84d99ddbe1a5ddadc25c7437498d20c3321e6169/releases/uslm-119-102-files-v1/passages/v2/README.md) · [Understand the files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/5cb6b06cb2e65024cb9b0252c13990c6cca1a8ef/releases/uslm-119-102-files-v1/finite/v1/README.md) · [Reproduce all 18 models](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md)

@@ -1,5 +1,170 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "paired_cuda_v1": {
+    "anonymous": [
+      {
+        "aggregate_sha256": "5d2e5498df798e753ede824901e30405b699b2bc17777caddf07da21e09f034b",
+        "authenticated": false,
+        "bytes": 5784382,
+        "downloaded": true,
+        "files": 72,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "4adbf5a2f7c1344807e97b83e2f6e83c177297e9"
+      },
+      {
+        "aggregate_sha256": "6a62052ab87cf834aaf4c262cc03524e2fdf0edd2365628ac4d48733f6c34ad2",
+        "authenticated": false,
+        "bytes": 124332193,
+        "downloaded": true,
+        "files": 80,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "66fd0a1374cb4543b1d65c8a45102c3fe50fb432"
+      },
+      {
+        "aggregate_sha256": "cd6bfe3c8536f57d6f37a3ab0638302d2f84778a87686c72790faa81ec7db441",
+        "authenticated": false,
+        "bytes": 52353,
+        "downloaded": true,
+        "files": 6,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "a9f09e521b95cb24ffacc15abb695d7353b4d7c9"
+      }
+    ],
+    "dataset_card": "be207553fbb72ed4b858e94d2a67f42ac8a2bc21",
+    "demonstration": {
+      "cpu_reloaded": 36,
+      "last_four_per_profile": {
+        "both_exact": 71,
+        "decode_exact": 71,
+        "decode_generated": 72,
+        "encode_exact": 72,
+        "encode_generated": 72,
+        "rows": 72,
+        "through_lean_exact": 71,
+        "through_text_exact": 71
+      },
+      "matched_second_run": 36,
+      "optimizer_steps": 78,
+      "scope": "head",
+      "training_examples": 1234
+    },
+    "downloads": {
+      "bytes": 2216104738,
+      "files": 3348,
+      "manifest_sha256": "3d9fdd7f368ee86ba5ab6dc3b36e0bbcaffce3cdeb25a115aad13d4aed06b626",
+      "origin_sha256": "ef75b3bc1d414429e1c44d6c2a5a9b8b6fa2e482b875311c9d9a3d7ba8a4c272",
+      "pins": {
+        "dataset": "e9984f976ebd6ae5103a597519ae40f46a943d64",
+        "model": "aa1072fdab558fe74057aa680a4d2116b3832557"
+      }
+    },
+    "formalized": false,
+    "gpu": {
+      "cuda": {
+        "capability": [
+          12,
+          1
+        ],
+        "cuda": "13.0",
+        "cuda_workspace": ":4096:8",
+        "cudnn": 91900,
+        "device": "cuda:0",
+        "name": "NVIDIA GB10",
+        "precision": "float32",
+        "torch": "2.11.0+cu130"
+      },
+      "peak_allocated_bytes": 125995008,
+      "peak_reserved_bytes": 322961408
+    },
+    "holdout_read": false,
+    "limitations": [
+      "Two CUDA pressure stops in full validation and one at admission for a later short repeat",
+      "The finite encoder had one unrepresentable target type and no aggregate finite forward loss",
+      "One reverse miss in the four-row enumeration check",
+      "CPU counts and smoke outputs compared separately. No full bitwise equivalence claim."
+    ],
+    "matching_cpu_counts": true,
+    "model_card": "1f3aa14d90d458a39cb8410b4e1e45f8f7f98fd0",
+    "model_promoted": false,
+    "monitor": {
+      "predictions": 31174,
+      "scalar_changes": 1,
+      "scalar_rechecks": 5
+    },
+    "parent_counts_by_split": {
+      "train_development": {
+        "both_exact": 1813,
+        "decode_exact": 1837,
+        "decode_generated": 1837,
+        "decode_invalid_prediction": 1,
+        "encode_exact": 1813,
+        "encode_generated": 1836,
+        "encode_invalid_prediction": 1,
+        "encode_tile_invalid": 1,
+        "rows": 1838,
+        "through_lean_exact": 1836,
+        "through_text_exact": 1813
+      },
+      "validation": {
+        "both_exact": 5691,
+        "decode_exact": 5806,
+        "decode_generated": 5905,
+        "decode_invalid_or_incomplete_output": 52,
+        "decode_invalid_prediction": 58,
+        "encode_exact": 5765,
+        "encode_generated": 5890,
+        "encode_invalid_or_incomplete_output": 69,
+        "encode_invalid_prediction": 56,
+        "rows": 6015,
+        "through_lean_exact": 5730,
+        "through_text_exact": 5702
+      }
+    },
+    "prefix": "releases/uslm-119-102-files-v1/unified/v6",
+    "profile_count": 18,
+    "quick_example": {
+      "lean": {
+        "binary": "79fb1d26fa5a39385d59fdc48a711a14b0710ca6480271acce99b4d177cea085",
+        "code": 0,
+        "input_sha256": "cb7c4f93dbcc7863a364128466a63d64e2540309359b1f5102ee924a1723ee3e",
+        "stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "negative_control": "usc02.xml:1977:222",
+      "rejected": "different_force_or_form",
+      "source": "usc28.xml:86:0"
+    },
+    "quick_start": "https://huggingface.co/Publicus/legal-ir-autoencoder/blob/8a4da30e40c2d03beb8bc2da74c4c8da8be44eb1/releases/uslm-119-102-files-v1/unified/v6/README.md",
+    "quick_start_sha256": "c891aaab1a954053a7c0373b09534ea289387c510ce35107ff8275459121b425",
+    "receipt_sha256": "907bc3f401afc1f09d4e57c4219e7ad1f493e6ec059f6a144df4a4416c68f5b0",
+    "release": "119-102",
+    "repository": "Publicus/legal-ir-autoencoder",
+    "schema": "uslm-paired-cuda/v1",
+    "source": "0add0acf82a17468eb80919e53b364ea24b52014",
+    "source_semantics_verified": false,
+    "throughput": {
+      "median_rows_per_second": {
+        "decode": {
+          "cpu64": 1691.3946082130594,
+          "cuda256": 2751.8347480217244,
+          "cuda512": 2886.1293955603296,
+          "cuda64": 2132.633083555778
+        },
+        "encode": {
+          "cpu64": 1530.7339285063927,
+          "cuda256": 2595.202928996954,
+          "cuda512": 2714.948957566586,
+          "cuda64": 1982.702270137948
+        }
+      },
+      "profile": "chain",
+      "repetitions": 5,
+      "rows_per_direction": 1024,
+      "sha256": "8b22ea41f1372e28c06309a29dd3353b7509c60244aa7ce2e117d8d4fefd2aeb",
+      "split": "train"
+    },
+    "training": "https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e26cb61a630a30b1b3a4ca23e11ab9974e54ab96/releases/uslm-119-102-files-v1/unified/v6/replay/README.md"
+  },
   "finite_coverage_v8": {
     "binding_resolved": false,
     "counterexample": "usc02.xml:1977:222",
