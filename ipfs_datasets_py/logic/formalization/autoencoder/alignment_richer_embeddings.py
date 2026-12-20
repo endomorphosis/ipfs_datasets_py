@@ -643,9 +643,14 @@ def compose_native384_complete_chunks(manifest, receipt, *, inputs,
     native = codec.EmbeddingProductionReceipt(native_raw).to_dict()
     implementation = _implementation(codec, lanes)
     implementation["native_encoder"] = native["producer"]["code_sha256"]
+    profile_id = lanes.COMPLETE_COMPOSITION_PROFILE
+    if native["schema"] == codec.CUDA_SCHEMA:
+        numerical_profile = codec._cuda_representation_sha256(native)
+        implementation["native_cuda_representation"] = numerical_profile
+        profile_id = lanes.CUDA_COMPOSITION_PROFILE_PREFIX + numerical_profile
     profile = {"schema": lanes.PROFILE_SCHEMA, "lane_id": "native384",
         "stage": lanes.COMPLETE_COMPOSITION_STAGE, "dimension": 384,
-        "producer": {"profile_id": lanes.COMPLETE_COMPOSITION_PROFILE,
+        "producer": {"profile_id": profile_id,
             "model_id": native["model"]["model_id"], "model_revision": native["model"]["revision"],
             "code_sha256": _digest(implementation), "model_assets_sha256": _digest(native["model_assets"]),
             "checkpoint_sha256": None},
@@ -687,6 +692,8 @@ def compose_native384_complete_chunks(manifest, receipt, *, inputs,
             "chunk_count": len(parts), "byte_weight_sum": total})
     current = _implementation(codec, lanes)
     current["native_encoder"] = native["producer"]["code_sha256"]
+    if native["schema"] == codec.CUDA_SCHEMA:
+        current["native_cuda_representation"] = codec._cuda_representation_sha256(native)
     _require(current == implementation and codec._canonical(manifest) == manifest_raw
              and receipt.to_bytes() == native_raw, "composition implementation or inputs changed")
     codec.bind_native384_complete_chunk_receipt(manifest, receipt, inputs=inputs,
