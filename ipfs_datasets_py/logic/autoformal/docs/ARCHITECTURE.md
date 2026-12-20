@@ -2041,11 +2041,13 @@ V7 handle before it opens the physical files. Internal V4 replay checks
 the independently selected graph and current source-bound review, then
 joins each compiled declaration to its reviewed occurrence.
 
-The V4 checked-occurrence archive can also reopen grouped evidence after
-that handle has closed. It validates the saved compiler packet and its
-executed companion, then recomputes the ordered application groups from
-the current signed graph. The same reviewed rows and realization artifact
-must match. Physical inputs can be reopened from the original paths or
+The V4 checked-occurrence archive can reopen retained evidence after
+the live handle has closed. It validates the saved compiler packet and its
+executed companion. The plain, modal and grouped profiles each regenerate
+their selected typed occurrences and definition applications from the current
+signed graph and the exact upstream preservation project. Grouped replay
+also checks application order and the compiled realization artifact.
+Physical inputs can be reopened from the original paths or
 from the exact retained Parquet bodies. Replay requires the caller's
 independently selected review and trust inputs to reproduce the archived
 review snapshot. It records historical conditional evidence with proof,

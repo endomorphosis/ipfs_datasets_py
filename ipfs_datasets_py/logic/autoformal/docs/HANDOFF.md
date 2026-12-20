@@ -15184,6 +15184,12 @@ The release coordinator evaluates the current signed review at the selected cloc
 
 Local qualification covered 32 distinct cases, including signed fictional physical replay in both grouping orders, clock rollback, and archive pin and proof-profile checks. The fixture used an authored archive projection. Live Lean compilation and statutory review remain pending for this change.
 
+Plain and modal replay now use the same typed application check as grouped
+replay. The coordinator rederives each selected occurrence, replacement
+argument and expanded expression from the signed graph. The signed fictional
+regression compares the original application with a substituted occurrence
+and a changed replacement argument.
+
 ### Preserve role boundaries in admission, reconstruction and benchmark scoring
 
 A generated provision assembly can accompany independent review in V2 and V3. It cannot supply the independent process evidence required for the provision, its governing definition or a cross-reference use. The signed fictional controls also verify permitted-use dispatch, revocation and target-tamper refusal.
@@ -16521,3 +16527,19 @@ downstream software checks passed after the fix. Capacity can now be
 compared with saved output completeness under the same emitted-token
 budget. Legal fidelity and cost per accepted output require their own
 evidence.
+
+### Compare lexical and raw GTE ranks on the fixed fictional split
+
+The ordinary CPU validation scheduler admitted six TRAIN source chunks
+and 92 complete formal chunks. The runs yielded six source and six
+formal vectors. Replay reused the three retained QUERY vectors under
+the exact matching GTE profile. The formal encoder processed 20,782
+tokens. Both leases released, and separately checked composition
+reproduced the exact stored vectors without new inference.
+
+BM25 and raw GTE each produced 18 scores over the same six candidates
+for three queries. They selected different top candidates on all three.
+The ranked comparison is retained under SHA-256
+`d0bbd23e5e44a0eefe7fde49695bf162c4e81bb0f68b459a48059fee77ddd568`.
+Independent pair review, relevance judgments and learned alignment
+remain open. The six case identities and holdout assignments are fixed.

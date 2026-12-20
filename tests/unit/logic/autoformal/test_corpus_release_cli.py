@@ -11373,11 +11373,20 @@ def test_retained_checked_corpus_requires_the_replayed_proof_profiles(archived_p
             release._retained_checked_corpus_observation(archived, report, review, {})
 
 
-def test_retained_plain_corpus_requires_the_independently_replayed_upstream_project(
-        source_bound_physical_context_packet):
-    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+@pytest.mark.parametrize(("packet_fixture", "profile"), [
+    pytest.param("source_bound_physical_context_packet", "whole-norm-definition-expansion/v1", id="plain"),
+    pytest.param("source_bound_physical_modal_packet", "modal-whole-norm-definition-expansion/v1", id="modal"),
+])
+def test_retained_corpus_requires_the_independently_replayed_upstream_and_application(request, packet_fixture, profile):
+    from copy import deepcopy
 
-    packet = source_bound_physical_context_packet
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_native_v2 as native,
+        legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+
+    packet = request.getfixturevalue(packet_fixture)
     control = packet["control"]
     source_options = release._physical_bound_source_selection(
         packet["source_options"]["bound_component_inputs"],
@@ -11387,7 +11396,20 @@ def test_retained_plain_corpus_requires_the_independently_replayed_upstream_proj
     openings = release._physical_source_openings()
     upstream = control["preparation"].to_dict()
     record = {"formal_assumptions": control["admission"]["formal_assumptions"]}
-    receipt = {"toolchain": upstream["toolchain"], "upstream_manifest": upstream}
+    operands, options = source_bound_physical_realization_inputs(packet, definition_application_profile=profile)
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*operands, **options)
+    manifest = realization.to_dict()
+    assert manifest["lean_compilation_status"] == "not_executed"
+
+    def retained_binding(project):
+        receipt = native._reviewed_physical_definition_realization_receipt_binding(
+            project, control["admission"], instance_identity_profile=options["instance_identity_profile"],
+            definition_application_profile=profile, source_bound=True)
+        receipt["toolchain"] = project["toolchain"]
+        release._require_retained_corpus_manifest_binding(project, receipt)
+        return receipt
+
+    receipt = retained_binding(manifest)
     changed_files = {**upstream["file_sha256"],
         "lakefile.toml": hashlib.sha256(b"fictional alternate Lean project").hexdigest()}
     assert changed_files != upstream["file_sha256"]
@@ -11395,20 +11417,40 @@ def test_retained_plain_corpus_requires_the_independently_replayed_upstream_proj
         **{key: value for key, value in upstream.items() if key not in {"record_cid", "cid_scope"}},
         "file_sha256": changed_files,
     })
+    wrong_occurrence = deepcopy(manifest)
+    first_occurrence = wrong_occurrence["selection"]["occurrences"][0]
+    first_occurrence["source_occurrence_cid"] = next(
+        unit["source_occurrence_cid"] for unit in upstream["units"]
+        if unit["kind"] == "norm" and unit["unit_id"] != first_occurrence["unit_id"])
+    wrong_argument = deepcopy(manifest)
+    replacement = wrong_argument["definition_applications"][0]["replacement_records"][0]
+    replacement["target_argument"] = "anotherFictionalRole"
+    alternatives = {
+        "selected occurrence from a different norm": retained_binding(wrong_occurrence),
+        "replacement argument absent from the reviewed use": retained_binding(wrong_argument),
+    }
     observed = []
+    accepted = []
 
     def observe(context):
-        assert context["definition_application_profile"] == "whole-norm-definition-expansion/v1"
+        assert context["definition_application_profile"] == profile
         assert context["preparation"].to_dict() == upstream
         assert context["pins"]["graph"] == control["graph_sha"]
         observed.append(release._observe_physical_v4_current_review(
             context, selection, source_options=source_options, opening_reuse=openings))
-        # Use the existing non-grouped archive join with an authored
-        # post-parser receipt projection. The replay context is independent.
+        # Test the post-reader join with software-only projections. The
+        # physical replay supplies the separate signed source and graph.
         release._require_retained_checked_corpus_context(record, receipt, context)
         with pytest.raises(release.ReleaseCoordinatorError, match="different preservation project"):
             release._require_retained_checked_corpus_context(
                 record, {**receipt, "upstream_manifest": different}, context)
+        for label, alternative in alternatives.items():
+            try:
+                release._require_retained_checked_corpus_context(record, alternative, context)
+            except release.ReleaseCoordinatorError as error:
+                assert "retained checked corpus application differs" in str(error)
+            else:
+                accepted.append(label)
 
     result = release._validate_uscode_release_physical_closure(
         packet["raw"], expected_request_sha256=packet["request_sha256"], reviewed_version=4,
@@ -11418,6 +11460,7 @@ def test_retained_plain_corpus_requires_the_independently_replayed_upstream_proj
     assert len(observed) == 1 and result["verified_corpus_row_bindings"]
     assert result["fixture_only"] is True
     assert result["release_ready"] is result["admitted"] is result["proof_verified"] is False
+    assert not accepted, accepted
 
 
 @pytest.mark.parametrize("selection", ["selected", "absent", "wrong-pin", "null"])
