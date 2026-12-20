@@ -115,6 +115,59 @@ def test_native_structure_roundtrips_and_emits_real_lean(family, formula):
     assert result["source_semantics_verified"] is result["all_logic_families_supported"] is False
 
 
+SORTED_TDFOL_FIXTURES = (
+    ("forall officer:Agent, due:Time. Approved(officer, due) -> O(File(officer, due))", "Time", "O"),
+    ("forall officer:Agent. exists decision:Event. Approved(officer, decision) -> P(File(officer, decision))", "Event", "P"),
+)
+
+
+@pytest.mark.parametrize(("formula", "other_sort", "operator"), SORTED_TDFOL_FIXTURES)
+def test_explicit_sorted_tdfol_retains_scope_and_ordered_predicate_domains(formula, other_sort, operator):
+    expected = expected_ast("tdfol", formula)
+    result = routes.prepare_native_fragment(family="tdfol", formula=formula, expected_ast=expected,
+                                            sorted_carriers=True)
+    assert result["exact_native_ast_roundtrip"] and result["native_ast"] == expected
+    assert expected_ast("tdfol", result["printed"]) == expected
+    details = result["lowering_details"]
+    assert details["predicate_sorts"] == {"Approved": ["Agent", other_sort], "File": ["Agent", other_sort]}
+    assert details["ambient_time"] == "Nat"
+    body = result["lean_body"]
+    second_binder = "∀" if other_sort == "Time" else "∃"
+    assert "∀ v0 : Agent" in body and f"{second_binder} v1 : {other_sort}" in body
+    assert f'"deontic:{operator}"' in body and f": {other_sort}," in body
+    assert "Sum Unit (Sum Object (Sum Agent (Sum Event Time)))" in body
+    assert result["backend_executed"] is result["source_semantics_verified"] is result["admitted"] is False
+
+
+@pytest.mark.parametrize(("formula", "message"), [
+    ("forall a:Agent, t:Time. Approved(a, t) -> O(Approved(t, a))", "ordered sorted predicate domain"),
+    ("forall a:Agent. File(a, outside)", "bound native variable"),
+    ("forall a:Action. O(File(a))", "explicit supported native binder sort"),
+])
+def test_explicit_sorted_tdfol_refuses_unpreserved_carriers(formula, message):
+    with pytest.raises(ValueError, match=message):
+        routes.prepare_native_fragment(family="tdfol", formula=formula,
+            expected_ast=expected_ast("tdfol", formula), sorted_carriers=True)
+
+
+def test_sorted_tdfol_profile_does_not_change_default_or_authorize_dcec():
+    formula = "forall a:Agent. O(File(a))"
+    with pytest.raises(ValueError, match="print/reparse|quantified_sort_requires_carrier"):
+        routes.prepare_native_fragment(family="tdfol", formula=formula, expected_ast=expected_ast("tdfol", formula))
+    formula = "O(retain(Agency, Record))"
+    with pytest.raises(ValueError, match="only.*tdfol"):
+        routes.prepare_native_fragment(family="dcec", formula=formula,
+            expected_ast=expected_ast("dcec", formula), sorted_carriers=True)
+
+
+def test_native_tdfol_prints_explicit_object_binder_on_existing_carrier():
+    formula = "forall a:Object. O(File(a))"
+    ast = expected_ast("tdfol", formula)
+    result = routes.prepare_native_fragment(family="tdfol", formula=formula, expected_ast=ast)
+    assert expected_ast("tdfol", result["printed"]) == ast
+    assert "∀ v0 : Entity" in result["lean_body"]
+
+
 @pytest.mark.parametrize("family,formula", [
     ("fol", "O(retain(entity:record))"), ("fol", "G(retain(entity:record))"),
     ("deontic_fol", "G(O(retain(entity:record)))"),
@@ -195,6 +248,10 @@ def test_real_lake_build_legal_covers_all_supported_native_fixtures(tmp_path):
     for index, (family, formula) in enumerate(FIXTURES):
         result = routes.prepare_native_fragment(family=family, formula=formula, expected_ast=expected_ast(family, formula))
         lines.append(f"namespace Case{index}\n" + result["lean_body"] + f"\nend Case{index}")
+    for formula, sort, _ in SORTED_TDFOL_FIXTURES:
+        result = routes.prepare_native_fragment(family="tdfol", formula=formula,
+            expected_ast=expected_ast("tdfol", formula), sorted_carriers=True)
+        lines.append(f"namespace Sorted{sort}\n" + result["lean_body"] + f"\nend Sorted{sort}")
     # This model interprets permission and obligation differently. Compilation
     # must not silently identify modalities or assert their usual duality axioms.
     lines.append('''
@@ -213,6 +270,14 @@ example : Case2.formula_0 permitOnly 0 := by exact ⟨rfl, trivial⟩
 example : ¬ Case1.formula_0 permitOnly 0 := by
   intro h
   exact (by decide : ¬ (("deontic:O" : String) = "deontic:P")) h.1
+
+example (i : Interpretation (SortedTime.NativeSortedTDFOLEntity Unit Unit Unit Empty) Unit) :
+    SortedTime.formula_0 i 0 := fun _ due => nomatch due
+example (i : Interpretation (SortedEvent.NativeSortedTDFOLEntity Unit Unit Empty Unit) Unit) :
+    ¬ SortedEvent.formula_0 i 0 := by
+  intro holds
+  obtain ⟨event, _⟩ := holds ()
+  exact nomatch event
 ''')
     (tmp_path / "NativeFamilies.lean").write_text("\n".join(lines))
     (tmp_path / "lakefile.toml").write_text('name = "native_family_witness"\nversion = "0.1.0"\n[[lean_lib]]\nname = "legal"\nroots = ["NativeFamilies"]\n')

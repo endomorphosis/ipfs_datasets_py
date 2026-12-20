@@ -941,18 +941,18 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         if (official and old_context['availability'] == 'required_unavailable'
                 and choice.get('resolved_context_ref') != _ref(supplied)):
             _fail('official context resolution differs from signed declaration')
-        # Aligned source intake calls its unresolved requirement "definition".
-        # A resolved norm must name every definition selected by its typed uses.
         references = supplied['context_references']
+        selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
+            for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
+        # Aligned source intake calls its unresolved requirement "definition".
+        # Apply the same exact occurrence check to a definition's typed parents.
         aligned_definitions = set()
-        if not official and unit['kind'] == 'norm':
+        if not official and (unit['kind'] == 'norm' or selected_definitions):
             aligned_definitions = {(ref['record_kind'], ref['record_cid'])
                 for ref in references if ref['purpose'] == 'definition'}
         declared_definitions = {(ref['record_kind'], ref['record_cid'])
             for ref in references if ref['purpose'] == 'governing definition'}
         missing = old_context['missing_requirements']
-        selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
-            for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
         # A definition body can also have a replayed typed governing parent.
         # Reconcile its newly resolved definition context with that selection.
         resolves_official_definition = (official and (unit['kind'] == 'norm' or bool(selected_definitions))

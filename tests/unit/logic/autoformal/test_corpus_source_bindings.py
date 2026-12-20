@@ -1875,11 +1875,13 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     else:
         norm_fixture.reviewed_refresh_signed_preparation_v2(admission, case)
     unit_bindings = []
-    for ordinal, unit in enumerate(case["declaration"]["units"]):
+    for ordinal, (unit, prepared_unit) in enumerate(zip(
+        case["declaration"]["units"], case["preparation"]["units"], strict=True
+    )):
         selected = choices[ordinal]
         old_context = records[selected["context_ref"]["record_cid"]]
         assert old_context["availability"] == "required_unavailable"
-        governing_definitions = {use["definition_unit_id"] for use in case["declaration"]["definition_uses"]
+        governing_definitions = {use["definition_unit_id"] for use in prepared_unit["canonical_ir"]["definition_uses"]
                                  if use["use_unit_id"] == unit["unit_id"]}
         context = corpus_source.build_context_declaration(
             unit["occurrence"], expected_occurrence_cid=unit["occurrence"]["record_cid"],
@@ -1889,7 +1891,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
                  "record_kind": "source_occurrence", "purpose": requirement}
                 for requirement in old_context["missing_requirements"]
                 for other in case["declaration"]["units"]
-                if (requirement != "definition" or unit["kind"] != "norm"
+                if (requirement != "definition" or (unit["kind"] != "norm" and not governing_definitions)
                     or other["unit_id"] in governing_definitions)])
         group = binding_report["records"][ordinals[ordinal]]
         unit_bindings.append({
@@ -3033,6 +3035,72 @@ def test_aligned_norm_context_requires_selected_definition_occurrence(
         availability=context["availability"], reason=context["reason"], context_references=references)
     arguments["expected_unit_bindings_sha256"] = _lir02_commit(arguments["unit_bindings"])
 
+    with pytest.raises(ValueError, match="aligned definition context differs from selected typed definition occurrences"):
+        _lir02_prepare_mixed(owner, arguments)
+
+
+@pytest.fixture(scope="module")
+def lir02_nested_mixed_handoff_case(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+
+    return _lir02_complete_case(
+        tmp_path_factory.mktemp("lir02-nested-mixed-handoff"),
+        corpus_source_bindings,
+        mixed=True,
+        nested=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "offered_reference",
+    ["selected-parent", "other-norm", "extra-norm", "definition-version"],
+)
+def test_aligned_definition_body_context_requires_selected_parent_occurrence(
+    owner, lir02_nested_mixed_handoff_case, offered_reference
+):
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+
+    arguments = _lir02_arguments(lir02_nested_mixed_handoff_case)
+    dependent, parent, norm, _ = arguments["norm_preparation_inputs"]["declaration"]["units"]
+    link = arguments["unit_bindings"][0]
+    assert link["unit_id"] == dependent["unit_id"]
+    assert dependent["parent_unit_ids"] == [parent["unit_id"]]
+    prepared_units = lir02_nested_mixed_handoff_case["case"]["preparation"]["units"]
+    assert [
+        use["definition_unit_id"]
+        for use in prepared_units[0]["canonical_ir"]["definition_uses"]
+        if use["use_unit_id"] == dependent["unit_id"]
+    ] == [parent["unit_id"]]
+    context = link["context_declaration"]
+    references = [ref for ref in context["context_references"] if ref["purpose"] != "definition"]
+    candidates = {
+        "selected-parent": [(parent["occurrence"], "source_occurrence")],
+        "other-norm": [(norm["occurrence"], "source_occurrence")],
+        "extra-norm": [
+            (parent["occurrence"], "source_occurrence"),
+            (norm["occurrence"], "source_occurrence"),
+        ],
+        "definition-version": [(parent["source_version"], "source_version")],
+    }
+    references.extend(
+        {"record_cid": record["record_cid"], "record_kind": kind, "purpose": "definition"}
+        for record, kind in candidates[offered_reference]
+    )
+    link["context_declaration"] = corpus_source.build_context_declaration(
+        dependent["occurrence"],
+        expected_occurrence_cid=dependent["occurrence"]["record_cid"],
+        availability=context["availability"],
+        reason=context["reason"],
+        context_references=references,
+    )
+    arguments["expected_unit_bindings_sha256"] = _lir02_commit(arguments["unit_bindings"])
+
+    if offered_reference == "selected-parent":
+        prepared = _lir02_prepare_mixed(owner, arguments)
+        assert prepared["context_bindings"][0]["supplied_context_declaration"] == link["context_declaration"]
+        assert prepared["norm_preparation"]["units"] == prepared_units
+        assert prepared["semantic_use_eligible"] is prepared["governing_source_adoption_applied"] is False
+        return
     with pytest.raises(ValueError, match="aligned definition context differs from selected typed definition occurrences"):
         _lir02_prepare_mixed(owner, arguments)
 

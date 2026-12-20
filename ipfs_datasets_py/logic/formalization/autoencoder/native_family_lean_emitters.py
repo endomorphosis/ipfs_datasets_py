@@ -141,7 +141,7 @@ class FormulaRenderer:
         raise UnsupportedNativeLean('unsupported_native_formula:'+str(kind))
 
 
-def native_modal(payload,family):
+def native_modal(payload,family,*,sorted_carriers=False):
     """Reparse the original formula and require its qualified structure before lowering."""
     from ...autoformal import family_qualification as q
     from ...intent_ir.formalize.modal_projections import _ast
@@ -149,6 +149,9 @@ def native_modal(payload,family):
     values=payload.get('payload',{}).get('formulas') if payload.get('format') in ('native_tdfol_ast','native_dcec_ast') else None
     if values is None: values=[payload] if 'ast' in payload else []
     require(values,'native_formula_AST_required')
+    require(type(sorted_carriers) is bool and
+            (not sorted_carriers or family == 'tdfol' and len(values) == 1),
+            'sorted carriers require one exact native tdfol formula')
     declarations=[];operators=[]
     for index,row in enumerate(values):
         source=row['source']
@@ -163,6 +166,8 @@ def native_modal(payload,family):
                 raise UnsupportedNativeLean('native_DCEC_qualified_formula_shape_differs') from exc
             require(q._digest(native_shape)==validated['normalized_syntax_shape_sha256'],
                     'native_DCEC_qualified_formula_shape_differs')
+        if sorted_carriers:
+            return _native_sorted_tdfol_document(row['ast'])
         renderer=FormulaRenderer();expression=renderer.formula(row['ast'])
         declarations.append(f'def formula_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Nat → Prop := {expression}')
         operators.extend(renderer.operators)
@@ -429,6 +434,70 @@ SORTED_RELATIONAL_SORTS = ('Object', 'EventFrame', 'TimeFrame')
 SORTED_RELATIONAL_CARRIER = '''abbrev SortedRelationalEntity (Object EventFrame TimeFrame : Type) :=
   Sum Unit (Sum Object (Sum EventFrame TimeFrame))
 '''
+NATIVE_TDFOL_SORTS = ('Object', 'Agent', 'Event', 'Time')
+NATIVE_SORTED_TDFOL_PROFILE = 'tdfol-variables-four-sort-deontic/v1'
+
+
+def _native_sorted_tdfol_document(native_ast):
+    """Adapt the verified native AST to the existing sorted renderer."""
+    domains = {}
+    nodes = 0
+
+    def visit(node, scope, depth):
+        nonlocal nodes
+        nodes += 1
+        require(nodes <= 4096 and depth <= 64, 'bounded native sorted AST required')
+        kind = node['node_type']
+        if kind == 'QuantifiedFormula':
+            variable = node['variable']
+            sort = (variable['sort'] or {}).get('value')
+            require(sort in NATIVE_TDFOL_SORTS, 'explicit supported native binder sort required')
+            name = variable['name']
+            return {'node_type': kind, 'quantifier': {'value': node['quantifier']['value']},
+                    'variable': {'node_type': 'Variable', 'name': name, 'sort': sort},
+                    'formula': visit(node['formula'], {**scope, name: sort}, depth + 1)}
+        if kind == 'Predicate':
+            arguments = []
+            for term in node['arguments']:
+                require(term['node_type'] == 'Variable' and term['name'] in scope,
+                        'bound native variable required in sorted predicates')
+                name = term['name']
+                sort = scope[name]
+                require(term['sort'] is None or term['sort'] == {'enum': 'Sort', 'value': sort},
+                        'native sorted variable differs from its binder')
+                arguments.append({'node_type': 'Variable', 'name': name, 'sort': sort})
+            domain = tuple(argument['sort'] for argument in arguments)
+            name = node['name']
+            require(domains.setdefault(name, domain) == domain, 'ordered sorted predicate domain differs')
+            return {'node_type': 'AtomicFormula', 'name': name, 'arguments': arguments}
+        if kind == 'BinaryFormula':
+            return {'node_type': kind, 'operator': {'value': node['operator']['value']},
+                    'left': visit(node['left'], scope, depth + 1), 'right': visit(node['right'], scope, depth + 1)}
+        if kind == 'UnaryFormula':
+            return {'node_type': kind, 'operator': {'value': node['operator']['value']},
+                    'formula': visit(node['formula'], scope, depth + 1)}
+        if kind == 'DeonticFormula':
+            require(node['agent'] is None and node['context'] is None, 'unannotated sorted O/P/F required')
+            return {'node_type': kind, 'operator': {'value': node['operator']['value']}, 'agent': None,
+                    'context': None, 'formula': visit(node['formula'], scope, depth + 1)}
+        raise UnsupportedNativeLean('unsupported native sorted formula: ' + kind)
+
+    root = visit(native_ast, {}, 0)
+    renderer = SortedFormulaRenderer(domains, sorts=NATIVE_TDFOL_SORTS)
+    expression = renderer.formula(root)
+    require(renderer.used_predicates == domains.keys(), 'every sorted predicate must be used')
+    code = ('abbrev NativeSortedTDFOLEntity (Object Agent Event Time : Type) :=\n'
+            '  Sum Unit (Sum Object (Sum Agent (Sum Event Time)))\n\n'
+            'def formula_0 {Object Agent Event Time : Type} '
+            '(i : Interpretation (NativeSortedTDFOLEntity Object Agent Event Time) Unit) '
+            ': Nat → Prop := ' + expression + '\n')
+    return code, {'validator': 'strict_native_reparse_and_exact_AST', 'profile': NATIVE_SORTED_TDFOL_PROFILE,
+                  'operators': renderer.operators, 'predicate_sorts': {name: list(domain) for name, domain in domains.items()},
+                  'ambient_time': 'Nat',
+                  'assumptions': ['Object, Agent, Event and Time are independent arbitrary carriers and may be empty.',
+                                  'Predicate arguments use disjoint tags and retain argument order.',
+                                  'The declared Time sort is independent of the Nat evaluation clock.',
+                                  'O/P/F are interpretations without assumed modal axioms.']}
 
 
 def _sorted_relational_wire(value):
@@ -468,8 +537,10 @@ class SortedFormulaRenderer(FormulaRenderer):
     empty: the extra Unit tag realizes unused fields of the unchanged prelude.
     """
 
-    def __init__(self, predicate_sorts):
+    def __init__(self, predicate_sorts, *, sorts=SORTED_RELATIONAL_SORTS):
         super().__init__()
+        require(sorts in (SORTED_RELATIONAL_SORTS, NATIVE_TDFOL_SORTS), 'supported sorted carrier profile required')
+        self.sorts = sorts
         require(type(predicate_sorts) is dict and len(predicate_sorts) <= 64,
                 'bounded_sorted_predicate_signature_required')
         self.predicate_sorts = {}
@@ -478,18 +549,17 @@ class SortedFormulaRenderer(FormulaRenderer):
                     'bounded_sorted_predicate_name_required')
             string(name)
             require(type(domain) in (list, tuple) and 1 <= len(domain) <= 8
-                    and all(type(sort) is str and sort in SORTED_RELATIONAL_SORTS for sort in domain),
+                    and all(type(sort) is str and sort in self.sorts for sort in domain),
                     'closed_sorted_predicate_domain_required')
             self.predicate_sorts[name] = tuple(domain)
         self.bound_names = set()
         self.used_predicates = set()
 
-    @staticmethod
-    def _variable(node):
+    def _variable(self, node):
         require(type(node) is dict and set(node) == {'node_type', 'name', 'sort'}
                 and node['node_type'] == 'Variable' and type(node['name']) is str
                 and bool(node['name']) and len(node['name']) <= 64
-                and type(node['sort']) is str and node['sort'] in SORTED_RELATIONAL_SORTS,
+                and type(node['sort']) is str and node['sort'] in self.sorts,
                 'closed_sorted_variable_required')
         string(node['name'])
         return node['name'], node['sort']
@@ -505,11 +575,9 @@ class SortedFormulaRenderer(FormulaRenderer):
 
     def term(self, node, environment, depth=0):
         name, sort = self._raw_variable(node, environment, depth)
-        if sort == 'Object':
-            return '(Sum.inr (Sum.inl '+name+'))'
-        if sort == 'EventFrame':
-            return '(Sum.inr (Sum.inr (Sum.inl '+name+')))'
-        return '(Sum.inr (Sum.inr (Sum.inr '+name+')))'
+        index = self.sorts.index(sort)
+        tagged = '(Sum.inl ' + name + ')' if index < len(self.sorts) - 1 else name
+        return '(Sum.inr ' * (index + 1) + tagged + ')' * (index + 1)
 
     def formula(self, node, environment=None, depth=0):
         require(type(node) is dict and type(node.get('node_type')) is str,

@@ -108,18 +108,21 @@ def _print_dcec_literal_guard(node):
     return text
 
 
-def prepare_native_fragment(*, family, formula, expected_ast, dcec_literal_guard=False):
+def prepare_native_fragment(*, family, formula, expected_ast, dcec_literal_guard=False, sorted_carriers=False):
     """Check a caller's full native AST against strict original/printed parses.
 
     This result is a syntax and declared-structure receipt. It is not a learned
     decoder result, a legal-source join, or evidence of cross-family equivalence.
     The returned Lean body still needs an actual native Lake build.
+    Explicit sorted_carriers selects the TDFOL variables-only O/P/F fragment.
     """
     pins = producer_pins()
     if type(family) is not str or family not in _FAMILIES:
         raise ValueError("unsupported native fragment family")
     if type(dcec_literal_guard) is not bool or (dcec_literal_guard and family != "dcec"):
         raise ValueError("explicit DCEC literal guard selection required")
+    if type(sorted_carriers) is not bool or (sorted_carriers and family != "tdfol"):
+        raise ValueError("sorted carriers are supported only for native tdfol")
     if type(formula) is not str or not formula.strip() or len(formula.encode()) > 262144 or type(expected_ast) is not dict:
         raise ValueError("bounded formula and exact supplied native AST required")
     try:
@@ -139,15 +142,20 @@ def prepare_native_fragment(*, family, formula, expected_ast, dcec_literal_guard
             reparsed = dcec_integration.parse_dcec_string(printed)
         else:
             parsed = qualification._strict_tdfol(formula)[0]
-            printed = parsed.to_string()
+            printed = parsed.to_string(pretty=sorted_carriers)
             reparsed = qualification._strict_tdfol(printed)[0]
         ast, repeat_ast = modal_projections._ast(parsed), modal_projections._ast(reparsed)
+        if family != "dcec" and not sorted_carriers and ast != repeat_ast:
+            # The default compact printer omits binder annotations.
+            printed = parsed.to_string(pretty=True)
+            repeat_ast = modal_projections._ast(qualification._strict_tdfol(printed)[0])
         if ast != expected_ast or ast != repeat_ast:
             raise ValueError("full native AST differs from supplied AST or print/reparse")
         printed_syntax = qualification.validate_family_artifact(family, printed)
         if not printed_syntax["passed"]:
             raise ValueError("printed formula is outside its declared family")
-        code, details = emitter.native_modal({"source": formula, "ast": ast}, "dcec" if family == "dcec" else "tdfol")
+        code, details = emitter.native_modal({"source": formula, "ast": ast},
+            "dcec" if family == "dcec" else "tdfol", sorted_carriers=sorted_carriers)
     except (TypeError, KeyError, IndexError, dcec_integration.DCECParsingError) as error:
         raise ValueError("native fragment cannot be lowered losslessly") from error
     return {"schema": SCHEMA, "family": family, "formula": formula,
@@ -171,10 +179,12 @@ def capability_matrix():
             "fol": "Closed one-carrier quantified predicate/Boolean structure; no modalities.",
             "deontic_fol": "Same plus parameterized O/P/F; no temporal operators.",
             "temporal_fol": "Same plus unbounded discrete Nat temporal operators; no deontic operators.",
-            "tdfol": "Combined quantified/deontic/unbounded-temporal typed AST; annotations must survive exact parse/print/reparse.",
+            "tdfol": ("Combined quantified/deontic/unbounded-temporal typed AST with exact parse/print/reparse. "
+                "The explicit sorted_carriers profile supports bound Object, Agent, Event and Time variables in Boolean/O/P/F formulas."),
             "dcec": ("Ground Object predicate or O/P/F over it. Explicit dcec_literal_guard additionally "
                      "requires a single unary guard on a binary norm. Both use strict independent parses.")},
         "unsupported_routes": ["calendar_to_FOL_or_LTL_without_clock_translation", "bounded_native_temporal_annotations",
-            "multisorted_native_carriers", "free_native_variables", "DCEC_quantified_or_cognitive_or_event_semantics",
+            "multisorted_native_carriers_outside_sorted_tdfol_profile", "free_native_variables",
+            "DCEC_quantified_or_cognitive_or_event_semantics",
             "frame_logic_legal_translation", "transition_system_legal_translation", "higher_order_legal_translation"],
         "source_semantics_verified": False, "all_logic_families_supported": False}

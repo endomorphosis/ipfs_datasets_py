@@ -2608,3 +2608,47 @@ def test_external_alphanumeric_locators_keep_distinct_same_span_anchors(second_l
     assert complete_coverage["required_anchor_count"] == complete_coverage["matched_anchor_count"] == 2
     assert complete_coverage["required_anchor_coverage"] == complete_row.scores["citations"] == 1.0
     assert complete_row.accepted and external_benchmark_acceptance_consistent(complete_row.to_dict())
+
+
+@pytest.mark.parametrize("surface", ["paired-coverage", "split-manifest"])
+@pytest.mark.parametrize(("span", "valid"), [
+    pytest.param({"start": "0", "end": "+17"}, True, id="direct"),
+    pytest.param({"char_start": "0", "char_end": "+17"}, True, id="legacy"),
+    pytest.param({"start": "0", "char_end": "+17"}, True, id="direct-start"),
+    pytest.param({"char_start": "0", "end": "+17"}, True, id="direct-end"),
+    pytest.param({"char_start": False, "char_end": 17}, False, id="invalid-legacy-offset"),
+])
+def test_external_benchmark_preserves_legacy_physical_citation_range(surface, span, valid):
+    packet, control = _packets()
+    citation = replace(packet.citations[0], span=span)
+    enrolled = replace(packet, citations=(citation,))
+    declared = enrolled.to_dict()
+    assert declared["citations"][0]["span"] == span
+    selected = ExternalLegalExpertBenchmarkPacket.from_mapping(declared)
+    assert selected.digest == enrolled.digest == declared["packet_digest"]
+
+    if surface == "split-manifest":
+        if not valid:
+            with pytest.raises(ValueError, match="source span offsets must be nonnegative integers"):
+                external_benchmark_split_manifest([selected, control])
+            return
+        manifest = external_benchmark_split_manifest([selected, control])
+        selected_example = next(row for row in manifest.examples if row.sample_id == selected.packet_id)
+        assert selected_example.source_span_key == f"{selected.source_document_id or citation.source_id}:0:17"
+        assert manifest.assignments == {selected.packet_id: EXTERNAL_TEST_SPLIT, control.packet_id: EXTERNAL_TEST_SPLIT}
+        return
+
+    prediction = {**_prediction(selected), "packet_digest": selected.digest, "citations": [citation.to_dict()]}
+    report = evaluate_external_legal_expert_benchmark([selected, control], [prediction, _prediction(control)])
+    first, second = report.packet_results
+    assert report.accepted and first.scores["citations"] == second.scores["citations"] == 1.0
+    assert first.to_dict()["source_anchor_counts"] == {
+        "required_anchor_count": 1, "reference_span_count": int(valid), "matched_anchor_count": int(valid),
+    }
+    assert second.to_dict()["source_anchor_counts"] == {
+        "required_anchor_count": 1, "reference_span_count": 1, "matched_anchor_count": 0,
+    }
+    coverage = report.to_dict()["source_anchor_coverage"]
+    assert coverage["required_anchor_count"] == 2
+    assert coverage["reference_span_count"] == 1 + int(valid)
+    assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == int(valid) / 2

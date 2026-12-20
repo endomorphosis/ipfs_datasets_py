@@ -18155,3 +18155,31 @@ AArch64 Lean 4.34.1 case passed locally with one version query, two
 axiom-free compilations, and zero additional compiler calls during
 cache reuse and refusal. The Source lease and native processes closed.
 These authored checks leave independent statutory review pending.
+
+
+### Lean carrier sorts, aligned definition context and physical citation spans
+
+The native TDFOL route can explicitly opt in to distinct Object, Agent,
+Event and Time carriers for bound-variable predicates. It keeps the order
+and sorts of predicate arguments and refuses unsupported scope and sorts.
+The existing Object-only and DCEC routes remain available. Time quantifies
+over the declared carrier, independently of the interpretation clock.
+
+The pinned local Lean 4.34.1 binary verified six authored theorems about
+exact denotation, empty carriers and ordered arguments with no axiom
+dependencies. The existing Lake fixture also built the combined supported
+native families, now including both sorted TDFOL examples.
+
+Typed aligned definition bodies require precisely their selected
+definition-context occurrence. Citation coverage and split manifests
+preserve validated physical character ranges in benchmark provenance.
+
+The current-base software qualification passed 790 distinct
+cases across the route, benchmark and source-context checks.
+The evidence covers authored software and formal-semantics fixtures.
+
+A separate local CUDA check on the NVIDIA GB10 passed native BF16 matrix
+multiplication and backpropagation in the existing CUDA 13.0 environment.
+The managed decoder's binding-status check reported missing configuration
+before resource admission. Its next run needs the operator-selected
+validation binding and independent digest.

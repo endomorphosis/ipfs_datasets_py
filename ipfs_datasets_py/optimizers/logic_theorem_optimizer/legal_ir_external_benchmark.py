@@ -497,7 +497,7 @@ class ExternalLegalExpertBenchmarkPacket:
 
     def split_sample(self) -> Mapping[str, Any]:
         primary = self.citations[0]
-        span = primary.span
+        span = _mapping(primary.span)
         return {
             "citation": primary.citation,
             "citations": [citation.citation for citation in self.citations],
@@ -505,8 +505,8 @@ class ExternalLegalExpertBenchmarkPacket:
             "sample_id": self.packet_id,
             "source": "external_test",
             "source_document_id": self.source_document_id or primary.source_id,
-            "span_end": span.get("end") if isinstance(span, Mapping) else None,
-            "span_start": span.get("start") if isinstance(span, Mapping) else None,
+            "span_end": span.get("end", span.get("char_end")),
+            "span_start": span.get("start", span.get("char_start")),
             "statute_family": self.tags[0] if self.tags else "external_expert",
             "text": self.source_text,
         }
@@ -1112,9 +1112,7 @@ def _citation_score(
             try:
                 # Use the same coordinates as the enrolled split sample. A
                 # label or page alone cannot establish a bounded source range.
-                _, start, _, _ = _source_span({
-                    "span_start": span.get("start"), "span_end": span.get("end"),
-                })
+                _, start, _, _ = _source_span({"source_span": span})
             except ValueError:
                 continue
             if start is not None:
