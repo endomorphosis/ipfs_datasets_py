@@ -1771,7 +1771,8 @@ def current_mixed_source_handoff(tmp_path_factory):
 
 @pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
 @pytest.mark.parametrize("coordinates", ("exact", "shifted", "other_version", "reversed", "empty", "nonnumeric",
-                                          "document", "named", "grouping"))
+                                          "foreign_revision", "foreign_grouping_interval", "document", "named",
+                                          "grouping", "grouping_interval"))
 def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
         current_mixed_source_handoff, operation, coordinates):
     from dataclasses import replace
@@ -1791,16 +1792,37 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
     other_version = next((unit["source_version"]["record_cid"] for unit in declared.values()
                           if unit["source_version"]["record_cid"] != version), None)
     assert other_version is not None or coordinates != "other_version"
+    foreign_revision = None
+    if coordinates in {"foreign_revision", "foreign_grouping_interval"}:
+        from ipfs_datasets_py.logic.autoformal import corpus_source
+
+        source_version = unit["source_version"]
+        source_inputs = current["source_inputs"][unit["unit_id"]]
+        foreign = corpus_source.build_source_version(
+            source_id=source_version["source_id"],
+            release_id="fixture:another-source-release",
+            edition=source_version["edition"], provision_id=source_version["provision_id"],
+            expected_raw_sha256=source_version["raw_artifact"]["sha256"],
+            expected_extracted_sha256=source_version["extracted_view"]["sha256"],
+            extraction_profile=source_version["extracted_view"]["extraction_profile"],
+            normalization_profile=source_version["extracted_view"]["normalization_profile"],
+            media_type=source_version["raw_artifact"]["media_type"],
+            **source_inputs)
+        foreign_revision = foreign["record_cid"]
+        assert foreign_revision not in {value["source_version"]["record_cid"] for value in declared.values()}
     key = {
         "exact": f"{version}:{start}:{end}",
         "shifted": f"{version}:{start + 1}:{end + 1}",
         "other_version": f"{other_version}:{start}:{end}",
+        "foreign_revision": f"{foreign_revision}:{start}:{end}",
+        "foreign_grouping_interval": f"{foreign_revision}:external-group:{start}:{end}",
         "reversed": f"{version}:{end}:{start}",
         "empty": f"{version}:{start}:{start}",
         "nonnumeric": f"{version}:not-a-coordinate:{end}",
         "document": version,
         "named": f"{version}:fixture-named-span",
         "grouping": "fixture:external-grouping-key",
+        "grouping_interval": f"fixture:external-grouping-key:{start}:{end}",
     }[coordinates]
     original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
     offered = replace(original, examples=tuple(
@@ -1813,7 +1835,7 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
     def prepare():
         return owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
 
-    if coordinates in {"shifted", "other_version", "reversed", "empty", "nonnumeric"}:
+    if coordinates in {"shifted", "other_version", "foreign_revision", "reversed", "empty", "nonnumeric"}:
         with pytest.raises(owner.SourceSpanConsumerBindingError, match="split source coordinates differ"):
             prepare()
     else:

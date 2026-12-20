@@ -309,6 +309,46 @@ def _consume_rich(case, callback, *, queries=None, selections=None, version="v2"
         consumer=callback, **overrides)
 
 
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("exposure_role", ["selected", "governing_definition", "unselected"])
+def test_rich_context_dispatch_keeps_exposure_prose_in_custody(version, exposure_role):
+    import json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as bound
+
+    case = _reviewed_rich_case(version=version)
+    helper, _, _, _, rows, options, _, _, selections = case
+    chosen, = selections[0]["retrieved_ids"]
+    norm = next(row for row in rows if row["id"] == chosen)
+    definitions = {use["definition_unit_id"] for use in norm["canonical_ir"]["definition_uses"]
+                   if use["use_unit_id"] == norm["unit_id"]}
+    expanded = {row["id"] for row in rows if row["unit_id"] in definitions}
+    assert expanded
+    targets = {"selected": {chosen}, "governing_definition": expanded,
+               "unselected": {row["id"] for row in rows} - {chosen} - expanded}[exposure_role]
+    assert targets
+    sentinel = "Fictional heldout answer copied into an exposure note, outside the selected examples."
+    exposures = copy.deepcopy(options["exposure_records"])
+    for exposure in exposures:
+        if exposure["id"] in targets:
+            exposure["provenance_ref"] = sentinel
+    options = dict(options, exposure_records=exposures, expected_exposure_sha256=helper.digest(exposures))
+    prepare = getattr(bound, "prepare_reviewed_source_span_consumer_binding_" + version)
+    binding = prepare(rows, **options)
+    receipt = binding.receipt()
+    assert receipt["status"] == "ready" and sentinel in json.dumps(receipt)
+
+    observed = []
+    _consume_rich((*case[:5], options, binding, *case[7:]), observed.append, version=version)
+    payload, = observed
+    assert sentinel not in json.dumps(payload)
+    assert {row["id"] for row in payload["rows"][0]["examples"]} == {chosen} | expanded
+    assert payload["binding_receipt_sha256"] == helper.digest(receipt)
+    assert payload["binding_receipt_scope"] == "verified_training_binding_summary"
+    summary = payload["binding_receipt"]
+    assert summary["status"] == "ready" and summary["operation"] == "training"
+    assert summary["row_count"] == len(rows) and "rows" not in summary
+
+
 def test_rich_context_retains_full_reviewed_ast_sources_roles_and_governing_definition():
     case = _reviewed_rich_case()
     helper, _, _, _, rows, _, _, queries, selected = case
@@ -1954,7 +1994,8 @@ def test_source_bound_rich_training_replays_complete_current_examples(source_bou
         assert example["source_text"] == original["source_text"]
         assert example["source_link"] == original["canonical_ir"]["source_binding"]
     if version == "v3":
-        assert payload["binding_receipt"] == receipt
+        assert payload["binding_receipt_sha256"] == helper.digest(receipt)
+        assert all(value == receipt[key] for key, value in payload["binding_receipt"].items())
     else:
         component, = payload["component_receipts"]
         assert component["binding_receipt_sha256"] == helper.digest(receipt)

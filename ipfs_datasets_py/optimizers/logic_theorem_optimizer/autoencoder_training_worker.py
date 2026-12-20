@@ -1226,6 +1226,10 @@ def _reviewed_mixed_decoder_continuation_state(spec, registry, parent_reference,
                  and transition["current_training_binding_sha256"] == _digest(_json_bytes(binding)),
                  "closed persisted decoder stage continuation differs")
             prior_ref = asdict(CheckpointArtifact.from_dict(transition["parent_checkpoint_artifact"]))
+            # A later resume can use an immediate parent already on this stage.
+            if progress["optimizer_steps"] == offset + 1:
+                need(document["parent_checkpoint_sha256"] == prior_ref["sha256"],
+                     "first stage update checkpoint parent differs from its authenticated predecessor")
             prior = read_manifest(prior_ref)
             validate(prior, prior_ref, depth=depth+1)
             need(prior["training_binding"] is not None and offset == prior["progress"]["optimizer_steps"]

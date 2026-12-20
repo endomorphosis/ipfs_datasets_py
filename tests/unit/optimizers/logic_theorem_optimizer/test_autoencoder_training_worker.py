@@ -15726,6 +15726,79 @@ def test_reviewed_source_bound_v5_continuation_refuses_cross_domain_metadata(tmp
             parent, {"tokenizer_contract": parent["token_budgets"]["tokenizer_contract"]})
 
 
+@pytest.fixture(scope="module")
+def _reviewed_source_bound_stage_checkpoint_pair(tmp_path_factory):
+    from tests.unit.logic import test_autoformal_campaign_training_inputs as fixtures
+
+    directory = tmp_path_factory.mktemp("source-bound-stage-checkpoint-pair")
+    worker_directory = directory / "worker"
+    worker_directory.mkdir()
+    fixture = _complete_reviewed_worker_fixture(worker_directory, batch_size=2)
+    data = fixtures._reviewed_mixed_source_bound_cycle_fixture(directory)
+    data.kwargs["tokenizer"] = fixture.runtime.tokenizer
+    historical_stage = data.kwargs["stage_artifact"]
+    historical_binding = fixtures._source_bound_ancestry_prepare(data, historical_stage)
+    current_stage, exposure = fixtures._source_bound_ancestry_successor(
+        data, historical_stage, directory / "amended", readmission=False)
+    current_binding = fixtures._source_bound_ancestry_prepare(data, current_stage, exposures=exposure)
+    profile = worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CONTINUATION_PROFILE
+    admission_profile = data.options["admission_profile"]
+    pins = worker._reviewed_decoder_source_pins(admission_profile=admission_profile, source_bound=True)
+    initial_ref = fixture.payload["parent_checkpoint_artifact"]
+    initial_manifest = json.loads(Path(initial_ref["path"]).read_bytes())
+    historical = dict(initial_manifest, schema=worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
+        producer_pins=pins, training_binding=historical_binding, parent_checkpoint_sha256=initial_ref["sha256"],
+        progress={"epochs_completed": 0, "row_cursor": 2, "optimizer_steps": 1},
+        token_budgets={"max_source_tokens": data.kwargs["max_source_tokens"],
+            "max_target_tokens": data.kwargs["max_target_tokens"],
+            "tokenizer_contract": current_binding["tokenizer_contract"]})
+    historical_ref = _complete_reviewed_artifact(directory / "previous-stage.json", worker._json_bytes(historical))
+    options = dict(fixture.payload,
+        schema_version=worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_JOB_SCHEMA,
+        admission_profile=admission_profile, continuation_profile=profile, stage_artifact=current_stage,
+        expected_source_sha256=pins, expected_bound_component_inputs_sha256=data.bound_component_inputs_sha256,
+        split_config=data.options["split_config"], expected_split_config_sha256=data.options["expected_split_config_sha256"],
+        max_source_tokens=data.kwargs["max_source_tokens"], max_target_tokens=data.kwargs["max_target_tokens"],
+        parent_checkpoint_artifact=historical_ref)
+    spec = worker.TrainingJobSpec.from_dict(options)
+    state = worker._reviewed_mixed_decoder_continuation_state(
+        spec, data.registry, spec.parent_checkpoint_artifact, historical, current_binding)
+    assert state["stage_transition_performed"] is True
+    first = dict(historical, schema=worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CONTINUATION_CHECKPOINT_SCHEMA,
+        training_binding=current_binding, continuation_profile=profile,
+        stage_continuation=state["stage_continuation"], optimizer_step_offset=state["optimizer_step_offset"],
+        parent_checkpoint_sha256=historical_ref["sha256"],
+        progress={"epochs_completed": 0, "row_cursor": 2, "optimizer_steps": 2})
+    first_ref = _complete_reviewed_artifact(directory / "first-on-current-stage.json", worker._json_bytes(first))
+    return data.registry, options, first, first_ref
+
+
+@pytest.mark.parametrize("mode", ("first", "substituted-parent", "missing-parent", "later"))
+def test_reviewed_source_bound_v5_first_stage_update_retains_its_immediate_parent(
+        _reviewed_source_bound_stage_checkpoint_pair, tmp_path, mode):
+    registry, options, first, first_ref = _reviewed_source_bound_stage_checkpoint_pair
+    candidate = dict(first)
+    if mode == "substituted-parent":
+        candidate["parent_checkpoint_sha256"] = "f" * 64
+    elif mode == "missing-parent":
+        candidate["parent_checkpoint_sha256"] = None
+    elif mode == "later":
+        candidate["parent_checkpoint_sha256"] = first_ref["sha256"]
+        candidate["progress"] = {"epochs_completed": 1, "row_cursor": 0, "optimizer_steps": 3}
+    reference = _complete_reviewed_artifact(tmp_path / "selected-parent.json", worker._json_bytes(candidate))
+    spec = worker.TrainingJobSpec.from_dict(dict(options, parent_checkpoint_artifact=reference))
+    if mode in ("substituted-parent", "missing-parent"):
+        with pytest.raises(worker.TrainingJobValidationError, match="first stage update checkpoint parent differs"):
+            worker._reviewed_mixed_decoder_continuation_state(
+                spec, registry, spec.parent_checkpoint_artifact, candidate, candidate["training_binding"])
+    else:
+        state = worker._reviewed_mixed_decoder_continuation_state(
+            spec, registry, spec.parent_checkpoint_artifact, candidate, candidate["training_binding"])
+        assert state["progress"] == candidate["progress"]
+        assert state["optimizer_step_offset"] == first["optimizer_step_offset"]
+        assert state["stage_transition_performed"] is False
+
+
 @pytest.mark.slow
 def test_reviewed_source_bound_v5_persists_selected_miniature_successor():
     """Use the existing owner-selected fixture bounds to persist one successor step."""

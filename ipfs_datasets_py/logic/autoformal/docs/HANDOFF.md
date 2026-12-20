@@ -17785,3 +17785,34 @@ the positive-only control returned exact zero, and the device and
 scheduler leases released. The same run observed the CUDA process and
 available telemetry with the revised collector. Managed decoding and
 model fitting still require their existing runtime bindings.
+
+### Bind legal revisions to repair and training evidence
+
+The compiler diff reports a revised obligation when a retained ID changes
+actors, actions, objects, conditions, exceptions or modal polarity without
+establishing a scope direction. Typed and legacy spellings of the same
+modality are compared consistently. A repair packet uses the observed
+obligation ID and change kind, and an explicitly supplied change ID must
+match the current before-and-after pair and compiler epoch. An archived
+observation cannot hide a matching current receipt. Seventeen controls
+reproduced the problems on the published implementation. All 56
+local diff, compiler API and temporal controls passed after the correction.
+
+A reviewed split interval with an explicit source-version CID must belong
+to the admitted occurrence, including when the offered revision is outside
+the current component. Opaque grouping keys retain their existing use.
+Both false accepts reproduced on the baseline. All 42 signed fictional
+TRAIN and held-out binding controls passed.
+
+Rich-context callbacks receive the selected examples, a binding summary
+and the digest of the complete verified TRAIN receipt. Caller-authored
+exposure notes stay with the existing binding owner. The aggregate retains
+the same full-receipt commitment. Six regression cases reproduced the
+leak at the callback. All 77 owning tests and two evaluator tests passed.
+The reader verified unchanged pre-fix V2 and V3 retention artifacts.
+
+The first checkpoint on a revised training stage must name the prior-stage
+checkpoint authenticated by its continuation proof. Missing or substituted
+parents are refused before numerical checkpoint inspection. Later resumes
+on the same stage may name their own immediate predecessor. All 13 focused
+checkpoint cases passed on signed fictional inputs.

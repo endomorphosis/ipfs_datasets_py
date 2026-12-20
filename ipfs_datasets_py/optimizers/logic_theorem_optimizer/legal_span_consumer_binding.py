@@ -187,10 +187,20 @@ def _check_split_example_source(example, source_text, metadata, *, reviewed=Fals
 
 
 def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
-    """Check coordinates when a split key names an admitted source version."""
+    """Check explicit source-version intervals while preserving opaque grouping keys."""
     version, separator, suffix = example.source_span_key.partition(":")
     if version not in admitted_versions:
-        return True  # An opaque grouping key does not claim source coordinates.
+        interval = splits._source_interval(example.source_span_key)
+        if interval is None:
+            return True
+        from ipfs_datasets_py.logic.autoformal import corpus_contracts
+
+        try:
+            corpus_contracts.require_cid(interval[0], "split interval source version", codecs=("dag-json",))
+        except corpus_contracts.CorpusContractError:
+            return True
+        # A CID-qualified interval explicitly claims another source version.
+        return False
     if version != occurrence[0]:
         return False
     if separator and (not suffix or ":" in suffix):

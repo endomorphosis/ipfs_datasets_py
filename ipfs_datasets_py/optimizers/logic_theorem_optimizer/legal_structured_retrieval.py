@@ -843,6 +843,8 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
     is caller-supplied, not an authenticated ranking. Governing definitions are
     expanded from that same reviewed training component; no query target enters
     the interface. Every exposed example passes source/family/lineage exclusion.
+    Callback binding metadata is a summary and a digest of the complete current
+    receipt. Per-row exposure notes stay with the binding owner.
     Internal heldout callers supply the receipt from their own fresh canonical
     holdout replay, then compare the dependencies and source identities of both
     complete components before context dispatch.
@@ -972,9 +974,17 @@ def _consume_reviewed_contexts(binding, training_rows, *, split_manifest,
         for guard, value, label in zip(guards, originals, ("queries", "retrieval selections")):
             bound._check(guard, value, label)
         _require(pins == implementation_pin(), "rich-context implementation changed during construction")
+        # Exposure provenance is caller-authored text, including for unselected
+        # rows. Commit the full receipt without forwarding those notes.
+        receipt_summary = {key: receipt[key] for key in (
+            "schema", "profile", "operation", "status", "row_count", "ready_row_count",
+            "blocked_row_count", "training_mask", "evaluation_gold_mask",
+        )}
         payload = {"schema": (REVIEWED_CONTEXT_SCHEMA if _admission_version == "v2"
                              else REVIEWED_CONTEXT_V3_SCHEMA), "rows": result,
-            "training_index_sha256": index_sha, "binding_receipt": receipt,
+            "training_index_sha256": index_sha, "binding_receipt": receipt_summary,
+            "binding_receipt_scope": "verified_training_binding_summary",
+            "binding_receipt_sha256": bound._guard(receipt).sha256,
             "implementation": pins, "retrieval_role": REVIEWED_CONTEXT_ROLE,
             "examples_are_complete": True, "query_target_access": False,
             "inference_context_permission_verified": False, "ranking_authenticated": False,
@@ -1759,7 +1769,7 @@ def _prepare_reviewed_contexts_v4(*, schema, components, split_manifest, query_r
             rows.append(row)
         dependencies = [{"admission_id": identity,
             "dependency_manifest_sha256": payload.get("training_dependency_manifest_sha256"),
-            "binding_receipt_sha256": bound._guard(payload["binding_receipt"]).sha256}
+            "binding_receipt_sha256": payload["binding_receipt_sha256"]}
             for identity, payload in payloads]
         result = dict(schema=AGGREGATE_CONTEXT_V4_SCHEMA, profile=AGGREGATE_CONTEXT_V4_PROFILE,
             rows=rows, training_index_sha256=index_sha, component_receipts=dependencies,

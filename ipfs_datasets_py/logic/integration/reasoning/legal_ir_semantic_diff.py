@@ -40,6 +40,7 @@ class LegalIRSemanticChangeKind(str, Enum):
     OBLIGATION_REMOVED = "obligation_removed"
     OBLIGATION_NARROWED = "obligation_narrowed"
     OBLIGATION_BROADENED = "obligation_broadened"
+    OBLIGATION_REVISED = "obligation_revised"
     TEMPORALLY_SHIFTED = "temporally_shifted"
     CITATION_CHANGED = "citation_changed"
     AMBIGUITY_CHANGED = "ambiguity_changed"
@@ -559,6 +560,11 @@ def _diff_context(
     return {
         "amendment_ids": _changed_amendment_ids(before["amendments"], after["amendments"]),
         "changed_dimensions": changed_dimensions,
+        "comparison_versions_sha256": _stable_hash({
+            binding.dimension: {"before": binding.before, "after": binding.after}
+            for binding in version_bindings
+            if binding.dimension != LegalIRSemanticDiffDimension.AMENDMENT.value
+        }),
         "compiler_commits": tuple(
             item for item in _unique((before["compiler_commit"], after["compiler_commit"])) if item
         ),
@@ -615,7 +621,7 @@ def _obligation_changes(
     after_snapshot: Mapping[str, Any],
     *,
     context: Mapping[str, Any],
-    evidence_index: Mapping[str, Mapping[str, Any]],
+    evidence_index: Mapping[tuple[str, str, str], Sequence[Mapping[str, Any]]],
 ) -> list[LegalIRSemanticChange]:
     before = dict(before_snapshot["obligations"])
     after = dict(after_snapshot["obligations"])
@@ -672,10 +678,22 @@ def _changed_obligation_semantics(
     after: Mapping[str, Any],
     *,
     context: Mapping[str, Any],
-    evidence_index: Mapping[str, Mapping[str, Any]],
+    evidence_index: Mapping[tuple[str, str, str], Sequence[Mapping[str, Any]]],
 ) -> list[LegalIRSemanticChange]:
     changes: list[LegalIRSemanticChange] = []
     narrowed, broadened, scope_evidence = _scope_change(before, after)
+    if scope_evidence.get("revised_facets"):
+        changes.append(
+            _obligation_change(
+                kind=LegalIRSemanticChangeKind.OBLIGATION_REVISED.value,
+                target_id=target_id,
+                before=before,
+                after=after,
+                context=context,
+                evidence_index=evidence_index,
+                evidence=scope_evidence,
+            )
+        )
     if narrowed:
         changes.append(
             _obligation_change(
@@ -712,6 +730,7 @@ def _changed_obligation_semantics(
                 context=context,
                 evidence_index=evidence_index,
                 dimensions=(LegalIRSemanticDiffDimension.TEMPORAL_AUTHORITY.value,),
+                complete_obligations=(before, after),
                 regression=_explicit_regression(before, after),
             )
         )
@@ -725,6 +744,7 @@ def _changed_obligation_semantics(
                 context=context,
                 evidence_index=evidence_index,
                 dimensions=(LegalIRSemanticDiffDimension.CITATION.value,),
+                complete_obligations=(before, after),
                 regression=_explicit_regression(before, after),
             )
         )
@@ -738,6 +758,7 @@ def _changed_obligation_semantics(
                 context=context,
                 evidence_index=evidence_index,
                 dimensions=(LegalIRSemanticDiffDimension.AMBIGUITY.value,),
+                complete_obligations=(before, after),
                 regression=_ambiguity_regression(before, after),
             )
         )
@@ -751,6 +772,7 @@ def _changed_obligation_semantics(
                 context=context,
                 evidence_index=evidence_index,
                 dimensions=(LegalIRSemanticDiffDimension.PROOF.value,),
+                complete_obligations=(before, after),
                 regression=_proof_regression(before, after),
             )
         )
@@ -764,18 +786,33 @@ def _obligation_change(
     before: Mapping[str, Any],
     after: Mapping[str, Any],
     context: Mapping[str, Any],
-    evidence_index: Mapping[str, Mapping[str, Any]],
+    evidence_index: Mapping[tuple[str, str, str], Sequence[Mapping[str, Any]]],
     evidence: Mapping[str, Any] | None = None,
     dimensions: Sequence[str] = (),
     regression: bool = False,
+    complete_obligations: tuple[Mapping[str, Any], Mapping[str, Any]] | None = None,
 ) -> LegalIRSemanticChange:
+    obligations = (before, after) if complete_obligations is None else complete_obligations
+    comparison = {
+        "versions_sha256": context["comparison_versions_sha256"],
+        # Expose concise before/after facets without leaving the watched target
+        # or compiler epoch out of the identifier. Reviews are side evidence.
+        "obligations": [
+            {key: value for key, value in row.items() if key not in {"metadata", "raw"}}
+            for row in obligations
+        ],
+    }
+    change_id = _semantic_change_id(kind, target_id, "obligation", before, after, comparison=comparison)
     merged_evidence = dict(evidence or {})
     compiler_evidence = _matching_compiler_evidence(
         evidence_index,
+        change_id=change_id,
+        context=context,
         target_id=target_id,
         kind=kind,
-        before=before,
-        after=after,
+        before=obligations[0],
+        after=obligations[1],
+        require_scoped_attachment=complete_obligations is not None,
     )
     if compiler_evidence:
         merged_evidence["compiler_impact"] = compiler_evidence
@@ -813,7 +850,26 @@ def _obligation_change(
         impact_level=_impact_level(kind, final_regression, final_verified),
         regression=final_regression,
         verified_compiler_impact=final_verified,
+        change_id=change_id,
     )
+
+
+def _semantic_change_id(
+    kind: str, target_id: str, target_type: str, before: Mapping[str, Any], after: Mapping[str, Any],
+    *, comparison: Mapping[str, Any] | None = None,
+) -> str:
+    descriptor = {
+        "after": after,
+        "before": before,
+        "kind": kind,
+        "target_id": target_id,
+        "target_type": target_type,
+    }
+    if comparison is not None:
+        descriptor["comparison"] = comparison
+        descriptor["before"] = {key: value for key, value in before.items() if key not in {"metadata", "raw"}}
+        descriptor["after"] = {key: value for key, value in after.items() if key not in {"metadata", "raw"}}
+    return "lir-semantic-change-" + _stable_hash(descriptor)[:24]
 
 
 def _change(
@@ -832,16 +888,10 @@ def _change(
     impact_level: str = LegalIRSemanticImpactLevel.MEDIUM.value,
     regression: bool = False,
     verified_compiler_impact: bool = False,
+    change_id: str | None = None,
 ) -> LegalIRSemanticChange:
-    descriptor = {
-        "after": after,
-        "before": before,
-        "kind": kind,
-        "target_id": target_id,
-        "target_type": target_type,
-    }
     return LegalIRSemanticChange(
-        change_id="lir-semantic-change-" + _stable_hash(descriptor)[:24],
+        change_id=change_id or _semantic_change_id(kind, target_id, target_type, before, after),
         kind=kind,
         target_id=target_id,
         target_type=target_type,
@@ -922,6 +972,7 @@ def _amendment_impacts(
 
 def _codex_todo(change: LegalIRSemanticChange) -> LegalIRSemanticDiffCodexTodo:
     evidence = {
+        **_mapping(change.evidence.get("compiler_impact")),
         "change_id": change.change_id,
         "change_kind": change.kind,
         "compiler_commits": list(change.compiler_commits),
@@ -930,7 +981,6 @@ def _codex_todo(change: LegalIRSemanticChange) -> LegalIRSemanticDiffCodexTodo:
         "schema_versions": _json_value(change.schema_versions),
         "target_id": change.target_id,
         "verified_compiler_impact": change.verified_compiler_impact,
-        **_mapping(change.evidence.get("compiler_impact")),
     }
     owned_paths = tuple(
         _unique(
@@ -1227,24 +1277,30 @@ def _scope_change(
 
     narrowed = False
     broadened = False
-    if after_conditions > before_conditions or after_exceptions > before_exceptions:
-        narrowed = True
-    if after_conditions < before_conditions or after_exceptions < before_exceptions:
-        broadened = True
-    if before_subjects and after_subjects:
-        if after_subjects < before_subjects:
-            narrowed = True
-        if after_subjects > before_subjects:
-            broadened = True
-    if before_objects and after_objects:
-        if after_objects < before_objects:
-            narrowed = True
-        if after_objects > before_objects:
-            broadened = True
-    if after_strength < before_strength:
-        narrowed = True
-    if after_strength > before_strength:
-        broadened = True
+    revised = []
+    for facet, old, new in (
+        ("conditions", before_conditions, after_conditions),
+        ("exceptions", before_exceptions, after_exceptions),
+        ("subject", before_subjects, after_subjects),
+        ("object", before_objects, after_objects),
+    ):
+        if old == new:
+            continue
+        restrains_scope = facet in {"conditions", "exceptions"}
+        if (old - new and new - old) or (not restrains_scope and not (old and new)):
+            revised.append(facet)
+        else:
+            narrowed |= (new > old) if restrains_scope else (new < old)
+            broadened |= (new < old) if restrains_scope else (new > old)
+    if before.get("action") != after.get("action"):
+        revised.append("action")
+    if before.get("operator") != after.get("operator"):
+        if 0 < before_strength < 4 and 0 < after_strength < 4:
+            narrowed |= after_strength < before_strength
+            broadened |= after_strength > before_strength
+        elif before_strength != after_strength or not before_strength:
+            # Opposite polarity or unknown modality has no supported scope order.
+            revised.append("operator")
 
     return (
         narrowed,
@@ -1260,6 +1316,7 @@ def _scope_change(
             "before_operator_strength": before_strength,
             "before_objects": sorted(before_objects),
             "before_subjects": sorted(before_subjects),
+            **({"revised_facets": sorted(revised)} if revised else {}),
         },
     )
 
@@ -1280,18 +1337,28 @@ def _deontic_operator(row: Mapping[str, Any]) -> str:
 def _operator_strength(value: Any) -> int:
     operator = _atom(value, fallback="")
     strengths = {
-        "": 0,
+        "p": 1,
         "may": 1,
+        "allowed": 1,
+        "permission": 1,
+        "permitted": 1,
         "should": 2,
+        "o": 3,
         "shall": 3,
         "must": 3,
         "required": 3,
+        "duty": 3,
+        "mandatory": 3,
+        "obligation": 3,
+        "f": 4,
         "shall_not": 4,
         "must_not": 4,
         "may_not": 4,
+        "forbidden": 4,
         "prohibited": 4,
+        "prohibition": 4,
     }
-    return strengths.get(operator, 2 if operator else 0)
+    return strengths.get(operator, 0)
 
 
 def _constraint_terms(row: Mapping[str, Any]) -> tuple[str, ...]:
@@ -1478,46 +1545,68 @@ def _compiler_dimension_changed(context: Mapping[str, Any]) -> bool:
     )
 
 
-def _compiler_impact_evidence_index(value: Any) -> dict[str, dict[str, Any]]:
+def _compiler_impact_evidence_index(value: Any) -> dict[tuple[str, str, str], list[dict[str, Any]]]:
     rows = []
     if isinstance(value, Mapping):
         explicit = value.get("compiler_impact_evidence") or value.get("evidence")
         if explicit is not None:
             rows = [_mapping(item) for item in _sequence(explicit)]
-        elif any(key in value for key in ("target_id", "change_kind", "verified")):
+        elif any(key in value for key in ("target_id", "change_kind", "change_id", "verified")):
             rows = [_mapping(value)]
         else:
             rows = [_mapping(item) for item in value.values()]
     else:
         rows = [_mapping(item) for item in _sequence(value)]
-    index: dict[str, dict[str, Any]] = {}
+    index: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for row in rows:
         if not row:
             continue
-        target = str(
-            row.get("target_id") or row.get("obligation_id") or row.get("change_id") or "*"
-        )
+        change_id = str(row.get("change_id") or "*")
+        target = str(row.get("target_id") or row.get("obligation_id") or "*")
         kind = str(row.get("change_kind") or row.get("kind") or "*")
-        index[f"{target}|{kind}"] = row
-        index.setdefault(f"{target}|*", row)
-        index.setdefault(f"*|{kind}", row)
+        index.setdefault((change_id, target, kind), []).append(row)
     return index
 
 
 def _matching_compiler_evidence(
-    index: Mapping[str, Mapping[str, Any]],
+    index: Mapping[tuple[str, str, str], Sequence[Mapping[str, Any]]],
     *,
+    change_id: str,
+    context: Mapping[str, Any],
     target_id: str,
     kind: str,
     before: Mapping[str, Any],
     after: Mapping[str, Any],
+    require_scoped_attachment: bool,
 ) -> dict[str, Any]:
-    for key in (f"{target_id}|{kind}", f"{target_id}|*", f"*|{kind}", "*|*"):
-        if key in index:
-            return dict(index[key])
+    def matches_epoch(evidence: Mapping[str, Any]) -> bool:
+        return all(
+            key not in evidence or _json_value(evidence[key]) == _json_value(context.get(key))
+            for key in ("compiler_commits", "schema_versions", "learned_guidance_states")
+        )
+
+    for selected_change in (change_id, "*"):
+        for target, selected_kind in ((target_id, kind), (target_id, "*"), ("*", kind), ("*", "*")):
+            key = (selected_change, target, selected_kind)
+            for evidence in reversed(index.get(key, ())):
+                if matches_epoch(evidence):
+                    return dict(evidence)
     for source in (_mapping(before.get("metadata")), _mapping(after.get("metadata"))):
         evidence = _mapping(source.get("compiler_impact") or source.get("compiler_impact_evidence"))
-        if evidence:
+        attached_id = evidence.get("change_id") or "*"
+        attached_target = evidence.get("target_id") or evidence.get("obligation_id") or "*"
+        attached_kind = evidence.get("change_kind") or evidence.get("kind") or "*"
+        # Legacy row-level annotations cannot attest every projected facet.
+        if (require_scoped_attachment and attached_id != change_id
+                and (attached_target, attached_kind) != (target_id, kind)):
+            continue
+        if (
+            evidence
+            and attached_id in (change_id, "*")
+            and attached_target in (target_id, "*")
+            and attached_kind in (kind, "*")
+            and matches_epoch(evidence)
+        ):
             return evidence
     return {}
 
@@ -1564,6 +1653,7 @@ def _impact_level(kind: str, regression: bool, verified: bool) -> str:
     if kind in {
         LegalIRSemanticChangeKind.OBLIGATION_NARROWED.value,
         LegalIRSemanticChangeKind.OBLIGATION_BROADENED.value,
+        LegalIRSemanticChangeKind.OBLIGATION_REVISED.value,
         LegalIRSemanticChangeKind.TEMPORALLY_SHIFTED.value,
     }:
         return LegalIRSemanticImpactLevel.MEDIUM.value
