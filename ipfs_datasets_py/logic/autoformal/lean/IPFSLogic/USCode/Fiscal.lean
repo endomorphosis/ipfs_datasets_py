@@ -171,15 +171,27 @@ private def decimal (xs : Octets) : Option Nat :=
 
 private def readFields (s : Octets) : Option Clause := do
   guard (s.length ≤ 512)
-  let 46 :: rest := s.reverse | none
-  let [left, right] := rest.reverse.splitOn 36 | none
-  let [(plural, hereby)] :=
-    [(true,true), (true,false), (false,true), (false,false)].filter
-      (fun p => let words := opening p.1 p.2; words == left.take words.length) | none
-  let 32 :: preRev := (left.drop (opening plural hereby).length).reverse | none
-  let amount :: prep :: each :: ofToken :: fiscal :: years ::
-      fromYear :: link :: toYear :: tail := right.splitOn 32 | none
-  guard ([each, ofToken, fiscal, years] == (bytes "each of fiscal years").splitOn 32)
+  let rev := s.reverse
+  guard (rev.head? == some 46)
+  let parts := rev.tail.reverse.splitOn 36
+  guard (parts.length == 2)
+  let left ← parts.head?
+  let right ← parts.tail.head?
+  let headers := [(true,true), (true,false), (false,true), (false,false)].filter
+    (fun p => let words := opening p.1 p.2; words == left.take words.length)
+  guard (headers.length == 1)
+  let (plural, hereby) ← headers.head?
+  let prefixRev := (left.drop (opening plural hereby).length).reverse
+  guard (prefixRev.head? == some 32)
+  let preRev := prefixRev.tail
+  let fields := right.splitOn 32
+  let amount ← fields.head?
+  let prep ← (fields.drop 1).head?
+  guard ((fields.drop 2).take 4 == (bytes "each of fiscal years").splitOn 32)
+  let fromYear ← (fields.drop 6).head?
+  let link ← (fields.drop 7).head?
+  let toYear ← (fields.drop 8).head?
+  let tail := fields.drop 9
   let dollars ← decimal (amount.filter (· != 44))
   let first ← decimal fromYear
   let last ← decimal toYear

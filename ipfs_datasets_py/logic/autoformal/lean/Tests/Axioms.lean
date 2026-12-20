@@ -2570,3 +2570,69 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.USCode.Construction.Policy.Rollout.masked
 #print axioms IPFSLogic.USCode.Construction.Policy.Rollout.forward
 #print axioms IPFSLogic.USCode.Construction.Policy.Rollout.inverse
+#print axioms IPFSLogic.USCode.Fiscal.parse
+#print axioms IPFSLogic.USCode.Readers.Reader
+#print axioms IPFSLogic.USCode.Readers.inventory
+#print axioms IPFSLogic.USCode.Readers.present
+#print axioms IPFSLogic.USCode.Readers.Reader.tag
+#print axioms IPFSLogic.USCode.Readers.find
+#print axioms IPFSLogic.USCode.Readers.identifies
+#print axioms IPFSLogic.USCode.Readers.distinct
+#print axioms IPFSLogic.USCode.Readers.mutualCheck
+#print axioms IPFSLogic.USCode.Readers.flag
+#print axioms IPFSLogic.USCode.Readers.marked
+#print axioms IPFSLogic.USCode.Readers.split
+#print axioms IPFSLogic.USCode.Readers.retains
+#print axioms IPFSLogic.USCode.Readers.literal
+#print axioms IPFSLogic.USCode.Readers.active
+#print axioms IPFSLogic.USCode.Readers.placement
+#print axioms IPFSLogic.USCode.Readers.placements
+#print axioms IPFSLogic.USCode.Readers.recipient
+#print axioms IPFSLogic.USCode.Readers.recipients
+#print axioms IPFSLogic.USCode.Readers.number
+#print axioms IPFSLogic.USCode.Readers.finance
+#print axioms IPFSLogic.USCode.Readers.unflag
+#print axioms IPFSLogic.USCode.Readers.fiscalText
+#print axioms IPFSLogic.USCode.Readers.funding
+#print axioms IPFSLogic.USCode.Readers.Reader.codec
+#print axioms IPFSLogic.USCode.Readers.Candidate
+#print axioms IPFSLogic.USCode.Readers.recover
+#print axioms IPFSLogic.USCode.Readers.collect
+#print axioms IPFSLogic.USCode.Readers.choices
+#print axioms IPFSLogic.USCode.Readers.sound
+#print axioms IPFSLogic.USCode.Readers.completeAt
+#print axioms IPFSLogic.USCode.Readers.exact_set
+#print axioms IPFSLogic.USCode.Readers.identifies_text
+#print axioms IPFSLogic.USCode.Readers.functional
+#print axioms IPFSLogic.USCode.Readers.alone
+#print axioms IPFSLogic.USCode.Readers.agrees
+#print axioms IPFSLogic.USCode.Readers.abstains
+
+section ReaderChecks
+open IPFSLogic.USCode.Readers (choices recover alone)
+open IPFSLogic.USCode.Surface (w)
+#guard ((choices (w "The program shall be known as the “Manufacturing Engineering Education Program”.")).map (fun p => p.reader.tag)) == ["modal","designation"]
+#guard ((choices (w "Nothing in this section shall be construed to prohibit filing.")).map (fun p => p.reader.tag)) == ["construction"]
+#guard ((choices (w "The board shall send records.")).map (fun p => p.reader.tag)) == ["modal","ground"]
+#guard ((choices (w "The owner may file a report and the board shall send records.")).map (fun p => p.reader.tag)) == ["coordinated"]
+#guard ((choices (w "The device is a tool.")).map (fun p => p.reader.tag)) == ["predication"]
+#guard ((choices (w "The applicant is eligible.")).map (fun p => p.reader.tag)) == ["predication"]
+#guard ((choices (w "“part” includes disk and sleeve.")).map (fun p => p.reader.tag)) == ["definition","compoundDefinition"]
+#guard ((choices (w "“part” means disk.")).map (fun p => p.reader.tag)) == ["definition"]
+#guard ((choices (w "A statement is made.")).map (fun p => p.reader.tag)) == ["predication"]
+#guard ((choices (w "The inspector shall inspect the record.")).map (fun p => p.reader.tag)) == ["modal","ground"]
+#guard ((choices (w "There is authorized to be appropriated $1,000 for each of fiscal years 2000 through 2002.")).map (fun p => p.reader.tag)) == ["status","appropriation"]
+#guard ((choices (w "The payment must be timely.")).map (fun p => p.reader.tag)) == ["modal"]
+#guard ((choices (w "The officer shall file and shall notify.")).map (fun p => p.reader.tag)) == ["coordinated"]
+#guard ((choices (w "The owner is entitled to payment.")).map (fun p => p.reader.tag)) == ["status"]
+#guard ((choices (w "A")).map (fun p => p.reader.tag)) == ([] : List String)
+#guard (alone (w "The board shall send records.")).isNone
+#guard (alone (w "“part” includes disk and sleeve.")).isNone
+#guard (alone (w "Nothing in this section shall be construed to prohibit filing.")).isSome
+#guard recover ⟨.appropriation, w "F1\t0\t0\tabsent\tabsent\t1000\t1\t2000\tthrough\t2002"⟩ ==
+  some (w "There is authorized to be appropriated $1,000 for each of fiscal years 2000 through 2002.")
+#guard (recover ⟨.appropriation, w "F1\t0\t0\tabsent\tabsent\t01000\t1\t2000\tthrough\t2002"⟩).isNone
+#guard (recover ⟨.appropriation, w "F1\t0\t0\tabsent\tabsent\t1000\t1\t2002\tthrough\t2000"⟩).isNone
+#guard (recover ⟨.appropriation, w "F1\t0\t0\tabsent\tabsent\t1000\t1\t2000\tthrough\t2002\t"⟩).isNone
+#guard (recover ⟨.ground, w "9\tO \"The board\" \"send\" \"records\""⟩).isNone
+end ReaderChecks

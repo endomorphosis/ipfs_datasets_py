@@ -1685,6 +1685,70 @@ cycle tools used the 0.8.0 project. The 0.9.0 library audit also
 checks the proof declarations. The tool is preserved separately.
 It does not repeat the training or change the checkpoint identities.
 
+## Keep every reversible reading of a passage
+
+[Readers.lean](../../lean/IPFSLogic/USCode/Readers.lean) tries ten
+grammars on the same UTF-8 bytes. When a sentence fits two grammars,
+both results survive. For example, `The board shall send records.`
+has a modal reading and a ground reading. A decoder that chooses the
+first one will never see the second. `alone` refuses this case.
+
+Run the following in the Lean package with new output paths.
+
+```sh
+lake build IPFSLogic.USCode.Readers
+printf '%s' 'The board shall send records.' > example.bin
+lake env lean --run Tools/InspectReaders.lean scan example.bin results.bin
+printf '%s\0%b' ground '1\tO "The board" "send" "records"' > choice.bin
+lake env lean --run Tools/InspectReaders.lean invert choice.bin recovered.bin
+cmp example.bin recovered.bin
+```
+
+Use NUL between fields, with no extra separator. A scan takes one
+field per passage. The result gives a decimal count followed by that
+many reader and term pairs. Inputs above 8,300 bytes receive
+`oversize` instead. To invert, pass just the pairs and preserve their
+order. The inverse returns one passage per pair. It rejects incomplete
+pairs, unknown names and malformed terms. Keep the occurrence ID and
+the release digest outside the inverse so they can be checked later.
+The tool accepts up to 4 MiB and 40,000 input fields per invocation.
+Terms may include tabs or other internal delimiters.
+
+The `exact_set` theorem states that a candidate occurs in a scan if
+and only if inversion reconstructs the scanned bytes. Within a reader
+the candidate is unique. These results concern normalized passage
+text. They do not resolve competing readings or reconstruct the XML.
+The fiscal term begins with `F1` and encodes number agreement,
+the presence of *hereby*, recipient, purpose placement and content,
+amount, the optional *for*, first year, connector and last year.
+An amount with a redundant leading zero fails the canonical check.
+
+### Recheck the earlier open addresses
+
+Use the [119-102 source](https://uscode.house.gov/download/119-102.html)
+and retain the previous open list. Its 17,577 addresses have list
+digest `fd2914a6d7123076ccd0b0fab5ca3ca44add98aa8b50f289291b27f52ff3aeb5`.
+Resolve member, block and piece together. Never merge rows on equal
+text. The five consecutive scans ended at offsets 1,024, 5,120, 9,216,
+13,312 and 17,577. A separate process inverted each candidate with
+the original text withheld.
+
+| Outcome | Sentences | Fragments |
+| --- | ---: | ---: |
+| One reader | 691 | 776 |
+| Competing readers | 42 | 99 |
+| No reader | 9,351 | 6,615 |
+| Oversize | 0 | 3 |
+
+The 1,608 matching addresses yielded 1,749 terms. Every term recovered
+its passage exactly. Only 23 had one reader, a single complete sentence
+and no representation, context or markup warning under the earlier
+construction filter. Of these, 19 were predications and four were
+modal clauses. The construction term at `usc42.xml:72513:0` is the
+earlier representation-flagged result and stays on hold. Do not
+add this diagnostic to the seven indexes, treat a round trip as
+review, or derive a proof reward from it.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
