@@ -17074,3 +17074,17 @@ passed. The initial 24 baseline fixture errors and their corrected issuance,
 archive and consumer checks remain linked in the [qualification](/home/barberb/codex-recovery/2026-12-16/phase2367-replay-scope-feedback-Ya72UwAq/qualification.json).
 These checks use fictional inputs. Actual statutory admission still requires
 independent substantive review.
+
+### CUDA execution in isolated LegalIR worktrees
+
+The hyperparameter CLI uses the launcher interpreter for trial workers when
+the checkout has no dedicated CUDA environment. Explicit trial interpreters
+and existing checkout CUDA environments retain precedence. The established
+CUDA preflight and child device requirement still gate training. The same
+18 local cases went from 17 passes to 18.
+
+Separately, the current compact T5 decoder used the NVIDIA GB10 under an
+existing CUDA evaluation lease. Its retained fictional-fixture checkpoint
+matched the top token at all 54 checked prefixes, with 31 batched forward
+calls instead of 54 singleton calls. The lease closed and live GPU tensor
+allocations returned to zero. This comparison measured fixed-prefix inference.
