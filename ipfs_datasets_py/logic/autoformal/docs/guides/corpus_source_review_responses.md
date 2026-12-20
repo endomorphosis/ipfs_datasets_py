@@ -209,6 +209,11 @@ Save the `assess-official-source-response-files --output-format
 adjudication-source-inputs` export and its `output_sha256`. For the
 next step, use the same CLI with `assess-official-source-adjudications`.
 
+Use `--include-response-readiness` to check the handoff before adjudication.
+The summary compares supplied dependency evidence with the replayed source
+manifest. Conflicting bytes block readiness even when the selected observation
+digests and reviewer returns authenticate.
+
 - Supply the retained export as `--source-replay` with its exact
   `--source-replay-sha256`.
 - Encode a mapping with `adjudication_registry`, `adjudication_policy` and

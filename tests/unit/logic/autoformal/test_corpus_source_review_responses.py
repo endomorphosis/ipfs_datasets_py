@@ -2423,6 +2423,8 @@ def test_official_v2_typed_responses_replay_from_pinned_files(
     ("complete", "complete_authenticated_answers", True, 0),
     ("complete-selected-trust", "complete_authenticated_answers", True, 0),
     ("stale-observations", "complete_authenticated_answers", False, 0),
+    ("matching-dependency-evidence", "complete_authenticated_answers", True, 0),
+    ("conflicting-dependency-evidence", "complete_authenticated_answers", False, 0),
 ])
 def test_official_file_assessment_opt_in_reports_source_response_readiness(
     owner, official_v2_signed_typed_data, tmp_path, case, status, dependencies_current, returncode,
@@ -2448,7 +2450,10 @@ def test_official_file_assessment_opt_in_reports_source_response_readiness(
             group["reviews"].append(review)
 
     trust_mode = (
-        "external_pinned_trust" if case in {"complete-selected-trust", "stale-observations"}
+        "external_pinned_trust" if case in {
+            "complete-selected-trust", "stale-observations",
+            "matching-dependency-evidence", "conflicting-dependency-evidence",
+        }
         else "synthetic_fixture"
     )
     data = signed_typed_case(
@@ -2460,6 +2465,15 @@ def test_official_file_assessment_opt_in_reports_source_response_readiness(
     if case == "stale-observations":
         stale_id = preparation["subjects"][0]["required_dependency_ids"][0]
         data["groups"][0]["observed_artifact_sha256s"][stale_id] = None
+    if case in {"matching-dependency-evidence", "conflicting-dependency-evidence"}:
+        occurrence = preparation["requests"][0]["source_occurrence"]
+        dependency_id = occurrence["record_cid"]
+        exact_bytes = canonical_dag_json_bytes(occurrence)
+        group = data["groups"][0]
+        assert group["observed_artifact_sha256s"][dependency_id] == sha(exact_bytes)
+        group["evidence_artifacts"][dependency_id] = (
+            exact_bytes + b" " if case == "conflicting-dependency-evidence" else exact_bytes
+        )
 
     custody = tmp_path / "custody"
     retained = [] if case == "pending" else range(len(data["groups"]))
@@ -2496,7 +2510,9 @@ def test_official_file_assessment_opt_in_reports_source_response_readiness(
         "source_dependencies_current_under_selected_observations": dependencies_current,
         "source_adjudication_pending": True,
         "source_review_trust_mode": trust_mode,
-        "complete_source_adjudication_inputs_ready": case == "complete-selected-trust",
+        "complete_source_adjudication_inputs_ready": case in {
+            "complete-selected-trust", "matching-dependency-evidence",
+        },
     }
     raw = output.read_bytes()
     if legacy_summary is not None:

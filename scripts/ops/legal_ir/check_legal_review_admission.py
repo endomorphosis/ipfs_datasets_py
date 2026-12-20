@@ -510,8 +510,10 @@ def _collect_official_response_files(preparation, manifest, directory):
     return groups, bindings
 
 
-def _source_response_readiness(report):
+def _source_response_readiness(report, dependency_manifests):
     """Summarize typed answer coverage independently of downstream decisions."""
+    from ipfs_datasets_py.logic.autoformal import corpus_source_adjudication
+
     counts = report["manifest"]["counts"]
     if counts["authenticated_typed_responses"] != counts["responses"]:
         status = "unauthenticated_returns"
@@ -533,7 +535,10 @@ def _source_response_readiness(report):
     assessments = [group["raw_source_assessment_record"]["assessment"] for group in report["records"]]
     dependencies_current = bool(assessments) and all(
         "required_dependency_closure_not_current" not in assessment["blockers"]
-        for assessment in assessments
+        and not corpus_source_adjudication._dependency_evidence_differs(
+            manifest, assessment["evidence_artifact_sha256s"]
+        )
+        for assessment, manifest in zip(assessments, dependency_manifests, strict=True)
     )
     # Every group in this assessment uses the same selected source registry.
     trust_mode = assessments[0]["trust_mode"] if assessments else None
@@ -636,7 +641,9 @@ def _assess_official_source_response_files(argv):
     if args.output_format == "adjudication-source-inputs":
         summary["output_sha256"] = sha256(payload).hexdigest()
     if args.include_response_readiness:
-        summary["source_response_readiness"] = _source_response_readiness(report)
+        summary["source_response_readiness"] = _source_response_readiness(
+            report, preparation["dependency_manifests"]
+        )
     print(json.dumps(summary))
     return int(counts["authenticated_typed_responses"] != counts["responses"])
 

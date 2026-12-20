@@ -871,3 +871,35 @@ def test_saved_cycle_timing_preserves_producer_rounding(elapsed):
         summary["latest_cycle_seconds"] = seconds
     result = build_cycle_throughput_baseline(summaries, cache_state="cold")
     assert CycleThroughputBaseline.from_dict(result.to_dict()).to_dict() == result.to_dict()
+
+
+@pytest.mark.parametrize(("first_span", "second_span", "second_declared", "total", "observed"), [
+    pytest.param(3.0, 2.0, None, 5.0, True, id="both-spans"),
+    pytest.param(3.0, None, 0.0, 3.0, True, id="explicit-zero"),
+    pytest.param(None, None, None, 0.0, False, id="legacy-both-absent"),
+    pytest.param(3.0, None, None, None, False, id="missing-second"),
+    pytest.param(3.0, 2.0, False, None, False, id="invalid-second-declaration"),
+    pytest.param(None, None, 0.0, None, False, id="zero-must-not-cover-first"),
+])
+def test_repeat_inference_timing_requires_observation_on_every_cycle(
+    first_span, second_span, second_declared, total, observed,
+):
+    first, second = _summary("cold"), _summary("cold")
+    for summary, seconds in ((first, first_span), (second, second_span)):
+        history = summary["runtime_telemetry"]["spans"]
+        history[:] = [span for span in history if span["phase"] != "leanstral_inference"]
+        if seconds is not None:
+            history.append({"phase": "leanstral_inference", "duration_seconds": seconds})
+    if second_declared is not None:
+        second["leanstral"]["leanstral_inference_seconds"] = second_declared
+
+    baseline = build_cycle_throughput_baseline([first, second], cache_state="cold")
+    assert baseline.complete
+    lane = baseline.measurements["lanes"]["leanstral"]
+    assert lane["inference_seconds"] == total
+    assert lane["inference_seconds_observed"] is observed
+    assert lane["request_count"] == 4
+    phase = baseline.measurements["phases"]["leanstral_inference"]
+    assert phase["span_count"] == sum(value is not None for value in (first_span, second_span))
+    assert phase["duration_seconds"] == (first_span or 0) + (second_span or 0)
+    assert CycleThroughputBaseline.from_dict(baseline.to_dict()).to_dict() == baseline.to_dict()

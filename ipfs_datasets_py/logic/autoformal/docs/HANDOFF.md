@@ -18294,3 +18294,22 @@ The row score and saved semantic minimum must equal the minimum of those
 facets. This also checks rows without accepted output. Three malformed
 saved reports reproduced the mismatch; the external promotion gate uses
 the same replay. Independent statutory review remains pending.
+
+
+### Validate source-return readiness and inference timing coverage
+
+The official source-response CLI now compares supplied dependency bytes with
+the manifest that it independently replays before reporting readiness for
+adjudication. A typed return can authenticate while its supplied dependency
+body conflicts with a selected observation. Both absolute and package-relative
+inputs exercise the matching and conflicting evidence cases. The downstream
+adjudicator uses the same evidence comparison.
+
+The cycle-throughput benchmark withholds aggregate optional Leanstral
+inference time when any repeat lacks a valid observation. Complete durations
+and explicit zeroes retain their meaning, and the individual phase rows
+remain available. See the fixture results from the owning throughput and
+proof-feedback ablation tests.
+
+All 257 selected cases passed locally. Title 10 independent review
+and production model quality remain separate from this fixture evidence.

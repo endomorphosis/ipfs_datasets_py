@@ -799,6 +799,11 @@ def _lane_measurements(
         result = {}
         for name, values in series.items():
             observed = {index for index, value in enumerate(values) if value is not None}
+            if name in optional and 0 < len(observed) < len(values):
+                # A subtotal is not the elapsed time for the selected cycles.
+                result[name] = None
+                result[f"{name}_observed"] = False
+                continue
             total = sum(value for value in values if value is not None)
             result[name] = round(float(total), 9) if name.endswith("_seconds") else total
             result[f"{name}_observed"] = bool(observed)
