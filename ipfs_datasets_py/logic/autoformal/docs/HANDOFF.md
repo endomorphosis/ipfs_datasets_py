@@ -1,5 +1,21 @@
 # Current handoff
 
+## Check permission support and retain the wording
+
+The [ground action monitor](guides/uscode_source_coordinates.md#check-the-permission-rules-as-a-least-model)
+can now compare the positive Datalog rules with their lowered Horn
+program and its least reachability fixed point. Keep `horn=True` with
+history and perspectives to reproduce this check. The 84 saved
+projections remain conditional. In particular, leave a duty's
+permission query unknown where neither of the two rules fires.
+
+The [width comparison](TRAINING_HISTORY.md#width-and-negative-obligations-in-suffix-clauses)
+reached 44 of 161 exact free pairs with balanced feedback, up from 13.
+All 161 projected terms could be ranked correctly at width 32 even
+without feedback. Free negatives and reverse wording still need work.
+Measure which errors survive a source-independent spelling choice and
+require role agreement before accepting any short reconstruction.
+
 ## Preserve negation in suffix clauses
 
 The [paired experiment](TRAINING_HISTORY.md#suffix-clauses-with-and-without-checked-feedback)
