@@ -1,5 +1,18 @@
 # Current handoff
 
+## Check predicate labels even when every word comes back
+
+The [printed-reference pass](guides/uscode_source_coordinates.md#read-finite-predicates-around-printed-us-code-references)
+recovered 1,755 candidate readings from the pinned residual inventory.
+The frozen model matched 1,717 in both directions. In 31 other outputs
+the recovered words hid a force or form error. Retain those errors and
+all 447 invalid or unsupported cases in the denominator. No model update
+or statutory decision followed. The index now parses exactly the bytes
+it hashed, closing a reproduced substitution between reads. In the
+integrated checkout 999 software tests and seven installed Lean regressions
+passed. The first run lacked a tracked CUDA import in the sparse checkout.
+The seven regressions exercise the existing book and class fixtures.
+
 ## Verify the sentence before projecting a ground term
 
 The [ground projection checks](guides/uscode_source_coordinates.md#bind-ground-projections-to-the-original-sentence)
@@ -16036,3 +16049,76 @@ bodies matched the retained requests. Both Source READs closed. The
 current CLI passed eight refusal controls, and readback verified all nine
 ZIP members. The six returns still require independent reviewers, selected
 trust and a governing-edition decision.
+
+### Validate viewer records, proof indexes and evaluation measurements
+
+Physical V4 now checks every default-viewer row that declares the published
+schema. Its Parquet header, canonical legal identity, admission and
+verification fields, and release point must agree with the package. The
+reviewed selection also binds the captured text, checksum and supplied URL.
+Five signed fictional controls exposed invalid rows outside that selection.
+All 30 selected viewer cases passed, including valid extra rows and the
+selected law's existing provenance checks.
+
+The proof cache now rejects an explicit index interface marker other than
+`LegalProofCache@1` before loading selectors. Four malformed-marker cases
+reproduced the gap. All 927 local cache tests passed. The test coverage
+includes markerless legacy indexes, exact CID reads and SQL context checks.
+
+The civil-deadline scorer uses the explicit workday calendar to compute a
+strict business-day threshold, and records endpoint inclusion from the
+original typed clause. Six cases reproduced the missing scoring behavior.
+The 149 selected round-trip tests distinguish strict and inclusive bounds
+and preserve unresolved dates when the calendar cannot support them.
+
+The V12 paired audit checks each saved parent duration against the callback
+and comparison work measured within that run. Two contradictions reproduced
+on the old code. All 35 audit cases passed, including receipts without a
+parent duration. In two separately retained runs, the recorded parent and
+child evaluation clocks were 169.076 and 36.009 seconds for three incomplete
+outputs, and 61.481 and 6.642 seconds for three errors. The first retained
+six emitted tokens beyond BOS. The second had no per-row token traces.
+Legal acceptance and monetary cost were unmeasured in both runs.
+
+### Recognize an expired decoder callback in terminal evidence
+
+The reviewed inference parent now classifies its own callback deadline as a
+timeout in the stopped-child receipt. This covers expiry while the callback
+channel is open and expiry during the guard after the child has been reaped.
+Owner, lease, request, source and descriptor checks still run under the same
+rules. The caller can reserve a cleanup interval inside its original total
+budget using the existing two-clock resource scope.
+
+Both callback cases previously left generic error receipts. Sixteen selected
+inference tests passed with the fix. The campaign-process suite passed 144
+cases and reproduced one unrelated dependency-prefix failure on the original
+source. The 1,536-token CUDA fixture reached its 600-second parent deadline
+and was reaped. All three reference targets fit the cap and round-tripped
+through the same tokenizer. The earlier three-token CUDA success and fitted
+checkpoint retain their original scope. The large-cap run produced no scored
+rows. Two independent unsigned Title 10 template regenerations matched their
+retained bytes. Actual signed legal review remains pending.
+
+### Require managed CUDA for SmolLM2 training and verify local evidence
+
+The managed worker rejects SmolLM2 training before dispatch when the selected
+runtime uses the legacy CPU optimizer profile or a generic profile carrying the
+pinned SmolLM2 configuration. The CUDA route requires the exact V5 job, selected
+GPU UUID and live managed guard. Local tests reproduced both CPU dispatches,
+then verified their refusal, the CUDA dispatch controls and the unrelated CPU
+control. The host's dedicated CUDA 13.0 PyTorch runtime reported an NVIDIA GB10
+with native BF16. The managed runner still reported missing operator binding
+configuration. Training remains pending.
+
+The existing independence check now includes the registered principal and DID
+of each supplied original reviewer across adjudication, application and history.
+Four signed fictional controls reproduced the gap. Twenty related checks and
+nine signed binding checks passed. For the local Native CI fixture, refreshing
+the stale proof-cache test digest passed eight loader controls and one
+installed-Lean 4.34.1 roundtrip with two empty axiom reports and zero extra
+compiler commands on reuse and refusal.
+
+The frozen GTE panel scores and blank judgment template were reproduced while
+contradictory saved training provenance was rejected. The single-run V12 audit
+now records emitted tokens and case outcomes alongside reference capacity. Its
+retained records distinguish incomplete outputs from generation errors. Legal acceptance and model improvement remain unmeasured.

@@ -6102,19 +6102,31 @@ def test_reviewed_smollm2_cuda_admission_requires_open_budget_before_device_quer
 
 
 @pytest.mark.parametrize(("case", "diagnostic"), [
-    ("cuda", None), ("cpu", None), ("crossed_job", "exact V5 loader scope"),
+    ("cuda", None), ("unrelated_cpu", None), ("crossed_job", "exact V5 loader scope"),
+    ("smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
+    ("smollm2_config_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("missing_uuid", "selected GPU UUID"), ("changed_visibility", "managed SmolLM2 CUDA device selection changed"),
 ])
-def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(monkeypatch, case, diagnostic):
+def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_path, monkeypatch, case, diagnostic):
     uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
     offered = "1" if case == "changed_visibility" else uuid
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", offered)
     spec_type = worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec
     spec = object.__new__(spec_type)
     monkeypatch.setattr(spec_type, "canonical_sha256", property(lambda _: "1" * 64))
-    cuda = case != "cpu"
-    profile = (worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE if cuda
-               else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE)
+    cuda = case in {"cuda", "crossed_job", "missing_uuid", "changed_visibility"}
+    profile = None
+    if cuda:
+        profile = worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+    elif case == "smollm2_cpu":
+        profile = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+    artifacts = ()
+    if case == "smollm2_config_cpu":
+        # A generic Llama runtime can carry the same pinned config under an
+        # independently named recipe or optimizer.
+        artifacts = (worker.CheckpointArtifact(str(tmp_path / "generic.json"),
+            worker._REVIEWED_SMOLLM2_135M_ASSET_DIGESTS[1], 1),)
+    object.__setattr__(spec, "backend_artifacts", artifacts)
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
     backend._optimizer_state_profile = profile
     backend._cuda_device_uuid = None if case == "missing_uuid" else uuid

@@ -902,6 +902,56 @@ def test_original_reviewer_from_another_request_is_excluded_by_whole_batch_princ
     assert_no_application(owner, report)
 
 
+def with_rejected_registered_reviewer(data):
+    original = clone_case(data)
+    signer = Ed25519Signer.generate("did:example:registered-source-reviewer")
+    registered = dict(original["registry"]["keys"][0], key_id="fixture:registered-source-key",
+        principal_id="fixture:registered-source-principal", signer_did="did:example:registered-source-reviewer",
+        public_key_hex=signer.private_key.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex())
+    original["registry"]["keys"].append(registered)
+    helper().helper().refresh_signatures(original)
+
+    # The unrelated request retains its rejected source claim. Both its
+    # declared and registered identities belong to the original cohort.
+    first, other = original["groups"][:2]
+    claim = dict(deepcopy(first["reviews"][0]), review_id="fixture:other-request-source-review",
+        key_id=registered["key_id"], principal_id="fixture:claimed-source-principal",
+        signer_did="did:example:claimed-source-reviewer", signature="A" * 86)
+    other["reviews"] = [claim]
+    other["evidence_artifacts"] = deepcopy(first["evidence_artifacts"])
+    binding = original["response_bindings"][0]["responses"][0]
+    original["response_bindings"][1]["responses"] = [{**binding, "review_id": claim["review_id"]}]
+    original["typed_report"] = helper().assess(response_owner, original)
+    return original, registered
+
+
+@pytest.mark.parametrize(("identity", "expected"), [
+    ("principal_id", "adjudicator_is_a_supplied_original_reviewer"),
+    ("signer_did", "adjudicator_reuses_an_original_reviewer_did"),
+])
+def test_registered_reviewer_in_another_request_is_excluded_from_adjudication(
+        owner, fixture_data, identity, expected):
+    original = helper().signed_typed_case(response_owner, fixture_data, trust_mode="external_pinned_trust")
+    original, registered = with_rejected_registered_reviewer(original)
+    data = signed_case(owner, original, original["typed_report"], mode="external_pinned_trust")
+    assert assess(owner, data)["records"][0]["authority_prerequisites_satisfied_under_selected_trust"] is True
+    key = data["adjudication_registry"]["keys"][0]
+    key[identity] = registered[identity]
+    if identity == "principal_id":
+        data["adjudication_groups"][0]["reviews"][0][identity] = registered[identity]
+    else:
+        signer = data["adjudication_signers"][0]
+        data["adjudication_signers"][0] = Ed25519Signer(registered[identity], signer.private_key)
+    refresh_signatures(data)
+    report = assess(owner, data)
+    first = report["records"][0]
+    assert first["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert first["authority_prerequisites_satisfied_under_selected_trust"] is False
+    assert expected in first["separation_and_chronology_blockers"]
+    assert_no_application(owner, report)
+
+
 def test_external_shaped_fixture_can_satisfy_declared_authority_only_while_source_disagreement_and_admission_flags_remain(
     owner, fixture_data
 ):

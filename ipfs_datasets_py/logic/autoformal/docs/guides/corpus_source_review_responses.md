@@ -125,6 +125,9 @@ toward that prerequisite only when their signatures authenticate and their
 response bodies pass typed validation for the exact request. The report
 retains authentic signatures and rejected bodies as evidence. All supplied
 original reviewer identities still count when checking adjudicator independence.
+Adjudication, application and history compare later signers against both the
+claimed identities and the pinned registry identities of the supplied source
+reviewers.
 
 The existing `corpus_source_application` owner also accepts official V2
 adjudication. It regenerates the original population, verifies the exact

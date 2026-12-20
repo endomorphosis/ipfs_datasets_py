@@ -304,6 +304,32 @@ def _read_completed_reviewed_v12(request_artifact, parent_artifact):
     return request, child, timing
 
 
+def _reviewed_v12_generation_observation(references, call, generation_artifact):
+    """Summarize an original generation whose ordered outputs were already checked."""
+    traces = call["raw_generation_outputs"]
+    exception = call["exception_type"]
+    if traces is None:
+        # The output verifier establishes one error per reference on this path.
+        rows = [{"id": row["id"], "outcome": "error", "reason": exception,
+                 "emitted_token_count_excluding_bos": None, "eos_reached": None} for row in references]
+        emitted = None
+    else:
+        eos = call["input_receipt"]["tokenizer_contract"]["eos_token_id"]
+        rows = [{"id": trace["id"], "outcome": trace["outcome"], "reason": trace["reason"],
+                 "emitted_token_count_excluding_bos": len(trace["generated_token_ids"]) - 1,
+                 "eos_reached": trace["generated_token_ids"][-1] == eos} for trace in traces]
+        emitted = sum(row["emitted_token_count_excluding_bos"] for row in rows)
+    return {
+        "scope": "saved_producer_dispositions_and_emitted_token_ids",
+        "generation_artifact": generation_artifact, "generation_completed": call["completed"],
+        "exception_type": exception, "denominator": len(references),
+        "outcome_counts": dict(Counter(row["outcome"] for row in rows)),
+        "trace_row_count": 0 if traces is None else len(traces),
+        "emitted_token_count_excluding_bos": emitted, "rows": rows,
+        "accepted_semantic_count": None, "cost_per_correctly_accepted_formalization": None,
+    }
+
+
 def audit_reviewed_v12(request_artifact, parent_artifact):
     """Measure the canonical reference transport of a completed V12 run."""
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
@@ -313,8 +339,10 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
 
     # References can enter this offline calculation only after the original
     # source-only generation and its saved measurements have been checked.
-    generation = _read_reviewed_v12_artifact(child["output_artifacts"]["generation"])
-    contract = generation["last_call"]["input_receipt"]["tokenizer_contract"]
+    generation_artifact = child["output_artifacts"]["generation"]
+    generation = _read_reviewed_v12_artifact(generation_artifact)
+    call = generation["last_call"]
+    contract = call["input_receipt"]["tokenizer_contract"]
     expected_tokens = {field: contract[field] for field in ("vocab_size", "bos_token_id", "eos_token_id")}
     tokenizer = inference._reviewed_generation_tokenizer(request["assets"], expected_tokens, scope="v12 capacity")
     require(inputs._reviewed_decoder_tokenizer_contract(tokenizer) == contract,
@@ -337,6 +365,7 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
         "reference_fits_output_budget_count": sum(row["fits_output_budget"] for row in measured),
         "max_reference_tokens_including_bos_eos": max(row["reference_tokens_including_bos_eos"] for row in measured),
         "rows": measured, "model_execution_performed": False, "training_executed": False,
+        "generation_observation": _reviewed_v12_generation_observation(references, call, generation_artifact),
         **timing,
     }
 
@@ -369,6 +398,12 @@ def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
         LegalIREvaluationArtifact.from_dict(before), LegalIREvaluationArtifact.from_dict(after),
         expected_before_sha256=stable_digest(before), expected_after_sha256=stable_digest(after),
     )
+    # Both child measurements occur inside the original parent's elapsed window.
+    for arm, timing in (("before", before_timing), ("after", after_timing)):
+        elapsed = timing.get("original_parent_elapsed_seconds")
+        child_seconds = retention["runtime_observations"][arm]["callback_and_comparison_seconds"]
+        require(elapsed is None or elapsed >= child_seconds,
+                f"{arm} original V12 parent elapsed seconds cannot be shorter than the callback and comparison")
     return {
         "schema": "reviewed-v12-parent-retention/v1",
         "physical_corpus_handoff_sha256": handoff_sha256,

@@ -1767,6 +1767,11 @@ class LegalProofCache:
                     f"legal proof cache index is unreadable: {exc}"
                 ) from exc
             index_payload = _as_mapping(index_payload, "legal proof cache index")
+            # Older exports can omit the interface. An explicit marker must
+            # identify this cache before its selectors are assigned authority.
+            interface = index_payload.get("interface", LEGAL_PROOF_CACHE_INTERFACE)
+            if interface != LEGAL_PROOF_CACHE_INTERFACE:
+                raise LegalProofIntegrityError("unsupported legal proof cache index interface")
             if (
                 index_payload.get("schema_version")
                 != LEGAL_PROOF_INDEX_SCHEMA_VERSION

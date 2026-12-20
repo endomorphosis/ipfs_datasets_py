@@ -3022,13 +3022,16 @@ def published_branch_coverage(directory, *, coverage, out):
 
 def _branch_gaps(path, report):
     from collections import defaultdict
-    from .uscode_uslm import require, file_sha, member_names
+    from io import BytesIO, TextIOWrapper
+    from .uscode_uslm import require, sha, member_names
 
     result = defaultdict(lambda: defaultdict(list))
-    require(path == path.resolve() and file_sha(path) == report["files"]["remaining.tsv"],
-            "changed branch starting ledger")
+    require(path == path.resolve(), "changed branch starting ledger")
+    # Parse the exact observation bound by the independently pinned report.
+    data = path.read_bytes()
+    require(sha(data) == report["files"]["remaining.tsv"], "changed branch starting ledger")
     enrolled, valid = set(), set(member_names())
-    with path.open(encoding="utf8",newline="") as f:
+    with TextIOWrapper(BytesIO(data), encoding="utf8", newline="") as f:
         require(next(f,"") == "\t".join(_OPEN_PARTS)+"\n", "changed branch gap columns")
         for line in f:
             key,prior,kind,flags,pin,original = line.removesuffix("\n").split("\t")
@@ -3047,10 +3050,16 @@ _NEGATIVE_PRIOR = "ff19dfdf743cefcd842b467f05c25047f989a4370500ef6d62b46a69d8d39
 _FINITE_PRIOR = "614f0d43e1cd75b4b263d304ca52bc38ffa99741a528c07ff13d08c04a406e6f"
 
 
-def _scope_prior(*, citations, finite=False):
+_BRACKETED_USC_PRIOR = "200f21ec1bc1c5f8af3ae8ad5804bcdbdafc166c6461440301b5afff4d00180c"
+
+
+def _scope_prior(*, citations, finite=False, bracketed_usc=False):
     from .uscode_uslm import require
-    require(type(citations) is type(finite) is bool and not (citations and finite),
+    require(type(citations) is type(finite) is type(bracketed_usc) is bool
+            and not (citations and finite) and (finite or not bracketed_usc),
             "expected a single scope grammar")
+    if bracketed_usc:
+        return _BRACKETED_USC_PRIOR
     return _FINITE_PRIOR if finite else (_PASSAGE_PRIOR if citations else _NEGATIVE_PRIOR)
 
 
@@ -3058,7 +3067,7 @@ def _negative_part(row, part, words, parent, counters):
     return _scope_part(row,part,words,parent,counters,citations=False)
 
 
-def _scope_part(row, part, words, parent, counters, *, citations, finite=False):
+def _scope_part(row, part, words, parent, counters, *, citations, finite=False, bracketed_usc=False):
     from . import uscode_uslm as u, uscode_definitions as d
     from .uscode_uslm import require, sha
 
@@ -3073,9 +3082,17 @@ def _scope_part(row, part, words, parent, counters, *, citations, finite=False):
     if not part[2] or flags & (8 | 16 | 128 | 256):
         counters["excluded"] += 1
         return
-    _scope_prior(citations=citations,finite=finite)
+    _scope_prior(citations=citations, finite=finite, bracketed_usc=bracketed_usc)
     grammar = u.finite_sites if finite else (u.citation_sites if citations else u.negative_subject)
     reading = grammar(text,kind=kind,flags=flags)
+    if bracketed_usc:
+        if reading != dict(status="open", gap="uncertain_literal"):
+            counters["other"] += 1
+            return
+        counters["prior_uncertain_literal"] += 1
+        reading = u.finite_sites(text, kind=kind, flags=flags, bracketed_usc=True)
+        if reading is None:
+            counters["no_finite_site"] += 1
     if reading is None:
         counters["other"] += 1
         return
@@ -3094,6 +3111,9 @@ def _scope_part(row, part, words, parent, counters, *, citations, finite=False):
         split = parent["split"]
     counters["hypothesis"] += 1
     counters["split:"+str(split)] += 1
+    if bracketed_usc:
+        counters["printed_usc"] += len(reading["references"])
+        counters["printed_et_seq"] += sum(r["et_seq"] for r in reading["references"])
     if citations or finite:
         counters["links"] += len(reading["sites"])
         for entry in reading["sites"]:
@@ -3119,9 +3139,15 @@ def citation_sources(directory, *, coverage, counts, crosswalk=None):
     yield from _scope_sources(directory,coverage,counts,crosswalk,citations=True)
 
 
-def finite_sources(directory, *, coverage, counts, crosswalk=None):
-    """Revisit exactly the v7 residual. Only the physical crosswalk can supply a split."""
-    yield from _scope_sources(directory,coverage,counts,crosswalk,citations=False,finite=True)
+def finite_sources(directory, *, coverage, counts, crosswalk=None, bracketed_usc=False):
+    """Revisit the v7 residual or opt into the later printed US Code pointer pass.
+
+    The latter reads the pinned finite remainder and revisits only previous
+    uncertain literals. Exhaust to check totals. Only a physical crosswalk
+    can supply a split. A locator never establishes which law governs.
+    """
+    yield from _scope_sources(directory, coverage, counts, crosswalk, citations=False,
+                              finite=True, bracketed_usc=bracketed_usc)
 
 
 _SINGLE_MODAL_RECEIPT = "c9f912c7631017276aa155df178706c043d1840c1ea3f0bc51b2ec05e3e4cc1b"
@@ -3208,7 +3234,7 @@ def single_modal_sources(directory, *, unified, crosswalk, partitions):
                 and table is not None and not table.read(1), "incomplete modal readback")
 
 
-def _scope_sources(directory,coverage,counts,crosswalk,*,citations,finite=False):
+def _scope_sources(directory,coverage,counts,crosswalk,*,citations,finite=False,bracketed_usc=False):
     from pathlib import Path
     from . import uscode_uslm as u, uscode_definitions as d
     from .uscode_uslm import require, sha
@@ -3217,7 +3243,8 @@ def _scope_sources(directory,coverage,counts,crosswalk,*,citations,finite=False)
     require(all(p.is_dir() and p.resolve()==p for p in (root,folder)) and
             (folder/"summary.json").resolve()==folder/"summary.json" and (folder/"summary.json").is_file(),
             "canonical scope source and coverage required")
-    report = d._pinned_json(folder/"summary.json", _scope_prior(citations=citations,finite=finite))
+    prior = _scope_prior(citations=citations, finite=finite, bracketed_usc=bracketed_usc)
+    report = d._pinned_json(folder/"summary.json", prior)
     require(not counts and report["books_sha256"] == u._PUBLIC_BOOKS_SHA256, "wrong scope history")
     gaps = _branch_gaps(folder/"remaining.tsv", report)
     links = None
@@ -3243,7 +3270,8 @@ def _scope_sources(directory,coverage,counts,crosswalk,*,citations,finite=False)
         for row in gaps[name].pop(number):
             part = positions.pop(row[1], None)
             require(part and part[0] == number, "missing scope gap")
-            record = _scope_part(row, part, words, parent, counts, citations=citations,finite=finite)
+            record = _scope_part(row, part, words, parent, counts, citations=citations,
+                                 finite=finite, bracketed_usc=bracketed_usc)
             if record:
                 yield record
     require((links is None or next(links,None) is None) and not any(gaps.values()) and

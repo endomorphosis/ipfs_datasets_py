@@ -1402,3 +1402,69 @@ def test_forecast_component_cannot_replace_a_projection(tmp_path):
                            index=record, manifest_extra=changed)
     with pytest.raises(ValueError):
         u.restore_snapshot(tmp_path/"other", manifest_sha256=pin, out=tmp_path/"bad")
+
+
+def test_bracketed_usc_finite_sites_preserve_occurrences_and_open_ranges():
+    first = "[5 U.S.C. 552(a)(1)]"
+    second = "[see 42 U.S.C. 1395–1 et seq.]"
+    words = f"An élection {first} shall be recorded under the Act {second} and a notice {first} may issue."
+    assert u.finite_sites(words) == {"status": "open", "gap": "uncertain_literal"}
+    h = u.finite_sites(words, flags=4, bracketed_usc=True)
+    assert h["status"] == "hypothesis" and h["complete_clause"] is False
+    assert "reference_resolution" in h["assumptions"] and "attachment" in h["assumptions"]
+    assert [(words[slice(*s["operator"])], s["role"]) for s in h["sites"]] == [
+        ("shall be", "duty"), ("may", "leave")]
+    a, b, c = h["references"]
+    assert a["span"][0] == words.index(first) and c["span"][0] == words.rindex(first)
+    for entry, label in zip((a, b, c), (first, second, first), strict=True):
+        lo, hi = entry["span"]
+        assert words[lo:hi] == label
+        assert words.encode()[slice(*entry["utf8_span"])].decode() == label
+        assert entry["utf8_span"][0] > lo
+        assert entry["binding_resolved"] is False
+    assert a["title"] == "5" and a["section"] == "552" and a["subdivisions"] == ["a", "1"]
+    assert not a["see"] and not a["et_seq"]
+    assert b["title"] == "42" and b["section"] == "1395–1" and b["subdivisions"] == []
+    assert b["see"] and b["et_seq"]
+
+
+@pytest.mark.parametrize("extra", [
+    "[5 U.S.C. 552 et seq", "[5 U.S.C. 552(a)(1)]x", "[5 U.S.C. 552(a)](2)",
+    "[5 U.S.C. 552, 553]", "[5 U.S.C. 552(a), (b)]", "[5 U.S.C. 552-]",
+    "[5 U.S.C. 552 and 553]", "[5 U.S.C. 552 note]", "[5 U.S.C. 552 shall apply]",
+    "[5 U.S.C. 552 …]", "[5 U.S.C. 552–]", "[(5 U.S.C. 552)]", "[5 U.S.C. 5[52]]",
+    "[5 U.S.C. 552(shall)]", "[5 U.S.C. 552 et seq.]–560", "[5 U.S.C. 552.1]",
+    "[５ U.S.C. 552]", "[5 U.S.C. ٥٥٢]", "[June 1, 1989]", "[Repealed]", "[not]",
+    "[5 U.S.C. 552]", "“a quotation [5 U.S.C. 552] for inspection”",
+])
+def test_bracketed_usc_rejects_mixed_or_ambiguous_markup(extra):
+    t = "The Act [12 U.S.C. 123] shall cover the report " + extra + "."
+    h = u.finite_sites(t, bracketed_usc=True)
+    if extra in ("[5 U.S.C. 552]", "“a quotation [5 U.S.C. 552] for inspection”"):
+        assert h["status"] == "hypothesis"
+        assert len(h["references"]) == (2 if extra.startswith("[") else 1)
+    else:
+        assert h["status"] == "open" and "sites" not in h
+
+
+@pytest.mark.parametrize("text", [
+    "The Act shall [5 U.S.C. 552] not apply.",
+    "The Act shall [5 U.S.C. 552].",
+    "An Act shall apply to a record.",
+    "The Board shall print “a reference [5 U.S.C. 552] in quotes”.",
+    "The Board shall print [5 U.S.C. 552] (a).",
+    "The Board shall sign a report " + " ".join(["[5 U.S.C. 552]"] * 13) + ".",
+])
+def test_bracketed_usc_never_supplies_a_verb_argument_or_partial_extension(text):
+    h = u.finite_sites(text, bracketed_usc=True)
+    assert h["status"] == "open" and "sites" not in h
+
+
+def test_bracketed_usc_preserves_existing_ownership_and_explicit_mode():
+    text = "The Board must sign a permit [54 U.S.C. 106]."
+    with pytest.raises(ValueError):
+        u.finite_sites(text, bracketed_usc=1)
+    for flag in (8, 16, 128, 256):
+        assert u.finite_sites(text, flags=flag, bracketed_usc=True)["gap"] == "owner_or_boundary"
+    x = u.finite_sites(text, kind="f", bracketed_usc=True)
+    assert "fragment" in x["assumptions"] and "reference_resolution" in x["assumptions"]

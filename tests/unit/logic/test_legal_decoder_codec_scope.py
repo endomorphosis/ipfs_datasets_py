@@ -115,7 +115,8 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     reference_events = {}
     read_artifact = worker._reviewed_decoder_artifact
 
-    def check_selected_outputs(value, selected, saved, *, physical_corpus_handoff):
+    def check_selected_outputs(value, selected, saved, *, physical_corpus_handoff, require_checkpoint_manifest_lineage):
+        assert require_checkpoint_manifest_lineage is False
         return output_checks[selected["output_directory"]](value, selected, saved, physical_corpus_handoff)
 
     def observe_read(reference, *args, **kwargs):
@@ -128,7 +129,7 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     monkeypatch.setattr(inference, "_check_source_bound_evaluation_outputs", check_selected_outputs)
     monkeypatch.setattr(worker, "_reviewed_decoder_artifact", observe_read)
 
-    def prepare(*, physical=False, handoff_sha256="1" * 64, evaluation=None):
+    def prepare(*, physical=False, handoff_sha256="1" * 64, evaluation=None, generation_failed=False):
         # Real request parsing, artifact fences and pinned byte tokenizer. The
         # final decoder-output comparison below is a test double for model I/O.
         backend = _CompleteReviewedSGDBackend()
@@ -171,7 +172,18 @@ def saved_v12_capacity(tmp_path, monkeypatch):
             return audit.file_ref(path)
 
         tokenizer_contract = inputs._reviewed_decoder_tokenizer_contract(backend.tokenizer)
-        generation = {"last_call": {"completed": True, "input_receipt": {"tokenizer_contract": tokenizer_contract}}}
+        bos = tokenizer_contract["bos_token_id"]
+        eos = tokenizer_contract["eos_token_id"]
+        token = next(token for token in range(tokenizer_contract["vocab_size"]) if token not in (bos, eos))
+        traces = [dict(id=row["id"], unit_id=row["unit_id"], outcome="incomplete", candidate=None,
+            generated_token_ids=[bos] + [token] * (budget - 1), generated_text=None,
+            reason="output_limit_without_eos") for row in rows]
+        traces[-1].update(outcome="abstained", generated_token_ids=[bos, eos],
+                          generated_text=None, reason="empty_output")
+        generation = {"last_call": {"completed": not generation_failed,
+            "exception_type": "RuntimeError" if generation_failed else None,
+            "raw_generation_outputs": None if generation_failed else traces,
+            "input_receipt": {"tokenizer_contract": tokenizer_contract}}}
         evaluation = {} if evaluation is None else evaluation
         outputs = {
             "evaluation": save("evaluation.json", evaluation),
@@ -241,6 +253,44 @@ def test_v12_counts_exact_reference_fit_including_bos_and_eos(saved_v12_capacity
         {"id": "over-budget", "reference_tokens_including_bos_eos": fixture.budget + 1, "fits_output_budget": False},
     ]
     assert fixture.events == ["checked outputs", "read references"]
+
+
+@pytest.mark.parametrize("physical", [False, True], ids=["source-only", "physical-corpus"])
+def test_v12_capacity_separates_saved_generation_outcomes_from_reference_fit(saved_v12_capacity, physical):
+    observed = saved_v12_capacity(physical=physical)
+    failed = saved_v12_capacity(physical=physical, generation_failed=True)
+    observed_report = audit.audit_reviewed_v12(observed.request_ref, observed.parent_ref)
+    failed_report = audit.audit_reviewed_v12(failed.request_ref, failed.parent_ref)
+
+    # The tokenizer and reference targets fit identically in both runs.
+    assert observed_report["rows"] == failed_report["rows"]
+    for report, fixture in ((observed_report, observed), (failed_report, failed)):
+        outcome = report["generation_observation"]
+        assert outcome["generation_artifact"] == fixture.child["output_artifacts"]["generation"]
+        assert outcome["denominator"] == len(report["rows"]) == 2
+        assert outcome["accepted_semantic_count"] is None
+        assert outcome["cost_per_correctly_accepted_formalization"] is None
+        assert fixture.events == ["checked outputs", "read references"]
+
+    outcome = observed_report["generation_observation"]
+    assert outcome["generation_completed"] is True and outcome["exception_type"] is None
+    assert outcome["outcome_counts"] == {"incomplete": 1, "abstained": 1}
+    assert outcome["trace_row_count"] == 2
+    assert outcome["emitted_token_count_excluding_bos"] == observed.budget
+    assert outcome["rows"] == [
+        {"id": "at-budget", "outcome": "incomplete", "reason": "output_limit_without_eos",
+         "emitted_token_count_excluding_bos": observed.budget - 1, "eos_reached": False},
+        {"id": "over-budget", "outcome": "abstained", "reason": "empty_output",
+         "emitted_token_count_excluding_bos": 1, "eos_reached": True},
+    ]
+    outcome = failed_report["generation_observation"]
+    assert outcome["generation_completed"] is False and outcome["exception_type"] == "RuntimeError"
+    assert outcome["outcome_counts"] == {"error": 2}
+    assert outcome["trace_row_count"] == 0 and outcome["emitted_token_count_excluding_bos"] is None
+    assert outcome["rows"] == [
+        {"id": row["id"], "outcome": "error", "reason": "RuntimeError",
+         "emitted_token_count_excluding_bos": None, "eos_reached": None} for row in failed_report["rows"]
+    ]
 
 
 @pytest.mark.parametrize("damage,message", [
@@ -377,26 +427,46 @@ def test_v12_capacity_reports_original_parent_elapsed(saved_v12_capacity):
     assert report["original_parent_elapsed_seconds"] == 110.82357720797881
 
 
-@pytest.mark.parametrize("after_elapsed", [0, None], ids=["zero", "legacy-no-measurement"])
+@pytest.mark.parametrize("measured_after", [True, False], ids=["exact-boundary", "legacy-no-measurement"])
 def test_v12_paired_retention_preserves_parent_elapsed_per_arm(
-        saved_v12_capacity, reviewed_retention_artifacts, after_elapsed):
+        saved_v12_capacity, reviewed_retention_artifacts, measured_after):
     before_evaluation, after_evaluation, _ = reviewed_retention_artifacts
     before = saved_v12_capacity(evaluation=before_evaluation.to_dict())
     after = saved_v12_capacity(evaluation=after_evaluation.to_dict())
-    before_parent = before.save("parent-cycle.json", dict(before.parent, elapsed_seconds=3.125))
-    after_parent = after.parent_ref if after_elapsed is None else after.save(
-        "parent-cycle.json", dict(after.parent, elapsed_seconds=after_elapsed))
+    before_elapsed = before_evaluation.metric_seconds + 1
+    before_parent = before.save("parent-cycle.json", dict(before.parent, elapsed_seconds=before_elapsed))
+    after_elapsed = after_evaluation.metric_seconds
+    after_parent = (after.save("parent-cycle.json", dict(after.parent, elapsed_seconds=after_elapsed))
+                    if measured_after else after.parent_ref)
 
     report = audit.compare_reviewed_v12(before.request_ref, before_parent, after.request_ref, after_parent)
 
     assert report["before"]["parent_artifact"] == before_parent
-    assert report["before"]["original_parent_elapsed_seconds"] == 3.125
+    assert report["before"]["original_parent_elapsed_seconds"] == before_elapsed
     assert report["after"]["parent_artifact"] == after_parent
-    if after_elapsed is None:
-        assert "original_parent_elapsed_seconds" not in report["after"]
+    if measured_after:
+        assert report["after"]["original_parent_elapsed_seconds"] == after_elapsed
     else:
-        assert report["after"]["original_parent_elapsed_seconds"] == 0
+        assert "original_parent_elapsed_seconds" not in report["after"]
     assert report["retention"]["denominator"] == 3
+
+
+@pytest.mark.parametrize("short_arm,fraction", [("before", 0), ("after", 0.5)])
+def test_v12_paired_retention_refuses_parent_shorter_than_child_measurements(
+        saved_v12_capacity, reviewed_retention_artifacts, short_arm, fraction):
+    before_evaluation, after_evaluation, _ = reviewed_retention_artifacts
+    before = saved_v12_capacity(evaluation=before_evaluation.to_dict())
+    after = saved_v12_capacity(evaluation=after_evaluation.to_dict())
+    short_fixture, evaluation = ((before, before_evaluation) if short_arm == "before" else (after, after_evaluation))
+    assert evaluation.metric_seconds > 0
+    short_parent = short_fixture.save("parent-cycle.json", dict(
+        short_fixture.parent, elapsed_seconds=evaluation.metric_seconds * fraction))
+
+    with pytest.raises(ValueError, match=rf"{short_arm} original V12 parent elapsed seconds.*callback and comparison"):
+        audit.compare_reviewed_v12(
+            before.request_ref, short_parent if short_arm == "before" else before.parent_ref,
+            after.request_ref, short_parent if short_arm == "after" else after.parent_ref)
+    assert before.events == after.events == ["checked outputs"]
 
 
 @pytest.mark.parametrize("elapsed", [True, -1, "5", None, 10**400],

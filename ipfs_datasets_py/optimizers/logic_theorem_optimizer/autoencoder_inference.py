@@ -3601,8 +3601,9 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             # A failure after attempting to publish success needs the original
             # publication diagnosis. Do not write a conflicting terminal record.
             if primary is not None and child_identity is not None and waited and not publishing_parent_receipt:
+                timed_out = isinstance(primary, (TimeoutError, processes.ReviewedParentCallbackDeadlineError))
                 failure = dict(schema="reviewed-source-evaluation-failure/v1", request_sha256=reference.sha256,
-                    completed=False, failure_kind="timeout" if isinstance(primary, TimeoutError) else "error",
+                    completed=False, failure_kind="timeout" if timed_out else "error",
                     original_owner_reservation_id=owner.reservation_id, original_child_identity=child_identity,
                     original_child_run_released=released, original_child_waited=True,
                     original_child_returncode=process.returncode, resource_release_performed=False)

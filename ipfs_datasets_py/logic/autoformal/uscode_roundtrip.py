@@ -12020,25 +12020,26 @@ def citation_rule(text):
     return citation_term(_citation_fields(text,h))
 
 
-def finite_rule(text):
-    h = source.finite_sites(text)
+def finite_rule(text, *, bracketed_usc=False):
+    h = source.finite_sites(text, bracketed_usc=bracketed_usc)
     require(h and h["status"]=="hypothesis","outside finite grammar")
     return finite_term(_citation_fields(text,h,finite=True))
 
 
-def inspect_finite_prediction(text,term):
-    return _inspect_sites(text,term,finite=True)
+def inspect_finite_prediction(text, term, *, bracketed_usc=False):
+    require(type(bracketed_usc) is bool, "invalid bracketed USC option")
+    return _inspect_sites(text, term, finite=True, bracketed_usc=bracketed_usc)
 
 
 def inspect_citation_prediction(text,term):
     return _inspect_sites(text,term,finite=False)
 
 
-def _inspect_sites(text,term,*,finite):
+def _inspect_sites(text, term, *, finite, bracketed_usc=False):
     """Exact reconstruction does not establish a faithful interpretation."""
     actual = _parse_sites(term,finite=finite)
     observed = _citation_prose(actual)
-    h = (source.finite_sites if finite else source.citation_sites)(text)
+    h = (source.finite_sites(text, bracketed_usc=bracketed_usc) if finite else source.citation_sites(text))
     if text != observed:
         outcome = "different_text"
     elif not h or h["status"] != "hypothesis":
@@ -12051,8 +12052,11 @@ def _inspect_sites(text,term,*,finite):
             outcome = "different_force_or_form" if finite else "different_relation_or_locator"
         else:
             outcome = "open_binding"
-    return dict(status=outcome, supported=outcome=="open_binding", recovered=text==observed,
-                sites=len(actual[0]), binding_resolved=False, meaning_selected=False, **_LIMITS)
+    report = dict(status=outcome, supported=outcome=="open_binding", recovered=text==observed,
+                  sites=len(actual[0]), binding_resolved=False, meaning_selected=False, **_LIMITS)
+    if bracketed_usc and report["supported"]:
+        report["references"] = h["references"]
+    return report
 
 
 def _citation_lex(text):
@@ -12071,9 +12075,12 @@ def _citation_lex(text):
         yield last, "phrase", text[last:]
 
 
-def _finite_lex(text):
+def _finite_lex(text, *, bracketed_usc=False):
     """Only printed words, not role tags or selected readings, are available here."""
-    bounds, issue = source._finite_lexemes(text)
+    if bracketed_usc:
+        bounds, issue, _ = source._bracketed_finite_lexemes(text)
+    else:
+        bounds, issue = source._finite_lexemes(text)
     require(bounds and not issue, "unsupported finite lexemes")
     last = 0
     for a,b,c in bounds:
@@ -12115,26 +12122,28 @@ def _finite_factors(loaded):
     return any(t in vocab for t in ("roleExistence","roleStatus","roleNegative"))
 
 
-def _finite_codec(factored):
+def _finite_codec(factored, *, bracketed_usc=False):
     from functools import partial
-    require(type(factored) is bool,"invalid finite codec")
-    return partial(_finite_stream,factored=factored),partial(_finite_output,factored=factored)
+    require(type(factored) is bool and type(bracketed_usc) is bool, "invalid finite codec")
+    layout = dict(factored=factored, bracketed_usc=bracketed_usc)
+    return partial(_finite_stream, **layout), partial(_finite_output, **layout)
 
 
-def _finite_stream(value,direction,*,inputs=None,factored=False):
-    return _site_stream(value,direction,inputs,finite=True,factored=factored)
+def _finite_stream(value,direction,*,inputs=None,factored=False,bracketed_usc=False):
+    return _site_stream(value,direction,inputs,finite=True,factored=factored,bracketed_usc=bracketed_usc)
 
 
 def _citation_stream(value,direction,*,inputs=None):
     return _site_stream(value,direction,inputs,finite=False)
 
 
-def _site_stream(value,direction,inputs,*,finite,factored=False):
+def _site_stream(value,direction,inputs,*,finite,factored=False,bracketed_usc=False):
     require(type(factored) is bool and (finite or not factored),"invalid role layout")
     require(direction in ("encode","decode"), "unknown site direction")
     fields = _parse_sites(value,finite=finite) if direction=="decode" else None
     text = _citation_prose(fields) if fields else value
-    chunks = list((_finite_lex if finite else _citation_lex)(text))
+    require(type(bracketed_usc) is bool and (finite or not bracketed_usc), "invalid finite option")
+    chunks = list(_finite_lex(text, bracketed_usc=bracketed_usc) if finite else _citation_lex(text))
     if inputs is None:
         inputs,table = _literal_map([s for _,_,s in chunks],reserved=(),run_handle=True)
     else:
@@ -12157,15 +12166,15 @@ def _site_stream(value,direction,inputs,*,finite,factored=False):
     return " ".join(tokens),table
 
 
-def _finite_output(tokens,direction,table,*,factored=False):
-    return _site_output(tokens,direction,table,finite=True,factored=factored)
+def _finite_output(tokens,direction,table,*,factored=False,bracketed_usc=False):
+    return _site_output(tokens,direction,table,finite=True,factored=factored,bracketed_usc=bracketed_usc)
 
 
 def _citation_output(tokens,direction,table):
     return _site_output(tokens,direction,table,finite=False)
 
 
-def _site_output(tokens,direction,table,*,finite,factored=False):
+def _site_output(tokens,direction,table,*,finite,factored=False,bracketed_usc=False):
     require(type(factored) is bool and (finite or not factored),"invalid role layout")
     require(direction in ("encode","decode") and 0 < len(tokens) < 192, "invalid predicate or reference emission")
     forward = direction=="encode"
@@ -12198,7 +12207,8 @@ def _site_output(tokens,direction,table,*,finite,factored=False):
         entries.append([lead,spelling,take("name"),role,scope])
         lead = ""
     result = _site_term([entries,lead],finite=finite) if forward else lead
-    check,_ = _site_stream(result, "decode" if forward else "encode", {v:k for k,v in table.items()}, finite=finite, factored=factored)
+    check, _ = _site_stream(result, "decode" if forward else "encode", {v:k for k,v in table.items()},
+                            finite=finite, factored=factored, bracketed_usc=bracketed_usc)
     require(check.split()==list(tokens), "noncanonical site sequence")
     return result
 
@@ -15470,7 +15480,8 @@ def predict_citations(loaded,values,direction,*,tiled=None):
     return _paired_inference(loaded,"citation",values,direction,None,batch=True,tiled=tiled)
 
 
-def _paired_inference(loaded, profile, values, direction, reading, *, batch, negative_cue=False, tiled=False):
+def _paired_inference(loaded, profile, values, direction, reading, *, batch, negative_cue=False, tiled=False,
+                      bracketed_usc=False):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
 
     _paired_codec(profile)
@@ -15482,8 +15493,10 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
             else reading is None, "a reading applies only to forward definitions and is required there")
     require(type(values) in (tuple, list) and 1 <= len(values) <= (512 if cuda is not None else 64), "expected a bounded paired batch")
     stream, emit, maximum = _inference_codec(profile, reading)
-    if profile=="finite" and _finite_factors(loaded):
-        stream,emit = _finite_codec(True)
+    require(type(bracketed_usc) is bool and (not bracketed_usc or profile == "finite"),
+            "bracketed US Code references require the finite profile")
+    if profile == "finite":
+        stream, emit = _finite_codec(_finite_factors(loaded), bracketed_usc=bracketed_usc)
     require(type(negative_cue) is bool and (not negative_cue or profile=="chain"),"different lexical profile")
     if negative_cue:
         from functools import partial
@@ -15500,6 +15513,8 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
                       lean_checked=False, reading=reading, **_LIMITS)
         if cuda is not None:
             result["device"] = str(cuda["device"])
+        if bracketed_usc:
+            result["bracketed_usc"] = True
         results.append(result)
         try:
             if direction == "decode":
@@ -15544,17 +15559,20 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
                 text = src if direction=="encode" else row["value"]
                 check = {"citation":inspect_citation_prediction, "finite":inspect_finite_prediction,
                          "negative":inspect_negative_prediction}[profile]
-                row["cue_check"] = check(text,term)
+                row["cue_check"] = (check(text, term, bracketed_usc=True) if bracketed_usc
+                                    else check(text, term))
     return results
 
 
-def predict_paired(loaded, profile, value, direction, *, reading=None):
+def predict_paired(loaded, profile, value, direction, *, reading=None, bracketed_usc=False):
     """Run one free neural decode. Malformed predictions have no substitute answer."""
     tiled = profile in ("citation","finite") and loaded.get(profile+"_windows",True)
-    return _paired_inference(loaded,profile,[value],direction,reading,batch=tiled or "cuda_inference" in loaded,tiled=tiled)[0]
+    return _paired_inference(loaded, profile, [value], direction, reading,
+                             batch=tiled or "cuda_inference" in loaded, tiled=tiled,
+                             bracketed_usc=bracketed_usc)[0]
 
 
-def predict_paired_batch(loaded, profile, values, direction, *, reading=None):
+def predict_paired_batch(loaded, profile, values, direction, *, reading=None, bracketed_usc=False):
     """Free inference on up to 64 CPU or 512 CUDA strings. Preserve order and individual refusals.
 
     Use one profile, direction, hint and data split per call. The caller may
@@ -15563,7 +15581,8 @@ def predict_paired_batch(loaded, profile, values, direction, *, reading=None):
     depend on batch composition. Use predict_paired for scalar replay.
     """
     tiled = profile in ("citation","finite") and loaded.get(profile+"_windows",True)
-    return _paired_inference(loaded,profile,values,direction,reading,batch=True,tiled=tiled)
+    return _paired_inference(loaded, profile, values, direction, reading, batch=True, tiled=tiled,
+                             bracketed_usc=bracketed_usc)
 
 
 def _source_group_checks(profile, source_text, term):

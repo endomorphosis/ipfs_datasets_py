@@ -997,9 +997,7 @@ def _prepare_civil_deadline_context(anchor_dates, workday_calendar):
 
 def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
     from dataclasses import replace
-    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import (
-        TemporalDeadline, _calendar_day_deadline_cutoff, evaluate_civil_deadline,
-    )
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, evaluate_civil_deadline
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import EffectiveFrom, EffectiveThrough, NormV2
 
     def due_dates_by_statement(ir):
@@ -1018,11 +1016,13 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
             for deadline in deadlines:
                 _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
                 trigger = anchors[deadline.anchor]
-                if (not deadline.inclusive and deadline.unit == "calendar_days"
+                cutoff_deadline = deadline
+                if (not deadline.inclusive and deadline.unit in ("calendar_days", "business_days")
                         and deadline.anchor_type == "event" and deadline.relation == "after"):
-                    cutoff = _calendar_day_deadline_cutoff(trigger, deadline.offset)
-                else:
-                    cutoff = evaluate_civil_deadline(deadline, trigger, workday_calendar=workday_calendar)
+                    # Find the threshold with the existing evaluator. Record
+                    # inclusion separately from the original typed clause.
+                    cutoff_deadline = replace(deadline, inclusive=True)
+                cutoff = evaluate_civil_deadline(cutoff_deadline, trigger, workday_calendar=workday_calendar)
                 interval = {"statement_index": statement_index, "trigger_date": trigger.isoformat(),
                             "cutoff_date": cutoff.isoformat(), "lower_inclusive": False,
                             "upper_inclusive": deadline.inclusive}

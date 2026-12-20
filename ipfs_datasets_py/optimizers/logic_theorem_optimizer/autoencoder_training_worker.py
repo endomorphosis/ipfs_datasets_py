@@ -685,10 +685,11 @@ _REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES = frozenset((
 ))
 REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES = 520 * 1024**2
 _REVIEWED_SMOLLM2_135M_PARAMETERS = 134_515_008
+_REVIEWED_SMOLLM2_135M_CONFIG_SHA256 = "06b46eb7b7240e418fe6fb69f4547c85cd842c5bb5b44a22c800456d6abacd56"
 # Exact reviewed v2 recipe, model configuration and tokenizer for this envelope.
 _REVIEWED_SMOLLM2_135M_ASSET_DIGESTS = (
     "f05ec8af43d36a844f83515dcd84b774be2b6a019143ac38b346c120da956ee0",
-    "06b46eb7b7240e418fe6fb69f4547c85cd842c5bb5b44a22c800456d6abacd56",
+    _REVIEWED_SMOLLM2_135M_CONFIG_SHA256,
     "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c",
 )
 
@@ -2770,6 +2771,13 @@ def _execute_training_job(spec: TrainingJobSpec, *, trainer: Callable[..., Mappi
             if not _reviewed_cuda_device_uuid(cuda_device_uuid):
                 raise TrainingJobValidationError("SmolLM2 CUDA training requires its selected GPU UUID")
             reviewed_runtime.execution_guard()
+        elif reviewed_runtime is not None and (
+                (type(reviewed_runtime.backend) is TorchReviewedDecoderBackend
+                 and reviewed_runtime.backend._optimizer_state_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE)
+                or any(asset.sha256 == _REVIEWED_SMOLLM2_135M_CONFIG_SHA256 for asset in spec.backend_artifacts)):
+            # Generic Llama loading can restore the same pinned model configuration.
+            # Apply the device requirement at training dispatch for either loader.
+            raise TrainingJobValidationError("SmolLM2 training requires its managed CUDA profile")
         elif reviewed_runtime is not None and reviewed_runtime._loaded_cuda_job_sha256 is not None:
             if (type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec
                     or spec.canonical_sha256 != reviewed_runtime._loaded_cuda_job_sha256
