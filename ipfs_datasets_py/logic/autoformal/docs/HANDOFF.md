@@ -16221,3 +16221,15 @@ comparison. Each arm kept three enrolled cases and reproduced zero complete
 exact outputs. Source-only rows stopped at the output limit, and rows with
 reviewed TRAIN context stopped at the time limit. The retained cohort is
 fictional. This adds no new model run or checkpoint transition.
+
+### Qualify all ten generic Native Lean workflow cases locally
+
+AArch64 Lean 4.34.1 passed all ten generic kernel workflow cases locally
+across three exact recorded selections. The 56 native calls covered toolchain
+identity, declaration and proposition checks, allowed proof dependencies,
+expected Lean type failures, complete registry audit and proof-cache reuse.
+All Source leases and native processes closed. The earlier registry run was
+retained. The five registry and policy cases were run again after the imported
+proof-feedback owner changed, so every executed role from the three selected
+receipts matches the published source. These checks qualify fictional CI
+fixtures. Independent statutory review and corpus admission remain pending.
