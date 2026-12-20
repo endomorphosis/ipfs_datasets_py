@@ -15899,3 +15899,27 @@ SmolLM2 improvement. The next numerical comparison requires current signed
 TRAIN and held-out inputs, a CUDA pristine and fitted pair produced with
 this exact worker and vendor environment, and an operator binding whose
 root identities and storage commitments pass live SDK admission.
+
+### Reseal TRAIN and held-out inputs for the CUDA SmolLM2 worker
+
+The V15 CUDA worker at `4f39c7e2` now has matching signed input receipts.
+The TRAIN A tokenizer-only run rechecked 264 Source roles, sealed stage
+`1fbde45a` and reproduced all three complete token records. Their causal
+positions were 2,346, 2,805 and 3,485, with the seed-1729 fit selecting the
+2,805-position record. Independent readback verified all 37 TRAIN artifacts.
+
+The separate 343-role physical held-out replay resealed the same three
+fictional cases with the refreshed physical crosswalk digest. Both the
+source-dependency and split-history checks passed. All 68 held-out artifacts
+passed readback. The pristine and fitted arms select the same query seal
+`15759ab7` and the evaluation rows expose no gold targets. Both Source READs
+closed.
+
+The prepared CUDA import and fit launchers bind this Source frame and TRAIN
+stage. The exact identities passed local controls for input matching and
+refusal of stale data. The managed runner reported missing operator binding
+configuration. The existing ledger also recorded a replaced temporary root
+and about 36.5 GB less available storage than required under the prior import
+estimate. This turn produced tokenizer and source-preparation evidence.
+The original CUDA reservation, pristine checkpoint, fit and paired
+inference still require actual run receipts.
