@@ -1221,7 +1221,7 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
         definition_profile = replay["definition_application_profile"]
         source_bound_multi_use = (source_bound and (_physical_preparation_only or _grouped_corpus_scope is not None)
             and request["native"] is None
-            and definition_profile == shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
+            and definition_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES)
         if _grouped_corpus_scope is not None:
             _need(source_bound_multi_use, "checked grouped corpus requires the signed multi-use profile")
         _need(replay["instance_identity_profile"] == "reviewed-source-use/v1"
@@ -3060,7 +3060,7 @@ def _physical_replay_context_snapshot(context, *, _grouped_corpus_scope=None):
         source_bound = (type(context.get("graph")) is dict
                         and context["graph"].get("schema") == graphs.REVIEWED_GRAPH_SCHEMA_V4)
         if _grouped_corpus_scope is not None:
-            selected_profile = source_bound and definition_profile == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+            selected_profile = source_bound and definition_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES
         else:
             selected_profile = (definition_profile == "whole-norm-definition-expansion/v1"
                                 or (source_bound and definition_profile == "modal-whole-norm-definition-expansion/v1"))
@@ -3647,13 +3647,19 @@ def _read_retained_checked_corpus_occurrences(archive):
           and all(checked[key] is False for key in ("proof_receipt_issued", "proof_authority",
                                                    "original_admitted_parent_custody_authenticated")),
           "retained checked corpus project or review differs from its observation")
-    contents, inventory = native._reviewed_physical_retained_packet_v2(archive["packet_files"])
+    multi_parent = checked.get("definition_application_profile") == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE
+    profile_options = ({"definition_application_profile": _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE}
+                       if multi_parent else {})
+    contents, inventory = native._reviewed_physical_retained_packet_v2(
+        archive["packet_files"], **profile_options)
     packet_sha256 = native._sha(native._wire(inventory, native.MAX_RECORD_BYTES))
     _need(packet_sha256 == checked["retained_packet_sha256"], "retained checked corpus packet differs")
     receipt_raw = contents.get("build-receipt.json")
     _need(type(receipt_raw) is bytes and hashlib.sha256(receipt_raw).hexdigest() == checked["retained_receipt_sha256"],
           "retained checked corpus build receipt differs")
     receipt = native._parse(receipt_raw, native.MAX_RECEIPT_BYTES)
+    _need(multi_parent == (receipt.get("definition_application_profile") == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE),
+          "retained checked corpus multi-parent profile differs from its build receipt")
     _need(native.reviewed_physical_definition_realization_receipt_bytes_v2(
         receipt, definition_application_profile=receipt.get("definition_application_profile"), source_bound=True)
         == receipt_raw, "retained checked corpus build receipt bytes differ")
@@ -3697,13 +3703,16 @@ def _read_retained_checked_corpus_occurrences(archive):
               "definition_application_profile")),
           "retained checked corpus manifest differs from the compiler observation")
     _require_retained_corpus_manifest_binding(manifest, receipt)
-    grouped = receipt["definition_application_profile"] == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    application_profile = receipt["definition_application_profile"]
+    grouped = application_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES
     companion_fields = ("selection", "theorem_bindings")
     if grouped:
         native._reviewed_physical_definition_realization_native_manifest(manifest, lake,
             instance_identity_profile=receipt["instance_identity_profile"],
             definition_application_profile=receipt["definition_application_profile"], source_bound=True)
         companion_fields += ("definition_applications", "definition_application_obligations")
+        if application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE:
+            companion_fields += ("definition_application_profile",)
     _need([row["declaration"] for row in checked["obligations"]] == receipt["conditional_theorems"]
           == receipt["preservation_obligations"] == manifest.get("preservation_obligations")
           and checked.get("definition_application_obligations") == receipt["definition_application_obligations"]
@@ -3734,7 +3743,8 @@ def _read_retained_checked_corpus_occurrences(archive):
     outputs = {**sources, **{name: contents[path] for name, path in expected_artifacts.items()}}
     invocation, run = native._reviewed_native_execution_from_projection(
         receipt["reviewed_execution_evidence"], sources=sources, outputs=outputs,
-        logs={name: contents[name] for name in log_paths}, process=process, physical_realization=True)
+        logs={name: contents[name] for name in log_paths}, process=process, physical_realization=True,
+        **profile_options)
     executable = native._reviewed_replay_binary_observations(
         receipt, checked["compiler_binary_sha256"], toolchain, native._REVIEWED_REPLAY_ACTUAL, packets)
     command = (executable, "--offline", "--no-cache", "build", "legal")
@@ -3762,9 +3772,10 @@ def _read_retained_checked_corpus_occurrences(archive):
           and receipt["status"] == "conditional_native_checks_passed"
           and receipt["conditional_kernel_status"] == "checked_under_explicit_hypotheses",
           "retained checked corpus compiler outcome or invocation differs")
+    maximum_theorems = (64 if application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE
+                        else native.MAX_REVIEWED_PRESERVATION_THEOREMS)
     axioms, errors, passed = native._axiom_observations(
-        run.stdout, run.stderr, receipt,
-        maximum_theorems=native.MAX_REVIEWED_PRESERVATION_THEOREMS, reviewed=True)
+        run.stdout, run.stderr, receipt, maximum_theorems=maximum_theorems, reviewed=True)
     _need(passed is True and errors == receipt["axiom_observation_errors"] == []
           and len(checked["obligations"]) == len(axioms)
           and all(row["axiom_dependencies"] == [] for row in checked["obligations"])
@@ -3780,7 +3791,8 @@ def _read_retained_checked_corpus_occurrences(archive):
         for key in companion_fields),
         "retained checked corpus companion differs from its original manifest binding")
     rows = _checked_corpus_occurrence_rows(receipt["units"],
-        [row["corpus_row"] for row in record["rows"]], checked, bindings)
+        [row["corpus_row"] for row in record["rows"]], checked, bindings,
+        application_profile=application_profile)
     _need(rows == record["rows"], "retained checked corpus declaration or unit binding differs")
     return record, review, checked, receipt["units"], (manifest, receipt)
 
@@ -3861,12 +3873,15 @@ def _require_retained_checked_corpus_context(record, receipt, context):
     _need(receipt["instance_identity_profile"] == identity_profile
           and receipt["definition_application_profile"] == application_profile,
           "retained checked corpus proof profiles differ from the replayed selection")
-    multi_use = application_profile == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    multi_use = application_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES
+    multi_parent_options = ({"multi_parent": True}
+                            if application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE else {})
     selection = shared._reviewed_definition_realization_selection(
         context["graph"], context["admission"], context["kwargs"], upstream, ast,
         instance_identity_profile=identity_profile, physical_context=receipt["physical_context"],
         nested=multi_use, multi_use=multi_use,
-        allow_modal=application_profile == shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE)
+        allow_modal=application_profile == shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE,
+        **multi_parent_options)
     applications = shared._reviewed_definition_application_prepare_rows(
         selection, upstream["units"], context["admission"], application_profile)
     _need(_canonical([selection, applications])
@@ -4050,7 +4065,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need((archived_record["graph_sha256"], archived_record["graph_cid"]) == expected_reviewed_corpus_graph
               and archived_record["physical_request_sha256"] == expected_request_sha256,
               "retained checked corpus archive belongs to a different graph or physical request")
-        if archived[4][1]["definition_application_profile"] == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE:
+        if archived[4][1]["definition_application_profile"] in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES:
             _need(not include_declared_eligibility and law_viewer_readback is verify_original_law_viewer_readback
                   is expected_retained_modal_graph is None,
                   "retained checked corpus grouped replay requires its source-only current-review route")
@@ -4551,12 +4566,15 @@ def _source_bound_modal_request_fields(request, compiled, opened):
 
 
 _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE = "nested-multi-use-whole-norm-definition-expansion/v1"
+_SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE = "nested-multi-parent-whole-norm-definition-expansion/v1"
+_SOURCE_BOUND_GROUPED_APPLICATION_PROFILES = (
+    _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE, _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE)
 
 
 def _source_bound_native_component_profiles(instance_identity_profile, definition_application_profile, *, physical):
     alternate = ("modal-whole-norm-definition-expansion/v1" if physical
                  else "nested-whole-norm-definition-expansion/v1")
-    supported = ("whole-norm-definition-expansion/v1", alternate, _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE)
+    supported = ("whole-norm-definition-expansion/v1", alternate, *_SOURCE_BOUND_GROUPED_APPLICATION_PROFILES)
     _need(type(instance_identity_profile) is str and instance_identity_profile == "reviewed-source-use/v1"
           and type(definition_application_profile) is str and definition_application_profile in supported,
           "source-bound component requires the joint source-use whole-norm profile")
@@ -4568,7 +4586,8 @@ def _reviewed_multi_use_component_application_scope(manifest, graph, opened, rec
     """Project signed application lineage from the independently joined Native inputs."""
     keys = ("definition_application_profile", "definition_applications", "definition_application_obligations",
             "selection", "theorem_bindings")
-    _need(manifest.get("definition_application_profile") == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    application_profile = manifest.get("definition_application_profile")
+    _need(application_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES
           and all(key in manifest and manifest[key] == opened.get(key) == receipt.get(key) for key in keys),
           "multi-use observation differs from the exact executed application binding")
     selection = manifest["selection"]
@@ -4580,9 +4599,35 @@ def _reviewed_multi_use_component_application_scope(manifest, graph, opened, rec
           and len(set(use_cids)) == len(use_cids),
           "multi-use observation requires the exact ordered signed graph use records")
     use_by_cid = {row["record_cid"]: row for row in uses}
-    governing = selection["governing_edge"]
-    _need(any(row["record_cid"] == governing["record_cid"] and row["relation"] == "USES_DEFINITION"
-              for row in graph["graph"]["edges"]), "multi-use observation requires the original governing edge")
+    multi_parent = application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE
+    graph_edges = {row["record_cid"]: row for row in graph["graph"]["edges"]
+                   if row["relation"] == "USES_DEFINITION"}
+    if multi_parent:
+        governing = selection["governing_edges"]
+        parent_ids = [shape["definition_unit_id"] for shape in selection["governing_definitions"]]
+        dependent_id = selection["definition_unit_id"]
+        units_by_id = {row["unit_id"]: row for row in manifest["units"]}
+        _need(len(parent_ids) == len(set(parent_ids)) == len(governing) == 2
+              and dependent_id not in parent_ids
+              and units_by_id[dependent_id]["parent_unit_ids"] == parent_ids,
+              "multi-parent observation requires the two ordered governing definitions")
+        nodes = {row["stable_id"]: row["record_cid"] for row in graph["graph"]["nodes"]
+                 if row["node_type"] == "definition_assertion"}
+        for parent_id, edge in zip(parent_ids, governing, strict=True):
+            link = edge["use"]
+            joined = graph_edges.get(edge["record_cid"])
+            _need(joined is not None
+                  and (joined["src_cid"], joined["dst_cid"]) == (nodes[dependent_id], nodes[parent_id])
+                  and joined["evidence_cids"] == [units_by_id[dependent_id]["graph_ast_record_cid"],
+                      units_by_id[parent_id]["graph_ast_record_cid"], graph["admission_record"]["record_cid"]]
+                  and link["use_unit_id"] == dependent_id and link["definition_unit_id"] == parent_id,
+                  "multi-parent observation differs from its exact ordered signed graph edges")
+    else:
+        governing = [selection["governing_edge"]]
+        _need(governing[0]["record_cid"] in graph_edges,
+              "multi-use observation requires the original governing edge")
+    governing_by_cid = {row["record_cid"]: row["use"] for row in governing}
+    governing_cids = [row["record_cid"] for row in governing]
 
     occurrence_declarations = {}
     theorem_by_name = {}
@@ -4595,6 +4640,11 @@ def _reviewed_multi_use_component_application_scope(manifest, graph, opened, rec
 
     applications = manifest["definition_applications"]
     declarations = manifest["definition_application_obligations"]
+    if multi_parent:
+        _need(applications and applications[0]["unit_id"] == dependent_id
+              and [step.get("definition_edge_cid") for step in applications[0]["applications"]]
+                  == governing_cids,
+              "multi-parent observation requires both governing applications in the first group")
     _need(len(declarations) == 2 * len(applications) and declarations and len(set(declarations)) == len(declarations),
           "multi-use observation requires two checked declarations for each application group")
     groups = []
@@ -4619,7 +4669,7 @@ def _reviewed_multi_use_component_application_scope(manifest, graph, opened, rec
             else:
                 key = "definition_edge_cid"
                 cid = step[key]
-                evidence = governing["use"] if cid == governing["record_cid"] else None
+                evidence = governing_by_cid.get(cid)
                 seen_edges.append(cid)
                 witnesses = []
             _need(evidence is not None and evidence["use_unit_id"] == unit_id
@@ -4636,9 +4686,9 @@ def _reviewed_multi_use_component_application_scope(manifest, graph, opened, rec
               "multi-use application order differs from the signed norm use order")
         groups.append({"unit_id": unit_id, "declarations": [exact, conditional], "uses": steps})
     _need(len(seen_uses) == len(use_cids) and set(seen_uses) == set(use_cids)
-          and seen_edges == [governing["record_cid"]],
-          "multi-use observation must retain every signed use and the governing edge")
-    return {"definition_application_profile": _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE,
+          and seen_edges == governing_cids,
+          "multi-use observation must retain every signed use and the governing edges in order")
+    return {"definition_application_profile": application_profile,
             "definition_applications_sha256": hashlib.sha256(_canonical(applications)).hexdigest(),
             "definition_use_record_cids": use_cids, "checked_definition_applications": groups}
 
@@ -4716,8 +4766,11 @@ def observe_reviewed_source_bound_native_component_v1(
               "modal request requires the physical source-bound modal profile")
         modal_plan = native._physical_whole_norm_request_wire(modal_planned_request, expected_modal_request_sha256)
     selection = _physical_v4_current_review_selection(current_review, source_bound=True)
+    multi_parent = (type(definition_application_profile) is str
+                    and definition_application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE)
+    maximum_modules = 13 if multi_parent else native.MAX_REVIEWED_PRESERVATION_MODULES
     _need(type(expected_compiled_artifact_sha256s) is dict
-          and 0 < len(expected_compiled_artifact_sha256s) <= native.MAX_REVIEWED_PRESERVATION_MODULES,
+          and 0 < len(expected_compiled_artifact_sha256s) <= maximum_modules,
           "whole-project requires bounded independent compiled artifact pins")
     artifact_pins = dict(expected_compiled_artifact_sha256s)
     for path, digest in artifact_pins.items():
@@ -4737,10 +4790,11 @@ def observe_reviewed_source_bound_native_component_v1(
     entry = native._live_handle_entry(handle, reviewed_version=reviewed_version, **profiles)
     profiles = _source_bound_native_component_profiles(instance_identity_profile, definition_application_profile,
         physical=physical)
-    multi_use = definition_application_profile == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    multi_use = definition_application_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES
     binary_pins = contracts.clone_json(expected_binary_sha256)
     packet_reader = native._reviewed_physical_retained_packet_v2 if physical else native._reviewed_retained_packet
-    contents, inventory = packet_reader(packet_files)
+    packet_options = {"definition_application_profile": definition_application_profile} if multi_parent else {}
+    contents, inventory = packet_reader(packet_files, **packet_options)
     offered_artifacts = {row["path"]: row["sha256"] for row in inventory if row["path"].startswith("compiled/")}
     _need(artifact_pins == offered_artifacts, "whole-project compiled artifacts differ from the independent pins")
     packet = tuple(contents.items())
@@ -4941,27 +4995,45 @@ def observe_reviewed_source_bound_native_component_v1(
     }
 
 
-def _checked_corpus_occurrence_rows(units, corpus_rows, checked, bindings):
+def _checked_corpus_occurrence_rows(units, corpus_rows, checked, bindings, *, application_profile=None):
     _need([unit["unit_id"] for unit in units] == checked["ordered_unit_ids"],
           "checked corpus occurrence unit order differs from the original project")
     obligations = {row["declaration"]: row for row in checked["obligations"]}
     artifacts = {row["path"]: row for row in checked["compiled_artifacts"]}
     definition_selection = bindings["selection"]
+    multi_parent = application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE
+    if multi_parent:
+        governing_definitions = definition_selection["governing_definitions"]
+        _need(bindings.get("definition_application_profile") == application_profile
+              and len(governing_definitions) == 2,
+              "exact multi-parent companion definition selection required")
+        definition_body_witnesses = {
+            "definition_body_source_exact": definition_selection,
+            **{f"governing_{ordinal}_definition_body_source_exact": shape
+               for ordinal, shape in enumerate(governing_definitions)},
+        }
     bindings_by_unit = {}
     for theorem in bindings["theorem_bindings"]:
         binding = theorem["binding"]
         unit_id = binding.get("unit_id", binding.get("definition_unit_id"))
         if binding["kind"] == "exact_definition_body_subtree":
             name = theorem["theorem"].rpartition(".")[2]
-            _need(name in ("definition_body_source_exact", "governing_definition_body_source_exact"),
-                  "exact replayed definition body declaration required")
-            shape = (definition_selection["governing_definition"]
-                     if name == "governing_definition_body_source_exact" else definition_selection)
+            if multi_parent:
+                shape = definition_body_witnesses.pop(name, None)
+                _need(shape is not None and binding.get("definition_unit_id") == shape["definition_unit_id"],
+                      "exact multi-parent definition body must bind its selected unit")
+            else:
+                _need(name in ("definition_body_source_exact", "governing_definition_body_source_exact"),
+                      "exact replayed definition body declaration required")
+                shape = (definition_selection["governing_definition"]
+                         if name == "governing_definition_body_source_exact" else definition_selection)
             _need(binding["body_typed_sha256"] == shape["body_typed_sha256"],
                   "checked definition body differs from the selected definition")
             unit_id = shape["definition_unit_id"]
         _need(unit_id in checked["ordered_unit_ids"], "checked declaration has no verified corpus unit")
         bindings_by_unit.setdefault(unit_id, []).append(theorem["theorem"])
+    _need(not multi_parent or not definition_body_witnesses,
+          "checked multi-parent corpus requires all three selected definition bodies")
 
     rows = []
     assigned = set()
@@ -5016,13 +5088,16 @@ def observe_reviewed_source_bound_native_corpus_v1(
     source_options = _physical_bound_source_selection(bound_component_inputs, expected_bound_component_inputs_sha256)
     _need(source_options is not None and type(physical_request_raw) is bytes,
           "checked corpus occurrences require the original source-bound physical request")
-    grouped = native_options.get("definition_application_profile") == _SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE
+    application_profile = native_options.get("definition_application_profile")
+    grouped = application_profile in _SOURCE_BOUND_GROUPED_APPLICATION_PROFILES
     if grouped:
         profiles = _source_bound_native_component_profiles(native_options.get("instance_identity_profile"),
             native_options.get("definition_application_profile"), physical=True)
         native._live_entry_guard(7)
         entry = native._live_handle_entry(handle, reviewed_version=7, **profiles)
-    contents, _ = native._reviewed_physical_retained_packet_v2(packet_files)
+    packet_options = ({"definition_application_profile": application_profile}
+                      if application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE else {})
+    contents, _ = native._reviewed_physical_retained_packet_v2(packet_files, **packet_options)
     replay_options = dict(expected_request_sha256=expected_physical_request_sha256, current_review=selection,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph, **source_options)
     if grouped:
@@ -5052,7 +5127,8 @@ def observe_reviewed_source_bound_native_corpus_v1(
     binding_path = "definition-realization-input-bindings.json"
     bindings = contracts.load_json_bytes(contents["executed-inputs/" + binding_path],
         expected_sha256=checked["executed_source_sha256"][binding_path])
-    rows = _checked_corpus_occurrence_rows(units, corpus_rows, checked, bindings)
+    rows = _checked_corpus_occurrence_rows(units, corpus_rows, checked, bindings,
+        application_profile=application_profile)
     evidence = contracts.seal_record({
         "schema": "legal-source-bound-checked-corpus-occurrences/v1",
         "graph_sha256": graph_sha256, "graph_cid": graph_cid,
@@ -5281,7 +5357,9 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
                   "physical replay does not bind the independently pinned source history")
             schema = "legal-reviewed-source-bound-physical-realization-context/v3"
             definition_profile = replay["definition_application_profile"]
-            if definition_profile == shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
+            if definition_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE:
+                profile = shared.REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_CROSSWALK_CONTEXT_PROFILE
+            elif definition_profile == shared.REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
                 profile = "source-bound-source-use-multi-use-whole-norm-physical-crosswalk-evidence-only/v1"
             elif definition_profile == shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
                 profile = "source-bound-source-use-modal-whole-norm-physical-crosswalk-evidence-only/v1"
@@ -5614,7 +5692,8 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "CLOSURE_REQUEST_SCHEMA_V3", "CLOSURE_SCHEMA_V3", "CLOSURE_PROFILE_V3",
         "CLOSURE_REQUEST_SCHEMA_V4", "CLOSURE_SCHEMA_V4", "CLOSURE_PROFILE_V4",
         "_BYTE_REQUEST_SCHEMA_V4", "_BYTE_SCHEMA_V4", "_BYTE_PROFILE_V4",
-        "_SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE", "_RETAINED_HISTORICAL_REVIEW_FIELD",
+        "_SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE", "_SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE",
+        "_SOURCE_BOUND_GROUPED_APPLICATION_PROFILES", "_RETAINED_HISTORICAL_REVIEW_FIELD",
         "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA",
         "REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA",
         "REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_PROFILE", "CLOSURE_PROFILE_V3_DIRECT", "_BYTE_PROFILE_V3_DIRECT", "_BYTE_REQUEST_SCHEMA_V3", "_BYTE_SCHEMA_V3", "_BYTE_PROFILE_V3", "NATIVE_PACKET_INDEX_SCHEMA_V3", "NATIVE_PACKET_INDEX_PROFILE_V3", "NATIVE_PACKET_CODEC_V3", 'CLOSURE_PARENT_PROFILE_V3', '_BYTE_PARENT_PROFILE_V3'),

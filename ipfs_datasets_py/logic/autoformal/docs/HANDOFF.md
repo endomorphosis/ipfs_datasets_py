@@ -17147,3 +17147,20 @@ literal text. Projection v42 has a separate configuration identity, and
 previous receipts retain their original version. Three controls reproduced the
 old behavior. All 1,846 final local compiler, renderer and parser cases passed.
 The evidence concerns the controlled source projection and reconstruction.
+
+### Realize two independently governed definitions in one reviewed component
+
+The explicit multi-parent profile preserves all six source occurrences in
+the controlled fixture. Two original governing definitions feed one
+dependent definition through ordered, separately bound typed-path rewrites.
+The realization preserves the complete original child modules and binds
+each exact definition-body declaration to its source unit. The managed
+physical profile still requires the existing SDK parent and whole-project
+observation.
+
+The local proof project compiled 13 modules and produced 54 exact empty
+axiom reports under the original definition premises. The two software
+cases, 22 Native route cases and five historical review controls passed.
+The signed HTML fixture completed physical project preparation. Its managed
+Native observation timed out and released its parent lease.
+Title 10 review and authority to admit or train on the real pilot remain pending.

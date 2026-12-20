@@ -1736,6 +1736,7 @@ REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_SCHEMA = "legal-reviewed-source-bou
 REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_PROFILE = "reviewed-source-bound-unary-object-definition-realization/v2"
 REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE = "modal-whole-norm-definition-expansion/v1"
 REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE = "nested-multi-use-whole-norm-definition-expansion/v1"
+REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE = "nested-multi-parent-whole-norm-definition-expansion/v1"
 _REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_BINDINGS_SCHEMA = "legal-reviewed-source-bound-definition-realization-bindings/v2"
 
 
@@ -1749,7 +1750,7 @@ def _reviewed_definition_realization_profile(instance_identity_profile, *, defin
     if instance_identity_profile is not None:
         profile += "+reviewed-source-use/v1"
     if definition_application_profile in ("nested-whole-norm-definition-expansion/v1",
-            REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE):
+            REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE):
         if not source_bound or instance_identity_profile != "reviewed-source-use/v1":
             _fail("nested expansion requires the source-bound source-use realization profile")
     if definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE:
@@ -1869,8 +1870,58 @@ def _reviewed_definition_occurrences(use, definition, by_id, *, allow_modal=Fals
     return found
 
 
+def _reviewed_multi_parent_realization_selection(index, definitions, shapes, by_id, graph):
+    if (len(index) != 6 or len(definitions) != 3
+            or len({row["source_occurrence_cid"] for row in index}) != 6
+            or len({row["head_symbol"] for row in shapes.values()}) != 3):
+        _fail("multi-parent realization requires three distinct definitions and three distinct uses")
+    dependents = [row for row in definitions if row["parent_unit_ids"]]
+    if len(dependents) != 1:
+        _fail("multi-parent realization requires one dependent and two independent governing definitions")
+    dependent = dependents[0]
+    did = dependent["unit_id"]
+    parent_ids = dependent["parent_unit_ids"]
+    if len(parent_ids) != 2 or set(parent_ids) != shapes.keys() - {did}:
+        _fail("two distinct exact governing definition dependencies required")
+    parents = {row["unit_id"]: row for row in definitions if row is not dependent}
+    heads = {shape["head_symbol"] for shape in shapes.values()}
+    for pid in parent_ids:
+        if any(node["kind"] == "predicate" and node["symbol"] in heads
+                for _, node in _reviewed_definition_application_nodes(shapes[pid]["body_typed_node"])[0]):
+            _fail("multi-parent governing bodies must be independent of the selected definitions")
+    links = {uid: [link for link in by_id[uid]["canonical_ir"]["definition_uses"]
+                   if link["use_unit_id"] in shapes] for uid in shapes}
+    if len(links[did]) != len(parent_ids):
+        _fail("complete bilateral governing uses required for the dependent definition")
+    nodes = {row["stable_id"]: row["record_cid"] for row in graph["graph"]["nodes"]
+             if row["node_type"] == "definition_assertion"}
+    definition_nodes = set(nodes.values())
+    edges = [row for row in graph["graph"]["edges"]
+             if row["relation"] == "USES_DEFINITION" and row["src_cid"] in definition_nodes]
+    by_pair = {(row["src_cid"], row["dst_cid"]): row for row in edges}
+    if len(edges) != len(parent_ids) or set(by_pair) != {(nodes[did], nodes[pid]) for pid in parent_ids}:
+        _fail("exact reviewed graph edges required for both governing definitions")
+    governing_edges = []
+    for pid in parent_ids:
+        candidates = [use for use in links[did] if use["definition_unit_id"] == pid]
+        if len(candidates) != 1 or links[pid] != candidates:
+            _fail("both definitions must name the same reviewed governing occurrence")
+        link = candidates[0]
+        edge = by_pair[nodes[did], nodes[pid]]
+        if (link["use_unit_id"] != did or link["use_occurrence_cid"] != dependent["source_occurrence_cid"]
+                or link["applicability"] != "governing"
+                or edge["evidence_cids"] != [dependent["graph_ast_record_cid"],
+                    parents[pid]["graph_ast_record_cid"], graph["admission_record"]["record_cid"]]):
+            _fail("each governing edge must bind both original ASTs, occurrence and admission")
+        found = _reviewed_definition_occurrences(link, shapes[pid], by_id)
+        governing_edges.append({"record_cid": edge["record_cid"], "use": link,
+            "occurrences": [{"unit_id": did, **row} for row in found]})
+    return {**shapes[did], "governing_definitions": [shapes[pid] for pid in parent_ids],
+            "governing_edges": governing_edges}
+
+
 def _reviewed_definition_realization_selection(graph, admission, replay, upstream, native, *, instance_identity_profile=None, physical_context=None,
-        nested=False, allow_modal=False, multi_use=False):
+        nested=False, allow_modal=False, multi_use=False, multi_parent=False):
     """Select exact already reviewed nodes; never parse a second legal language."""
     _reviewed_definition_realization_profile(instance_identity_profile)
     declaration = replay["preparation_inputs"]["declaration"]
@@ -1903,7 +1954,9 @@ def _reviewed_definition_realization_selection(graph, admission, replay, upstrea
     modules = {row["unit_id"]: row["instance_module"] for row in units}
     shapes = {row["unit_id"]: _reviewed_unary_definition(row, by_id, modules, native)
               for row in definitions}
-    if nested:
+    if multi_parent:
+        selection = _reviewed_multi_parent_realization_selection(index, definitions, shapes, by_id, graph)
+    elif nested:
         if (len(index) != 4 or len(definitions) != 2
                 or len({row["source_occurrence_cid"] for row in index}) != 4
                 or len({row["head_symbol"] for row in shapes.values()}) != 2):
@@ -1977,7 +2030,7 @@ def _reviewed_definition_realization_selection(graph, admission, replay, upstrea
     if set(selected) != {row["unit_id"] for row in index if row["kind"] == "norm"}:
         _fail("every complete distinct norm unit requires its own reviewed governing use")
     if multi_use:
-        if (len(selected) == len(set(selected))
+        if ((not multi_parent and len(selected) == len(set(selected)))
                 or len({(row["unit_id"], row["typed_path"]) for row in occurrence_rows}) != len(occurrence_rows)):
             _fail("multi-use realization requires distinct reviewed paths for more than one governing use in a norm")
     elif len(set(selected)) != len(selected):
@@ -1988,6 +2041,17 @@ def _reviewed_definition_realization_selection(graph, admission, replay, upstrea
     if instance_identity_profile is not None:
         selection.update(instance_identity_profile=instance_identity_profile, source_use_bindings=source_use_bindings)
     return selection
+
+def _reviewed_realization_rendering_parents(selection, *, multi_use, allow_modal):
+    governing = selection.get("governing_definition")
+    if "governing_definitions" not in selection:
+        return [governing] if governing is not None else []
+    parents = selection["governing_definitions"]
+    if (not multi_use or allow_modal or governing is not None or type(parents) is not list or len(parents) != 2
+            or len({shape["definition_unit_id"] for shape in [*parents, selection]}) != 3):
+        _fail("two distinct ordered governing definitions require the nonmodal multi-parent renderer")
+    return parents
+
 
 def _reviewed_definition_realization_lean(selection, units, native, module, *, allow_modal=False, multi_use=False):
     """Construct explicit atom models; no Iff premise or opaque modal rewrite."""
@@ -2001,18 +2065,26 @@ def _reviewed_definition_realization_lean(selection, units, native, module, *, a
         "(atoms : " + obj_atoms + ") (mixedBase : " + mixed + ".Interpretation (" + mix_type + ") Unit) "
         "(mixedAtoms : " + mix_atoms + ")")
     governing = selection.get("governing_definition")
+    multi_parent = "governing_definitions" in selection
+    parents = _reviewed_realization_rendering_parents(selection, multi_use=multi_use, allow_modal=allow_modal)
+    governing_layers = []
+    for ordinal, shape in enumerate(parents):
+        suffix = str(ordinal) if multi_parent else ""
+        prefix = "governing_" + str(ordinal) + "_" if multi_parent else "governing_"
+        names = tuple(name + suffix for name in
+                      ("governingBodyAst", "governingBodyAt", "governingObjectAtoms", "governingMixedAtoms"))
+        governing_layers.append((shape, names, prefix))
+    layers = [*governing_layers,
+              (selection, ("definitionBodyAst", "bodyAt", "realizedObjectAtoms", "realizedMixedAtoms"), "")]
 
-    def layer(shape, *, parent):
+    def layer(shape, names, previous):
         # Evaluate the dependent body with its governing predicate already
         # interpreted. Only the final shared model is used for the theorems.
-        body_name = "governingBodyAst" if parent else "definitionBodyAst"
-        at_name = "governingBodyAt" if parent else "bodyAt"
-        object_name = "governingObjectAtoms" if parent else "realizedObjectAtoms"
-        mixed_name = "governingMixedAtoms" if parent else "realizedMixedAtoms"
-        stacked = governing is not None and not parent
-        fallback = "governingObjectAtoms base atoms" if stacked else "atoms"
-        prior_atoms = "(" + fallback + ")" if stacked else fallback
-        mixed_fallback = "governingMixedAtoms base atoms mixedAtoms" if stacked else "mixedAtoms"
+        body_name, at_name, object_name, mixed_name = names
+        fallback = previous[2] + " base atoms" if previous is not None else "atoms"
+        # Distinct root bodies are interpreted over the same original atoms.
+        prior_atoms = "(" + fallback + ")" if previous is not None and shape is selection else "atoms"
+        mixed_fallback = previous[3] + " base atoms mixedAtoms" if previous is not None else "mixedAtoms"
         head, role = q(shape["head_symbol"]), q(shape["head_roles"][0])
         binder = q(shape["definition_binder"]["name"])
         body = ("def " + body_name + " : " + obj + ".RoleFormula := " + shape["body_role_ast"] + "\n"
@@ -2045,9 +2117,10 @@ def _reviewed_definition_realization_lean(selection, units, native, module, *, a
         return body
 
     body = "namespace " + module + "\n"
-    if governing is not None:
-        body += layer(governing, parent=True)
-    body += layer(selection, parent=False)
+    previous = None
+    for shape, names, _ in layers:
+        body += layer(shape, names, previous)
+        previous = names
     # Logical child projection is independent of atom rendering.  Every use
     # witness is tied to the ORIGINAL complete child AST at its reviewed path.
     for prefix, type_name, constructors, enabled in (
@@ -2092,25 +2165,31 @@ def _reviewed_definition_realization_lean(selection, units, native, module, *, a
         theorems.append(qualified)
         entries.append({"theorem": qualified, "binding": binding, "declaration": "theorem " + name + " " + statement})
 
-    for shape in ([governing, selection] if governing is not None else [selection]):
-        prefix = "governing_" if shape is governing else ""
-        body_name = "governingBodyAst" if shape is governing else "definitionBodyAst"
+    for shape, names, prefix in layers:
+        body_name = names[0]
         binder = q(shape["definition_binder"]["name"])
         definition_module = shape["definition_instance_module"]
         source_ast = "(.universal " + binder + " (.equivalence " + shape["head_role_ast"] + " " + body_name + "))"
+        body_binding = {"kind": "exact_definition_body_subtree", "body_typed_sha256": shape["body_typed_sha256"]}
+        if multi_parent:
+            body_binding["definition_unit_id"] = shape["definition_unit_id"]
         theorem(prefix + "definition_body_source_exact", ": " + definition_module + ".typedSourceAst = " + source_ast,
-            "  rfl", {"kind": "exact_definition_body_subtree", "body_typed_sha256": shape["body_typed_sha256"]})
+            "  rfl", body_binding)
         interpreted = "(" + obj + ".roleInterpretation base (realizedObjectAtoms base atoms) " + definition_module + ".predicateRoles)"
         theorem(prefix + "definition_realized", obj_parameters + " (t : Nat) : " + definition_module + ".formula_0 " + interpreted + " t",
             "  apply (" + definition_module + ".role_denotation_matches_native base (realizedObjectAtoms base atoms) t).mp\n"
             + "  intro entity\n  exact Iff.intro (fun h => h) (fun h => h)",
             {"kind": "constructed_definition_model", "definition_unit_id": shape["definition_unit_id"],
              "desired_equivalence_hypothesis": False})
+    occurrence_models = {shape["definition_unit_id"]: (shape, names[1]) for shape, names, _ in layers}
     for occurrence in selection["occurrences"]:
         parent = governing is not None and occurrence["definition_unit_id"] == governing["definition_unit_id"]
-        shape = governing if parent else selection
+        if multi_parent:
+            shape, at_name = occurrence_models[occurrence["definition_unit_id"]]
+        else:
+            shape = governing if parent else selection
+            at_name = "governingBodyAt" if parent else "bodyAt"
         head = q(shape["head_symbol"])
-        at_name = "governingBodyAt" if parent else "bodyAt"
         number = str(occurrence["ordinal"])
         is_mixed = occurrence["relational_profile"] == "authored-many-sorted-relational-deontic/v1"
         names, declarations, environment = {}, [], (mixed + ".emptyCountedEnvironment" if is_mixed else obj + ".emptyEnvironment")
@@ -2212,6 +2291,7 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         local_native_pins=None):
     profile = _reviewed_definition_realization_profile(instance_identity_profile, source_bound=source_binding is not None,
         **_reviewed_definition_application_kwargs(definition_application_profile))
+    multi_parent = definition_application_profile == REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
     if physical_context is not None:
         if physical_bridge_version == 2:
             _reviewed_physical_realization_policy_v2()
@@ -2221,6 +2301,8 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
                 profile = REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE
             elif definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE:
                 profile = REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE
+            elif multi_parent:
+                profile = REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_REALIZATION_PROFILE
             else:
                 profile = (REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE
                     if source_binding is not None else REVIEWED_PHYSICAL_REALIZATION_PROFILE_V2)
@@ -2243,12 +2325,13 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         if source_binding is None:
             _fail("unchanged current V3 preservation profile required before realization")
         _fail("unchanged current V4 preservation profile and source custody required before realization")
-    multi_use = definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    multi_use = multi_parent or definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
     nested = multi_use or definition_application_profile == "nested-whole-norm-definition-expansion/v1"
     allow_modal = definition_application_profile == REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
     selection = _reviewed_definition_realization_selection(graph, admission, replay, manifest, native,
         **({"nested": True} if nested else {}),
         **({"multi_use": True} if multi_use else {}),
+        **({"multi_parent": True} if multi_parent else {}),
         **({"allow_modal": True} if allow_modal else {}),
         **({"physical_context": physical_context} if physical_context is not None else {}),
         **({"instance_identity_profile": instance_identity_profile} if instance_identity_profile is not None else {}))
@@ -2298,8 +2381,10 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         _fail("realization file or namespace collision")
     modules = [*manifest["expected_modules"], module, root]
     obligations = [*manifest["preservation_obligations"], *additions]
-    if (len(modules) > MAX_REVIEWED_PRESERVATION_MODULES or len(set(modules)) != len(modules)
-            or len(obligations) > MAX_REVIEWED_PRESERVATION_OBLIGATIONS
+    max_modules = 13 if multi_parent else MAX_REVIEWED_PRESERVATION_MODULES
+    max_obligations = 64 if multi_parent else MAX_REVIEWED_PRESERVATION_OBLIGATIONS
+    if (len(modules) > max_modules or len(set(modules)) != len(modules)
+            or len(obligations) > max_obligations
             or len(set(obligations)) != len(obligations)):
         _fail("complete realization population exceeds original modules or obligations; no unit omitted")
     files[module_path] = "".join("import " + row["instance_module"] + "\n" for row in manifest["units"]) + source
@@ -2360,7 +2445,7 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
                 "pointwise_modal_congruence_premise_required": crosses_modal} if allow_modal else {}),
             "cross_unit_definition_application_proved": False,
             "max_units": MAX_REVIEWED_PRESERVATION_UNITS, "max_files": MAX_REVIEWED_PRESERVATION_FILES,
-            "max_modules": MAX_REVIEWED_PRESERVATION_MODULES, "max_obligations": MAX_REVIEWED_PRESERVATION_OBLIGATIONS,
+            "max_modules": max_modules, "max_obligations": max_obligations,
             "max_project_utf8_bytes": joint_owner.MAX_PROJECT_BYTES,
             **({"conditional_whole_norm_obligations": True, "source_definition_premise_required": True,
                 "original_atom_interpretations_unchanged": True} if applications is not None else {})},
@@ -2403,6 +2488,9 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
         contracts.require_sha256, contracts.load_record_bytes,
         contracts.seal_record, native._relational_source_syntax, native._string, native._lean_list, native._need,
         owners[0].validate_reviewed_norm_graph_v3, owners[1].assess_reviewed_norm_admission_v3)
+    functions += (_reviewed_realization_rendering_parents,)
+    if definition_application_profile == REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE:
+        functions += (_reviewed_multi_parent_realization_selection,)
     if source_bound:
         from . import corpus_source_bindings
         functions += (prepare_reviewed_source_bound_definition_realization_corpus_v2,
@@ -2713,6 +2801,7 @@ def validate_reviewed_source_bound_definition_realization_corpus_v2(preparation,
 __all__ += ["REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_SCHEMA", "REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_PROFILE",
     "REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE",
     "REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE",
+    "REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE",
     "prepare_reviewed_source_bound_definition_realization_corpus_v2",
     "validate_reviewed_source_bound_definition_realization_corpus_v2"]
 
@@ -2724,7 +2813,8 @@ def _reviewed_definition_application_kwargs(definition_application_profile):
     if (type(definition_application_profile) is not str
             or definition_application_profile not in (
                 "whole-norm-definition-expansion/v1", "nested-whole-norm-definition-expansion/v1",
-                REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)):
+                REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+                REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE)):
         _fail("explicit whole-norm-definition-expansion/v1 profile required or its source-bound variant")
     return {"definition_application_profile": definition_application_profile}
 
@@ -2990,19 +3080,37 @@ def _reviewed_application_targets(selection, units, profile):
     """Derive the only permitted order from the selected use edges, not the offered rows."""
     definitions = {row["unit_id"]: row for row in units if row["kind"] == "definition"}
     norms = [row for row in units if row["kind"] == "norm"]
-    multi_use = profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    multi_parent = profile == REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
+    multi_use = multi_parent or profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
     nested = multi_use or profile == "nested-whole-norm-definition-expansion/v1"
-    if len(definitions) != (2 if nested else 1) or nested != ("governing_definition" in selection):
+    if (len(definitions) != (3 if multi_parent else 2 if nested else 1)
+            or multi_parent != ("governing_definitions" in selection)
+            or (nested and not multi_parent) != ("governing_definition" in selection)):
         _fail("definition application profile differs from the reviewed definition population")
     dependent = definitions[selection["definition_unit_id"]]
-    if nested:
+    governing_by_id = {}
+    if multi_parent:
+        parents = _reviewed_realization_rendering_parents(selection, multi_use=True, allow_modal=False)
+        governing_by_id = {shape["definition_unit_id"]: shape for shape in parents}
+        edges = selection.get("governing_edges")
+        if (len(norms) != 3 or list(governing_by_id) != dependent["parent_unit_ids"]
+                or governing_by_id.keys() != definitions.keys() - {dependent["unit_id"]}
+                or type(edges) is not list or len(edges) != 2
+                or len({row["record_cid"] for row in edges}) != 2):
+            _fail("exact ordered governing edges and three separate norms required")
+    elif nested:
         governing = selection["governing_definition"]
-        parent = definitions[governing["definition_unit_id"]]
-        edge = selection["governing_edge"]
-        if (len(norms) != 2 or parent["parent_unit_ids"] or dependent["parent_unit_ids"] != [parent["unit_id"]]
-                or edge["use"]["use_unit_id"] != dependent["unit_id"]
-                or edge["use"]["definition_unit_id"] != parent["unit_id"]):
+        governing_by_id[governing["definition_unit_id"]] = governing
+        edges = [selection["governing_edge"]]
+        if len(norms) != 2 or dependent["parent_unit_ids"] != list(governing_by_id):
             _fail("one reviewed dependency with two separate norms required")
+    else:
+        edges = []
+    for (pid, governing), edge in zip(governing_by_id.items(), edges, strict=True):
+        parent = definitions[pid]
+        if (parent["parent_unit_ids"] or edge["use"]["use_unit_id"] != dependent["unit_id"]
+                or edge["use"]["definition_unit_id"] != pid):
+            _fail("reviewed governing edge differs from the selected dependency")
         if (edge["use"]["target_typed_paths"] != [item["typed_path"] for item in edge["occurrences"]]
                 or edge["use"]["defined_predicate"] != governing["head_symbol"]
                 or edge["use"]["use_occurrence_cid"] != dependent["source_occurrence_cid"]
@@ -3025,7 +3133,7 @@ def _reviewed_application_targets(selection, units, profile):
             definition = definitions.get(use["definition_unit_id"])
             if definition is None:
                 _fail("exact original governing definition required for each use")
-            shape = selection if definition is dependent else selection["governing_definition"]
+            shape = selection if definition is dependent else governing_by_id[definition["unit_id"]]
             direct = selection["occurrences"]
             if nested:
                 direct = [row for row in direct if row["unit_id"] == unit["unit_id"]
@@ -3076,7 +3184,8 @@ def _reviewed_definition_application_rows(rows, selection, units, *, definition_
     if definition_application_profile is None:
         _fail("explicit definition application rows require the selected profile")
     targets = list(_reviewed_application_targets(selection, units, definition_application_profile))
-    multi_use = definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    multi_use = definition_application_profile in (
+        REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE)
     steps = _reviewed_grouped_application_steps(rows, targets) if multi_use else rows
     if (type(steps) is not list or any(type(row) is not dict for row in steps)
             or [row.get("unit_id") for row in steps] != [unit["unit_id"] for unit, *_ in targets]):
@@ -3144,7 +3253,8 @@ def _reviewed_definition_application_prepare_rows(selection, units, admission, d
     _reviewed_definition_application_kwargs(definition_application_profile)
     admitted = {unit["unit_id"]: unit["canonical_ir"] for unit in admission["units"]}
     rows, expanded_definitions, groups = [], {}, {}
-    multi_use = definition_application_profile == REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE
+    multi_use = definition_application_profile in (
+        REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE)
     for unit, definition_unit, shape, link_key, link_cid in _reviewed_application_targets(
             selection, units, definition_application_profile):
         uid = definition_unit["unit_id"]
@@ -3523,19 +3633,25 @@ def _reviewed_definition_application_lean(selection, units, applications, native
             for row in applications for path in row["target_typed_paths"])))
     names, bindings = [], []
     governing = selection.get("governing_definition")
+    multi_parent = "governing_definitions" in selection
+    parents = _reviewed_realization_rendering_parents(selection, multi_use=multi_use, allow_modal=allow_modal)
+    governing_ids = [shape["definition_unit_id"] for shape in parents]
     targets = norms
-    if governing:
+    if parents:
         dependent = next(unit for unit in units if unit["unit_id"] == selection["definition_unit_id"])
         targets = [dependent, *norms]
-    shapes = {shape["definition_unit_id"]: shape for shape in (selection, governing) if shape is not None}
+    if multi_parent and (not applications or applications[0]["unit_id"] != dependent["unit_id"]
+            or [step["definition_unit_id"] for step in applications[0]["applications"]] != governing_ids):
+        _fail("dependent definition theorem requires its complete ordered governing applications")
+    shapes = {shape["definition_unit_id"]: shape for shape in [selection, *parents]}
     for unit, group in zip(targets, applications, strict=True):
         steps = group["applications"] if multi_use else [group]
         first, row = steps[0], steps[-1]
         modal = allow_modal and any("/extension/children/0" in path for path in row["target_typed_paths"])
         definition = shapes[row["definition_unit_id"]]
         definition_module = definition["definition_instance_module"]
-        derived = governing is not None and definition is selection
-        governing_module = governing["definition_instance_module"] if derived else None
+        derived = bool(parents) and definition is selection
+        governing_module = governing["definition_instance_module"] if derived and governing is not None else None
         n, original = str(unit["ordinal"]), unit["instance_module"]
         is_mixed = unit["child_family"] == "tdfol"
         original_expression = _reviewed_definition_application_expression(first, "original")
@@ -3559,7 +3675,7 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         source = ""
         for step in steps:
             donor = shapes[step["definition_unit_id"]]
-            donor_ast = ("expandedNormAst_" + str(dependent["ordinal"]) if governing and donor is selection
+            donor_ast = ("expandedNormAst_" + str(dependent["ordinal"]) if parents and donor is selection
                          else donor["definition_instance_module"] + ".typedSourceAst")
             call = _reviewed_definition_application_kernel_call("previous" if source else original_ast,
                 step, donor, donor_ast, native, is_mixed=is_mixed, allow_modal=allow_modal)
@@ -3616,11 +3732,11 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         premise_modules = []
         if multi_use:
             model = "objectBase (restrictObjectAtoms mixedAtoms)" if is_mixed else "base atoms"
-            dependent_id, governing_id = dependent["unit_id"], governing["definition_unit_id"]
+            dependent_id = dependent["unit_id"]
             source_definitions = list(dict.fromkeys(step["definition_unit_id"] for step in steps))
             uses_dependent = dependent_id in source_definitions
-            if uses_dependent and governing_id not in source_definitions:
-                source_definitions.append(governing_id)
+            if uses_dependent:
+                source_definitions.extend(uid for uid in governing_ids if uid not in source_definitions)
             premise_modules = [shapes[uid]["definition_instance_module"] for uid in source_definitions]
             variables = {uid: "hSourceDefinition" + str(i) for i, uid in enumerate(source_definitions)}
             hypotheses = " ".join("(" + variables[uid] + " : " + obj + ".roleDenote " + model + " "
@@ -3628,11 +3744,14 @@ def _reviewed_definition_application_lean(selection, units, applications, native
                 for uid, name in zip(source_definitions, premise_modules, strict=True))
             if uses_dependent:
                 derivation = ("  have hExpandedDefinition := (unit_" + str(dependent["ordinal"])
-                    + "_whole_norm_definition_expansion " + model + " t " + variables[governing_id]
+                    + "_whole_norm_definition_expansion " + model + " t "
+                    + " ".join(variables[uid] for uid in governing_ids)
                     + ").mp " + variables[dependent_id] + "\n")
                 variables[dependent_id] = "hExpandedDefinition"
             hypotheses_by_path = {path: variables[step["definition_unit_id"]]
                                   for step in steps for path in step["target_typed_paths"]}
+            if multi_parent and len(hypotheses_by_path) != sum(len(step["target_typed_paths"]) for step in steps):
+                _fail("distinct original source paths required for all governing premises")
         elif derived:
             # Derive the intermediate definition from both original source ASTs.
             # Never ask the caller to assume the expanded equivalence.
@@ -3750,6 +3869,8 @@ REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA = "legal-reviewed-source-bound
 REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-whole-norm-physical-definition-realization/v1"
 REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-modal-whole-norm-physical-definition-realization/v1"
 REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-multi-use-whole-norm-physical-definition-realization/v1"
+REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_REALIZATION_PROFILE = "reviewed-source-bound-joint-source-use-multi-parent-whole-norm-physical-definition-realization/v1"
+REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_CROSSWALK_CONTEXT_PROFILE = "source-bound-source-use-multi-parent-whole-norm-physical-crosswalk-evidence-only/v1"
 _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA = "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"
 
 
@@ -3757,7 +3878,8 @@ def _reviewed_joint_physical_profiles_v2(instance_identity_profile, definition_a
         source_bound=False):
     allowed = ("whole-norm-definition-expansion/v1",)
     if source_bound is True:
-        allowed += (REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE)
+        allowed += (REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+            REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE)
     if (type(instance_identity_profile) is not str or instance_identity_profile != "reviewed-source-use/v1"
             or type(definition_application_profile) is not str or type(source_bound) is not bool
             or definition_application_profile not in allowed):
@@ -3772,6 +3894,8 @@ def _reviewed_physical_realization_policy_v2():
             REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA, REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE,
             REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE, REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE,
             REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE, REVIEWED_MULTI_USE_DEFINITION_APPLICATION_PROFILE,
+            REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_REALIZATION_PROFILE, REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE,
+            REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_CROSSWALK_CONTEXT_PROFILE,
             _REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA) != (
             "legal-reviewed-physical-definition-realization-preparation/v2",
             "reviewed-source-use-whole-norm-definition-physical-evidence-realization/v2",
@@ -3781,6 +3905,9 @@ def _reviewed_physical_realization_policy_v2():
             "modal-whole-norm-definition-expansion/v1",
             "reviewed-source-bound-joint-source-use-multi-use-whole-norm-physical-definition-realization/v1",
             "nested-multi-use-whole-norm-definition-expansion/v1",
+            "reviewed-source-bound-joint-source-use-multi-parent-whole-norm-physical-definition-realization/v1",
+            "nested-multi-parent-whole-norm-definition-expansion/v1",
+            "source-bound-source-use-multi-parent-whole-norm-physical-crosswalk-evidence-only/v1",
             "legal-reviewed-source-bound-physical-definition-realization-bindings/v3"):
         _fail("closed joint physical realization V2 profile required")
     _reviewed_joint_physical_profiles_v2("reviewed-source-use/v1", "whole-norm-definition-expansion/v1")
@@ -3843,5 +3970,7 @@ __all__ += ["REVIEWED_PHYSICAL_REALIZATION_SCHEMA_V2", "REVIEWED_PHYSICAL_REALIZ
     "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_SCHEMA", "REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_PROFILE",
     "REVIEWED_SOURCE_BOUND_PHYSICAL_MODAL_REALIZATION_PROFILE",
     "REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_USE_REALIZATION_PROFILE",
+    "REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_REALIZATION_PROFILE",
+    "REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_CROSSWALK_CONTEXT_PROFILE",
     "prepare_reviewed_physical_definition_realization_corpus_v2",
     "validate_reviewed_physical_definition_realization_corpus_v2"]

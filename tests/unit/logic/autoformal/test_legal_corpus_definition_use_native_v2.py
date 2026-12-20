@@ -10531,3 +10531,22 @@ def test_source_bound_multi_use_component_observation_joins_both_signed_uses_wit
         release.observe_reviewed_source_bound_native_component_v1(
             unavailable, unavailable, preparation, *operands, **review_options,
             physical_request_raw=physical, expected_physical_request_sha256=sha(physical))
+
+
+@pytest.mark.parametrize("entry", ["build", "load", "planner", "standalone", "verified"])
+def test_physical_multi_parent_requires_whole_project_and_sdk_parent(
+        entry, physical_multi_use_unread_inputs, monkeypatch, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+
+    inputs = {
+        **physical_multi_use_unread_inputs,
+        "definition_application_profile": shared.REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE,
+    }
+    if entry in ("standalone", "verified"):
+        test_physical_multi_use_build_requires_sdk_parent_before_replay(
+            entry == "verified", inputs, monkeypatch, tmp_path,
+        )
+    else:
+        test_physical_multi_use_refuses_planned_selection_before_replay(
+            entry, inputs, monkeypatch, tmp_path,
+        )
