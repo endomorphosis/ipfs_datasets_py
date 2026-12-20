@@ -42496,6 +42496,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Independently replayed toolchain join for retained checked-corpus replay. Signed fictional fixtures."
+    },
+    {
+      "evidence_ordinal": 769,
+      "id": "legalir-managed-source-context-shared-decoder-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/reviewed-compact-decoder-v5-worker-PGWMJMjn/managed-source-replay-6ba362825a/legalir-managed-source-context-shared-decoder-20261219.json",
+      "observed_bytes": 5844,
+      "observed_sha256": "e59e8c2d3028eaeeae928a273d985cd684ca2cf338c20681e12dd753d9744582",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Exact compact objective V5 checkpoint identity, controlled Torch fitting, raw output and source-bound v12 replay. Fictional scope."
     }
   ]
 }

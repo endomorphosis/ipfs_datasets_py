@@ -15583,3 +15583,31 @@ rebinding onto the published compact-target epoch. The plain replay path was
 reviewed statically. This is replay qualification for fictional inputs and an
 authored retained projection. No Lean invocation, statutory interpretation
 approval or corpus admission was performed.
+
+### 2026-12-20 — Compact source-bound decoder checkpoint and replay
+
+The existing source-bound V5 training job now selects
+`complete-reviewed-norm-source-context-shared-json/v1` through the
+checkpoint's backend identity and matching local recipe. The numerical
+backend uses a distinct configuration hash and checkpoint format and checks
+the compact target against the already bound source input. Exchange of
+full-format and compact paired checkpoints fails before restoration.
+The existing full-target and digest-omitted routes retain their separate
+identities and resource limits.
+
+The source-only v12 held-out path passes the checked ordered source
+commitments with the generation request. Its original parent reopens the
+selected tokenizer and source inputs, replays the exact emitted token body,
+and validates reconstruction under the selected compact checkpoint lineage.
+Source binding, governing context and interpretation selection come from the
+request's source input. The typed expression digest is derived from the
+emitted expression. Complete-candidate scores measure the assembled target.
+Raw generated tokens and text remain available separately.
+
+Qualification exercised one actual Torch optimizer update on a small
+fictional T5 pair and measured its persisted compact training binding. The
+controlled emitted-token fixture checked reconstruction and source/codec
+drift refusals. The fixed-child fixture exercised the existing original
+parent's saved-output checks with authored abstention. These are software
+and fictional numerical results. Model-quality and independently reviewed
+statutory comparisons remain pending.

@@ -5116,6 +5116,10 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
         tokenizer_assets, native, special = _reviewed_saved_text_assets(put)
         backend.tokenizer = _reviewed_saved_fixture_tokenizer(worker, tokenizer_assets, native, special)
         assets.update(tokenizer_assets)
+        if identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+            recipe = worker._parse_json(Path(assets["recipe_artifact"]["path"]).read_bytes())
+            recipe.update(schema=worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA, target_codec=identity["target_codec"])
+            assets["recipe_artifact"] = put("compact-recipe.json", worker._json_bytes(recipe))
     assets.update(model_checkpoint=put("model_checkpoint", pair["model_state"]),
                   optimizer_checkpoint=put("optimizer_checkpoint", pair["optimizer_state"]))
     stage_child = put("stage-child.json", b"{}")
@@ -5145,11 +5149,13 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
                 }}}
             for key, selection in physical_custody.items()]}
     stage = put("stage.json", inputs._reviewed_wire(stage_document))
-    parent = put("checkpoint-lineage.json", worker._json_bytes({
-        "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
+    parent_value = {"schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
         "training_binding": None,
-        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0},
-    }))
+        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}}
+    if identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+        parent_value.update(backend_identity=identity, model_state=assets["model_checkpoint"],
+                            optimizer_state=assets["optimizer_checkpoint"])
+    parent = put("checkpoint-lineage.json", worker._json_bytes(parent_value))
     exposure = put("checkpoint-exposure.json", b"[]")
     contexts = put("checkpoint-context.json", b"{}")
     role_digests = {role: consumer.reviewed_admission_inputs_sha256(value) for role, value in live.items()}
@@ -5281,6 +5287,26 @@ def test_reviewed_inference_v12_request_is_closed_before_model(tmp_path, monkeyp
             inference._read_reviewed_evaluation_request(fixture.write_request())
     assert not Path(fixture.spec.output_directory).exists()
     assert not Path(request["output_directory"]).exists()
+
+
+def test_reviewed_v12_compact_request_refuses_a_relabelled_full_checkpoint_identity(tmp_path):
+    fixture = _source_bound_v12_request_data(tmp_path)
+    worker, request = fixture.worker, fixture.request
+    identity = request["backend_identity"]
+    identity["target_codec"] = worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    with pytest.raises(ValueError, match="distinct V5 pair"):
+        inference._read_reviewed_evaluation_request(fixture.write_request())
+    identity["backend_id"] = "torch-source-context-shared-reviewed-decoder/v1:" + "a" * 64
+    identity["checkpoint_format"] = "torch-weights-only-source-context-shared-reviewed-state-pair/v1"
+    request["checkpoint_declarations"]["decoder"]["id"] = identity["backend_id"]
+    # Both identities are checked by the closed public request parser.
+    with pytest.raises(ValueError, match="checkpoint job differs"):
+        inference._read_reviewed_evaluation_request(fixture.write_request())
+    job = fixture.spec.to_dict()
+    job["backend_identity"] = identity
+    request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
+        "compact-objective-pinned-job.json", worker._json_bytes(job))
+    assert inference._read_reviewed_evaluation_request(fixture.write_request())[2] == request
 
 
 @pytest.mark.parametrize("damage", [None, "null", "pins-only", "extra", "role-swap", "changed-checkpoint-source"])
@@ -5676,6 +5702,68 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
             inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
 
 
+def test_source_bound_v12_saved_compact_output_rebuilds_only_the_pinned_source(tmp_path):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _digest_omitted_small_generation_target,
+    )
+
+    def put(name, raw):
+        return {"path": str(tmp_path / name), "sha256": hashlib.sha256(raw).hexdigest(),
+                "bytes": (tmp_path / name).write_bytes(raw)}
+
+    codec = inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    _, _, target = _digest_omitted_small_generation_target()
+    assets, native, special = _reviewed_saved_text_assets(put)
+    legacy_recipe = assets["recipe_artifact"]
+    recipe = worker._parse_json(Path(legacy_recipe["path"]).read_bytes())
+    recipe.update(schema=worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA, target_codec=codec)
+    assets["recipe_artifact"] = put("compact-recipe.json", worker._json_bytes(recipe))
+    source = {"id": "sample", "unit_id": "provision", "source_text": "Fictional service § 1."}
+    contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": target["interpretation_id"], "selection_mode": "identifier_only"},
+        "rows": [{"id": source["id"], "unit_id": source["unit_id"],
+                  "governing_context": target["governing_context"], "source_binding": target["source_binding"]}]}
+    context_pin = put("source-contexts.json", inputs._reviewed_wire(contexts))
+    arguments = [{"id": source["id"], "source_text": source["source_text"],
+                  "context": {"permitted": [], "retrieved": []}}]
+    tokenizer = _reviewed_saved_fixture_tokenizer(worker, assets, native, special)
+    preparation = inputs.prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=contexts,
+        expected_source_contexts_sha256=context_pin["sha256"], tokenizer=tokenizer, max_source_tokens=4096)
+    receipt = preparation["receipt"]
+    text = inputs.encode_reviewed_decoder_source_context_shared_target(target, target_codec=codec,
+        source_wire=preparation["records"][0]["source_wire"],
+        expected_source_wire_sha256=receipt["row_commitments"][0]["source_wire_sha256"])
+    body = native.encode(text, add_special_tokens=False).ids
+    row = dict(id=source["id"], unit_id=source["unit_id"], outcome="complete", candidate=target,
+        generated_token_ids=[special["bos_token_id"], *body, special["eos_token_id"]], generated_text=text, reason=None)
+    call = dict(raw_generation_outputs=[row], producer_outputs=[{key: row[key] for key in ("id", "outcome", "candidate")}],
+        source_arguments_sha256=receipt["source_arguments_sha256"], source_records_sha256=receipt["prepared_records_sha256"],
+        exception_type=None, input_receipt=receipt)
+    request = dict(schema=inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+        backend_identity={"target_codec": codec}, assets=assets, source_contexts_artifact=context_pin,
+        max_source_tokens=4096, max_output_tokens=4096)
+    inference._check_source_bound_generation_rows({"last_call": call}, request, [source], context_pin["sha256"])
+    wrong_recipe = dict(request, assets=dict(assets, recipe_artifact=legacy_recipe))
+    with pytest.raises(ValueError, match="request-pinned lossless tokenizer recipe"):
+        inference._check_source_bound_generation_rows({"last_call": call}, wrong_recipe, [source], context_pin["sha256"])
+
+    wrong = deepcopy(call)
+    wrong["raw_generation_outputs"][0]["candidate"]["source_binding"]["document_revision"] = "fixture:unselected"
+    # Both saved views agree, but independently replayed input reconstruction disagrees.
+    assert wrong["producer_outputs"][0]["candidate"] == wrong["raw_generation_outputs"][0]["candidate"]
+    with pytest.raises(ValueError, match="saved complete output differs"):
+        inference._check_source_bound_generation_rows({"last_call": wrong}, request, [source], context_pin["sha256"])
+    tampered = deepcopy(call)
+    tampered["input_receipt"]["row_commitments"][0]["source_wire_sha256"] = "d" * 64
+    with pytest.raises(ValueError, match="original request"):
+        inference._check_source_bound_generation_rows({"last_call": tampered}, request, [source], context_pin["sha256"])
+
+
 @pytest.mark.parametrize(("checkpoint_steps", "receipt_change", "progress_change"), [
     pytest.param(0, {}, {}, id="pristine"),
     pytest.param(1, {}, {}, id="resumed"),
@@ -5958,7 +6046,8 @@ def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
     assert group.events == [("ack",), *expected_reads, ("ack",)]
 
 
-@pytest.mark.parametrize("checkpoint_custody", [False, True], ids=["four-roles", "physical-train-custody"])
+@pytest.mark.parametrize("checkpoint_custody", [False, True, "compact"],
+                         ids=["four-roles", "physical-train-custody", "compact-source-profile"])
 def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch, checkpoint_custody):
     from copy import deepcopy
     from dataclasses import replace
@@ -5992,6 +6081,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
             "report": {}, "expected_report_sha256": "b" * 64, "preparation_inputs": {"raw": b"aggregate source"}}},
     }
     custody_role = "checkpoint_physical_custody_inputs"
+    compact = checkpoint_custody == "compact"
+    checkpoint_custody = checkpoint_custody is True
     if checkpoint_custody:
         live[custody_role] = {training_id: _v12_fixture_training_custody()}
     calls = []
@@ -6000,11 +6091,21 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
 
     class AnalyticBackend(_CompleteReviewedSGDBackend):
         def identity(self):
-            return dict(super().identity(), implementation_sha256=_sha(worker.__file__))
+            identity = dict(super().identity(), implementation_sha256=_sha(worker.__file__))
+            if compact:
+                identity.update(backend_id="torch-source-context-shared-reviewed-decoder/v1:" + "e" * 64,
+                    checkpoint_format="torch-weights-only-source-context-shared-reviewed-state-pair/v1",
+                    target_codec=worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC)
+            return identity
 
-        def generate_batch(self, records, *, max_output_tokens, execution_guard):
+        def generate_batch(self, records, *, max_output_tokens, execution_guard, source_commitments=None):
             execution_guard()
             calls.append(("generate", [row["id"] for row in records]))
+            if compact:
+                assert [row["source_wire_sha256"] for row in source_commitments] == [
+                    hashlib.sha256(row["source_wire"].encode()).hexdigest() for row in records]
+            else:
+                assert source_commitments is None
             if corrupt_after_generation is not None:
                 with corrupt_after_generation.open("r+b") as handle:
                     handle.seek(-1, 2)
@@ -6216,6 +6317,12 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     assert [call for call in calls if call[0] == "generate"] == [("generate", [row["id"] for row in rows])]
     assert cycle["training_executed"] is cycle["corpus_admitted"] is False
     assert not Path(fixture.spec.output_directory).exists()
+    if compact:
+        saved = worker._parse_json(Path(cycle["output_artifacts"]["generation"]["path"]).read_bytes())
+        assert saved["input_profile_id"].startswith("reviewed-decoder-source-context-shared-producer/v1:")
+        assert saved["last_call"]["input_receipt"]["target_access_performed"] is False
+        assert all(item["outcome"] == "abstained" for item in saved["last_call"]["raw_generation_outputs"])
+        return
     if checkpoint_custody:
         receipt = cycle["checkpoint_physical_custody_replay"]
         assert receipt["transport_artifact"] == replay["checkpoint_physical_custody_transport_artifact"]

@@ -1140,7 +1140,7 @@ def _check_source_bound_asset_policy(request, spec, policy):
         raise ValueError("source-bound evaluation asset policy differs from original request")
 
 
-def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
+def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope, target_codec=None):
     """Reopen the request's exact token transport without restoring a model."""
     from . import autoencoder_training_worker as worker
 
@@ -1150,7 +1150,10 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
     keys = ("bos_token", "eos_token", "unk_token", "pad_token", "model_max_length",
             "clean_up_tokenization_spaces")
     profiled_qwen = scope in ("v9", "v10")
-    if profiled_qwen:
+    shared_target = scope == "v12" and target_codec == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    if shared_target:
+        recipe_schemas = (worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA,)
+    elif profiled_qwen:
         recipe_schemas = ("reviewed-local-decoder-recipe/v2", "reviewed-local-decoder-recipe/v3")
     elif scope in ("v7", "v8", "v13"):
         recipe_schemas = ("reviewed-local-decoder-recipe/v2",)
@@ -1161,6 +1164,7 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
     if (type(options) is not dict or set(options) != set(keys)
             or recipe.get("schema") not in recipe_schemas
             or (scope == "v11" and recipe.get("target_codec") != worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)
+            or (shared_target and recipe.get("target_codec") != target_codec)
             or type(options["model_max_length"]) is not int
             or not 3 <= options["model_max_length"] <= 65536
             or options["model_max_length"] != recipe.get("max_sequence_tokens")
@@ -1422,7 +1426,8 @@ def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, 
     # Do not pass the evaluation rows or their reference targets to the tokenizer.
     arguments = [{"id": row["id"], "source_text": row["source_text"],
                   "context": {"permitted": [], "retrieved": []}} for row in rows]
-    tokenizer = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
+    tokenizer = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope,
+        target_codec=request.get("backend_identity", {}).get("target_codec"))
     prepared = inputs.prepare_reviewed_decoder_generation_inputs(
         arguments, source_contexts=contexts, expected_source_contexts_sha256=contexts_sha256,
         tokenizer=tokenizer, max_source_tokens=request["max_source_tokens"])
@@ -1506,16 +1511,16 @@ def _replay_reviewed_generation_text(item, decoder, *, scope):
             raise ValueError(f"{scope} saved text differs from the request-pinned tokenizer output")
 
 
-def _check_reviewed_full_generation_body(item, *, scope):
-    """Bind the saved full target to its verified emitted text."""
+def _check_reviewed_full_generation_body(item, *, scope, **assembly_options):
+    """Bind the saved full target to its verified emitted text and selected inputs."""
     from . import autoencoder_training_worker as worker
 
     text = item["generated_text"]
     canonical = None
     if text is not None:
         try:
-            canonical = worker._reviewed_decoder_complete_norm_output(text)
-        except (ValueError, TypeError, UnicodeError, RecursionError):
+            canonical = worker._reviewed_decoder_assemble_generation_output(text, **assembly_options)
+        except (ValueError, TypeError, UnicodeError, KeyError, RecursionError):
             pass
     if item["outcome"] == "complete":
         if canonical is None or worker._json_bytes(canonical) != worker._json_bytes(item["candidate"]):
@@ -1547,8 +1552,10 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
     from . import autoencoder_training_worker as worker
     from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
 
-    fitted_llama = request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
+    fitted_llama = request.get("schema") == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
     scope = "v13" if fitted_llama else "v12"
+    shared_target = (request.get("backend_identity", {}).get("target_codec") ==
+                     worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC)
     call = generation.get("last_call")
     if type(call) is not dict or type(rows) is not list:
         raise ValueError(f"{scope} saved generation input must include a call and its source rows")
@@ -1592,7 +1599,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
 
     contexts = worker._parse_json(worker._reviewed_decoder_artifact(
         worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
-    if fitted_llama:
+    if fitted_llama or shared_target:
         decoder, prepared_records = _replay_saved_source_inputs(
             call, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope, include_records=True)
     else:
@@ -1601,7 +1608,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
     if raw is None:
         return
     fields = {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
-    for row, item, output, source in zip(rows, raw, outputs, receipt["row_commitments"], strict=True):
+    for index, (row, item, output, source) in enumerate(zip(rows, raw, outputs, receipt["row_commitments"], strict=True)):
         if (type(item) is not dict or set(item) != fields
                 or type(row.get("unit_id")) is not str or not row["unit_id"]
                 or item["id"] != source["id"] or item["unit_id"] != source["unit_id"]
@@ -1612,7 +1619,10 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
             max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=fitted_llama)
         _replay_reviewed_generation_text(item, decoder, scope=scope)
-        _check_reviewed_full_generation_body(item, scope=scope)
+        assembly_options = ({"target_codec": worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC,
+            "source_wire": prepared_records[index]["source_wire"],
+            "expected_source_wire_sha256": source["source_wire_sha256"]} if shared_target else {})
+        _check_reviewed_full_generation_body(item, scope=scope, **assembly_options)
     if fitted_llama:
         _check_fitted_llama_generation_frames(call, request, decoder, prepared_records, tokenizer)
 
@@ -1754,6 +1764,13 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     binding = parent.get("training_binding") if type(parent) is dict else None
     progress = parent.get("progress") if type(parent) is dict else None
     schema = parent.get("schema") if type(parent) is dict else None
+    shared_target = spec.backend_identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    if shared_target and (type(parent) is not dict or parent.get("backend_identity") != request["backend_identity"]
+            or parent.get("model_state") != asdict(spec.base_model_checkpoint)
+            or parent.get("optimizer_state") != asdict(spec.base_optimizer_checkpoint)
+            or binding is not None and (type(binding) is not dict
+                or binding.get("target_codec") != worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC)):
+        raise ValueError("saved source-context shared checkpoint lineage differs from the original v12 request")
     offset = 0
     if spec.continuation_profile is None:
         if (schema != worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA
@@ -1818,8 +1835,12 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
         raise ValueError("saved generation differs from independent source-bound replay roles")
     _check_source_bound_asset_policy(request, spec, {key: commitment[key] for key in policy_keys})
     commitment_sha256 = worker._digest(inputs._reviewed_wire(commitment))
-    profile_prefix = (_FITTED_LLAMA_PRODUCER_PROFILE_PREFIX if fitted_llama
-                      else "reviewed-decoder-source-producer/v2:")
+    if fitted_llama:
+        profile_prefix = _FITTED_LLAMA_PRODUCER_PROFILE_PREFIX
+    elif shared_target:
+        profile_prefix = "reviewed-decoder-source-context-shared-producer/v1:"
+    else:
+        profile_prefix = "reviewed-decoder-source-producer/v2:"
     profile_id = profile_prefix + commitment_sha256
     metadata = evaluation.get("metadata")
     if (generation.get("input_commitment_sha256") != commitment_sha256
@@ -2279,6 +2300,12 @@ def _read_reviewed_evaluation_request(request_artifact):
             raise ValueError("v11 requires exact digest-omitted backend identity, not an old pair/objective")
     elif type(identity) is dict and identity.get("target_codec") == "complete-reviewed-norm-digest-omitted-json/v1":
         raise ValueError("digest-omitted objective requires explicit v11 request")
+    elif type(identity) is dict and identity.get("target_codec") == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+        if (value["schema"] != REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+                or identity.get("checkpoint_format") != "torch-weights-only-source-context-shared-reviewed-state-pair/v1"
+                or type(identity.get("backend_id")) is not str
+                or re.fullmatch(r"torch-source-context-shared-reviewed-decoder/v1:[0-9a-f]{64}", identity["backend_id"]) is None):
+            raise ValueError("source-context shared objective requires a distinct V5 pair and source-only v12 request")
     from . import legal_span_consumer_binding as consumer
     heldout = value["operation"] == "heldout_evaluation"
     heldout_purpose = (consumer.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE if rich_context and mixed_admission else
