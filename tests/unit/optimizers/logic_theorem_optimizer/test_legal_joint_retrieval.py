@@ -1254,6 +1254,193 @@ def test_reviewed_v4_actual_fixture_masks_and_current_denial_precede_torch(monke
     assert entered == [True]
 
 
+_REVIEWED_V4_FIXTURE_CUDA_UUID = "GPU-93f9a751-91ac-4874-a69e-54babe4414b2"
+
+
+def _reviewed_v4_tiny_fit_plan():
+    """Build the signed fictional 4-by-6 fit inputs for an admitted caller."""
+    from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
+
+    args, options = owner.reviewed_mask_arguments_v2(owner.fixtures.reviewed_pair_fixture_v4())
+    return args, dict(options, steps=3, seed=2718, joint_dimension=8)
+
+
+def test_reviewed_v4_predecessor_cpu_pins_keep_exact_runtime_and_path_constraints():
+    args, options = _reviewed_v4_tiny_fit_plan()
+    current = retrieval.train_reviewed_retriever_v4(*args, **{**options, "steps": 0})["checkpoint"]
+    archived = copy.deepcopy(current)
+    pins = archived["implementation"]
+    pins["legacy_numerical_owner"]["files"]["legal_joint_retrieval.py"] = (
+        "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5de723bf8c79e9efc36"
+    )
+    paths = pins["reviewed_owners"]
+    objective_path = next(path for path in paths if path.endswith("/alignment_masked_contrastive.py"))
+    paths[objective_path] = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500"
+    reader = retrieval.ReviewedLegalJointRetriever(
+        archived, expected_checkpoint_sha256=retrieval.checkpoint_digest(archived))
+    reader._integrity()
+    assert reader.checkpoint == archived
+    assert retrieval._state(reader._model) == current["model_state"]
+
+    relocated = copy.deepcopy(archived)
+    relocated["implementation"]["reviewed_owners"][objective_path + ".elsewhere"] = paths[objective_path]
+    del relocated["implementation"]["reviewed_owners"][objective_path]
+    with pytest.raises(ValueError, match="reviewed retrieval source pins differ"):
+        retrieval.validate_checkpoint(relocated)
+    archived["config"]["fit_execution_profile"] = retrieval.REVIEWED_V4_CUDA_FIT_PROFILE
+    with pytest.raises(ValueError, match="reviewed retrieval source pins differ"):
+        retrieval.validate_checkpoint(archived)
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_tiny_fit_plan():
+    return _reviewed_v4_tiny_fit_plan()
+
+
+@pytest.fixture
+def enter_reviewed_v4_fixture_cuda_budget(monkeypatch):
+    from contextlib import ExitStack
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legacy_span_campaign_resources as resources
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", _REVIEWED_V4_FIXTURE_CUDA_UUID)
+    with ExitStack() as stack:
+        def enter(budget):
+            # Exercise the real local lock and opaque token with fictional
+            # telemetry. The test below controls every subsequent probe.
+            with monkeypatch.context() as setup:
+                setup.setattr(resources, "cuda_memory_snapshot", lambda device: {
+                    "device": device, "total_bytes": 8 * resources.GIB, "free_bytes": 8 * resources.GIB,
+                    "allocated_bytes": 0, "reserved_bytes": 0,
+                })
+                stack.enter_context(budget)
+            assert budget.open_token is not None
+            return budget
+
+        yield enter
+
+
+def _forbid_reviewed_v4_cuda_effects(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legacy_span_campaign_resources as resources
+
+    _forbid_reviewed_v4_torch_import(monkeypatch)
+
+    class ForbiddenCuda:
+        def __getattr__(self, name):
+            pytest.fail(f"refused V4 CUDA fit accessed torch.cuda.{name}")
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("refused V4 CUDA fit reached caller guard or device admission")
+
+    monkeypatch.setattr(torch, "cuda", ForbiddenCuda())
+    monkeypatch.setattr(resources, "cuda_memory_snapshot", forbidden)
+    monkeypatch.setattr(resources, "admit_cuda_device", forbidden)
+    return forbidden
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    ("cuda_budget", "complete V4 CUDA fit selection requires budget, UUID and execution guard"),
+    ("cuda_device_uuid", "complete V4 CUDA fit selection requires budget, UUID and execution guard"),
+    ("execution_guard", "complete V4 CUDA fit selection requires budget, UUID and execution guard"),
+    ("guard-syntax", "execution guard"),
+    ("steps", "V4 CUDA fit requires at least one optimizer update"),
+    ("uuid-syntax", "explicit physical CUDA device UUID required for V4 fit"),
+])
+def test_reviewed_v4_cuda_fit_refuses_invalid_selection_or_zero_updates(
+        reviewed_v4_tiny_fit_plan, enter_reviewed_v4_fixture_cuda_budget, tmp_path, monkeypatch, damage, diagnostic):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
+
+    budget = enter_reviewed_v4_fixture_cuda_budget(CudaDeviceBudget(tmp_path))
+    forbidden = _forbid_reviewed_v4_cuda_effects(monkeypatch)
+    args, options = reviewed_v4_tiny_fit_plan
+    offered = dict(options, cuda_budget=budget, cuda_device_uuid=_REVIEWED_V4_FIXTURE_CUDA_UUID,
+                   execution_guard=forbidden)
+    if damage == "steps":
+        offered["steps"] = 0
+    elif damage == "guard-syntax":
+        offered["execution_guard"] = False
+    elif damage == "uuid-syntax":
+        offered["cuda_device_uuid"] = "cuda:0"
+    else:
+        offered.pop(damage)
+    with pytest.raises(ValueError, match=diagnostic):
+        retrieval.train_reviewed_retriever_v4(*args, **offered)
+
+
+@pytest.mark.parametrize("wrong", ("closed", "duck", "subclass", "other-device"))
+def test_reviewed_v4_cuda_fit_requires_exact_entered_cuda_zero_budget(
+        reviewed_v4_tiny_fit_plan, enter_reviewed_v4_fixture_cuda_budget, tmp_path, monkeypatch, wrong):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
+
+    if wrong == "closed":
+        budget = CudaDeviceBudget(tmp_path)
+        assert budget.open_token is None
+    elif wrong == "duck":
+        budget = SimpleNamespace(device=0, open_token=object())
+    elif wrong == "subclass":
+        class OtherBudget(CudaDeviceBudget):
+            pass
+
+        budget = enter_reviewed_v4_fixture_cuda_budget(OtherBudget(tmp_path))
+    else:
+        budget = enter_reviewed_v4_fixture_cuda_budget(CudaDeviceBudget(tmp_path, device=1))
+    forbidden = _forbid_reviewed_v4_cuda_effects(monkeypatch)
+    args, options = reviewed_v4_tiny_fit_plan
+    with pytest.raises(ValueError, match="open exact CUDA:0 device budget required for V4 fit"):
+        retrieval.train_reviewed_retriever_v4(
+            *args, **options, cuda_budget=budget, cuda_device_uuid=_REVIEWED_V4_FIXTURE_CUDA_UUID,
+            execution_guard=forbidden)
+
+
+def test_reviewed_v4_cuda_fit_replays_actual_refusal_before_runtime_effects(
+        reviewed_v4_tiny_fit_plan, enter_reviewed_v4_fixture_cuda_budget, tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
+
+    budget = enter_reviewed_v4_fixture_cuda_budget(CudaDeviceBudget(tmp_path))
+    forbidden = _forbid_reviewed_v4_cuda_effects(monkeypatch)
+    args, options = reviewed_v4_tiny_fit_plan
+    blocked = dict(options, evidence_artifacts={})
+    _, owner, _, _ = retrieval._reviewed_owners("v4")
+    compile_v4 = owner.compile_reviewed_train_relation_masks_v4
+    observations = []
+
+    def observe(*args, **options):
+        result = compile_v4(*args, **options)
+        observations.append(result)
+        return result
+
+    monkeypatch.setattr(owner, "compile_reviewed_train_relation_masks_v4", observe)
+    with pytest.raises(ValueError, match="complete reviewed relation objective is not ready"):
+        retrieval.train_reviewed_retriever_v4(
+            *args, **blocked, cuda_budget=budget, cuda_device_uuid=_REVIEWED_V4_FIXTURE_CUDA_UUID,
+            execution_guard=forbidden)
+    refusal, = observations
+    assert refusal["reviewed_objective_mask_ready"] is False
+    assert "exact_whole_pair_ledger_evidence_missing_or_changed" in refusal["objective_blockers"]
+
+
+def test_reviewed_v4_cuda_fit_rejects_reopened_budget_before_torch(
+        reviewed_v4_tiny_fit_plan, enter_reviewed_v4_fixture_cuda_budget, tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
+
+    budget = enter_reviewed_v4_fixture_cuda_budget(CudaDeviceBudget(tmp_path))
+    original_token = budget.open_token
+    _forbid_reviewed_v4_cuda_effects(monkeypatch)
+    args, options = reviewed_v4_tiny_fit_plan
+
+    def reopen():
+        budget.close()
+        enter_reviewed_v4_fixture_cuda_budget(budget)
+        assert budget.open_token is not original_token
+
+    with pytest.raises(ValueError, match="V4 CUDA device budget changed"):
+        retrieval.train_reviewed_retriever_v4(
+            *args, **options, cuda_budget=budget, cuda_device_uuid=_REVIEWED_V4_FIXTURE_CUDA_UUID,
+            execution_guard=reopen)
+
+
 
 def _reviewed_opposing_labels_case(scale):
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_declarations as declarations

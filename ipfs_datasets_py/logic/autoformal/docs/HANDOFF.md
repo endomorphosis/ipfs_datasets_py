@@ -16696,3 +16696,22 @@ through Lean with 125 empty named axiom reports. Preserve the failed whole-block
 reading of block 3657. Each of the 19 smaller readings still requires context.
 Future work must resolve the introduction, paragraph (6) and references before
 accepting a legal interpretation. Keep the fee observations out of training.
+
+### Fit reviewed V4 alignment on the selected CUDA device
+
+The V4 trainer has an opt-in resident FP32 CUDA fit under the caller's
+open device budget and execution guard. The source/formal projections,
+reviewed relation masks, contrastive loss and optimizer run on that CUDA
+device. The checkpoint stores CPU weights with its existing source pins.
+Reported TRAIN Recall@1 is recomputed on CPU from the fitted weights. The preceding
+CPU source identity remains readable at its original pinned paths.
+
+The signed fictional 4-by-6 fixture executed three updates on the GB10.
+An original caller refusal after the CUDA loss stopped a separate
+attempt before its optimizer step. The CPU and CUDA fits used the same
+initial weights and reviewed masks. The saved predecessor checkpoint
+reproduced its exact scores, order and weights under the new CPU reader.
+The restored CPU and CUDA fits returned the same top three examples within each of the lexical, raw-cosine and joint ranking modes on the protected fictional query.
+All 442 selected local tests passed. The [checkpoint backup](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/338c4d6e7eeda22acd0b8018a4894dd2aa729215)
+contains the two fixture fits and was verified by readback. Current
+independent retrieval judgments for the statutory pilot remain pending.

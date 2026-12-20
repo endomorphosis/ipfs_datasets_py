@@ -3344,6 +3344,14 @@ def _reviewed_checkpoint_report(retrieval, report, checkpoint, checkpoint_sha):
             or type(report.get("losses")) is not list or len(report["losses"]) != steps
             or not all(type(loss) is float for loss in report["losses"])):
         raise ValueError("reviewed report and checkpoint metadata differ")
+    cuda_profile = "reviewed-v4-resident-cuda-fp32/v1"
+    if version == "v4" and config.get("fit_execution_profile") == cuda_profile:
+        fit = report.get("fit_execution")
+        expected_fit = dict(profile=cuda_profile, device="cuda:0", dtype="float32", score_device="cpu")
+        if type(fit) is not dict or any(fit.get(key) != value for key, value in expected_fit.items()):
+            raise ValueError("reviewed fit execution differs from the checkpoint profile")
+    elif "fit_execution" in report:
+        raise ValueError("reviewed fit execution is only supported for CUDA V4 checkpoints")
     return version
 
 
@@ -3372,6 +3380,7 @@ def evaluate_reviewed_checkpoint_separation(training_report, checkpoint, *,
     counts = evaluate_reviewed_training_separation(report, handoff,
         expected_training_report_sha256=expected_training_report_sha256,
         expected_training_handoff_sha256=saved.get("training_handoff_sha256"))
+    runtime_pins = retrieval._reviewed_implementation(version)
     torch, model = retrieval._restore_reviewed(saved, _admission_version=version)
     arrays = retrieval._reviewed_arrays(handoff, _admission_version=version)
     directions = {}
@@ -3404,7 +3413,7 @@ def evaluate_reviewed_checkpoint_separation(training_report, checkpoint, *,
                 "regressions": int((wins["seeded"] & ~wins["joint"]).sum()),
             }
             directions[direction] = results
-    if (retrieval._reviewed_implementation(version) != saved["implementation"]
+    if (retrieval._reviewed_implementation(version) != runtime_pins
             or _complete_norm_payload_wire(_complete_norm_payload_copy(originals)) != _complete_norm_payload_wire(frozen)):
         raise ValueError("reviewed checkpoint inputs changed during replay")
     return dict(schema="reviewed-checkpoint-separation/v1", scope=counts["scope"],
