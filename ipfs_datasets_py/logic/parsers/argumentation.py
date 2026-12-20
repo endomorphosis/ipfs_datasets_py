@@ -920,7 +920,7 @@ class ArgumentLabeling:
 class ArgumentationEvaluation:
     """Evaluation result under a named semantics.
 
-    * Multiple extensions are listed explicitly (never collapsed to one).
+    * Reported extensions have a size limit. Skeptical labels use the full set.
     * Undecided labels remain first-class (never coerced to classical false).
     * Classical entailment flags are always false.
     """
@@ -936,6 +936,7 @@ class ArgumentationEvaluation:
     has_undecided: bool = False
     classical_entailment: bool = False
     schema_version: str = ARG_EVALUATION_SCHEMA
+    total_extension_count: int | None = None
 
     def __post_init__(self) -> None:
         semantics = (
@@ -958,11 +959,18 @@ class ArgumentationEvaluation:
             if ext not in seen:
                 seen.add(ext)
                 unique_exts.append(ext)
-        multiple = len(unique_exts) > 1
-        unique = len(unique_exts) == 1
+        reported_count = len(unique_exts)
+        total = reported_count if self.total_extension_count is None else self.total_extension_count
+        if type(total) is not int or total < reported_count:
+            raise SyntaxContractError("total extension count cannot be smaller than the reported set")
+        if total > reported_count and (not unique_exts or self.labeling is None):
+            raise SyntaxContractError("a truncated extension report requires its skeptical labeling")
+        multiple = total > 1
+        unique = total == 1
         object.__setattr__(self, "semantics", semantics)
         object.__setattr__(self, "profile_id", str(self.profile_id).strip())
         object.__setattr__(self, "extensions", tuple(unique_exts))
+        object.__setattr__(self, "total_extension_count", total)
         object.__setattr__(self, "multiple_extensions", multiple)
         object.__setattr__(self, "unique_extension", unique)
         # Never allow classical entailment flag to be true.
@@ -996,6 +1004,7 @@ class ArgumentationEvaluation:
 
     @property
     def extension_count(self) -> int:
+        """Number of extensions included in the report."""
         return len(self.extensions)
 
     def status_of(self, argument: str) -> ArgumentLabel:
@@ -1029,7 +1038,7 @@ class ArgumentationEvaluation:
         return ArgumentLabel.UNDECIDED
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "classical_entailment": False,
             "extension_count": self.extension_count,
             "extensions": [list(ext) for ext in self.extensions],
@@ -1048,6 +1057,9 @@ class ArgumentationEvaluation:
             "semantics": self.semantics_name,
             "unique_extension": self.unique_extension,
         }
+        if self.total_extension_count != self.extension_count:
+            payload.update(total_extension_count=self.total_extension_count, extensions_truncated=True)
+        return payload
 
 
 def _is_conflict_free(
@@ -1388,11 +1400,8 @@ def evaluate_framework(
     else:
         raise SyntaxContractError(f"unsupported semantics {semantics!r}")
 
-    # Cap reported extensions (still multi when >1).
-    if len(selected) > _MAX_EXTENSIONS_REPORTED:
-        selected = selected[:_MAX_EXTENSIONS_REPORTED]
-
-    extensions = tuple(tuple(sorted(ext)) for ext in selected)
+    # The report limit applies to the displayed witnesses only.
+    extensions = tuple(tuple(sorted(ext)) for ext in selected[:_MAX_EXTENSIONS_REPORTED])
     labelings = tuple(
         _labeling_from_extension(
             arguments,
@@ -1403,38 +1412,14 @@ def evaluate_framework(
         )
         for ext in extensions
     )
-    # Skeptical labeling across extensions: IN only if in all, OUT only if
-    # out in all, else UNDECIDED.  This preserves multi-extension disagreement.
-    if extensions:
-        skeptical: dict[str, ArgumentLabel] = {}
+    skeptical = dict.fromkeys(arguments, ArgumentLabel.UNDECIDED)
+    if selected:
         for arg in arguments:
-            membership = [arg in ext for ext in extensions]
-            if all(membership):
+            if all(arg in ext for ext in selected):
                 skeptical[arg] = ArgumentLabel.IN
-            elif not any(membership):
-                # All-out still leaves room for undecided under incomplete
-                # attack coverage when multi-extension; mark OUT only when
-                # every labeling says OUT, else UNDECIDED.
-                if labelings and all(
-                    lab.label_of(arg) is ArgumentLabel.OUT for lab in labelings
-                ):
-                    skeptical[arg] = ArgumentLabel.OUT
-                else:
-                    skeptical[arg] = ArgumentLabel.UNDECIDED
-            else:
-                skeptical[arg] = ArgumentLabel.UNDECIDED
-        primary = ArgumentLabeling(
-            labels=skeptical,
-            semantics=semantics,
-            profile_id=profile.profile_id,
-        )
-    else:
-        # No extensions: everything undecided (not classical false).
-        primary = ArgumentLabeling(
-            labels={arg: ArgumentLabel.UNDECIDED for arg in arguments},
-            semantics=semantics,
-            profile_id=profile.profile_id,
-        )
+            elif all(arg not in ext and not attack_map[arg].isdisjoint(ext) for ext in selected):
+                skeptical[arg] = ArgumentLabel.OUT
+    primary = ArgumentLabeling(labels=skeptical, semantics=semantics, profile_id=profile.profile_id)
 
     queries = {
         q: primary.labels.get(q, ArgumentLabel.UNDECIDED) for q in framework.queries
@@ -1448,6 +1433,7 @@ def evaluate_framework(
         queries=queries,
         has_undecided=primary.has_undecided,
         classical_entailment=False,
+        total_extension_count=len(selected),
     )
 
 

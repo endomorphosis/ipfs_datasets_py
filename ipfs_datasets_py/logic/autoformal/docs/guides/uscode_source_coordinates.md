@@ -211,6 +211,13 @@ attackers and only certain ones. A conclusion that depends on an
 unresolved conflict stays undecided. The argumentation result carries
 no classical entailment or legal authority.
 
+For complete, preferred and stable evaluation, skeptical query labels
+use every selected extension. The report displays at most 256
+extensions. A truncated report includes `total_extension_count` and
+`extensions_truncated`, while `extension_count` counts the displayed
+extensions. A waiver can remain undecided even if the displayed
+extensions all reject it.
+
 Save the full framework including `declared_arguments` for replay.
 Historical rosters lacking declarations remain usable for abstract
 graph labeling. Reparse the original rule statements before making a
