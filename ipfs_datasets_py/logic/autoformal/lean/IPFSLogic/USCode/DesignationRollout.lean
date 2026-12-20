@@ -377,6 +377,311 @@ def question (s : Text) (c : Choice) : Text :=
   words [s,if c.target == .entity then w "One object" else w "Every member",
     if c.mode == .current then w "as recorded" else w "as a duty"]
 
+namespace Copy
+
+/-- A pair of opaque byte sequences. Every substitution is by field role.
+    Nothing from this buffer supplies the article, quotation, choice of
+    reading or proof method. No replacement inside an arbitrary string. -/
+structure Names where
+  subject : Text
+  label : Text
+  deriving DecidableEq, Repr
+
+def names (r : Packet) : Names := ⟨r.subject,r.label⟩
+
+def Names.apply (b : Names) (p : Packet) : Packet :=
+  ⟨b.subject,b.label,p.style⟩
+
+def Names.fill (b : Names) (p : Plan) : Plan :=
+  {p with subject := b.subject, label := b.label}
+
+/-- The source side comes from the ordinary grammar. Fail when the
+    temporary wording would not parse back into the same slots. -/
+def encodeInput (mask : Names) (sentence : Text) : Option (Names × Text) := do
+  let p ← forward sentence
+  let proxy := mask.apply p
+  if decide (forward (render proxy) = some proxy) then
+    some (names p, render proxy) else none
+
+/-- Start from the actual TDFOL expression and its presentation style.
+    This path receives no phrasing or reference name for either field. -/
+def decodeInput (mask : Names) (style : Style) (f : TDFOL.Formula language []) :
+    Option (Text × Names × Plan) := do
+  let v ← recover f
+  return (v.key,⟨v.subject,v.label⟩,⟨.field,mask.subject,mask.label,style,v.choice⟩)
+
+theorem decodeInput_lower (mask : Names) (k : Text) (p : Packet) (c : Choice) :
+    decodeInput mask p.style (lowerRule k p c) =
+    some (k,names p,⟨.field,mask.subject,mask.label,p.style,c⟩) := by
+  unfold decodeInput
+  rw [read_back]
+  rfl
+
+theorem encodeInput_source {mask : Names} {s : Text} {p : Packet}
+    (h : forward s = some p)
+    (readable : forward (render (mask.apply p)) = some (mask.apply p)) :
+    encodeInput mask s = some (names p,render (mask.apply p)) := by
+  unfold encodeInput
+  rw [h]
+  change (if decide _ then _ else _) = _
+  rw [decide_eq_true readable]
+  rfl
+
+/-- Do not discard the model's lexical errors by unconditional substitution.
+    Both complete markers must be present in the correct slots. -/
+def attach (mask payload : Names) (p : Packet) : Option Packet :=
+  if decide (names p = mask ∧ forward (render (payload.apply p)) = some (payload.apply p))
+  then some (payload.apply p) else none
+
+theorem attach_iff (m b : Names) (p r : Packet) :
+    attach m b p = some r ↔ names p = m ∧ b.apply p = r ∧ forward (render r) = some r := by
+  unfold attach
+  constructor
+  · intro h
+    split at h
+    · rename_i yes
+      obtain ⟨a,c⟩ := of_decide_eq_true yes
+      cases h
+      exact ⟨a,rfl,c⟩
+    · contradiction
+  · rintro ⟨slots,eq,back⟩
+    cases eq
+    rw [decide_eq_true (And.intro slots back)]
+    rfl
+
+def term (mask payload : Names) (tokens : Text) : Option Plan := do
+  let p ← readPlan tokens
+  let _ ← attach mask payload p.packet
+  return payload.fill p
+
+def prose (mask payload : Names) (tokens : Text) : Option Text := do
+  let surface ← readProse tokens
+  let r ← forward surface
+  let restored ← attach mask payload r
+  return render restored
+
+theorem term_iff (m b : Names) (t : Text) (r : Plan) :
+    term m b t = some r ↔ ∃ p, readPlan t = some p ∧ names p.packet = m ∧
+    b.fill p = r ∧ forward (render r.packet) = some r.packet := by
+  unfold term
+  constructor
+  · intro h
+    cases hp : readPlan t with
+    | none => rw [hp] at h; contradiction
+    | some p =>
+      rw [hp] at h
+      change (attach m b p.packet).bind (fun _ => some (b.fill p)) = some r at h
+      cases ht : attach m b p.packet with
+      | none => rw [ht] at h; contradiction
+      | some y =>
+        rw [ht] at h
+        change some (b.fill p) = some r at h
+        cases h
+        obtain ⟨matched,consistent,reader⟩ := (attach_iff m b p.packet y).mp ht
+        cases consistent
+        exact ⟨p,rfl,matched,rfl,reader⟩
+  · rintro ⟨p,hp,matched,restored,reader⟩
+    cases restored
+    rw [hp]
+    change (attach m b p.packet).bind (fun _ => some (b.fill p)) = _
+    rw [(attach_iff m b p.packet (b.apply p.packet)).mpr ⟨matched,rfl,reader⟩]
+    rfl
+
+/-- The interpretation and presentation decisions were observed. A
+    successful copy does not by itself prove that they are correct. -/
+theorem fields {mask payload : Names} {t : Text} {p : Plan} (k : Text)
+    (h : term mask payload t = some p) :
+    names p.packet = payload ∧ p.restore k = some (k,p.choice,render p.packet) ∧
+    ∃ q, readPlan t = some q ∧ q.method = p.method ∧ q.choice = p.choice ∧
+      q.style = p.style ∧ names q.packet = mask := by
+  obtain ⟨q,reader,slots,fill,ok⟩ := (term_iff mask payload t p).mp h
+  cases fill
+  exact ⟨rfl,roundTrip ok k q.choice,q,reader,rfl,rfl,rfl,slots⟩
+
+theorem agreement {m : Names} {x : Occurrence} {c : Choice} {t : Text} {p : Plan}
+    (h : term m (names x.special) t = some p) :
+    Aligned x c p ↔ p.style = x.special.style ∧ p.choice = c := by
+  obtain ⟨q,_,_,eq,_⟩ := (term_iff _ _ _ _).mp h
+  cases eq
+  constructor
+  · intro h
+    obtain ⟨pkt,selection⟩ := of_decide_eq_true h.correct
+    exact ⟨congrArg Packet.style pkt,selection⟩
+  · rintro ⟨style,selection⟩
+    apply align
+    apply decide_eq_true
+    refine ⟨?_,selection⟩
+    change Packet.mk x.special.subject x.special.label _ = x.special
+    rw [style]
+
+theorem prose_iff (m b : Names) (t s : Text) :
+    prose m b t = some s ↔ ∃ surface r, readProse t = some surface ∧ forward surface = some r ∧
+      names r = m ∧ forward s = some (b.apply r) := by
+  unfold prose
+  constructor
+  · intro h
+    cases ht : readProse t with
+    | none => rw [ht] at h; contradiction
+    | some surface =>
+      rw [ht] at h
+      obtain ⟨r,hr,_,_⟩ := prose_exact ht
+      change (forward surface).bind (fun p => (attach m b p).bind
+        (fun y => some (render y))) = some s at h
+      rw [hr] at h
+      change (attach m b r).bind (fun y => some (render y)) = some s at h
+      cases ha : attach m b r with
+      | none => rw [ha] at h; contradiction
+      | some y =>
+        rw [ha] at h
+        change some (render y) = some s at h
+        cases h
+        obtain ⟨slots,eq,reader⟩ := (attach_iff _ _ _ _).mp ha
+        cases eq
+        exact ⟨surface,r,rfl,hr,slots,reader⟩
+  · rintro ⟨surface,r,ht,hr,slots,reader⟩
+    have back := (cycle reader).1
+    have ok : forward (render (b.apply r)) = some (b.apply r) := back.symm ▸ reader
+    rw [ht]
+    change (forward surface).bind (fun p => (attach m b p).bind
+      (fun y => some (render y))) = some s
+    rw [hr]
+    change (attach m b r).bind (fun y => some (render y)) = some s
+    rw [(attach_iff _ _ _ _).mpr ⟨slots,rfl,ok⟩]
+    exact congrArg some back
+
+/-- Presentation differences incur reconstruction loss. In this
+    grammar they do not change the compiled formula. Modality and
+    quantification determine distinct formulas even at fixed names. -/
+theorem semantics {m : Names} {x : Occurrence} {c : Choice} {t : Text} {p : Plan}
+    (h : term m (names x.special) t = some p) :
+    p.formula x.key = lowerRule x.key x.special c ↔ p.choice = c := by
+  constructor
+  · intro eq
+    have observe := read_back x.key p.packet p.choice
+    unfold Plan.formula at eq
+    rw [eq,read_back] at observe
+    exact (congrArg View.choice (Option.some.inj observe)).symm
+  · intro same
+    unfold Plan.formula
+    rw [same]
+    obtain ⟨q,_,_,filled,_⟩ := (term_iff _ _ _ _).mp h
+    cases filled
+    rfl
+
+/-- Each cycle obtains its names from its own first output. A failed
+    first step leaves the second endpoint missing. -/
+def fromFormula (m : Names) (style : Style) (f : TDFOL.Formula language [])
+    (response : Option Text) : Option Text := do
+  let (_,b,_) ← decodeInput m style f
+  response.bind (prose m b)
+
+def viaSentence (m : Names) (s response : Option Text) : Option Plan := do
+  let (payload,_) ← s.bind (encodeInput m)
+  response.bind (term m payload)
+
+def viaFormula (m : Names) (key : Text) (r : Option Plan) (response : Option Text) :
+    Option Text := do
+  let p ← r
+  fromFormula m p.style (p.formula key) response
+
+def steps (x : Occurrence) (c : Choice) (m : Names) (o : Output) : Output :=
+  let one := o.term.bind (term m (names x.special))
+  let two := fromFormula m x.special.style (lowerRule x.key x.special c) o.prose
+  ⟨one.map Plan.normal,two,viaFormula m x.key one o.viaTerm,
+    (viaSentence m two o.viaProse).map Plan.normal⟩
+
+def loss (x : Occurrence) (c : Choice) (m : Names) (o : Output) : Nat :=
+  pairedLoss x.sentence (tagged c x.special) (steps x c m o)
+
+private theorem valid_copy {t : Option Text} {p : Plan} {m b : Names}
+    (h : t.bind (term m b) = some p) : forward (render p.packet) = some p.packet := by
+  cases t with
+  | none => contradiction
+  | some v =>
+    obtain ⟨_,_,_,_,back⟩ := (term_iff m b v p).mp h
+    exact back
+
+private theorem via_valid {s t : Option Text} {p : Plan} {m : Names}
+    (h : viaSentence m s t = some p) : forward (render p.packet) = some p.packet := by
+  unfold viaSentence at h
+  cases eq : s.bind (encodeInput m) with
+  | none => rw [eq] at h; contradiction
+  | some y =>
+    rw [eq] at h
+    exact valid_copy (t := t) (m := m) (b := y.1) h
+
+private theorem identify {x : Occurrence} {c : Choice} {value : Option Plan}
+    (ok : ∀ {p : Plan}, value = some p → forward (render p.packet) = some p.packet)
+    (seen : value.map Plan.normal = some (tagged c x.special)) :
+    ∃ p, value = some p ∧ Aligned x c p := by
+  cases eq : value with
+  | none => rw [eq] at seen; contradiction
+  | some p =>
+    rw [eq,Option.map_some] at seen
+    obtain ⟨chosen,labels⟩ := same_fields (Option.some.inj seen)
+    have reader := (cycle (ok eq)).2.1
+    rw [labels] at reader
+    have gold := (cycle (of_decide_eq_true x.ok).2.1).2.1
+    exact ⟨p,rfl,align (decide_eq_true ⟨Option.some.inj (reader.symm.trans gold),chosen⟩)⟩
+
+theorem complete {x : Occurrence} {c : Choice} {m : Names} {o : Output}
+    (h : loss x c m o = 0) :
+    (∃ p, o.term.bind (term m (names x.special)) = some p ∧ Aligned x c p ∧
+      viaFormula m x.key (some p) o.viaTerm = some x.sentence) ∧
+    fromFormula m x.special.style (lowerRule x.key x.special c) o.prose = some x.sentence ∧
+    (∃ p, viaSentence m (some x.sentence) o.viaProse = some p ∧ Aligned x c p) := by
+  obtain ⟨first,second,third,fourth⟩ := paired_zero.mp h
+  unfold steps at first second third fourth
+  obtain ⟨p,a,b⟩ := identify (x := x) (c := c)
+    (value := o.term.bind (term m (names x.special))) valid_copy first
+  obtain ⟨q,d,e⟩ := identify (x := x) (c := c)
+    (value := viaSentence m
+      (fromFormula m x.special.style (lowerRule x.key x.special c) o.prose) o.viaProse)
+    via_valid fourth
+  change viaFormula m x.key (o.term.bind (term m (names x.special))) o.viaTerm = _ at third
+  change fromFormula m x.special.style (lowerRule x.key x.special c) o.prose = _ at second
+  rw [a] at third
+  rw [second] at d
+  exact ⟨⟨p,a,b,third⟩,second,⟨q,d,e⟩⟩
+
+/-- The independent, checked menu fixes both proof and clause costs.
+    Neither a small surrogate string nor a short unfaithful proof pays. -/
+def price (x : Occurrence) (c : Choice) (m : Names) (v w : Comparison)
+    (o : Output) : Option (List Reward.Fraction) :=
+  if loss x c m o = 0 then compareChecked x c v w else none
+
+theorem cost_bound {x : Occurrence} {c : Choice} {m : Names} {v w : Comparison}
+    {o : Output} {result : List Reward.Fraction} (h : price x c m v w o = some result) :
+    loss x c m o = 0 ∧ v = w ∧ result = Reward.rewards w.options ∧
+    ∃ p, o.term.bind (term m (names x.special)) = some p ∧ Aligned x c p := by
+  unfold price at h
+  split at h
+  · rename_i ok
+    obtain ⟨p,read,aligned,_⟩ := (complete ok).1
+    obtain ⟨same,_,_,_,_,_,scores⟩ := paid h
+    exact ⟨ok,same,scores,p,read,aligned⟩
+  · contradiction
+
+/-- If all decisions and both markers match, the two preserved arguments
+    can be restored independently of the lexical restrictions on generated names. -/
+theorem reinsert {m : Names} {x : Occurrence} {c : Choice} {t : Text} {p : Plan}
+    (h : readPlan t = some p) (slots : names p.packet = m) (style : p.style = x.special.style)
+    (choice : p.choice = c) :
+    term m (names x.special) t = some ((names x.special).fill p) ∧
+      Aligned x c ((names x.special).fill p) := by
+  have packet : ((names x.special).fill p).packet = x.special := by
+    change Packet.mk x.special.subject x.special.label p.style = x.special
+    rw [style]
+  have parser := (of_decide_eq_true x.ok).2.1
+  have fixed : forward (render x.special) = some x.special := by
+    rw [(cycle parser).1]
+    exact parser
+  refine ⟨(term_iff _ _ _ _).mpr ⟨p,h,slots,rfl,?_⟩,align (decide_eq_true ⟨packet,choice⟩)⟩
+  rw [packet]
+  exact fixed
+
+end Copy
+
 section
 private def sample : Plan := fieldRule "The map" "Harbor Chart" .the true .entity .required
 private def sequence := w "fieldRule \" The map \" \" Harbor Chart \" . the true . entity . required"
@@ -419,6 +724,27 @@ private def hit : Output := ⟨some (Plan.format ⟨.field,shared.special.subjec
 #guard (observe shared ⟨.entity,.required⟩ []).isNone
 #guard (observe shared ⟨.entity,.required⟩
     ((fieldRule "The map" "Harbor" .the true .entity .required).format true)).map Prod.snd == some false
+private def box : Copy.Names := ⟨w "The map",w "Harbor Chart"⟩
+private def concrete := w "Each vessel shall be known as the “Harbor-17 R. Field”."
+private def dock := ofPair (w "trial") concrete (by decide)
+private def choice : Choice := ⟨.entity,.required⟩
+private def four : Output := ⟨some sequence,some utterance,some utterance,some sequence⟩
+#guard Copy.encodeInput box concrete == some (Copy.names dock.special,statement)
+#guard Copy.decodeInput box dock.special.style (lowerRule dock.key dock.special choice) ==
+  some (dock.key,Copy.names dock.special,sample)
+#guard Copy.loss dock choice box four == 0
+#guard Copy.loss dock choice box {four with term := some otherMode} == 1
+#guard Copy.loss dock choice box {four with term := none} == 2
+#guard Copy.loss dock choice box {four with prose := none} == 2
+#guard Copy.loss dock choice box {four with viaProse := none} == 1
+#guard Copy.loss dock choice box {four with viaTerm := none} == 1
+#guard Copy.loss dock ⟨.each,.required⟩ box four == 2
+#guard Copy.loss dock choice ⟨box.label,box.subject⟩ four == 4
+#guard (Copy.term box (Copy.names dock.special)
+    (Plan.format {sample with label := box.subject} true)).isNone
+#guard (Copy.prose box (Copy.names dock.special) (w "The map shall be known as Harbor .")).isNone
+#guard (Copy.term box ⟨w "The mark",w "File unless denied"⟩
+    (Plan.format {sample with style := ⟨.the,false⟩} true)).isNone
 end
 
 end IPFSLogic.USCode.Designation

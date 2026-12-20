@@ -1,5 +1,19 @@
 # Current handoff
 
+## Keep the subject and name separate from the generated reading
+
+The [fixed-weight comparison](TRAINING_HISTORY.md#copying-subjects-and-labels)
+tested all 28 previously observed naming sentences and 16 new fictional
+examples. The primary temporary names gave 98/112 complete USLM cycles on
+the compact arm. Replacing just the temporary names reduced that count to
+12. The grammar baseline recovered all 176 tasks, including the fictional
+ones. Use [copy-score](guides/uscode_source_coordinates.md#copy-names-without-copying-an-answer)
+to recheck every endpoint against the original supplied task. Preserve the
+two added-article failures even though the formulas matched. No reading
+has independent legal approval. Keep the deterministic grammar and
+measure new constructions on separate source groups before considering
+larger models.
+
 ## Preserve the model's chosen wording in the proof
 
 The [naming experiment](TRAINING_HISTORY.md#naming-and-conditional-proof-feedback)

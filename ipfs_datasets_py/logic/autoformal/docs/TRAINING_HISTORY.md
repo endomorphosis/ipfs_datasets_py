@@ -1,5 +1,48 @@
 # Training and experiment history
 
+## Copying subjects and labels
+
+The [prior naming run](#naming-and-conditional-proof-feedback) failed on
+the statutory subjects and names. We froze its selected width and all four
+parameter sets. We then tried a deterministic transformation that preserves
+the exact subject and label and asks the model to generate the relation
+between two temporary names. The [Lean checker](guides/uscode_source_coordinates.md#copy-names-without-copying-an-answer)
+requires those names in order before reinsertion. During reverse generation
+the input supplies the formula and two presentation features. All four
+readings are caller choices. No parameters changed.
+
+We used all 28 previously seen occurrences from USLM 119-102 and 16 new
+authored examples balanced across eight styles. Both names come from the
+training vocabulary. We specified the first pair as primary and the
+second as a sensitivity check before generation. An initial preparation
+rejected a fictional label outside the grammar. We repaired the authored
+input and an indefinite article before any predictions. We kept all 44
+sentences and four tasks per sentence.
+
+| Compact arm | Tasks | Forward | Reverse | Prose via term | Term via prose | All four |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| USLM, The ledger and North Star | 112 | 110 | 100 | 98 | 98 | 98 |
+| USLM, Each harbor and Bright Harbor | 112 | 68 | 12 | 12 | 12 | 12 |
+| Authored, first pair | 64 | 56 | 32 | 28 | 28 | 28 |
+| Authored, second pair | 64 | 40 | 32 | 24 | 24 | 24 |
+
+On the same 13 in-profile USLM sentences as before, the first pair
+recovered 52/52 forward and 48/52 complete. The other 15 are now reachable
+through copying. Removing the reading cue left 24/112 forward matches on
+the full USLM panel. The first pair yielded the exact conditional TDFOL
+expression on all 112 compact forward tasks. In two it inserted an article
+that changed the reversible rendering. The comparison therefore counts
+only 110 forward matches.
+
+With the first pair the paired, verified, compact and blended arms
+completed 93, 98, 98 and 88 USLM tasks respectively. Only 32 prompts per
+pair are distinct. Literal substitution makes these highly correlated
+measurements. Exact recovery concerns normalized sentences, with opaque
+subjects and labels. The existing deterministic grammar reconstructed all
+176 tasks with the supplied choices. Retain that baseline for this narrow
+construction. These observations supply no statutory choices, training
+labels or evidence for increasing the size of the model.
+
 ## Naming and conditional proof feedback
 
 We used 44 authored sentences, each with four explicit choices of holder
