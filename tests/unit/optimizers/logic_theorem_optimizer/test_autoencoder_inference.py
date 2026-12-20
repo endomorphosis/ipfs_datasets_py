@@ -5421,6 +5421,50 @@ def test_reviewed_v12_compact_cuda_request_requires_bound_parent_and_budget(tmp_
     assert not Path(fixture.request["output_directory"]).exists()
 
 
+def _pack_v12_fixture_bound_transports(fixture, damage=None):
+    import zlib
+    from ipfs_datasets_py.logic.autoformal import paired_span_census
+
+    request, worker = fixture.request, fixture.worker
+    replay = request["source_bound_replay"]
+    query = replay["query_bound_component_transport_artifact"]
+    checkpoint = replay["checkpoint_bound_component_transport_artifact"]
+    replay["packed_bound_component_transports"] = packed = {
+        role: fixture.put(f"{role}-transport.zlib", zlib.compress(Path(raw["path"]).read_bytes()))
+        for role, raw in (("query", query), ("checkpoint", checkpoint))
+    }
+    if damage == "extra-role":
+        packed["other"] = packed["query"]
+    elif damage == "alias":
+        packed["query"] = checkpoint
+    if damage != "missing-train-census":
+        replay["checkpoint_stage_artifacts"].append(checkpoint)
+    fixture.stage_document["bound_component_transport_artifact"] = (
+        query if damage == "different-train-stage" else checkpoint)
+    stage = fixture.put("packed-fixture-stage.json", worker._json_bytes(fixture.stage_document))
+    fixture.spec = worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec.from_dict(
+        dict(fixture.spec.to_dict(), stage_artifact=stage))
+    replay["checkpoint_job_artifact"] = fixture.put("packed-fixture-job.json", worker._json_bytes(
+        fixture.spec.to_dict()))
+    codec = Path(paired_span_census.__file__).resolve()
+    request["lifecycle_source_sha256"][str(codec)] = _sha(codec)
+
+
+@pytest.mark.parametrize("damage", (None, "extra-role", "alias", "missing-train-census", "different-train-stage"))
+def test_reviewed_v12_packed_bound_transports_keep_original_stage_and_role_identity(tmp_path, damage):
+    fixture = _compact_v12_cuda_request_fixture(tmp_path)
+    _pack_v12_fixture_bound_transports(fixture, damage)
+    request = fixture.request
+    if damage is None:
+        parsed = inference._read_reviewed_evaluation_request(fixture.write_request())[2]
+        assert parsed == request
+        assert inference._source_bound_evaluation_commitment(parsed, fixture.live) == (
+            inference._source_bound_evaluation_commitment(parsed))
+    else:
+        with pytest.raises(ValueError):
+            inference._read_reviewed_evaluation_request(fixture.write_request())
+
+
 @pytest.mark.parametrize("change", ["request", "environment", "wrong-uuid", "environment-type"])
 def test_reviewed_v12_compact_cuda_parent_rejects_different_owner_selection(tmp_path, monkeypatch, change):
     import os
@@ -6427,7 +6471,7 @@ def v12_retained_role_group(tmp_path, monkeypatch):
         events.append(("reserve", size))
         return True
 
-    def prepare(*, cold_role=None, different_ack=False, different_reserve=False):
+    def prepare(*, cold_role=None, different_ack=False, different_reserve=False, packed=False):
         providers, values, references = [], [], []
         for index, role in enumerate(roles):
             directory = tmp_path / role / "evidence"
@@ -6443,17 +6487,25 @@ def v12_retained_role_group(tmp_path, monkeypatch):
                 role_references.append(descriptor)
                 return descriptor
 
-            descriptor = _v12_fixture_transport(value, put, source=role.endswith("_bound_component_inputs"))
+            is_bound = role.endswith("_bound_component_inputs")
+            descriptor = _v12_fixture_transport(value, put, source=is_bound)
+            leaves = role_references[:-1]
+            packed_descriptor = None
+            if packed and is_bound:
+                raw = Path(descriptor["path"]).read_bytes()
+                packed_descriptor = put(".zlib", inference.pack_reviewed_bound_component_transport(raw))
             provider = inference._SourceBoundReplayRole(
                 role, worker.CheckpointArtifact.from_dict(descriptor),
                 consumer.reviewed_admission_inputs_sha256(value),
                 (lambda: acknowledge()) if different_ack and index == 3 else acknowledge,
-                (lambda size: reserve(size)) if different_reserve and index == 3 else reserve)
+                (lambda size: reserve(size)) if different_reserve and index == 3 else reserve,
+                worker.CheckpointArtifact.from_dict(packed_descriptor) if packed_descriptor else None)
             if role != cold_role:
                 assert provider() == value
+                assert events[-1] == ("reserve", descriptor["bytes"] + sum(ref["bytes"] for ref in leaves))
             providers.append(provider)
             values.append(value)
-            references.extend((descriptor, *role_references[:-1]))
+            references.extend((packed_descriptor or descriptor, *leaves))
 
         read_artifact = worker._reviewed_decoder_artifact
 
@@ -6469,8 +6521,9 @@ def v12_retained_role_group(tmp_path, monkeypatch):
     return prepare
 
 
-def test_v12_retained_group_checks_each_role_between_two_live_acknowledgements(v12_retained_role_group):
-    group = v12_retained_role_group()
+@pytest.mark.parametrize("packed", (False, True))
+def test_v12_retained_group_checks_each_role_between_two_live_acknowledgements(v12_retained_role_group, packed):
+    group = v12_retained_role_group(packed=packed)
     read = inference._SourceBoundReplayRole.read_retained_group
     values = read(group.providers)
     assert values == group.values
@@ -6483,6 +6536,42 @@ def test_v12_retained_group_checks_each_role_between_two_live_acknowledgements(v
     group.events.clear()
     assert read(group.providers) == group.values
     assert group.events == [("ack",), *expected_reads, ("ack",)]
+
+
+@pytest.mark.parametrize("damage", ("trailing", "truncated", "changed-body", "expanded-bound", "wrong-role"))
+def test_v12_packed_bound_component_transport_rejects_nonidentical_decodes(tmp_path, damage):
+    import zlib
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+
+    sequence = 0
+
+    def put(_name, raw):
+        nonlocal sequence
+        sequence += 1
+        path = tmp_path / f"transport-{sequence}"
+        path.write_bytes(raw)
+        return {"path": str(path), "sha256": _sha(path), "bytes": len(raw)}
+
+    original = _v12_fixture_transport({"source": "selected"}, put, source=True)
+    raw = Path(original["path"]).read_bytes()
+    packed = inference.pack_reviewed_bound_component_transport(raw)
+    if damage == "trailing":
+        packed += zlib.compress(b"extra stream")
+    elif damage == "truncated":
+        packed = packed[:-1]
+    elif damage == "changed-body":
+        changed = raw.replace(b"selected", b"different"[:len(b"selected")])
+        assert len(changed) == len(raw) and changed != raw
+        packed = zlib.compress(changed)
+    elif damage == "expanded-bound":
+        packed = zlib.compress(raw + b" ")
+    elif damage == "wrong-role":
+        other = _v12_fixture_transport({"train": "selected"}, put, source=True)
+        packed = inference.pack_reviewed_bound_component_transport(Path(other["path"]).read_bytes())
+    reference = worker.CheckpointArtifact.from_dict(original)
+    packed_reference = worker.CheckpointArtifact.from_dict(put("packed", packed))
+    with pytest.raises(ValueError, match="artifact decoded size or stream differs|artifact hash differs|corrupt artifact compression"):
+        inference._read_source_bound_role_transport(reference, packed_reference)
 
 
 @pytest.mark.parametrize("change", ("cold", "crossed", "generic", "other-ack", "other-reserve"))
@@ -6515,13 +6604,16 @@ def test_v12_retained_group_refuses_original_parent_denial(v12_retained_role_gro
     assert group.events == ([("ack",)] if denied_ack == 1 else [("ack",), *expected_reads, ("ack",)])
 
 
-@pytest.mark.parametrize("change", ("transport", "byte-leaf", "ancestor"))
+@pytest.mark.parametrize("change", ("transport", "byte-leaf", "ancestor", "packed-transport"))
 def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
         tmp_path, v12_retained_role_group, change):
     from os import utime
 
-    group = v12_retained_role_group()
+    packed = change == "packed-transport"
+    group = v12_retained_role_group(packed=packed)
     descriptor, leaf = (Path(reference["path"]) for reference in group.references[:2])
+    if packed:
+        descriptor = Path(group.providers[2]._packed_reference.path)
     file_before = leaf.stat()
     original_ancestor = leaf.parent.parent
     original_identity = original_ancestor.stat().st_ino
@@ -6541,7 +6633,7 @@ def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
                     file_after.st_dev, file_after.st_ino, file_after.st_mode, file_after.st_nlink,
                     file_after.st_size, file_after.st_mtime_ns, file_after.st_ctime_ns)
             return
-        path = descriptor if change == "transport" else leaf
+        path = descriptor if change in ("transport", "packed-transport") else leaf
         observed = path.stat()
         raw = path.read_bytes()
         path.write_bytes(bytes((raw[0] ^ 1,)) + raw[1:])
@@ -6555,8 +6647,8 @@ def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
     assert group.events == [("ack",), *expected_reads, ("ack",)]
 
 
-@pytest.mark.parametrize("checkpoint_custody", [False, True, "compact"],
-                         ids=["four-roles", "physical-train-custody", "compact-source-profile"])
+@pytest.mark.parametrize("checkpoint_custody", [False, True, "compact", "compact-packed"],
+                         ids=["four-roles", "physical-train-custody", "compact-source-profile", "compact-packed"])
 def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch, checkpoint_custody):
     from copy import deepcopy
     from dataclasses import replace
@@ -6590,7 +6682,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
             "report": {}, "expected_report_sha256": "b" * 64, "preparation_inputs": {"raw": b"aggregate source"}}},
     }
     custody_role = "checkpoint_physical_custody_inputs"
-    compact = checkpoint_custody == "compact"
+    packed = checkpoint_custody == "compact-packed"
+    compact = checkpoint_custody in {"compact", "compact-packed"}
     checkpoint_custody = checkpoint_custody is True
     if checkpoint_custody:
         live[custody_role] = {training_id: _v12_fixture_training_custody()}
@@ -6711,7 +6804,9 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         transport_path = Path(checkpoint_source["path"])
         transport = worker._parse_json(transport_path.read_bytes())
         leaf, = (item["artifact"] for item in transport["byte_leaves"] if item["kind"] == "artifact_bytes")
-        for path in (transport_path, Path(leaf["path"])):
+        selected_path = (Path(request["source_bound_replay"]["packed_bound_component_transports"]["checkpoint"]["path"])
+                         if packed else transport_path)
+        for path in (selected_path, Path(leaf["path"])):
             raw = path.read_bytes()
             try:
                 path.write_bytes(bytes((raw[0] ^ 1,)) + raw[1:])
@@ -6772,6 +6867,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
         inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=client)
     assert calls == [] and not Path(request["output_directory"]).exists()
     replay["checkpoint_bound_component_transport_artifact"] = checkpoint_transport
+    if packed:
+        _pack_v12_fixture_bound_transports(fixture)
 
     source_checks = []
 

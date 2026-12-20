@@ -16122,3 +16122,25 @@ The frozen GTE panel scores and blank judgment template were reproduced while
 contradictory saved training provenance was rejected. The single-run V12 audit
 now records emitted tokens and case outcomes alongside reference capacity. Its
 retained records distinguish incomplete outputs from generation errors. Legal acceptance and model improvement remain unmeasured.
+
+### Retain exact source replay while reducing CUDA decode guard reads
+
+The existing V12 evaluation request can select separately pinned compressed
+transports for its query and checkpoint bound components. Each is reopened
+against the original byte count and SHA256. Live replay continues to
+authenticate the complete selected bytes and every retained leaf between both
+parent acknowledgements. Legacy requests retain their existing transport.
+
+The current software qualification passed 48 selected inference cases.
+A matched warm-guard test observed median reads of 15.28 MB with raw
+transports and 4.29 MB with packed transports. This measures the CPU-side
+guard. The first managed packed attempt refused source replay because the
+historical checkpoint used paths from a different checkout. Portable fitting
+and capacity-sized CUDA generation are tracked in separate run evidence.
+
+The external benchmark now preserves measured, exact and unavailable counts
+for each reported semantic facet, including missing predictions in the
+cohort. A report with facet totals but without each prediction commitment
+refuses saved replay. Reports written before the extension remain supported.
+The dedicated benchmark and downstream software cohort passed 526 tests.
+These checks do not establish legal approval or model quality.
