@@ -42715,6 +42715,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-20, LIR-22 and LIR-23. Exact retained CUDA prompt preparation and current proof-feedback software controls.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 788,
+      "id": "legalir-punctuated-condition-and-matched-six-data-20261220",
+      "observed_bytes": 2271,
+      "observed_sha256": "f80e32bea493732d54497d82ec39d737794959654c0e9cb2d8cee0ca1de0f0c8",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase6-current-f4e3-ySFyCY6G/publication-peer-3c52/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-07, LIR-21 and LIR-23. Punctuated condition direction, matched six-case tokenizer inputs and signed fictional review readiness. Local software evidence.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }

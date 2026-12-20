@@ -17519,3 +17519,20 @@ intended review boundaries. The corrected wire restores those controls.
 Two new negative checks refuse the short-output record at producer and
 selected-target matching boundaries. No proof or model execution ran in
 these checks.
+
+### Preserve punctuated conditions and prepare the matched decoder panel
+
+The flat compiler now withholds a permission restricted by a punctuated
+when, whenever or where biconditional. The rule retains its source span.
+An explicitly partial request can retain an independent neighboring rule.
+Quoted titles keep their literal reading. The change publishes projection
+v46. All 1,818 owning tests passed. Seven legacy identity assertions also
+failed on the unmodified baseline.
+
+A separate CPU tokenizer readback prepared all six fictional held-out
+cases for source-only, compact and full TRAIN input treatments. The common
+3,680-token output reserve fits the 8,192-position window for every row.
+Readback refused an inserted held-out reference. The six held-out inputs
+retain zero training and evaluation gold masks. The runner still needs
+an operator-selected CUDA binding and an admitted checkpoint before
+any model execution. No independent statutory review was supplied.

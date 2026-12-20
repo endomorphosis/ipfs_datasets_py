@@ -2208,7 +2208,12 @@ def test_condition_operator_controls_keep_plain_conditions_and_literal_titles(
     assert not result.unsupported_semantics
 
 
-@pytest.mark.parametrize("title", ["if, and only if, emergency", "as a condition of retaining a record"])
+@pytest.mark.parametrize("title", [
+    "if, and only if, emergency",
+    "as a condition of retaining a record",
+    "when, and only when, approved",
+    "where, and only where, approved",
+])
 def test_quoted_condition_markers_roundtrip_as_literal_titles(title):
     from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
 
@@ -2223,6 +2228,39 @@ def test_quoted_condition_markers_roundtrip_as_literal_titles(title):
     assert result.status is OperationStatus.SUCCESS
     assert result.canonical_ir == expected
     assert result.unsupported_semantics == ()
+
+
+@pytest.mark.parametrize("head", ["when", "whenever", "where"])
+@pytest.mark.parametrize("punctuation", [",", "—"], ids=["comma", "em-dash"])
+@pytest.mark.parametrize("fronted", [False, True], ids=["trailing", "fronted"])
+def test_punctuated_biconditional_is_not_an_unconditional_permission(head, punctuation, fronted):
+    join = ", " if punctuation == "," else "—"
+    clause = f"{head}{join}and only {head}{punctuation} approved"
+    if fronted:
+        clause = clause.capitalize()
+        restricted = f"{clause}, the agency may file notice."
+    else:
+        restricted = f"The agency may file notice {clause}."
+    independent = "The clerk must retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(restricted, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    issue, = strict.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert clause in restricted[issue.start:issue.end]
+
+    source = f"{restricted} {independent}"
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    issue, = partial.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert clause in source[issue.start:issue.end]
 
 
 @pytest.mark.parametrize("object_atom", ["notice", "zero_notice", "a_notice"])

@@ -540,3 +540,20 @@ tokens. The longest full prompt and its complete reference use 7,280
 of 8,192 positions. The saved three-token output budget could not complete
 any reference. These measurements use the pinned tokenizer and open no
 model or optimizer state.
+
+### Prepare identical held-out cases for three context treatments
+
+The fictional six-case panel now has matching source-only, compact and full
+TRAIN input roles. The held-out source, independently replayed admission,
+exposure and complete reference rows stay the same across the three
+treatments. The two rich treatments use the same two fictional TRAIN
+components. The saved producer arguments contain source and permitted
+context, while the scorer reads each reference separately.
+
+A common 3,680-token output reservation includes BOS and EOS. The largest
+total reservations are 4,157 positions source-only, 4,914 with compact
+examples and 7,819 with full examples. All fit within 8,192 positions.
+A separate readback checked the exact prepared records in all three arms
+and refused an inserted held-out reference. The input bundle has no
+selected checkpoint, resource admission or approved parent context
+policy. Neither training nor model generation ran.
