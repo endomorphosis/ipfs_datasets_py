@@ -269,6 +269,56 @@ def test_fixture_has_five_complexity_strata_and_24_rules() -> None:
     assert all(case["source_text_cid"].startswith("bafk") for case in cases)
 
 
+@pytest.mark.parametrize("change", ["rewrite", "retarget"])
+def test_benchmark_binds_the_fixture_bytes_used_for_scoring(tmp_path, monkeypatch, change):
+    original = _case()
+    replacement = deepcopy(original)
+    replacement["source_text"] = "Court may delete record."
+    replacement["gold_ir"]["rules"][0].update(
+        modality="P", actor="court", action="delete", object="record", exceptions=[],
+    )
+    original_bytes = (json.dumps([original], indent=2) + "\n").encode("utf-8")
+    replacement_bytes = json.dumps([replacement]).encode("utf-8")
+    fixture = tmp_path / "cases.json"
+    if change == "retarget":
+        original_path = tmp_path / "original.json"
+        fixture.symlink_to(original_path)
+    else:
+        original_path = fixture
+    original_path.write_bytes(original_bytes)
+    seen = []
+
+    def execute_arm(_runner, case, **_options):
+        if not seen:
+            if change == "rewrite":
+                fixture.write_bytes(replacement_bytes)
+            else:
+                updated = tmp_path / "updated.json"
+                updated.write_bytes(replacement_bytes)
+                fixture.unlink()
+                fixture.symlink_to(updated)
+        seen.append((case["source_text"], deepcopy(case["gold_ir"])))
+        return {"status": "unsupported"}
+
+    monkeypatch.setattr(benchmark, "capability_inventory", lambda **_options: {"lean": {}})
+    monkeypatch.setattr(benchmark, "_git_state", lambda: {})
+    monkeypatch.setattr(benchmark, "_safe_arm", execute_arm)
+    args = benchmark._parser().parse_args([
+        "--fixture", str(fixture), "--output-directory", str(tmp_path / "report"),
+        "--mode", "deterministic", "--skip-validation",
+    ])
+
+    report = benchmark.run_benchmark(args)
+
+    assert seen and all(pair == (original["source_text"], original["gold_ir"]) for pair in seen)
+    assert fixture.read_bytes() == replacement_bytes
+    assert report["corpus"]["fixture"] == report["run_configuration"]["fixture"] == str(original_path)
+    assert report["corpus"]["fixture_file_cid"] == benchmark.cid_for_bytes(original_bytes)
+    row, = report["cases"]
+    assert row["source_text_cid"] == benchmark.cid_for_bytes(original["source_text"].encode("utf-8"))
+    assert row["gold_ir_cid"] == benchmark.cid_for_dag_json(original["gold_ir"])
+
+
 def test_leanstral_encode_token_budget_never_reads_gold_ir() -> None:
     class GoldReadTrap(dict):
         def __getitem__(self, key: object) -> object:

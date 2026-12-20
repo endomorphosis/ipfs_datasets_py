@@ -17088,3 +17088,13 @@ existing CUDA evaluation lease. Its retained fictional-fixture checkpoint
 matched the top token at all 54 checked prefixes, with 31 batched forward
 calls instead of 54 singleton calls. The lease closed and live GPU tensor
 allocations returned to zero. This comparison measured fixed-prefix inference.
+
+### Bind round-trip scores to their original fixture bytes
+
+The round-trip benchmark resolves its fixture path once and uses one byte
+snapshot for case scoring and the full-file CID. Rewriting the file or
+retargeting its symlink during a callback formerly let the report name a
+different fixture from the one scored. Both regressions reproduced on the
+previous revision. All 23 offline benchmark cases passed. The tests use
+fictional inputs and injected callbacks for the two mutation controls.
+[Qualification](/home/barberb/codex-recovery/2026-12-16/phase8-fixture-byte-binding-fY3Xv2Tv/qualification.json)

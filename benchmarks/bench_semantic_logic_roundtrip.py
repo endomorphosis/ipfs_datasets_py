@@ -479,7 +479,11 @@ def source_copy_metrics(source: str, reconstruction: str) -> dict[str, Any]:
 
 
 def _load_cases(path: Path) -> list[dict[str, Any]]:
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    return _parse_fixture_cases(path.read_bytes())
+
+
+def _parse_fixture_cases(raw_bytes: bytes) -> list[dict[str, Any]]:
+    payload = json.loads(raw_bytes.decode("utf-8"))
     if not isinstance(payload, list) or not payload:
         raise BenchmarkError("pilot fixture must be a nonempty JSON array")
     seen: set[str] = set()
@@ -2580,7 +2584,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
-    cases = _load_cases(args.fixture.resolve())
+    fixture_path = args.fixture.resolve()
+    fixture_bytes = fixture_path.read_bytes()
+    fixture_file_cid = cid_for_bytes(fixture_bytes)
+    cases = _parse_fixture_cases(fixture_bytes)
     if args.case:
         requested = set(args.case)
         cases = [case for case in cases if case["id"] in requested]
@@ -2699,13 +2706,12 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         }
         for case in cases
     ]
-    fixture_file_cid = cid_for_bytes(args.fixture.resolve().read_bytes())
     report: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "mode": args.mode,
         "run_configuration": {
-            "fixture": str(args.fixture.resolve()),
+            "fixture": str(fixture_path),
             "output_directory": str(args.output_directory.resolve()),
             "case_ids": [str(case["id"]) for case in cases],
             "deterministic_arms_enabled": deterministic,
@@ -2740,7 +2746,7 @@ def run_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         "source_state": _git_state(),
         "capabilities": capabilities,
         "corpus": {
-            "fixture": str(args.fixture.resolve()),
+            "fixture": str(fixture_path),
             "fixture_file_cid": fixture_file_cid,
             "semantic_case_manifest_cid": cid_for_dag_json(corpus_identity),
             "cid": cid_for_dag_json(

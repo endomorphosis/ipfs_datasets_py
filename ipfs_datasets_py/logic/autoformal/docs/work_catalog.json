@@ -42594,6 +42594,17 @@
       "root": "artifact_workspace",
       "scope": "LIR-07, LIR-21 and LIR-22. Scope refusal, current and archived review replay, and current proof feedback. Local fictional fixtures.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 777,
+      "id": "legalir-benchmark-exact-fixture-byte-binding-20261220",
+      "observed_bytes": 2338,
+      "observed_sha256": "1d509cc63fa45fd7920889e24b63e6b97ea3a4ba9ce9640638b7b15b7a3ad91a",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase8-fixture-byte-binding-fY3Xv2Tv/qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-23 local round-trip score provenance. One fixture byte snapshot supplies case scoring and both recorded path and full-file CID.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]
 }
