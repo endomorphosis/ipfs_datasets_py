@@ -3868,7 +3868,8 @@ def _passage_constructor(route, term, templates):
         else:
             text = {"collection": rt.collection_prose, "tree": rt.tree_prose,
                     "effect": rt.effect_prose, "negative": rt.chain_prose, "chain": rt.chain_prose,
-                    "citation": rt.citation_prose, "finite": rt.finite_prose}[profile](term)
+                    "citation": rt.citation_prose, "finite": rt.finite_prose,
+                    "definition_context": rt.located_definition_prose}[profile](term)
     marker = "\ndef candidate := "
     before, sep, rest = lean.partition(marker)
     require(sep and rest.startswith(term+"\n"), "ambiguous candidate declaration")
@@ -4047,6 +4048,342 @@ def _chain_passage(term, link, observed, location, part, templates):
                 through_prose=checks["through_prose"],cycle_without_relation=link["cycle_without_relation"],
                 scope_mismatch=link["scope_mismatch"],training_allowed=False,binding_resolved=False,
                 meaning_selected=False,governing_attachment_verified=False,**location)
+
+
+_DEFINITION_CONTEXT_FILES = "96613d73cc2f44da6805ba938c24768d6ba36ee34c011e94836b80d529f59984"
+_DEFINITION_CONTEXT_MODEL = "84eed39b0792332cab43dbd042c3582b525b1a369e365ea6cc99610c642507fa"
+
+
+def _located_declarations(root):
+    """Stream the sealed source/reading rows with the corresponding compiled Lean declarations."""
+    import json
+    from . import uscode_roundtrip as rt
+    from .uscode_uslm import require, sha, wire
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    base = root / "definitions/v1/context"
+    spec = json.loads(hub._group_bytes(base / "files.json", _DEFINITION_CONTEXT_FILES))
+    require(
+        spec["checkpoint"] == _DEFINITION_CONTEXT_MODEL
+        and spec["release"] == "119-102"
+        and spec["meaning_selected"] is spec["training_allowed"] is False,
+        "different definition release",
+    )
+
+    def read(k, pin=None):
+        b = spec["files"][k]
+        require(pin is None or b["sha256"] == pin, "different definition digest")
+        raw = hub._group_bytes(base / k, b["sha256"])
+        require(len(raw) == b["bytes"], "changed definition length")
+        return raw
+
+    chain = json.loads(read("receipt.json", spec["receipt"]))
+    require(
+        chain["selection"] == rt._DEFINITION_SELECTION
+        and chain["graph"] == spec["snapshot"]
+        and chain["observation"] == spec["observations"]
+        and not chain["meaning_selected"],
+        "unbound definition receipt",
+    )
+    counter = 0
+    sequence = -1
+    for n in range(1, 80):
+        unit = f"USCodeLocated{n:04d}"
+        info = json.loads(read(f"reports/{unit}.json", chain["modules"][unit]))
+        require(
+            info["module"] == unit and info["exit"] == 0 and info["rechecked"] is info["source_retained"] is True,
+            "unconfirmed definition shard",
+        )
+        source = read(f"lean/{unit}.lean", info["source_sha256"]).decode().splitlines()
+        positions = map(json.loads, read(f"locations/{unit}.jsonl", info["locations_sha256"]).splitlines())
+        observations = read(f"observed/{unit}.tsv", info["readback_sha256"]).splitlines(keepends=True)
+        observed = iter(observations)
+        rows = read(f"graphs/{unit}.jsonl", info["source_graph_sha256"]).splitlines()
+        require(
+            len(observations) == info["rows"] and len(rows) == info["occurrences"], "partial definition shard"
+        )
+        for number, line in enumerate(rows, 1):
+            row = json.loads(line)
+            require(
+                row["ledger"]["sequence"] > sequence
+                and sha(wire(row["ledger"])) == row["term_sha256"]
+                and [r["name"] for r in row["readings"]] in (["opaque"], ["opaque", "coordinated"]),
+                "missing or reordered definition reading",
+            )
+            sequence = row["ledger"]["sequence"]
+            batch = []
+            for reading in row["readings"]:
+                loc = next(positions, None)
+                obs = next(observed, None)
+                require(
+                    loc
+                    and obs
+                    and loc["module"] == unit
+                    and 1 < loc["line"] <= len(source)
+                    and source[loc["line"] - 2] == "namespace " + loc["namespace"]
+                    and loc["id"] == row["address"] + "/" + reading["name"]
+                    and loc["readback_sha256"] == sha(obs),
+                    "changed definition declaration",
+                )
+                term = rt._emitted_term("definition_context", source[loc["line"] - 1])
+                batch.append((term, reading, loc, obs, number))
+                counter += 1
+            yield row, batch
+        require(next(positions, None) is None and next(observed, None) is None, "unclaimed definition readback")
+    require(counter == spec["counts"]["readings"], "incomplete definitions")
+
+
+def _located_passage(row, declaration, part, templates):
+    """Keep the text and the unsupported readings visible without conferring proof credit."""
+    from . import uscode_roundtrip as rt, uscode_definitions as d
+    from .uscode_uslm import require, sha, wire
+
+    route = "definition_context"
+    term, reading, loc, obs, number = declaration
+    data, pred = reading["input"], reading["prediction"]
+    body = row["ledger"]
+    key = row["address"]
+    text, single = _passage_constructor(route, term, templates)
+    context, core = rt.parse_located_definition(term)
+    op, head, mode, parts = rt.parse_definition_term(core, inner_quotes=True)
+    require(
+        list(part) == row["part"]
+        and len(part) in (9, 12)
+        and key == f"{body['member']}:{part[0]}:{part[5]}"
+        and text == "".join(part[8:11]) == data["wording"] == data["normalized"]
+        and list(context) == data["context"]
+        and term == data["term"]
+        and op == data["operator"] == body["selector"]
+        and head == body["head"]["text"]
+        and mode == data["mode"]
+        and d._OPERATORS[body["cue"]["text"]] == op
+        and rt._DEF_JOIN[mode].join(parts) == body["phrase"]
+        and loc["id"] == data["id"] == pred["id"] == key + "/" + reading["name"]
+        and row["id"] == data["occurrence"] == body["id"]
+        and data["reading"] == reading["name"]
+        and row["frame"] == body["frame"]
+        and row["gaps"] == body["gaps"]
+        and data["sequence"] == body["sequence"]
+        and data["split"] == row["split"] == body["split"]
+        and data["references"] == row["reference_count"] == len(body["references"])
+        and loc["prediction_sha256"] == sha(wire(pred))
+        and loc["term_sha256"] == sha(term.encode())
+        and pred["roles"] == [term, text, text, term]
+        and loc["source_sha256"] == sha(text.encode())
+        and loc["meaning_selected"] is row["meaning_selected"] is False
+        and row["reading_conditional"] is True,
+        "different located definition",
+    )
+    require(
+        obs
+        == d._tsv(
+            loc["id"],
+            body["id"],
+            str(body["sequence"]),
+            body["frame_fact"],
+            *map(str, part[1:8]),
+            head,
+            body["cue"]["text"],
+            body["phrase"],
+            op,
+            mode,
+            parts[0],
+            parts[1] if len(parts) > 1 else "",
+            text,
+        )
+        and sha(obs) == loc["readback_sha256"],
+        "different definition readback",
+    )
+    supported = reading["status"] == "candidate"
+    require(
+        loc["status"] == reading["status"]
+        and (mode == "atom") == (reading["name"] == "opaque")
+        and (
+            (
+                supported
+                and head not in parts
+                and loc["graph_cid"] == reading["graph"]["snapshot"]["record_cid"]
+                and loc["instance"] == reading["preservation"]["instance"]
+                and loc["selected"] == ("bridge" if mode == "atom" else pred["proof"])
+                and loc["module"] + "." + loc["namespace"] + "." + loc["selected"] in loc["paths"]
+            )
+            or (
+                not supported
+                and reading["status"] == "unsupported_reflexive_component"
+                and head in parts
+                and not loc["paths"]
+                and loc["instance"] is loc["selected"] is loc["graph_cid"] is None
+                and "graph" not in reading
+                and "preservation" not in reading
+            )
+        ),
+        "changed definition eligibility",
+    )
+    return dict(
+        id=key,
+        route=route,
+        profile=route,
+        text=text,
+        lean=term,
+        text_sha256=loc["source_sha256"],
+        term_sha256=loc["term_sha256"],
+        standalone_sha256=single,
+        readback_sha256=loc["readback_sha256"],
+        checkpoint_sha256=_DEFINITION_CONTEXT_MODEL,
+        origin="prediction",
+        status=loc["status"],
+        split=data["split"],
+        reading=reading["name"],
+        operator=op,
+        shape=mode,
+        source_occurrence=body["id"],
+        reference_count=data["references"],
+        frame=body["frame"],
+        scope_status=body["scope"]["status"],
+        gaps=row["gaps"],
+        graph_row=number,
+        graph_cid=loc["graph_cid"],
+        instance=loc["instance"],
+        module=loc["module"],
+        line=loc["line"],
+        namespace=loc["namespace"],
+        strategy=loc["selected"],
+        predicted_tag=pred["proof"],
+        paths=loc["paths"],
+        reading_conditional=True,
+        graph_supported=supported,
+        forward_exact=True,
+        reverse_exact=True,
+        through_lean=True,
+        through_prose=True,
+        cycle_without_relation=False,
+        training_allowed=False,
+        governing_attachment_verified=False,
+        binding_resolved=False,
+        meaning_selected=False,
+    )
+
+
+def export_located_definition_passages(directory, *, out):
+    """Rebuild one increment from the five earlier indexes and checked definition shards."""
+    from collections import Counter
+    from pathlib import Path
+    from . import uscode_uslm as u, uscode_definitions as d
+    from .uscode_uslm import require, sha, wire
+    from ..formalization.autoencoder import checkpoint_hub as hub
+
+    root, out = Path(directory).absolute(), Path(out).absolute()
+    require(
+        root.resolve() == root and out.resolve() == out and root not in out.parents and not out.exists(),
+        "fresh external passage output required",
+    )
+    out.mkdir(parents=True)
+    checkpoint = _DEFINITION_CONTEXT_MODEL
+    previous = hub._SCOPE_CHAIN_PASSAGES
+    route = "definition_context"
+    entries = _located_declarations(root)
+    current = next(entries, None)
+    templates, books, totals = {}, {}, Counter()
+    for member in u.member_names():
+        tables, digest = hub._passage_tables(root, member, lambda *_: None, through=previous)
+        require(digest == u._PUBLIC_BOOKS_SHA256 and tables[-1][1] == previous, "different predecessor")
+        source = hub._passage_lines(root / tables[0][0], member, tables[0][2])
+        seen = set()
+        for name, _, pins in tables[1:]:
+            for line in hub._passage_lines(root / name, member, pins):
+                key = hub._part_fields(line)["id"]
+                require(key not in seen, "overlapping prior indexes")
+                seen.add(key)
+        parts = bytearray(d._tsv(*hub._PASSAGE_FIELDS))
+        records, counts = bytearray(), Counter()
+        for book, block, body, pieces in u.published_body_blocks(root, member=member):
+            for part in pieces:
+                if part[7] in ("b", "g"):
+                    continue
+                key = f"{book}:{block}:{part[5]}"
+                addr = hub._part_fields(next(source, b""))
+                require(addr["id"] == key, "changed definition order")
+                if current is None or current[0]["address"] != key:
+                    continue
+                row, batch = current
+                numbers = []
+                for decl in batch:
+                    entry = _located_passage(row, decl, part, templates)
+                    stop = part[5] + len(entry["text"])
+                    require(
+                        not addr["records"]
+                        and addr["status"] == "earlier_only"
+                        and key not in seen
+                        and addr["kind"] == part[7]
+                        and addr["text_sha256"] == entry["text_sha256"]
+                        and int(addr["flags"]) == part[6]
+                        and int(addr["stop"]) == stop
+                        and body[part[5] : stop] == entry["text"],
+                        "definition changed earlier passage",
+                    )
+                    counts.update(
+                        ("declarations", "origin:" + entry["origin"], entry["reading"], entry["status"])
+                    )
+                    counts.update(
+                        {
+                            k: int(entry[k])
+                            for k in (
+                                "forward_exact",
+                                "reverse_exact",
+                                "through_lean",
+                                "through_prose",
+                                "cycle_without_relation",
+                            )
+                        }
+                    )
+                    records.extend(wire(entry))
+                    numbers.append(str(counts["declarations"]))
+                counts.update(
+                    parts=1, with_references=int(bool(row["reference_count"])), with_gaps=int(bool(row["gaps"]))
+                )
+                parts.extend(d._tsv(*(addr[k] for k in hub._PASSAGE_FIELDS[:8]), ",".join(numbers), "available"))
+                current = next(entries, None)
+        require(not source.readline(), "extra definition part")
+        u._snapshot_write(out / "parts" / (member + ".tsv"), parts)
+        u._snapshot_write(out / "terms" / (member + ".jsonl"), records)
+        books[member] = dict(
+            counts=dict(counts),
+            parts_sha256=sha(parts),
+            terms_sha256=sha(records),
+            parts_bytes=len(parts),
+            terms_bytes=len(records),
+        )
+        totals.update(counts)
+    require(
+        current is None
+        and totals["parts"] == 18951
+        and totals["declarations"] == 20408
+        and totals["candidate"] == 20405
+        and totals["unsupported_reflexive_component"] == 3,
+        "missing definition",
+    )
+    prior = d._pinned_json(root / "passages/v1/manifest.json", hub._PASSAGE_INDEX)
+    result = dict(
+        schema="legal-uslm-passage-index/v1",
+        release="119-102",
+        subset=route,
+        counts=dict(totals),
+        books=books,
+        templates=templates,
+        checkpoints={route: checkpoint},
+        flags=prior["flags"],
+        prior_index_sha256=previous,
+        proof_files_sha256=_DEFINITION_CONTEXT_FILES,
+        books_sha256=u._PUBLIC_BOOKS_SHA256,
+        edition_admitted=False,
+        legal_meaning_verified=False,
+        training_allowed=False,
+        independent_review_required=False,
+        model_invoked=False,
+        lean_executed=False,
+    )
+    u._snapshot_write(out / "manifest.json", wire(result))
+    return result
 
 
 def export_single_modal_passages(directory, *, out):

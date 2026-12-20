@@ -160,6 +160,111 @@ def test_only_modal_indexes_may_cover_an_earlier_only_occurrence(tmp_path,monkey
         hub._passage_choice(tables,orig,[None,dict(hit,flags="32")])
 
 
+def test_resolve_definition_passage_preserves_unsupported_alternatives(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
+
+    root, key, _ = _passage_sample(tmp_path, monkeypatch)
+    member = key.split(":")[0]
+    text = "The term “tomato” shall mean tomato or a pear;"
+    template = {}
+    records = []
+    for label in ("opaque", "coordinated"):
+        surface, roles = rt._definition_context(text, label)
+        term = rt._located_term(surface, rt.definition_term(*roles, inner_quotes=True))
+        prose, pin = ci._passage_constructor("definition_context", term, template)
+        assert prose == text
+        supported = label == "opaque"
+        module = "USCodeLocated0001"
+        namespace = "Prediction" + "a" * 64
+        records.append(
+            dict(
+                id=key,
+                route="definition_context",
+                profile="definition_context",
+                text=text,
+                lean=term,
+                origin="prediction",
+                reading=label,
+                forward_exact=True,
+                reverse_exact=True,
+                through_lean=True,
+                through_prose=True,
+                cycle_without_relation=False,
+                text_sha256=u.sha(text.encode()),
+                term_sha256=u.sha(term.encode()),
+                standalone_sha256=pin,
+                binding_resolved=False,
+                training_allowed=False,
+                meaning_selected=False,
+                checkpoint_sha256=hub._DEFINITION_CONTEXT_SELECTED,
+                status="candidate" if supported else "unsupported_reflexive_component",
+                graph_supported=supported,
+                graph_cid="g" if supported else None,
+                instance="LegalNativeAstPreservation.Instance" + "b" * 64 if supported else None,
+                strategy="bridge" if supported else None,
+                shape=roles[2],
+                predicted_tag="data" if supported else "direct",
+                operator=roles[0],
+                reading_conditional=True,
+                governing_attachment_verified=False,
+                graph_row=1,
+                line=2,
+                module=module,
+                namespace=namespace,
+                frame="frame",
+                source_occurrence="o",
+                gaps=[],
+                scope_status="unknown",
+                paths=[module + "." + namespace + ".bridge"] if supported else [],
+            )
+        )
+    table, terms = root / "parts" / (member + ".tsv"), root / "terms" / (member + ".jsonl")
+    hit = dict(
+        zip(
+            hub._PASSAGE_FIELDS,
+            [key, str(len(text)), "s", "0", records[0]["text_sha256"], "direct", "", "", "1,2", "available"],
+            strict=True,
+        )
+    )
+    table.write_text("\t".join(hit) + "\n" + "\t".join(hit.values()) + "\n")
+    manifest = root / "manifest.json"
+    spec = json.loads(manifest.read_bytes())
+    spec.update(
+        subset="definition_context",
+        prior_index_sha256=hub._SCOPE_CHAIN_PASSAGES,
+        templates=template,
+        checkpoints={"definition_context": hub._DEFINITION_CONTEXT_SELECTED},
+    )
+
+    def save(rows):
+        terms.write_bytes(b"".join(map(u.wire, rows)))
+        spec["books"][member].update(parts_sha256=u.file_sha(table), terms_sha256=u.file_sha(terms))
+        manifest.write_bytes(u.wire(spec))
+        monkeypatch.setattr(hub, "_DEFINITION_CONTEXT_PASSAGES", u.file_sha(manifest))
+
+    save(records)
+    data = hub.read_passage(root, key, record=2)
+    assert data["selected"]["text"] == text
+    assert [c["graph_supported"] for c in data["choices"]] == [True, False]
+    assert not data["legal_meaning_verified"] and not data["training_allowed"]
+    assert rt.read_paired_term("definition_context", data["selected"]["document"]) == records[1]["lean"]
+    for edit in (
+        dict(graph_cid="g"),
+        dict(frame="other"),
+        dict(reading="opaque"),
+        dict(through_prose=False),
+        dict(meaning_selected=True),
+        dict(governing_attachment_verified=True),
+    ):
+        save([records[0], dict(records[1], **edit)])
+        with pytest.raises(ValueError):
+            hub.read_passage(root, key, record=1)
+    save(records)
+    terms.write_bytes(terms.read_bytes() + b"\n")
+    with pytest.raises(ValueError):
+        hub.read_passage(root, key, record=2)
+
+
 def _passage_release(tmp_path, monkeypatch, *, fault=None):
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci, uscode_roundtrip as rt, uscode_uslm as u
 

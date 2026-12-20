@@ -855,6 +855,18 @@ def _from_model(tokens, direction, reverse):
 
 
 # definitions/v1 keeps the supervised copy task separate from interpretation.
+_DEFINITION_EXTENSION = "ec070e5a99a9bfe612fe3a3ea6f34ce7159ad106e67d4874fbab62a3c5cf176c"
+_DEFINITION_LONG = ("w8-compact-24", "w16-compact-24", "w32-compact-24")
+_DEFINITION_BLEND = ("w32-supported-half-compact", "w32-plain-half-compact")
+_DEFINITION_AFFINE = {
+    f"{arm}-x{scale:.1f}": (arm, scale)
+    for arm, factors in (
+        ("w32-compact", (1.0, 1.5, 2.0)),
+        ("w16-compact-24", (1.0, 2.0)),
+        ("w32-compact-24", (1.0, 2.0)),
+    )
+    for scale in factors
+}
 _DEFINITION_SELECTION = "3fc4111ed35244b776b50e800a7050a20d22e50e00e5d67f11a8ddeb0693bac1"
 _PROOF_CHOICES = ("direct", "bridge")
 _DEF_JOIN = {"atom": "", "all": " and ", "any": " or "}
@@ -15074,22 +15086,95 @@ def _single_input(path, digest):
     return pointer._json(raw)
 
 
+def _definition_extension(root):
+    extra = _single_input(root / "context/extension.json", _DEFINITION_EXTENSION)
+    require(
+        extra["schema"] == "legal-uslm-definition-fit/v1"
+        and extra["base"] == _DEFINITION_SELECTION
+        and extra["promoted"] is False
+        and extra["meaning_selected"] is False,
+        "mismatched definition extension",
+    )
+    return extra
+
+
+def _definition_folder(root, name, spec):
+    if "group" in spec:
+        return root / "context/weights" / spec["group"] / name
+    return root / ("context/models" if name in _DEFINITION_LONG else "models") / name
+
+
 def _definition_release(directory, arm):
     root = Path(directory).absolute()
     selection = _single_input(root / "selection.json", _DEFINITION_SELECTION)
     name = selection["selected"] if arm is None or arm == "selected" else arm
-    require(type(name) is str and name in selection["arms"], "unknown definition checkpoint")
-    return root, selection, name, selection["arms"][name]
+    require(type(name) is str, "unknown definition checkpoint")
+    if name in selection["arms"]:
+        spec = selection["arms"][name]
+    elif name in _DEFINITION_LONG:
+        spec = _definition_extension(root)["arms"][name]
+        prior = selection["arms"][name.removesuffix("-24")]
+        require(
+            spec["epochs"] == 24
+            and spec["steps"] == 2 * prior["steps"]
+            and all(spec[k] == prior[k] for k in ("config", "width", "strategy", "policy", "train", "initial")),
+            "different horizon control",
+        )
+    else:
+        require(name in _DEFINITION_BLEND or name in _DEFINITION_AFFINE, "unknown definition checkpoint")
+        spec = _definition_extension(root)["weights"][name]
+        require(
+            spec["group"]
+            == ("blend" if name in _DEFINITION_BLEND else "affine24" if "-24-" in name else "affine"),
+            "different weight experiment",
+        )
+    return root, selection, name, spec
+
+
+def definition_scaled_logits(directory, *, arm, scale, budget):
+    """Recompute a fixed affine probe on CUDA from its frozen donor."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    require(
+        type(scale) is float and budget is not None and (arm, scale) in _DEFINITION_AFFINE.values(),
+        "unregistered CUDA scaling",
+    )
+    base = load_definition_checkpoint(directory, arm=arm)
+    probe = search.cuda_scale_output(base, scale=scale, budget=budget)
+    return dict(probe, profile="definition", definition_arm=f"{arm}-x{scale:.1f}")
+
+
+def _definition_weight_probe(root, name, spec, budget):
+    """Rebuild from donors, check exact archived weights and retain the donor state."""
+    require(budget is not None, "weight experiments require CUDA")
+    folder = _definition_folder(root, name, spec)
+    raw = _single_input(folder / "candidate.json", spec["artifact"])
+    if name in _DEFINITION_BLEND:
+        probe = definition_midpoint(root, control=name.removesuffix("-half-compact"), budget=budget)
+    else:
+        arm, scale = _DEFINITION_AFFINE[name]
+        probe = definition_scaled_logits(root, arm=arm, scale=scale, budget=budget)
+    require(
+        probe["descriptor"]["sha256"] == spec["artifact"]
+        and probe["definition_arm"] == name
+        and probe["training"] == raw["training"]
+        and probe["training"]["final_state_sha256"] == spec["state"],
+        "weight diagnostic replay changed",
+    )
+    return probe
 
 
 def load_definition_checkpoint(directory, *, arm=None, budget=None):
-    """Open the two pinned inference inputs. Pass an owned GPU budget for a resident CUDA copy."""
+    """Load a frozen fit, or reproduce a registered weight intervention with an owned CUDA budget."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
 
     root, selection, name, spec = _definition_release(directory, arm)
+    if "group" in spec:
+        return _definition_weight_probe(root, name, spec, budget)
+    folder = _definition_folder(root, name, spec)
     desc = dict(
-        schema=cuda.INITIALIZED, path=str(root / "models" / name / "candidate.json"), sha256=spec["artifact"]
+        schema=cuda.INITIALIZED, path=str(folder / "candidate.json"), sha256=spec["artifact"]
     )
     model = cuda.load_initialized_update(
         desc, evidence_sha256=selection["evidence"], training_pairs_sha256=selection["training_pairs"]
@@ -15102,6 +15187,7 @@ def load_definition_checkpoint(directory, *, arm=None, budget=None):
         and meta["schedule_sha256"] == spec["schedule"]
         and meta["initialization"]["hidden_size"] == spec["width"]
         and meta["updates"] == spec["steps"]
+        and meta["epochs"] == spec.get("epochs", 12)
         and meta["reward_policy"] == spec["policy"],
         "different definition training identity",
     )
@@ -15177,6 +15263,7 @@ def replay_definition_training(directory, *, out, budget, arm=None):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as cuda
 
     root, selection, name, spec = _definition_release(directory, arm)
+    require("group" not in spec, "weight probes have no training run")
     out = Path(out).absolute()
     require(
         budget is not None
@@ -15189,7 +15276,10 @@ def replay_definition_training(directory, *, out, budget, arm=None):
     )
     recipe = _single_input(root / "training/recipe.json", selection["prior_stage"])
     design = _single_input(root / "scale" / f"w{spec['width']}.json", spec["config"])
-    cfg = design["cfg"]
+    cfg = dict(design["cfg"])
+    if name in _DEFINITION_LONG:
+        require(cfg["epochs"] == 12, "different original horizon")
+        cfg["epochs"] = spec["epochs"]
     policy, weight = design["modes"][spec["strategy"]]
     require(
         design["deck"] == selection["prior_stage"]
@@ -15467,9 +15557,9 @@ def _definition_exhaustive_cases():
 def score_definition_release(directory, *, budget=None, arm=None, exhaustive=False):
     """Audit the earlier development set or every reachable combination of local handle names."""
     root, selection, name, spec = _definition_release(directory, arm)
-    folder = root / "models" / name
+    folder = _definition_folder(root, name, spec)
     if exhaustive:
-        require("exhaustive" in spec, "only width 32 has a recorded exhaustive comparison")
+        require("exhaustive" in spec, "no recorded exhaustive comparison for this arm")
         expected = _single_input(folder / "synthetic.json", spec["exhaustive"])
         rows = list(_definition_exhaustive_cases())
         require(len(rows) == 50688, "incomplete handle audit")

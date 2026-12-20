@@ -1566,6 +1566,56 @@ def test_definition_context_probes_require_pinned_models_and_cuda(tmp_path):
         p.definition_sequence_loss({}, [])
 
 
+def test_cuda_definition_extension_is_optional_and_has_a_fixed_parent(tmp_path, monkeypatch):
+    base = dict(
+        initial="seed", width=16, steps=1536, config="fixed", policy="short", train=8192, strategy="compact"
+    )
+    selection = p.wire(dict(arms={"w16-compact": base}, selected="w16-compact"))
+    (tmp_path / "selection.json").write_bytes(selection)
+    monkeypatch.setattr(p, "_DEFINITION_SELECTION", p.sha(selection))
+    assert p._definition_release(tmp_path, None)[3] == base
+    assert p._definition_release(tmp_path, "selected")[3] == base
+    extra = tmp_path / "context" / "extension.json"
+    extra.parent.mkdir()
+    name = "w16-compact-24"
+
+    def set_meta(**changes):
+        arm = dict(base, epochs=24, steps=3072)
+        arm.update(changes)
+        raw = p.wire(
+            dict(
+                base=p.sha(selection),
+                schema="legal-uslm-definition-fit/v1",
+                arms={name: arm},
+                weights={"w16-compact-24-x2.0": dict(group="affine24")},
+                promoted=False,
+                meaning_selected=False,
+            )
+        )
+        extra.write_bytes(raw)
+        monkeypatch.setattr(p, "_DEFINITION_EXTENSION", p.sha(raw))
+
+    set_meta()
+    root, _, _, spec = p._definition_release(tmp_path, name)
+    assert p._definition_folder(root, name, spec) == tmp_path / "context" / "models" / name
+    with pytest.raises(ValueError, match="require CUDA"):
+        p.load_definition_checkpoint(tmp_path, arm=name + "-x2.0")
+    for wrong in (name + "-x3.0", "../" + name, [], name + "-x1.5"):
+        with pytest.raises(ValueError, match="unknown definition"):
+            p._definition_release(tmp_path, wrong)
+    for change in (dict(epochs=48), dict(steps=3073), dict(initial="other"), dict(strategy="plain")):
+        set_meta(**change)
+        with pytest.raises(ValueError, match="horizon"):
+            p._definition_release(tmp_path, name)
+    extra.write_bytes(selection)
+    with pytest.raises(ValueError, match="different"):
+        p._definition_release(tmp_path, name)
+    for arm, scale in (("w16-compact", 2.0), (name, True), (name, 1.5), (name, float("nan"))):
+        with pytest.raises(ValueError, match="unregistered CUDA"):
+            p.definition_scaled_logits(tmp_path, arm=arm, scale=scale, budget=object())
+    assert p._definition_release(tmp_path, None)[3] == base
+
+
 def test_definition_checkpoint_catalog_must_match_even_for_cpu(tmp_path):
     (tmp_path / "selection.json").write_bytes(p.wire(dict(arms={}, selected="bad")))
     with pytest.raises(ValueError):

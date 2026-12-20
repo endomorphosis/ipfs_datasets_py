@@ -937,6 +937,22 @@ def test_quoted_frame_to_conditional_definition(tmp_path, body):
         declaration = unit["source"].splitlines()[loc["line"] - 1]
         assert u.sha(rt._emitted_term("definition_context", declaration).encode()) == loc["term_sha256"]
         assert not loc["meaning_selected"]
+    from ipfs_datasets_py.logic.autoformal import corpus_index as ci
+
+    templates = {}
+    for index, info in enumerate(result["readings"]):
+        loc = unit["locations"][index]
+        code = info["input"]["term"]
+        observed = unit["expected"].splitlines(keepends=True)[index]
+        data = code, info, loc, observed, 1
+        exported = ci._located_passage(result, data, part, templates)
+        assert exported["text"] == text and exported["reading"] == info["name"]
+        assert exported["graph_supported"] == (info["status"] == "candidate")
+        assert not exported["training_allowed"] and not exported["governing_attachment_verified"]
+        with pytest.raises(ValueError, match="readback"):
+            ci._located_passage(result, (code, info, loc, observed + b"x", 1), part, templates)
+        with pytest.raises(ValueError, match="different located"):
+            ci._located_passage(result, (code, info, dict(loc, term_sha256="0"*64), observed, 1), part, templates)
     if body.startswith("tomato"):
         assert not unit["locations"][1]["paths"] and not unit["locations"][1]["instance"]
         assert unit["locations"][1]["status"] == "unsupported_reflexive_component"

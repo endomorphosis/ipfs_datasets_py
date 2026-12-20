@@ -1920,11 +1920,13 @@ _SINGLE_MODAL_PASSAGES = "df6b2f54c7f9b02ff5fd3fe8c3dd8833b181420c22455d5ae37d17
 _SINGLE_MODAL_SELECTED = "3e1b081e31a0fad6b0c01259df2025a388c0c7b4080668424474e26f789086af"
 _SCOPE_CHAIN_PASSAGES = "be07470456383eb55a1ee6263f2fa1edf70a58d2777844a1d6b008bd51dbe8b9"
 _SCOPE_CHAIN_SELECTED = "718e683507ac8b082450b67ece85f0aade1b662e18fc3330ed43750f33eaa70f"
+_DEFINITION_CONTEXT_PASSAGES = "02e6729dbded3eab00e63be6504f923c68a02c8e87dfe40e5f3d4e37b2950728"
+_DEFINITION_CONTEXT_SELECTED = "84eed39b0792332cab43dbd042c3582b525b1a369e365ea6cc99610c642507fa"
 _PASSAGE_FIELDS = ("id", "stop", "kind", "flags", "text_sha256", "prior", "groups",
                    "contexts", "records", "status")
 
 
-_PASSAGE_REVISION = "5e04e1f8cafd3c4aa30977a84c07a2b3b42639b6"
+_PASSAGE_REVISION = "d7714f62097367ad9e7db074bb3ed6d2362bf399"
 
 
 def _passage_indexes():
@@ -1935,6 +1937,7 @@ def _passage_indexes():
         ("finite/v1/passages", _FINITE_PASSAGES, 26832),
         ("single-modal/v1/passages", _SINGLE_MODAL_PASSAGES, 26023),
         ("chains/v1/passages", _SCOPE_CHAIN_PASSAGES, 29280),
+        ("definitions/v1/context/passages", _DEFINITION_CONTEXT_PASSAGES, 28938),
     )
 
 
@@ -1958,7 +1961,7 @@ def _passage_part(base, member, pins, identifier):
         return _part_fields(hits[0])
 
 
-def _passage_tables(root, member, ensure):
+def _passage_tables(root, member, ensure, *, through=None):
     """Check the common book receipt and the ordered chain before choosing a row."""
     entries = []
     for folder, pin, size in _passage_indexes():
@@ -1981,6 +1984,9 @@ def _passage_tables(root, member, ensure):
         pins = index["books"][member]
         ensure(folder + "/parts/" + member + ".tsv", pins["parts_sha256"], pins["parts_bytes"])
         entries.append((folder, pin, pins))
+        if through is not None and through == pin:
+            break
+    _require(through is None or entries[-1][1] == through, "unknown passage predecessor")
     return entries, source[1]
 
 
@@ -1991,7 +1997,8 @@ def _passage_choice(tables, original, increments):
         if hit is None:
             continue
         _require(
-            original["status"] == ("earlier_only" if table[1] in (_SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES) else "open")
+            original["status"] == ("earlier_only" if table[1] in (
+                _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES, _DEFINITION_CONTEXT_PASSAGES) else "open")
             and not original["records"]
             and hit["status"] == "available"
             and hit["records"]
@@ -2017,7 +2024,7 @@ def _passage_reader(directory, member, fetch, download):
 def resolve_passage(directory, identifier, *, record=None, fetch=False, download=None):
     """Find one occurrence across the pinned base and its increments.
 
-    Include passages/, references/, finite/, single-modal/ and chains/. Offline by
+    Include passages/, references/, finite/, single-modal/, chains/ and definitions/. Offline by
     default. If fetch=True, add only verified per-title files as needed.
     Never infer an open address from a missing file or select a reading.
     """
@@ -2120,6 +2127,51 @@ def find_passages(directory, member, phrase, *, limit=10, offset=0, fetch=False,
     )
 
 
+def _definition_choice(entry, expected):
+    """Preserve the distinction between a printed reading and a supported conditional graph."""
+    supported = entry["status"] == "candidate"
+    opaque = expected == "opaque"
+    graph = entry["graph_cid"]
+    instance = entry["instance"]
+    strategy = entry["strategy"]
+    _require(
+        entry["reading"] == expected
+        and entry["graph_supported"] is supported
+        and entry["profile"] == "definition_context"
+        and entry["shape"] in (("atom",) if opaque else ("all", "any"))
+        and entry["predicted_tag"] == ("data" if opaque else "direct")
+        and entry["operator"] in ("inclusion", "exclusion", "equivalence")
+        and entry["reading_conditional"] is True
+        and entry["governing_attachment_verified"] is False
+        and all(entry[k] is True for k in ("forward_exact", "reverse_exact", "through_lean", "through_prose"))
+        and type(entry["graph_row"]) is int
+        and entry["graph_row"] > 0
+        and type(entry["line"]) is int
+        and entry["line"] > 0
+        and re.fullmatch("USCodeLocated[0-9]{4}", entry["module"])
+        and re.fullmatch("Prediction[a-f0-9]{64}", entry["namespace"]),
+        "changed definition reading",
+    )
+    if supported:
+        _require(
+            strategy == ("bridge" if opaque else "direct")
+            and entry["module"] + "." + entry["namespace"] + "." + strategy in entry["paths"]
+            and type(graph) is str
+            and graph
+            and type(instance) is str
+            and re.fullmatch(r"LegalNativeAstPreservation[.]Instance[a-f0-9]{64}", instance),
+            "unbound conditional definition",
+        )
+    else:
+        _require(
+            not opaque
+            and entry["status"] == "unsupported_reflexive_component"
+            and graph is instance is strategy is None
+            and entry["paths"] == [],
+            "unsupported definition credited",
+        )
+
+
 def read_passage(directory, identifier, *, record=None):
     """Find a normalized occurrence in the base index or a pinned increment.
 
@@ -2132,7 +2184,8 @@ def read_passage(directory, identifier, *, record=None):
     base = Path(directory).absolute()
     raw = _group_bytes(base / "manifest.json")
     pin = hashlib.sha256(raw).hexdigest()
-    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES, _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES),
+    _require(pin in (_PASSAGE_INDEX, _REFERENCE_INDEX, _FINITE_PASSAGES, _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_PASSAGES,
+                     _DEFINITION_CONTEXT_PASSAGES),
              "passage manifest SHA256 mismatch")
     index = json.loads(raw)
     subset = {
@@ -2140,6 +2193,7 @@ def read_passage(directory, identifier, *, record=None):
         _FINITE_PASSAGES: ("finite", _REFERENCE_INDEX, _FINITE_SELECTED),
         _SINGLE_MODAL_PASSAGES: ("single_modal", _FINITE_PASSAGES, _SINGLE_MODAL_SELECTED),
         _SCOPE_CHAIN_PASSAGES: ("scope_chain", _SINGLE_MODAL_PASSAGES, _SCOPE_CHAIN_SELECTED),
+        _DEFINITION_CONTEXT_PASSAGES: ("definition_context", _SCOPE_CHAIN_PASSAGES, _DEFINITION_CONTEXT_SELECTED),
     }.get(pin)
     if subset is None:
         _require("subset" not in index, "different passage index")
@@ -2179,7 +2233,7 @@ def read_passage(directory, identifier, *, record=None):
     data = BytesIO(_group_bytes(base/"terms"/(member+".jsonl"), pins["terms_sha256"]))
     records = {n:json.loads(line) for n,line in enumerate(data, 1) if n in numbers}
     _require(len(records) == len(numbers), "missing passage declaration")
-    for n in numbers:
+    for position, n in enumerate(numbers):
         entry = records[n]
         route, text, term = entry["route"], entry["text"], entry["lean"]
         frame = index["templates"][route]
@@ -2189,12 +2243,19 @@ def read_passage(directory, identifier, *, record=None):
                  and hashlib.sha256(text.encode()).hexdigest() == entry["text_sha256"],
                  "different passage or decoder")
         if subset:
-            _require(route == route_name and len(numbers) == 1 and not entry["binding_resolved"]
+            size_ok = 1 <= len(numbers) <= 2 if route_name == "definition_context" else len(numbers) == 1
+            _require(route == route_name and size_ok and not entry["binding_resolved"]
                      and not entry["meaning_selected"] and not entry["training_allowed"]
                      and entry["origin"] == ("prediction" if entry["forward_exact"] else "rule")
                      and entry["cycle_without_relation"] == (entry["through_lean"] and not entry["forward_exact"])
                      and source["stop"] == int(identifier.rsplit(":", 1)[-1])+len(text),
                      "changed "+route_name+" result")
+        if route == "definition_context":
+            _require(pin == _DEFINITION_CONTEXT_PASSAGES and numbers == list(range(numbers[0], numbers[0]+len(numbers)))
+                     and all(records[numbers[0]][k] == entry[k] for k in
+                             ("frame","module","graph_row","source_occurrence","operator","gaps","scope_status")),
+                     "mixed definition alternatives")
+            _definition_choice(entry, ("opaque","coordinated")[position])
         if route == "single_modal":
             _require(pin == _SINGLE_MODAL_PASSAGES and entry["profile"] == "chain"
                      and entry["sites"] == 1 and entry["alternatives"] == len(entry["readings"]) > 0
@@ -2212,7 +2273,7 @@ def read_passage(directory, identifier, *, record=None):
                      and entry["scope_mismatch"] is (entry["status"]=="supported")
                      and entry["forward_exact"] is (entry["status"]=="match")
                      and entry["governing_attachment_verified"] is False, "changed scope chain result")
-        if route in ("effect", "negative", "citation", "finite", "single_modal", "scope_chain"):
+        if route in ("effect", "negative", "citation", "finite", "single_modal", "scope_chain", "definition_context"):
             _require(entry["id"] == identifier, "different single-part address")
             piece = text
         else:

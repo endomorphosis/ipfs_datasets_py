@@ -163,6 +163,73 @@ def cuda_midpoint(control, treatment, *, budget):
     )
 
 
+def cuda_scale_output(parent, *, scale, budget):
+    """Rescale the final affine map on a disposable CUDA mirror of a fitted checkpoint.
+
+    The attention, lexical tables, recurrent state and copy gate retain their exact bits.
+    Only a numerical diagnostic. The output has no optimizer state or deployment status.
+    """
+    import copy
+    import torch
+    from . import autoencoder_paired_copy_cuda as owner
+    from . import autoencoder_paired_copy_feedback as feedback
+
+    check = shared._require
+    check(type(scale) is float and scale in (1.0, 1.5, 2.0), "unsupported logit factor")
+    src = parent["training"]
+    check(
+        src["schema"] == owner.INITIALIZED
+        and src["evaluation_used_for_updates"] is False
+        and "cuda_inference" not in parent,
+        "need original initialized fit",
+    )
+    before = src["final_state_sha256"]
+    gpu = cuda_inference(parent, budget=budget)["cuda_inference"]
+    net = gpu["model"]
+    mirror = copy.deepcopy(parent["model"])
+    keys = ["output.weight", "output.bias"]
+    check(not net.training and feedback._identity(net) == before, "unexpected CUDA parent")
+    budget.check()
+    with torch.no_grad():
+        for p in (net.output.weight, net.output.bias):
+            check(p.device == gpu["device"] and p.dtype == torch.float32, "invalid CUDA projection")
+            p.mul_(scale)
+        mirror.load_state_dict(net.state_dict(), strict=True)
+    state = feedback._identity(net)
+    original = parent["model"].state_dict()
+    check(
+        state == feedback._identity(mirror)
+        and feedback._identity(parent["model"]) == before
+        and (scale == 1.0) == (state == before)
+        and all(
+            bool(torch.isfinite(v).all()) and torch.equal(v, original[k] * scale if k in keys else original[k])
+            for k, v in mirror.state_dict().items()
+        ),
+        "changed parent or invalid logit scaling",
+    )
+    info = {k: src[k] for k in ("choices_sha256", "evidence_sha256", "training_pairs_sha256", "schedule_sha256")}
+    info.update(
+        schema="paired-copy-logit-scale-cuda/v1",
+        update="scale_final_affine",
+        keys=keys,
+        scale=scale,
+        parent_sha256=parent["descriptor"]["sha256"],
+        parent_state_sha256=before,
+        final_state_sha256=state,
+        updates=0,
+        evaluation_used_for_updates=False,
+    )
+    digest = feedback.sha(feedback.raw(dict(weights=feedback._weights(mirror), training=info)))
+    budget.check()
+    return dict(
+        model=mirror,
+        config=parent["config"],
+        training=info,
+        cuda_inference=gpu,
+        descriptor=dict(sha256=digest, schema=info["schema"]),
+    )
+
+
 def _copy_batch_to(torch, batch, device):
     # pack_padded_sequence takes lengths on the host. Keep the seeded
     # shuffling and per-example copy alphabets there as well.
