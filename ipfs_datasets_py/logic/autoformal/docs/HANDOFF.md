@@ -15874,3 +15874,28 @@ checkpoint for the comparison. The latest official-source guard changes
 two roles in the earlier 264-file CUDA preflight frame. That receipt
 continues to cover its original Source; a current-frame run requires
 the current signed inputs.
+
+### Compare pristine and fitted SmolLM2 on the same admitted CUDA device
+
+V15 is an explicit source-only held-out request in the existing reviewed
+inference route. Each arm selects pristine or fitted V5 state, one physical
+GPU and the exact allocator budget. Both use the same BF16 eager bounded
+prefill and restore the model, AdamW state and device RNG on the selected
+device. Pristine requires zero steps and empty AdamW state. Fitted requires
+positive steps. A separate saved comparison matches the checkpoint's direct
+ancestry, TRAIN stage, held-out token commitments, worker identity, CUDA
+runtime and budgets. The V13 and V14 CPU archives keep their existing profiles.
+
+The existing validation reservation admits and attaches the evaluator's one
+direct child. The frozen validation request selects the exact evaluation
+descriptor and lifecycle source. The original parent samples that child's
+device residency while its callbacks run and seals the result after the
+child exits and no tracked processes remain. The outer validation owner
+still finalizes the reservation. The V15 input carries no resource grant.
+
+The local fixtures cover both phases, mismatch and downgrade refusal, and
+the original-owner control flow. They do not measure GPU inference or
+SmolLM2 improvement. The next numerical comparison requires current signed
+TRAIN and held-out inputs, a CUDA pristine and fitted pair produced with
+this exact worker and vendor environment, and an operator binding whose
+root identities and storage commitments pass live SDK admission.

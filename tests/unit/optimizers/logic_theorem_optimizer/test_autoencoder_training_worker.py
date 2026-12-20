@@ -4815,9 +4815,11 @@ def test_reviewed_mixed_source_v3_legacy_factory_refuses_genuine_prepared_bindin
         fixture.local.checkpoint["model_state"], fixture.local.checkpoint["optimizer_state"]) is True
 
 
-@pytest.mark.parametrize("fitted_llama", [False, True])
+@pytest.mark.parametrize(("profiled_smollm2", "cuda_phase"), [
+    (False, None), (True, None), (True, "pristine"), (True, "fitted"),
+])
 def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoint_sources(
-        tmp_path, monkeypatch, fitted_llama):
+        tmp_path, monkeypatch, profiled_smollm2, cuda_phase):
     from copy import deepcopy
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
@@ -4847,18 +4849,33 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
     current = {"query": query, "checkpoint": checkpoint, "checkpoint_admission": checkpoint_admission}
     late_change = None
     calls = []
+    guard_calls = []
+    cuda_scope = None
+
+    def owned_execution_guard():
+        guard_calls.append("live")
+        if cuda_phase and len(guard_calls) == denied_guard_call:
+            raise ValueError("managed CUDA lease lost")
+
+    denied_guard_call = None
 
     class AbstainingBackend(_CompleteReviewedSGDBackend):
         def identity(self):
             identity = dict(super().identity(), implementation_sha256=hashlib.sha256(Path(worker.__file__).read_bytes()).hexdigest())
-            if fitted_llama:
+            if profiled_smollm2:
                 identity.update(backend_id="torch-complete-reviewed-decoder/v2:" + "c" * 64, pretrained=True,
                     checkpoint_format="torch-weights-only-complete-reviewed-state-pair/v2")
             return identity
 
         def generate_batch(self, records, *, max_output_tokens, execution_guard, **generation):
+            if cuda_phase:
+                # Numerical stand-in. The real generate_batch guard is
+                # exercised separately, without importing Torch or CUDA.
+                bound_scope = generation.pop("_cuda_checkpoint_scope")
+                assert bound_scope is cuda_scope
+                bound_scope.execution_guard()
             execution_guard()
-            if fitted_llama:
+            if profiled_smollm2:
                 phases = generation.pop("_row_phase_observations")
                 assert generation == {key: policy[key] for key in
                     ("generation_profile", "conditioning_profile", "max_generation_seconds")}
@@ -4884,7 +4901,7 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
     policy = {"schema": "reviewed-decoder-generation-policy/v1",
               "generation_profile": worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
               "conditioning_profile": "llama-chatml-field-layouts/v1", "max_generation_seconds": 20.0}
-    if fitted_llama:
+    if profiled_smollm2:
         # Exercise the owned producer with complete admitted rows while avoiding
         # a 135M-parameter allocation in this checkpoint-policy test.
         class AdamW:
@@ -4892,14 +4909,23 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
 
         backend = object.__new__(worker.TorchReviewedDecoderBackend)
         backend.model = type("LlamaForCausalLM", (), {"__module__": "transformers.models.llama.modeling_llama"})()
-        parameter = SimpleNamespace(device=SimpleNamespace(type="cpu"), dtype="bf16", requires_grad=True,
-                                    numel=lambda: 134_515_008)
+        parameter = SimpleNamespace(device=SimpleNamespace(type="cuda" if cuda_phase else "cpu", index=0),
+                                    dtype="bf16", requires_grad=True, numel=lambda: 134_515_008)
         backend.model.parameters = lambda: iter((parameter,))
         backend.optimizer = AdamW()
         backend._torch = lambda: SimpleNamespace(bfloat16="bf16", optim=SimpleNamespace(AdamW=AdamW))
         backend.architecture, backend.model_profile = "causal_lm", None
-        backend.pretrained, backend.max_sequence_tokens, backend._optimizer_steps = True, 8192, 1
-        backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        backend.pretrained, backend.max_sequence_tokens = True, 8192
+        backend._optimizer_steps = 0 if cuda_phase == "pristine" else 1
+        backend.optimizer.state = {}
+        backend._optimizer_state_profile = (worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE if cuda_phase
+                                            else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE)
+        if cuda_phase:
+            uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+            backend._cuda_device_uuid = uuid
+            cuda_scope = worker._ReviewedCudaCheckpointScope(owned_execution_guard, uuid, 2 * 1024**3,
+                128 * 1024**2, (12, 1), "13.0", cuda_phase, backend._optimizer_steps)
+            backend._loaded_cuda_checkpoint_scope = cuda_scope
         backend.tokenizer = analytic.tokenizer
         backend.identity = analytic.identity
         backend.generate_batch = analytic.generate_batch
@@ -4910,7 +4936,7 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
         pytest.fail("producer must not load from the registry")
     policies = []
     runtime = worker.ReviewedDecoderRuntime(SimpleNamespace(read_artifact=no_registry, artifact_path=no_registry),
-        backend, backend.tokenizer, lambda: deepcopy(current["checkpoint_admission"]), lambda: None, policies.append,
+        backend, backend.tokenizer, lambda: deepcopy(current["checkpoint_admission"]), owned_execution_guard, policies.append,
         current_bound_component_inputs_provider=lambda: deepcopy(current["checkpoint"]))
     # Simulate the already verified loader association for the analytic pair.
     # The public loader test below establishes the actual runtime anchor.
@@ -4935,9 +4961,12 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
         expected_checkpoint_bound_component_inputs_sha256=checkpoint_pin)
 
     optimizer_reads = []
-    if fitted_llama:
+    if profiled_smollm2:
         object.__setattr__(runtime, "_loaded_optimizer_state_scope", (backend._optimizer_state_profile, job_sha))
         options.update(expected_checkpoint_job_sha256=job_sha, generation_policy=policy)
+        if cuda_phase:
+            options["cuda_checkpoint_phase"] = cuda_phase
+            object.__setattr__(runtime, "_loaded_cuda_checkpoint_scope", cuda_scope)
         read_artifact = worker._reviewed_decoder_artifact
 
         def check_state_limit(reference, *, limit, load):
@@ -4951,10 +4980,29 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
             with pytest.raises(ValueError, match="exact V5 job"):
                 worker.make_reviewed_decoder_source_producer_v3(
                     runtime, **dict(options, expected_checkpoint_job_sha256=invalid))
-        backend._optimizer_steps = 0
-        with pytest.raises(ValueError, match="requires an optimizer step"):
-            worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
-        backend._optimizer_steps = 1
+        if cuda_phase:
+            for invalid in (None, "other", "fitted" if cuda_phase == "pristine" else "pristine"):
+                with pytest.raises(ValueError, match="exact V5 job"):
+                    worker.make_reviewed_decoder_source_producer_v3(
+                        runtime, **dict(options, cuda_checkpoint_phase=invalid))
+            object.__setattr__(runtime, "execution_guard", lambda: None)
+            with pytest.raises(ValueError, match="exact V5 job"):
+                worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
+            object.__setattr__(runtime, "execution_guard", owned_execution_guard)
+            backend._optimizer_steps = not cuda_scope.optimizer_steps
+            with pytest.raises(ValueError, match="CUDA checkpoint phase"):
+                worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
+            backend._optimizer_steps = cuda_scope.optimizer_steps
+            if cuda_phase == "pristine":
+                backend.optimizer.state = {"unexpected": "AdamW moment"}
+                with pytest.raises(ValueError, match="CUDA checkpoint phase"):
+                    worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
+                backend.optimizer.state = {}
+        else:
+            backend._optimizer_steps = 0
+            with pytest.raises(ValueError, match="requires an optimizer step"):
+                worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
+            backend._optimizer_steps = 1
         assert optimizer_reads == []
     else:
         with pytest.raises(ValueError, match="exact V5 job"):
@@ -4982,12 +5030,25 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
     assert commitment["bound_component_inputs_sha256"] == query_pin != checkpoint_pin
     assert commitment["checkpoint_admission_inputs_sha256"] == checkpoint_admission_pin
     assert commitment["checkpoint_bound_component_inputs_sha256"] == checkpoint_pin
-    if fitted_llama:
-        assert producer.input_profile_id.startswith("reviewed-decoder-fitted-llama-producer/v1:")
+    if profiled_smollm2:
+        assert producer.input_profile_id.startswith(
+            "reviewed-decoder-smollm2-cuda-producer/v1:" if cuda_phase else "reviewed-decoder-fitted-llama-producer/v1:")
         assert commitment["checkpoint_job_sha256"] == job_sha
         assert commitment["optimizer_state_byte_limit"] == worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES
         assert all(item["checkpoint_job_sha256"] == job_sha for item in policies)
         assert True in optimizer_reads and False in optimizer_reads
+        cuda_fields = {"cuda_checkpoint_phase", "runtime_profile", "cuda_device_budget", "cuda_device"}
+        if cuda_phase:
+            expected = {"cuda_checkpoint_phase": cuda_phase,
+                        "runtime_profile": worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,
+                        "cuda_device_budget": {"uuid": uuid, "budget_bytes": 2 * 1024**3, "safety_bytes": 128 * 1024**2},
+                        "cuda_device": {"uuid": uuid, "compute_capability": [12, 1], "runtime_version": "13.0"}}
+            assert {key: commitment[key] for key in cuda_fields} == expected
+            assert all({key: item[key] for key in cuda_fields} == expected for item in policies)
+            assert producer.observation()["schema"] == "reviewed-decoder-source-producer-observation/v3"
+        else:
+            assert cuda_fields.isdisjoint(commitment)
+            assert all(cuda_fields.isdisjoint(item) for item in policies)
         before_changes = len(optimizer_reads)
         object.__setattr__(runtime, "_loaded_optimizer_state_scope", (backend._optimizer_state_profile, "b" * 64))
         with pytest.raises(ValueError, match="loaded optimizer state scope changed"):
@@ -5005,6 +5066,13 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
     assert payload["comparison"]["denominator"] == payload["comparison"]["outcome_counts"]["abstained"] == len(rows)
     assert payload["accepted_semantic_count"] is payload["compute_and_cost"]["cost_per_correctly_accepted_formalization"] is None
     assert payload["native_proof_verified"] is payload["corpus_admitted"] is False
+    if cuda_phase:
+        denied_guard_call = len(guard_calls) + 1
+        with pytest.raises(ValueError, match="managed CUDA lease lost"):
+            producer.evaluate(**eval_options)
+        assert calls == [[row["id"] for row in rows]]
+        # The saved CUDA comparison is owned by its own artifact reader.
+        return
     artifact_pin = evaluation.stable_digest(artifact.to_dict())
     retention = evaluation.compare_reviewed_source_span_retention(artifact, artifact,
         expected_before_sha256=artifact_pin, expected_after_sha256=artifact_pin)
@@ -5012,11 +5080,11 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
     assert retention["denominator"] == retention["counts"]["still_incorrect"] == len(rows)
     checkpoint_sources = {"checkpoint_admission_inputs_sha256": checkpoint_admission_pin,
                           "checkpoint_bound_component_inputs_sha256": checkpoint_pin}
-    if fitted_llama:
+    if profiled_smollm2:
         checkpoint_sources["checkpoint_job_sha256"] = job_sha
     assert retention["before_source_generation"]["checkpoint_source_commitments"] == checkpoint_sources
 
-    if fitted_llama:
+    if profiled_smollm2:
         # Replay two saved software observations. The pristine test arm keeps
         # the same model digest to cover a BF16 step whose weights round back.
         def memo(phase, job, *, stage="d" * 64, steps=0):
@@ -5098,7 +5166,7 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
         ("query", "normal retention observations differ in frozen producer inputs"),
         ("same_pair", same_pair_refusal),
     ]
-    if fitted_llama:
+    if profiled_smollm2:
         mutations.extend((("job", same_pair_refusal),
                           ("state_limit", "fitted Llama retention requires exact V5 job"),
                           ("model_size", "fitted Llama retention checkpoint roles or state bounds differ"),
@@ -5933,6 +6001,68 @@ def test_reviewed_smollm2_cuda_device_checks_actual_uuid_and_native_bf16(monkeyp
     else:
         with pytest.raises(worker.TrainingJobValidationError, match="CUDA|BF16"):
             worker._reviewed_smollm2_cuda_device(torch, selected)
+
+
+@pytest.mark.parametrize(("case", "decision"), [
+    ("owned", "past exact-device gate"),
+    ("lease_lost", "actual CUDA admission expired"),
+    ("missing_scope", "exact CPU BF16"),
+    ("foreign_scope", "CUDA checkpoint phase"),
+    ("wrong_profile", "source-only bounded-prefill"),
+    ("other_device", "managed CUDA generation requires exact CUDA BF16 eager"),
+    ("cpu", "managed CUDA generation requires exact CUDA BF16 eager"),
+    ("changed_progress", "CUDA checkpoint phase"),
+])
+def test_reviewed_smollm2_cuda_generation_requires_its_actual_loaded_scope(monkeypatch, case, decision):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    events = []
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model = type("LlamaForCausalLM", (), {"__module__": "transformers.models.llama.modeling_llama"})()
+    backend.model.config = SimpleNamespace(_attn_implementation="eager")
+    device = SimpleNamespace(type="cpu" if case == "cpu" else "cuda", index=1 if case == "other_device" else 0)
+    backend.model.parameters = lambda: iter((SimpleNamespace(device=device, dtype="bf16"),))
+    backend._torch = lambda: SimpleNamespace(bfloat16="bf16")
+    backend.optimizer = SimpleNamespace(state={})
+    backend._optimizer_steps = int(case == "changed_progress")
+    backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+    backend._cuda_device_uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+    backend.architecture, backend.model_profile, backend.max_sequence_tokens = "causal_lm", None, 8192
+    backend.target_codec, backend.training_conditioning_profile = "complete-reviewed-norm-json/v2", None
+
+    def actual_live_guard():
+        events.append("admitted")
+        if case == "lease_lost":
+            raise ValueError("actual CUDA admission expired")
+
+    scope = worker._ReviewedCudaCheckpointScope(actual_live_guard, backend._cuda_device_uuid, 2 * 1024**3,
+        128 * 1024**2, (12, 1), "13.0", "pristine", 0)
+    backend._loaded_cuda_checkpoint_scope = scope
+    offered_scope = (None if case == "missing_scope" else
+                     replace(scope) if case == "foreign_scope" else scope)
+
+    def stop_before_numerical_work(model):
+        assert model is backend.model
+        events.append("before rotary validation")
+        raise ValueError("past exact-device gate")
+
+    monkeypatch.setattr(worker, "_reviewed_builtin_llama_rotary_buffers", stop_before_numerical_work)
+    generation = ("builtin-llama-dynamic-kv/v1" if case == "wrong_profile"
+                  else worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE)
+    records = [{"id": "fixture:q", "unit_id": "fixture:q", "source_wire": "{}", "source_token_ids": [1, 2, 3]}]
+    with pytest.raises(ValueError, match=decision):
+        backend.generate_batch(records, max_output_tokens=2, execution_guard=lambda: events.append("policy"),
+            generation_profile=generation, conditioning_profile="llama-chatml-field-layouts/v1",
+            _cuda_checkpoint_scope=offered_scope)
+    expected = {
+        "owned": ["admitted", "policy", "before rotary validation"],
+        "lease_lost": ["admitted"],
+        "missing_scope": ["policy"],
+        "other_device": ["admitted", "policy"],
+        "cpu": ["admitted", "policy"],
+    }
+    assert events == expected.get(case, [])
 
 
 def test_reviewed_smollm2_cuda_loader_rejects_missing_budget_before_artifacts(tmp_path):

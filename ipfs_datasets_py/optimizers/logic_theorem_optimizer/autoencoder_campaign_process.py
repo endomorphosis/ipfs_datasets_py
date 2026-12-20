@@ -385,6 +385,55 @@ class _CampaignProcessExecutor:
 import json
 
 
+class _ReviewedCudaResourceObservation:
+    """Use the existing V5 local observer while the original parent handles RPC."""
+
+    def __init__(self, owner):
+        self.owner = owner
+        self._finished = threading.Event()
+        self._wake = threading.Event()
+        self._token = owner._new_local_observation_stop(self._finished)
+        self._failure = None
+        self._joined = False
+        self._thread = threading.Thread(target=self._observe,
+                                        name="reviewed-cuda-local-observer", daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def _observe(self):
+        from .validation_run_resources import LocalValidationObservationStopped
+
+        try:
+            try:
+                while not self._wake.wait(.1):
+                    self.owner.check_limits(full=False, _observer_stop=self._token)
+                if self._finished.is_set():
+                    self.owner._check_local_observation_stop(self._token)
+            except LocalValidationObservationStopped as stopped:
+                self.owner._accept_local_observation_stop(stopped, self._token)
+        except BaseException as error:
+            self._failure = error
+
+    def guard(self):
+        if self._failure is not None:
+            raise CampaignProcessError("reviewed CUDA local resource observation refused") from self._failure
+        _require(self._joined or self._thread.is_alive(), "reviewed CUDA local observer stopped early")
+
+    def stop(self, *, require_success=True):
+        if not self._joined:
+            try:
+                self.owner._stop_local_observation(self._token)
+            finally:
+                self._wake.set()
+                if self._thread.ident is not None:
+                    self._thread.join(timeout=5)
+            _require(not self._thread.is_alive(), "reviewed CUDA local observer did not join")
+            self._joined = True
+        if require_success:
+            self.guard()
+
+
 class _ReviewedParentCallbackServer:
     """Relay this parent's existing checks; never acquire or release custody.
 
@@ -396,7 +445,8 @@ class _ReviewedParentCallbackServer:
 
     def __init__(self, fd, *, owner, child_identity, owner_identity, request_sha256,
                  deadline, source_guard, asset_policy_guard, current_admission_provider,
-                 current_training_admission_provider=None, context_policy_guard=None):
+                 current_training_admission_provider=None, context_policy_guard=None,
+                 cuda_observer=None):
         import stat
         from . import autoencoder_campaign_process_worker as protocol
         _require(type(fd) is int and fd >= 3, "private reviewed parent callback descriptor required")
@@ -426,6 +476,17 @@ class _ReviewedParentCallbackServer:
                  "original absolute parent callback deadline required")
         self._fd, self._fd_identity = fd, (info.st_dev, info.st_ino, info.st_mode)
         self._owner, self._original_lease = owner, owner._lease
+        self._cuda_observer = cuda_observer
+        self._cuda_profile = None
+        if cuda_observer is not None:
+            from .validation_run_resources import ValidationResourceReservation, ordinary_cuda_profile
+
+            _require(type(cuda_observer) is _ReviewedCudaResourceObservation and cuda_observer.owner is owner
+                     and isinstance(owner, ValidationResourceReservation),
+                     "reviewed CUDA callbacks require the original validation observer and owner")
+            self._cuda_profile = ordinary_cuda_profile(owner.request)
+            _require(self._cuda_profile is not None and owner._cuda_profile == self._cuda_profile,
+                     "reviewed CUDA callback profile differs from original admission")
         self._reservation_id = owner.reservation_id
         self._storage_bytes = owner.storage_bytes
         lane, workload = owner._scheduler_identity()
@@ -463,13 +524,21 @@ class _ReviewedParentCallbackServer:
 
     def _native_binding(self):
         owner, lease = self._owner, self._owner._lease
+        cuda = self._cuda_profile is not None
         _require(lease is self._original_lease and type(getattr(lease, "lease_id", None)) is str
                  and 0 < len(lease.lease_id) <= 128 and lease.lane == self._lane
                  and type(lease.owner_pid) is int and lease.owner_pid == self._owner_identity["pid"]
-                 and lease.parent_lease_id is None and lease.requires_gpu is False
+                 and lease.parent_lease_id is None and lease.requires_gpu is cuda
                  and getattr(lease, "_released", None) is False,
                  "original native root lease identity differs")
         values = [lease.lease_id, lease.lane, lease.owner_pid, lease.parent_lease_id, lease.requires_gpu]
+        if cuda:
+            _require(owner._cuda_profile == self._cuda_profile
+                     and owner._record.get("native_lease_id") == lease.lease_id,
+                     "reviewed CUDA callback owner or lease differs")
+            recorded_lease = lease.to_dict()
+            owner._guard_native_cuda_lease(recorded_lease)
+            values.extend((recorded_lease["gpu_memory_mb"], recorded_lease["unified_memory_mb"]))
         for name in ("cpu_slots", "memory_mb", "child_process_slots"):
             expected = getattr(owner, name)
             _require(type(expected) is int and expected > 0
@@ -520,7 +589,10 @@ class _ReviewedParentCallbackServer:
             self._next_heartbeat = time.monotonic() + 1.0
         _require(not owner.cancelled, "original reviewed callback native custody cancelled after heartbeat")
         local_check = getattr(owner, "check_limits", None)
-        if callable(local_check):
+        if self._cuda_observer is not None:
+            # The SDK observer continues sampling when a parent callback blocks.
+            self._cuda_observer.guard()
+        elif callable(local_check):
             local_check(full=False)
         else:
             group = _group_usage(self._child_identity)
