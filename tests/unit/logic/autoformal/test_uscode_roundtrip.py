@@ -3703,3 +3703,56 @@ def test_clause_release_cli_forwards_the_optional_proof_policy(tmp_path, monkeyp
         command.extend(["--" + name + "-sha256", name])
     with pytest.raises(ReachedEvaluator):
         cli.release_main(command)
+
+
+@pytest.mark.parametrize("factored", [False, True])
+def test_bracketed_usc_finite_inverse_has_no_lookup_or_labels_on_input(factored, monkeypatch):
+    text = "The Agency shall not alter a file [5 U.S.C. 552(a)(1) et seq.] that is on record."
+    term = p.finite_rule(text, bracketed_usc=True)
+    assert p.read_paired_term("finite", p.standalone_lean("finite", term)) == term
+    assert p.finite_prose(term) == text
+    assert p.inspect_finite_prediction(text, term)["status"] == "unsupported_source"
+    obs = p.inspect_finite_prediction(text, term, bracketed_usc=True)
+    assert obs["supported"] and obs["recovered"] and obs["sites"] == 2
+    assert obs["references"][0]["et_seq"] and obs["binding_resolved"] is False
+    assert obs["references"][0]["subdivisions"] == ["a", "1"]
+    assert not obs["admitted"] and not obs["meaning_selected"]
+    for rival in (term.replace(" et seq.", ""), term.replace("(a)(1)", "(1)(a)"),
+                  term.replace("5 U.S.C.", "7 U.S.C."), term.replace("552", "551")):
+        r = p.inspect_finite_prediction(text, rival, bracketed_usc=True)
+        assert r["status"] == "different_text" and not r["supported"]
+    weaker = term.replace(".dutyNegative ", ".duty ")
+    assert p.finite_prose(weaker) == text
+    assert p.inspect_finite_prediction(text, weaker, bracketed_usc=True)["status"] == "different_force_or_form"
+    stream, emit = p._finite_codec(factored, bracketed_usc=True)
+    monkeypatch.setattr(p.source, "finite_sites", lambda *a, **k: pytest.fail("used the target roles"))
+    forward, seen = stream(text, "encode")
+    reverse, recovered = stream(term, "decode")
+    assert seen == recovered and not any(v.startswith(("role", "place")) for v in forward.split())
+    assert emit(reverse.split(), "encode", seen) == term
+    assert emit(forward.split(), "decode", recovered) == text
+    with pytest.raises(ValueError):
+        p._finite_codec(factored)[0](term, "decode")
+
+
+@pytest.mark.parametrize("ref", [
+    "[5 U.S.C. 552(a)(1)]", "[42 U.S.C. 1395 et seq.]", "[see 7 U.S.C. 499a(b)]",
+])
+def test_bracketed_usc_only_changes_the_finite_input_when_selected(ref):
+    text = f"An agency {ref} may accept payment."
+    with pytest.raises(ValueError):
+        p.finite_rule(text)
+    with pytest.raises(ValueError):
+        p.finite_rule(text, bracketed_usc=1)
+    term = p.finite_rule(text, bracketed_usc=True)
+    assert p.finite_prose(term) == text
+    assert p.inspect_finite_prediction(text, term, bracketed_usc=True)["supported"]
+
+
+def test_bracketed_usc_rejects_mixed_prompts_before_model_execution():
+    text = "The Board must apply a rule [1 U.S.C. 1] unless another [Repealed] applies."
+    loaded = dict(profile="finite", descriptor={"sha256": "a"*64},
+                  training={"final_state_sha256": "b"*64})
+    assert p.predict_paired(loaded, "finite", text, "encode", bracketed_usc=True)["status"] == "unsupported_input"
+    with pytest.raises(ValueError, match="finite"):
+        p.predict_paired(dict(loaded, profile="ground"), "ground", text, "encode", bracketed_usc=True)

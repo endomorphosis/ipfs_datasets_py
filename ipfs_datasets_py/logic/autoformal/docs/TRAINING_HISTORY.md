@@ -1,5 +1,37 @@
 # Training and experiment history
 
+## Finite verbs with printed US Code references
+
+The frozen `finite/v1/checkpoints/updates/matched.json` checkpoint
+(`12dde19fda5d58ed21aa7d9be479484f6a1242f0dc616c44f38dd4fc74cc8d99`)
+ran on CPU against the 119-102 normalized USLM view. No weights changed.
+This is an exposed diagnostic with a deterministic syntax reference.
+It supplies no independent semantic gold or held-out quality estimate.
+
+The replay covered 692,662 blocks. Of the 17,577 prior residual parts,
+2,451 were excluded by source or boundary checks. Of the rest, 2,195
+had received `uncertain_literal`. The
+[printed-reference pass](guides/uscode_source_coordinates.md#read-finite-predicates-around-printed-us-code-references)
+formed 1,755 hypotheses in 24 XML files with 3,716 predicate sites and
+2,173 locators, including 1,579 open series. The 440 other inputs include
+31 without a qualifying site. No split was assigned.
+
+| Outcome | Passages |
+| --- | ---: |
+| Both syntax and inverse wording matched | 1,717 |
+| Exact inverse wording with a changed force or form | 31 |
+| Invalid decoder output | 7 |
+| Unsupported input | 440 |
+| Total attempted | 2,195 |
+
+All 1,748 generated terms preserved their input text. Predictions were
+sealed before the inverse received the generated declaration alone.
+There was no fallback or teacher forcing. Applying the changes to the
+newer decoder reproduced both output files byte for byte. The earlier
+blank-line input error occurred before generation. The result measures
+normalized passage reconstruction, leaving source meaning, review and
+applicability open.
+
 ## Measuring clause length and modal balance
 
 The [frozen model archive](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/ac12a9c5d6992a40c40495fe2b357b8953004cf6/releases/20261220-uslm-modal-contrast-cpu64-8ef0e985)

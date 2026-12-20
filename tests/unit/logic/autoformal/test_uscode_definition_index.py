@@ -1623,3 +1623,84 @@ def test_conduct_source_coordinates_and_status_survive_roundtrip():
         with pytest.raises(ValueError):
             ci._conduct_unit("usc01.xml",4,[*block[:i],"7",*block[i+1:]],unit)
     assert ci._conduct_unit("usc01.xml",4,block,(unit[0],False,*unit[2:]))==(None,"inactive")
+
+
+def test_remaining_sites_use_the_bytes_hashed_before_the_join(tmp_path, monkeypatch):
+    from pathlib import Path
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d
+
+    path = tmp_path/"remaining.tsv"
+    original = d._tsv(*ci._OPEN_PARTS)+d._tsv("usc01.xml:2:3","outside","s",0,"1"*64,"e"*64)
+    path.write_bytes(original)
+    report = dict(files={path.name:u.sha(original)},counts=dict(remaining=1))
+    replacement = original.replace(b"e"*64,b"f"*64)
+    calls = []
+    normal = Path.open
+    def replace_after_opening(self, *args, **kwargs):
+        if self == path:
+            calls.append(True)
+            if len(calls)==2:
+                with normal(path,"wb") as out:
+                    out.write(replacement)
+        return normal(self,*args,**kwargs)
+    monkeypatch.setattr(Path,"open",replace_after_opening)
+    found = ci._branch_gaps(path,report)
+    assert found["usc01.xml"][2][0][-1] == "e"*64
+    assert len(calls)==1
+    with normal(path,"wb") as out:
+        out.write(replacement)
+    with pytest.raises(ValueError,match="changed branch starting ledger"):
+        ci._branch_gaps(path,report)
+
+
+def test_residual_bracketed_usc_inventory_uses_only_pinned_previous_refusals(tmp_path, monkeypatch):
+    from collections import Counter
+    from ipfs_datasets_py.logic.autoformal import uscode_definitions as d
+
+    original = ci._scope_prior(citations=False,finite=True)
+    prior = "200f21ec1bc1c5f8af3ae8ad5804bcdbdafc166c6461440301b5afff4d00180c"
+    sources = [
+        ("The board shall read the Act [see 2 U.S.C. 4(a)(1) et seq.].",3),
+        ("A clerk may pay the charge.",3),
+        ("The clerk may apply [unless exempt].",3),
+        ("The board may read [5 U.S.C. 4].",0),
+        ("The document [5 U.S.C. 4].",3),
+    ]
+    blocks,ledger = [],d._tsv(*ci._OPEN_PARTS)
+    for j,(text,owner) in enumerate(sources,1):
+        identity = f"usc01.xml:{j}:2"
+        ledger += d._tsv(identity,"outside","s",0,u.sha(text.encode()),"e"*64)
+        part = (j,8,owner,2,3,2,0,"s","",text,"")
+        blocks.append(("usc01.xml",j,"§ "+text,[part]))
+    (tmp_path/"remaining.tsv").write_bytes(ledger)
+    report = dict(files={"remaining.tsv":u.sha(ledger)},counts=dict(remaining=5,blocks=5),
+                  books_sha256=u._PUBLIC_BOOKS_SHA256)
+    (tmp_path/"summary.json").write_bytes(u.wire(report))
+    pins = []
+    def checked(path,pin):
+        pins.append(pin)
+        assert path==tmp_path/"summary.json"
+        return report
+    monkeypatch.setattr(d,"_pinned_json",checked)
+    monkeypatch.setattr(u,"published_body_blocks",lambda root:iter(blocks))
+    totals = Counter()
+    got = list(ci.finite_sources(tmp_path,coverage=tmp_path,counts=totals,bracketed_usc=True))
+    assert pins==[prior] and prior!=original
+    assert [r["id"] for r in got]==["usc01.xml:1:2","usc01.xml:3:2"]
+    assert got[0]["analysis"]["references"][0]["subdivisions"]==["a","1"]
+    assert got[0]["split"] is None and got[0]["parent"] is None
+    assert got[1]["status"]=="open" and "analysis" not in got[1]
+    assert totals["remaining"]==totals["blocks"]==5
+    assert totals["excluded"]==totals["open"]==totals["hypothesis"]==1 and totals["other"]==2
+    assert totals["links"]==totals["printed_usc"]==totals["printed_et_seq"]==1
+    assert totals["prior_uncertain_literal"]==2
+    old = list(ci.finite_sources(tmp_path,coverage=tmp_path,counts=Counter()))
+    assert pins==[prior,original]
+    assert [v["id"] for v in old if v["status"]=="hypothesis"]==["usc01.xml:2:2"]
+    with pytest.raises(ValueError,match="single scope grammar"):
+        list(ci.finite_sources(tmp_path,coverage=tmp_path,counts=Counter(),bracketed_usc=1))
+    with pytest.raises(ValueError,match="single scope grammar"):
+        ci._scope_prior(citations=True,bracketed_usc=True)
+    report["counts"]["blocks"] += 1
+    with pytest.raises(ValueError,match="incomplete scope source ledger"):
+        list(ci.finite_sources(tmp_path,coverage=tmp_path,counts=Counter(),bracketed_usc=True))

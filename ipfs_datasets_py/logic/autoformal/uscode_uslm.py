@@ -4431,6 +4431,62 @@ _FINITE_TIMER = re.compile(r"\b(?:(?:in|of|on|by|before|after|through|during) Ma
 _FINITE_MAX = _CITE_MAX
 
 
+# One printed heading and one section per pair of brackets. "et seq."
+# records an open continuation. It supplies neither an endpoint nor a
+# resolution against any edition of the Code.
+_BRACKETED_USC = re.compile(
+    r"(?<!\S)\[(?P<see>see )?(?P<title>[1-9][0-9]?) U\.S\.C\. "
+    r"(?P<section>[1-9][0-9]*[A-Za-z]{0,4}(?:[-–][0-9]+[A-Za-z]{0,4})*)"
+    r"(?P<path>(?:\((?:[0-9]+|[A-Za-z]{1,2}|[ivxlcdmIVXLCDM]+)\))*)"
+    r"(?P<continuation> et seq\.)?\](?=$| |[,.;:!?)](?:\s|$))"
+)
+
+
+def _bracketed_finite_lexemes(text):
+    """Read only a complete, visible US Code pointer in each bracket.
+
+    Scan finite cues in a width-preserving view. Keep the original text,
+    including literal quotations, in the copy table and reverse stream.
+    """
+    from . import legal_flat_scope_dependencies_v3 as flat
+
+    require(type(text) is str and text.strip() and not re.search(r"[\x00-\x1f]", text),
+            "invalid finite source")
+    if len(text.encode()) > flat.MAX_SOURCE_BYTES:
+        return [], "oversize", []
+    spans, issues = flat._protect(text)
+    visible = flat._mask(text, [s for s in spans if s["kind"] == "quoted_literal"])
+    matches = list(_BRACKETED_USC.finditer(visible))
+    if not 1 <= len(matches) <= _CITE_MAX:
+        return [], "usc_locator_count", []
+    if (issues != ["unclassified_bracket_content"] * len(matches)
+            or visible.count("[") != len(matches) or visible.count("]") != len(matches)):
+        return [], "uncertain_literal", []
+    refs, chars = [], list(text)
+    for m in matches:
+        lo, hi = m.span()
+        if (m[0] != text[lo:hi] or _CITE_SUFFIX.match(text, hi)
+                or _CITE_COORD.match(text, hi)):
+            return [], "locator_extension", []
+        chars[lo:hi] = " " * (hi - lo)
+        refs.append(dict(span=[lo, hi], utf8_span=[len(text[:lo].encode()), len(text[:hi].encode())],
+                         title=m["title"], section=m["section"],
+                         subdivisions=re.findall(r"\(([^)]+)\)", m["path"]),
+                         see=bool(m["see"]), et_seq=bool(m["continuation"]), binding_resolved=False))
+
+    view = "".join(chars)
+    raw, gap = _finite_lexemes(view)
+    if gap:
+        return [], gap, []
+    for j, (start, _, end) in enumerate(raw):
+        stop = raw[j+1][0] if j+1 < len(raw) else len(view)
+        if text[start:end] != view[start:end] or text[end:stop].lstrip().startswith("["):
+            return [], "interrupted_operator", []
+        if not any(c.isalnum() for c in view[end:stop]):
+            return [], "missing_operand", []
+    return raw, None, refs
+
+
 def _finite_lexemes(text):
     """Visible input pieces, independent of the candidate force and form.
 
@@ -4575,7 +4631,7 @@ def _finite_tags(subject, spelling, following):
     return ("adverse" if negative else "predicated"),form
 
 
-def finite_sites(text, *, kind="s", flags=0):
+def finite_sites(text, *, kind="s", flags=0, bracketed_usc=False):
     """Nominate local relations. No assertion, selected interpretation or inferred actor.
 
     'There' marks inversion, not a bearer. A gap is a literal interval and
@@ -4584,9 +4640,13 @@ def finite_sites(text, *, kind="s", flags=0):
     """
     require(kind in ("s","f") and type(flags) is int and 0<=flags<1<<len(_BODY_FLAGS),
             "invalid finite part")
+    require(type(bracketed_usc) is bool, "invalid bracketed USC option")
     if flags & (8|16|128|256):
         return dict(status="open",gap="owner_or_boundary")
-    raw, gap = _finite_lexemes(text)
+    if bracketed_usc:
+        raw, gap, references = _bracketed_finite_lexemes(text)
+    else:
+        raw, gap = _finite_lexemes(text)
     if gap:
         return dict(status="open",gap=gap)
     if not raw:
@@ -4617,4 +4677,8 @@ def finite_sites(text, *, kind="s", flags=0):
         sites.append(dict(marker=[a,b],operator=[b,c],following=[c,end],role=role,form=form))
     if len(sites)>1:
         pending.add("composition")
-    return dict(status="hypothesis",sites=sites,assumptions=sorted(pending),complete_clause=False)
+    result = dict(status="hypothesis", sites=sites, complete_clause=False)
+    if bracketed_usc:
+        result["references"] = references
+        pending.add("reference_resolution")
+    return dict(result, assumptions=sorted(pending))
