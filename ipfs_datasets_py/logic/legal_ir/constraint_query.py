@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections import deque
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -1933,9 +1934,13 @@ def _hard_filter_record(
     if (
         disposition is LegalConstraintDisposition.APPLICABLE
         and temporal_allowed_ids is not None
-        and record.law_version_id
     ):
-        if record.law_version_id not in temporal_allowed_ids:
+        if not record.law_version_id:
+            disposition = LegalConstraintDisposition.INDETERMINATE
+            active = False
+            reasons.append("missing_temporal_law_version_id")
+            rejected.append("temporal")
+        elif record.law_version_id not in temporal_allowed_ids:
             disposition = LegalConstraintDisposition.NOT_APPLICABLE
             active = False
             reasons.append("temporal_authority_excluded")
@@ -2073,118 +2078,114 @@ def _authority_sort_key(assessment: LegalConstraintAssessment) -> tuple[int, int
     return (-assessment.hierarchy_rank, -assessment.precedence, assessment.constraint_id)
 
 
+def _withhold_unresolved_relationships(
+    assessments: dict[str, LegalConstraintAssessment],
+    records: Mapping[str, LegalConstraintRecord],
+    explicit_conflicts: Mapping[str, set[str]],
+) -> None:
+    unresolved = {
+        LegalConstraintDisposition.INDETERMINATE,
+        LegalConstraintDisposition.REVIEW_REQUIRED,
+        LegalConstraintDisposition.CONFLICTING,
+        LegalConstraintDisposition.TAINTED,
+        LegalConstraintDisposition.COVERAGE_GAP,
+        LegalConstraintDisposition.ABSTAIN,
+    }
+    dependents: dict[str, list[tuple[str, str]]] = {}
+    pending: deque[tuple[str, str]] = deque()
+    for constraint_id, assessment in assessments.items():
+        if not assessment.active:
+            continue
+        dependencies = (
+            (records[constraint_id].exception_ids, "unresolved_exception"),
+            (explicit_conflicts[constraint_id], "unresolved_conflict_reference"),
+        )
+        for peers, reason in dependencies:
+            for peer_id in peers:
+                peer = assessments.get(peer_id)
+                affected = (constraint_id, reason)
+                if peer is None or peer.disposition in unresolved:
+                    pending.append(affected)
+                elif peer.active:
+                    dependents.setdefault(peer_id, []).append(affected)
+
+    # Propagate unknown applicability along declared relationships. Each
+    # affected provision propagates once, including in a dependency cycle.
+    withheld: dict[str, set[str]] = {}
+    while pending:
+        constraint_id, reason = pending.popleft()
+        if constraint_id not in withheld:
+            pending.extend(dependents.get(constraint_id, ()))
+        withheld.setdefault(constraint_id, set()).add(reason)
+
+    for constraint_id, reasons in withheld.items():
+        assessments[constraint_id] = _add_assessment_reason(
+            assessments[constraint_id], *reasons,
+            disposition=LegalConstraintDisposition.INDETERMINATE,
+            active=False,
+        )
+
+
 def _resolve_relationships(
     assessments: dict[str, LegalConstraintAssessment],
     records: Mapping[str, LegalConstraintRecord],
 ) -> tuple[dict[str, LegalConstraintAssessment], list[LegalContradiction]]:
     contradictions: list[LegalContradiction] = []
 
-    # Unresolved exception / conflict references for still-applicable norms.
-    for constraint_id, assessment in tuple(assessments.items()):
-        if not assessment.active:
+    explicit_conflicts = {key: set(record.conflicts_with) for key, record in records.items()}
+    for constraint_id, record in records.items():
+        for peer_id in record.conflicts_with:
+            if peer_id in explicit_conflicts:
+                explicit_conflicts[peer_id].add(constraint_id)
+        if not assessments[constraint_id].active:
             continue
-        record = records[constraint_id]
-        for exception_id in record.exception_ids:
-            other = assessments.get(exception_id)
-            if other is None or other.disposition in {
-                LegalConstraintDisposition.INDETERMINATE,
-                LegalConstraintDisposition.REVIEW_REQUIRED,
-                LegalConstraintDisposition.CONFLICTING,
-                LegalConstraintDisposition.TAINTED,
-                LegalConstraintDisposition.ABSTAIN,
-            }:
-                assessments[constraint_id] = _add_assessment_reason(
-                    replace(
-                        assessment,
-                        disposition=LegalConstraintDisposition.INDETERMINATE,
-                        active=False,
-                    ),
-                    "unresolved_exception",
-                )
-                assessment = assessments[constraint_id]
-                break
-        missing_conflicts = set(record.conflicts_with) - set(assessments)
-        if missing_conflicts and assessment.active:
+        issue_codes = []
+        if record.modality is LegalModality.EXCEPTION:
+            if not record.exception_to:
+                issue_codes.append("exception_missing_target")
+            elif set(record.exception_to) - assessments.keys():
+                issue_codes.append("exception_target_missing")
+        if set(record.supersedes) - assessments.keys():
+            issue_codes.append("superseded_provision_missing")
+        if issue_codes:
             assessments[constraint_id] = _add_assessment_reason(
-                replace(
-                    assessment,
-                    disposition=LegalConstraintDisposition.INDETERMINATE,
-                    active=False,
-                ),
-                "unresolved_conflict_reference",
+                assessments[constraint_id], *issue_codes,
+                disposition=LegalConstraintDisposition.INDETERMINATE, active=False,
             )
+
+    _withhold_unresolved_relationships(assessments, records, explicit_conflicts)
 
     # Applicable exceptions defeat targets without erasing either record.
     for exception_id, assessment in tuple(assessments.items()):
         if not (assessment.active and assessment.modality is LegalModality.EXCEPTION):
             continue
-        record = records[exception_id]
-        if not record.exception_to:
-            assessments[exception_id] = _add_assessment_reason(
-                replace(
-                    assessment,
-                    disposition=LegalConstraintDisposition.INDETERMINATE,
-                    active=False,
-                ),
-                "exception_missing_target",
-            )
-            continue
-        for target_id in record.exception_to:
-            target = assessments.get(target_id)
-            if target is None:
-                assessments[exception_id] = _add_assessment_reason(
-                    replace(
-                        assessments[exception_id],
-                        disposition=LegalConstraintDisposition.INDETERMINATE,
-                        active=False,
-                    ),
-                    "exception_target_missing",
-                )
-            elif target.active:
+        for target_id in records[exception_id].exception_to:
+            target = assessments[target_id]
+            if target.active:
                 assessments[target_id] = _add_assessment_reason(
-                    replace(
-                        target,
-                        disposition=LegalConstraintDisposition.DEFEATED,
-                        active=False,
-                        defeated_by=tuple(sorted(set((*target.defeated_by, exception_id)))),
-                    ),
-                    "applicable_exception",
+                    target, "applicable_exception",
+                    disposition=LegalConstraintDisposition.DEFEATED,
+                    active=False,
+                    defeated_by=tuple(sorted(set((*target.defeated_by, exception_id)))),
                 )
+                exception = assessments[exception_id]
+                matched = set(exception.matched_dimensions) | {"exceptions"}
                 assessments[exception_id] = _add_assessment_reason(
-                    assessments[exception_id],
-                    "exception_applied",
-                )
-                matched = set(assessments[exception_id].matched_dimensions) | {"exceptions"}
-                assessments[exception_id] = replace(
-                    assessments[exception_id],
-                    matched_dimensions=tuple(sorted(matched)),
+                    exception, "exception_applied", matched_dimensions=tuple(sorted(matched)),
                 )
 
     # Express supersession.
     for winner_id, assessment in tuple(assessments.items()):
         if not assessment.active:
             continue
-        record = records[winner_id]
-        for target_id in record.supersedes:
-            target = assessments.get(target_id)
-            if target is None:
-                assessments[winner_id] = _add_assessment_reason(
-                    replace(
-                        assessments[winner_id],
-                        disposition=LegalConstraintDisposition.INDETERMINATE,
-                        active=False,
-                    ),
-                    "superseded_provision_missing",
-                )
-            elif target.active or target.disposition is LegalConstraintDisposition.APPLICABLE:
+        for target_id in records[winner_id].supersedes:
+            target = assessments[target_id]
+            if target.active or target.disposition is LegalConstraintDisposition.APPLICABLE:
                 assessments[target_id] = _add_assessment_reason(
-                    replace(
-                        target,
-                        disposition=LegalConstraintDisposition.SUPERSEDED,
-                        active=False,
-                        defeated_by=tuple(sorted(set((*target.defeated_by, winner_id)))),
-                    ),
-                    "express_supersession",
+                    target, "express_supersession",
+                    disposition=LegalConstraintDisposition.SUPERSEDED,
+                    active=False,
+                    defeated_by=tuple(sorted(set((*target.defeated_by, winner_id)))),
                 )
                 contradictions.append(
                     LegalContradiction(
@@ -2197,129 +2198,76 @@ def _resolve_relationships(
                     )
                 )
 
-    def active_items() -> list[LegalConstraintAssessment]:
-        return [assessments[key] for key in sorted(assessments) if assessments[key].active]
+    active_by_id = {key: item for key, item in assessments.items() if item.active}
+    priorities = {key: (item.hierarchy_rank, item.precedence) for key, item in active_by_id.items()}
+    by_key: dict[str, set[str]] = {}
+    for constraint_id in active_by_id:
+        by_key.setdefault(records[constraint_id].applicability_key, set()).add(constraint_id)
 
-    # Competing authorities / opposed modalities on the same applicability key.
-    by_key: dict[str, list[LegalConstraintAssessment]] = {}
-    for item in active_items():
-        record = records[item.constraint_id]
-        by_key.setdefault(record.applicability_key, []).append(item)
+    def competing_ids(item: LegalConstraintAssessment) -> Iterator[str]:
+        declared = explicit_conflicts[item.constraint_id]
+        grouped = by_key[records[item.constraint_id].applicability_key]
+        for peer_id in sorted((declared | grouped) & active_by_id.keys()):
+            if peer_id != item.constraint_id and (
+                peer_id in declared or _opposed(item.modality, active_by_id[peer_id].modality)
+            ):
+                yield peer_id
 
-    for key, group in sorted(by_key.items()):
-        if len(group) < 2:
+    # Resolve strict preemption first. A provision already defeated by a
+    # stronger competitor cannot itself preempt or tie with a live provision.
+    for winner in sorted(active_by_id.values(), key=_authority_sort_key):
+        winner_id = winner.constraint_id
+        if not assessments[winner_id].active:
             continue
-        # Pairwise opposition or explicit conflict edges.
-        for i, left in enumerate(group):
-            for right in group[i + 1 :]:
-                left_rec = records[left.constraint_id]
-                right_rec = records[right.constraint_id]
-                explicit = (
-                    right.constraint_id in left_rec.conflicts_with
-                    or left.constraint_id in right_rec.conflicts_with
+        for loser_id in competing_ids(winner):
+            loser = assessments[loser_id]
+            if not loser.active or priorities[winner_id] <= priorities[loser_id]:
+                continue
+            higher_authority = winner.hierarchy_rank != loser.hierarchy_rank
+            kind = "authority_preemption" if higher_authority else "precedence"
+            reason = "higher_authority_preempts" if higher_authority else "higher_precedence_provision"
+            prefix = "authority" if higher_authority else "precedence"
+            assessments[loser_id] = _add_assessment_reason(
+                loser, reason,
+                disposition=LegalConstraintDisposition.SUPERSEDED,
+                active=False,
+                defeated_by=tuple(sorted(set((*loser.defeated_by, winner_id)))),
+            )
+            contradictions.append(
+                LegalContradiction(
+                    contradiction_id=f"{prefix}:{winner_id}:{loser_id}",
+                    constraint_ids=(winner_id, loser_id),
+                    kind=kind,
+                    reason_codes=(reason,),
+                    resolved=True,
+                    winning_constraint_id=winner_id,
                 )
-                opposed = _opposed(left.modality, right.modality)
-                if not (explicit or opposed):
-                    continue
-                if left.hierarchy_rank != right.hierarchy_rank:
-                    winner, loser = (
-                        (left, right)
-                        if left.hierarchy_rank > right.hierarchy_rank
-                        else (right, left)
-                    )
-                    assessments[loser.constraint_id] = _add_assessment_reason(
-                        replace(
-                            loser,
-                            disposition=LegalConstraintDisposition.SUPERSEDED,
-                            active=False,
-                            defeated_by=tuple(
-                                sorted(set((*loser.defeated_by, winner.constraint_id)))
-                            ),
-                        ),
-                        "higher_authority_preempts",
-                    )
-                    contradictions.append(
-                        LegalContradiction(
-                            contradiction_id=(
-                                f"authority:{winner.constraint_id}:{loser.constraint_id}"
-                            ),
-                            constraint_ids=(
-                                winner.constraint_id,
-                                loser.constraint_id,
-                            ),
-                            kind="authority_preemption",
-                            reason_codes=("higher_authority_preempts",),
-                            resolved=True,
-                            winning_constraint_id=winner.constraint_id,
-                        )
-                    )
-                elif left.precedence != right.precedence:
-                    winner, loser = (
-                        (left, right) if left.precedence > right.precedence else (right, left)
-                    )
-                    assessments[loser.constraint_id] = _add_assessment_reason(
-                        replace(
-                            loser,
-                            disposition=LegalConstraintDisposition.SUPERSEDED,
-                            active=False,
-                            defeated_by=tuple(
-                                sorted(set((*loser.defeated_by, winner.constraint_id)))
-                            ),
-                        ),
-                        "higher_precedence_provision",
-                    )
-                    contradictions.append(
-                        LegalContradiction(
-                            contradiction_id=(
-                                f"precedence:{winner.constraint_id}:{loser.constraint_id}"
-                            ),
-                            constraint_ids=(
-                                winner.constraint_id,
-                                loser.constraint_id,
-                            ),
-                            kind="precedence",
-                            reason_codes=("higher_precedence_provision",),
-                            resolved=True,
-                            winning_constraint_id=winner.constraint_id,
-                        )
-                    )
-                else:
-                    # Equal hierarchy and precedence — preserve conflict.
-                    for item in (left, right):
-                        peer = (
-                            right.constraint_id
-                            if item.constraint_id == left.constraint_id
-                            else left.constraint_id
-                        )
-                        assessments[item.constraint_id] = _add_assessment_reason(
-                            replace(
-                                assessments[item.constraint_id],
-                                disposition=LegalConstraintDisposition.CONFLICTING,
-                                active=False,
-                                conflicts_with=tuple(
-                                    sorted(
-                                        set(
-                                            (
-                                                *assessments[item.constraint_id].conflicts_with,
-                                                peer,
-                                            )
-                                        )
-                                    )
-                                ),
-                            ),
-                            "unresolved_equal_authority_conflict",
-                        )
-                    contradictions.append(
-                        LegalContradiction(
-                            contradiction_id=(
-                                f"conflict:{left.constraint_id}:{right.constraint_id}"
-                            ),
-                            constraint_ids=(left.constraint_id, right.constraint_id),
-                            kind="unresolved_conflict",
-                            reason_codes=("unresolved_equal_authority_conflict",),
-                            resolved=False,
-                        )
-                    )
+            )
+
+    # Keep every equal-priority conflict among the surviving contenders.
+    remaining = {key for key, item in assessments.items() if item.active}
+    for left_id in sorted(remaining):
+        for right_id in competing_ids(assessments[left_id]):
+            if right_id <= left_id or right_id not in remaining:
+                continue
+            assert priorities[left_id] == priorities[right_id]
+            for constraint_id, peer_id in ((left_id, right_id), (right_id, left_id)):
+                item = assessments[constraint_id]
+                assessments[constraint_id] = _add_assessment_reason(
+                    item, "unresolved_equal_authority_conflict",
+                    disposition=LegalConstraintDisposition.CONFLICTING,
+                    active=False,
+                    conflicts_with=tuple(sorted(set((*item.conflicts_with, peer_id)))),
+                )
+            contradictions.append(
+                LegalContradiction(
+                    contradiction_id=f"conflict:{left_id}:{right_id}",
+                    constraint_ids=(left_id, right_id),
+                    kind="unresolved_conflict",
+                    reason_codes=("unresolved_equal_authority_conflict",),
+                    resolved=False,
+                )
+            )
 
     return assessments, contradictions
 
@@ -2441,7 +2389,20 @@ def select_applicable_legal_constraints(
     temporal_allowed: frozenset[str] | None = None
     temporal_proof_safe: bool | None = None
     if temporal_applicability is not None:
-        temporal_proof_safe = bool(temporal_applicability.get("proof_safe", False))
+        temporal_applicability = _mapping(temporal_applicability, "temporal applicability")
+        temporal_proof_safe = _bool(temporal_applicability.get("proof_safe"), "temporal applicability proof_safe")
+        if "query_context" in temporal_applicability:
+            context = _mapping(temporal_applicability["query_context"], "temporal applicability query_context")
+            query_date = context.get("query_date")
+            if isinstance(query_date, str):
+                # The typed temporal producer also accepts ISO timestamps
+                # with a space separator and retains their source spelling.
+                query_date = query_date.strip().replace(" ", "T", 1)
+            if _date_text(query_date, "temporal applicability query_date") != query.as_of:
+                raise LegalConstraintQueryError("temporal applicability query_date differs from query as_of")
+            jurisdiction = _text(context.get("jurisdiction"), "temporal applicability jurisdiction")
+            if jurisdiction.casefold() != query.jurisdiction.casefold():
+                raise LegalConstraintQueryError("temporal applicability jurisdiction differs from query jurisdiction")
         allowed = temporal_applicability.get("applicable_law_version_ids", ())
         temporal_allowed = frozenset(_unique_sorted_ids(allowed, "applicable_law_version_ids"))
 
