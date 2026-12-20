@@ -81,3 +81,6 @@ import IPFSLogic.Constitution.Ratification
 import IPFSLogic.Constitution.Repeal
 import IPFSLogic.Constitution.Archives
 import IPFSLogic.Constitution.Ballot
+import IPFSLogic.Provision
+import IPFSLogic.Constitution.Reading
+import IPFSLogic.Constitution.Powers

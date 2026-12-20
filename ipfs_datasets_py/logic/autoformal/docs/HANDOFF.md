@@ -1,5 +1,20 @@
 # Current handoff
 
+## Replay the enumerated powers against all eighteen paragraphs
+
+The [congress command](guides/uscode_source_coordinates.md#check-the-enumerated-powers-and-their-limits)
+requires the opening grant and every continuation. The original page and
+saved extract produced the same explicit terms. All 182 generated names
+passed the empty-axiom audit after replacing one memory-intensive reduction
+with per-paragraph proofs. The 2 GiB cap stayed in place. The 18 paired
+models and additional counterexamples check scope under supplied premises.
+
+The three source-bound commands now cover 31 distinct paragraphs of
+139. The other 108 remain outside those readers. The inverse uses a
+finite vocabulary. No current legal effect, factual predicates or
+training approval follow from these checks.
+
+
 ## Read voting protections and powers together
 
 The [ballots command](guides/uscode_source_coordinates.md#check-voting-restrictions-with-the-accompanying-enforcement-power)

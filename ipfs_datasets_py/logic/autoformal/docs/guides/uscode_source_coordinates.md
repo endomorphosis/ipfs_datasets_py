@@ -1382,6 +1382,83 @@ distinguishing examples isolate dropped color, missing state actors,
 lost abridgment, exclusion of other taxes, extension to other offices
 and an age cutoff changed from eighteen to nineteen.
 
+## Check the enumerated powers and their limits
+
+The [original transcript](https://www.archives.gov/founding-docs/constitution-transcript)
+begins Article I, section 8 with a subject and a grant. Seventeen more
+paragraphs continue that list. The `congress` mode checks the exact
+wording and unique address of every paragraph in this group before
+returning any of the readings. The positions in this capture run from
+line 441 through line 475 in steps of two.
+
+Use the authenticated `original` page and its matching byte window
+from the source check above. Set `output` to a fresh path ending in
+`.lean`. In a private copy of the package run
+
+```bash
+lake build IPFSLogic.Constitution.Powers IPFSLogic.Constitution.Ballot
+lake env lean --run Tools/ReadConstitution.lean congress "$window" "$output" "$html"
+lake env lean "$output"
+```
+
+The final argument may be omitted for saved-window replay. Verify the
+input digests separately in either mode. Each emitted declaration carries
+the paragraph address, line, byte range, words and an explicit expression.
+The kernel checks the expressions against the proposed readings, the
+group against all 18 paragraphs and the inverse against the words. The
+location proofs take page replay and a successful row match as hypotheses.
+
+### What these readings assume
+
+[Provision](../../lean/IPFSLogic/Provision.lean) quantifies over an actor
+and a possible exercise at each active time. The supplied interpretation
+determines when a provision applies. A grant of competence says nothing by
+itself about duty, permission or performance. In the other direction,
+`Provision.accepted` proves a semantic equivalence for any well-sorted
+formula that the inverse accepts, even when supplied by another producer.
+[Reading](../../lean/IPFSLogic/Constitution/Reading.lean) matches the
+result against a finite set of structural alternatives and refuses absent
+or ambiguous matches. No source text or provision index enters that inverse.
+
+[Powers](../../lean/IPFSLogic/Constitution/Powers.lean) uses one proposed
+analysis. It treats coordinated objects of an exercise as alternatives
+where indicated and retains their individual modifiers. Applications
+still need evidence for the officeholder, action, objects, legal scope,
+purposes and time.
+
+- The revenue reading separates the grant from uniformity for duties,
+  imposts and excises. It takes coverage from the current history and
+  checks execution and uniformity together in each ideal alternative.
+- The appropriation ceiling is conditional on the specified use.
+  Measurements have positive denominators. With twelve subdivisions per
+  year, 24 and 25 months fall on opposite sides. A calendar convention and
+  the actual appropriation period must be supplied.
+- The account of writings and discoveries keeps the two respective pairs.
+  The militia reading assigns the reserved matters to the corresponding
+  state. The reservation and exclusive legislation readings explicitly
+  use competence in both directions for the covered subject.
+- The proposed district test bounds side length, interpreted in miles.
+  The other places require purchase and legislative consent for a listed
+  purpose. The final paragraph refers to the preceding seventeen keys and
+  has separate alternatives for other constitutionally vested powers.
+  Both necessity and propriety are explicit predicates.
+
+A one-world test changes one factual premise in each paragraph with the
+same assignment of competence. All 18 differences have kernel proofs.
+Additional examples separate fractional limits, actor substitutions,
+mispaired objects, self-reference and the inference of an obligation
+or permission from the mere existence of a power. These are conditional
+logical results. Their application to a particular enactment is open.
+
+The page and saved extract generated the same module. The run rejected
+one changed passage per coordinate plus two mismatched pairs, a short
+window and an occupied destination. The first whole-group reduction
+and a smaller reproduction exceeded the 2 GiB resident-memory cap.
+Independent text equality proofs for each paragraph retained the
+whole-group check. All 182 declarations then printed empty axiom
+reports under the same limit.
+
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

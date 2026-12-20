@@ -3939,7 +3939,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 1790 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 1935 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3997,6 +3997,16 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("Provision", "| .given p q => .binary .implies (write p)", "| .given p q => .binary .both (write p)"),
+    ("Provision", "| .permissible => Option.map .allow p", "| .permissible => Option.map .require p"),
+    ("Constitution/Reading", "decide (row.slot = .passage (g.address k) ∧ row.text = g.words k)", "decide (row.slot = .passage (g.address k) ∧ row.text = row.text)"),
+    ("Constitution/Reading", "g.items.all (g.check rows)", "g.items.any (g.check rows)"),
+    ("Constitution/Powers", "| .revenue => revenue charges", "| .revenue => revenue (.either (has .tax) charges)"),
+    ("Constitution/Powers", ") (militaryLimit 2)", ") (militaryLimit 3)"),
+    ("Constitution/Powers", "| .militia => militia (.fact .respectiveState)", "| .militia => militia holder"),
+    ("Constitution/Powers", "(federalDistrict 10) grounds", "(federalDistrict 11) grounds"),
+    ("Constitution/Powers", "(.both (has .necessary) (.both (has .proper) scope))", "(.both (has .necessary) (.either (has .proper) scope))"),
+    ("Constitution/Powers", "def earlier := items.take 17", "def earlier := items.take 18"),
     ("Constitution/Ballot", "if a = .nineteenth then seat 19 0 2", "if a = .nineteenth then seat 19 0 1"),
     ("Constitution/Ballot", "law.threshold) voter", "law.threshold) authority"),
     ("Constitution/Ballot", ".unary .forbidden event", ".unary .permissible event"),
@@ -4120,7 +4130,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
     observed, problems, clean = corpus._empty_axiom_observations(
         result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 1790, (problems, result.stdout, result.stderr)
+    assert clean and not problems and len(observed) == len(goals) >= 1935, (problems, result.stdout, result.stderr)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
