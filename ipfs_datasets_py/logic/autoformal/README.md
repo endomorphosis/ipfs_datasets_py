@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check inference steps in Lean](docs/guides/uscode_source_coordinates.md#check-inference-steps-in-lean). IPFSLogic 0.6 tracks an agent and a time through each rule, translates positive F-logic to Datalog, and checks when a default or a workflow transition follows.
+
 [Check ambiguous readings in Lean](docs/guides/uscode_source_coordinates.md#keep-competing-readings-visible). IPFSLogic 0.5 preserves competing readings, checks changes to decoder outputs, and formalizes when collective knowledge and time-dependent duties follow.
 
 [Trace a modal expression through five Lean logics](docs/guides/uscode_source_coordinates.md#check-a-modal-reading-across-five-logics). The example distinguishes ideal and observed events. The source readers preserve competing interpretations for review.

@@ -1,5 +1,7 @@
 # Current handoff
 
+[Check inference steps in Lean](guides/uscode_source_coordinates.md#check-inference-steps-in-lean) covers the IPFSLogic 0.6 migration of cognitive, temporal, modal and deontic rules. The new proofs connect TLA progress with the existing evidence workflow, compile positive F-logic to Datalog, and relate a finite default evaluator to stable interpretations. A past witness can precede the observation. A permitted action need never occur. Keep the exact frame, time, agent and exception premises with each inference. The examples supply no new statute labels or legal decisions.
+
 ## Check naming clauses through frame logic and TDFOL
 
 [The Lean naming grammar](guides/uscode_source_coordinates.md#distinguish-naming-from-knowledge)

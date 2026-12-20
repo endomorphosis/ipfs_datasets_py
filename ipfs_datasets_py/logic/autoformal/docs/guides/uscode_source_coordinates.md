@@ -1,5 +1,44 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check inference steps in Lean
+
+Start with a request to process a record. A busy scheduler may advance a counter at every step while leaving that request untouched. In `Tests/Fairness.lean`, the background run satisfies strong fairness for the union of actions and violates weak fairness for the service action. Use a fairness premise for the actual action in question. The appropriate premise depends on which changes the observer can see.
+
+From `ipfs_datasets_py/logic/autoformal/lean` run the proofs locally.
+
+```sh
+lake build IPFSLogic
+lake env lean Tests/Axioms.lean
+for test in Motivation TemporalRules ModalRules Fairness FairWorkflow FrameProgram Strata DefaultQuery
+do
+    lake env lean "Tests/$test.lean" || exit 1
+done
+```
+
+### Translations of the CEC rule schemas
+
+IPFSLogic 0.6 gives the following Lean interpretations of the rules in `logic/CEC/native/inference_rules`. Retain the hypotheses with the theorem. In particular an entailment at every history cannot be supplied by an implication observed in one history. These are semantic rule schemas, with no claim about the completeness of search or agreement with every Python return value.
+
+| Python source | Lean definitions and uses |
+| --- | --- |
+| `cognitive.py` | `Motivation` splits and combines belief and knowledge for one agent. Monotonicity uses a uniform entailment. Knowledge to belief, perception to knowledge, and intention commitment need the stated inclusion of alternatives. Belief consistency needs a possible alternative. |
+| `cognitive.py` | `necessary_means` needs evidence of necessity. The `either_means` example has two different ways to satisfy one goal. Restating an intention leaves its time unchanged. Future persistence needs recall and a stable proposition. Contradictory observation can eliminate all worlds. `consistent_revision` takes fresh evidence, targets one agent and time, and exhibits the new alternative. |
+| `temporal.py` | `TemporalRules` covers distribution, implication, transitivity, induction, next, eventually, until, since and negation. `since_weakening` returns a past or present witness. `scan` tests both endpoints and carries a proof for the first failed instant. A clear window needs `Covers` to imply a universal result. |
+| `modal.py` | `ModalRules` proves when a box may be removed. The conclusion of necessity distribution keeps its box. `determine` returns a history or a proof of impossibility from an exhaustive finite alternative set. |
+| `deontic.py` | Duties distribute over conjunction and permissions over disjunction for a fixed agent. Separate permissions can have different witnesses. An empty ideal relation can support opposite duties. The obligation rule with a local conditional is valid for all propositions exactly when every accessible history equals the current one. |
+
+### Replaying a single evidence record
+
+`USCode.FairWorkflow.completion` uses a trace of `Workflow.protocol`, weak fairness with witnesses, and one fixed file. Reaching the paid stage is equivalent to matching the fiscal reading and supplying both appropriation and payment evidence. `trace` recovers an earlier event-calculus confirmation and the F-logic and Datalog views. `sorted_trace` uses the TDFOL wording predicate. `Tests/FairWorkflow.joined` gives a completed record with a separate interpretation in which the payment predicate is false. No fiscal act or governing interpretation follows from recording these inputs.
+
+### Finite queries and abstention
+
+* `FrameProgram` compiles class inheritance, membership and range propagation for scalar and set-valued methods. Positive answers remain sound on partial object lists. Use `ask` with proof of exhaustive grounding for a negative answer. A result of `none` means closure is unconfirmed. An inconsistent set of scalar facts still requires a separate model check.
+* `Strata` proves existence and pointwise uniqueness of the stable interpretation for ranked defaults. Positive dependencies may stay at the same rank. Negative dependencies must point strictly down. Different valid rankings agree. Mutual negative dependencies can admit incompatible stable interpretations.
+* `DefaultQuery.ask` checks the rank and evaluates each positive reduct to closure up to the queried rank. `invalidRank` says that this ranking failed, leaving open whether another ranking exists. `incomplete` means some closure check failed at the supplied budget. Only `answer` decides both cautious and possible membership for the supplied finite program. Absence in that program does not settle a statutory exception.
+
+These checks leave the corpus comparison unchanged. It uses the [pinned GraphRAG release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) and modal comparison report SHA-256 `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. No retrieved sentence supplies the required accessibility relations, fairness or closed database merely by matching the grammar.
+
 ## Keep competing readings visible
 
 The synthetic sentence “The board is liable for fees.” has two analyses in IPFSLogic 0.5. One grammar recognizes the liability construction. The other treats the predicate as a description of the board. Both reproduce the words. An exact spelling check alone cannot pick the intended interpretation.

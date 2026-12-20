@@ -64,3 +64,11 @@ import IPFSLogic.TemporalNorm
 import IPFSLogic.USCode.Intervention
 import IPFSLogic.USCode.Bilateral
 import IPFSLogic.USCode.Designation
+import IPFSLogic.Motivation
+import IPFSLogic.TemporalRules
+import IPFSLogic.ModalRules
+import IPFSLogic.Fairness
+import IPFSLogic.USCode.FairWorkflow
+import IPFSLogic.FrameProgram
+import IPFSLogic.Strata
+import IPFSLogic.DefaultQuery
