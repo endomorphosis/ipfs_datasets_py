@@ -757,7 +757,7 @@ def _require_bound_context(old_context, supplied, *, official):
 
 def _observed_nonoperative_region(block):
     region = block['region_kind']
-    if region in ('editorial_notes', 'source_credit', 'historical_revision_notes'):
+    if region in ('editorial_notes', 'source_credit', 'historical_revision_notes', 'section_heading'):
         return region
     # A more specific block category such as footnote can mask a field.
     fields = block['field_regions']

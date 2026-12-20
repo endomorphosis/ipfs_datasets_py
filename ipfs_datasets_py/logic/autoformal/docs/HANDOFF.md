@@ -15802,3 +15802,23 @@ history and source-dependency isolation checks passed, and the fixture
 handoff retained a zero evaluation-gold mask. The current cohort preserves
 its own signed provenance. The earlier target-wire refusal and field-delta
 diagnostic remain separate. Managed inference has yet to run for this cohort.
+
+### Bind the statutory operative-body role to the official source region
+
+The direct official source admission path now rejects an explicit section
+heading claimed as operative body. Both direct producer profiles use the
+source parser's region classification. A heading tag classified within
+the statute body still passes the same source and independent review checks.
+Two signed fictional cases reproduced before the fix; all 19 local cases
+passed afterward, including the two statutory subheading controls and
+signed source-to-graph and Lean preparation. The independent Title 10
+responses, governing-edition selection and distinct §7213 and §7214
+definition-use decisions are still pending. This suite exercised software
+and preparation.
+
+Additional local signed retrieval checks passed across 18 cases. They
+verified exact governing-definition exclusion in V2 and V3 and current
+jurisdiction and expired-endpoint handling in V4. These cases exercised
+contracts on declared fixtures. The separate fixed GTE comparison has
+measured rankings for one held-out reference and awaits independent
+semantic and applicability judgments.
