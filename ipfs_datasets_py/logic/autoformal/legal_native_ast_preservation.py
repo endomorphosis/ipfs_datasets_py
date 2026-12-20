@@ -549,7 +549,7 @@ def validate_native_ast_preservation(preparation, fragment_raw: bytes, *,
     expected = prepare_native_ast_preservation(
         fragment_raw, expected_fragment_file_sha256=expected_fragment_file_sha256,
         toolchain=toolchain)
-    _need(expected == preparation,
+    _need(expected == preparation and preparation_sha256(expected) == expected_preparation_sha256,
           "preservation preparation differs from complete original native regeneration")
     return expected
 
@@ -1008,7 +1008,8 @@ def validate_relational_ast_preservation(preparation, report, request_raw: bytes
         expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256,
         toolchain=toolchain, source_use_binding=source_use_binding,
         expected_source_use_binding_sha256=expected_source_use_binding_sha256)
-    _need(expected == preparation, "relational preservation differs from complete original regeneration")
+    _need(expected == preparation and preparation_sha256(expected) == expected_preparation_sha256,
+          "relational preservation differs from complete original regeneration")
     return expected
 
 
@@ -1684,7 +1685,8 @@ def validate_counted_ast_preservation(preparation, report, request_raw: bytes, *
     expected = prepare_counted_ast_preservation(report, request_raw,
         expected_report_sha256=expected_report_sha256, expected_request_sha256=expected_request_sha256,
         toolchain=toolchain)
-    _need(expected == preparation, "counted preservation differs from complete original regeneration")
+    _need(expected == preparation and preparation_sha256(expected) == expected_preparation_sha256,
+          "counted preservation differs from complete original regeneration")
     return expected
 
 
@@ -2371,7 +2373,8 @@ def validate_counted_relation_binding_ast_preservation(
         report, request_raw, expected_report_sha256=expected_report_sha256,
         expected_request_sha256=expected_request_sha256, toolchain=toolchain,
     )
-    _need(preparation == expected, "pointwise preservation differs from complete original regeneration")
+    _need(preparation == expected and preparation_sha256(expected) == expected_preparation_sha256,
+          "pointwise preservation differs from complete original regeneration")
     return expected
 
 

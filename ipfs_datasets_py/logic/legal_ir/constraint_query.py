@@ -1849,17 +1849,19 @@ def _hard_filter_record(
     as_of = _parse_date(query.as_of)
     assert as_of is not None
 
+    # A dated retirement takes effect on its date. An undated link still
+    # marks the record as retired.
     repeal_on = _parse_date(record.repeal_date)
-    if record.repealed_by or (repeal_on is not None and as_of >= repeal_on):
+    repealed = bool(record.repealed_by) if repeal_on is None else as_of >= repeal_on
+    if repealed:
         disposition = LegalConstraintDisposition.REPEALED
         active = False
         reasons.append("repealed")
         rejected.append("temporal")
 
     superseded_on = _parse_date(record.superseded_date)
-    if disposition is LegalConstraintDisposition.APPLICABLE and (
-        record.superseded_by or (superseded_on is not None and as_of >= superseded_on)
-    ):
+    superseded = bool(record.superseded_by) if superseded_on is None else as_of >= superseded_on
+    if disposition is LegalConstraintDisposition.APPLICABLE and superseded:
         disposition = LegalConstraintDisposition.SUPERSEDED
         active = False
         reasons.append("marked_superseded")

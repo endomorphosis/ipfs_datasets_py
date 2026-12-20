@@ -2438,3 +2438,56 @@ def test_counted_preservation_refuses_changed_report_after_genuine_validation(
 
     assert observations == [original_capture[0]["lean_body"] + marker]
     assert captured == original_capture
+
+
+@pytest.mark.parametrize(("profile", "base_fixture"), [
+    ("native", "base"),
+    ("relational", "relational_preservation_base"),
+    ("counted", "counted_preservation_base"),
+    ("counted_relation_binding", None),
+])
+def test_validation_keeps_the_independently_selected_project_pin(profile, base_fixture, request, monkeypatch):
+    prepare_name = f"prepare_{profile}_ast_preservation"
+    prepare_project = getattr(owner, prepare_name)
+    validate_project = getattr(owner, f"validate_{profile}_ast_preservation")
+    params = {"toolchain": TOOLCHAIN}
+    if profile == "native":
+        captured, original = request.getfixturevalue(base_fixture)
+        inputs = (captured["fragment_raw"],)
+        params["expected_fragment_file_sha256"] = sha(inputs[0])
+    else:
+        if profile == "counted_relation_binding":
+            from ipfs_datasets_py.logic.autoformal import legal_counted_relation_binding_v1 as relation
+
+            raw = canonical(relation.authored_counted_relation_binding_request_v1())
+            report = relation.prepare_counted_relation_binding_v1(raw, expected_request_sha256=sha(raw))
+        else:
+            (report, raw), original = request.getfixturevalue(base_fixture)
+        inputs = (report, raw)
+        params.update(expected_report_sha256=sha(canonical(report)), expected_request_sha256=sha(raw))
+        if profile == "counted_relation_binding":
+            original = prepare_project(*inputs, **params)
+
+    offered = replace(original)
+    independent_pin = owner.preparation_sha256(offered)
+    if profile == "relational":
+        fixtures = request.getfixturevalue("relational_preservation_fixtures")
+        report, raw = _relational_preservation_capture(fixtures, fixtures.approval_request(sufficient=True))
+        inputs = (report, raw)
+        params.update(expected_report_sha256=sha(canonical(report)), expected_request_sha256=sha(raw))
+    else:
+        params["toolchain"] = "leanprover/lean4:v4.34.0"
+    replacement = prepare_project(*inputs, **params)
+    assert owner.preparation_sha256(replacement) != independent_pin
+
+    def replay_then_update_offered_project(*args, **kwargs):
+        replayed = prepare_project(*args, **kwargs)
+        assert replayed == replacement
+        object.__setattr__(offered, "manifest_json", replayed.manifest_json)
+        object.__setattr__(offered, "files", replayed.files)
+        return replayed
+
+    monkeypatch.setattr(owner, prepare_name, replay_then_update_offered_project)
+    with pytest.raises(ValueError, match=r"differs from complete original (?:native )?regeneration$"):
+        validate_project(offered, *inputs, expected_preparation_sha256=independent_pin, **params)
+    assert offered == replacement

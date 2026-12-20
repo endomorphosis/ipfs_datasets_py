@@ -16122,3 +16122,54 @@ The frozen GTE panel scores and blank judgment template were reproduced while
 contradictory saved training provenance was rejected. The single-run V12 audit
 now records emitted tokens and case outcomes alongside reference capacity. Its
 retained records distinguish incomplete outputs from generation errors. Legal acceptance and model improvement remain unmeasured.
+
+### Retain exact source replay while reducing CUDA decode guard reads
+
+The existing V12 evaluation request can select separately pinned compressed
+transports for its query and checkpoint bound components. Each is reopened
+against the original byte count and SHA256. Live replay continues to
+authenticate the complete selected bytes and every retained leaf between both
+parent acknowledgements. Legacy requests retain their existing transport.
+
+The current software qualification passed 48 selected inference cases.
+A matched warm-guard test observed median reads of 15.28 MB with raw
+transports and 4.29 MB with packed transports. This measures the CPU-side
+guard. The first managed packed attempt refused source replay because the
+historical checkpoint used paths from a different checkout. Portable fitting
+and capacity-sized CUDA generation are tracked in separate run evidence.
+
+The external benchmark now preserves measured, exact and unavailable counts
+for each reported semantic facet, including missing predictions in the
+cohort. A report with facet totals but without each prediction commitment
+refuses saved replay. Reports written before the extension remain supported.
+The dedicated benchmark and downstream software cohort passed 526 tests.
+These checks do not establish legal approval or model quality.
+
+### Close CUDA fit custody and join preservation and paired evidence
+
+The checked decoder loader now keeps the SmolLM2 model configuration and the
+original live CUDA budget scope bound to its training entry point. A loaded
+SmolLM2 pair requires that scope before numerical work and again before the
+optimizer update. The final check also refuses a success report if the live
+grant expired during the update. An update that already ran keeps its recorded
+progress. Closing and reopening the budget invalidates the old scope. CPU reconstruction and read-only inspection remain available. The
+shared resource ledger still names a replaced temporary directory. Its
+outstanding reservation total exceeds the observed free space, so managed
+training remains pending.
+
+The unary, relational, fixed-count, pointwise and definition-use preservation
+validators now check the regenerated project against the independently
+selected digest before returning it. Five regressions reproduced the mismatch
+and all 389 selected local software checks passed.
+
+The existing comparison reports can now show exactness on the same set of
+complete, structurally supported outputs from both arms. The saved SmolLM2
+replay covered nine edges over six zero-update panels. All edges kept all
+three held-out cases, with zero joint complete candidates. Conditional
+exactness remains unmeasured.
+
+A reviewed supersession or repeal link with a dated transition now takes a
+precedent out of the existing retrieval selection at its recorded effective
+boundary. Local controls cover both dates before, on and after the transition,
+with existing conservative handling for undated links. The cases use
+fictional records.

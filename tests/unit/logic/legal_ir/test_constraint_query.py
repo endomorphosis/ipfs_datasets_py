@@ -108,6 +108,10 @@ def test_query_requires_jurisdiction_and_as_of() -> None:
         LegalConstraintQuery(query_id="q", jurisdiction="US-OR", as_of="")
     with pytest.raises(LegalConstraintQueryError):
         LegalConstraintQuery(query_id="q", jurisdiction="US-OR", as_of="not-a-date")
+    saved = _query().to_dict()
+    del saved["as_of"]
+    with pytest.raises(LegalConstraintQueryError, match="as_of"):
+        LegalConstraintQuery.from_dict(saved)
 
 
 def test_hard_filter_dimensions_are_documented() -> None:
@@ -194,6 +198,51 @@ def test_expired_and_repealed_windows() -> None:
 def test_marked_superseded_on_record() -> None:
     result = _query().select([_record(superseded_by="prov:v2", superseded_date="2022-01-01")])
     assert result.assessments[0].disposition is LegalConstraintDisposition.SUPERSEDED
+
+
+@pytest.mark.parametrize("date_field, link_field, disposition, reason", [
+    ("superseded_date", "superseded_by", LegalConstraintDisposition.SUPERSEDED, "marked_superseded"),
+    ("repeal_date", "repealed_by", LegalConstraintDisposition.REPEALED, "repealed"),
+])
+@pytest.mark.parametrize("with_link", [False, True], ids=["date-only", "dated-link"])
+def test_dated_reviewed_retirement_preserves_previous_replay_until_transition(
+    date_field: str,
+    link_field: str,
+    disposition: LegalConstraintDisposition,
+    reason: str,
+    with_link: bool,
+) -> None:
+    retirement = {date_field: "2024-07-01"}
+    if with_link:
+        retirement[link_field] = "prov:successor"
+    old = _record(constraint_id="prov:old", **retirement)
+    old = LegalConstraintRecord.from_dict(old.to_dict())
+    successor = _record(constraint_id="prov:successor", effective_from="2024-07-01")
+
+    historical = _query(as_of="2024-06-30").select([old, successor])
+    assert [item.constraint_id for item in historical.selected] == ["prov:old"]
+    old_result = next(item for item in historical.assessments if item.constraint_id == "prov:old")
+    assert old_result.disposition is LegalConstraintDisposition.APPLICABLE
+    assert reason not in old_result.reason_codes
+
+    for as_of in ("2024-07-01", "2024-07-02"):
+        current = _query(as_of=as_of).select([old, successor])
+        assert [item.constraint_id for item in current.selected] == ["prov:successor"]
+        old_result = next(item for item in current.assessments if item.constraint_id == "prov:old")
+        assert old_result.disposition is disposition
+        assert reason in old_result.reason_codes
+
+
+@pytest.mark.parametrize("link_field, disposition", [
+    ("superseded_by", LegalConstraintDisposition.SUPERSEDED),
+    ("repealed_by", LegalConstraintDisposition.REPEALED),
+])
+def test_undated_retirement_link_still_disqualifies_old_record(
+    link_field: str, disposition: LegalConstraintDisposition,
+) -> None:
+    result = _query().select([_record(**{link_field: "prov:successor"})])
+    assert result.selected == ()
+    assert result.assessments[0].disposition is disposition
 
 
 def test_express_supersession_between_candidates() -> None:

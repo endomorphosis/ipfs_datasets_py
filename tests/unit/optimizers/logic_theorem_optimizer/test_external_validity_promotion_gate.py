@@ -351,6 +351,8 @@ def test_external_validity_gate_accepts_consistent_produced_packet_rows(wire) ->
             del row["source_anchor_counts"]
         if wire == "historical":
             del row["prediction_digest"]
+    if wire == "historical":
+        report.pop("semantic_facet_coverage")
     evidence["expected_external_benchmark"] = {
         **_compiler_population_expected(), "packet_results_digest": _result_pin(report),
     }
@@ -1259,6 +1261,7 @@ def test_selected_benchmark_requires_summaries_for_prediction_bound_rows(current
             row.pop("prediction_digest")
             row.pop("source_anchor_counts")
         report.pop("source_anchor_coverage")
+        report.pop("semantic_facet_coverage")
         selection["packet_results_digest"] = _result_pin(report)
     for name in omissions:
         report.pop(name)

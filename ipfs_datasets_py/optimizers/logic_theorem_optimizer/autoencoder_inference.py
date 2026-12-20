@@ -511,7 +511,8 @@ _REVIEWED_LIFECYCLE_FILE_LIMIT = 1024 * 1024
 
 
 def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bound=False,
-                                                physical_corpus=False, json_envelope=False, cuda=False):
+                                                physical_corpus=False, json_envelope=False, cuda=False,
+                                                packed_bound_component_transports=False):
     """Fixed lifecycle sources; no configurable importer or entry point."""
     root = Path(__file__).resolve().parents[3]
     relative = ("scripts/ops/legal_ir/run_incremental_autoencoders.py",
@@ -532,6 +533,8 @@ def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bo
     elif source_bound:
         optimizer = "ipfs_datasets_py/optimizers/logic_theorem_optimizer/"
         relative += (optimizer + "legal_structured_retrieval.py",)
+    if packed_bound_component_transports:
+        relative += ("ipfs_datasets_py/logic/autoformal/paired_span_census.py",)
     if json_envelope and not rich_context:
         relative += ("ipfs_datasets_py/optimizers/logic_theorem_optimizer/legal_ir_grammar_decoder.py",)
     if cuda:
@@ -549,11 +552,13 @@ def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bo
 
 
 def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False,
-                                                 physical_corpus=False, json_envelope=False, cuda=False):
+                                                 physical_corpus=False, json_envelope=False, cuda=False,
+                                                 packed_bound_component_transports=False):
     from .autoencoder_daemon_invocation_contracts import describe
     paths = _reviewed_evaluation_lifecycle_source_paths(
         rich_context=rich_context, source_bound=source_bound, physical_corpus=physical_corpus,
-        json_envelope=json_envelope, cuda=cuda)
+        json_envelope=json_envelope, cuda=cuda,
+        packed_bound_component_transports=packed_bound_component_transports)
     return {str(path): describe(path, _REVIEWED_LIFECYCLE_FILE_LIMIT)["sha256"] for path in paths}
 
 
@@ -568,6 +573,7 @@ def _reviewed_evaluation_lifecycle_options(request):
         "json_envelope": type(profile) is str and profile in REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES,
         "source_bound": request["schema"] in _SOURCE_BOUND_EVALUATION_SCHEMAS,
         "cuda": request["schema"] == _CUDA_LLAMA_EVALUATION_REQUEST_SCHEMA,
+        "packed_bound_component_transports": (type(replay) is dict and "packed_bound_component_transports" in replay),
         "physical_corpus": ("physical_corpus_handoff_sha256" in request
             or (type(replay) is dict and _CHECKPOINT_CUSTODY_PIN in replay)),
     }
@@ -782,6 +788,33 @@ def _copy_source_bound_replay_value(value):
     raise ValueError("ordinary source-bound replay value required")
 
 
+def pack_reviewed_bound_component_transport(raw):
+    """Compress exact existing V12 bound-component transport bytes for a separate artifact."""
+    import zlib
+    from . import autoencoder_training_worker as worker
+    from ...logic.autoformal import paired_span_census, training_cycle_inputs as inputs
+
+    if type(raw) is not bytes or not 0 < len(raw) <= paired_span_census.MAX_ARTIFACT_BYTES:
+        raise ValueError("packed bound-component transport exceeds decoded byte bound")
+    value = worker._parse_json(raw)
+    if type(value) is not dict or value.get("schema") != inputs._REVIEWED_BOUND_COMPONENT_TRANSPORT_SCHEMA:
+        raise ValueError("existing bound-component transport required for packing")
+    return zlib.compress(raw)
+
+
+def _read_source_bound_role_transport(reference, packed_reference=None):
+    from . import autoencoder_training_worker as worker
+    from ...logic.autoformal import training_cycle_inputs as inputs
+
+    raw = worker._reviewed_decoder_artifact(packed_reference or reference, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    if packed_reference is not None:
+        from ...logic.autoformal import paired_span_census
+
+        raw = paired_span_census.decode_artifact({"encoding": "zlib-json/v1", "payload": raw,
+            "decoded_bytes": reference.bytes, "artifact_sha256": reference.sha256})
+    return worker._parse_json(raw)
+
+
 @dataclass(frozen=True, slots=True)
 class _SourceBoundReplayRole:
     """Authenticate one child transport and retain only its own verified decode."""
@@ -791,6 +824,7 @@ class _SourceBoundReplayRole:
     _expected: str
     _acknowledge: object
     _reserve: object
+    _packed_reference: object = None
     __retained: tuple | None = field(default=None, init=False, compare=False, repr=False)
 
     def __post_init__(self):
@@ -803,13 +837,17 @@ class _SourceBoundReplayRole:
                 or any(c not in "0123456789abcdef" for c in self._expected)
                 or not callable(self._acknowledge) or not callable(self._reserve)):
             raise ValueError("closed source-bound child replay role required")
+        if self._packed_reference is not None and (
+                self._role not in {"query_bound_component_inputs", "checkpoint_bound_component_inputs"}
+                or type(self._packed_reference) is not CheckpointArtifact):
+            raise ValueError("packed source-bound child replay requires an exact bound-component artifact")
 
     def __call__(self):
         from . import autoencoder_training_worker as worker
         from ...logic.autoformal import training_cycle_inputs as inputs
 
         self._acknowledge()
-        reference = self._reference
+        reference = self._packed_reference or self._reference
         limit = inputs.MAX_REVIEWED_ARTIFACT_BYTES
         if self.__retained is not None:
             restored, leaves = self.__retained
@@ -818,7 +856,7 @@ class _SourceBoundReplayRole:
                 worker._reviewed_decoder_artifact(item, limit=limit, load=False)
             return _copy_source_bound_replay_value(restored)
 
-        transport = worker._parse_json(worker._reviewed_decoder_artifact(reference, limit=limit))
+        transport = _read_source_bound_role_transport(self._reference, self._packed_reference)
         registry = _ReviewedReadOnlyArtifacts()
         registry.bind_transport(transport)
         if self._role.endswith("_bound_component_inputs") or self._role == _CHECKPOINT_CUSTODY_ROLE:
@@ -835,7 +873,7 @@ class _SourceBoundReplayRole:
 
         leaves = [worker.CheckpointArtifact.from_dict(leaf["artifact"])
                   for leaf in transport["byte_leaves"] if leaf["kind"] == "artifact_bytes"]
-        if self._reserve(reference.bytes + sum(leaf.bytes for leaf in leaves)):
+        if self._reserve(self._reference.bytes + sum(leaf.bytes for leaf in leaves)):
             object.__setattr__(self, "_SourceBoundReplayRole__retained", (restored, tuple(dict.fromkeys(leaves))))
             return _copy_source_bound_replay_value(restored)
         return restored
@@ -876,7 +914,7 @@ class _SourceBoundReplayRole:
         files, directories, restored = {}, {}, []
         for provider in providers:
             value, leaves = provider.__retained
-            for item in (provider._reference, *leaves):
+            for item in (provider._packed_reference or provider._reference, *leaves):
                 path = Path(item.path)
                 for parent in path.parents:
                     if parent in directories:
@@ -2055,7 +2093,11 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     configuration = payload["configuration"]
     last = generation["last_call"]
     identity = commitment["bound_component_identity"]
-    query_transport = worker._parse_json(read(request["source_bound_replay"]["query_bound_component_transport_artifact"]))
+    replay = request["source_bound_replay"]
+    packed_query = replay.get("packed_bound_component_transports", {}).get("query")
+    query_transport = _read_source_bound_role_transport(
+        worker.CheckpointArtifact.from_dict(replay["query_bound_component_transport_artifact"]),
+        worker.CheckpointArtifact.from_dict(packed_query) if packed_query is not None else None)
     query_source = inputs._reviewed_restore_bound_component_inputs(query_transport, read)
     if (consumer.reviewed_admission_inputs_sha256(query_source) != expected["query_bound_component_inputs"]
             or type(identity) is not dict or type(query_source) is not dict or type(query_source.get("report")) is not dict
@@ -2586,7 +2628,15 @@ def _read_reviewed_evaluation_request(request_artifact):
         if _CHECKPOINT_CUSTODY_PIN in replay or _CHECKPOINT_CUSTODY_TRANSPORT in replay:
             transport_keys.add(_CHECKPOINT_CUSTODY_TRANSPORT)
             digest_keys.add(_CHECKPOINT_CUSTODY_PIN)
-        if (set(replay) != transport_keys | digest_keys | {"checkpoint_job_artifact", "checkpoint_stage_artifacts"}
+        packed_references, packed_keys = [], set()
+        if "packed_bound_component_transports" in replay:
+            packed_keys.add("packed_bound_component_transports")
+            packed = replay["packed_bound_component_transports"]
+            if (value["schema"] != REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+                    or type(packed) is not dict or set(packed) != {"query", "checkpoint"}):
+                raise ValueError("packed bound-component transports require separate V12 query and checkpoint artifacts")
+            packed_references = [worker.CheckpointArtifact.from_dict(item) for item in packed.values()]
+        if (set(replay) != transport_keys | digest_keys | packed_keys | {"checkpoint_job_artifact", "checkpoint_stage_artifacts"}
                 or any(type(replay[key]) is not str or re.fullmatch(r"[0-9a-f]{64}", replay[key]) is None
                        for key in digest_keys)
                 or len(set(_source_bound_evaluation_commitment(value).values())) != len(digest_keys) + 2
@@ -2595,7 +2645,7 @@ def _read_reviewed_evaluation_request(request_artifact):
             raise ValueError("closed independent source-bound query and checkpoint replay required")
         separate = [worker.CheckpointArtifact.from_dict(reference) for reference in (
             value["admission_transport_artifact"], replay["checkpoint_job_artifact"],
-            *(replay[key] for key in transport_keys))]
+            *(replay[key] for key in transport_keys))] + packed_references
         if len({item.path for item in separate}) != len(separate) or len({item.sha256 for item in separate}) != len(separate):
             raise ValueError("source-bound replay artifacts must have distinct role identities")
         spec = _read_source_bound_checkpoint_job(value)
@@ -2604,6 +2654,15 @@ def _read_reviewed_evaluation_request(request_artifact):
         if (len({item.path for item in stage_items}) != len(stage_items)
                 or len({(item.sha256, item.bytes) for item in stage_items}) != len(stage_items)):
             raise ValueError("source-bound checkpoint stage artifact identities are ambiguous")
+        if packed_references:
+            from ...logic.autoformal import training_cycle_inputs as inputs
+
+            checkpoint_transport = replay["checkpoint_bound_component_transport_artifact"]
+            stage = worker._parse_json(worker._reviewed_decoder_artifact(spec.stage_artifact,
+                limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES))
+            if (worker.CheckpointArtifact.from_dict(checkpoint_transport) not in stage_items[1:]
+                    or type(stage) is not dict or stage.get("bound_component_transport_artifact") != checkpoint_transport):
+                raise ValueError("packed checkpoint transport differs from the original TRAIN stage and census")
         if value["source_sha256"] != worker._reviewed_decoder_source_pins(
                 admission_profile=value["admission_profile"], source_bound=True):
             raise ValueError("source-bound evaluation request source map differs")
@@ -2734,19 +2793,22 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
         for item in bound_replay["checkpoint_stage_artifacts"]:
             stage_registry.bind_reference(worker.CheckpointArtifact.from_dict(item))
 
-        def role_provider(role, descriptor, expected):
+        def role_provider(role, descriptor, expected, packed=None):
             return _SourceBoundReplayRole(role, worker.CheckpointArtifact.from_dict(descriptor),
-                                          expected, acknowledge_role, reserve_role)
+                expected, acknowledge_role, reserve_role,
+                worker.CheckpointArtifact.from_dict(packed) if packed is not None else None)
 
+        packed_transports = bound_replay.get("packed_bound_component_transports", {})
         current_admission = role_provider("query_admission", request["admission_transport_artifact"],
             request["admission_inputs_sha256"])
         current_query_source = role_provider("query_bound_component_inputs",
-            bound_replay["query_bound_component_transport_artifact"], bound_replay["query_bound_component_inputs_sha256"])
+            bound_replay["query_bound_component_transport_artifact"], bound_replay["query_bound_component_inputs_sha256"],
+            packed_transports.get("query"))
         current_checkpoint_admission = role_provider("checkpoint_admission",
             bound_replay["checkpoint_admission_transport_artifact"], bound_replay["checkpoint_admission_inputs_sha256"])
         current_checkpoint_source = role_provider("checkpoint_bound_component_inputs",
             bound_replay["checkpoint_bound_component_transport_artifact"],
-            bound_replay["checkpoint_bound_component_inputs_sha256"])
+            bound_replay["checkpoint_bound_component_inputs_sha256"], packed_transports.get("checkpoint"))
         if _CHECKPOINT_CUSTODY_PIN in bound_replay:
             checkpoint_custody_provider = role_provider(_CHECKPOINT_CUSTODY_ROLE,
                 bound_replay[_CHECKPOINT_CUSTODY_TRANSPORT], bound_replay[_CHECKPOINT_CUSTODY_PIN])

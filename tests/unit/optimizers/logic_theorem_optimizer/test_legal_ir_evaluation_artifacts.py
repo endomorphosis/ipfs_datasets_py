@@ -2448,6 +2448,37 @@ def test_reviewed_retention_separates_complete_payload_coverage_from_conditional
     }
 
 
+@pytest.mark.parametrize("overlap", [False, True], ids=["disjoint", "one-shared-case"])
+def test_reviewed_retention_pairs_only_common_supported_complete_outputs(overlap):
+    _, _, _, _, rows, _, options = _producer_public_heldout_case()
+    exact = _producer_exact_outputs(rows)
+    missing = [dict(id=row["id"], outcome="abstained", candidate=None) for row in rows]
+    malformed = dict(exact[1], candidate={})
+    inexact = dict(exact[1], candidate={**exact[1]["candidate"], "interpretation_id": "fixture:other"})
+
+    if overlap:
+        # Same marginal support on different subsets, with one observed quality loss.
+        before_outputs = [exact[0], exact[1], missing[2]]
+        after_outputs = [missing[0], inexact, exact[2]]
+    else:
+        before_outputs = [exact[0], malformed, missing[2]]
+        after_outputs = [missing[0], exact[1], missing[2]]
+    before = _producer_evaluate(options, lambda _: before_outputs)
+    after = _producer_evaluate(options, lambda _: after_outputs)
+    original = _compare_reviewed_retention(before, after)
+    report = _compare_reviewed_retention(before, after, include_paired_complete_payload_coverage=True)
+    coverage = report.pop("paired_complete_payload_coverage")
+
+    assert report == original  # Selection leaves the all-enrolled report intact.
+    assert coverage["denominator"] == report["denominator"] == 3
+    assert coverage["counts"] == {"both": int(overlap), "before_only": 1,
+                                    "after_only": 1, "neither": int(not overlap)}
+    assert coverage["joint_case_ids"] == ([rows[1]["id"]] if overlap else [])
+    assert coverage["full_nine_payload_exact_counts"] == {"before": int(overlap), "after": 0}
+    assert coverage["full_nine_payload_exact_rates"] == (
+        {"before": 1.0, "after": 0.0} if overlap else {"before": None, "after": None})
+
+
 def test_reviewed_retention_reports_unsupported_rate_over_the_whole_frozen_panel():
     _, _, _, _, rows, _, options = _producer_public_heldout_case()
     exact = _producer_exact_outputs(rows)

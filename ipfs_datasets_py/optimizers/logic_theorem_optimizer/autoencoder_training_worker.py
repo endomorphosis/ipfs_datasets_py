@@ -2773,7 +2773,8 @@ def _execute_training_job(spec: TrainingJobSpec, *, trainer: Callable[..., Mappi
             reviewed_runtime.execution_guard()
         elif reviewed_runtime is not None and (
                 (type(reviewed_runtime.backend) is TorchReviewedDecoderBackend
-                 and reviewed_runtime.backend._optimizer_state_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE)
+                 and (reviewed_runtime.backend._optimizer_state_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+                      or getattr(reviewed_runtime.backend, "_loaded_smollm2_config", False)))
                 or any(asset.sha256 == _REVIEWED_SMOLLM2_135M_CONFIG_SHA256 for asset in spec.backend_artifacts)):
             # Generic Llama loading can restore the same pinned model configuration.
             # Apply the device requirement at training dispatch for either loader.
@@ -3653,6 +3654,8 @@ class TorchReviewedDecoderBackend:
         self.pretrained, self.gradient_clip = pretrained, float(gradient_clip)
         self._optimizer_steps = 0
         self._tokenizer_pipeline_contract_raw = None
+        self._loaded_smollm2_config = False
+        self._smollm2_execution_guard = None
 
     def _assert_target_codec_profile(self):
         if (type(self.target_codec) is not str or self.target_codec not in {
@@ -4450,6 +4453,14 @@ class TorchReviewedDecoderBackend:
             return results
 
     def train_batch(self, records):
+        smollm2_guard = None
+        if self._optimizer_state_profile in _REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES or self._loaded_smollm2_config:
+            smollm2_guard = self._smollm2_execution_guard
+            if (self._optimizer_state_profile != REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+                    or not callable(smollm2_guard)):
+                raise TrainingJobValidationError("SmolLM2 training requires its managed CUDA loader")
+            smollm2_guard()
+            self._checkpoint_byte_limit(optimizer=True)
         if type(self._optimizer_steps) is not int or not 0 <= self._optimizer_steps < 10**9:
             raise TrainingJobValidationError("Torch optimizer progress capacity exhausted before update")
         training_profile = _reviewed_training_conditioning_profile(
@@ -4501,6 +4512,9 @@ class TorchReviewedDecoderBackend:
             raise TrainingJobValidationError("pretrained loss produced missing or nonfinite gradients")
         norm = torch.nn.utils.clip_grad_norm_(parameters, self.gradient_clip, error_if_nonfinite=True)
         current()
+        if smollm2_guard is not None:
+            smollm2_guard()
+            self._checkpoint_byte_limit(optimizer=True)
         self.optimizer.step()
         self._optimizer_steps += 1
         current()
@@ -4512,6 +4526,8 @@ class TorchReviewedDecoderBackend:
                   "trainable_parameter_count": len(parameters), "gradient_parameter_count": len(gradients)}
         result.update(expected_counts)
         current()
+        if smollm2_guard is not None:
+            smollm2_guard()
         return result
 
 
@@ -6407,11 +6423,10 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 raise TrainingJobValidationError("compact decoder requires an open owned CUDA budget and GPU UUID")
             raise TrainingJobValidationError("explicit resident CUDA budget and GPU UUID required for SmolLM2")
         cuda_budget_limits = (_cuda_device_budget.budget_bytes, _cuda_device_budget.safety_bytes)
-        if compact_cuda:
-            cuda_token = _cuda_device_budget.open_token
-            if cuda_token is None:
-                raise TrainingJobValidationError("compact decoder requires an open owned CUDA budget and GPU UUID")
-            cuda_root = (_cuda_device_budget.directory, tuple(sorted(_cuda_device_budget.identity.items())))
+        cuda_token = _cuda_device_budget.open_token
+        if cuda_token is None:
+            raise TrainingJobValidationError("reviewed decoder requires an open owned CUDA budget and GPU UUID")
+        cuda_root = (_cuda_device_budget.directory, tuple(sorted(_cuda_device_budget.identity.items())))
     elif _cuda_device_budget is not None or _cuda_device_uuid is not None:
         raise TrainingJobValidationError("CUDA budget requires the explicit CUDA profile")
     llama_profile = smollm2_optimizer_profile or _runtime_profile in {
@@ -6508,19 +6523,19 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
     stamps = {}
     guards = {"execution": 0, "asset_policy": 0, "current_admission": 0}
     runtime_execution_guard = execution_guard
-    if compact_cuda:
-        def check_compact_cuda_scope():
+    if cuda_profile:
+        def check_cuda_budget_scope():
             observed_root = (_cuda_device_budget.directory, tuple(sorted(_cuda_device_budget.identity.items())))
             if (_cuda_device_budget.device != 0 or _cuda_device_budget.open_token is not cuda_token
                     or observed_root != cuda_root or os.environ.get("CUDA_VISIBLE_DEVICES") != _cuda_device_uuid
                     or (_cuda_device_budget.budget_bytes, _cuda_device_budget.safety_bytes) != cuda_budget_limits):
-                raise TrainingJobValidationError("compact decoder CUDA device or budget binding changed")
+                raise TrainingJobValidationError("reviewed decoder CUDA device or budget binding changed")
 
-        def compact_execution_guard():
+        def cuda_budget_execution_guard():
             execution_guard()
-            check_compact_cuda_scope()
+            check_cuda_budget_scope()
 
-        runtime_execution_guard = compact_execution_guard
+        runtime_execution_guard = cuda_budget_execution_guard
     if source_bound:
         guards["current_bound_component_inputs"] = 0
 
@@ -6572,8 +6587,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 or current_source_pins() != pins
                 or any(file_stamp(item) != stamps[item.path] for item in watched_artifacts if item.path in stamps)):
             raise TrainingJobValidationError("local decoder source, identity or asset binding changed")
-        if compact_cuda:
-            check_compact_cuda_scope()
+        if cuda_profile:
+            check_cuda_budget_scope()
         if source_bound:
             return admission, bound, custody
 
@@ -6725,7 +6740,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             if compact_cuda:
                 from .legacy_span_campaign_resources import admit_cuda_device
 
-                check_compact_cuda_scope()
+                check_cuda_budget_scope()
                 _cuda_device_budget.check(admission=True)
                 cuda_identity = _reviewed_cuda_device(torch, _cuda_device_uuid, model_label="compact decoder")
                 cuda_allocation = admit_cuda_device(0, budget_bytes=cuda_budget_limits[0],
@@ -6737,12 +6752,12 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
 
             def cuda_execution_guard():
                 execution_guard()
+                check_cuda_budget_scope()
                 if (_cuda_device_budget.budget_bytes, _cuda_device_budget.safety_bytes) != cuda_budget_limits:
                     raise TrainingJobValidationError("compact decoder CUDA budget changed after allocation"
                         if compact_cuda else "SmolLM2 CUDA budget changed after allocation")
                 _cuda_device_budget.check()
                 if compact_cuda:
-                    check_compact_cuda_scope()
                     observed_device = _reviewed_cuda_device(torch, _cuda_device_uuid, model_label="compact decoder")
                 else:
                     observed_device = _reviewed_smollm2_cuda_device(torch, _cuda_device_uuid)
@@ -7030,6 +7045,9 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                         cuda_identity["runtime_version"], phase, progress["optimizer_steps"])
                     backend._loaded_cuda_checkpoint_scope = scope
                     object.__setattr__(runtime, "_loaded_cuda_checkpoint_scope", scope)
+        backend._loaded_smollm2_config = model_config_artifact.sha256 == _REVIEWED_SMOLLM2_135M_CONFIG_SHA256
+        if smollm2_cuda:
+            backend._smollm2_execution_guard = runtime_execution_guard
         succeeded = True
         return runtime, receipt
     finally:

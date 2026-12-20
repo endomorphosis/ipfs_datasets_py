@@ -2422,7 +2422,8 @@ def _check_closed_retention_source_receipt(receipt):
         raise InvalidEvaluationArtifactError("normal retention source input receipt lacks exact row commitments")
 
 
-def compare_reviewed_source_span_retention(before, after, *, expected_before_sha256, expected_after_sha256, cache_source_epoch_profile=None):
+def compare_reviewed_source_span_retention(before, after, *, expected_before_sha256, expected_after_sha256,
+                                           cache_source_epoch_profile=None, include_paired_complete_payload_coverage=False):
     """Compare two pinned heldout observations with one frozen inference context.
 
     The expected digests use stable_digest(artifact.to_dict()). Scores are
@@ -2433,7 +2434,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     the full cohort. Exactness among supported complete payloads is null when
     none were returned. The full-cohort exact-match denominator still
     includes every outcome. Paired transitions
-    count literal matches to the same reference for each metric. The joint
+    count literal matches to the same reference for each metric. The optional
+    paired complete-payload report measures literal exactness on cases where
+    both arms produced a shape-supported complete payload. The joint
     typed-expression and source-binding metric requires both matches on the
     same case. When both observations select canonical typed-structure
     scoring, replay that audit and report its paired formula coverage
@@ -2473,6 +2476,7 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
         before, after, expected_before_sha256=expected_before_sha256,
         expected_after_sha256=expected_after_sha256,
         cache_source_epoch_profile=cache_source_epoch_profile, llama_cache_profiles=None,
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
 
 
@@ -2747,17 +2751,19 @@ def compare_reviewed_qwen_source_conditioning_profiles(
 
 
 def compare_reviewed_llama_source_conditioning_profiles(
-        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256):
+        standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256,
+        include_paired_complete_payload_coverage=False):
     """Compare saved source-only Llama panels with one checkpoint and two public prompt layouts."""
     return _compare_reviewed_source_conditioning(
         standard, field_layouts, expected_standard_sha256, expected_field_layouts_sha256, family="Llama",
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
 
 
 def compare_reviewed_llama_rich_conditioning_profiles(
         standard, field_layouts, *, expected_standard_sha256, expected_field_layouts_sha256,
         reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
-        expected_projected_context_records_sha256=None):
+        expected_projected_context_records_sha256=None, include_paired_complete_payload_coverage=False):
     """Replay two Llama prompt layouts with the same reviewed TRAIN context.
 
     Both saved observations must bind the same full TRAIN/heldout split,
@@ -2779,16 +2785,19 @@ def compare_reviewed_llama_rich_conditioning_profiles(
         rich_conditioning_inputs=(
             reviewed_context_split_manifest, expected_reviewed_context_records_sha256, projection,
         ),
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
 
 
 def _compare_reviewed_source_conditioning(standard, field_layouts, standard_sha256, layouts_sha256, *,
-                                         family, rich_conditioning_inputs=None):
+                                         family, rich_conditioning_inputs=None,
+                                         include_paired_complete_payload_coverage=False):
     result = _compare_reviewed_source_span_artifacts(
         standard, field_layouts, expected_before_sha256=standard_sha256,
         expected_after_sha256=layouts_sha256, cache_source_epoch_profile=None,
         llama_cache_profiles=None, source_conditioning_family=family,
         rich_conditioning_inputs=rich_conditioning_inputs,
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
     result["schema"] = f"reviewed-{family.lower()}-source-conditioning-comparison/v1"
     result["scope"] = "paired_public_prompt_layouts_on_one_declared_frozen_heldout_component"
@@ -2833,7 +2842,7 @@ def compare_reviewed_qwen_context_profiles(
 def compare_reviewed_llama_context_profiles(
         source_only, reviewed_context, *, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
-        compact_context=None, expected_compact_context_sha256=None):
+        compact_context=None, expected_compact_context_sha256=None, include_paired_complete_payload_coverage=False):
     """Replay saved Llama source-only and reviewed TRAIN-context observations.
 
     Both observations must share the exact checkpoint pair, heldout projection,
@@ -2847,13 +2856,14 @@ def compare_reviewed_llama_context_profiles(
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
         producer="llama", compact_context=compact_context,
         expected_compact_context_sha256=expected_compact_context_sha256,
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
 
 
 def _compare_reviewed_context_profiles(
         source_only, reviewed_context, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
-        *, producer, compact_context, expected_compact_context_sha256):
+        *, producer, compact_context, expected_compact_context_sha256, include_paired_complete_payload_coverage=False):
     if (compact_context is None) != (expected_compact_context_sha256 is None):
         raise InvalidEvaluationArtifactError("compact context requires its independently selected artifact digest")
     result = _compare_reviewed_source_span_artifacts(
@@ -2863,6 +2873,7 @@ def _compare_reviewed_context_profiles(
         matched_context_inputs=((source_only_split_manifest, reviewed_context_split_manifest),
                                 expected_reviewed_context_records_sha256, producer),
         compact_panel=(compact_context, expected_compact_context_sha256) if compact_context is not None else None,
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
     )
     result["schema"] = f"reviewed-{producer}-context-comparison/v1"
     result["scope"] = ("paired_source_only_and_reviewed_source_exemplars_on_one_frozen_heldout_component"
@@ -3023,7 +3034,29 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
     }
 
 
-def _paired_complete_norm_scores(prior, current):
+def _paired_complete_payload_coverage(prior, current):
+    labels = {(True, True): "both", (True, False): "before_only",
+              (False, True): "after_only", (False, False): "neither"}
+    counts = dict.fromkeys(labels.values(), 0)
+    joint_ids = []
+    exact = {"before": 0, "after": 0}
+    for before, after in zip(prior["cases"], current["cases"], strict=True):
+        support = tuple(case["outcome"] == "complete" and case["candidate_payload_shape_supported"]
+                        for case in (before, after))
+        disposition = labels[support]
+        counts[disposition] += 1
+        if disposition == "both":
+            joint_ids.append(before["case_id"])
+            exact["before"] += before["scores"]["full_nine_payload_exact"]
+            exact["after"] += after["scores"]["full_nine_payload_exact"]
+    return {"scope": "literal_exactness_on_cases_with_two_shape_supported_complete_outputs",
+            "denominator": prior["denominator"], "counts": counts, "joint_case_ids": joint_ids,
+            "full_nine_payload_exact_counts": exact,
+            "full_nine_payload_exact_rates": {key: value / len(joint_ids) if joint_ids else None
+                                             for key, value in exact.items()}}
+
+
+def _paired_complete_norm_scores(prior, current, *, include_paired_complete_payload_coverage=False):
     labels = {(1, 1): "retained", (1, 0): "lost", (0, 1): "gained", (0, 0): "still_incorrect"}
     matches = {(1, 1): "matched_both", (1, 0): "matched_before_only",
                (0, 1): "matched_after_only", (0, 0): "matched_neither"}
@@ -3042,16 +3075,19 @@ def _paired_complete_norm_scores(prior, current):
         cases.append({"id": left["case_id"], "before_outcome": left["outcome"],
                       "after_outcome": right["outcome"], "status": status})
     full_counts = match_counts["full_nine_payload_exact"]
-    return {"cases": cases, "counts": {status: full_counts[matches[pair]] for pair, status in labels.items()},
+    result = {"cases": cases, "counts": {status: full_counts[matches[pair]] for pair, status in labels.items()},
             "paired_exactness_transitions": {"scope": "paired_literal_matches_to_the_same_reference",
                                              "denominator": len(cases), "metric_counts": match_counts}}
+    if include_paired_complete_payload_coverage:
+        result["paired_complete_payload_coverage"] = _paired_complete_payload_coverage(prior, current)
+    return result
 
 
 def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sha256,
                                              expected_after_sha256, cache_source_epoch_profile,
                                              llama_cache_profiles, source_conditioning_family=None,
                                              matched_context_inputs=None, compact_panel=None,
-                                             rich_conditioning_inputs=None):
+                                             rich_conditioning_inputs=None, include_paired_complete_payload_coverage=False):
     import json
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
@@ -3069,6 +3105,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     def require(condition, message):
         if not condition:
             raise InvalidEvaluationArtifactError(message)
+
+    require(type(include_paired_complete_payload_coverage) is bool,
+            "explicit boolean paired complete payload coverage selection required")
 
     def capture_rich_training_context(payload, config, heldout, references):
         # This is a saved observation check, not a fresh TRAIN review replay.
@@ -4306,7 +4345,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             ),
         }
 
-    paired = _paired_complete_norm_scores(prior_scores, next_scores)
+    paired_options = {"include_paired_complete_payload_coverage": include_paired_complete_payload_coverage}
+    paired = _paired_complete_norm_scores(prior_scores, next_scores, **paired_options)
     cases, counts = paired["cases"], paired["counts"]
     match_labels = {(1, 1): "matched_both", (1, 0): "matched_before_only",
                     (0, 1): "matched_after_only", (0, 0): "matched_neither"}
@@ -4332,6 +4372,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         "scope": "paired_full_nine_payload_exactness_on_one_declared_frozen_heldout_component",
         "current_admission_replayed": False, "loaded_checkpoint_identity_verified": False,
         "heldout_generalization_established": False, "proof_authority": False}
+
+    if include_paired_complete_payload_coverage:
+        result["paired_complete_payload_coverage"] = paired["paired_complete_payload_coverage"]
 
     if matched_checkpoint_selections is not None:
         result["matched_checkpoint_training_stage"] = matched_checkpoint_selections
@@ -4398,8 +4441,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 "generation_token_observation": compact_tokens,
                 "complete_norm_scores": compact_scores,
                 "complete_payload_coverage": complete_payload_coverage(compact_scores),
-                "source_only_to_compact": _paired_complete_norm_scores(prior_scores, compact_scores),
-                "compact_to_full": _paired_complete_norm_scores(compact_scores, next_scores),
+                "source_only_to_compact": _paired_complete_norm_scores(prior_scores, compact_scores, **paired_options),
+                "compact_to_full": _paired_complete_norm_scores(compact_scores, next_scores, **paired_options),
             }
             if compact_typed is not None:
                 result["compact_context"]["canonical_typed_structure_scores"] = compact_typed
