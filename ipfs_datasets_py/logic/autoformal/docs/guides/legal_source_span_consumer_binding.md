@@ -489,3 +489,25 @@ layouts it uses 770. Keeping the 3,679-token output reserve brings the
 largest totals to 4,156 and 4,448 respectively in the 8,192-position
 context. This measures input and reference capacity. The fixture retains
 zero training and evaluation gold masks and no retrieval examples.
+
+### Check a selected CUDA request before dispatch
+
+Give the existing codec audit the sealed V15 or V16 request and its
+independently selected SHA-256. Use a new path for the report.
+
+```sh
+python scripts/ops/legal_ir/audit_legal_decoder_codec_scope.py \
+  --reviewed-cuda-request /path/to/request.json \
+  --request-sha256 "$REVIEWED_REQUEST_SHA256" \
+  --output /path/to/reference-capacity.json
+```
+
+The audit reopens the pinned tokenizer and keeps every reference in order,
+including those that exceed the selected output cap. For V15 it calculates
+the exact source-only ChatML positions needed for each complete reference
+and for the entire configured output reservation. The prompt already
+provides the leading generation boundary, so the reservation is prompt
+length plus output budget minus one. For V16 the reference counts still
+apply to the complete output. Prompt positions require replay of the
+separately selected TRAIN context, including its compact projection when
+selected. The preflight does not open model or optimizer states.

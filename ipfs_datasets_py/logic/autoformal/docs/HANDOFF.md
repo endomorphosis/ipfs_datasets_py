@@ -17440,3 +17440,8 @@ reference with a common 3,679-token reserve within the existing 8,192
 positions. The historical 3,500 cap would cut one reference short. The
 scorer measured reference lengths separately using the same live tokenizer
 pipeline. No model ran. Independent statutory review remains pending.
+
+The [CUDA request preflight](guides/legal_source_span_consumer_binding.md#check-a-selected-cuda-request-before-dispatch)
+now measures the complete references for a sealed request without loading a
+model. V15 also measures the source-only context reservation. V16 prompt
+capacity still depends on the separately selected and replayed TRAIN inputs.

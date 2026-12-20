@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Audit inherited codec ceilings without running models or assigning legal gold.
 
-Use completed retained evaluations, or the existing exposed panels of the
-inherited codec audit. Source-only statutory diagnostics describe input bounds
-and literal inventories. Codec coverage makes no claim about legal meaning.
+Use completed retained evaluations, selected CUDA requests, or the existing
+exposed panels of the inherited codec audit. Source-only statutory diagnostics
+describe input bounds and literal inventories. Codec coverage makes no claim
+about legal meaning.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ import json
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -235,13 +237,124 @@ def audit(base):
         "statutory_semantic_accuracy": None}
 
 
-def _read_reviewed_v12_artifact(artifact, *, limit=None):
+def _read_reviewed_artifact(artifact, *, limit=None):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
 
     reference = worker.CheckpointArtifact.from_dict(artifact)
     return worker._parse_json(worker._reviewed_decoder_artifact(
         reference, limit=inference.REVIEWED_EVALUATION_OUTPUT_LIMIT if limit is None else limit))
+
+
+def _measure_reviewed_cuda_reference_capacity(request):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import _complete_norm_payload_shape
+
+    scope = request["schema"].rsplit("/", 1)[-1]
+    target_codec = request["backend_identity"]["target_codec"]
+    require(request["schema"] in inference._CUDA_LLAMA_EVALUATION_SCHEMAS
+            and target_codec == inputs.REVIEWED_DECODER_TARGET_CODEC,
+            "reviewed V15 or V16 CUDA request with the complete target codec required")
+    source_only = scope == "v15"
+    assets = request["assets"]
+    config = _read_reviewed_artifact(assets["model_config_artifact"], limit=1024**2)
+    token_keys = ("vocab_size", "bos_token_id", "eos_token_id")
+    require(type(config) is dict and config.get("model_type") == "llama"
+            and all(type(config.get(key)) is int for key in (*token_keys, "max_position_embeddings")),
+            "request-pinned Llama tokenizer IDs and model positions required")
+    tokenizer = inference._reviewed_generation_tokenizer(
+        assets, {key: config[key] for key in token_keys}, scope=scope, target_codec=target_codec)
+    position_budget = tokenizer.tokenizer.model_max_length
+    require(position_budget <= config["max_position_embeddings"],
+            "request-pinned tokenizer window exceeds the Llama position budget")
+    references = _read_reviewed_artifact(request["rows_artifact"], limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    contexts = _read_reviewed_artifact(request["source_contexts_artifact"], limit=4 * 1024**2)
+    exposure = _read_reviewed_artifact(request["exposure_artifact"], limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+    require(type(references) is list and all(type(row) is dict
+            and set(row) == consumer._REVIEWED_ROW_FIELDS for row in references),
+            "complete ordered reviewed reference rows required")
+    require(type(exposure) is list and len(exposure) == len(references),
+            "complete ordered held-out exposure population required")
+    arguments = [{"id": row["id"], "source_text": row["source_text"],
+                  "context": {"permitted": [], "retrieved": []}} for row in references]
+    # Measure at the existing transport ceiling. The report compares lengths
+    # with the selected limits without truncating rows that exceed them.
+    prepared = inputs.prepare_reviewed_decoder_generation_inputs(
+        arguments, source_contexts=contexts,
+        expected_source_contexts_sha256=hashlib.sha256(inputs._reviewed_wire(contexts)).hexdigest(),
+        tokenizer=tokenizer, max_source_tokens=65536)
+    contract = prepared["receipt"]["tokenizer_contract"]
+    if source_only:
+        framing = SimpleNamespace(tokenizer=tokenizer, target_codec=target_codec)
+        prompt_counts = [len(worker.TorchReviewedDecoderBackend._chatml_frame(
+            framing, row["source_wire"], request["generation_policy"]["conditioning_profile"], contract))
+            for row in prepared["records"]]
+    else:
+        # The source-only wire cannot stand in for the separately replayed
+        # TRAIN context, including the compact projection of that context.
+        prompt_counts = [None] * len(references)
+    budget = request["max_output_tokens"]
+    measured = []
+    for reference, record, context, declaration, prompt in zip(
+            references, prepared["records"], contexts["rows"], exposure, prompt_counts, strict=True):
+        target = reference["canonical_ir"]
+        require(_complete_norm_payload_shape(target), "complete reviewed norm reference required")
+        require(reference["unit_id"] == record["unit_id"]
+                and target["interpretation_id"] == contexts["selection_context"]["interpretation_id"]
+                and all(target[key] == context[key] for key in ("governing_context", "source_binding")),
+                "reference identities differ from the independently selected source contexts")
+        consumer._closed(declaration, consumer._EXPOSURE_FIELDS, "reviewed exposure record")
+        require(declaration["id"] == reference["id"]
+                and declaration["source_text_sha256"] == hashlib.sha256(reference["source_text"].encode()).hexdigest()
+                and declaration["canonical_ir_sha256"] == consumer._guard(target).sha256,
+                "exposure does not bind this exact ordered reviewed source/target row")
+        require(declaration["target_exposure"] == consumer.REVIEWED_HELDOUT_EXPOSURE,
+                "selected reference requires declared held-out exposure")
+        consumer._text(declaration["provenance_ref"], "exposure provenance_ref", 8192)
+        body = inputs._reviewed_wire(target)
+        count = len(inputs._reviewed_decoder_tokens(tokenizer, body.decode("utf-8"),
+            contract, inputs.MAX_REVIEWED_ARTIFACT_BYTES, "complete reference"))
+        source_count = len(record["source_token_ids"]) if source_only else None
+        reference_positions = prompt + count - 1 if prompt is not None else None
+        reserved_positions = prompt + budget - 1 if prompt is not None else None
+        measured.append({"id": reference["id"], "unit_id": reference["unit_id"],
+            "complete_reference_sha256": hashlib.sha256(body).hexdigest(),
+            "reference_tokens_including_bos_eos": count, "fits_output_budget": count <= budget,
+            "source_tokens_including_bos_eos": source_count,
+            "fits_source_budget": source_count <= request["max_source_tokens"] if source_only else None,
+            "prompt_tokens": prompt, "context_positions_for_reference": reference_positions,
+            "context_positions_for_selected_output_budget": reserved_positions,
+            "fits_reference_in_context": reference_positions <= position_budget if source_only else None,
+            "fits_output_budget_in_context": reserved_positions <= position_budget if source_only else None,
+        })
+    return {
+        "request_schema": request["schema"], "target_codec": target_codec,
+        "rows_artifact": request["rows_artifact"], "source_contexts_artifact": request["source_contexts_artifact"],
+        "exposure_artifact": request["exposure_artifact"],
+        **{name: assets[name] for name in ("recipe_artifact", "model_config_artifact", "tokenizer_artifact")},
+        "tokenizer_contract": contract, "model_context_positions": position_budget,
+        "max_source_tokens": request["max_source_tokens"], "max_output_tokens": budget,
+        "output_budget_includes_bos_eos": True, "reference_count": len(measured),
+        "reference_fits_output_budget_count": sum(row["fits_output_budget"] for row in measured),
+        "minimum_output_tokens_for_population": max(row["reference_tokens_including_bos_eos"] for row in measured),
+        "maximum_common_output_tokens_in_context": max(0, position_budget - max(prompt_counts) + 1) if source_only else None,
+        "prompt_scope": "source_only_chatml" if source_only else "requires_replayed_train_context",
+        "rows": measured, "model_execution_performed": False, "training_executed": False,
+        "current_admission_replayed": False,
+    }
+
+
+def audit_reviewed_cuda_reference_capacity(request_artifact):
+    """Measure a selected V15/V16 request's full references before dispatch."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    _, _, request = inference._read_reviewed_evaluation_request(request_artifact)
+    return {"schema": "reviewed-cuda-reference-capacity-preflight/v1", "request_artifact": request_artifact,
+            "decoder_checkpoint_sha256": request["assets"]["model_checkpoint"]["sha256"],
+            **_measure_reviewed_cuda_reference_capacity(request)}
 
 
 def _read_completed_reviewed_v12(request_artifact, parent_artifact):
@@ -255,11 +368,11 @@ def _read_completed_reviewed_v12(request_artifact, parent_artifact):
     parent_path, child_path = str(output / "parent-cycle.json"), str(output / "cycle.json")
     require(type(parent_artifact) is dict and parent_artifact.get("path") == parent_path,
             "fixed reviewed V12 parent receipt path required")
-    parent = _read_reviewed_v12_artifact(parent_artifact)
+    parent = _read_reviewed_artifact(parent_artifact)
     child_artifact = parent.get("child_cycle_artifact") if type(parent) is dict else None
     require(type(child_artifact) is dict and child_artifact.get("path") == child_path,
             "fixed reviewed V12 child receipt path required")
-    child = _read_reviewed_v12_artifact(child_artifact, limit=1024**2)
+    child = _read_reviewed_artifact(child_artifact, limit=1024**2)
     physical = "physical_corpus_handoff_sha256" in request
     callbacks = parent.get("parent_callbacks")
     operations = callbacks.get("operations") if type(callbacks) is dict else None
@@ -339,7 +452,7 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
 
     elapsed = timing.get("original_parent_elapsed_seconds")
     if elapsed is not None:
-        evaluation = _read_reviewed_v12_artifact(child["output_artifacts"]["evaluation"])
+        evaluation = _read_reviewed_artifact(child["output_artifacts"]["evaluation"])
         payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
         callback = payload.get("producer_callback_seconds")
         comparison = payload.get("comparison_seconds")
@@ -357,16 +470,16 @@ def audit_reviewed_v12(request_artifact, parent_artifact):
     # References can enter this offline calculation only after the original
     # source-only generation and its saved measurements have been checked.
     generation_artifact = child["output_artifacts"]["generation"]
-    generation = _read_reviewed_v12_artifact(generation_artifact)
+    generation = _read_reviewed_artifact(generation_artifact)
     call = generation["last_call"]
     contract = call["input_receipt"]["tokenizer_contract"]
     expected_tokens = {field: contract[field] for field in ("vocab_size", "bos_token_id", "eos_token_id")}
     target_codec = request["backend_identity"]["target_codec"]
     compact = target_codec == inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
-    references = _read_reviewed_v12_artifact(request["rows_artifact"])
+    references = _read_reviewed_artifact(request["rows_artifact"])
     source_records = None
     if compact:
-        contexts = _read_reviewed_v12_artifact(request["source_contexts_artifact"], limit=4 * 1024**2)
+        contexts = _read_reviewed_artifact(request["source_contexts_artifact"], limit=4 * 1024**2)
         tokenizer, source_records = inference._replay_saved_source_inputs(
             call, request, references, contexts, generation["input_commitment"]["source_contexts_sha256"],
             expected_tokens, scope="v12", include_records=True)
@@ -426,8 +539,8 @@ def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
 
     before_output = before_child["output_artifacts"]["evaluation"]
     after_output = after_child["output_artifacts"]["evaluation"]
-    before = _read_reviewed_v12_artifact(before_output)
-    after = _read_reviewed_v12_artifact(after_output)
+    before = _read_reviewed_artifact(before_output)
+    after = _read_reviewed_artifact(after_output)
     retention = compare_reviewed_source_span_retention(
         LegalIREvaluationArtifact.from_dict(before), LegalIREvaluationArtifact.from_dict(after),
         expected_before_sha256=stable_digest(before), expected_after_sha256=stable_digest(after),
@@ -456,6 +569,8 @@ def main():
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument("--base", type=Path)
     selection.add_argument("--reviewed-v12-request", type=Path)
+    selection.add_argument("--reviewed-cuda-request", type=Path,
+                           help="preflight a pinned V15/V16 request without model execution")
     parser.add_argument("--request-sha256")
     parser.add_argument("--parent-receipt", type=Path)
     parser.add_argument("--parent-sha256")
@@ -466,13 +581,16 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
+    def valid_sha256(value):
+        return value and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+    def pinned(path, sha):
+        return {"path": str(path.absolute()), "sha256": sha, "bytes": path.lstat().st_size}
+
     def pinned_pair(request, request_sha256, parent, parent_sha256):
-        if (request is None or parent is None or
-                not all(value and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
-                        for value in (request_sha256, parent_sha256))):
+        if request is None or parent is None or not all(map(valid_sha256, (request_sha256, parent_sha256))):
             parser.error("reviewed V12 audit requires the parent receipt and both independent lowercase SHA-256 values")
-        return tuple({"path": str(path.absolute()), "sha256": sha, "bytes": path.lstat().st_size}
-                     for path, sha in ((request, request_sha256), (parent, parent_sha256)))
+        return pinned(request, request_sha256), pinned(parent, parent_sha256)
 
     after = (args.after_reviewed_v12_request, args.after_request_sha256,
              args.after_parent_receipt, args.after_parent_sha256)
@@ -484,9 +602,15 @@ def main():
             report = compare_reviewed_v12(*before_pins, *pinned_pair(*after))
         else:
             report = audit_reviewed_v12(*before_pins)
+    elif args.reviewed_cuda_request is not None:
+        if paired or args.parent_receipt is not None or args.parent_sha256 is not None:
+            parser.error("CUDA reference preflight takes only the selected request and its SHA-256")
+        if not valid_sha256(args.request_sha256):
+            parser.error("CUDA reference preflight requires an independent lowercase request SHA-256")
+        report = audit_reviewed_cuda_reference_capacity(pinned(args.reviewed_cuda_request, args.request_sha256))
     else:
         if paired or any(value is not None for value in (args.parent_receipt, args.request_sha256, args.parent_sha256)):
-            parser.error("receipt arguments apply only to the reviewed V12 audit")
+            parser.error("request and receipt arguments apply only to the reviewed audits")
         report = audit(args.base)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x") as stream:
@@ -499,6 +623,11 @@ def main():
         else:
             summary = {key: report[key] for key in ("max_output_tokens", "reference_count",
                 "reference_fits_output_budget_count", "max_reference_tokens_including_bos_eos")}
+        print(json.dumps(summary | {"artifact": file_ref(args.output)}, sort_keys=True))
+        return
+    if args.reviewed_cuda_request is not None:
+        summary = {key: report[key] for key in ("reference_count", "reference_fits_output_budget_count",
+                                                "minimum_output_tokens_for_population", "prompt_scope")}
         print(json.dumps(summary | {"artifact": file_ref(args.output)}, sort_keys=True))
         return
     print(json.dumps({"artifact": file_ref(args.output), "primary384_exact_ceiling": report["primary384"]["challenge"]["exact_target_representable"],

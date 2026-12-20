@@ -2,6 +2,7 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -103,6 +104,163 @@ def test_span_training_interface_rejects_multi_rule_or_multi_atom_scope():
 
 
 @pytest.fixture
+def cuda_capacity_request(tmp_path, monkeypatch):
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_inference import (
+        _fitted_llama_current_v12_sources, _pristine_llama_source_bound_request, _select_cuda_smollm2_heldout,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_legal_span_consumer_binding import digest
+
+    source = tmp_path / "source"
+    source.mkdir()
+    retained = _fitted_llama_current_v12_sources(source)
+    fixture = _pristine_llama_source_bound_request(tmp_path, retained=retained)
+    request = _select_cuda_smollm2_heldout(fixture, "pristine")
+    worker = fixture.worker
+    vocabulary = {"[UNK]": 0, "<|im_start|>": 1, "<|im_end|>": 2}
+    vocabulary.update({symbol: i for i, symbol in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()), 3)})
+    native = Tokenizer(models.BPE(vocab=vocabulary, merges=[], unk_token="[UNK]"))
+    native.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
+    native.decoder = decoders.ByteLevel()
+    native.add_special_tokens(["[UNK]", "<|im_start|>", "<|im_end|>"])
+    model_positions = 16384
+    recipe = {"schema": "reviewed-local-decoder-recipe/v2", "max_sequence_tokens": model_positions, "tokenizer": {
+        "bos_token": "<|im_start|>", "eos_token": "<|im_end|>", "unk_token": "[UNK]", "pad_token": None,
+        "model_max_length": model_positions, "clean_up_tokenization_spaces": False,
+    }}
+
+    def pin(name, value):
+        return fixture.put(name, worker._json_bytes(value))
+
+    assets = request["assets"]
+    assets.update(recipe_artifact=pin("audit-recipe.json", recipe),
+        model_config_artifact=pin("audit-config.json", {"model_type": "llama", "max_position_embeddings": model_positions,
+            "vocab_size": len(vocabulary), "bos_token_id": 1, "eos_token_id": 2}),
+        tokenizer_artifact=fixture.put("audit-tokenizer.json", native.to_str().encode()))
+    asset_fields = ("recipe_artifact", "model_config_artifact", "tokenizer_artifact")
+    monkeypatch.setattr(worker, "_REVIEWED_SMOLLM2_135M_ASSET_DIGESTS",
+                        tuple(assets[field]["sha256"] for field in asset_fields))
+    spec = dict(fixture.spec.to_dict(), tokenizer_artifact=assets["tokenizer_artifact"],
+                backend_artifacts=[assets[field] for field in asset_fields[:2]])
+    parent = worker._parse_json(Path(fixture.spec.parent_checkpoint_artifact.path).read_bytes())
+    parent["assets"] = [assets[key] for key in (
+        "model_checkpoint", "tokenizer_artifact", "license_artifact", "recipe_artifact", "model_config_artifact")]
+    spec["parent_checkpoint_artifact"] = pin("audit-parent.json", parent)
+    request["source_bound_replay"]["checkpoint_job_artifact"] = pin("audit-job.json", spec)
+    rows = deepcopy(retained.query_rows)
+    rows[1]["canonical_ir"]["assumptions"] = ["REFERENCE_ONLY_MARKER" * 30]
+    token_counts = [len(inputs._reviewed_wire(row["canonical_ir"])) + 2 for row in rows]
+    request["max_output_tokens"] = token_counts[0]
+    assert any(count > token_counts[0] for count in token_counts)
+    request["rows_artifact"] = pin("audit-rows.json", rows)
+    exposure = json.loads(Path(request["exposure_artifact"]["path"]).read_bytes())
+
+    def pin_exposure(name):
+        for row, declaration in zip(rows, exposure, strict=True):
+            declaration["canonical_ir_sha256"] = digest(row["canonical_ir"])
+        request["exposure_artifact"] = pin(name, exposure)
+
+    pin_exposure("audit-exposure.json")
+    read_artifact = worker._reviewed_decoder_artifact
+
+    def no_weights(reference, *args, **kwargs):
+        assert reference.path not in (assets["model_checkpoint"]["path"], assets["optimizer_checkpoint"]["path"])
+        return read_artifact(reference, *args, **kwargs)
+
+    monkeypatch.setattr(worker, "_reviewed_decoder_artifact", no_weights)
+    return SimpleNamespace(fixture=fixture, request=request, rows=rows, token_counts=token_counts, pin=pin,
+                           inference=inference, inputs=inputs, model_positions=model_positions,
+                           pin_exposure=pin_exposure)
+
+
+def test_cuda_preflight_keeps_over_budget_references_and_frames_only_source(cuda_capacity_request, monkeypatch, tmp_path):
+    case = cuda_capacity_request
+    prepare = case.inputs.prepare_reviewed_decoder_generation_inputs
+
+    def observe(arguments, **kwargs):
+        assert [row["id"] for row in arguments] == [row["id"] for row in case.rows]
+        assert all(set(row) == {"id", "source_text", "context"} for row in arguments)
+        assert "REFERENCE_ONLY_MARKER" not in json.dumps(arguments)
+        return prepare(arguments, **kwargs)
+
+    monkeypatch.setattr(case.inputs, "prepare_reviewed_decoder_generation_inputs", observe)
+    artifact = case.fixture.write_request()
+    output = tmp_path / "capacity-preflight.json"
+    monkeypatch.setattr(sys, "argv", ["audit", "--reviewed-cuda-request", artifact["path"],
+        "--request-sha256", artifact["sha256"], "--output", str(output)])
+    audit.main()
+    result = json.loads(output.read_bytes())
+    rows = result["rows"]
+    assert result["request_artifact"] == artifact and result["output_budget_includes_bos_eos"] is True
+    assert [row["id"] for row in rows] == [row["id"] for row in case.rows]
+    assert [row["reference_tokens_including_bos_eos"] for row in rows] == case.token_counts
+    assert [row["fits_output_budget"] for row in rows] == [
+        count <= case.token_counts[0] for count in case.token_counts]
+    assert rows[0]["fits_output_budget"] and not rows[1]["fits_output_budget"]
+    assert result["minimum_output_tokens_for_population"] == max(case.token_counts)
+    assert result["maximum_common_output_tokens_in_context"] == min(
+        case.model_positions - row["prompt_tokens"] + 1 for row in rows)
+    for row in rows:
+        assert row["context_positions_for_reference"] == row["prompt_tokens"] + row["reference_tokens_including_bos_eos"] - 1
+        assert row["context_positions_for_selected_output_budget"] == row["prompt_tokens"] + case.token_counts[0] - 1
+    assert all(row["fits_reference_in_context"] and row["fits_output_budget_in_context"] for row in rows)
+    assert not Path(case.request["output_directory"]).exists()
+
+
+def test_cuda_preflight_distinguishes_reference_fit_from_reserved_window(cuda_capacity_request):
+    case = cuda_capacity_request
+    case.request["max_output_tokens"] = case.model_positions
+    result = audit.audit_reviewed_cuda_reference_capacity(case.fixture.write_request())
+    assert all(row["fits_output_budget"] and row["fits_reference_in_context"]
+               and not row["fits_output_budget_in_context"] for row in result["rows"])
+
+
+def test_cuda_preflight_refuses_a_reordered_independently_resealed_reference_population(cuda_capacity_request):
+    case = cuda_capacity_request
+    case.request["rows_artifact"] = case.pin("audit-reordered.json", list(reversed(case.rows)))
+    with pytest.raises(ValueError, match="ordered source/context ID join"):
+        audit.audit_reviewed_cuda_reference_capacity(case.fixture.write_request())
+
+
+def test_cuda_preflight_refuses_reference_different_from_pinned_heldout_exposure(cuda_capacity_request):
+    case = cuda_capacity_request
+    case.rows[0]["canonical_ir"]["assumptions"].append("Changed reference")
+    case.request["rows_artifact"] = case.pin("audit-changed-reference.json", case.rows)
+    with pytest.raises(ValueError, match="exposure does not bind"):
+        audit.audit_reviewed_cuda_reference_capacity(case.fixture.write_request())
+
+
+def test_cuda_preflight_refuses_malformed_complete_reference_even_with_matching_exposure(cuda_capacity_request):
+    case = cuda_capacity_request
+    case.rows[0]["canonical_ir"]["typed_expression"] = None
+    case.request["rows_artifact"] = case.pin("audit-incomplete-reference.json", case.rows)
+    case.pin_exposure("audit-incomplete-reference-exposure.json")
+    with pytest.raises(ValueError, match="complete reviewed norm reference required"):
+        audit.audit_reviewed_cuda_reference_capacity(case.fixture.write_request())
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["full-train", "compact-exemplars"])
+def test_cuda_preflight_keeps_full_reference_counts_with_unreplayed_v16_context(cuda_capacity_request, compact):
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_inference import _smollm2_rich_context_fixture
+
+    case = cuda_capacity_request
+    _smollm2_rich_context_fixture(case.fixture, case.rows, compact=compact)
+    case.request["schema"] = "reviewed-source-evaluation-request/v16"
+    case.request["lifecycle_source_sha256"] = case.inference._reviewed_evaluation_lifecycle_source_sha256(
+        **case.inference._reviewed_evaluation_lifecycle_options(case.request))
+    report = audit.audit_reviewed_cuda_reference_capacity(case.fixture.write_request())
+    assert report["prompt_scope"] == "requires_replayed_train_context"
+    assert report["maximum_common_output_tokens_in_context"] is None
+    assert [row["reference_tokens_including_bos_eos"] for row in report["rows"]] == case.token_counts
+    assert all(all(row[key] is None for key in (
+        "prompt_tokens", "source_tokens_including_bos_eos", "context_positions_for_reference",
+        "context_positions_for_selected_output_budget", "fits_reference_in_context", "fits_output_budget_in_context",
+    )) for row in report["rows"])
+
+
+@pytest.fixture
 def saved_v12_capacity(tmp_path, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
@@ -117,8 +275,10 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     reference_events = {}
     read_artifact = worker._reviewed_decoder_artifact
 
-    def check_selected_outputs(value, selected, saved, *, physical_corpus_handoff, require_checkpoint_manifest_lineage):
+    def check_selected_outputs(value, selected, saved, *, physical_corpus_handoff, require_checkpoint_manifest_lineage,
+                               approved_context_policy):
         assert require_checkpoint_manifest_lineage is False
+        assert approved_context_policy is None
         return output_checks[selected["output_directory"]](value, selected, saved, physical_corpus_handoff)
 
     def observe_read(reference, *args, **kwargs):
