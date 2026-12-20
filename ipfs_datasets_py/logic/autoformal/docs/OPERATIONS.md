@@ -50,6 +50,12 @@ runs, join actual passing `(classname, name)` identities to the workflow
 roster under the same source and toolchain pins. Report how many runs were
 used and retain each original result.
 
+The unqualified, qualified and calendar pilot receipts require an observed
+process for the selected command and nonempty compiled modules for every
+expected output. A failed build retains the observed command and output
+digests. Treat these receipts as compilation evidence and use the separate
+theorem-verification path for proof authority.
+
 ## Share a qualified checkpoint across worktrees
 
 Use the existing [backup command](../../../../scripts/ops/legal_ir/backup_autoformalization_progress.py)

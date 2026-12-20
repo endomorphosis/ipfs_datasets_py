@@ -18540,3 +18540,11 @@ summaries. It retains all span boundaries and distinct fallback
 observations. A headline-only legacy summary can still supply the
 resource readings. The local test replay uses the existing collector
 and compares exact counts and CPU and GPU averages after JSON readback.
+
+### Verify native pilot outputs against the selected build
+
+The pilot, qualified and calendar builders require the selected command, an observed process and the exact nonempty compiled module outputs. A failed build still records the observed command and output hashes. The earlier implementation accepted all nine invalid observations across empty modules, missing process IDs and changed commands. All 12 focused controls and 265 software cases passed after the correction. Three builds using installed AArch64 Lean 4.34.1 produced the expected four, four and five modules. This evidence establishes compilation under the selected inputs. Source fidelity and theorem authority require their own checks.
+
+### Measure sensitivity to tied retrieval scores
+
+The optional query-ranking control enumerates each stored-score tie crossing a selected rank cutoff. Each donor ranking uses one shared choice across recipients. Replaying the retained V3 fictional panel of three protected queries and four eligible training views reproduced the original point results. At rank three the lexical own-query pattern-hit advantage ranges from 33⅓ to 50 percentage points over the saved ties. The raw and learned rate differences stay fixed. The 621 software cases passed locally. The comparison measures structural patterns in saved rankings.

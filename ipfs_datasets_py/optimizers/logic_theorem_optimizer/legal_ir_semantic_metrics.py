@@ -28,7 +28,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from itertools import groupby
+from itertools import combinations, groupby
 from operator import itemgetter
 from typing import Any, Final, Optional
 
@@ -3747,7 +3747,60 @@ def _retrieval_predicate_pattern(payload):
     return profile, typed, tuple(roles[name] for name in aliases)
 
 
-def _query_ranking_control(methods, cutoffs, grid, bindings, eligible):
+_QUERY_RANKING_TIE_WORK_LIMIT = 65536
+
+
+def _query_ranking_tie_difference(rows, cutoff, grid, donors):
+    """Bound the paired difference while varying each donor cutoff once."""
+    from fractions import Fraction
+
+    lower = upper = Fraction()
+    remaining_work = _QUERY_RANKING_TIE_WORK_LIMIT
+    for qid, others in donors.items():
+        row = rows[qid]
+        ids = row["retrieved_ids"]
+        if not ids:
+            continue  # This donor abstained for its own query and every recipient.
+        scores = row.get("scores")
+        if scores is None:
+            return {"rate_difference_bounds": None, "unavailable_reason": "missing_scores"}
+        boundary_score = scores[cutoff - 1]
+        start = scores.index(boundary_score)
+        end = start + scores.count(boundary_score)
+        if end == len(ids) < row["eligible_rows"]:
+            return {"rate_difference_bounds": None, "unavailable_reason": "incomplete_cutoff_score_block"}
+        crossing = cutoff < end
+        fixed = ids[:start] if crossing else ids[:cutoff]
+        tied = ids[start:end] if crossing else ()
+        slots = cutoff - start if crossing else 0
+        remaining_work -= math.comb(len(tied), slots) * max(slots, 1)
+        if remaining_work < 0:
+            return {"rate_difference_bounds": None, "unavailable_reason": "tie_work_limit"}
+
+        recipients = (qid, *others)
+        fixed_hits = sum(1 << index for index, query in enumerate(recipients)
+                         if any(grid[query][cid]["predicate_pattern_exact"] for cid in fixed))
+        tied_hits = [
+            sum(1 << index for index, query in enumerate(recipients)
+                if grid[query][cid]["predicate_pattern_exact"])
+            for cid in tied
+        ]
+        low, high = len(others), -len(others)
+        for choice in combinations(tied_hits, slots):
+            hit_mask = fixed_hits
+            for hits in choice:
+                hit_mask |= hits
+            # A candidate subset is shared by the donor's own query and all
+            # recipients. Multiple hits for one query contribute only once.
+            value = len(others) * (hit_mask & 1) - (hit_mask >> 1).bit_count()
+            low = min(low, value)
+            high = max(high, value)
+        lower += Fraction(low, len(others))
+        upper += Fraction(high, len(others))
+    return {"rate_difference_bounds": [float(lower / len(donors)), float(upper / len(donors))]}
+
+
+def _query_ranking_control(methods, cutoffs, grid, bindings, eligible, score_rankings=None):
     """Score each reference against other recorded orders under the same exclusions."""
     from fractions import Fraction
 
@@ -3787,9 +3840,24 @@ def _query_ranking_control(methods, cutoffs, grid, bindings, eligible):
                 mean_other_rate=float(other_sum / count) if count else None,
                 rate_difference=float((original_hits - other_sum) / count) if count else None,
             )
-    return dict(metric="predicate_pattern_exact", comparable_query_count=count,
-                unpaired_query_ids=[qid for qid in bindings if qid not in donors],
-                ordered_pair_count=sum(map(len, donors.values())), methods=scores)
+    result = dict(metric="predicate_pattern_exact", comparable_query_count=count,
+                  unpaired_query_ids=[qid for qid in bindings if qid not in donors],
+                  ordered_pair_count=sum(map(len, donors.values())), methods=scores)
+    if score_rankings is not None:
+        tie_methods = {}
+        for name, producer in score_rankings.items():
+            rows = {row["id"]: row for row in producer["rows"]}
+            tie_methods[name] = {}
+            for cutoff in cutoffs:
+                if not donors:
+                    bounds = {"rate_difference_bounds": None, "unavailable_reason": "no_comparable_queries"}
+                elif name not in {"lexical", "raw", "joint"}:
+                    bounds = {"rate_difference_bounds": None, "unavailable_reason": "not_score_ordered"}
+                else:
+                    bounds = _query_ranking_tie_difference(rows, cutoff, grid, donors)
+                tie_methods[name][str(cutoff)] = bounds
+        result["tie_breaking"] = {"scope": "exact_reported_score_ties", "methods": tie_methods}
+    return result
 
 
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
@@ -3801,7 +3869,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
         judgment_ledger=None, expected_judgment_ledger_sha256=None,
         predicate_pattern_profile=None, compare_query_rankings=False, prepare_judgment_template=False,
-        paired_method_baseline=None):
+        paired_method_baseline=None, query_ranking_tie_bounds=False):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -3857,6 +3925,12 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     split and eligible candidate set. This measures the association between
     references and rankings, without rerunning inference or establishing
     that a change to the input text caused a ranking to change.
+    Set query_ranking_tie_bounds=True with compare_query_rankings to also
+    bound that difference under alternative orders within exact score ties.
+    Each donor uses the same cutoff selection for all recipients. Bounds are
+    unavailable when a score-ordered prefix lacks scores, its cutoff tie may
+    continue into omitted candidates, or exact subset scoring exceeds the
+    bounded work limit. The recorded-order point results are unchanged.
 
     The optional independently pinned complete-norm-retrieval-judgments/v1
     ledger adds evaluation-only rank outcomes. Its input_commitments are the
@@ -3897,6 +3971,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     def pin(value):return type(value) is str and len(value)==64 and all(c in '0123456789abcdef' for c in value)
     def identity(value):return type(value) is str and 0<len(value)<=512
     need(type(compare_query_rankings) is bool, "compare_query_rankings must be Boolean")
+    need(type(query_ranking_tie_bounds) is bool, "query_ranking_tie_bounds must be Boolean")
+    need(not query_ranking_tie_bounds or compare_query_rankings,
+         "ranking tie bounds require cross-query ranking comparison")
     need(not compare_query_rankings or predicate_pattern_profile is not None,
          "query ranking control requires the predicate pattern profile")
     need(type(rankings) is dict and 1<=len(rankings)<=8 and type(reference_rows) is list
@@ -4283,7 +4360,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         sample_ids = {binding["split_sample_id"] for binding in query_bindings.values()}
         need(len(sample_ids) == len(query_bindings), f"{purpose} requires unique protected split sample IDs")
     if compare_query_rankings:
-        control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query)
+        control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query,
+                                         ranked if query_ranking_tie_bounds else None)
     if has_judgments or prepare_judgment_template:
         split_by_exposure_group = {}
         for binding in query_bindings.values():

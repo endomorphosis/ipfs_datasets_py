@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import re
 
 from . import legal_pilot_lake as old
 from . import legal_canonical_qualified as bridge
@@ -157,13 +156,12 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
         validate_preparation(preparation)
         binary_match = all(_sha(Path(name).read_bytes()) == digest for name, digest in binaries.items())
         artifacts = {name: _sha(raw) for name, raw in result.output_files.items()}
-        coverage = set(artifacts) == set(paths)
-        passed = (result.ok and not result.output_truncated and not result.workspace_limit_exceeded
-                  and coverage and binary_match and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+        coverage, complete_build = old._check_build_observation(result, command, paths)
+        passed = complete_build and binary_match
         receipt.update(status="passed" if passed else "failed", backend_executed=result.pid is not None,
             build_passed=passed, manifest_coverage_passed=coverage,
-            compiled_modules=[name for name, path in zip(modules, paths) if path in artifacts],
-            command=list(command), command_sha256=_sha(_json(list(command))), binary_sha256=binaries,
+            compiled_modules=[name for name, path in zip(modules, paths) if result.output_files.get(path)],
+            command=list(result.command), command_sha256=_sha(_json(list(result.command))), binary_sha256=binaries,
             binary_pins_match=binary_match, version_probe=probes, returncode=result.returncode,
             artifact_sha256=artifacts, stdout=result.stdout, stderr=result.stderr,
             stdout_sha256=_sha(result.stdout), stderr_sha256=_sha(result.stderr),

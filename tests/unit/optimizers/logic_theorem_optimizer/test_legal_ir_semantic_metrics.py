@@ -3827,6 +3827,92 @@ def test_query_ranking_control_accounts_for_aliases_and_keeps_default_results():
     assert all(rows["3"]["rate_difference"] == 0 for rows in (joint, raw))
 
 
+def _bind_pattern_query_scores(args, scores):
+    import hashlib
+
+    owner, rankings, _, _, _ = args
+    context = [0.0] * 384
+    pin = hashlib.sha256(owner._complete_norm_payload_wire(context)).hexdigest()
+    for producer in rankings.values():
+        for row in producer["rows"]:
+            ranked = zip(row["retrieved_ids"], row["retrieved_endpoint_refs"], scores, strict=True)
+            ordered = sorted(ranked, key=lambda entry: (-entry[2], entry[0]))
+            ids, links, values = zip(*ordered, strict=True)
+            row.update(retrieved_ids=list(ids), retrieved_endpoint_refs=list(links), scores=list(values),
+                       weights=[1.0 / len(ids)] * len(ids), context=context,
+                       context_dimension=len(context), context_sha256=pin)
+
+
+def _compare_pattern_query_ties(args, **overrides):
+    owner, rankings, refs, bank, options = args
+    return owner.evaluate_complete_norm_retrieval_rankings(rankings, refs, bank,
+        **(options() | overrides), predicate_pattern_profile=_PATTERN, compare_query_rankings=True,
+        query_ranking_tie_bounds=True)["query_ranking_control"]
+
+
+def test_query_ranking_control_tie_bounds_keep_the_untied_point_result():
+    args = _pattern_queries()
+    _bind_pattern_query_scores(args, (3.0, 2.0, 1.0))
+    point = _compare_pattern_queries(args)["query_ranking_control"]
+    audited = _compare_pattern_query_ties(args)
+    bounds = audited.pop("tie_breaking")
+    assert audited == point
+    assert bounds["scope"] == "exact_reported_score_ties"
+    for method, cutoffs in bounds["methods"].items():
+        for cutoff, result in cutoffs.items():
+            assert result["rate_difference_bounds"] == [point["methods"][method][cutoff]["rate_difference"]] * 2
+
+
+@pytest.mark.parametrize("shared_pattern", (False, True))
+def test_query_ranking_control_tie_bounds_respect_donor_choice_and_alias_saturation(shared_pattern):
+    args = _pattern_queries()
+    if shared_pattern:
+        args[2][1]["canonical_ir"] = _predicate_pattern_payload("OtherQuery")
+    _bind_pattern_query_scores(args, (1.0, 1.0, 1.0))
+    bounds = _compare_pattern_query_ties(args)["tie_breaking"]["methods"]["joint"]
+    # With one shared target pattern, each donor either hits both queries
+    # or misses both. With different patterns two aliases hit only once.
+    expected = [0, 0] if shared_pattern else [-0.5, 0.5]
+    assert bounds["1"]["rate_difference_bounds"] == ([0, 0] if shared_pattern else [-1, 1])
+    assert bounds["2"]["rate_difference_bounds"] == expected
+    assert bounds["3"]["rate_difference_bounds"] == [0, 0]
+
+
+@pytest.mark.parametrize("reported", ("missing", "truncated", "partial"))
+def test_query_ranking_control_tie_bounds_require_the_complete_cutoff_score_block(reported):
+    args = _pattern_queries()
+    _, rankings, _, _, _ = args
+    if reported == "missing":
+        control = _compare_pattern_query_ties(args)
+        assert control["tie_breaking"]["methods"]["joint"]["1"] == {
+            "rate_difference_bounds": None, "unavailable_reason": "missing_scores"}
+        assert control["methods"]["joint"]["1"]["rate_difference"] == 1.0
+        return
+    for producer in rankings.values():
+        for row in producer["rows"]:
+            del row["retrieved_ids"][2:]
+            del row["retrieved_endpoint_refs"][2:]
+    _bind_pattern_query_scores(args, (2.0, 1.0))
+    if reported == "partial":
+        rankings["joint"]["rows"][0]["scores"].pop()
+        with pytest.raises(ValueError, match="complete finite ranked scores"):
+            _compare_pattern_query_ties(args, ranking_depth=2, cutoffs=(1, 2))
+        return
+    bounds = _compare_pattern_query_ties(args, ranking_depth=2, cutoffs=(1, 2))["tie_breaking"]["methods"]["joint"]
+    assert bounds["1"]["rate_difference_bounds"] == [1.0, 1.0]
+    assert bounds["2"] == {"rate_difference_bounds": None, "unavailable_reason": "incomplete_cutoff_score_block"}
+
+
+def test_query_ranking_control_tie_bounds_have_an_explicit_work_limit(monkeypatch):
+    args = _pattern_queries()
+    monkeypatch.setattr(args[0], "_QUERY_RANKING_TIE_WORK_LIMIT", 1)
+    _bind_pattern_query_scores(args, (1.0, 1.0, 1.0))
+    control = _compare_pattern_query_ties(args)
+    assert control["tie_breaking"]["methods"]["joint"]["2"] == {
+        "rate_difference_bounds": None, "unavailable_reason": "tie_work_limit"}
+    assert control["methods"]["joint"]["2"]["rate_difference"] == 0.0
+
+
 def test_query_ranking_control_constant_order_can_reproduce_a_hit():
     args = _pattern_queries()
     for producer in args[1].values():

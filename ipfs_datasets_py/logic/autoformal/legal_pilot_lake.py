@@ -226,6 +226,17 @@ def _installed_toolchain(lake_executable: str, toolchain: str, *,
     return executable, pins, probes
 
 
+def _check_build_observation(
+    result: process.ToolRunResult, command: tuple[str, ...], expected_paths: tuple[str, ...],
+) -> tuple[bool, bool]:
+    """Return module coverage and successful execution of the selected build."""
+    coverage = set(result.output_files) == set(expected_paths) and all(result.output_files.values())
+    passed = (result.ok and result.pid is not None and result.command == command
+              and not result.output_truncated and not result.workspace_limit_exceeded
+              and coverage and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+    return coverage, passed
+
+
 def build_legal_pilot(
     rows: Sequence[Mapping[str, Any]], *, toolchain: str, lake_executable: str,
     timeout_seconds: float = 60, output_directory: str | Path | None = None,
@@ -262,14 +273,13 @@ def build_legal_pilot(
         validate_legal_pilot_preparation(preparation)
         binary_pins_match = all(_sha(Path(name).read_bytes()) == digest for name, digest in binary_pins.items())
         outputs = {name: _sha(raw) for name, raw in result.output_files.items()}
-        coverage = set(outputs) == set(artifacts)
-        passed = (result.ok and not result.output_truncated and not result.workspace_limit_exceeded
-                  and coverage and binary_pins_match
-                  and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+        coverage, complete_build = _check_build_observation(result, command, artifacts)
+        passed = complete_build and binary_pins_match
         receipt.update(status="passed" if passed else "failed", backend_executed=result.pid is not None,
                        build_passed=passed, manifest_coverage_passed=coverage,
-                       compiled_modules=[module for module, path in zip(modules, artifacts) if path in outputs],
-                       command=list(command), command_sha256=_sha(_json(list(command))),
+                       compiled_modules=[module for module, path in zip(modules, artifacts)
+                                         if result.output_files.get(path)],
+                       command=list(result.command), command_sha256=_sha(_json(list(result.command))),
                        binary_sha256=binary_pins, binary_pins_match=binary_pins_match,
                        version_probe=version_probe, returncode=result.returncode,
                        execution_environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "2"},

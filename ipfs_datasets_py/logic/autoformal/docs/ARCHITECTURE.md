@@ -1072,6 +1072,14 @@ three control rates are null. The comparison measures an association
 in saved rankings. It makes no new inference calls and cannot establish
 a causal effect of the source text.
 
+Set `query_ranking_tie_bounds=True` with `compare_query_rankings=True`
+to bound `rate_difference` over alternatives within a reported score tie
+at the cutoff. Each donor shares one alternative across all recipients.
+Aliases count once toward a recipient's hit. The recorded-order rates
+stay available when scores are missing, the saved prefix may omit part
+of a cutoff tie, or the subset work limit is reached. These bounds apply
+to the stored score precision.
+
 For V4, pass the independently pinned current index and
 `eligibility_evidence` with its `expected_eligibility_evidence_sha256`
 using the retriever's checkpoint digest. Supply the exact `preparation`,

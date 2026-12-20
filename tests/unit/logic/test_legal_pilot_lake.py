@@ -156,6 +156,62 @@ def candidate(identity="clerk", modality="O"):
                                         "exceptions": [], "temporal": []}]}}
 
 
+@pytest.mark.parametrize("profile", ["unqualified", "qualified", "calendar"])
+@pytest.mark.parametrize("observation", ["complete", "empty-module", "missing-process", "different-command"])
+def test_build_receipt_requires_nonempty_modules_from_the_selected_process(tmp_path, monkeypatch, profile, observation):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake, legal_canonical_calendar
+    from ipfs_datasets_py.logic.autoformal import legal_canonical_qualified, legal_qualified_lake
+
+    row = candidate()
+    if profile == "unqualified":
+        build, rows, filename = pilot.build_legal_pilot, [row], "pilot-receipt.json"
+    else:
+        gate, bridge = ((legal_qualified_lake, legal_canonical_qualified) if profile == "qualified"
+                        else (legal_calendar_lake, legal_canonical_calendar))
+        interpretation = bridge.interpretation_skeleton(row)
+        for formula in interpretation["formulas"]:
+            formula.update(activation_scope="all_conditions_at_evaluation_origin",
+                           exception_scope="activation_time_waiver")
+        build, filename = gate.build_qualified_legal, "qualified-receipt.json"
+        rows = [{"candidate": row, "interpretation": interpretation}]
+
+    binary = tmp_path / "lake"
+    binary.write_bytes(b"test-owned tool identity")
+    monkeypatch.setattr(pilot, "_installed_toolchain", lambda *_: (
+        binary, {str(binary): hashlib.sha256(binary.read_bytes()).hexdigest()}, {},
+    ))
+    observed = []
+
+    def run(_runner, request):
+        outputs = dict.fromkeys(request.output_paths, b"test-owned compiled module")
+        if observation == "empty-module":
+            outputs[request.output_paths[0]] = b""
+        command = (str(binary), "build", "other") if observation == "different-command" else request.argv
+        observed.append((command, outputs))
+        return pilot.process.ToolRunResult(
+            interface_version=pilot.process.BOUNDED_TOOL_RUNNER_VERSION, runtime=request.runtime,
+            command=command, returncode=0, stdout="", stderr="", elapsed_seconds=0.1,
+            output_files=outputs, pid=None if observation == "missing-process" else 123,
+        )
+
+    monkeypatch.setattr(BoundedToolRunner, "run", run)
+    output = tmp_path / "build"
+    receipt = build(rows, toolchain=TOOLCHAIN, lake_executable=str(binary), output_directory=output).to_dict()
+    [(command, outputs)] = observed
+    assert receipt["build_passed"] is (observation == "complete")
+    assert receipt["status"] == ("passed" if observation == "complete" else "failed")
+    assert receipt["manifest_coverage_passed"] is (observation != "empty-module")
+    assert receipt["backend_executed"] is (observation != "missing-process")
+    assert receipt["command"] == list(command)
+    assert set(receipt["compiled_modules"]) == {
+        path.removeprefix(".lake/build/lib/lean/").removesuffix(".olean").replace("/", ".")
+        for path, raw in outputs.items() if raw
+    }
+    assert receipt["artifact_sha256"] == {path: hashlib.sha256(raw).hexdigest() for path, raw in outputs.items()}
+    assert json.loads((output / filename).read_text()) == receipt
+    assert receipt["proof_authority"] is receipt["source_semantics_verified"] is False
+
+
 @pytest.fixture
 def installed_lake():
     configured = os.environ.get("LEGAL_PILOT_TEST_LAKE")
