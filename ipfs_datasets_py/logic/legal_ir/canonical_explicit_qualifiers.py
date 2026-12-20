@@ -50,7 +50,8 @@ CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE = "explicit-qualifier-named-calendar-sour
 MAX_SOURCE_CHARS = 16_384
 MAX_VOCABULARY_ATOMS = 256
 MAX_PARSE_ATTEMPTS = 4096
-_CURRENT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-and-opaque-exception-pattern/v3"
+_CURRENT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-and-negated-subject-pattern/v4"
+_OPAQUE_EXCEPTION_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-and-opaque-exception-pattern/v3"
 _PASSIVE_ROLE_SOURCE_GUARD = "source-only-attributed-pronoun-and-passive-role-pattern/v2"
 _ARCHIVED_SOURCE_GUARD = "source-only-attributed-pronoun-pattern/v1"
 _ATOM = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
@@ -109,7 +110,7 @@ _CONFIG_CIDS = {
 }
 _ARCHIVED_CONFIG_CIDS = {
     profile: {guard: cid_for_dag_json(_explicit_qualifier_configuration(profile, guard))
-              for guard in (_ARCHIVED_SOURCE_GUARD, _PASSIVE_ROLE_SOURCE_GUARD)}
+              for guard in (_ARCHIVED_SOURCE_GUARD, _PASSIVE_ROLE_SOURCE_GUARD, _OPAQUE_EXCEPTION_SOURCE_GUARD)}
     for profile in _MODAL_SURFACES
 }
 EXPLICIT_QUALIFIER_CONFIG_CID = _CONFIG_CIDS[PROFILE]
@@ -258,6 +259,7 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
                          calendar_dates=False, source_commas=False, source_guard=_CURRENT_SOURCE_GUARD):
     from ipfs_datasets_py.logic.deontic.ir import approval_requirement_span
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _has_leading_negated_subject,
         _mental_state,
         extract_action_recipient,
         extract_condition_details,
@@ -312,8 +314,13 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
     action_surface = predicate.removesuffix(temporal_text).rstrip()
     # The selected core spans include any exception split across action and
     # object atoms. A leading exception verb can itself be the declared act.
-    if source_guard == _CURRENT_SOURCE_GUARD:
+    if source_guard in (_CURRENT_SOURCE_GUARD, _OPAQUE_EXCEPTION_SOURCE_GUARD):
         subject_surface = body[core_start:modal_span[0]].rstrip()
+        if source_guard == _CURRENT_SOURCE_GUARD and _has_leading_negated_subject(subject_surface):
+            raise _ParseError(
+                "explicit_qualifier.unrepresented_negated_subject",
+                "The flat canonical rule cannot preserve a negated actor scope.",
+            )
         for facet, text in (("subject", subject_surface), ("predicate", action_surface)):
             if any(
                 clause["clause_span"][0] > 0

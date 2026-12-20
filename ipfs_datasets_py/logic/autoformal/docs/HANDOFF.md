@@ -18492,3 +18492,22 @@ retrieval order, a forged digest, a full-context substitute and a different
 training parent. All 50 selected saved CUDA checks passed in local fixtures.
 The new comparison verifies saved commitments. Actual model training and
 independent Title 10 review remain pending.
+
+### Keep negated actor scope out of flat permissions
+
+The explicit qualifier compiler now recognizes a negated subject even
+when the vocabulary contains its complete spelling. Fictional clauses
+starting with “neither” or “none of” remain unresolved before source
+grounding can emit a candidate. Ordinary labels containing the same
+words elsewhere still compile. Independently pinned historical v3
+receipts replay with their original configuration and diagnostics.
+
+### Reduce resource snapshot aliases once per cycle
+
+The telemetry collector publishes the last resource observation both
+inside the span and through the headline summary. The cycle reducer
+counts the observation once when its exact snapshot repeats in those
+summaries. It retains all span boundaries and distinct fallback
+observations. A headline-only legacy summary can still supply the
+resource readings. The local test replay uses the existing collector
+and compares exact counts and CPU and GPU averages after JSON readback.

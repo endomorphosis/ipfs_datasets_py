@@ -610,7 +610,8 @@ def _phase_measurements(
 
 def _resource_records(summary: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     records: list[Mapping[str, Any]] = []
-    spans = _runtime_block(summary).get("spans", ())
+    runtime = _runtime_block(summary)
+    spans = runtime.get("spans", ())
     if isinstance(spans, Sequence):
         for span in spans:
             if not isinstance(span, Mapping):
@@ -619,16 +620,20 @@ def _resource_records(summary: Mapping[str, Any]) -> list[Mapping[str, Any]]:
                 value = span.get(boundary)
                 if isinstance(value, Mapping):
                     records.append(value)
-    resources = _runtime_block(summary).get("resources")
+    # The collector also exposes the last boundary as resources.latest and
+    # publishes that summary under a headline alias. Keep each boundary in
+    # order, and add only headline observations absent from the retained spans.
+    resources = runtime.get("resources")
     if isinstance(resources, Mapping):
         latest = resources.get("latest")
-        if isinstance(latest, Mapping):
+        if isinstance(latest, Mapping) and latest not in records:
             records.append(latest)
     for key in ("latest_runtime_resources", "resources", "resource_telemetry"):
         value = summary.get(key)
         if isinstance(value, Mapping):
-            latest = value.get("latest")
-            records.append(latest if isinstance(latest, Mapping) else value)
+            latest = value.get("latest", value)
+            if isinstance(latest, Mapping) and latest not in records:
+                records.append(latest)
     return records
 
 

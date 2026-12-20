@@ -20,6 +20,8 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_family_evaluat
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.runtime_telemetry import (
     RUNTIME_PHASES,
+    RuntimeTelemetry,
+    attach_runtime_telemetry,
 )
 
 
@@ -147,6 +149,50 @@ def test_freezes_complete_matched_cold_and_warm_cycle_evidence() -> None:
         family["complete"]
         for family in document["cold"]["measurements"]["family_guardrails"].values()
     )
+
+
+@pytest.mark.parametrize("layout", ["retained-boundaries", "copied-boundaries", "latest-only", "distinct-latest"])
+def test_cycle_resources_count_summary_aliases_once(layout):
+    start = {"captured_at": "2026-01-01T00:00:01Z", "cpu_percent": 10.0,
+             "gpu_utilization_percent": 20.0, "gpu_memory_used_bytes": 200,
+             "gpu_telemetry_available": True}
+    end = dict(start, captured_at="2026-01-01T00:00:02Z", cpu_percent=90.0,
+               gpu_utilization_percent=60.0, gpu_memory_used_bytes=600)
+    samples = iter((start if layout != "copied-boundaries" else end, end))
+    clock = iter((0.0, 1.0))
+    telemetry = RuntimeTelemetry("one-cycle", resource_sampler=lambda **_: next(samples),
+                                 resource_sample_interval_seconds=0.0, clock=lambda: next(clock))
+    with telemetry.span("tokenization", cycle=1):
+        pass
+    summary = _summary("cold")
+    block = attach_runtime_telemetry(summary, telemetry, cycle=1)
+    assert block["resources"]["latest"] == block["spans"][-1]["resources_end"]
+    assert summary["latest_runtime_resources"] == block["resources"]
+    if layout == "latest-only":
+        summary["runtime_telemetry"] = {"resources": block["resources"]}
+        summary.pop("latest_runtime_phase_telemetry")
+        summary["latest_cycle_phase_timings"] = {"tokenization": 1.0}
+    elif layout == "distinct-latest":
+        summary["resource_telemetry"] = {
+            "latest": {**block["resources"]["latest"], "captured_at": "2026-01-01T00:00:03Z",
+                       "cpu_percent": 20.0, "gpu_utilization_percent": 10.0, "gpu_memory_used_bytes": 100}}
+
+    # The aliases are copies in a real saved JSON summary.
+    resources = build_cycle_throughput_baseline(
+        [json.loads(json.dumps(summary))], cache_state="cold",
+    ).measurements["resources"]
+    expected = {
+        "retained-boundaries": (2, 50.0, 40.0, 400.0),
+        "copied-boundaries": (2, 90.0, 60.0, 600.0),
+        "latest-only": (1, 90.0, 60.0, 600.0),
+        "distinct-latest": (3, 40.0, 30.0, 300.0),
+    }
+    count, *averages = expected[layout]
+    assert resources["resource_snapshot_count"] == count
+    for field, average in zip(("cpu_occupancy_percent", "cuda_utilization_percent", "cuda_memory_used_bytes"),
+                              averages, strict=True):
+        assert resources[field]["sample_count"] == count
+        assert resources[field]["average"] == average
 
 
 def test_phase_accounting_distinguishes_all_time_kinds() -> None:

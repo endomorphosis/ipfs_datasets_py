@@ -986,3 +986,111 @@ def test_actor_exception_guard_preserves_opaque_noun():
     assert result.status is OperationStatus.SUCCESS
     rule, = result.canonical_ir.rules
     assert (rule.actor, rule.exceptions) == ("agency_exception_register", ())
+
+
+_NEGATED_ACTORS = ("neither_the_clerk_nor_the_auditor", "none_of_the_clerks")
+_PREVIOUS_OPAQUE_EXCEPTION_GUARD_CONFIG_CIDS = {
+    subject.PROFILE: "baguqeerapmn5txxlgzjpykewzwmbbxj2zp6p7jrxjl7okzbwuiu6gk6pduiq",
+    subject.EXPLICIT_PARAPHRASE_PROFILE: "baguqeerardo32n4ragfokojjnyllivtfzfja4ualmw4b3wxzaodprvgbti5q",
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE: "baguqeera4n6cuy4qkuxyfjm256khavgied2o63vdgqio5jb66sc62klhkojq",
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE: "baguqeera36dz366qqggykd3eedk33ytxiqnryygkcmm4nb2coq7vnnusvdtq",
+}
+
+
+def _negated_actor_request(actor):
+    source = actor.replace("_", " ").capitalize() + " may file notice."
+    return CompilerRequest(source, "fictional-negated-actor",
+                           CanonicalAtomVocabulary((actor,), ("file",), ("notice",)))
+
+
+@pytest.mark.parametrize("actor", _NEGATED_ACTORS)
+@pytest.mark.parametrize("profile", _PREVIOUS_OPAQUE_EXCEPTION_GUARD_CONFIG_CIDS)
+def test_negated_subject_rejected_by_current_explicit_qualifier_compiler(actor, profile):
+    request = _negated_actor_request(actor)
+    result = subject.ExplicitQualifierCanonicalCompiler(profile=profile).compile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == () and result.component_trace == ()
+    issue, = result.unsupported_semantics
+    assert issue.code == "explicit_qualifier.unrepresented_negated_subject"
+    assert result.provenance["complete_source_consumption"] is False
+
+
+@pytest.mark.parametrize("actor", _NEGATED_ACTORS)
+@pytest.mark.parametrize("named_calendar_dates", (False, True), ids=("base", "named-calendar"))
+def test_negated_subject_is_not_exposed_as_a_grounded_candidate(actor, named_calendar_dates):
+    from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as grounding
+
+    constructor = (grounding.construct_named_calendar_grounded_source if named_calendar_dates
+                   else grounding.construct_grounded_source)
+    record = constructor(_negated_actor_request(actor))
+    assert record["outcome"] == "proposal_unavailable"
+    assert record["canonical_ir"] is None and record["anchors"] == []
+    assert grounding.validate_grounded_source(record) == record
+
+
+@pytest.mark.parametrize("profile", _PREVIOUS_OPAQUE_EXCEPTION_GUARD_CONFIG_CIDS)
+def test_archived_negated_subject_guard_keeps_its_original_exception_checks(profile):
+    compiler = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=_PREVIOUS_OPAQUE_EXCEPTION_GUARD_CONFIG_CIDS[profile],
+    )
+    result = compiler.compile(_negated_actor_request(_NEGATED_ACTORS[0]))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules[0].actor == _NEGATED_ACTORS[0]
+    assert result.canonical_ir.rules[0].modality == "P"
+    reverse = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(
+        result.canonical_ir, "fictional-negated-actor",
+    ))
+    assert reverse.status is OperationStatus.ABSTAINED
+    assert reverse.error.details["delimiter"] == "negated_subject"
+
+    exception = CompilerRequest(
+        "Clerk must file notice except in emergencies.", "fictional-exception",
+        CanonicalAtomVocabulary(("clerk",), ("file",), ("notice_except_in_emergencies",)),
+    )
+    refused = compiler.compile(exception)
+    assert refused.status is OperationStatus.ABSTAINED
+    assert refused.unsupported_semantics[0].code == "explicit_qualifier.unrepresented_predicate_exception"
+
+
+@pytest.mark.parametrize("named_calendar_dates,expected_content_sha256", [
+    (False, "8ad576f4a12a522685a7542f55289f5f598f4f8a26144f31c858d73ba6cebf0f"),
+    (True, "1dff268ba587949a58feab7f20541c812bfd76f380e78032aaba24b0bed0a23b"),
+], ids=("base", "named-calendar"))
+def test_archived_negated_subject_grounding_requires_and_preserves_independent_pin(
+        named_calendar_dates, expected_content_sha256):
+    from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as grounding
+
+    profile = subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE if named_calendar_dates else subject.PROFILE
+    compiler = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=_PREVIOUS_OPAQUE_EXCEPTION_GUARD_CONFIG_CIDS[profile],
+    )
+    archived = grounding._construct_grounded_source(
+        _negated_actor_request(_NEGATED_ACTORS[0]), context_text="", requires_context_resolution=False,
+        named_calendar_dates=named_calendar_dates, compiler=compiler,
+    )
+    assert archived["outcome"] == "grounded_candidate"
+    with pytest.raises(ValueError, match="independent archived grounding commitment required"):
+        grounding.validate_grounded_source(archived)
+    assert grounding.validate_grounded_source(
+        archived, expected_content_sha256=expected_content_sha256,
+    ) == archived
+
+
+@pytest.mark.parametrize("surface,actor", [
+    ("The clerk", "clerk"),
+    ("Registrar of None Agency", "registrar_of_none_agency"),
+    ("The None Review Board", "the_none_review_board"),
+])
+def test_actor_name_containing_negation_word_remains_an_opaque_label(surface, actor):
+    from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as grounding
+
+    # A separate actor in the same vocabulary neither changes this exact
+    # subject match nor requires inspecting unrelated entries.
+    vocabulary = CanonicalAtomVocabulary((actor, *_NEGATED_ACTORS), ("file",), ("notice",))
+    request = CompilerRequest(f"{surface} may file notice.", "fictional-actor-label", vocabulary)
+    result = subject.ExplicitQualifierCanonicalCompiler().compile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules[0].actor == actor
+    grounded = grounding.construct_grounded_source(request)
+    assert grounded["outcome"] == "grounded_candidate"
+    assert grounded["canonical_ir"] == result.canonical_ir.to_dict()

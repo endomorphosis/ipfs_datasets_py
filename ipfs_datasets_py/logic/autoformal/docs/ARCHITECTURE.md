@@ -1482,6 +1482,13 @@ modal heads and additional operative statements. Both rendering profiles
 keep their prior syntax. Reconstructing the same IR does not establish
 agreement with the original legal source.
 
+The [explicit qualifier compiler](../../legal_ir/canonical_explicit_qualifiers.py)
+applies the same negated-subject check to the matched source actor.
+“Neither the clerk nor the auditor may file” requires scope that the
+flat rule cannot express, even with that whole phrase in the vocabulary.
+Source grounding retains the abstention. A pinned archived grounding
+receipt replays under its original source guard configuration.
+
 An opaque actor, action or object can introduce a clause at a word
 boundary. Check both the predicate and the rendered sentence. Preserve
 literal “without” in an affirmative duty only if the whole parser keeps
