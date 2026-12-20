@@ -295,13 +295,15 @@ def _minimum_codec_tokens(text, tokens):
     return shortest[-1]
 
 
-def assess_decoder_transport(record, *, decoder_profile, codec_tokens=None, output_cap=512):
+def assess_decoder_transport(record, *, decoder_profile, codec_tokens=None, output_cap=512,
+                             expected_grounding_sha256=None):
     """Check a source-constructed proposal's transport, never an authored target.
 
     Compatibility is scoped to this source proposal and the named static output
     contract. It does not select a checkpoint or accept a generated candidate.
+    Archived grounding requires an independently pinned content digest.
     """
-    validate_grounded_source(record)
+    validate_grounded_source(record, expected_content_sha256=expected_grounding_sha256)
     _require(decoder_profile in DECODER_PROFILES, "unknown decoder transport profile")
     _require(type(output_cap) is int and 3 <= output_cap <= 4096, "bounded configured output cap required")
     if decoder_profile == DECODER_PROFILES[1]:
@@ -361,11 +363,12 @@ def assess_decoder_transport(record, *, decoder_profile, codec_tokens=None, outp
                   "generated_candidate_assessed": False, "checkpoint_selected": False, **_FALSE})
 
 
-def validate_decoder_transport(transport, grounding, *, codec_tokens=None):
-    """Reject stale or modified transport receipts even when they were resealed."""
+def validate_decoder_transport(transport, grounding, *, codec_tokens=None, expected_grounding_sha256=None):
+    """Replay transport receipts against current or independently pinned archived grounding."""
     _require(type(transport) is dict and transport.get("schema") == TRANSPORT_SCHEMA,
              "decoder transport schema required")
     expected = assess_decoder_transport(grounding, decoder_profile=transport.get("decoder_profile"),
-                                        codec_tokens=codec_tokens, output_cap=transport.get("configured_output_cap"))
+                                        codec_tokens=codec_tokens, output_cap=transport.get("configured_output_cap"),
+                                        expected_grounding_sha256=expected_grounding_sha256)
     _require(_raw(transport) == _raw(expected), "transport differs from source proposal and output contract")
     return expected

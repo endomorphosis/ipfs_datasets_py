@@ -433,6 +433,48 @@ def test_transport_rejects_stale_grounding_and_changed_codec_bindings(vocabulary
         subject.validate_decoder_transport(reseal(result), second, codec_tokens=tokens)
 
 
+@pytest.mark.parametrize("named_calendar_dates,configuration_cid,grounding_pin,transport_pin", [
+    (False, "baguqeeraq5jdtanjdrfwd3tzenbr4rnq62zef6j3zvirvq34pssmgxj3kemq",
+     "44ac8b6f5afc31ba670ecc7fcedf91034a5c541a7614e94dc23bf0275aac26f3",
+     "ec877c25bce8b7b0d71c2126fba10ec5aa25889a2e32a674c721e3a8e8529d89"),
+    (True, "baguqeera4gsvrluwmpt3ttmob6awtzs3fxqm72qlqziekahkyjfr5y537lqq",
+     "13db30d1ae679d20f4b481086f16ba85fef02b0c5a51a398b468c627f345e27c",
+     "d0a0f820beb8007bc913a9a8cad478f43b00770706b65f508caa00f582e39eaf"),
+], ids=["base-grounding", "named-calendar-grounding"])
+def test_archived_decoder_transport_requires_independent_grounding_pin(
+        vocabulary, named_calendar_dates, configuration_cid, grounding_pin, transport_pin):
+    from ipfs_datasets_py.logic.legal_ir import canonical_explicit_qualifiers as grammar
+
+    profile = grammar.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE if named_calendar_dates else grammar.PROFILE
+    compiler = grammar.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=configuration_cid,
+    )
+    record = subject._construct_grounded_source(
+        request("The assessor must record evidence.", vocabulary), context_text="",
+        requires_context_resolution=False, named_calendar_dates=named_calendar_dates, compiler=compiler,
+    )
+    assert record["content_sha256"] == grounding_pin
+    tokens = SPECIAL_TOKENS + [serialized_proposal(record)]
+    transport = subject.assess_decoder_transport(
+        record, decoder_profile=FIXED, codec_tokens=tokens, output_cap=3, expected_grounding_sha256=grounding_pin,
+    )
+    assert transport["outcome"] == "transport_compatible"
+    assert transport["content_sha256"] == transport_pin
+    assert all(transport[field] is False for field in FALSE_AUTHORITY_FIELDS)
+    assert subject.validate_decoder_transport(
+        transport, record, codec_tokens=tokens, expected_grounding_sha256=grounding_pin,
+    ) == transport
+    with pytest.raises(ValueError, match="independent archived grounding commitment required"):
+        subject.validate_decoder_transport(transport, record, codec_tokens=tokens)
+    with pytest.raises(ValueError, match="grounding content commitment differs"):
+        subject.validate_decoder_transport(transport, record, codec_tokens=tokens, expected_grounding_sha256="0" * 64)
+    modified = reseal({**transport, "minimum_content_tokens": 2})
+    with pytest.raises(ValueError, match="transport differs"):
+        subject.validate_decoder_transport(
+            modified, record, codec_tokens=tokens, expected_grounding_sha256=grounding_pin,
+        )
+
+
 def test_lazy_grounding_path_does_not_import_or_execute_optional_models():
     program = """
 import builtins

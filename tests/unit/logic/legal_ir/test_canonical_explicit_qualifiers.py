@@ -853,3 +853,136 @@ def test_explicit_profile_perfect_predicate_requires_distinct_interpretation(pro
         assert [issue.code for issue in result.unsupported_semantics] == [
             "explicit_qualifier.unrepresented_perfect_modal_predicate",
         ]
+
+
+_PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS = {
+    subject.PROFILE: "baguqeeraq5jdtanjdrfwd3tzenbr4rnq62zef6j3zvirvq34pssmgxj3kemq",
+    subject.EXPLICIT_PARAPHRASE_PROFILE: "baguqeera2mjaroeah7tkezhtkznkf65rxieqoqlhy2go33iprf2dxzgvordq",
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE: "baguqeera3oda3nt6ldeiozkkewqfj6jxetiwj76gmg6jfjvyfkptxi3azmaq",
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE: "baguqeera4gsvrluwmpt3ttmob6awtzs3fxqm72qlqziekahkyjfr5y537lqq",
+}
+
+
+@pytest.mark.parametrize("profile", _PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS)
+@pytest.mark.parametrize(("action", "object_atom"), [
+    ("file", "notice_except_in_emergencies"),
+    ("file_notice_except_in_emergencies", ""),
+    ("file_notice_except", "in_emergencies"),
+], ids=("object", "action", "across-action-and-object"))
+def test_opaque_predicate_exception_requires_its_own_qualifier(profile, action, object_atom):
+    vocabulary = CanonicalAtomVocabulary(("agency",), (action,), (object_atom,) if object_atom else ())
+    request = CompilerRequest("Agency must file notice except in emergencies.",
+                              "opaque-predicate-exception", vocabulary)
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    result = compiler.compile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == () and result.component_trace == ()
+    issue, = result.unsupported_semantics
+    assert issue.code == "explicit_qualifier.unrepresented_predicate_exception"
+    assert result.provenance["complete_source_consumption"] is False
+
+    assert compiler.configuration_cid != _PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS[profile]
+    for configuration_cid in (_PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS[profile], ARCHIVED_CONFIG_CIDS[profile]):
+        archived = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+            profile=profile, configuration_cid=configuration_cid,
+        )
+        before = archived.compile(request)
+        assert before.status is OperationStatus.SUCCESS
+        assert before.component_trace[0].config_cid == configuration_cid
+        rule, = before.canonical_ir.rules
+        assert (rule.action, rule.object, rule.exceptions) == (action, object_atom, ())
+
+
+@pytest.mark.parametrize("named_calendar_dates,archived_content_sha256", [
+    (False, "8175d2dbdb40f02e46958a8ab15cefba7113d5c35946cd5c34937d99c25e8246"),
+    (True, "c99fc776ccdd83a365e1c50e3aac6e09c1ee0d587ac9e1d5f3efd9c14abbe61e"),
+], ids=("base-grounding", "named-calendar-grounding"))
+def test_opaque_predicate_exception_grounding_refuses_current_and_replays_archived(
+        named_calendar_dates, archived_content_sha256):
+    from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as grounding
+
+    request = CompilerRequest("Agency must file notice except in emergencies.",
+                              "opaque-predicate-exception", CanonicalAtomVocabulary(
+                                  ("agency",), ("file",), ("notice_except_in_emergencies",),
+                              ))
+    constructor = (grounding.construct_named_calendar_grounded_source if named_calendar_dates
+                   else grounding.construct_grounded_source)
+    current = constructor(request)
+    assert current["outcome"] == "proposal_unavailable"
+    assert current["canonical_ir"] is None and current["anchors"] == []
+    grounding.validate_grounded_source(current)
+
+    profile = subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE if named_calendar_dates else subject.PROFILE
+    archived_compiler = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=_PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS[profile],
+    )
+    archived = grounding._construct_grounded_source(
+        request, context_text="", requires_context_resolution=False,
+        named_calendar_dates=named_calendar_dates, compiler=archived_compiler,
+    )
+    assert archived["outcome"] == "grounded_candidate"
+    with pytest.raises(ValueError, match="independent archived grounding commitment required"):
+        grounding.validate_grounded_source(archived)
+    grounding.validate_grounded_source(archived, expected_content_sha256=archived_content_sha256)
+
+
+@pytest.mark.parametrize("source,object_atom,expected_exceptions", [
+    ("Agency must file exception register.", "exception_register", ()),
+    ("Agency must file notice unless emergency.", "notice", ("emergency",)),
+])
+def test_predicate_exception_guard_preserves_opaque_nouns_and_separate_qualifiers(
+        source, object_atom, expected_exceptions):
+    vocabulary = CanonicalAtomVocabulary(("agency",), ("file",), (object_atom,), ("emergency",))
+    result = compile_text(source, vocabulary)
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert (rule.object, rule.exceptions) == (object_atom, expected_exceptions)
+
+
+@pytest.mark.parametrize("profile", _PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS)
+@pytest.mark.parametrize("marker", ("except", "excluding"))
+def test_opaque_actor_exception_requires_separate_scope(profile, marker):
+    atom = f"agency_{marker}_reserve_officers"
+    vocabulary = CanonicalAtomVocabulary((atom,), ("file",), ("notice",))
+    request = CompilerRequest(f"Agency {marker} reserve officers must file notice.",
+                              "opaque-actor-exception", vocabulary)
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    result = compiler.compile(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == () and result.component_trace == ()
+    issue, = result.unsupported_semantics
+    assert issue.code == "explicit_qualifier.unrepresented_subject_exception"
+    assert result.provenance["complete_source_consumption"] is False
+
+    for configuration_cid in (_PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS[profile], ARCHIVED_CONFIG_CIDS[profile]):
+        archived = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+            profile=profile, configuration_cid=configuration_cid,
+        )
+        before = archived.compile(request)
+        assert before.status is OperationStatus.SUCCESS
+        assert before.component_trace[0].config_cid == configuration_cid
+        rule, = before.canonical_ir.rules
+        assert (rule.actor, rule.exceptions) == (atom, ())
+
+
+@pytest.mark.parametrize("named_calendar_dates", (False, True), ids=("base-grounding", "named-calendar-grounding"))
+def test_opaque_actor_exception_is_not_source_grounded(named_calendar_dates):
+    from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as grounding
+
+    vocabulary = CanonicalAtomVocabulary(("agency_except_reserve_officers",), ("file",), ("notice",))
+    request = CompilerRequest("Agency except reserve officers must file notice.", "opaque-actor-exception", vocabulary)
+    constructor = (grounding.construct_named_calendar_grounded_source if named_calendar_dates
+                   else grounding.construct_grounded_source)
+    record = constructor(request)
+    assert record["outcome"] == "proposal_unavailable"
+    assert record["canonical_ir"] is None and record["anchors"] == []
+    grounding.validate_grounded_source(record)
+
+
+def test_actor_exception_guard_preserves_opaque_noun():
+    vocabulary = CanonicalAtomVocabulary(("agency_exception_register",), ("file",), ("notice",))
+    result = compile_text("Agency exception register must file notice.", vocabulary)
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert (rule.actor, rule.exceptions) == ("agency_exception_register", ())
