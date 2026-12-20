@@ -1,5 +1,9 @@
 # Current handoff
 
+### Packed training CUDA metric readback
+
+Packed projection training reads the seven FP32 losses and both gradient norms together before updating parameters. The optimizer step retains its integer readback. On an NVIDIA GB10 with PyTorch 2.13.0+cu130, 12 matched batches had identical losses, gradient norms, and final packed parameters, with scalar readback synchronizations reduced from three to two per batch. Five CUDA tests and eight CPU compatibility tests passed. A separate authored V4 retrieval fixture completed three CUDA optimizer steps and verified portable checkpoint replay. The validation leases were released. The managed decoder awaits its validation binding.
+
 ## Distinguish recognition from a unique interpretation
 
 [The passage reader](guides/uscode_source_coordinates.md#keep-every-reversible-reading-of-a-passage)
