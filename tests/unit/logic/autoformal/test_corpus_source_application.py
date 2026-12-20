@@ -1934,6 +1934,32 @@ def test_official_signed_application_activates_only_exact_candidate_answers(
     assert validate(owner, report, data) == report
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_official_application_reconciles_cited_dependency_bytes(
+    owner, official_v2_adjudication_for_application, changed
+):
+    data = signed_case(owner, official_v2_adjudication_for_application)
+    occurrence = data["preparation"]["requests"][0]["source_occurrence"]
+    dependency_id = occurrence["record_cid"]
+    exact_bytes = canonical_dag_json_bytes(occurrence)
+    assert data["application_groups"][0]["observed_artifact_sha256s"][dependency_id] == sha(exact_bytes)
+    evidence = exact_bytes + b" " if changed else exact_bytes
+    body = author(owner, data, evidence_refs=[{"artifact_id": dependency_id, "sha256": sha(evidence)}])
+    group = sign_group(owner, data, body)
+    group["evidence_artifacts"][dependency_id] = evidence
+    data["application_groups"][0] = group
+
+    report = assess(owner, data)
+    first = report["records"][0]
+    assert first["original_adjudication_group_record"]["authority_prerequisites_satisfied_under_selected_trust"] is True
+    assert first["application_content_status"] == "valid_declared_content"
+    assert first["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert ("application_dependency_evidence_differs" in first["application_blockers"]) is changed
+    assert first["source_answer_snapshot_activated_under_selected_profile"] is not changed
+    assert len(first["activated_answer_variant_refs"]) == (0 if changed else 9)
+    assert_narrow_effect(owner, report)
+
+
 @pytest.mark.parametrize("role", ["legal_review", "formal_review"])
 def test_official_application_requires_typed_content_for_each_original_review_role(
     owner, role,

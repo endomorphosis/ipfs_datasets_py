@@ -899,7 +899,7 @@ def bind_reviewed_occurrences(case, source_bindings):
 def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_context=False,
                                   definition_context_purpose="governing definition",
                                   retain_definition_background=False, include_all_definition_context=False,
-                                  definition_context_already_declared=False):
+                                  definition_context_already_declared=False, nested_definition_occurrence=None):
     arguments = source_fixture.official_occurrence_case()
     scope_document = arguments["document_inputs"][0]
     scope_only = arguments["occurrence_inputs"][0]
@@ -920,6 +920,8 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
         original = {"availability": "none_required", "context_references": [], "missing_requirements": []}
         if ordinal == 0:
             original.update(availability="declared_context", context_references=[scope_ref])
+            if nested_definition_occurrence is not None:
+                original.update(availability="required_unavailable", missing_requirements=["definition"])
         if ordinal == 1:
             original_ref = dict(scope_ref, purpose="definition") if retain_definition_background else scope_ref
             original.update(availability="required_unavailable", context_references=[original_ref],
@@ -928,6 +930,11 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
             reason="Authored source context for the official transport fixture.", **original)
         arguments["occurrence_inputs"].append({"source_occurrence": occurrence, "context": context,
             "retained_unit_label": unit["unit_id"], "unanswered_question_ids": ["scope"]})
+        if ordinal == 0 and nested_definition_occurrence is not None:
+            context = sources.build_context_declaration(occurrence, expected_occurrence_cid=occurrence["record_cid"],
+                availability="declared_context", reason="An authored definition context is supplied.",
+                context_references=[scope_ref, {"record_cid": nested_definition_occurrence,
+                    "record_kind": "source_occurrence", "purpose": "definition"}])
         if ordinal == 1:
             definition_cid = (scope_ref["record_cid"] if unrelated_definition_context
                               else units[0]["occurrence"]["record_cid"])
@@ -955,7 +962,7 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
                                     unrelated_definition_context=False, response_directory=None,
                                     producer_pin_profile=None, definition_context_purpose="governing definition",
                                     retain_definition_background=False, include_all_definition_context=False,
-                                    definition_context_already_declared=False):
+                                    definition_context_already_declared=False, nested_definition_occurrence=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -969,7 +976,8 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
         definition_context_purpose=definition_context_purpose,
         retain_definition_background=retain_definition_background,
         include_all_definition_context=include_all_definition_context,
-        definition_context_already_declared=definition_context_already_declared)
+        definition_context_already_declared=definition_context_already_declared,
+        nested_definition_occurrence=nested_definition_occurrence)
     prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
         binding_fixture.source_owner, {**source_args, "producer_pin_profile": producer_pin_profile})
     data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
@@ -3191,6 +3199,43 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
         report = bindings.prepare_bound_norm_component_v2(**inputs)
         assert len(report["context_bindings"]) == 3
         assert report["semantic_use_eligible"] is False
+
+
+@pytest.mark.parametrize("matching", [True, False], ids=["exact-parent", "unrelated-occurrence"])
+def test_official_nested_definition_resolution_matches_typed_parent(sibling, mixed_case, matching):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    dependent, parent = _official_two_governing_definitions(sibling, mixed_case)
+    parent_cid = parent["occurrence"]["record_cid"]
+    unrelated = next(unit for unit in mixed_case["declaration"]["units"] if unit["kind"] == "norm")
+    resolved_cid = parent_cid if matching else unrelated["occurrence"]["record_cid"]
+    inputs = _build_official_bound_mixed_case(
+        mixed_case, include_all_definition_context=True, nested_definition_occurrence=resolved_cid,
+    )
+    source_group = inputs["binding_report"]["records"][0]
+    assert source_group["structured_source_binding_declared_under_selected_profile"] is True
+    assert source_group["binding_declaration_record"]["choice"]["resolved_context_ref"]["record_cid"] == (
+        inputs["unit_bindings"][0]["context_declaration"]["record_cid"])
+    assert_signatures_valid(mixed_case)
+    admission = assess(sibling, mixed_case)
+    assert admission["semantic_use_eligible"] is admission["fixture_only"] is True
+    assert admission["training_mask"] == admission["evaluation_gold_mask"] == 0
+    definition = next(unit for unit in admission["units"] if unit["unit_id"] == dependent["unit_id"])
+    typed_parents = {use["definition_unit_id"] for use in definition["canonical_ir"]["definition_uses"]
+                     if use["use_unit_id"] == dependent["unit_id"]}
+    assert typed_parents == {parent["unit_id"]}
+
+    if not matching:
+        with pytest.raises(ValueError, match="governing definition context differs from selected typed definition occurrences"):
+            bindings.prepare_bound_norm_component_v2(**inputs)
+        return
+
+    prepared = bindings.prepare_bound_norm_component_v2(**inputs)
+    context = prepared["context_bindings"][0]
+    assert context["original_context_availability"] == "required_unavailable"
+    assert {"record_cid": parent_cid, "record_kind": "source_occurrence", "purpose": "definition"} in (
+        context["supplied_context_declaration"]["context_references"])
+    assert prepared["semantic_use_eligible"] is prepared["governing_source_adoption_applied"] is False
 
 
 def test_direct_official_nested_realization_binds_both_definitions(sibling, mixed_case):

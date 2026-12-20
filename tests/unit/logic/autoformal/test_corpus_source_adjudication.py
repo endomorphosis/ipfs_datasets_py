@@ -2136,6 +2136,54 @@ def test_official_adjudication_preserves_original_dependency_veto(
     assert_no_application(owner, report)
 
 
+@pytest.mark.parametrize("stage", ["original_review", "adjudication"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_official_adjudication_reconciles_cited_dependency_bytes(
+    owner, official_typed_adjudication_data, stage, changed
+):
+    responses = helper()
+    original = responses.signed_typed_case(
+        response_owner, official_typed_adjudication_data, trust_mode="external_pinned_trust"
+    )
+    occurrence = original["preparation"]["requests"][0]["source_occurrence"]
+    dependency_id = occurrence["record_cid"]
+    exact_bytes = canonical_dag_json_bytes(occurrence)
+    assert original["groups"][0]["observed_artifact_sha256s"][dependency_id] == sha(exact_bytes)
+    evidence = exact_bytes + b" " if changed else exact_bytes
+    reference = {"artifact_id": dependency_id, "sha256": sha(evidence)}
+    if stage == "original_review":
+        original["groups"][0]["evidence_artifacts"][dependency_id] = evidence
+        response = deepcopy(original["response_inputs"][0][0])
+        response["answers"][0]["evidence_refs"] = [reference]
+        raw_response = canonical_dag_json_bytes(responses.author(response_owner, original, response))
+        responses.set_raw_response(original, raw_response)
+
+    typed = responses.assess(response_owner, original)
+    assert typed["manifest"]["counts"]["authenticated_typed_responses"] == 2
+    data = signed_case(owner, original, typed, mode="external_pinned_trust")
+    if stage == "adjudication":
+        decisions = choices(data)
+        decisions[0]["evidence_refs"] = [reference]
+        group = sign_group(owner, data, author(owner, data, decisions))
+        group["evidence_artifacts"][dependency_id] = evidence
+        data["adjudication_groups"][0] = group
+
+    report = assess(owner, data)
+    first = report["records"][0]
+    assert first["declaration_content_status"] == "valid_declared_content"
+    assert first["authority_assessment"]["authenticated_evidence_count"] == 2
+    diagnostic = (
+        "original_source_review_dependency_evidence_differs"
+        if stage == "original_review" else "adjudication_dependency_evidence_differs"
+    )
+    assert (diagnostic in first["separation_and_chronology_blockers"]) is changed
+    assert first["authority_prerequisites_satisfied_under_selected_trust"] is not changed
+    assert report["manifest"]["counts"][
+        "complete_declaration_authority_prerequisites_under_selected_trust"
+    ] == int(not changed)
+    assert_no_application(owner, report)
+
+
 @pytest.mark.parametrize(
     ("changed", "diagnostic"),
     [

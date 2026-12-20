@@ -2267,3 +2267,51 @@ def test_save_for_exception_detection_keeps_source_withheld_verbs_and_titles(cal
     assert result.status is OperationStatus.SUCCESS
     assert result.text == text
     assert result.text_cid is not None and receipt is not None
+
+
+@pytest.mark.parametrize(("conditions", "exceptions"), [
+    (("permit is valid",), ("the record is sealed",)),
+    (("fees have been paid", "permit is valid"), ()),
+    ((), ("damage occurs", "delivery is late")),
+])
+def test_flat_roundtrip_keeps_space_spelled_qualifiers_in_their_typed_slots(conditions, exceptions):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", conditions=conditions,
+                         exceptions=exceptions, temporal=("within_10_days",))
+    vocabulary = CanonicalAtomVocabulary(
+        actors=(rule.actor,), actions=(rule.action,), objects=(rule.object,),
+        qualifiers=(*rule.conditions, *rule.exceptions, *rule.temporal),
+    )
+    decompiler = SourceWithheldCanonicalDecompiler()
+    compiler = TypedDeonticCanonicalCompiler()
+
+    to_check = (rule, CanonicalRule(rule.modality, rule.actor, rule.action, rule.object,
+        conditions=rule.exceptions, exceptions=rule.conditions, temporal=rule.temporal))
+    for candidate in to_check:
+        rendered = decompiler.decompile(_request(candidate))
+        assert rendered.status is OperationStatus.SUCCESS
+        restored = compiler.compile(CompilerRequest(
+            rendered.text, "space-spelled-qualifier-roundtrip", atom_vocabulary=vocabulary,
+        ))
+        assert restored.status is OperationStatus.SUCCESS
+        assert restored.canonical_ir == CanonicalRoundTripIR((candidate,))
+    assert to_check[0].rule_cid != to_check[1].rule_cid
+
+
+def test_flat_qualifier_resegmentation_refuses_colliding_atom_spellings():
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", "notice", conditions=("permit is valid",),
+                         exceptions=("the record is sealed",))
+    rendered = SourceWithheldCanonicalDecompiler().decompile(_request(rule))
+    assert rendered.status is OperationStatus.SUCCESS
+    vocabulary = CanonicalAtomVocabulary(
+        actors=(rule.actor,), actions=(rule.action,), objects=(rule.object,),
+        qualifiers=(*rule.conditions, *rule.exceptions, "permit_is_valid"),
+    )
+    restored = TypedDeonticCanonicalCompiler().compile(CompilerRequest(
+        rendered.text, "colliding-qualifier-spellings", atom_vocabulary=vocabulary,
+    ))
+    assert restored.status is OperationStatus.ABSTAINED
+    assert restored.canonical_ir is None

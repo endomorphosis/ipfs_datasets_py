@@ -80,6 +80,15 @@ def _original_reviewer_identities(groups, keys):
     return principals, dids, public
 
 
+def _dependency_evidence_differs(manifest, evidence_digests):
+    """Compare supplied bodies that use an ID from the signed dependency inventory."""
+    return any(
+        row['artifact_id'] in evidence_digests
+        and evidence_digests[row['artifact_id']] != row['artifact_sha256']
+        for row in manifest['artifacts']
+    )
+
+
 def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
@@ -464,6 +473,10 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
             extra.append('original_source_review_production_trust_unavailable')
         if 'required_dependency_closure_not_current' in source_assessment['blockers']:
             extra.append('original_source_review_dependency_closure_not_current')
+        if _dependency_evidence_differs(dependency_manifest, source_assessment['evidence_artifact_sha256s']):
+            extra.append('original_source_review_dependency_evidence_differs')
+        if _dependency_evidence_differs(dependency_manifest, assessment['evidence_artifact_sha256s']):
+            extra.append('adjudication_dependency_evidence_differs')
         typed_results = [responses_by_cid[ref['record_cid']] for ref in typed_group['response_result_refs']]
         source_rows = [row for row in typed_results if row['authenticated_typed_content'] is True]
         if not any(a['role'] == 'legal_review' and b['role'] == 'formal_review' and a['principal_id'] != b['principal_id']

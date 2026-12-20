@@ -949,7 +949,11 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         declared_definitions = {(ref['record_kind'], ref['record_cid'])
             for ref in references if ref['purpose'] == 'governing definition'}
         missing = old_context['missing_requirements']
-        resolves_official_definition = (official and unit['kind'] == 'norm'
+        selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
+            for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
+        # A definition body can also have a replayed typed governing parent.
+        # Reconcile its newly resolved definition context with that selection.
+        resolves_official_definition = (official and (unit['kind'] == 'norm' or bool(selected_definitions))
             and ('definition' in missing or 'governing definition' in missing))
         if resolves_official_definition and 'definition' in missing:
             # Apply the governing-occurrence check to the newly supplied
@@ -960,8 +964,6 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 for ref in references if ref['purpose'] == 'definition'}
             declared_definitions.update(resolved_definitions - original_definitions)
         if aligned_definitions or declared_definitions or resolves_official_definition:
-            selected_definitions = {('source_occurrence', unit_occurrences[use['definition_unit_id']])
-                for use in prepared_unit['canonical_ir']['definition_uses'] if use['use_unit_id'] == unit['unit_id']}
             if aligned_definitions and aligned_definitions != selected_definitions:
                 _fail('aligned definition context differs from selected typed definition occurrences')
             # An official norm that explicitly names governing definitions

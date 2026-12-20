@@ -676,6 +676,52 @@ def test_reviewed_parent_callback_checks_all_operations_and_finish_without_relea
     assert channel.server.observation()["acknowledged_requests"] == 4
 
 
+def test_reviewed_parent_callback_guard_uses_one_fresh_observation(reviewed_callback_channel):
+    channel = reviewed_callback_channel
+    reply, _ = _reviewed_callback_roundtrip(channel)
+    assert reply["operation"] == "GUARD" and reply["admission_sha256"] is None
+    assert channel.server.observation()["acknowledged_requests"] == 1
+    assert channel.events.count("source") == 2
+    assert channel.events.count("heartbeat") == 1
+
+
+@pytest.mark.parametrize("operation", ["GUARD", "ASSET", "FINISH", "ADMISSION"])
+def test_reviewed_parent_callback_checks_original_source_after_encoding_reply(
+        reviewed_callback_channel, monkeypatch, operation):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import reviewed_admission_inputs_sha256
+
+    channel = reviewed_callback_channel
+    protocol = channel.server._protocol
+    encode = protocol._reviewed_callback_encode
+    refusal = PermissionError("source changed while encoding the acknowledgement")
+
+    def deny_source():
+        raise refusal
+
+    def encode_then_change_source(value, limit):
+        raw = encode(value, limit)
+        if value["schema"] == protocol._REVIEWED_CALLBACK_REPLY:
+            channel.source[0] = deny_source
+        return raw
+
+    monkeypatch.setattr(protocol, "_reviewed_callback_encode", encode_then_change_source)
+    payload = None
+    if operation == "ASSET":
+        payload = {"schema": "fixture:ordinary-policy", "training_requested": False}
+    elif operation == "ADMISSION":
+        payload = {"expected_sha256": reviewed_admission_inputs_sha256(channel.admission[0])}
+    frame = _reviewed_callback_frame(channel, operation, payload)
+    channel.peer.sendall(module.canonical(frame) + b"\n")
+
+    with pytest.raises(PermissionError) as failure:
+        channel.server.poll()
+    assert failure.value is refusal
+    assert channel.server.observation()["acknowledged_requests"] == 0
+    assert not channel.server.finished
+    assert channel.peer.recv(1024) == b""
+    assert channel.owner._entered
+
+
 def test_reviewed_parent_callback_checks_cancel_every_request_while_heartbeat_is_throttled(reviewed_callback_channel):
     channel = reviewed_callback_channel
     _reviewed_callback_roundtrip(channel)

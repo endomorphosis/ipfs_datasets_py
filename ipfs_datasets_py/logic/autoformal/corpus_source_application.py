@@ -431,6 +431,8 @@ def assess_source_applications(adjudication_report, application_registry, applic
         blockers = []
         if not upstream['authority_prerequisites_satisfied_under_selected_trust']:
             blockers.append('current_original_and_adjudication_authority_prerequisites_unavailable')
+        if adjudication._dependency_evidence_differs(dependency, assessment['evidence_artifact_sha256s']):
+            blockers.append('application_dependency_evidence_differs')
         if any(claim['principal_id'] in original_principals for claim in group['reviews']):
             blockers.append('application_authority_is_a_supplied_original_reviewer')
         if any(claim['signer_did'] in original_dids for claim in group['reviews']):

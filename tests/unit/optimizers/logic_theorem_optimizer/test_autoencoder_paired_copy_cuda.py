@@ -584,3 +584,199 @@ def test_seeded_loader_is_inert_and_checks_every_tensor(tmp_path):
         tamper["weights"][key] = value
         tamper["training"]["final_state_sha256"] = c.fb.sha(c.fb.raw(tamper["weights"]))
         refuse(tamper)
+
+
+def _variant_fixture():
+    vocab, options, _ = _three_choices()
+    train = [{"id": "a", "source": "law", "target": options[2], "direction": "encode"}]
+
+    def submission(index, witness, clause):
+        data = (
+            None
+            if witness is None
+            else {"scope_sha256": "a" * 64, "proof": witness, "clause": clause}
+        )
+        return dict(target=options[index], evidence_sha256=str(index + 1) * 64, support=data)
+
+    # The truncated prefix has a separate observation, but no full support.
+    alternatives = [
+        submission(0, None, None),
+        submission(1, "∧", "p"),
+        submission(2, "longer", "𝒑"),
+    ]
+    return train, [dict(id="a", scope_sha256="a" * 64, alternatives=alternatives)], vocab
+
+
+def test_serialized_variant_utility_uses_utf8_and_gives_zero_for_short_omission():
+    args = _variant_fixture()
+    before = deepcopy(args)
+    for policy, values in [(c.SUPPORTED, [0, 1, 1]), (c.COMPACT, [0, 1, 2 / (6 / 3 + 4 / 1)])]:
+        training, comparisons = c._graded_choices(*args, policy)
+        [(paths, utilities)] = comparisons
+        assert training[0] == paths[2]
+        assert [q.value for q in utilities] == pytest.approx(values)
+        assert [q.proof_bytes for q in utilities] == [0, 3, 6]
+        assert [q.clause_bytes for q in utilities] == [0, 1, 4]
+    assert before == args
+
+
+@pytest.mark.parametrize(
+    "field,content",
+    [
+        ("proof", "∧" * 2),
+        ("clause", "p" * 2),
+    ],
+)
+def test_each_length_penalty_operates_independently_of_action_tokens(field, content):
+    args = _variant_fixture()
+    actions = args[1][0]["alternatives"]
+    actions[2]["support"] = dict(actions[1]["support"])
+    actions[2]["support"][field] = content
+    _, [(_, values)] = c._graded_choices(*args, c.COMPACT)
+    assert [v.value for v in values] == pytest.approx([0, 1, 2 / 3])
+    # Alternative presentation order must have no effect.
+    actions.reverse()
+    _, [(_, permuted)] = c._graded_choices(*args, c.COMPACT)
+    assert permuted == values[::-1]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda entry, options: entry.update(id="held-out"),
+        lambda entry, options: entry.update(scope_sha256=True),
+        lambda entry, options: entry.update(reward=1),
+        lambda entry, options: entry.update(alternatives=tuple(options)),
+        lambda entry, options: entry.update(alternatives=options[1:2]),
+        lambda entry, options: entry.update(alternatives=options * 5),
+        lambda entry, options: options[0].update(evidence_sha256=None),
+        lambda entry, options: options[0].update(target="x  y"),
+        lambda entry, options: options[0].update(target="unseen"),
+        lambda entry, options: options[0].update(target=" ".join(["x"] * c.fb.pointer.MAX_TOKENS)),
+        lambda entry, options: options[0].update(support=True),
+        lambda entry, options: options[0].update(reward=1.0),
+        lambda entry, options: options[1].update(evidence_sha256="F" * 64),
+        lambda entry, options: options[1]["support"].update(scope_sha256="b" * 64),
+        lambda entry, options: options[1]["support"].update(proof_bytes=1),
+        lambda entry, options: options[1]["support"].update(clause=" \t"),
+        lambda entry, options: options[1]["support"].update(proof="\x00"),
+        lambda entry, options: options[1]["support"].update(proof="𝑥" * 17000),
+        lambda entry, options: options[1]["support"].update(proof=3),
+        lambda entry, options: options[1]["support"].update(clause=b"p"),
+        lambda entry, options: options[2].update(support=None),
+        lambda entry, options: options[2].update(target="z   x y"),
+    ],
+)
+def test_graded_choices_refuse_unbound_or_ambiguous_feedback(mutate):
+    args = _variant_fixture()
+    entry = args[1][0]
+    mutate(entry, entry["alternatives"])
+    with pytest.raises(ValueError):
+        c._graded_choices(*args, c.COMPACT)
+
+
+def test_graded_batches_are_rectangular_distinct_and_do_not_extend_the_alphabet():
+    rows, choices, vocab = _variant_fixture()
+    rows.append(dict(rows[0], id="b"))
+    choices.append(dict(deepcopy(choices[0]), id="b"))
+    assert len(c._graded_choices(rows, choices, vocab, c.COMPACT)[1]) == 2
+    with pytest.raises(ValueError):
+        c._graded_choices(rows, choices[:1] * 2, vocab, c.SUPPORTED)
+    with pytest.raises(ValueError):
+        c._graded_choices(rows, choices, vocab[1:-1], c.COMPACT)
+    choices[1]["alternatives"].pop(0)
+    with pytest.raises(ValueError):
+        c._graded_choices(rows, choices, vocab, c.SUPPORTED)
+
+
+def test_compact_refuses_unknown_mode_and_binds_the_epoch_contract():
+    opt = SimpleNamespace(state_dict=lambda: {"param_groups": [{"params": [0], "lr": 0.001}]})
+    assert (
+        len({c._policy_spec(k)[1] for k in (c.COMPACT, c.SUPPORTED, c.SEQUENCE, c.PAIRWISE)}) == 4
+    )
+
+    def contract(policy):
+        return c._contract(
+            dict(epochs=2, update=c._policy_spec(policy)[1], reward_policy=policy), opt
+        )
+
+    assert contract(c.COMPACT) != contract(c.SUPPORTED)
+    for key in (c.SEQUENCE, c.PAIRWISE, False, "length_only"):
+        with pytest.raises(ValueError):
+            c._graded_choices(*_variant_fixture(), key)
+
+
+def test_variant_reward_gradient_includes_eos_and_does_not_credit_partial_proof():
+    import torch
+
+    args = _variant_fixture()
+    _, group = c._graded_choices(*args, c.COMPACT)
+    vocab = args[-1]
+    rows = c.fb.pointer._batch(torch, group[0][0], vocab)[3][:, 1:]
+    a, _ = _scoring_fixture(torch)
+    a.requires_grad_()
+    values = torch.zeros(3, 4, len(vocab), dtype=a.dtype).scatter(
+        -1, rows.unsqueeze(-1), a.unsqueeze(-1)
+    )
+    values[:, :, 6] = 1 - a
+    model = SimpleNamespace(
+        encode=lambda *args: (None, None), decode=lambda *args: (values,), eval=lambda: None
+    )
+    fn, _ = c._policy_spec(c.COMPACT)
+    reward, pi, _ = fn(torch, model, group, vocab)
+    utility = torch.tensor([0.0, 1.0, 1.0 / 3.0], dtype=a.dtype)
+    weights = torch.tensor([0.6 * 0.2, 0.6 * 0.7 * 0.3, 0.3 * 0.8 * 0.9 * 0.4], dtype=a.dtype)
+    probs = weights / weights.sum()
+    assert torch.allclose(pi[0], probs, atol=1e-12, rtol=0)
+    expected = float(probs @ utility)
+    assert reward.item() == pytest.approx(expected, abs=1e-12)
+    (grad,) = torch.autograd.grad(reward, a)
+    for i, width in enumerate([2, 3, 4]):
+        want = probs[i] * (utility[i] - expected) / a.detach()[i, :width]
+        assert torch.allclose(grad[i, :width], want, atol=1e-12, rtol=0)
+        assert torch.count_nonzero(grad[i, width:]) == 0
+    assert grad[0, 1] < 0 and grad[1, 2] > 0
+    observed = c._measure(torch, model, group, vocab, c.COMPACT)
+    assert observed["decisions"] == 1 and observed["supported_wins"] == 1
+    assert observed["mean_reward"] == pytest.approx(expected, abs=1e-12)
+    assert observed["supported_mass"] == pytest.approx(float(1 - probs[0]), abs=1e-12)
+    for key, counts in (("proof", [3, 6]), ("clause", [1, 4])):
+        mean = sum(float(p) * n for p, n in zip(probs[1:], counts, strict=True)) / float(
+            1 - probs[0]
+        )
+        assert observed["supported_" + key + "_bytes"] == pytest.approx(mean, abs=1e-12)
+
+
+def test_more_than_three_variants_match_independent_trajectory_sums():
+    import torch
+
+    train, decisions, vocab = _variant_fixture()
+    item = decisions[0]["alternatives"]
+    item.extend(
+        dict(item[i % 3], target="law " + "x " * (i + 1) + "z", evidence_sha256=str(i + 4) * 64)
+        for i in range(6)
+    )
+    config = {"embedding_dim": 4, "hidden_size": 5, "vocabulary": vocab}
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(12)
+        model = c.fb.pointer._model(torch, config, [[0.0] for _ in vocab])
+    model.eval()
+    before = c.fb._identity(model)
+    _, [group] = c._graded_choices(train, decisions, vocab, c.SUPPORTED)
+    choices, utilities = group
+    expected = []
+    with torch.inference_mode():
+        for choice in choices:
+            x, lengths, copy, y, mask, k, _ = c.fb.pointer._batch(torch, [choice], vocab)
+            h, s = model.encode(x, lengths)
+            matrix = model.decode(y[:, :-1], s, h, mask, copy, k)[0][0]
+            expected.append(
+                torch.stack([row[ix] for row, ix in zip(matrix, y[0, 1:], strict=True)]).log().sum()
+            )
+    p = torch.stack(expected).softmax(0)
+    reward, pi, _ = c._policy_spec(c.SUPPORTED)[0](torch, model, [group], vocab)
+    assert pi.shape == (1, 9) and torch.allclose(p, pi[0], rtol=2e-5, atol=1e-10)
+    assert reward.item() == pytest.approx(
+        float(sum(v.value * w for v, w in zip(utilities, p, strict=True))), rel=2e-5
+    )
+    assert before == c.fb._identity(model) and all(w.grad is None for w in model.parameters())

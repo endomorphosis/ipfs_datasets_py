@@ -2912,6 +2912,77 @@ def reviewed_v4_eligibility_comparison():
     return refs, bank, index, evidence, retrieve(("raw", "lexical"), 2), retrieve(("raw",), 5)
 
 
+@pytest.mark.parametrize("distinct_sample", [False, True], ids=["alias", "distinct-sample"])
+def test_reviewed_v4_posthoc_replays_each_protected_sample_once(
+    reviewed_v4_eligibility_comparison, distinct_sample,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import LegalIRSplitManifest
+
+    references, bank, index, evidence, rankings, _ = copy.deepcopy(reviewed_v4_eligibility_comparison)
+    digest = retrieval.checkpoint_digest
+    payload = evidence["query_payload"]
+    query, = payload["query_rows"]
+    second = dict(query, id="query:second")
+    if distinct_sample:
+        # Intentionally keep the two enrolled records in the same exposure
+        # group. The fixed denominator counts split sample IDs, not groups.
+        split = LegalIRSplitManifest.from_mapping(evidence["split_manifest"])
+        original = next(row for row in split.examples if row.sample_id == query["split_sample_id"])
+        second["split_sample_id"] = "sample:other-heldout"
+        split = replace(split, examples=(*split.examples, replace(original, sample_id=second["split_sample_id"])),
+                        assignments={**split.assignments, second["split_sample_id"]: evidence["expected_query_split"]})
+        evidence["split_manifest"] = split.to_dict()
+        prep = evidence["preparation"]
+        body = prep["body"]
+        body["split_manifest_sha256"] = digest(evidence["split_manifest"])
+        prep["body_sha256"] = index["body_sha256"] = digest(body)
+        prep["subject"]["graph_sha256"] = prep["body_sha256"]
+        manifest = evidence["dependency_manifest"]
+        by_id = {row["artifact_id"]: row for row in manifest["artifacts"]}
+        by_id[body["ledger_id"]]["artifact_sha256"] = prep["body_sha256"]
+        by_id[body["ledger_id"] + ":split"]["artifact_sha256"] = body["split_manifest_sha256"]
+        evidence["dependency_manifest"] = dependencies.build_dependency_manifest(
+            manifest["artifacts"], manifest["edges"], expected_artifact_ids=manifest["expected_artifact_ids"])
+        prep["subject"]["dependency_manifest_sha256"] = evidence["dependency_manifest"]["manifest_sha256"]
+        index["preparation_sha256"] = digest(prep)
+    payload["query_rows"].append(second)
+    exclusions = payload["forbidden_reference_formal_sha256s"]
+    exclusions[second["id"]] = exclusions[query["id"]].copy()
+    lane = payload["query_source_lane"]
+    producer = lane["producer_receipt"]
+    binding = dict(producer["rows"][0], id=second["id"])
+    producer["rows"].append(binding)
+    producer["content_sha256"] = lanes._digest({key: value for key, value in producer.items()
+                                              if key != "content_sha256"})
+    lane["rows"].append(dict(lane["rows"][0], **binding, producer_row_sha256=lanes._digest(binding)))
+    lane["content_sha256"] = lanes._digest({key: value for key, value in lane.items() if key != "content_sha256"})
+    expected = payload["expected_query_lane_bindings"]
+    expected["producer_receipt_sha256"] = lanes._digest(producer)
+    expected["inputs"].append({key: binding[key] for key in ("id", "input_sha256")})
+    references.append(dict(references[0], id=second["id"]))
+    for report in rankings.values():
+        row, = report["rows"]
+        report["rows"].append(dict(row, id=second["id"], split_sample_id=second["split_sample_id"]))
+        report.update(retrieved_count=2, query_input_sha256=digest(payload),
+                      query_lane_bundle_sha256=lanes._digest(lane), current_index_handoff_sha256=digest(index))
+
+    def score():
+        return _score_v4_fixed_comparison(
+            rankings, references, bank, ranking_depth=2,
+            current_index_handoff=index, expected_current_index_handoff_sha256=digest(index),
+            eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence),
+        )
+
+    if distinct_sample:
+        report = score()
+        assert all(method["cutoffs"]["1"]["denominator"] == 2 for method in report["methods"].values())
+    else:
+        with pytest.raises(ValueError, match="unique protected split sample IDs required"):
+            score()
+
+
 @pytest.mark.parametrize("damage", [
     None, "abstained", "unpaired", "pin", "no-index", "omit", "promote", "swap-reason", "order",
     "identity", "exposure", "vector", "foreign-text", "empty-source", "source-context", "sample-id",
