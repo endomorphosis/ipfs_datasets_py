@@ -16318,3 +16318,11 @@ search order, including a known user site ahead of the interpreter site.
 The updated owning check covers that sequence in both parent discovery and
 child setup, and retains refusal checks for duplicate and unknown roots.
 All 158 campaign process cases passed.
+
+### Bind signed evidence through source revisions and preserve qualifier attachment scope
+
+The current source revision and source binding checks now reconcile supplied evidence bytes against the signed dependency inventory. Conflicting bytes previously advanced both signed fictional stages even though their observed dependency digests matched. The new checks withhold the current answer references or binding declaration while retaining both authenticated claims and the original declaration. Exact evidence still advances. Signed fictional inputs still reached source-bound graph and preservation preparation with one definition and two distinct uses. The unsigned Title 10 material retains its existing producer identities and awaits independent review.
+
+The statutory scope binder now checks whether a recorded qualifier is local to a rule or attached to a statement. Identical affected-rule sets are insufficient to move a condition, exception or temporal qualifier from a rule to a statement around that single rule. Undetermined attachments retain their existing declaration-only status. The 210 local scope binder, canonical statement and bridge cases passed.
+
+V15 saved evaluation now reopens the v2 tokenizer recipe pinned by the managed CUDA SmolLM2 profile. The v1 recipe remains supported by the earlier V12 path. The pinned tokenizer replay covered three complete, target-free held-out inputs under both conditioning layouts. All six fit the 8,192-position input bound. The frozen D844 inputs record tokenizer preparation only. A future CUDA fit still requires a checkpoint and operator selection with the applicable source identities.

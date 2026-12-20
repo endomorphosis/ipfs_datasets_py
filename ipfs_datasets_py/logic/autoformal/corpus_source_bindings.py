@@ -556,6 +556,8 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
         blockers = []
         if not current['current_candidate_refs_eligible_under_selected_history_profile']:
             blockers.append('current_history_candidate_prerequisites_unavailable')
+        if adjudication._dependency_evidence_differs(dependency, assessment['evidence_artifact_sha256s']):
+            blockers.append('binding_dependency_evidence_differs')
         if any(claim['principal_id'] in principals for claim in group['reviews']):
             blockers.append('binding_actor_is_a_supplied_history_original_reviewer')
         if any(claim['signer_did'] in dids for claim in group['reviews']):

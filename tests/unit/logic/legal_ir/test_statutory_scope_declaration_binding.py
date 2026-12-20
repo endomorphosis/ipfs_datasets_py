@@ -816,3 +816,45 @@ def test_transport_budgets_refuse_before_assessment(kind):
 
         with pytest.raises(ValueError, match="ordinary JSON"):
             subject.digest(ForeignDict(x=1))
+
+
+@pytest.mark.parametrize("facet", recorder.QUALIFIERS)
+@pytest.mark.parametrize("scope_kind", ["rule", "undetermined"])
+def test_singleton_statement_attachment_does_not_replace_recorded_local_scope(tmp_path, facet, scope_kind):
+    packet, fixture = synthetic_packet(tmp_path)
+    value = submission(packet, fixture)
+    attachments = value["items"][0]["review"]["qualifier_attachments"]
+    recorded = next(row for row in attachments if row["facet"] == facet)
+    recorded["scope_kind"] = scope_kind
+    supplied = sidecar(packet, value, fixture)
+    original = first(bind(packet, [value], [supplied], fixture))
+    assert original["binding_status"] == "joined_declared_scope_only"
+    assert original["scope_bridge_view"]["payload"] == supplied["scope_declaration"]
+
+    moved = deepcopy(supplied)
+    declaration = moved["scope_declaration"]
+    qualifiers = dict.fromkeys(recorder.QUALIFIERS)
+    qualifiers[facet] = declaration["rules"][0]["qualifiers"][facet]
+    declaration["rules"][0]["qualifiers"][facet] = None
+    declaration["statement_structure"] = {
+        "op": "attach", "body": declaration["statement_structure"], "qualifiers": qualifiers,
+    }
+    local_path = f"/rules/0/qualifiers/{facet}"
+    statement_path = f"/statement_structure/qualifiers/{facet}"
+    for row in moved["qualifier_bindings"]:
+        if row["facet"] == facet:
+            row["scope_leaf_path"] = statement_path + row["scope_leaf_path"][len(local_path):]
+    for row in moved["attachment_bindings"]:
+        if row["attachment_id"] == recorded["attachment_id"]:
+            row["scope_path"] = statement_path
+    seal_scope(declaration)
+
+    if scope_kind == "rule":
+        with pytest.raises(ValueError, match="qualifier attachment scope kind differs"):
+            bind(packet, [value], [moved], fixture)
+    else:
+        result = bind(packet, [value], [moved], fixture)
+        assert first(result)["binding_status"] == "joined_declared_scope_only"
+        assert first(result)["scope_bridge_view"]["payload"] == declaration
+        assert first(result)["review_declaration"]["declaration"]["review"]["qualifier_attachments"] == attachments
+        assert_zero(result)

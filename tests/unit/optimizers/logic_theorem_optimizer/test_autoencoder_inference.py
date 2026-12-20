@@ -9343,3 +9343,34 @@ def test_reviewed_smollm2_v15_binds_exact_phase_and_cuda_selection(tmp_path, mon
     else:
         with pytest.raises(ValueError):
             inference._read_reviewed_evaluation_request(fixture.write_request())
+
+
+@pytest.mark.parametrize(
+    ("scope", "version", "accepted"),
+    [("v15", "v2", True), ("v15", "v1", False),
+     ("v12", "v1", True), ("v12", "v2", False)],
+)
+def test_reviewed_generation_tokenizer_preserves_scoped_recipe_versions(tmp_path, scope, version, accepted):
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+
+    vocab = {"[UNK]": 0, "<|im_start|>": 1, "<|im_end|>": 2, "source": 3}
+    tokenizer_path = tmp_path / "tokenizer.json"
+    Tokenizer(WordLevel(vocab, unk_token="[UNK]")).save(str(tokenizer_path))
+    recipe_path = tmp_path / "recipe.json"
+    recipe_path.write_text(json.dumps({
+        "schema": f"reviewed-local-decoder-recipe/{version}",
+        "max_sequence_tokens": 32,
+        "tokenizer": {"bos_token": "<|im_start|>", "eos_token": "<|im_end|>", "unk_token": "[UNK]",
+                      "pad_token": "<|im_end|>", "model_max_length": 32,
+                      "clean_up_tokenization_spaces": False},
+    }), encoding="utf-8")
+    assets = {role: {"path": str(path), "bytes": path.stat().st_size, "sha256": _sha(path)}
+              for role, path in (("recipe_artifact", recipe_path), ("tokenizer_artifact", tokenizer_path))}
+    expected = {"vocab_size": len(vocab), "bos_token_id": 1, "eos_token_id": 2}
+    if accepted:
+        tokenizer = inference._reviewed_generation_tokenizer(assets, expected, scope=scope)
+        assert tokenizer.encode("source") == [3]
+    else:
+        with pytest.raises(ValueError, match=f"{scope} requires the request-pinned lossless tokenizer recipe"):
+            inference._reviewed_generation_tokenizer(assets, expected, scope=scope)

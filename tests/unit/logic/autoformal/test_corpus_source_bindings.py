@@ -614,6 +614,36 @@ def test_signed_direct_official_binding_replays_current_history(
     assert validate(owner, report, official_signed_binding, history, [step]) == report
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_official_binding_reconciles_cited_dependency_bytes(
+    owner, official_binding_history, official_signed_binding, changed
+):
+    original, step, history = official_binding_history
+    data = clone_case(official_signed_binding)
+    occurrence = data["preparation"]["requests"][0]["source_occurrence"]
+    dependency_id = occurrence["record_cid"]
+    exact_bytes = canonical_dag_json_bytes(occurrence)
+    assert data["binding_groups"][0]["observed_artifact_sha256s"][dependency_id] == sha(exact_bytes)
+    evidence = exact_bytes + b" " if changed else exact_bytes
+    body = author(
+        owner, data, history, selected=official_binding_choice(original),
+        evidence_refs=[{"artifact_id": dependency_id, "sha256": sha(evidence)}],
+    )
+    group = sign_group(owner, data, body)
+    group["evidence_artifacts"][dependency_id] = evidence
+    data["binding_groups"][0] = group
+
+    report = assess(owner, data, history, [step])
+    first = report["records"][0]
+    assert first["original_current_history_group_record"] == current_group(history)
+    assert first["binding_content_status"] == "valid_declared_content"
+    assert first["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert ("binding_dependency_evidence_differs" in first["binding_blockers"]) is changed
+    assert first["structured_source_binding_declared_under_selected_profile"] is not changed
+    assert first["declared_binding_refs"] == ([] if changed else [ref(body)])
+    assert_narrow(owner, report)
+
+
 @pytest.mark.parametrize("damage", ["source_version_ref", "source_occurrence_ref", "context_ref",
                                      "mixed_alignment_shape"])
 def test_signed_direct_official_binding_rejects_mismatched_source_references(

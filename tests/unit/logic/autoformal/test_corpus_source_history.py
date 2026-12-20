@@ -331,6 +331,7 @@ def revision_step(
     mode="external_pinned_trust",
     declared=DECLARED,
     issued=ISSUED,
+    **declaration_options,
 ):
     data = clone_case(original)
     previous = data["genesis_report"] if previous_report is None else previous_report
@@ -349,6 +350,7 @@ def revision_step(
                 descriptor=descriptor,
                 epoch_id=epoch_id,
                 declared_at_utc=declared,
+                **declaration_options,
             )
             groups.append(sign_group(owner, data, body, ordinal, epoch_id=epoch_id, issued=issued))
         else:
@@ -662,6 +664,34 @@ def test_signed_official_history_replays_without_parent_alignment(owner, officia
     assert current["manifest"]["producer_pins"] == report["manifest"]["producer_pins"]
     assert_narrow_history(owner, report)
     assert validate(owner, report, data, [step]) == report
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_official_revision_reconciles_cited_dependency_bytes(owner, official_history_case, changed):
+    data = official_history_case
+    at_time = data["at_time_utc"]
+    occurrence = data["preparation"]["requests"][0]["source_occurrence"]
+    dependency_id = occurrence["record_cid"]
+    exact_bytes = canonical_dag_json_bytes(occurrence)
+    assert data["groups"][0]["observed_artifact_sha256s"][dependency_id] == sha(exact_bytes)
+    evidence = exact_bytes + b" " if changed else exact_bytes
+    step = revision_step(
+        owner, data, declared=at_time, issued=at_time,
+        evidence_refs=[{"artifact_id": dependency_id, "sha256": sha(evidence)}],
+    )
+    step["revision_groups"][0]["evidence_artifacts"][dependency_id] = evidence
+    step["expected_revision_group_pins"] = group_pins(step["revision_groups"])
+
+    report = assess(owner, data, [step])
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    current = next(row for row in report["records"] if row["epoch_id"] == REVISION_ID)
+    revision = current["snapshot_group_record"]
+    assert revision["application_content_status"] == "valid_declared_content"
+    assert revision["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert ("revision_dependency_evidence_differs" in revision["application_blockers"]) is changed
+    assert current["current_candidate_refs_eligible_under_selected_history_profile"] is not changed
+    assert len(current["current_active_answer_variant_refs"]) == (0 if changed else 9)
+    assert_narrow_history(owner, report)
 
 
 @pytest.mark.parametrize("extra_parent_frame", [False, True])
