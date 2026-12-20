@@ -1,5 +1,21 @@
 # Current handoff
 
+## Check coverage by logic family
+
+[IPFSLogic version 0.2](guides/uscode_source_coordinates.md#test-each-catalog-family-through-the-lean-entry-point)
+adds 18 Lean modules and a checked example for every family ID in the
+40-family catalog snapshot. The combined entry point retains Notice and Ground.
+The pinned project contains 32 modules. Lean checked 286 public library
+theorems, 40 catalog examples, 15 fixtures and 225 sample obligations.
+The dependency audit covered those 566 names and 52 additional declarations.
+All had empty axiom lists. The earlier fiscal outputs
+are identical, so the new checks add no statutory occurrences.
+
+For a new reading, choose a family and supply its declared premises.
+Keep exceptions, source keys, edition, scope and conflicts visible. A
+valid term or a matching word sequence cannot settle a disputed premise.
+Use the guide to check the fragment limits before selecting any profile.
+
 ## Lean ground clauses and source-withheld reconstruction
 
 `IPFSLogic.USCode.Ground` now reads restricted source sentences and

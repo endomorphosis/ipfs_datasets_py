@@ -165,7 +165,7 @@ theorem source_withheld {s : Octets} {r : Rule} {i : Bool} (h : forward s = some
   unfold inverse
   rw [k.2.2.2]
   change (if r.mode = .permission → i = false then some (render r i) else none) = some s
-  rw [if_pos k.2.1, k.2.2.1]
+  rw [ite_eq_left k.2.1, k.2.2.1]
 
 theorem same_input {x y : Octets} {r : Rule} {i : Bool}
     (hx : forward x = some (r,i)) (hy : forward y = some (r,i)) : x = y :=

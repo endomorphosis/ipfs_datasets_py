@@ -1,5 +1,64 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Test each catalog family through the Lean entry point
+
+Import `IPFSLogic` for the version 0.2 definitions. The examples in
+[Tests/Catalog.lean](../../lean/Tests/Catalog.lean) use exact family IDs as
+theorem names. Run the [source checks](#import-the-shared-logic-directly-in-lean)
+and then run `lake env lean Tests/Catalog.lean` from the same project.
+Check for 40 unique empty dependency reports and a successful exit.
+The original qualification used serial calls to Lean 4.34.1, including
+fresh imports of the compiled modules.
+
+| Family IDs | Module and checked scope |
+| --- | --- |
+| `propositional`, `first_order`, `tdfol` | `Propositional` embeds Boolean syntax as closed nullary predicates in sorted `TDFOL`. The translation preserves truth and counterexamples. The fiscal example also uses sorted open terms. |
+| `modal`, `temporal` | `Core` uses accessible histories and discrete time. Consistency and introspection need explicit assumptions. Quantifying at each position need not give one constant witness. |
+| `dcec`, `event_calculus`, `situation_calculus` | `DCEC` and `Agency` connect successor effects to action histories. The single-action projection requires consistent effects. Executability is a separate condition. |
+| `doxastic`, `epistemic`, `epistemic_temporal`, `bdi` | `Attitudes` proves consequences under KD45, S4 or S5 conditions. Belief updates preserve other attitudes. S5 alone allows forgetting. |
+| `agency`, `intention_agency` | `Agency` separates choice, possible outcomes, deliberate achievement and declared intention. |
+| `deontic`, `defeasible_logic` | `Norms` evaluates conditional duties, exceptions, supplied priorities and reparation. Missing facts stay undecided in the open profile. Ranks and applicable competitors must be supplied. |
+| `argumentation`, `mu_calculus` | `Argumentation` defines complete, preferred, stable and grounded sets. `FixedPoint` proves least and greatest fixed-point laws for monotone operators and interprets EF and AG. |
+| `nonmonotonic_logic`, `relevance_paraconsistent` | `Defaults` uses a normal-program reduct and requires a stable set for cautious acceptance. `Information` preserves evidence on both sides without explosion. Full relevance logic is outside this fragment. |
+| `datalog`, `horn_chc` | `Horn` preserves positive ground Datalog derivations in constrained Horn semantics. General valuations need an exact grounding proof for finite evaluation. |
+| `authorization` | `Authority` carries a scoped statement through a depth-bounded delegation chain. Cycles alone cannot originate a statement. |
+| `frame_logic`, `description_logic` | `Description` interprets open-world concepts, roles and qualified counts. A range restriction over the union of scalar and set fields agrees with a frame signature. |
+| `transition_system`, `refinement`, `hyperproperty` | `Actions` and `Parallel` use Temporal Logic of Actions behaviors, relational simulation, paired observations and explicit trace quantifier order. |
+| `program`, `separation_logic`, `linear_logic`, `concurrency` | `Program`, `Resources` and `Parallel` cover Hoare reasoning, loop variants, disjoint heap writes, resource splitting, linear consumption and rely-guarantee invariants. |
+| `session_process`, `process_calculus` | `Sessions` checks typed synchronous communication, duality and completion of compatible finite binary sessions. |
+| `cryptographic_protocol` | `Provenance` checks statement scope and duplicate suppression under an explicit authenticity premise. Signature verification is external. |
+| `dependent_type`, `higher_order` | `Dependent` uses Lean dependent products, sums, substitution and proof-bearing results. `HigherOrder` quantifies over predicates and checks variance. |
+| `probabilistic`, `fuzzy_weighted` | `Measures` separates exact weighted counts with positive denominators from min/max grades indexed by calibration. |
+| `finite_field_constraint` | `Finite` checks equations against a complete supplied assignment. The concrete instance is parity over two elements. |
+
+The [earlier proof cache and source](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b74849198f5616fb081af8cec8058ff8af60e688/experiments/20261220-ipfs-uscode-logic-library-v2)
+include the exact family list and profiles observed at
+`8445514eccfcbcafcdf9701062dce8a292df8b50`. The catalog identity is
+`sha256:b31b7cb296ca33cf8b60dc1b8ddf65a166ae404f45b30b0b708db66044012df5`.
+The SHA-256 of the new index is
+`17ace5b41dc087a550650bda69071c9f0bde4bcf17a4bab76350fe78cd9c1ca5`.
+The verifier digest is
+`54cdc9d5d8707d3c0373faaf01e20cde70a04131486fe447a2ae0f126d92ad90`.
+
+That archive predates the Notice integration. It covers 536 theorems.
+The merged project retains Notice, Ground, the DCEC interval laws,
+the Datalog closures and the TDFOL deadline work. Ground includes a
+private proof of mode separation used in the fidelity theorem. Its
+dependencies are checked through that theorem. The direct queries cover 286
+public theorems and 52 other declarations. Together with 40 catalog examples,
+15 fixture theorems and 225 sample obligations, that gives 566 distinct
+theorems. Each of the 618 declarations reported empty axiom dependencies.
+The 1,709 executable controls passed and the fiscal outputs reproduced
+the earlier sample byte for byte. These totals include previous checks.
+
+The loader in `legal_source_family_lake.lean_logic_sources()` supplies
+the pinned library, its project files and `Tests/Axioms.lean`. Run the
+other examples from the packaged source tree. The owning test compares
+the catalog names and dependency queries with the current catalog.
+Family membership here means a checked fragment for each catalog ID. It does
+not entail profile parity, production registration, syntax translation
+of arbitrary text or validation of any statutory interpretation.
+
 ## Import the shared logic directly in Lean
 
 [IPFSLogic](../../lean/IPFSLogic.lean) is a Lean 4.34.1 library. From the
