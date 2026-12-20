@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.DesignationRefinement
+import IPFSLogic.USCode.DesignationRollout
 
 /- NUL-framed inputs. A proof loader must authenticate the comparison
    before replay. Neither inferred wires nor proof bytes are evaluated
@@ -94,6 +94,109 @@ private def compareBatch (xs ys zs : Array String) : IO (List String) := do
     values := values.push (String.intercalate "\t" (rs.map ratio))
   return values.toList
 
+/-- Derive a *pending* comparison from a supplied task. The first
+    23 fields are in the price format. A proof loader must check all
+    named declarations and the selected policy before using that row.
+    The remaining fields are the conditioned question, tokenized prose,
+    four proposals, and the Lean source for this example. -/
+private def exercise (k sentence tag : String) : IO (List String) := do
+  let c ← reading tag
+  let some x := overlap (w k) (w sentence) | throw (IO.userError "unsupported exercise")
+  let p := x.special
+  let left := Plan.mk .field p.subject p.label p.style c
+  let right := { left with method := Method.bridge }
+  let wrong := { left with choice := swapMode c }
+  let some a := left.source | throw (IO.userError "left expression")
+  let some b := right.source | throw (IO.userError "right expression")
+  let some bad := wrong.source | throw (IO.userError "wrong expression")
+  let some plain := left.plain | throw (IO.userError "unselected expression")
+  unless readPlan (left.format true) == some left &&
+      readPlan (right.format true) == some right &&
+      readPlan (wrong.format true) == some wrong &&
+      readProse (proseTokens p) == some x.sentence &&
+      render p == w sentence && left.eligible x c && right.eligible x c && !(wrong.eligible x c) do
+    throw (IO.userError "exercise did not reconstruct")
+  let direct ← string a
+  let bridge ← string b
+  let erased ← string plain
+  let swapped ← string bad
+  let same := (right.route x).text x == (left.route x).text x
+  let short := "align (by decide)"
+  let tactic := "by\n  apply align\n  decide"
+  -- When both use the same clause, counterbalance the two proof forms
+  -- by scope. For different clauses hold proof length exactly fixed.
+  let d := if same && c.target == .each then tactic else short
+  let e := if same && c.target == .entity then tactic else short
+  let f := "no_bare item chosen"
+  let g := "no_modal_swap _ _ _ rfl"
+  let ns := "NamingExercises.Item" ++ k
+  let target := "⟨." ++ (← string (targetName c.target)) ++ ",." ++ (← string (modeName c.mode)) ++ "⟩"
+  -- No arbitrary input is ever printed as syntax. The safe key and
+  -- canonical two-slot literal presentation have both been checked.
+  let lines := [
+    "namespace " ++ ns,
+    "open IPFSLogic.USCode.Designation IPFSLogic.USCode.Surface",
+    "set_option maxRecDepth 8192 in",
+    "def item : Occurrence := ofPair (w \"" ++ k ++ "\") (w \"" ++ sentence ++ "\") (by decide)",
+    "def chosen : Choice := " ++ target,
+    "theorem first : Aligned item chosen (" ++ direct ++ ") := " ++ d,
+    "theorem second : Aligned item chosen (" ++ bridge ++ ") := " ++ e,
+    "theorem omitted : ¬ Certificate item chosen (.byField chosen) (encode (" ++ erased ++ ")) := " ++ f,
+    "theorem reversed : ¬ Aligned item chosen (" ++ swapped ++ ") := " ++ g,
+    "end " ++ ns]
+  let names := ["item","chosen","first","second","omitted","reversed"]
+  let queries := names.map fun n => "#print axioms " ++ ns ++ "." ++ n
+  let code := String.intercalate "\n" (lines ++ queries) ++ "\n"
+  let group (id proof : String) (body : Text) : IO (List String) := do
+    return [k,id,ns ++ "." ++ id,proof,← string body]
+  let row := [k,sentence,tag] ++ (← group "first" d ((left.route x).text x)) ++
+    (← group "second" e ((right.route x).text x)) ++ (← group "omitted" f (encode p)) ++
+    (← group "reversed" g (tagged (swapMode c) p))
+  let v ← readFour row.toArray 0
+  unless sameTask x c v do throw (IO.userError "exercise shape")
+  return row ++ [← string (question x.sentence c),← string (proseTokens p),
+    direct,bridge,erased,swapped,code]
+
+private def prediction (v : String) : IO (Option Text) := do
+  if v.utf8ByteSize > 4224 then throw (IO.userError "prediction extent")
+  return if v.isEmpty then none else some (w v)
+
+/-- Source-free decoding is separate from judging an output against the task. -/
+private def fromTokens (tokens : String) : IO (List String) := do
+  let some p := (← prediction tokens).bind readPlan | return ["-","",""]
+  let some (_,c,source) := p.restore [] | throw (IO.userError "term inverse")
+  let some expression := p.source | throw (IO.userError "term printer")
+  return [mode c,← string expression,← string source]
+
+private def classroom (xs : Array String) (cmd : String) : IO (Array String) := do
+  let stride := if cmd == "exercise" then 3 else 7
+  unless xs.size % stride == 0 && xs.size / stride ≤ 128 do throw (IO.userError "task count")
+  let mut seen := #[]
+  let mut values := #[]
+  for j in [:xs.size / stride] do
+    let i := j * stride
+    let k ← field xs i
+    if seen.contains k then throw (IO.userError "duplicate key")
+    seen := seen.push k
+    let s ← field xs (i+1)
+    let tag ← field xs (i+2)
+    unless k.utf8ByteSize ≤ 64 && (w k).all alnum && s.utf8ByteSize ≤ 1200 do
+      throw (IO.userError "invalid key or sentence extent")
+    if cmd == "exercise" then
+      values := values ++ (← exercise k s tag).toArray
+    else
+      let some x := overlap (w k) (w s) | throw (IO.userError "unsupported task")
+      let c ← reading tag
+      let preds := xs.extract (i+3) (i+7)
+      let [t,b,u,v] ← preds.toList.mapM prediction | throw (IO.userError "missing direction")
+      let o : DefinitionRollout.Output := ⟨t,b,u,v⟩
+      let obs := readings o
+      let ref := tagged c x.special
+      let errors := [DefinitionRollout.miss obs.term ref,DefinitionRollout.miss obs.prose x.sentence,
+        DefinitionRollout.miss obs.viaTerm x.sentence,DefinitionRollout.miss obs.viaProse ref]
+      values := values ++ #[k, toString (reconstruction x c o), String.intercalate "\t" (errors.map toString)]
+  return values
+
 private def inputs (p : String) (maxFields : Nat) : IO (Array String) := do
   let bytes ← IO.FS.withFile p .read fun h => do
     let b ← h.read 4194304
@@ -108,9 +211,15 @@ private def inputs (p : String) (maxFields : Nat) : IO (Array String) := do
 
 def main (args : List String) : IO Unit := do
   let cmd :: path :: dest :: more := args | throw (IO.userError "mode input output")
-  let xs ← inputs path (if cmd == "price" then 384 else 512)
+  let xs ← inputs path (if cmd == "price" then 384 else if cmd == "score" then 896 else 512)
   let mut out := #[]
-  if cmd == "price" then
+  if cmd == "exercise" || cmd == "score" then
+    unless more.isEmpty do throw (IO.userError "unexpected file")
+    out ← classroom xs cmd
+  else if cmd == "tokens" then
+    unless more.isEmpty do throw (IO.userError "unexpected file")
+    for s in xs do out := out ++ (← fromTokens s).toArray
+  else if cmd == "price" then
     let [checked,observed] := more | throw (IO.userError "missing checked and observed")
     out := (← compareBatch xs (← inputs checked 2944) (← inputs observed 2944)).toArray
   else

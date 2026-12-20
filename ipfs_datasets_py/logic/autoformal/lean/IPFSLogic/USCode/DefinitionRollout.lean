@@ -39,14 +39,14 @@ theorem spelling_required (decode : Octets → Option Octets) :
 def miss (attempt : Option Octets) (target : Octets) : Nat :=
   if attempt = some target then 0 else 1
 
-def loss (p : Problem) (code : Octets) (o : Output) : Nat :=
-  miss o.term code + miss o.prose p.normalized +
-  miss o.viaTerm p.normalized + miss o.viaProse code
+def pairedLoss (prose code : Octets) (o : Output) : Nat :=
+  miss o.term code + miss o.prose prose +
+  miss o.viaTerm prose + miss o.viaProse code
 
-theorem loss_zero {p : Problem} {c : Octets} {o : Output} :
-    loss p c o = 0 ↔
-      o.term = some c ∧ o.prose = some p.normalized ∧
-      o.viaTerm = some p.normalized ∧ o.viaProse = some c := by
+theorem paired_zero {prose : Octets} {c : Octets} {o : Output} :
+    pairedLoss prose c o = 0 ↔
+      o.term = some c ∧ o.prose = some prose ∧
+      o.viaTerm = some prose ∧ o.viaProse = some c := by
   have zero {o' : Option Octets} {t : Octets} (h : miss o' t = 0) : o' = some t := by
     unfold miss at h
     split at h
@@ -57,7 +57,7 @@ theorem loss_zero {p : Problem} {c : Octets} {o : Output} :
     split
     · rfl
     · exact False.elim (by contradiction)
-  unfold loss
+  unfold pairedLoss
   constructor
   · intro h
     have a := Nat.eq_zero_of_add_eq_zero_left h
@@ -67,6 +67,15 @@ theorem loss_zero {p : Problem} {c : Octets} {o : Output} :
            zero (Nat.eq_zero_of_add_eq_zero_left b),zero a⟩
   · intro h
     rw [h.1,h.2.1,h.2.2.1,h.2.2.2,self,self]
+
+def loss (p : Problem) (code : Octets) (o : Output) : Nat :=
+  pairedLoss p.normalized code o
+
+theorem loss_zero {p : Problem} {c : Octets} {o : Output} :
+    loss p c o = 0 ↔
+      o.term = some c ∧ o.prose = some p.normalized ∧
+      o.viaTerm = some p.normalized ∧ o.viaProse = some c :=
+  paired_zero
 
 def aligned (p : Problem) (c : Octets) (o : Output) : Bool :=
   decide (graphCheck p.roles p.rule p.statement p.reading p.source c p.normalized = true ∧

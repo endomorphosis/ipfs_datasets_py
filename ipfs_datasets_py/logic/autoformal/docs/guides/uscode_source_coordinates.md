@@ -1081,6 +1081,60 @@ replay. This command compares data and never runs submitted proof text.
 Making two identical files cannot establish provenance, proof checking
 or permission to train.
 
+## Check a decoder against independent naming choices
+
+[DesignationRollout](../../lean/IPFSLogic/USCode/DesignationRollout.lean)
+treats model output as data. A naming exercise gives the model the
+sentence and a separate description of the chosen reading. For example,
+the same sentence can describe one object or every member of a class.
+A difference in that description must survive the forward translation.
+The reverse decoder receives the typed term without the original prose.
+
+From the Lean project, run the following commands with fresh filenames
+after building `IPFSLogic`.
+
+```sh
+printf 'Map1\000The map shall be known as the “Harbor Chart”.\000E!' > one.bin
+lake env lean --run Tools/CheckDesignationReadings.lean exercise one.bin lesson.bin
+printf '%s' 'fieldRule " The map " " Harbor Chart " . the true . entity . required' > tokens.bin
+lake env lean --run Tools/CheckDesignationReadings.lean tokens tokens.bin answer.bin
+```
+
+All modes use the NUL framing above. For `exercise` and `score`, use
+1–128 distinct alphanumeric keys of at most 64 ASCII bytes, each with a
+sentence of at most 1,200 UTF-8 bytes and its supplied code. The term
+printer accepts only alphabetic words for the two literals. `tokens`
+takes up to 512 predictions with one space between tokens. A recognized
+sequence returns a code, a canonical Lean expression and the sentence
+obtained via the TDFOL inverse. A refusal returns `-` and two empty fields.
+
+The 30 fields returned by `exercise` for each task are ordered as follows.
+
+| Fields (one-based) | Meaning |
+| --- | --- |
+| 1–23 | Pending record in the `price` format |
+| 24–25 | Conditioned forward input and tokenized target prose |
+| 26–29 | Field, bridge, missing choice and reversed force proposals |
+| 30 | Lean source for that task, with six named axiom queries |
+
+To check one batch, import `IPFSLogic.USCode.DesignationRollout` once
+and append the source fields. Verify all expected names, source,
+bodies and axiom reports against the same batch before pricing.
+The last two proofs show that invalid proposals must be **rejected**.
+A successful build alone does not earn those proposals credit.
+
+For `score`, follow each three-field task with four independent predictions
+in order, forward, reverse, reverse of forward, and forward of reverse.
+Supply the same context for both forward calls. Use an empty field for
+an incomplete generation, including a missing end token. Each prediction
+is limited to 4,224 bytes. The result is the key, total misses and four
+tab-separated miss bits. Each miss costs one. The `faithful` theorem
+shows that a zero total requires both forward formulas to agree with
+the supplied interpretation and both reverse texts to match the
+normalized sentence. `pricePrediction` also requires this zero
+before returning the checked menu. Neither mode chooses a legal reading
+or grants permission to train on a source.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
