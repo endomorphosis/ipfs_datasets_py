@@ -149,6 +149,15 @@ def test_cuda_training_never_invokes_legacy_apply_and_reports_real_work(monkeypa
     assert report["training_schema_version"] == CUDA_TRAINING_SCHEMA_VERSION
     assert report["gradient_accumulation_steps"] == 2
     assert report["gradient_norm"] > 0.0
+    stages = [
+        event.stage for event in profiler.events
+        if event.cost_family == "synchronization" and event.metadata.get("implicit_scalar_read")
+    ]
+    assert stages == [
+        "cuda_packed_accumulated_loss_metrics",
+        "cuda_packed_gradient_metrics",
+        "cuda_packed_optimizer_step",
+    ]
     assert report["clipped_gradient_norm"] <= 0.010001
     assert report["kernel_launch_count"] > 10
     assert report["transfer_count"] >= 3

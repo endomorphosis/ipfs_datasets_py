@@ -1306,7 +1306,7 @@ def _loss_chunk(
     return total, losses, kernel_count
 
 
-def _gradient_norm(torch: Any, parameters: Sequence[Any]) -> float:
+def _gradient_norm(torch: Any, parameters: Sequence[Any], *, device: Any) -> Any:
     with torch.no_grad():
         squares = [
             parameter.grad.float().square().sum()
@@ -1314,8 +1314,8 @@ def _gradient_norm(torch: Any, parameters: Sequence[Any]) -> float:
             if parameter.grad is not None
         ]
         if not squares:
-            return 0.0
-        return float(torch.sqrt(torch.stack(squares).sum()).detach().cpu().item())
+            return torch.zeros((), dtype=torch.float32, device=device)
+        return torch.sqrt(torch.stack(squares).sum())
 
 
 def _scatter_blocks(
@@ -1564,17 +1564,24 @@ def apply_packed_projection_update(
             name: float(packed_loss_metrics[index].item()) for index, name in enumerate(loss_names)
         }
         report.gradient_accumulation_steps = actual_steps
-        report.gradient_norm = _gradient_norm(torch, session.parameters)
-        _implicit_sync(profiler, report, "cuda_packed_gradient_norm")
+        gradient_norm = _gradient_norm(torch, session.parameters, device=state.device)
         max_grad_norm = _env_float(
             "IPFS_DATASETS_MODAL_AUTOENCODER_CUDA_MAX_GRAD_NORM",
             10.0,
             minimum=1.0e-12,
         )
         torch.nn.utils.clip_grad_norm_(session.parameters, max_grad_norm)
-        report.clipped_gradient_norm = _gradient_norm(torch, session.parameters)
-        _implicit_sync(profiler, report, "cuda_packed_clipped_gradient_norm")
-        report.kernel_launch_count += 3
+        clipped_gradient_norm = _gradient_norm(torch, session.parameters, device=state.device)
+        gradient_metrics = torch.stack((gradient_norm, clipped_gradient_norm)).cpu()
+        report.gradient_norm, report.clipped_gradient_norm = gradient_metrics.tolist()
+        _implicit_sync(profiler, report, "cuda_packed_gradient_metrics")
+        _record_transfer(
+            profiler,
+            report,
+            stage="cuda_packed_gradient_metrics",
+            bytes_moved=_bytes_for_tensor(gradient_metrics),
+        )
+        report.kernel_launch_count += 4
         step = min(1.0, max(0.0, float(learning_rate)))
         with torch.no_grad():
             for parameter in session.parameters:
