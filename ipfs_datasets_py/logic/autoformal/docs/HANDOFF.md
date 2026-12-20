@@ -1,5 +1,13 @@
 # Current handoff
 
+## Exercise the held-out context guard with distinct vocabularies
+
+The held-out context controls now change the symbol declaration and the formula
+that refers to it when constructing an independent example. Metadata-only
+changes must still trigger refusal at the root and inside a larger formula.
+The detached-annotation test first verifies that its independent carrier
+passes screening, then verifies that adding the held-out root triggers refusal.
+
 ## Follow the Code construction clauses from text to proof
 
 [The three modes](guides/uscode_source_coordinates.md#check-rules-of-construction-in-lean)
