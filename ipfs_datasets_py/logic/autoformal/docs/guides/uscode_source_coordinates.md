@@ -228,6 +228,39 @@ modal reachability, giving 19 of 35 registered families a role in this
 comparison. It grants no permission, settles no statute and adds no
 general solver to the registry.
 
+### Track phrase order during free decoding
+
+Use `uscode_roundtrip.numbered_clause_pair` to prepare a local copy
+alphabet for the existing paired trainer. An occurrence of an opaque
+phrase receives the same slot every time it recurs within one input.
+`ordinal` numbers in order of first use. The `sorted` control numbers
+by numeric hash slot after collision resolution. Fit separate weights
+for these alphabets and keep the selection with each checkpoint.
+
+```python
+pair = numbered_clause_pair(row, "encode", numbering="ordinal")
+forward = generate_numbered_clause(model, text, "encode", numbering="ordinal")
+if forward["generated"]:
+    inverse = generate_numbered_clause(
+        model, forward["value"], "decode", numbering="ordinal"
+    )
+```
+
+Use the complete `Clause` for a spelling experiment. For a suffix
+projection, pass the normalized term and its source wording with
+`projected=True` when preparing pairs. That training label always
+uses the first canonical reverse spelling. Never pass a spelling
+index or the forward input to the inverse decoder.
+
+Retain all attempts. `phrase_order_preserved` checks repetitions
+and sequence. Adding “not” can preserve both. `wording_preserved`
+checks the term's rendering against the text of that one prediction.
+Neither check establishes a legally correct reading. Replaying numbered
+predictions in `_clause_module` requires `compact=True` and an explicit
+`numberings` map covering exactly the forecast arms. The reader
+reconstructs the alphabet from each input and checks termination,
+tokens, lexical flags and exact values before sharing a declaration.
+
 ### Distinguish a question from an argument
 
 Use the named `nonmonotonic_defeasible` profile when testing how a
