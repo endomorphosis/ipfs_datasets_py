@@ -6561,7 +6561,8 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
     raw, outputs, derivations = [], [], []
     tokenizer = call["input_receipt"]["tokenizer_contract"]
     bos, eos = tokenizer["bos_token_id"], tokenizer["eos_token_id"]
-    body_token = next(token for token in range(tokenizer["vocab_size"]) if token not in (bos, eos))
+    body_tokens = (token for token in range(tokenizer["vocab_size"]) if token not in (bos, eos))
+    body_token = next(body_tokens)
     observed_outcomes = {
         "complete": ([bos, body_token, eos], None),
         "incomplete": ([bos, body_token], "generation_time_limit_without_eos"),
@@ -6569,15 +6570,17 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
         "invalid": ([bos, body_token, eos], "invalid_complete_norm_json"),
     }
     tokens, reason = observed_outcomes[outcome]
-    for reference in payload["reference_population"]:
+    for index, reference in enumerate(payload["reference_population"]):
         candidate = deepcopy(reference["canonical_ir"]) if outcome == "complete" else None
         if unicode_value and candidate is not None:
             candidate["interpretation_id"] += ":Édition-漢"
         text = (inputs.encode_reviewed_decoder_digest_omitted_target(candidate,
             target_codec="complete-reviewed-norm-digest-omitted-json/v1") if candidate is not None
             else "not-json" if outcome == "invalid" else None)
+        # The completed rows carry distinct texts under one saved tokenizer.
+        row_tokens = [bos, next(body_tokens), eos] if outcome == "complete" and index else list(tokens)
         raw.append({"id": reference["id"], "unit_id": reference["unit_id"], "outcome": outcome,
-            "candidate": candidate, "generated_token_ids": list(tokens), "generated_text": text,
+            "candidate": candidate, "generated_token_ids": row_tokens, "generated_text": text,
             "reason": reason})
         outputs.append({"id": reference["id"], "outcome": outcome, "candidate": candidate})
         derivations.append({"id": reference["id"], "outcome": outcome,
