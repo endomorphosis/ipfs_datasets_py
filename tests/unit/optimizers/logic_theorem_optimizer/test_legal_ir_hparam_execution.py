@@ -561,3 +561,34 @@ def test_validation_canary_indices_are_pinned_separately_from_training_seed() ->
     )
     assert _configured_validation_canary_indices(args) == (11, 29, 41)
     assert args.sampling_seed == "999"
+
+
+@pytest.mark.parametrize("selection", ["invoking-python", "checkout-python", "explicit"])
+def test_hparam_cli_selects_trial_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selection: str,
+) -> None:
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_hparam_execution as execution
+
+    args = ["--run-id", "python-selection", "--repo-root", str(tmp_path)]
+    expected = Path(sys.executable)
+    if selection == "checkout-python":
+        expected = tmp_path / ".venv-cuda" / "bin" / "python"
+        expected.parent.mkdir(parents=True)
+        expected.touch(mode=0o755)
+    elif selection == "explicit":
+        expected = tmp_path / "configured-python"
+        # Keep explicit selection ahead of an available checkout interpreter.
+        checkout_python = tmp_path / ".venv-cuda" / "bin" / "python"
+        checkout_python.parent.mkdir(parents=True)
+        checkout_python.touch(mode=0o755)
+        args.extend(["--python", str(expected)])
+
+    observed = []
+
+    def execute(**kwargs):
+        observed.append(kwargs["python"])
+        return {"run_id": kwargs["run_id"], "promotion_eligible": True, "report_sha256": "fixture"}
+
+    monkeypatch.setattr(execution, "execute_search", execute)
+    assert main(args) == 0
+    assert observed == [expected]
