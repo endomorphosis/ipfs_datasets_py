@@ -120,4 +120,72 @@ theorem remembers_effect (m : Mind W Agent) (a : Agent) (d : Evolution h)
       (knows m a (nextAt (h.holdsAt f))) :=
   box_mono _ (after_initiation d e f)
 
+/-- The open-interval query used by CEC/native/event_calculus.py. -/
+def clipped (history : History W Event Fluent) (f : Fluent) (w : W) (s t : Nat) : Prop :=
+  ∃ j, s < j ∧ j < t ∧ Stops history f w j
+
+def supported (history : History W Event Fluent) (f : Fluent) : Claim W := fun w t =>
+  (history.holdsAt f w 0 ∧ ¬ clipped history f w 0 t) ∨
+  ∃ s, s < t ∧ Starts history f w s ∧ ¬ clipped history f w s t
+
+theorem holds_supported (d : Evolution h) (f : Fluent) (w : W) (t : Nat) :
+    h.holdsAt f w t → supported h f w t := by
+  induction t with
+  | zero => exact fun initial => Or.inl ⟨initial, fun ⟨j, _, lt, _⟩ => Nat.not_lt_zero j lt⟩
+  | succ t ih =>
+    intro fact
+    cases (d.successor f w t).mp fact with
+    | inl start =>
+      refine Or.inr ⟨t, Nat.lt_succ_self t, start, ?_⟩
+      rintro ⟨j, lo, hi, _⟩
+      exact Nat.not_lt_of_ge (Nat.le_of_lt_succ hi) lo
+    | inr keep =>
+      have extend : ∀ s, ¬ clipped h f w s t → ¬ clipped h f w s (t+1) := by
+        rintro s no ⟨j, lo, hi, stop⟩
+        cases Nat.lt_or_ge j t with
+        | inl lt => exact no ⟨j, lo, lt, stop⟩
+        | inr ge =>
+          have eq := Nat.le_antisymm (Nat.le_of_lt_succ hi) ge
+          exact keep.2 (eq ▸ stop)
+      cases ih keep.1 with
+      | inl initial => exact Or.inl ⟨initial.1, extend 0 initial.2⟩
+      | inr prior =>
+        obtain ⟨s, lt, start, no⟩ := prior
+        exact Or.inr ⟨s, Nat.lt_succ_of_lt lt, start, extend s no⟩
+
+/-- Successor dynamics and the strict clipping query agree if initial support
+    cannot be cancelled at instant zero. Later termination can block an older
+    support, while a new initiation still supplies its own witness. -/
+theorem clipping_agreement (d : Evolution h) (f : Fluent) (w : W) (t : Nat)
+    (initial : h.holdsAt f w 0 → ¬ Stops h f w 0) :
+    h.holdsAt f w t ↔ supported h f w t := by
+  refine ⟨holds_supported d f w t, ?_⟩
+  rintro (⟨first, no⟩ | ⟨s, lt, start, no⟩)
+  · apply inertia d first (Nat.zero_le t)
+    intro j _ hi stop
+    cases j with
+    | zero => exact initial first stop
+    | succ j => exact no ⟨j+1, Nat.zero_lt_succ j, hi, stop⟩
+  · have post := (d.successor f w s).mpr (.inl start)
+    exact inertia d post lt (fun j lo hi stop => no ⟨j, lo, hi, stop⟩)
+
+def expiresAtOrigin : History Unit Unit Unit where
+  happens := fun _ _ t => t = 0
+  initiates := fun _ _ _ _ => False
+  terminates := fun _ _ _ _ => True
+  holdsAt := fun _ _ t => t = 0
+
+theorem zero_boundary : Evolution expiresAtOrigin ∧ supported expiresAtOrigin () () 1 ∧
+    ¬ expiresAtOrigin.holdsAt () () 1 := by
+  refine ⟨⟨fun _ _ _ ⟨_, _, bad⟩ => bad.elim, ?_⟩, Or.inl ⟨rfl, ?_⟩, fun eq => Nat.noConfusion (show 1 = 0 from eq)⟩
+  · intro f w t
+    constructor
+    · intro h
+      exact Nat.noConfusion (show t+1 = 0 from h)
+    · rintro (⟨_, _, bad⟩ | ⟨eq, no⟩)
+      · exact bad.elim
+      · exact (no ⟨(), eq, True.intro⟩).elim
+  · rintro ⟨j, lo, hi, _⟩
+    exact Nat.not_lt_of_ge (Nat.le_of_lt_succ hi) lo
+
 end IPFSLogic.DCEC

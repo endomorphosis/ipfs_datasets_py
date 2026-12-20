@@ -3836,3 +3836,143 @@ def test_native_independent_report_cells_and_counterexample(change):
         assert before in text
         text = text.replace(before, after, 1)
     _native_comparison(r, text, change == "original", 70)
+
+
+def test_lean_logic_library_is_closed_over_tracked_sources():
+    import tomllib
+    files = gate.lean_logic_sources()
+    assert {"IPFSLogic.lean", "Tests/Axioms.lean", "IPFSLogic/USCode/Notice.lean",
+            "IPFSLogic/TDFOL.lean", "lakefile.toml", "lean-toolchain"} <= files.keys()
+    assert files["lean-toolchain"].strip() == TOOLCHAIN
+    assert "require" not in tomllib.loads(files["lakefile.toml"])
+    assert "#print axioms" in files["Tests/Axioms.lean"]
+    for name, body in files.items():
+        assert (Path(gate.__file__).parent / "lean" / name).read_bytes() == body.encode()
+        if name.endswith(".lean"):
+            for line in body.splitlines():
+                if line.startswith("import "):
+                    assert line[7:].replace(".", "/") + ".lean" in files
+                assert not line.strip().startswith(("axiom ", "unsafe ", "sorry", "admit", "partial def "))
+    files["IPFSLogic.lean"] = "axiom anything : False\n"
+    assert "anything" not in gate.lean_logic_sources()["IPFSLogic.lean"]
+
+
+@pytest.mark.parametrize("edit", ["truncate", "replace", "symlink", "missing"])
+def test_lean_logic_library_refuses_drift(edit, tmp_path, monkeypatch):
+    files = gate.lean_logic_sources()
+    for name, body in files.items():
+        path = tmp_path / "lean" / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_bytes(body.encode())
+    import importlib.util
+    import sys
+
+    owner = tmp_path / "legal_source_family_lake.py"
+    owner.write_bytes(Path(gate.__file__).read_bytes())
+    spec = importlib.util.spec_from_file_location(gate.__package__ + "._isolated_library", owner)
+    local = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, local)
+    spec.loader.exec_module(local)
+    assert local.lean_logic_sources() == files
+    module = tmp_path / "lean" / "IPFSLogic" / "TDFOL.lean"
+    raw = module.read_bytes()
+    module.unlink()
+    if edit == "truncate":
+        module.write_bytes(raw[:-1])
+    if edit == "replace":
+        module.write_bytes(b" " + raw[1:])
+    if edit == "symlink":
+        (tmp_path / "alias").write_bytes(raw)
+        module.symlink_to(tmp_path / "alias")
+    with pytest.raises(ValueError, match="Lean logic"):
+        local.lean_logic_sources()
+
+
+def test_lean_logic_library_covers_theorem_queries_and_packaging():
+    import re
+    import tomllib
+
+    sources = gate.lean_logic_sources()
+    root = Path(gate.__file__).resolve().parents[3]
+    expected = set()
+    for path, body in sources.items():
+        if not path.startswith("IPFSLogic/"):
+            continue
+        scope = []
+        for line in body.splitlines():
+            match = re.fullmatch(r"namespace (\S+)", line)
+            if match:
+                scope.append(match[1])
+            if line.startswith("end "):
+                assert line.split()[1] == scope.pop()
+            declared = re.match(r"theorem (\S+)", line)
+            if declared:
+                symbol = ".".join([*scope, declared[1]])
+                assert symbol not in expected
+                expected.add(symbol)
+        assert not scope
+    queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
+               if line.startswith("#print axioms ")]
+    assert len(queries) == len(set(queries)) >= 144 and expected <= set(queries)
+    patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
+    dist = (root / "MANIFEST.in").read_text().splitlines()
+    setup = (root / "setup.py").read_text().splitlines()
+    files = set()
+    for pattern in patterns["ipfs_datasets_py"]:
+        if not pattern.startswith("logic/autoformal/lean/"):
+            continue
+        assert f"include ipfs_datasets_py/{pattern}" in dist
+        assert any(line.strip() == f'"{pattern}",' for line in setup)
+        files.update(p.relative_to(root / "ipfs_datasets_py/logic/autoformal/lean").as_posix()
+                     for p in (root / "ipfs_datasets_py").glob(pattern))
+    assert set(sources) <= files
+    assert {path for path in files if path.startswith("IPFSLogic")} == set(sources) - {
+        "lean-toolchain", "lakefile.toml", "Tests/Axioms.lean"}
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("module,old,new", [
+    ("", "", ""),
+    ("USCode/Notice", "(.there .here)", ".here"),
+    ("TDFOL", "offset ≤ n ∧ p w", "offset < n ∧ p w"),
+    ("DCEC", "s < j ∧ j < t", "s < j ∧ j ≤ t"),
+    ("Actions", "a s s' ∨ unchanged", "a s s' ∧ unchanged"),
+    ("Datalog", "⟨5, [4]⟩", "⟨5, []⟩"),
+    ("FrameLogic", "| .field x k y => m.contains x k y", "| .field x k y => m.value x k = some y"),
+])
+def test_lean_logic_library_native_checks(module, old, new):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    files = gate.lean_logic_sources()
+    if module:
+        path = f"IPFSLogic/{module}.lean"
+        assert files[path].count(old) == 1
+        files[path] = files[path].replace(old, new)
+    # A build banner for Tests.Axioms would itself look like a dependency
+    # observation. Keep the exact source and give it a neutral build target.
+    files["ProofAudit.lean"] = files.pop("Tests/Axioms.lean")
+    files["lakefile.toml"] += '\n[[lean_lib]]\nname = "ProofAudit"\n'
+    executable, binaries, _ = gate.shared._installed_toolchain(
+        Path(os.environ["LEGAL_SOURCE_FAMILY_NATIVE_LAKE"]), TOOLCHAIN, admitted_probe_memory_bytes=768 << 20)
+    result = ResourceAdmittedToolRunner().run(process.ToolRunRequest(
+        argv=(str(executable), "build", "ProofAudit"), input_files=files, output_paths=tuple(files),
+        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
+            max_output_bytes=262144, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20)))
+    assert result.native_lifecycle is not None, result.error
+    assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
+    assert result.workspace_cleaned and not result.output_truncated and not result.timed_out
+    assert not result.resource_exhausted and not result.cancelled and not result.unavailable
+    assert result.output_files == {name: body.encode() for name, body in files.items()}
+    assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
+    if module:
+        assert not result.ok and result.returncode == 1
+        assert "error: " + path + ":" in result.stdout + result.stderr
+        return
+    assert result.ok, result.stdout + result.stderr
+    source = "ProofAudit.lean"
+    goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
+    observed, problems, clean = corpus._empty_axiom_observations(
+        result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
+    assert clean and not problems and len(observed) == len(goals) >= 144, (problems, result.stdout, result.stderr)

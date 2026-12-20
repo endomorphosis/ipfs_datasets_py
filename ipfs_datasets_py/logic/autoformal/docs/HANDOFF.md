@@ -1,5 +1,19 @@
 # Current handoff
 
+## Check a duty through all five initial Lean families
+
+The [guarded notice example](guides/uscode_source_coordinates.md#check-a-guarded-notice-across-the-five-families)
+joins a checked positive Datalog answer, a frame signature, sorted TDFOL,
+DCEC and a visible TLA action. The result concerns an ideal behavior.
+The discrete event query and successor rule have a proved boundary at
+time zero. Absence before Datalog closure stays unknown.
+
+Lean 4.34.1 reported empty dependencies for all 144 selected declarations,
+including 98 from the first library. The original project built and six
+deliberate changes failed in their owning modules. The Python loader
+only transports pinned bytes. No real notice, time unit, official
+interpretation, compliance finding or training authorization was supplied.
+
 ## Import the five initial logic families in Lean
 
 [IPFSLogic](../lean/IPFSLogic.lean) supplies initial TDFOL, DCEC, frame,

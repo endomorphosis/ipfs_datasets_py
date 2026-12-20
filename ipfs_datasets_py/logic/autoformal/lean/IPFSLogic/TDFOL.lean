@@ -132,4 +132,76 @@ theorem duty_without_compliance :
     Serial r ∧ box r p false 0 ∧ ¬p false 0 :=
   ⟨fun _ _ => ⟨true, rfl⟩, fun _ h => h, fun h => Bool.noConfusion h⟩
 
+/-- Expand an inclusive discrete deadline into the existing temporal syntax.
+    The deadline counts transitions from the current time. Zero means now. -/
+def within (p : Formula L Γ) : Nat → Formula L Γ
+  | 0 => p
+  | n+1 => .binary .either p (.unary .next (within p n))
+
+def byTime (n : Nat) (p : Claim W) : Claim W :=
+  fun w t => ∃ offset, offset ≤ n ∧ p w (t+offset)
+
+theorem within_iff (m : Model L W) (v : Values m.domain Γ) (p : Formula L Γ)
+    (n : Nat) (w : W) (t : Nat) :
+    holds m v (within p n) w t ↔ byTime n (holds m v p) w t := by
+  induction n generalizing t with
+  | zero =>
+    constructor
+    · exact fun h => ⟨0, Nat.le_refl _, h⟩
+    · rintro ⟨i, hi, h⟩
+      cases Nat.eq_zero_of_le_zero hi
+      exact h
+  | succ n ih =>
+    constructor
+    · rintro (now | later)
+      · exact ⟨0, Nat.zero_le _, now⟩
+      · obtain ⟨i, hi, atNext⟩ := (ih (t+1)).mp later
+        refine ⟨i+1, Nat.succ_le_succ hi, ?_⟩
+        rw [Nat.succ_add] at atNext
+        exact atNext
+    · rintro ⟨i, hi, hit⟩
+      cases i with
+      | zero => exact Or.inl hit
+      | succ i =>
+        refine Or.inr ((ih (t+1)).mpr ⟨i, Nat.le_of_succ_le_succ hi, ?_⟩)
+        rw [Nat.succ_add]
+        exact hit
+
+theorem deadline_endpoint :
+    let event : Claim Unit := fun _ j => j = 8
+    byTime 3 event () 5 ∧ ¬ byTime 2 event () 5 := by
+  intro event
+  refine ⟨⟨3, Nat.le_refl _, rfl⟩, ?_⟩
+  rintro ⟨i, hi, h⟩
+  have low : 8 ≤ 7 := (show 5 + i = 8 from h) ▸ Nat.add_le_add_left hi 5
+  exact (by decide : ¬ (8 ≤ 7)) low
+
+def guarded (op : Unary) (condition exception body : Formula L Γ) : Formula L Γ :=
+  .binary .implies condition (.binary .implies (.unary .negate exception) (.unary op body))
+
+theorem obligation_forall (m : Model L W) (v : Values m.domain Γ)
+    (p : Formula L (k :: Γ)) (w : W) (t : Nat) :
+    holds m v (.unary .obligatory (.all k p)) w t ↔
+      holds m v (.all k (.unary .obligatory p)) w t :=
+  ⟨fun h x u hu => h u hu x, fun h u hu x => h x u hu⟩
+
+/-- A permitted witness for each party need not be a single permitted joint action. -/
+theorem permission_quantifier_scope :
+    let r : Access Bool := fun _ _ _ => True
+    (∀ a : Bool, diamond r (fun v _ => v = a) true 0) ∧
+    ¬ diamond r (fun v _ => ∀ a : Bool, v = a) true 0 := by
+  intro _
+  refine ⟨fun a => ⟨a, True.intro, rfl⟩, ?_⟩
+  rintro ⟨_, _, agreed⟩
+  exact Bool.false_ne_true ((agreed false).symm.trans (agreed true))
+
+theorem exception_scope :
+    let ideals : Access Bool := fun _ _ v => v = true
+    let waived : Claim Bool := fun v _ => v = false
+    let act : Claim Bool := fun _ _ => False
+    impl (neg waived) (box ideals act) false 0 ∧
+    ¬ box ideals (impl (neg waived) act) false 0 := by
+  intro _ _ _
+  exact ⟨fun h => (h rfl).elim, fun h => h true rfl (by decide : true ≠ false)⟩
+
 end IPFSLogic.TDFOL

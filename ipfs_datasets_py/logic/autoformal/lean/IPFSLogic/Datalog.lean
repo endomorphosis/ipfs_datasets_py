@@ -176,4 +176,75 @@ theorem no_unsupported_cycle (x : A) :
     | head => exact hs x (.head _)
     | tail _ rem => cases rem
 
+/-- Check closure without relying on list order, uniqueness or an extra run. -/
+def closes (db : List A) : List (Rule A) → Bool
+  | [] => true
+  | r :: rs =>
+    if ready db r.body = true then
+      if r.head ∈ db then closes db rs else false
+    else closes db rs
+
+theorem checked_closed (rs : List (Rule A)) (db : List A) (ok : closes db rs = true) :
+    Closed rs (fun x => x ∈ db) := by
+  induction rs with
+  | nil => intro r hr; cases hr
+  | cons r rest ih =>
+    have first : ready db r.body = true → r.head ∈ db := by
+      intro sat
+      unfold closes at ok
+      split at ok
+      · split at ok
+        · assumption
+        · contradiction
+      · contradiction
+    have tail : closes db rest = true := by
+      unfold closes at ok
+      split at ok
+      · split at ok
+        · exact ok
+        · contradiction
+      · exact ok
+    intro a ha body
+    cases ha with
+    | head => exact first (ready_of_all body)
+    | tail _ hr => exact ih tail _ hr body
+
+theorem exact_if_closed (n : Nat) (ok : closes (run rules base n) rules = true) (x : A) :
+    x ∈ run rules base n ↔ Derives base rules x :=
+  ⟨run_sound n x, least (run_extends n) (checked_closed _ _ ok)⟩
+
+/-- False is returned only when a checked closed database omits the query.
+    Lack of fuel is distinct from refutation. -/
+def query (rs : List (Rule A)) (facts : List A) (n : Nat) (x : A) : Option Bool :=
+  let db := run rs facts n
+  if x ∈ db then some true else if closes db rs then some false else none
+
+theorem positive_sound {n : Nat} {x : A} (answer : query rules base n x = some true) :
+    Derives base rules x := by
+  unfold query at answer
+  dsimp only at answer
+  split at answer
+  · exact run_sound n x (by assumption)
+  · split at answer <;> contradiction
+
+theorem negative_sound {n : Nat} {x : A} (answer : query rules base n x = some false) :
+    ¬ Derives base rules x := by
+  unfold query at answer
+  dsimp only at answer
+  split at answer
+  · contradiction
+  · rename_i absent
+    split at answer
+    · rename_i ok
+      exact fun proof => absent ((exact_if_closed n ok x).mpr proof)
+    · contradiction
+
+def cyclicTest : List (Rule Nat) := [⟨2, [1]⟩, ⟨3, [1,2]⟩, ⟨4, [5]⟩, ⟨5, [4]⟩]
+
+theorem bounded_answers :
+    query cyclicTest [1] 1 3 = none ∧ query cyclicTest [1] 2 3 = some true ∧
+    query cyclicTest [1] 2 4 = some false := ⟨rfl, rfl, rfl⟩
+
+theorem unsupported_pair : ¬ Derives [1] cyclicTest 4 := negative_sound bounded_answers.2.2
+
 end IPFSLogic.Datalog

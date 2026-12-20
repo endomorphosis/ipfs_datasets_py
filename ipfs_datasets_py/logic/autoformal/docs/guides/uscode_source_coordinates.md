@@ -57,6 +57,44 @@ round trip nor a kernel check authenticates a passage, certifies legal
 meaning or approves it as a training target. These checks establish no
 held-out accuracy or equivalence with the complete Python implementations.
 
+## Check a guarded notice across the five families
+
+[Notice.lean](../../lean/IPFSLogic/USCode/Notice.lean) is a schematic
+example. In `due_transition`, the query has to establish the recipient,
+applicability and explicit nonexemption for the same party and document.
+The frame signature types the recipient. A temporal deontic rule gives
+a bounded duty. The DCEC interpretation must preserve both the events
+and the ideal histories. The action must change the selected TLA view.
+The conclusion concerns a visible transition in an **ideal** behavior.
+It leaves actual delivery, statutory applicability and the time unit open.
+
+`TDFOL.within p n` uses disjunction and next. `within_iff` proves it
+includes exactly offsets zero through `n`. An offset of zero means now.
+The library also checks why distributing permission over parties or
+moving an exception inside the ideal-world operator can change meaning.
+
+`DCEC.clipping_agreement` relates the strictly open interval in the CEC
+history query to the successor rule. The two agree under `Evolution` if
+an initially supported fluent cannot stop at time zero. In
+`zero_boundary`, that premise fails and the queries disagree at time one.
+Keep the two policies explicit.
+
+`Datalog.query rules facts rounds atom` returns `some true` with a
+derivable answer, `some false` for absence after checked closure, and
+`none` for unresolved absence. The last two results never supply a
+statutory exception or its negation. The proofs use the same
+`Datalog.run` as the fiscal example.
+
+The local checks above also cover these declarations.
+`legal_source_family_lake.lean_logic_sources()` returns an independent
+snapshot of the pinned library, toolchain file, Lake manifest source and
+axiom queries. It accepts no caller-supplied programs. In the isolated
+build check, the audit source is byte-identical under the name
+`ProofAudit.lean` so the Lake progress line for a module named
+`Tests.Axioms` cannot be mistaken for a dependency report.
+Existing emitted projects and their historical receipts retain their
+original inputs.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
