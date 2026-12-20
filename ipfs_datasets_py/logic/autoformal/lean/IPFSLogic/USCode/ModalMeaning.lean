@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.Modal
+import IPFSLogic.Instantiation
 import IPFSLogic.USCode.Modality
 import IPFSLogic.USCode.StatusMeaning
 
@@ -182,5 +183,75 @@ theorem emptyClass {e : Reading W} {r : Packet} (k : Sense)
   unfold content
   rw [b]
   exact fun x h => False.elim (none x h)
+
+/-- For this concrete legal language, every symbol is a rigid name
+    and every predicate looks up at most one object. -/
+theorem extensional_model (e : Reading W) : TDFOL.Extensional (model e) where
+  symbol := by
+    intro args k f xs ys _
+    cases f
+    rfl
+  atom := by
+    intro args p xs ys h w t
+    cases p with
+    | applicable | fiscalWording => exact Iff.rfl
+    | inClass s =>
+      change e.inClass s (xs _ .here) w t ↔ e.inClass s (ys _ .here) w t
+      rw [h]
+    | statusOf att s =>
+      change e.statusOf att s (xs _ .here) w t ↔ e.statusOf att s (ys _ .here) w t
+      rw [h]
+    | acts s =>
+      change e.acts s (xs _ .here) w t ↔ e.acts s (ys _ .here) w t
+      rw [h]
+
+def conditionalBody (p : Proposal) : Formula language [.object] :=
+  let x : Term language [.object] .object := .var .here
+  .binary .implies (applyOne (.inClass p.packet.actor) x)
+    (form x p.packet.actionPhrase p.sense)
+
+def named (key : Text) : Term language [] .object :=
+  .app (args := []) (Status.Name.referent key) empty
+
+/-- A syntactic consequence of a quantified proposal. Both the
+    applicability and the actor-class check stay inside the result. -/
+def forName (p : Proposal) (key : Text) : Sentence language :=
+  .binary .implies (.atom (args := []) (Status.Atom.applicable (context p.packet)) empty)
+    (TDFOL.replaceAll (TDFOL.plug (named key)) (conditionalBody p))
+
+theorem consequence (p : Proposal) (key : Text) (e : Reading W)
+    (distributed : p.packet.binder.quantifies = true) :
+    Entails (holds (model e) empty p.formula) (holds (model e) empty (forName p key)) := by
+  intro w t h active
+  have hcore : holds (model e) empty (core p.packet p.sense) w t := h active
+  unfold core at hcore
+  rw [distributed] at hcore
+  exact specialize_all (extensional_model e) empty (conditionalBody p) (named key) w t hcore
+
+theorem forName_exact (p : Proposal) (key : Text) (e : Reading W) (w : W) (t : Nat) :
+    holds (model e) empty (forName p key) w t ↔
+    (e.applicable (context p.packet) w t →
+     e.inClass p.packet.actor (e.referent key) w t →
+     effect e (e.referent key) p.packet.actionPhrase p.sense w t) := by
+  have h := TDFOL.substitution (extensional_model e)
+    (plug_matches (m := model e) (named key) empty) (conditionalBody p) w t
+  constructor
+  · intro f active member
+    have g := (h.mp (f active)) member
+    exact (effect_exact e (extend empty (e.referent key)) (.var .here)
+      p.packet.actionPhrase p.sense) ▸ g
+  · intro f active
+    apply h.mpr
+    intro member
+    exact Eq.mpr (congrArg (fun c : Claim W => c w t)
+      (effect_exact e (extend empty (e.referent key)) (.var .here)
+        p.packet.actionPhrase p.sense)) (f active member)
+
+theorem forName_in_dcec (p : Proposal) (key : Text) (e : Reading W)
+    (distributed : p.packet.binder.quantifies = true) :
+    Entails (DCEC.denotes (extensionForProof (model e)) empty (DCEC.embed p.formula))
+      (DCEC.denotes (extensionForProof (model e)) empty (DCEC.embed (forName p key))) :=
+  fun w t h => (DCEC.semantics _ _ _ w t).mpr
+    (consequence p key e distributed w t ((DCEC.semantics _ _ _ w t).mp h))
 
 end IPFSLogic.USCode.Modal
