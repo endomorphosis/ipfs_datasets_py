@@ -59,3 +59,4 @@ import IPFSLogic.Instantiation
 import IPFSLogic.USCode.Cognition
 import IPFSLogic.USCode.Mental
 import IPFSLogic.USCode.MentalMeaning
+import IPFSLogic.USCode.Designation

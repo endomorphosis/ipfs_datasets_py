@@ -1,5 +1,18 @@
 # Current handoff
 
+## Check naming clauses through frame logic and TDFOL
+
+[The Lean naming grammar](guides/uscode_source_coordinates.md#distinguish-naming-from-knowledge)
+recovered 28 normalized blocks from their N1 terms. One block with
+additional context and reference flags stayed out of generation.
+Four generated modules covering 27 candidates compiled under Lean
+4.34.1. All 243 named declarations had empty axiom reports. Per example,
+both inversion and the frame theorem quantify over four possible readings.
+The three full library runs each checked 1,140 declarations. The official
+source flags remain open. No legal choice, proof reward or eligibility
+follows from matching text. Preserve this separation when comparing
+a learned choice of construction with a deterministic parser.
+
 ## Recover a mental condition from a DCEC expression
 
 [The conditional C1 reading](guides/uscode_source_coordinates.md#check-the-conditional-duty-and-invert-the-expression)
