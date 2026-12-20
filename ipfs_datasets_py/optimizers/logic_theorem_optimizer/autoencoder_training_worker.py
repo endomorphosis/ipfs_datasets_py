@@ -2775,8 +2775,7 @@ def _execute_training_job(spec: TrainingJobSpec, *, trainer: Callable[..., Mappi
             reviewed_runtime.execution_guard()
         elif reviewed_runtime is not None and (
                 (type(reviewed_runtime.backend) is TorchReviewedDecoderBackend
-                 and (reviewed_runtime.backend._optimizer_state_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
-                      or getattr(reviewed_runtime.backend, "_loaded_smollm2_config", False)))
+                 and reviewed_runtime.backend._requires_smollm2_cuda())
                 or any(asset.sha256 == _REVIEWED_SMOLLM2_135M_CONFIG_SHA256 for asset in spec.backend_artifacts)):
             # Generic Llama loading can restore the same pinned model configuration.
             # Apply the device requirement at training dispatch for either loader.
@@ -3598,6 +3597,30 @@ def _admit_reviewed_smollm2_cuda_device(torch, budget, expected_uuid):
     return identity, observation
 
 
+def _is_smollm2_configuration(config):
+    if getattr(config, "model_type", None) != "llama":
+        return False
+    name = getattr(config, "name_or_path", "")
+    if isinstance(name, str) and re.fullmatch(
+            r"smollm2-(?:135m|360m|1\.7b)(?:-instruct)?", name.rstrip("/").rsplit("/", 1)[-1], re.IGNORECASE):
+        return True
+    # These published Llama dimensions survive config reserialization and
+    # relocation, even when Transformers has no original model ID.
+    dimensions = (
+        getattr(config, "hidden_size", None),
+        getattr(config, "intermediate_size", None),
+        getattr(config, "num_hidden_layers", None),
+        getattr(config, "num_attention_heads", None),
+        getattr(config, "num_key_value_heads", None),
+        getattr(config, "vocab_size", None),
+    )
+    return dimensions in (
+        (576, 1536, 30, 9, 3, 49152),
+        (960, 2560, 32, 15, 5, 49152),
+        (2048, 8192, 24, 32, 32, 49152),
+    )
+
+
 class TorchReviewedDecoderBackend:
     """Normal teacher-forced Torch updates for an injected pretrained model.
 
@@ -3658,6 +3681,13 @@ class TorchReviewedDecoderBackend:
         self._tokenizer_pipeline_contract_raw = None
         self._loaded_smollm2_config = False
         self._smollm2_execution_guard = None
+
+    def _requires_smollm2_cuda(self):
+        return (
+            self._optimizer_state_profile in _REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES
+            or getattr(self, "_loaded_smollm2_config", False)
+            or _is_smollm2_configuration(getattr(getattr(self, "model", None), "config", None))
+        )
 
     def _assert_target_codec_profile(self):
         if (type(self.target_codec) is not str or self.target_codec not in {
@@ -4456,7 +4486,7 @@ class TorchReviewedDecoderBackend:
 
     def train_batch(self, records):
         smollm2_guard = None
-        if self._optimizer_state_profile in _REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES or self._loaded_smollm2_config:
+        if self._requires_smollm2_cuda():
             smollm2_guard = self._smollm2_execution_guard
             if (self._optimizer_state_profile != REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
                     or not callable(smollm2_guard)):

@@ -6160,6 +6160,7 @@ def test_reviewed_smollm2_cuda_admission_requires_open_budget_before_device_quer
     ("cuda", None), ("unrelated_cpu", None), ("crossed_job", "exact V5 loader scope"),
     ("smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("smollm2_config_cpu", "SmolLM2 training requires its managed CUDA profile"),
+    ("injected_smollm2_cpu", "SmolLM2 training requires its managed CUDA profile"),
     ("missing_uuid", "selected GPU UUID"), ("changed_visibility", "managed SmolLM2 CUDA device selection changed"),
 ])
 def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_path, monkeypatch, case, diagnostic):
@@ -6185,6 +6186,11 @@ def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_pa
     backend = object.__new__(worker.TorchReviewedDecoderBackend)
     backend._optimizer_state_profile = profile
     backend._cuda_device_uuid = None if case == "missing_uuid" else uuid
+    if case == "injected_smollm2_cpu":
+        from types import SimpleNamespace
+
+        backend.model = SimpleNamespace(config=SimpleNamespace(
+            model_type="llama", name_or_path="HuggingFaceTB/SmolLM2-135M"))
     runtime = object.__new__(worker.ReviewedDecoderRuntime)
     events = []
     object.__setattr__(runtime, "backend", backend)
@@ -6242,6 +6248,32 @@ def test_reviewed_smollm2_direct_training_checks_the_live_loader_scope(case, mon
         with pytest.raises(worker.TrainingJobValidationError, match=message):
             backend.train_batch([])
         assert events == (["guard"] if case == "cuda_revoked" else [])
+
+
+@pytest.mark.parametrize(("shape", "name"), [
+    ((576, 1536, 30, 9, 3, 49152), ""),
+    ((960, 2560, 32, 15, 5, 49152), ""),
+    ((2048, 8192, 24, 32, 32, 49152), ""),
+    ((576, 1536, 30, 9, 3, 49153), "HuggingFaceTB/SmolLM2-135M-Instruct"),
+])
+def test_reviewed_injected_smollm2_requires_managed_cuda_before_training(monkeypatch, shape, name):
+    from types import SimpleNamespace
+
+    _, fixture, records = _torch_reviewed_backend_fixture("causal_lm")
+    fields = ("hidden_size", "intermediate_size", "num_hidden_layers",
+              "num_attention_heads", "num_key_value_heads", "vocab_size")
+    # Represent an injected configuration after local reserialization or loading
+    # from a renamed directory. No model weight files or config digests are used.
+    backend = worker.TorchReviewedDecoderBackend(
+        fixture.model, fixture.optimizer, fixture.tokenizer, architecture="causal_lm",
+        max_sequence_tokens=8192, pretrained=True)
+    backend.model.config = SimpleNamespace(model_type="llama", name_or_path=name,
+        **dict(zip(fields, shape)))
+    monkeypatch.setattr(backend, "_torch", lambda: pytest.fail("unmanaged SmolLM2 reached model work"))
+
+    with pytest.raises(worker.TrainingJobValidationError, match="SmolLM2 training requires its managed CUDA loader"):
+        backend.train_batch(records)
+    assert backend._optimizer_steps == 0 and not backend.model.calls and not backend.optimizer.state
 
 
 def test_reviewed_smollm2_direct_training_rechecks_live_scope_before_update(monkeypatch):

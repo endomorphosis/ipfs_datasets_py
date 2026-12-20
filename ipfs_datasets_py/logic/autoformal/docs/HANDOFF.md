@@ -16543,3 +16543,13 @@ The ranked comparison is retained under SHA-256
 `d0bbd23e5e44a0eefe7fde49695bf162c4e81bb0f68b459a48059fee77ddd568`.
 Independent pair review, relevance judgments and learned alignment
 remain open. The six case identities and holdout assignments are fixed.
+
+### Require CUDA for injected SmolLM2 training
+
+The generic reviewed backend now recognizes an injected SmolLM2 from its
+live model configuration, including the upstream Llama dimensions when the
+model ID is empty. Both the job dispatcher and direct training use the same
+classification. SmolLM2 updates require the existing managed CUDA loader,
+its selected GPU and a live resource reservation. The supported managed
+training profile remains the pinned 135M model. CPU checkpoint loading and
+inference remain available.
