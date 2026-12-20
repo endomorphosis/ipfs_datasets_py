@@ -727,6 +727,60 @@ current proof checks and 534,456 refusals of earlier proofs. The native command
 reproduced all 5,586 complete controls and refused 36 malformed tables.
 These are hypothetical changes under fixed identity assumptions.
 
+## Write a quantified cognitive rule in Lean
+
+[IPFSLogic.DCEC](../../lean/IPFSLogic/DCECFormula.lean) now accepts
+typed formulas. A term of sort `.agent` tells us whose belief or duty
+we are discussing. An event and a fluent have sorts `.event` and
+`.state`. Quantifiers and rigid terms use the same typed variable
+positions as TDFOL. For example, the following is a theorem in the
+Lean project.
+
+```lean
+import IPFSLogic.DCECFormula
+open IPFSLogic TDFOL DCEC
+
+example {L : Signature} {W : Type} (m : Scenario L W)
+    (steps : Evolution m.history) :
+    Valid (denotes m empty (notification L)) :=
+  notification_valid m steps
+```
+
+For every time, event, fluent and agent, if the agent knows the
+event occurred and initiated the fluent, the agent knows the fluent
+holds at the next step. The explicit time is selected through
+`Scenario.clock`. Knowledge ranges over alternatives at the selected
+time. It may differ from knowledge at the next step. Termination
+has a separate rule, `learns_termination`.
+
+The expression language supports belief, knowledge, intention, desire
+and goal. Ordinary O, P and F use the common ideal relation. The
+`norm` constructor takes a bearer and uses that agent's ideals.
+Supererogation, right, liberty, power and immunity have supplied
+interpretations, either general or personal. No permission follows
+from a right without another premise. The temporal operators include
+binary until and since. A time term can anchor an entire expression.
+
+Use `embed` to import a TDFOL formula. Theorems `recover` and
+`semantics` prove exact structural recovery and pointwise equivalence
+under every interpretation, including under binders. `project` back to
+TDFOL is partial. Even a deeply nested cognitive qualifier, personal
+duty, separate position, explicit time or event predicate prevents
+projection. `project_exact` and `projected` prove that any successful
+projection recovers the input and preserves its truth.
+
+The [guarded notice](../../lean/IPFSLogic/USCode/Notice.lean) now has
+a version called `addressed`. Its exemption test stays outside the
+duty, and its deadline applies in the addressee's ideal histories.
+Theorem `uniform` connects this to the original rule when every
+addressee has the common ideals at the time of assessment. An agent
+who knows the rule and its guard knows the resulting duty. The
+`intends_notice` theorem requires the separate `Adopts` premise.
+The examples `knowledge_without_intention` and
+`duty_can_go_unfulfilled` exhibit both gaps. These are reasoning
+rules with explicit hypotheses. They do not establish any person's
+knowledge, obligation or compliance.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
