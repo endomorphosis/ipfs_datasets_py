@@ -15764,3 +15764,41 @@ readback matched, both allocator counters returned to zero, and the lease
 closed. This qualifies that hardware/runtime operation. The SmolLM2 import
 and fit still require the verified combination of this CUDA runtime and the
 Transformers/tokenizers packages that reproduce the frozen configuration.
+
+### Verify the SmolLM2 CUDA import environment and current TRAIN stage
+
+The isolated mixed package environment loaded CUDA Torch 2.13.0+cu130,
+Transformers 5.19.0, tokenizers 0.23.3 and safetensors 0.8.0. A bounded
+CPU-only preflight reproduced the three exact V5 loader asset digests
+before any model weights opened. It verified 2,251 vendor files and
+recorded the mapped native libraries. The selected SDK parent separately
+confirmed the physical GPU UUID and PCI identity through the pinned NVML
+provider. Together these checks qualify the selected package inputs and
+parent device lookup. The existing BF16 GPU probe remains a separate
+capability receipt.
+
+The Source capsule at `09b896a4` contains 264 exact Git roles. The
+tokenizer-only TRAIN A replay reopened the current signed fictional
+source and refreshed the stage to `3e898fa4` with current admission and
+bound-component inputs. All three complete training records retained the
+same `dc9f7cd6` digest, split and source texts and typed targets. The
+selected one-step batch still has all 2,805 causal positions. The Source
+READ closed and all 37 registry bodies rehashed successfully.
+
+The current durable storage binding refused before admission. Its recorded
+temporary pytest root identity differs from the live directory. Outstanding
+storage promises plus the proposed import also exceed physical free space
+under the existing owner rule. The zero-step CUDA import and subsequent
+one-step fit require a compatible approved binding and actual admission.
+The published CPU pair and earlier hardware capability evidence retain
+their original scopes.
+
+The three physical QUERY fixtures were independently resealed for both future
+arms against that TRAIN stage. The complete rows reproduced after exactly
+one authorized change per target, the SHA-256 of the current authenticated
+physical cross-reference map. The retained law bytes, source texts,
+typed expressions and all other target fields matched. The two complete
+history and source-dependency isolation checks passed, and the fixture
+handoff retained a zero evaluation-gold mask. The current cohort preserves
+its own signed provenance. The earlier target-wire refusal and field-delta
+diagnostic remain separate. Managed inference has yet to run for this cohort.
