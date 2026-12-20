@@ -16832,3 +16832,17 @@ independent relevance judgments remain pending.
 The [fixture checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/86f5d36c8a9614b0d99ddd0c9b51628712ecca0a)
 were verified by anonymous download. The workspace decoder validation
 archive retains the matched-run receipts and ranking replay.
+
+## Recovering indexed section text without losing omitted references
+
+The [source coordinates guide](guides/uscode_source_coordinates.md#reversible-section-comparison)
+covers `uscode_uslm.section_projection_witness` and `recover_section_text`.
+The [checked cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/019c8c44bfae9db9d8141b7c952b634fa1c48fec/experiments/20261220-ipfs-uscode-reversible-section-cache-v1)
+includes the two comparison tables and a standalone verifier. It keeps the 137
+ambiguous rows unresolved. Never replace a physical row, create a legal identity
+or transfer text between splits on the strength of this comparison.
+
+All 501 local reader cases passed, including the 36 that failed before the change.
+The 23 checked Lean statements cover reversible character edits and the observed
+section counts. An independent House source supplies the missing text. Keep it
+separate from decoder output when measuring round-trip reconstruction loss.

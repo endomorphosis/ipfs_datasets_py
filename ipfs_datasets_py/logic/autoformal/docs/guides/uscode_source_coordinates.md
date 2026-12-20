@@ -9563,3 +9563,52 @@ the title. The introductory qualification, paragraph (6), dates and
 legal effect require their own evidence. Retain the original error,
 all dependency flags and the prohibition on promoting these readings
 to legal ground truth.
+
+## Reversible section comparison
+
+Use the [same pinned ipfs_uscode release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9)
+and the [House 119–102 XML bundle](https://uscode.house.gov/download/119-102.html).
+Verify the [comparison cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/019c8c44bfae9db9d8141b7c952b634fa1c48fec/experiments/20261220-ipfs-uscode-reversible-section-cache-v1)
+against index SHA-256 `8fd8d40d6a303b44aabbc92e0c6cb5783fd598979ad1ae45449a24d992099e63`.
+It contains offline instructions and one replay example for each input mode.
+
+| Observation | Count |
+| --- | ---: |
+| Files checked, including three with zero sections | 58 |
+| Parsed section occurrences, counting nested sections separately | 65,709 |
+| Index rows checked across 16 shards | 62,931 |
+| Sites with one candidate | 62,794 |
+| Sites with multiple candidates | 137 |
+| Index-to-site pairs checked | 63,321 |
+| Unmatched sites tested only against their own XML projection | 2,778 |
+
+A candidate is a string comparison, even when only one site matches. Keep every
+edge in the 45 tied groups. A document index identifies a position in this
+export. It cannot adjudicate a tie. Use separately checked locators for
+the archive, member, element child path, physical row and split. Process each
+candidate within its source role.
+
+```python
+from ipfs_datasets_py.logic.autoformal import uscode_uslm
+
+def compare(section, indexed_text, parsed_sha256, witness_sha256):
+    witness = uscode_uslm.section_projection_witness(section, indexed_text)
+    return uscode_uslm.recover_section_text(
+        indexed_text, witness,
+        parsed_sha256=parsed_sha256, witness_sha256=witness_sha256,
+    )
+```
+
+Pass a standard-library ElementTree section parsed from the verified member
+and the unchanged indexed Unicode string. Get the two expected hashes from
+the verified site row at offsets 7 and 8. Each omission retains its subtree
+text in the witness. The archived coordinates count element children from
+zero and use half-open Unicode and UTF-8 spans. Checks cover following tails,
+whitespace and compatibility normalization.
+
+The result is the concatenation of the section's parsed text, including
+descendants. It excludes the section's own tail and XML serialization.
+Operators who persist a witness must keep its source role and restrictions.
+Never use a supplied witness as a decoder prediction. Check clauses,
+exceptions, dates and linked provisions independently before evaluating a
+proof. These operations grant no semantic, legal or training acceptance.

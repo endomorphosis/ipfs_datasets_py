@@ -4949,3 +4949,193 @@ def finite_sites(text, *, kind="s", flags=0, bracketed_usc=False):
         result["references"] = references
         pending.add("reference_resolution")
     return dict(result, assumptions=sorted(pending))
+
+
+# A compact text match is a comparison of strings, never a section identity.
+# Keep the missing information as a separate, explicitly source-dependent witness.
+_PROJECTION_FILTER = {
+    NS + name: name for name in ("note", "notes", "ref", "sourceCredit", "footnoteRef")
+}
+_PROJECTION_FILTER[_TABLE_NS + "a"] = "html"
+_PROJECTION_SCHEMA = "uslm-index-projection-witness/v1"
+
+
+def _projection_edits(kept):
+    """Preserve whitespace after normalization and exact pre-normalization spellings."""
+    import unicodedata
+
+    folded = unicodedata.normalize("NFKC", kept)
+    parts = re.split(r"(\s+)", folded)
+    text = "".join(parts[::2])
+    parts[::2] = map(len, parts[::2])
+    edits = []
+    if kept != folded:
+        # Include a preceding ASCII starter so composition such as e + acute
+        # is handled. Check the whole normalized result, including boundaries.
+        shift = 0
+        for m in re.finditer(r"[\x00-\x7f]?[^\x00-\x7f]+", kept):
+            original = m.group()
+            value = unicodedata.normalize("NFKC", original)
+            if original != value:
+                edits.append([m.start() + shift, len(value), original])
+                shift += len(value) - len(original)
+        require(_undo_spelling(folded, edits) == kept, "normalization boundary")
+    return text, parts, edits
+
+
+def _undo_spelling(folded, edits):
+    import unicodedata
+
+    cursor, pieces = 0, []
+    for edit in edits:
+        require(type(edit) is list and len(edit) == 3, "invalid spelling")
+        start, length, original = edit
+        require(
+            type(start) is type(length) is int
+            and type(original) is str
+            and cursor <= start
+            and 0 < length <= len(folded) - start
+            and unicodedata.normalize("NFKC", original) == folded[start : start + length]
+            and original != folded[start : start + length],
+            "invalid spelling change",
+        )
+        pieces.extend([folded[cursor:start], original])
+        cursor = start + length
+    return "".join(pieces) + folded[cursor:]
+
+
+def section_projection_witness(section, indexed_text):
+    """Observe a candidate against a *parsed* USLM section without moving any text into the index.
+
+    Supply the complete indexed string and a stdlib ElementTree section from a
+    checked source. Only the XML side is compatibility-normalized. The witness
+    contains removed source text, including notes and credits. Treat it as
+    role-restricted source data. It is never a model prediction or training label.
+    Pin the returned wire digest alongside the physical entry, member and child
+    address. Identical strings can occur in several sections or retrieval rows.
+    """
+    from xml.etree import ElementTree as et
+
+    require(type(section) is et.Element and section.tag == NS + "section", "expected USLM section")
+    require(type(indexed_text) is str and indexed_text.strip(), "missing indexed text")
+    raw, retained, dropped = [], [], []
+    offset = 0
+
+    def feed(value):
+        nonlocal offset
+        if value:
+            raw.append(value)
+            retained.append(value)
+            offset += len(value)
+
+    def visit(node, path):
+        require(type(node.tag) is str, "non-element child")
+        role = _PROJECTION_FILTER.get(node.tag)
+        if role:
+            # Suppression stops here. A reference inside a note is part of
+            # that note, not a second hole. The child's tail belongs outside.
+            text = "".join(node.itertext())
+            dropped.append([offset, path, role, dict(node.attrib), text])
+            raw.append(text)
+            return
+        feed(node.text)
+        for i, child in enumerate(node):
+            visit(child, path + [i])
+            feed(child.tail)
+
+    visit(section, [])
+    full, kept = "".join(raw), "".join(retained)
+    require(full == "".join(section.itertext()), "unaccounted text")
+    compact, spaces, spellings = _projection_edits(kept)
+    require(compact == _without_space(indexed_text), "indexed section differs")
+    return dict(
+        schema=_PROJECTION_SCHEMA,
+        indexed_sha256=sha(indexed_text.encode()),
+        parsed_sha256=sha(full.encode()),
+        compact_sha256=sha(compact.encode()),
+        retained_sha256=sha(kept.encode()),
+        layout=spaces,
+        spellings=spellings,
+        omissions=dropped,
+        matches_unique_occurrence=False,
+        training_qualified=False,
+        indexed_text_modified=False,
+        **_AUTHORITY,
+    )
+
+
+def recover_section_text(indexed_text, witness, *, witness_sha256, parsed_sha256):
+    """Rebuild section.itertext() using the compact index string and a separately pinned witness.
+
+    This verifies the text and receipt, not XML membership or locator authority.
+    Independently check the chosen section and wire digest with
+    section_projection_witness before archiving a witness. Parsed text excludes
+    XML serialization, tags and the section's own tail.
+    """
+    require(
+        type(indexed_text) is str
+        and indexed_text.strip()
+        and type(witness) is dict
+        and type(witness_sha256) is type(parsed_sha256) is str,
+        "projection inputs",
+    )
+    constants = dict(
+        schema=_PROJECTION_SCHEMA,
+        indexed_sha256=sha(indexed_text.encode()),
+        parsed_sha256=parsed_sha256,
+        matches_unique_occurrence=False,
+        training_qualified=False,
+        indexed_text_modified=False,
+        **_AUTHORITY,
+    )
+    require(
+        set(witness)
+        == set(constants) | {"compact_sha256", "retained_sha256", "layout", "spellings", "omissions"}
+        and all(type(witness[k]) is type(v) and witness[k] == v for k, v in constants.items())
+        and all(type(witness[k]) is list for k in ("layout", "spellings", "omissions"))
+        and all(type(witness[k]) is str for k in ("retained_sha256", "compact_sha256"))
+        and sha(wire(witness)) == witness_sha256,
+        "projection receipt",
+    )
+    text = _without_space(indexed_text)
+    layout = witness["layout"]
+    require(sha(text.encode()) == witness["compact_sha256"] and len(layout) % 2 == 1, "compact text")
+    pieces, end = [], 0
+    for i, item in enumerate(layout):
+        if i % 2:
+            require(type(item) is str and item.isspace(), "invalid whitespace")
+            pieces.append(item)
+        else:
+            require(type(item) is int and 0 <= item <= len(text) - end, "invalid run length")
+            pieces.append(text[end : end + item])
+            end += item
+    require(end == len(text), "unused indexed text")
+    kept = _undo_spelling("".join(pieces), witness["spellings"])
+    require(
+        sha(kept.encode()) == witness["retained_sha256"]
+        and _projection_edits(kept) == (text, layout, witness["spellings"]),
+        "retained spelling",
+    )
+    previous, end, out = [], 0, []
+    for hole in witness["omissions"]:
+        require(type(hole) is list and len(hole) == 5, "invalid omission")
+        pos, path, role, attrs, value = hole
+        require(
+            type(pos) is int
+            and end <= pos <= len(kept)
+            and type(path) is list
+            and all(type(i) is int and i >= 0 for i in path)
+            and path > previous
+            and (not previous or path[: len(previous)] != previous)
+            and type(role) is str
+            and role in _PROJECTION_FILTER.values()
+            and type(attrs) is dict
+            and all(type(k) is type(v) is str for k, v in attrs.items())
+            and type(value) is str,
+            "omission coordinate",
+        )
+        out.extend([kept[end:pos], value])
+        previous, end = path, pos
+    result = "".join(out) + kept[end:]
+    require(sha(result.encode()) == parsed_sha256, "reconstructed section mismatch")
+    return result
