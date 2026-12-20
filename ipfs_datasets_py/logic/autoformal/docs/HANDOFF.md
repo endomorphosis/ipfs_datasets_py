@@ -17377,3 +17377,25 @@ The regressions use local authored inputs and signed fictional fixtures.
 Actual Title 10 meaning, proof and corpus admission remain pending
 independent statutory review. These tests do not measure model training
 or external provider performance.
+
+### Reopen the two-parent checked corpus at the consumer boundary
+
+A separate worker reopened six fictional source occurrences and 54
+retained conditional declarations through the public V4 release consumer.
+It used the embedded law and entity material and three independently
+pinned paired-cache tables. At a later fixture clock, the healthy review
+produced a distinct current observation. The revoked-source-review case
+refused the same archive. The held-out handoff preserved all six checked
+occurrences and kept training and evaluation gold masks at zero.
+
+The matching 13 Lean sources, 13 compiled modules and scope index were
+published and anonymously read back byte for byte.
+[Publicus archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e2b19577c5f3385c709c30b60a206e0853d09d3b/experiments/20261220-legalir-portable-multi-parent-native-v7-a5ae6c71).
+
+The retained SmolLM2 tokenizer round-tripped all nine complete fixture
+targets without truncation. The earlier three-case context comparison had
+targets of 2,006, 2,481 and 3,138 tokens including BOS and EOS. Its 3,500-token
+budget fit all three recorded prompt profiles. The new six-case handoff
+includes a 3,679-token target and needs a newly checked output and prompt
+budget. Independent signed statutory reviews and managed CUDA model
+qualification remain pending.
