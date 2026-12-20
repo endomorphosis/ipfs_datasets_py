@@ -7422,6 +7422,16 @@
         "LIR-01"
       ],
       "id": "LIR-02",
+      "direct_official_markup_region_qualification_20261220": {
+        "evidence_id": "legalir-direct-official-markup-region-20261220",
+        "ordinary_cases_passed": 15,
+        "signed_fictional_source": true,
+        "qualification": {
+          "path": "/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase2-direct-official-region-d09-jvY6PU5c/CLOSED-private-Title10-direct-official-region-d09-v2.json",
+          "bytes": 16484,
+          "sha256": "ef8d68feda630ea3cbbb03cb04b0667141351ebd2df138c6bc76d02c62f0329e"
+        }
+      },
       "implementation_commit": "9a2cdb598959c9e110d29c33e4ea2931d3cb8736",
       "implementation_commits": [
         "06246d39e08dde277b615ff029de25119c238741",

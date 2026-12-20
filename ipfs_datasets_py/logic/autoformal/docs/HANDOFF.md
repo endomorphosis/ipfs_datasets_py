@@ -21,6 +21,14 @@ eviction or expiry. All nine local cases now pass. On a changed key,
 start a fresh lookup with the original premises. Replacing the value
 under the same full key remains supported.
 
+For DQK-027, a second coordinator could remove a proof while a
+waiting caller still received the old result. Reproduce with
+`test_handoff_never_restores_a_retired_proof`. A successful publication
+now wakes waiters to read the live store. A missing row allows a fresh
+attempt. Errors follow the exact claim even across a cache clear.
+Nine of twelve local controls failed before the change. All twelve
+passed in the 579-case software run. This checks cache selection only.
+
 ## Recover a saved proof without losing evidence
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) used
@@ -15697,3 +15705,100 @@ The prepared CPU one-step recipe remains historical. The current SmolLM2
 loader and state-pair checks require CPU, while the paired-copy CUDA worker
 owns a different objective. A managed SmolLM2 fit needs GPU admission and
 device-bound checkpoint and RNG restoration before it can run.
+
+### 2026-12-20 — LIR-02 direct official source region replay
+
+The bound-component owner replays the original markup of a direct official
+source and verifies that the normalized text matches the selected coordinate
+view. Both existing official markup profiles share this check. Editorial,
+source-credit, and historical-revision blocks conflict with a declared
+operative role, including footnotes inside those fields. Statute text after
+an editorial heading remains eligible for the existing review and
+preparation checks.
+
+Signed fictional §101, §7213, and §7214 fixtures reproduced two ordinary
+editorial admissions and two enclosed editorial footnote admissions. The
+final 15 software controls passed, including the existing aligned and
+markup controls. All 149 exercised base code roles matched the selected
+integration tree. These checks establish markup consistency. Independent
+statutory meaning and checked corpus eligibility remain pending.
+
+The [LIR-02 qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase2-direct-official-region-d09-jvY6PU5c/CLOSED-private-Title10-direct-official-region-d09-v2.json) is indexed as
+legalir-direct-official-markup-region-20261220.
+
+### Admit an explicit CUDA SmolLM2 V5 fit
+
+The durable validation owner accepts `owned-validation-ordinary-scratch-cuda/v1`
+as an explicit V5 scratch profile. The selected physical GPU UUID and PCI bus
+ID, GPU memory allowance and unified-memory allowance bind to the actual native
+lease and attached child. The child rechecks that lease before numerical work.
+The parent samples the selected GPU's allocations across the birth-verified
+process tree, excludes unrelated peers, and holds the original run open through
+cleanup. Positive CUDA residency and the existing output checks are required for
+successful sealing. NVML accounting is sampled. The allocator cap applies to
+the selected process's PyTorch allocator.
+
+The V5 worker profile `builtin-smollm2-135m-bfloat16-adamw-cuda/v1` keeps the
+complete typed TRAIN records and the existing 512 MiB model and 520 MiB optimizer
+state ceilings. It verifies one visible physical GPU with native BF16 support,
+checks the open CUDA budget and allocator before model materialization, and
+requires BF16 parameters and FP32 rotary values on the selected device. Its
+paired state binds the physical device, CUDA runtime, model, optimizer, and both
+RNG states. The normal training entry preserves the exact device UUID of the
+loaded V5 job. Its loader reports the replayed TRAIN record count and digest so
+the one-step caller can check them before updating weights.
+
+Local qualification covered 33 worker controls, 35 CUDA ownership controls,
+65 CPU binding controls and 32 ordinary V5 lifecycle controls. In an additional
+broader lifecycle run, the first teardown error reproduced on the unchanged
+base. The full additional run reached its deadline. The pristine importer
+preparation checks the exact recipe, Transformers configuration and tokenizer
+before weight access. A real SmolLM2 run still needs an admitted CUDA runtime
+with the frozen Transformers 5.19.0 configuration, a new CUDA pristine pair,
+and a numerical update and restore receipt. Existing CPU evaluator results
+and the separate compact-decoder GPU results retain their original scopes.
+
+A separately admitted model-free check ran a synchronized BF16 matrix multiply
+on the selected GB10 using Torch 2.13.0+cu130. The physical UUID and allocator
+readback matched, both allocator counters returned to zero, and the lease
+closed. This qualifies that hardware/runtime operation. The SmolLM2 import
+and fit still require the verified combination of this CUDA runtime and the
+Transformers/tokenizers packages that reproduce the frozen configuration.
+
+### Verify the SmolLM2 CUDA import environment and current TRAIN stage
+
+The isolated mixed package environment loaded CUDA Torch 2.13.0+cu130,
+Transformers 5.19.0, tokenizers 0.23.3 and safetensors 0.8.0. A bounded
+CPU-only preflight reproduced the three exact V5 loader asset digests
+before any model weights opened. It verified 2,251 vendor files and
+recorded the mapped native libraries. The selected SDK parent separately
+confirmed the physical GPU UUID and PCI identity through the pinned NVML
+provider. Together these checks qualify the selected package inputs and
+parent device lookup. The existing BF16 GPU probe remains a separate
+capability receipt.
+
+The Source capsule at `09b896a4` contains 264 exact Git roles. The
+tokenizer-only TRAIN A replay reopened the current signed fictional
+source and refreshed the stage to `3e898fa4` with current admission and
+bound-component inputs. All three complete training records retained the
+same `dc9f7cd6` digest, split and source texts and typed targets. The
+selected one-step batch still has all 2,805 causal positions. The Source
+READ closed and all 37 registry bodies rehashed successfully.
+
+The current durable storage binding refused before admission. Its recorded
+temporary pytest root identity differs from the live directory. Outstanding
+storage promises plus the proposed import also exceed physical free space
+under the existing owner rule. The zero-step CUDA import and subsequent
+one-step fit require a compatible approved binding and actual admission.
+The published CPU pair and earlier hardware capability evidence retain
+their original scopes.
+
+The three physical QUERY fixtures were independently resealed for both future
+arms against that TRAIN stage. The complete rows reproduced after exactly
+one authorized change per target, the SHA-256 of the current authenticated
+physical cross-reference map. The retained law bytes, source texts,
+typed expressions and all other target fields matched. The two complete
+history and source-dependency isolation checks passed, and the fixture
+handoff retained a zero evaluation-gold mask. The current cohort preserves
+its own signed provenance. The earlier target-wire refusal and field-delta
+diagnostic remain separate. Managed inference has yet to run for this cohort.

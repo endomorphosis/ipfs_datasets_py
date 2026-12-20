@@ -678,6 +678,10 @@ REVIEWED_DECODER_SOURCE_NAMES = frozenset({"worker", "inputs", "consumer", "admi
 REVIEWED_SOURCE_BOUND_DECODER_SOURCE_NAMES = REVIEWED_DECODER_SOURCE_NAMES | {"source_bindings", "dependencies"}
 MAX_REVIEWED_DECODER_STATE_BYTES = MAX_CHECKPOINT_BYTES
 REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE = "builtin-smollm2-135m-bfloat16-adamw/v1"
+REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE = "builtin-smollm2-135m-bfloat16-adamw-cuda/v1"
+_REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES = frozenset((
+    REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE, REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,
+))
 REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES = 520 * 1024**2
 _REVIEWED_SMOLLM2_135M_PARAMETERS = 134_515_008
 # Exact reviewed v2 recipe, model configuration and tokenizer for this envelope.
@@ -1406,7 +1410,7 @@ def _execute_reviewed_decoder_job(spec: ReviewedDecoderTrainingJobSpec, runtime:
                     and runtime.backend._optimizer_state_profile != optimizer_state_profile)):
             raise TrainingJobValidationError("reviewed optimizer state profile changed")
         # The explicitly profiled numerical backend already authenticates its
-        # model type and CPU/BF16 storage before selecting the larger bound.
+        # model type and BF16 storage on the selected device.
         # Ordinary and caller-defined backends retain the legacy state bound.
         checkpoint_limit = (TorchReviewedDecoderBackend._checkpoint_byte_limit(runtime.backend)
             if type(runtime.backend) is TorchReviewedDecoderBackend
@@ -1744,8 +1748,12 @@ def _require_tree_pin() -> dict[str, str]:
 
 
 @contextmanager
-def _worker_environment():
-    settings = {"IPFS_DATASETS_LEGAL_IR_METRIC_DISK_CACHE": "0", "CUDA_VISIBLE_DEVICES": "",
+def _worker_environment(*, cuda_device_uuid=None):
+    if cuda_device_uuid is not None and (not _reviewed_cuda_device_uuid(cuda_device_uuid)
+            or os.environ.get("CUDA_VISIBLE_DEVICES") != cuda_device_uuid):
+        raise TrainingJobValidationError("managed SmolLM2 CUDA device selection changed")
+    settings = {"IPFS_DATASETS_LEGAL_IR_METRIC_DISK_CACHE": "0",
+                "CUDA_VISIBLE_DEVICES": cuda_device_uuid if cuda_device_uuid is not None else "",
                 "IPFS_DATASETS_MODAL_AUTOENCODER_AUTO_CUDA": "0",
                 "IPFS_DATASETS_PY_LAZY_INSTALL_ERGOAI": "0", "HF_HUB_OFFLINE": "1",
                 "TRANSFORMERS_OFFLINE": "1"}
@@ -2721,7 +2729,18 @@ def _execute_training_job(spec: TrainingJobSpec, *, trainer: Callable[..., Mappi
     if not _JOB_LOCK.acquire(blocking=False):
         raise TrainingJobValidationError("only one training job may run per worker process")
     try:
-        with ExitStack() as resources, _worker_environment():
+        cuda_device_uuid = None
+        if (reviewed_runtime is not None and type(reviewed_runtime.backend) is TorchReviewedDecoderBackend
+                and reviewed_runtime.backend._optimizer_state_profile == REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE):
+            if (type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec
+                    or reviewed_runtime._loaded_optimizer_state_scope
+                        != (REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE, spec.canonical_sha256)):
+                raise TrainingJobValidationError("SmolLM2 CUDA training requires its exact V5 loader scope")
+            cuda_device_uuid = reviewed_runtime.backend._cuda_device_uuid
+            if not _reviewed_cuda_device_uuid(cuda_device_uuid):
+                raise TrainingJobValidationError("SmolLM2 CUDA training requires its selected GPU UUID")
+            reviewed_runtime.execution_guard()
+        with ExitStack() as resources, _worker_environment(cuda_device_uuid=cuda_device_uuid):
             return _execute(spec, trainer, job_file_sha256, resources,
                             defer_target_hydration_gc=defer_target_hydration_gc,
                             reduce_native_targets=reduce_native_targets,
@@ -3366,7 +3385,8 @@ def _reviewed_builtin_default_rotary_parameters(config, *, _family):
     return rope, legacy
 
 
-def _reviewed_builtin_llama_rotary_buffers(model, *, initialize=False, _family="llama"):
+def _reviewed_builtin_llama_rotary_buffers(model, *, initialize=False, _family="llama",
+                                         _initialization_device="cpu"):
     """Validate/reconstruct the two deterministic default-RoPE tensor attributes.
 
     Newer built-ins register both tensors. Transformers 4.52.1 registers only
@@ -3382,6 +3402,8 @@ def _reviewed_builtin_llama_rotary_buffers(model, *, initialize=False, _family="
         from transformers.models.qwen2.modeling_qwen2 import Qwen2RotaryEmbedding as LlamaRotaryEmbedding
     else:
         raise TrainingJobValidationError("closed built-in rotary family required")
+    if _initialization_device != "cpu" and (_family != "llama" or _initialization_device != "cuda:0"):
+        raise TrainingJobValidationError("explicit supported Llama rotary initialization device required")
     if type(model) is not LlamaForCausalLM or type(model.config) is not LlamaConfig:
         raise TrainingJobValidationError("exact built-in Llama model/config required")
     config = model.config
@@ -3428,19 +3450,19 @@ def _reviewed_builtin_llama_rotary_buffers(model, *, initialize=False, _family="
             # Module.to_empty moves registered buffers, leaving this installed
             # plain meta attribute behind. Reconstruct only this known recipe.
             if initialize and legacy and name == "original_inv_freq" and value.device.type == "meta":
-                value = torch.empty((dim // 2,), dtype=torch.float32, device="cpu")
+                value = torch.empty((dim // 2,), dtype=torch.float32, device=_initialization_device)
                 setattr(module, name, value)
             if value.device.type != "meta":
                 exact = 1.0 / (rope["rope_theta"] ** (torch.arange(0, dim, 2, dtype=torch.float32, device=value.device) / dim))
                 if initialize:
-                    if value.device.type != "cpu":
-                        raise TrainingJobValidationError("local Llama reconstruction requires bounded CPU materialization")
+                    if str(value.device) != _initialization_device:
+                        raise TrainingJobValidationError("local Llama reconstruction requires materialization on the selected device")
                     with torch.no_grad():
                         value.copy_(exact)
                 if not torch.equal(value, exact):
                     raise TrainingJobValidationError("built-in Llama deterministic rotary buffer values differ")
             elif initialize:
-                raise TrainingJobValidationError("Llama rotary initialization requires materialized CPU buffers")
+                raise TrainingJobValidationError("Llama rotary initialization requires materialized buffers")
             names.append(module_name + "." + name)
     return sorted(names)
 
@@ -3485,6 +3507,41 @@ def _expected_teacher_forced_position_counts(source_length, target_length, *,
                     (1, inputs, labels, ignored, scored, scored, aligned_ignored)))
 
 
+def _reviewed_cuda_device_uuid(value):
+    return type(value) is str and re.fullmatch(
+        r"GPU-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value) is not None
+
+
+def _reviewed_smollm2_cuda_device(torch, expected_uuid):
+    # The UUID in the environment is the selection, while the UUID in
+    # PyTorch's device properties is the observed physical device.
+    if (not _reviewed_cuda_device_uuid(expected_uuid)
+            or os.environ.get("CUDA_VISIBLE_DEVICES") != expected_uuid
+            or not torch.version.cuda or not torch.cuda.is_available()
+            or torch.cuda.device_count() != 1):
+        raise TrainingJobValidationError("SmolLM2 requires one explicitly selected visible CUDA device")
+    properties = torch.cuda.get_device_properties(0)
+    observed_uuid = str(getattr(properties, "uuid", "")).lower().removeprefix("gpu-")
+    if observed_uuid != expected_uuid.removeprefix("GPU-"):
+        raise TrainingJobValidationError("observed CUDA device UUID differs from the selected SmolLM2 device")
+    if not torch.cuda.is_bf16_supported(including_emulation=False):
+        raise TrainingJobValidationError("selected SmolLM2 CUDA device requires native BF16 support")
+    return {"uuid": expected_uuid, "compute_capability": [properties.major, properties.minor],
+            "runtime_version": torch.version.cuda}
+
+
+def _admit_reviewed_smollm2_cuda_device(torch, budget, expected_uuid):
+    from .legacy_span_campaign_resources import CudaDeviceBudget, admit_cuda_device
+
+    if type(budget) is not CudaDeviceBudget or budget.device != 0:
+        raise TrainingJobValidationError("explicit resident CUDA budget required for SmolLM2")
+    budget.check(admission=True)
+    identity = _reviewed_smollm2_cuda_device(torch, expected_uuid)
+    observation = admit_cuda_device(0, budget_bytes=budget.budget_bytes,
+        safety_bytes=budget.safety_bytes, torch_module=torch)
+    return identity, observation
+
+
 class TorchReviewedDecoderBackend:
     """Normal teacher-forced Torch updates for an injected pretrained model.
 
@@ -3499,7 +3556,7 @@ class TorchReviewedDecoderBackend:
     def __init__(self, model, optimizer, tokenizer, *, architecture,
                  max_sequence_tokens, pretrained, gradient_clip=1.0, model_profile=None,
                  training_conditioning_profile=None, target_codec="complete-reviewed-norm-json/v2",
-                 cache_source_epoch_marker=None, _optimizer_state_profile=None):
+                 cache_source_epoch_marker=None, _optimizer_state_profile=None, _cuda_device_uuid=None):
         if architecture not in {"encoder_decoder", "causal_lm"}:
             raise TrainingJobValidationError("explicit supported pretrained decoder architecture required")
         if type(max_sequence_tokens) is not int or not 3 <= max_sequence_tokens <= 262144:
@@ -3525,10 +3582,15 @@ class TorchReviewedDecoderBackend:
         self.model_profile = model_profile
         if _optimizer_state_profile is not None and (
                 type(_optimizer_state_profile) is not str
-                or _optimizer_state_profile != REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+                or _optimizer_state_profile not in _REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES
                 or model_profile is not None or target_codec != "complete-reviewed-norm-json/v2"):
             raise TrainingJobValidationError("explicit complete-target SmolLM2 optimizer state profile required")
         self._optimizer_state_profile = _optimizer_state_profile
+        cuda_profile = _optimizer_state_profile == REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+        if (cuda_profile and not _reviewed_cuda_device_uuid(_cuda_device_uuid)
+                or not cuda_profile and _cuda_device_uuid is not None):
+            raise TrainingJobValidationError("CUDA device identity requires the explicit SmolLM2 CUDA profile")
+        self._cuda_device_uuid = _cuda_device_uuid
         self._assert_target_codec_profile()
         self.model, self.optimizer, self.tokenizer = model, optimizer, tokenizer
         self.architecture, self.max_sequence_tokens = architecture, max_sequence_tokens
@@ -3554,13 +3616,16 @@ class TorchReviewedDecoderBackend:
         if optimizer and self._optimizer_state_profile is not None:
             torch = self._torch()
             params = tuple(self.model.parameters())
-            if (self._optimizer_state_profile != REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+            device_type = ("cuda" if self._optimizer_state_profile == REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+                           else "cpu")
+            if (self._optimizer_state_profile not in _REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES
                     or self.model_profile is not None or self.architecture != "causal_lm"
                     or self.pretrained is not True or self.max_sequence_tokens != 8192
                     or type(self.model).__module__ != "transformers.models.llama.modeling_llama"
                     or type(self.model).__qualname__ != "LlamaForCausalLM"
                     or type(self.optimizer) is not torch.optim.AdamW
-                    or any(p.device.type != "cpu" or p.dtype != torch.bfloat16 or not p.requires_grad
+                    or any(p.device.type != device_type or (device_type == "cuda" and p.device.index != 0)
+                           or p.dtype != torch.bfloat16 or not p.requires_grad
                            for p in params)
                     or sum(p.numel() for p in params) != _REVIEWED_SMOLLM2_135M_PARAMETERS):
                 raise TrainingJobValidationError("expanded AdamW state requires the exact pretrained SmolLM2 profile")
@@ -3668,6 +3733,11 @@ class TorchReviewedDecoderBackend:
                 "buffer_schema": [{"name": name, "shape": list(value.shape), "dtype": str(value.dtype),
                                    "device": str(value.device)} for name, value in self.model.named_buffers()],
                 "optimizer_groups": groups, "torch_version": str(self._torch().__version__)}
+        if self._optimizer_state_profile == REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE:
+            self._checkpoint_byte_limit(optimizer=True)
+            if str(device) != "cuda:0":
+                raise TrainingJobValidationError("SmolLM2 backend is not on the selected CUDA device")
+            configuration["cuda_device"] = _reviewed_smollm2_cuda_device(self._torch(), self._cuda_device_uuid)
         if self.target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
             configuration["schema"] = "torch-source-context-shared-reviewed-decoder-configuration/v1"
         if self.cache_source_epoch_marker is not None:
@@ -6071,11 +6141,14 @@ def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, curre
         current_bound_component_inputs_provider, execution_guard, asset_policy_guard, recipe_artifact,
         model_config_artifact, max_model_bytes, runtime_profile="builtin-t5-gpt2-float32/v1",
         allow_stage_transition=True, current_physical_custody_inputs_provider=None,
-        expected_physical_custody_inputs_sha256=None):
+        expected_physical_custody_inputs_sha256=None, cuda_device_budget=None, cuda_device_uuid=None):
     """Replay selected V5 inputs and optional stage ancestry.
 
     For a custody-bound stage, the caller supplies a live custody provider and
     its independent typed commitment at runtime.
+    The explicit SmolLM2 CUDA profile also requires the owning process's open
+    CUDA budget and selected physical device UUID. The execution guard must
+    verify the caller's managed resource admission.
     """
     if type(spec) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec:
         raise TrainingJobValidationError("explicit source-bound reviewed decoder job required")
@@ -6100,7 +6173,8 @@ def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, curre
         _admission_version="v3", _runtime_profile=runtime_profile, _source_bound_job=spec,
         _target_codec=spec.backend_identity["target_codec"],
         _current_bound_component_inputs_provider=current_bound_component_inputs_provider,
-        _allow_source_bound_stage_transition=allow_stage_transition, **custody_options)
+        _allow_source_bound_stage_transition=allow_stage_transition,
+        _cuda_device_budget=cuda_device_budget, _cuda_device_uuid=cuda_device_uuid, **custody_options)
 
 
 def _require_reviewed_smollm2_optimizer_assets(spec, identity, recipe, config, tokenizer):
@@ -6130,14 +6204,14 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         _source_epoch_migration=None, _target_codec="complete-reviewed-norm-json/v2", _cache_epoch_migration_artifact=None,
         _source_bound_job=None, _current_bound_component_inputs_provider=None,
         _allow_source_bound_stage_transition=True, _current_physical_custody_inputs_provider=None,
-        _expected_physical_custody_inputs_sha256=None):
-    """Load an explicitly profiled built-in CPU decoder and paired state.
+        _expected_physical_custody_inputs_sha256=None, _cuda_device_budget=None, _cuda_device_uuid=None):
+    """Load an explicitly profiled built-in decoder and paired state.
 
     The caller owns live execution, license/asset policy and current admission.
     Verified license bytes are not permission. This loader downloads nothing,
     imports no caller-selected code, trains nothing and grants no resources.
-    Model storage is bounded on meta tensors before CPU materialization. Success
-    keeps the checkpoint's RNG; failure restores the CPU RNG seen at Torch entry.
+    Model storage is bounded on meta tensors before materialization. Success
+    keeps the checkpoint's RNG; failure restores the RNGs seen at entry.
     """
     import stat
     if type(_target_codec) is not str or _target_codec not in {"complete-reviewed-norm-json/v2",
@@ -6176,10 +6250,21 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         cache_epoch_marker = _source_epoch_migration["current_configuration"]["cache_source_epoch_marker"]
     if type(_runtime_profile) is not str or _runtime_profile not in {
             "builtin-t5-gpt2-float32/v1", "builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1",
-            REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE}:
+            *_REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES}:
         raise TrainingJobValidationError("explicit supported local decoder runtime profile required")
     qwen2_profile = _runtime_profile == "builtin-qwen2-bfloat16/v1"
-    smollm2_optimizer_profile = _runtime_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+    smollm2_optimizer_profile = _runtime_profile in _REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILES
+    cuda_profile = _runtime_profile == REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+    device = "cuda:0" if cuda_profile else "cpu"
+    if cuda_profile:
+        from .legacy_span_campaign_resources import CudaDeviceBudget
+
+        if (type(_cuda_device_budget) is not CudaDeviceBudget or _cuda_device_budget.device != 0
+                or not _reviewed_cuda_device_uuid(_cuda_device_uuid)):
+            raise TrainingJobValidationError("explicit resident CUDA budget and GPU UUID required for SmolLM2")
+        cuda_budget_limits = (_cuda_device_budget.budget_bytes, _cuda_device_budget.safety_bytes)
+    elif _cuda_device_budget is not None or _cuda_device_uuid is not None:
+        raise TrainingJobValidationError("CUDA admission inputs require the explicit SmolLM2 CUDA profile")
     llama_profile = smollm2_optimizer_profile or _runtime_profile in {
         "builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1"}
     if shared_target and (qwen2_profile or smollm2_optimizer_profile):
@@ -6237,7 +6322,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                          "reviewed-local-decoder-load-policy/v1"), "backend_identity": identity,
         "assets": [asdict(item) for item in references], "producer_pins": pins,
         "admission_inputs_sha256": expected_admission_inputs_sha256,
-        "max_model_bytes": max_model_bytes, "device": "cpu", "dtype": parameter_dtype,
+        "max_model_bytes": max_model_bytes, "device": device, "dtype": parameter_dtype,
         "load_requested": True, "restore_requested": True, "training_requested": False,
         "downloads_requested": False, "resource_grant_requested": False}
     if digest_omitted:
@@ -6262,11 +6347,16 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         policy["runtime_profile"] = _runtime_profile
     if smollm2_optimizer_profile:
         policy["optimizer_state_byte_limit"] = optimizer_state_limit
+    if cuda_profile:
+        policy["cuda_device_budget"] = {"uuid": _cuda_device_uuid,
+                                        "budget_bytes": cuda_budget_limits[0],
+                                        "safety_bytes": cuda_budget_limits[1]}
     if admission_profile is not None:
         policy["admission_profile"] = admission_profile
     frozen = _json_bytes([expected_backend_identity, expected_source_sha256])
     stamps = {}
     guards = {"execution": 0, "asset_policy": 0, "current_admission": 0}
+    runtime_execution_guard = execution_guard
     if source_bound:
         guards["current_bound_component_inputs"] = 0
 
@@ -6287,7 +6377,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 _reviewed_decoder_source_pins(admission_profile=admission_profile))
 
     def current():
-        execution_guard()
+        runtime_execution_guard()
         guards["execution"] += 1
         if current_source_pins() != pins:
             raise TrainingJobValidationError("local decoder producer source changed")
@@ -6456,8 +6546,29 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
     current()
     import torch
     entry_rng = torch.get_rng_state().clone()
+    entry_cuda_rng = None
     succeeded = False
     try:
+        if cuda_profile:
+            # The current execution, asset and admission policies have already
+            # run. Limit the selected process allocator only under that live
+            # scope and before materializing model tensors.
+            if (_cuda_device_budget.budget_bytes, _cuda_device_budget.safety_bytes) != cuda_budget_limits:
+                raise TrainingJobValidationError("SmolLM2 CUDA budget changed before allocation")
+            cuda_identity, cuda_allocation = _admit_reviewed_smollm2_cuda_device(
+                torch, _cuda_device_budget, _cuda_device_uuid)
+            entry_cuda_rng = torch.cuda.get_rng_state(device).clone()
+
+            def cuda_execution_guard():
+                execution_guard()
+                if (_cuda_device_budget.budget_bytes, _cuda_device_budget.safety_bytes) != cuda_budget_limits:
+                    raise TrainingJobValidationError("SmolLM2 CUDA budget changed after allocation")
+                _cuda_device_budget.check()
+                if (_reviewed_smollm2_cuda_device(torch, _cuda_device_uuid) != cuda_identity
+                        or torch.cuda.get_per_process_memory_fraction(0) != cuda_allocation["allocator_fraction"]):
+                    raise TrainingJobValidationError("SmolLM2 CUDA execution scope changed")
+
+            runtime_execution_guard = cuda_execution_guard
         current()
         from tokenizers import Tokenizer
         from transformers import (PreTrainedTokenizerFast, T5Config, T5ForConditionalGeneration,
@@ -6572,22 +6683,24 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
         if not 0 < model_bytes <= max_model_bytes or any(value.device.type != "meta" for value in tensors.values()):
             raise TrainingJobValidationError("meta model tensor bytes exceed admitted local model bound")
         current()
-        model.to_empty(device="cpu")
+        model.to_empty(device=device)
         model.tie_weights()
         if recipe["model_type"] == "gpt2" and _reviewed_builtin_gpt2_causal_buffers(model, initialize=True) != causal_buffer_names:
             raise TrainingJobValidationError("materialized GPT2 causal buffer population differs from meta construction")
-        if llama_profile and rotary_buffers(model, initialize=True) != causal_buffer_names:
+        rotary_device_options = {"_initialization_device": device} if cuda_profile else {}
+        if llama_profile and rotary_buffers(model, initialize=True, **rotary_device_options) != causal_buffer_names:
             raise TrainingJobValidationError("materialized Llama rotary buffer population differs from meta construction")
         plain_rotary_tensors = (() if not llama_profile or "original_inv_freq" in model.model.rotary_emb._buffers
             else (model.model.rotary_emb.original_inv_freq,))
-        cpu_tensors = {id(value): value for value in (*model.parameters(), *model.buffers(), *plain_rotary_tensors)}
-        cpu_model_bytes = sum(value.numel() * value.element_size() for value in cpu_tensors.values())
-        if not 0 < cpu_model_bytes <= max_model_bytes:
+        materialized_tensors = {id(value): value for value in (*model.parameters(), *model.buffers(), *plain_rotary_tensors)}
+        materialized_model_bytes = sum(value.numel() * value.element_size() for value in materialized_tensors.values())
+        if not 0 < materialized_model_bytes <= max_model_bytes:
             raise TrainingJobValidationError("materialized tied model tensor bytes exceed admitted local model bound")
         if llama_profile:
-            if (any(value.device.type != "cpu" or value.dtype != torch.bfloat16 for value in model.parameters()) or
-                    any(value.device.type != "cpu" or value.dtype != torch.float32 for value in model.buffers())):
-                raise TrainingJobValidationError("CPU BF16 parameters and float32 rotary buffers required after materialization")
+            if (any(str(value.device) != device or value.dtype != torch.bfloat16 for value in model.parameters()) or
+                    any(str(value.device) != device or value.dtype != torch.float32
+                        for value in (*model.buffers(), *plain_rotary_tensors))):
+                raise TrainingJobValidationError("BF16 parameters and float32 rotary buffers require the selected device")
         elif any(value.device.type != "cpu" or value.is_floating_point() and value.dtype != torch.float32
                  for value in (*model.parameters(), *model.buffers())):
             raise TrainingJobValidationError("one CPU float32 model required after materialization")
@@ -6601,6 +6714,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             pretrained=recipe["pretrained"], gradient_clip=recipe["gradient_clip"],
             **({"model_profile": _runtime_profile} if qwen2_profile else {}),
             **({"_optimizer_state_profile": _runtime_profile} if smollm2_optimizer_profile else {}),
+            **({"_cuda_device_uuid": _cuda_device_uuid} if cuda_profile else {}),
             **({"training_conditioning_profile": recipe["training_conditioning_profile"]} if training_recipe else {}),
             **({"target_codec": _target_codec} if digest_omitted or shared_target else {}),
             **({"cache_source_epoch_marker": cache_epoch_marker} if cache_epoch_marker is not None else {}))
@@ -6608,7 +6722,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             raise TrainingJobValidationError("local constructed decoder backend identity differs")
         current()
         if source_bound:
-            # CPU weights are still uninitialized after to_empty(). Check the
+            # Weights are still uninitialized after to_empty(). Check the
             # full token/model contract now, then inspect the verified pair.
             backend._validate_training_record_contract(prepared["records"],
                 max_source_tokens=_source_bound_job.max_source_tokens,
@@ -6640,23 +6754,23 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             "current_physical_custody_inputs_provider": _current_physical_custody_inputs_provider,
             "expected_physical_custody_inputs_sha256": _expected_physical_custody_inputs_sha256})
         runtime = ReviewedDecoderRuntime(registry, backend, tokenizer,
-            current_admission_provider, execution_guard, asset_policy_guard,
+            current_admission_provider, runtime_execution_guard, asset_policy_guard,
             **({"current_bound_component_inputs_provider": _current_bound_component_inputs_provider}
                if source_bound else {}), **runtime_custody)
         receipt = {"schema": ("reviewed-local-decoder-runtime-load/v2" if admission_profile else
                               "reviewed-local-decoder-runtime-load/v1"), "artifacts": [asdict(item) for item in references],
             "producer_pins": pins, "json_artifact_identities": json_identities,
             "expected_backend_identity": identity, "loaded_backend_identity": backend.identity(),
-            "model_unique_tensor_bytes": model_bytes, "materialized_model_unique_tensor_bytes": cpu_model_bytes,
+            "model_unique_tensor_bytes": model_bytes, "materialized_model_unique_tensor_bytes": materialized_model_bytes,
             "model_preflight_estimated_bytes": estimate,
             "attention_implementation": "eager", "max_model_bytes": max_model_bytes,
-            "device": "cpu", "dtype": parameter_dtype, "guard_calls": dict(guards),
+            "device": device, "dtype": parameter_dtype, "guard_calls": dict(guards),
             "checkpoint_restored": True, "matched_pair": True, "optimizer_steps": backend._optimizer_steps,
             "load_performed": True, "restore_performed": True, "training_performed": False,
             "downloads_performed": False, "resource_granted": False, "license_bytes_are_permission": False,
             "pretrained_quality_verified": False, "legal_meaning_verified": False,
             "proof_authority": False, "convergence_proved": False, "corpus_admitted": False,
-            "supported_profile": {"model_types": ["qwen2" if qwen2_profile else "llama"] if llama_profile else ["t5", "gpt2"], "device": "cpu", "dtype": parameter_dtype,
+            "supported_profile": {"model_types": ["qwen2" if qwen2_profile else "llama"] if llama_profile else ["t5", "gpt2"], "device": device, "dtype": parameter_dtype,
                 "attention": "eager", "experts": "eager", "max_model_bytes": state_limit},
             "automatic_old_source_checkpoint_migration": False,
             "reconstructed_deterministic_nonpersistent_buffers": [name for name in causal_buffer_names
@@ -6702,6 +6816,11 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             receipt["deterministic_buffer_dtype"] = "float32"
         if smollm2_optimizer_profile:
             receipt["optimizer_state_byte_limit"] = optimizer_state_limit
+        if cuda_profile:
+            receipt["cuda_device"] = cuda_identity
+            receipt["cuda_allocator_admission"] = cuda_allocation
+            receipt["prepared_records_sha256"] = final_binding["prepared_records_sha256"]
+            receipt["prepared_record_count"] = final_binding["record_count"]
         if admission_profile is not None:
             receipt["admission_profile"] = admission_profile
         if source_bound and (continuation is None or (parent["training_binding"] is not None
@@ -6719,6 +6838,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
     finally:
         if not succeeded:
             torch.set_rng_state(entry_rng)
+            if entry_cuda_rng is not None:
+                torch.cuda.set_rng_state(entry_cuda_rng, device=device)
 
 
 __all__ += ["load_local_reviewed_decoder_runtime", "load_local_reviewed_decoder_runtime_v3",

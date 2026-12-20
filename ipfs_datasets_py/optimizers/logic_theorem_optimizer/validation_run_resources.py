@@ -45,6 +45,12 @@ STARTUP_CLOCK_PROFILE = {"schema": "owned-validation-startup-clock/v1",
 
 ORDINARY_SCRATCH_REQUEST_SCHEMA = "owned-validation-request/v5"
 ORDINARY_SCRATCH_PROFILE_SCHEMA = "owned-validation-ordinary-scratch-live/v1"
+ORDINARY_CUDA_PROFILE_SCHEMA = "owned-validation-ordinary-scratch-cuda/v1"
+CUDA_REQUEST_ENV = "IPFS_DATASETS_OWNED_VALIDATION_CUDA_REQUEST"
+CUDA_REQUEST_SHA_ENV = "IPFS_DATASETS_OWNED_VALIDATION_CUDA_REQUEST_SHA256"
+CUDA_LEDGER_ENV = "IPFS_DATASETS_OWNED_VALIDATION_CUDA_LEDGER"
+_CUDA_UUID = re.compile(r"GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
+_CUDA_PCI = re.compile(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]\Z")
 
 PHYSICAL_FIXTURE_SCHEMA = "owned-validation-physical-fixtures/v1"
 
@@ -103,6 +109,153 @@ class _LocalValidationObservationStop:
 def _need(condition, message):
     if not condition:
         raise ValidationResourceError(message)
+
+
+def ordinary_cuda_profile(request):
+    """Read closed CUDA DATA and require host backing for unified capacity."""
+    profile = request.get("ordinary_scratch_profile")
+    if not (type(profile) is dict and profile.get("schema") == ORDINARY_CUDA_PROFILE_SCHEMA):
+        return None
+    _need(request.get("schema") == ORDINARY_SCRATCH_REQUEST_SCHEMA
+          and request.get("process_scope") == TRACKED_SCOPE
+          and type(request.get("expected_ledger_limit_bytes")) is int
+          and 0 < request["expected_ledger_limit_bytes"] < 2**63
+          and set(profile) == {"schema", "device_uuid", "pci_bus_id",
+                               "gpu_memory_mb", "unified_memory_mb"}
+          and type(profile["device_uuid"]) is str and _CUDA_UUID.fullmatch(profile["device_uuid"])
+          and type(profile["pci_bus_id"]) is str and _CUDA_PCI.fullmatch(profile["pci_bus_id"])
+          and all(type(item) is int for item in (
+              profile["gpu_memory_mb"], profile["unified_memory_mb"], request.get("memory_mb")))
+          and 0 < profile["gpu_memory_mb"] <= profile["unified_memory_mb"] <= request["memory_mb"],
+          "closed CUDA device and host-backed GPU/unified budgets required")
+    return dict(profile)
+
+
+def _match_cuda_lease(record, profile, *, owner_pid, budgets, request_id=None):
+    _need(type(record) is dict and record["lane"] == ResourceLane.VALIDATION.value
+          and record["owner_pid"] == owner_pid
+          and (request_id is None or record["request_id"] == request_id)
+          and record["parent_lease_id"] is None and record["requires_gpu"] is True
+          and all(type(record.get(key)) is int and record[key] == value for key, value in {
+              **budgets, "gpu_memory_mb": profile["gpu_memory_mb"],
+              "unified_memory_mb": profile["unified_memory_mb"]}.items()),
+          "native CUDA lease budgets or identity differ")
+
+
+def _cuda_device_sample(profile, pids=None):
+    """Query the selected device and project only the supplied owned PIDs."""
+    try:
+        import pynvml
+
+        pynvml.nvmlInit()
+        try:
+            handle = pynvml.nvmlDeviceGetHandleByUUID(profile["device_uuid"])
+            uuid = pynvml.nvmlDeviceGetUUID(handle)
+            pci = pynvml.nvmlDeviceGetPciInfo(handle).busId
+            if isinstance(uuid, bytes):
+                uuid = uuid.decode("ascii")
+            if isinstance(pci, bytes):
+                pci = pci.decode("ascii")
+            pci = pci.lower()
+            if len(pci) == 16 and pci.startswith("0000"):
+                pci = pci[4:]
+            _need(uuid == profile["device_uuid"] and pci == profile["pci_bus_id"],
+                  "CUDA physical device identity differs")
+            if pids is None:
+                return None
+            selected = {}
+            for row in pynvml.nvmlDeviceGetComputeRunningProcesses(handle):
+                if row.pid not in pids:
+                    continue
+                used = row.usedGpuMemory
+                _need(type(row.pid) is int and row.pid not in selected
+                      and type(used) is int and 0 <= used < 2**63,
+                      "owned CUDA process memory telemetry unavailable or ambiguous")
+                selected[row.pid] = used
+            return {pid: selected.get(pid, 0) for pid in pids}
+        finally:
+            pynvml.nvmlShutdown()
+    except ValidationResourceError:
+        raise
+    except Exception as error:
+        raise ValidationResourceError("CUDA device identity or residency telemetry unavailable") from error
+
+
+def verify_owned_validation_cuda_child(*, expected_request=None):
+    """Observe the actual live validation grant of this isolated child.
+
+    The returned data contains no lease key. Numerical callers still own
+    their exact Tensor device, allocator and no-fallback checks.
+    """
+    path, digest, ledger_path = (os.environ.get(name) for name in
+                                 (CUDA_REQUEST_ENV, CUDA_REQUEST_SHA_ENV, CUDA_LEDGER_ENV))
+    _need(type(path) is str and Path(path).is_absolute()
+          and type(digest) is str and _DIGEST.fullmatch(digest)
+          and type(ledger_path) is str and Path(ledger_path).is_absolute()
+          and (expected_request is None or (path, digest) == expected_request),
+          "exact CUDA original request and ledger environment required")
+    _, raw, _ = _regular_bytes(path, MAX_REQUEST_BYTES)
+    _need(hashlib.sha256(raw).hexdigest() == digest, "frozen CUDA request hash differs")
+    request = _decode(raw)
+    profile = ordinary_cuda_profile(request)
+    _need(profile is not None and os.environ.get("CUDA_VISIBLE_DEVICES") == profile["device_uuid"],
+          "one selected physical CUDA device required")
+    child = host._process(os.getpid())
+    owner = host._process(os.getppid())
+    _need(child is not None and owner is not None and child["parent_pid"] == owner["pid"]
+          and child["group_pid"] == child["pid"], "original isolated CUDA child identity unavailable")
+    _, ledger_raw, _ = _regular_bytes(ledger_path, host.MAX_LEDGER_BYTES)
+    ledger = _decode(ledger_raw)
+    _need(ledger["limit_bytes"] == request["expected_ledger_limit_bytes"]
+          and [item["path"] for item in ledger["roots"]] == request["roots"],
+          "CUDA validation ledger scope differs")
+    child_identity = {key: child[key] for key in ("pid", "birth")}
+    owner_identity = {key: owner[key] for key in ("pid", "birth")}
+    rows = [row for row in ledger["reservations"].values()
+            if row.get("status") == "active" and row.get("child") == child_identity
+            and row.get("owner_pid") == owner["pid"] and row.get("owner_birth") == owner["birth"]
+            and row.get("validation_request_sha256") == digest]
+    _need(len(rows) == 1, "exact active CUDA child reservation required")
+    row = rows[0]
+    budgets = {key: request[key] for key in ("cpu_slots", "memory_mb", "child_process_slots")}
+    _need(all(row.get(key) == value for key, value in budgets.items())
+          and row["attempt_directory"] == host._root_identity(Path(request["attempt_directory"]))
+          and row["storage_bytes"] == request["storage_bytes"] and row["outputs"] == request["outputs"]
+          and row["scheduler_state_path"] == request["scheduler_state_path"]
+          and row["scheduler_policy_sha256"] == request["expected_scheduler_policy_sha256"],
+          "actual CUDA child ledger scope differs")
+    from . import resource_scheduler as native
+    from .existing_resource_scheduler import open_existing_scheduler
+
+    deadline = time.monotonic() + 1.0
+    with native.resource_admission_deadline(work_deadline_monotonic=deadline,
+                                            native_deadline_monotonic=deadline):
+        scheduler = open_existing_scheduler(request["scheduler_state_path"],
+            request["expected_scheduler_policy_sha256"], inspection_only=True)
+        lease_id = row["native_lease_id"]
+        request_id = "validation:" + row["reservation_id"]
+        owner_birth = native._owner_birth_marker(owner["pid"])
+        _need(bool(owner_birth), "native CUDA owner birth identity unavailable")
+        observation = scheduler.inspect_lease(lease_id, expected_request_id=request_id,
+            expected_lane=ResourceLane.VALIDATION, expected_owner_pid=owner["pid"],
+            expected_owner_birth_marker=owner_birth)
+        _need(observation["owner_birth_binding_verified"] is True
+              and observation["status"] == "present" and observation["lease"]["owner_alive"] is True,
+              "native CUDA grant no longer active")
+        with scheduler._locked_state(persist=False, strict_existing=True) as state:
+            lease = state["leases"].get(lease_id)
+            _match_cuda_lease(lease, profile, owner_pid=owner["pid"], request_id=request_id,
+                              budgets=budgets)
+            _need(lease["owner_birth_marker"] == owner_birth and lease["expires_at"] > time.time()
+                  and not lease.get("cancelled", False) and not lease.get("release_requested", False),
+                  "native CUDA grant changed during inspection")
+    if expected_request is not None:
+        _cuda_device_sample(profile)
+    _need(all((current := host._process(identity["pid"])) is not None
+              and current["birth"] == identity["birth"] for identity in (child_identity, owner_identity)),
+          "CUDA owner or child changed during inspection")
+    return {"request_sha256": digest, "profile": profile, "reservation_id": row["reservation_id"],
+            "native_lease_id": lease_id, "owner": owner_identity, "child": child_identity}
 
 
 def _finite_positive(value, name, maximum):
@@ -278,6 +431,10 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
         self._physical_profile = None
         self._live_inventory_profile = None
         self._ordinary_scratch_profile = None
+        self._cuda_profile = None
+        self._cuda_residency = None
+        self._cuda_observed_processes = set()
+        self._cuda_observation_refused = False
         self._ordinary_scratch_absences = 0
         self._live_inventory_active = False
         self._live_inventory_in_progress = False
@@ -328,6 +485,90 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
     def _scheduler_request_id(self):
         return "validation:" + self.reservation_id
 
+    def _acquire_native_lease(self, scheduler, lane):
+        if self._cuda_profile is None:
+            return super()._acquire_native_lease(scheduler, lane)
+        _need(scheduler is not None and lane == ResourceLane.VALIDATION,
+              "existing native validation scheduler required for CUDA")
+        return scheduler.acquire(lane, cpu_slots=self.cpu_slots, memory_mb=self.memory_mb,
+            child_process_slots=self.child_process_slots, requires_gpu=True,
+            gpu_memory_mb=self._cuda_profile["gpu_memory_mb"],
+            unified_memory_mb=self._cuda_profile["unified_memory_mb"],
+            timeout=self.timeout_seconds, request_id=self._scheduler_request_id())
+
+    def _guard_native_cuda_lease(self, lease):
+        _match_cuda_lease(lease, self._cuda_profile, owner_pid=self._owner_pid, budgets={
+                              "cpu_slots": self.cpu_slots, "memory_mb": self.memory_mb,
+                              "child_process_slots": self.child_process_slots})
+
+    def _cuda_process_keys(self, observation):
+        """Use only retained process-tree identities from the original scope."""
+        child = self._child
+        _need(observation["scope"] == TRACKED_SCOPE and not observation["tracking_error"]
+              and observation["group_rss"]["available"] is True
+              and not observation["out_of_group_live_identities"],
+              "CUDA tracked descendants escaped the original group or observation is incomplete")
+        identities = observation["observed_identities"]
+        _need(all(item["process_group_id"] == item["session_id"] == child["pid"] for item in identities),
+              "CUDA tracked descendant escaped the original session or process group")
+        keys = {(item["pid"], str(item["birth_ticks"])) for item in identities}
+        _need(len(keys) == len(identities) and (child["pid"], child["birth"]) in keys,
+              "CUDA tracked child birth or descendant inventory differs")
+        return keys
+
+    def _observe_cuda_children(self, observation, rss):
+        child = self._child
+        if child is None:
+            return
+        try:
+            _need(not self._cuda_observation_refused, "CUDA observation already refused")
+            def is_live(pid, birth):
+                current = host._process(pid)
+                if current is None or current["birth"] != birth or current["state"] == "Z":
+                    return False
+                _need(current["group_pid"] == child["pid"], "CUDA owned process left the original group")
+                return True
+            live = {pid: birth for pid, birth in self._cuda_process_keys(observation) if is_live(pid, birth)}
+            _need(len(live) == observation["live_processes"],
+                  "CUDA process residency observation does not cover the live group")
+            if not live:
+                return
+            usage = _cuda_device_sample(self._cuda_profile, live.keys())
+            _need(all(is_live(pid, birth) for pid, birth in live.items())
+                  and host._group_usage(child)["live_processes"] == len(live),
+                  "CUDA process identity or original group changed during device observation")
+            used = sum(usage.values())
+            _need(used <= self._cuda_profile["gpu_memory_mb"] * 2**20
+                  and rss + used <= self._cuda_profile["unified_memory_mb"] * 2**20,
+                  "sampled owned CUDA device or combined RSS budget exceeded")
+            self._cuda_observed_processes.update(live.items())
+            if usage.get(child["pid"], 0) > 0:
+                self._cuda_residency = {
+                    "child": dict(child), "device_uuid": self._cuda_profile["device_uuid"],
+                    "pci_bus_id": self._cuda_profile["pci_bus_id"],
+                    "request_sha256": self.request_sha256, "native_lease_id": self._record["native_lease_id"],
+                    "observed_device_bytes": used, "observed_owner_and_child_rss_bytes": rss,
+                    "observed_processes": [{"pid": pid, "birth": live[pid], "device_bytes": usage[pid]}
+                                           for pid in sorted(live)],
+                    "scope": "sampled_birth_bound_original_group_nvml_residency",
+                }
+        except BaseException:
+            self._cuda_observation_refused = True
+            raise
+
+    def cuda_residency(self):
+        """Return positive device residency for this original child, if selected."""
+        if self._cuda_profile is None:
+            return None
+        _need(not self._cuda_observation_refused and self._cuda_residency is not None
+              and self._cuda_residency["child"] == self._child,
+              "CUDA validation completed without observed device residency in the attached child")
+        observation = self._last_process_observation
+        _need(observation is not None and observation["live_processes"] == 0
+              and self._cuda_process_keys(observation) <= self._cuda_observed_processes,
+              "CUDA zero-process barrier or complete sampled descendant residency is unproven")
+        return copy.deepcopy(self._cuda_residency)
+
     def _validate_request(self):
         request = self.request
         fields = {"schema", "argv", "cwd", "selected_checks", "source_sha256",
@@ -374,8 +615,9 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
             self._live_inventory_profile = copy.deepcopy(profile)
         if scratch:
             profile = request["ordinary_scratch_profile"]
-            _need(type(profile) is dict and set(profile) == {"schema"}
-                  and profile["schema"] == ORDINARY_SCRATCH_PROFILE_SCHEMA,
+            self._cuda_profile = ordinary_cuda_profile(request)
+            _need(self._cuda_profile is not None
+                  or profile == {"schema": ORDINARY_SCRATCH_PROFILE_SCHEMA},
                   "invalid frozen ordinary scratch profile")
             self._ordinary_scratch_profile = copy.deepcopy(profile)
         for field in ("argv", "selected_checks"):
@@ -1152,6 +1394,8 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
                 _need(lease["lane"] == ResourceLane.VALIDATION.value
                       and lease["owner_pid"] == os.getpid()
                       and lease["parent_lease_id"] is None, "native validation root grant differs")
+                if self._cuda_profile is not None:
+                    self._guard_native_cuda_lease(lease)
                 self._update(validation_request_sha256=self.request_sha256,
                              owner_birth=self._owner_identity["birth"],
                              scheduler_state_path=str(self._scheduler_state_path),
@@ -1220,7 +1464,10 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
               and lease["cpu_slots"] == self.cpu_slots
               and lease["memory_mb"] == self.memory_mb
               and lease["child_process_slots"] == self.child_process_slots
-              and lease["requires_gpu"] is False, "native validation grant identity differs")
+              and lease["requires_gpu"] is (self._cuda_profile is not None),
+              "native validation grant identity differs")
+        if self._cuda_profile is not None:
+            self._guard_native_cuda_lease(lease)
         return super().heartbeat()
 
     def environment(self, base=None):
@@ -1233,9 +1480,17 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
         # Ambient metadata cannot opt a legacy run into the fixture profile.
         values.pop(PHYSICAL_REQUEST_ENV, None)
         values.pop(PHYSICAL_REQUEST_SHA_ENV, None)
+        for name in (CUDA_REQUEST_ENV, CUDA_REQUEST_SHA_ENV, CUDA_LEDGER_ENV):
+            values.pop(name, None)
         if self._physical_profile is not None:
             values[PHYSICAL_REQUEST_ENV] = str(self.request_path)
             values[PHYSICAL_REQUEST_SHA_ENV] = self.request_sha256
+        if self._cuda_profile is not None:
+            _cuda_device_sample(self._cuda_profile)
+            values.update({CUDA_REQUEST_ENV: str(self.request_path),
+                           CUDA_REQUEST_SHA_ENV: self.request_sha256,
+                           CUDA_LEDGER_ENV: str(self.ledger_path),
+                           "CUDA_VISIBLE_DEVICES": self._cuda_profile["device_uuid"]})
         return values
 
     def _retain_attached_descendants(self):
@@ -1459,6 +1714,8 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
                   "enforcement": "sampled_not_kernel_quota_or_arbitrary_tree_containment"}
         if self.tracks_descendants:
             result["process_observation"] = processes
+        if self._cuda_profile is not None:
+            self._observe_cuda_children(processes, rss)
         if full:
             _need(not self.cancelled and self.heartbeat(), "native validation custody was lost")
             result["ledger_usage"] = super().check_usage(self.directory)
@@ -1533,6 +1790,7 @@ class ValidationResourceReservation(host.DaemonResourceReservation):
             self.require_productive_work()
         _need(self._child is not None, "validation results require an attached actual child")
         self._require_processes_stopped()
+        self.cuda_residency()
         # Close the opt-in live exception permanently. Failed sealing cannot
         # reopen it; finalization still uses the original strict owner scan.
         if self._physical_profile is not None or self._ordinary_scratch_profile is not None:

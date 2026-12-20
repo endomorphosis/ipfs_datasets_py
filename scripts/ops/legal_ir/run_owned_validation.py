@@ -12,6 +12,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import signal
 import site
 import stat
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 STARTUP_CLOCK_REQUEST_SCHEMA = 'owned-validation-request/v6'
 STARTUP_CLOCK_PROFILE = {'schema':'owned-validation-startup-clock/v1',
     'admission_seconds':180,'productive_seconds':180,'total_seconds':420}
+ORDINARY_CUDA_PROFILE_SCHEMA = 'owned-validation-ordinary-scratch-cuda/v1'
 
 
 def snapshot(path, maximum=1024*1024, *, allow_empty=False):
@@ -55,6 +57,8 @@ def request(path, digest):
         raise ValueError('unsupported validation request')
     if value["schema"] == STARTUP_CLOCK_REQUEST_SCHEMA and not _startup_clock_no_child_request_shape(value, raw):
         raise ValueError("closed startup-clock request differs")
+    if _selects_ordinary_cuda(value) and not _ordinary_scratch_no_child_request_shape(value, raw):
+        raise ValueError("closed CUDA ordinary request differs")
     return value, raw
 
 
@@ -144,13 +148,27 @@ _TIMEOUT_FIELDS = {'schema', 'decision_scope', 'cycle_wall_time', 'cycle_monoton
     'exact_blocking_predicate', 'exact_blocking_cause'}
 
 
+def _selects_ordinary_cuda(value):
+    profile = value.get('ordinary_scratch_profile')
+    return type(profile) is dict and profile.get('schema') == ORDINARY_CUDA_PROFILE_SCHEMA
+
+
 def _ordinary_scratch_no_child_request_shape(value, raw):
     """Pure exact V5 gate; projection reuses only V4 common-field shape checks."""
     try:
-        if (type(value) is not dict or value.get('schema') != 'owned-validation-request/v5'
-                or type(value.get('ordinary_scratch_profile')) is not dict
-                or value['ordinary_scratch_profile'] != {
-                    'schema': 'owned-validation-ordinary-scratch-live/v1'}):
+        if type(value) is not dict or value.get('schema') != 'owned-validation-request/v5':
+            return False
+        if _selects_ordinary_cuda(value):
+            profile = value['ordinary_scratch_profile']
+            if (set(profile) != {'schema','device_uuid','pci_bus_id','gpu_memory_mb','unified_memory_mb'}
+                    or not re.fullmatch(r'GPU-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', profile['device_uuid'])
+                    or not re.fullmatch(r'[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]', profile['pci_bus_id'])
+                    or type(value.get('expected_ledger_limit_bytes')) is not int
+                    or any(type(item) is not int for item in
+                           (profile['gpu_memory_mb'], profile['unified_memory_mb'], value.get('memory_mb')))
+                    or not 0 < profile['gpu_memory_mb'] <= profile['unified_memory_mb'] <= value['memory_mb']):
+                return False
+        elif value.get('ordinary_scratch_profile') != {'schema': 'owned-validation-ordinary-scratch-live/v1'}:
             return False
         def pairs(items):
             result = {}
@@ -753,15 +771,15 @@ def _ordinary_scratch_no_native_sdk_receipt(value, request_raw, expected_request
          and decoder(request_raw) == value)
     profile = value['ordinary_scratch_profile']
     observation = reservation.get('ordinary_scratch_profile')
-    need(type(observation) is dict and set(observation) == {
-        'schema', 'request_sha256', 'ordinary_absences_observed',
+    need(type(observation) is dict and set(observation) == set(profile) | {
+        'request_sha256', 'ordinary_absences_observed',
         'live_exception_active', 'unseen_leaf_ownership_attested', 'whole_census_resampling'}
         and type(observation['schema']) is str and type(observation['request_sha256']) is str
         and type(observation['ordinary_absences_observed']) is int
         and observation['live_exception_active'] is False
         and observation['unseen_leaf_ownership_attested'] is False
         and observation['whole_census_resampling'] is False
-        and observation == {'schema': profile['schema'], 'request_sha256': expected_request_sha256,
+        and observation == {**profile, 'request_sha256': expected_request_sha256,
             'ordinary_absences_observed': 0, 'live_exception_active': False,
             'unseen_leaf_ownership_attested': False, 'whole_census_resampling': False})
 
@@ -1690,8 +1708,9 @@ def _no_child_native_closed_profile(terminal, request_raw, *, request_version,
         and identifier(lease['lease_id']) and lease['lane'] == 'validation'
         and type(lease['owner_pid']) is int and lease['owner_pid'] == owner_pid
         and lease['parent_lease_id'] is None and lease['released'] is True and lease['cancelled'] is True
-        and lease['requires_gpu'] is False
-        and all(type(lease[key]) is int and lease[key] == 0 for key in ('gpu_memory_mb', 'unified_memory_mb'))
+        and lease['requires_gpu'] is _selects_ordinary_cuda(value)
+        and all(type(lease[key]) is int and lease[key] == value.get('ordinary_scratch_profile', {}).get(key, 0)
+                for key in ('gpu_memory_mb', 'unified_memory_mb'))
         and all(type(lease[key]) is int and lease[key] == value[key]
             for key in ('cpu_slots', 'memory_mb', 'child_process_slots'))
         and all(type(lease[key]) in (int, float) and math.isfinite(lease[key]) and lease[key] >= 0
@@ -1703,10 +1722,11 @@ def _no_child_native_closed_profile(terminal, request_raw, *, request_version,
             'workload': 'canonical_validation'})
     if request_version == 'v5':
         scratch = reservation['ordinary_scratch_profile']
-        need(type(scratch) is dict and set(scratch) == {'schema', 'request_sha256',
+        profile = value['ordinary_scratch_profile']
+        need(type(scratch) is dict and set(scratch) == set(profile) | {'request_sha256',
             'ordinary_absences_observed', 'live_exception_active', 'unseen_leaf_ownership_attested',
             'whole_census_resampling'}
-            and scratch['schema'] == 'owned-validation-ordinary-scratch-live/v1'
+            and all(type(scratch[key]) is type(val) and scratch[key] == val for key, val in profile.items())
             and scratch['request_sha256'] == expected_request_sha256
             and type(scratch['ordinary_absences_observed']) is int
             and scratch['ordinary_absences_observed'] == 0
@@ -1997,7 +2017,7 @@ def _attached_native_closed_profile_v1(terminal, request_raw, *,
         and type(expected_resource_ledger) is str and Path(expected_resource_ledger).is_absolute())
     value = json.loads(request_raw)
     need(_ordinary_scratch_no_child_request_shape(value, request_raw))
-    if retained:
+    if retained and not _selects_ordinary_cuda(value):
         budgets = {'cpu_slots':1, 'memory_mb':1536, 'child_process_slots':4,
             'storage_bytes':16777216, 'timeout_seconds':300}
         need(all(type(value[key]) is int and value[key] == expected
@@ -2132,8 +2152,9 @@ def _attached_native_closed_profile_v1(terminal, request_raw, *,
         and identifier(lease['lease_id']) and lease['lease_id'] == row['native_lease_id']
         and lease['lane'] == 'validation' and type(lease['owner_pid']) is int and lease['owner_pid'] == owner_pid
         and lease['parent_lease_id'] is None and lease['released'] is True and lease['cancelled'] is True
-        and lease['requires_gpu'] is False
-        and all(type(lease[key]) is int and lease[key] == 0 for key in ('gpu_memory_mb','unified_memory_mb'))
+        and lease['requires_gpu'] is _selects_ordinary_cuda(value)
+        and all(type(lease[key]) is int and lease[key] == value['ordinary_scratch_profile'].get(key, 0)
+                for key in ('gpu_memory_mb','unified_memory_mb'))
         and all(type(lease[key]) is int and lease[key] == value[key]
             for key in ('cpu_slots','memory_mb','child_process_slots'))
         and all(type(lease[key]) in (int,float) and math.isfinite(lease[key]) and lease[key] >= 0
@@ -2165,9 +2186,10 @@ def _attached_native_closed_profile_v1(terminal, request_raw, *,
             need(cursor in by_pid and cursor not in seen)
             seen.add(cursor);cursor = by_pid[cursor]['parent_pid']
     scratch = reservation['ordinary_scratch_profile']
-    need(type(scratch) is dict and set(scratch) == {'schema','request_sha256','ordinary_absences_observed',
+    profile = value['ordinary_scratch_profile']
+    need(type(scratch) is dict and set(scratch) == set(profile) | {'request_sha256','ordinary_absences_observed',
         'live_exception_active','unseen_leaf_ownership_attested','whole_census_resampling'}
-        and scratch['schema'] == 'owned-validation-ordinary-scratch-live/v1'
+        and all(same(scratch[key], val) for key, val in profile.items())
         and scratch['request_sha256'] == expected_request_sha256
         and type(scratch['ordinary_absences_observed']) is int and 0 <= scratch['ordinary_absences_observed'] < 2**63
         and all(scratch[key] is False for key in
@@ -2336,6 +2358,10 @@ def child_main(path, digest):
     source_guard(value)
     if str(Path.cwd()) != value['cwd']:
         raise ValueError('validation working directory differs')
+    if _selects_ordinary_cuda(value):
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.validation_run_resources import (
+            verify_owned_validation_cuda_child)
+        verify_owned_validation_cuda_child(expected_request=(str(path), digest))
     os.execvpe(value['argv'][0], value['argv'], dict(os.environ))
 
 
@@ -2830,6 +2856,9 @@ def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
     job_fields = {'schema', 'argv', 'cwd', 'selected_checks', 'source_sha256',
         'timeout_seconds', 'storage_bytes', 'memory_mb', 'cpu_slots',
         'child_process_slots', 'attempt_directory', 'process_scope'}
+    cuda = type(job) is dict and _selects_ordinary_cuda(job)
+    if cuda:
+        job_fields.add('ordinary_scratch_profile')
     _ordinary_preparation_need(type(job) is dict and set(job) == job_fields
         and job['schema'] == ORDINARY_VALIDATION_JOB_SCHEMA,
         'closed ordinary validation job required')
@@ -2848,7 +2877,8 @@ def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
         expected_ledger_limit_bytes=limit,
         outputs={name: str(attempt/name) for name in ('pytest', 'tmp', 'cache', 'db', 'exports', 'logs')},
         declared_external_writable_paths=[],
-        ordinary_scratch_profile={'schema': 'owned-validation-ordinary-scratch-live/v1'})
+        ordinary_scratch_profile=job.get('ordinary_scratch_profile',
+            {'schema': 'owned-validation-ordinary-scratch-live/v1'}))
     request_raw = json.dumps(value, sort_keys=True, indent=2, allow_nan=False).encode()+b'\n'
     _ordinary_preparation_need(len(request_raw) <= 1024*1024,
         'prepared request byte bound exceeded')
@@ -2858,6 +2888,10 @@ def prepare_ordinary_validation_request(job_path, *, expected_job_sha256,
         'job storage promise exceeds selected ledger limit')
     _lifecycle_source_guard(value)
     host, existing, native = _ordinary_preparation_resources()
+    if cuda:
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.validation_run_resources import (
+            ordinary_cuda_profile)
+        ordinary_cuda_profile(value)
     for path, identity in zip(root_paths, roots):
         _ordinary_preparation_need(host._root_identity(host._safe_path(path, directory=True)) == identity,
             'selected existing root identity differs')
@@ -3217,9 +3251,11 @@ def main(argv=None):
             raise RuntimeError('validation watchdog did not finish cleanly')
         if owner.tracks_descendants:
             outcome["process_observation"] = owner.observe_processes()
+        cuda_residency = owner.cuda_residency()
         outcome.update(completed=True,elapsed_seconds=time.monotonic()-started)
         execution_path=Path(owner.output_layout['logs'])/'execution.json'
-        immutable_json(execution_path,outcome)
+        execution = outcome if cuda_residency is None else dict(outcome, cuda_residency=cuda_residency)
+        immutable_json(execution_path,execution)
         evidence=[str(path) for path in (stdout,stderr,execution_path) if path.stat().st_size>0]
         sealed_result=dict(schema='owned-validation-result/v1',request_sha256=args.expected_request_sha256,
             executed_checks=outcome['executed_checks'],returncode=outcome['returncode'],

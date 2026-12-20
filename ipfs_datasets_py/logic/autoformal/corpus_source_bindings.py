@@ -755,20 +755,48 @@ def _require_bound_context(old_context, supplied, *, official):
         _fail('complete explicitly declared source context requirements remain unavailable')
 
 
-def _require_operative_source_region(choice, occurrence, catalog):
-    """Reject nonoperative blocks observed in the selected document and version."""
+def _observed_nonoperative_region(block):
+    region = block['region_kind']
+    if region in ('editorial_notes', 'source_credit', 'historical_revision_notes'):
+        return region
+    # A more specific block category such as footnote can mask a field.
+    fields = block['field_regions']
+    if 'sourcecredit' in fields or 'source-credit' in block['classes']:
+        return 'source_credit'
+    if 'historicalandrevision-note' in fields:
+        return 'historical_revision_notes'
+    if (block['note_group_observation'] == 'Editorial Notes'
+            and ('notes' in fields or any(field.endswith('-note') for field in fields))):
+        return 'editorial_notes'
+    return None
+
+
+def _require_operative_source_region(choice, occurrence, catalog, version_info, direct_blocks):
+    """Reject nonoperative blocks observed in the exact selected coordinate view."""
     document = choice.get('document_observation_ref')
+    version_cid = occurrence['source_version_cid']
     if document is None:
-        return
-    for record in catalog['records'].values():
-        if (record['schema'] == alignment.OBSERVATION_SCHEMA and record['kind'] == 'block'
-                and record['source_version_cid'] == occurrence['source_version_cid']
-                and record['related_records']['document_record_cid'] == document['record_cid']):
-            block = record['observations']
-            region = block['region_kind']
-            if (region in ('editorial_notes', 'source_credit', 'historical_revision_notes')
-                    and block['char_start'] < occurrence['end_char']
-                    and occurrence['start_char'] < block['char_end']):
+        from . import legal_official_document_views as views
+
+        version = version_info['version']
+        view = version['extracted_view']
+        if (version['raw_artifact']['media_type'] != 'text/html'
+                or view['extraction_profile'] not in (views.PARSER_PROFILE, views.DOCUMENT_SCHEMA)
+                or view['normalization_profile'] != views.NORMALIZATION_PROFILE):
+            return
+        if version_cid not in direct_blocks:
+            direct_blocks[version_cid] = views._replay_normalized_markup_blocks(
+                version_info['raw_bytes'], expected_extracted_text=version_info['text'])
+        blocks = direct_blocks[version_cid]
+    else:
+        blocks = (record['observations'] for record in catalog['records'].values()
+                  if record['schema'] == alignment.OBSERVATION_SCHEMA and record['kind'] == 'block'
+                  and record['source_version_cid'] == version_cid
+                  and record['related_records']['document_record_cid'] == document['record_cid'])
+    for block in blocks:
+        if block['char_start'] < occurrence['end_char'] and occurrence['start_char'] < block['char_end']:
+            region = _observed_nonoperative_region(block)
+            if region is not None:
                 _fail('declared operative source role conflicts with replayed block region: '
                       + region.replace('_', ' '))
 
@@ -859,6 +887,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 _fail('conflicting complete component source record identity')
             component_records[cid] = record
     context_bindings = []
+    direct_blocks = {}
     unit_occurrences = {unit['unit_id']: unit['occurrence']['record_cid'] for unit in units}
     for link, unit, prepared_unit in zip(links, units, prepared['units'], strict=True):
         contracts.require_keys(link, {'unit_id', 'request_cid', 'binding_declaration_ref',
@@ -889,7 +918,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 or context['instrument_id'] != choice['applicability']['instrument_id']
                 or context['governing_edition'] != unit['source_version']['edition']):
             _fail('explicit applicability context, edition or declared civil legal date differs')
-        _require_operative_source_region(choice, unit['occurrence'], catalog)
+        _require_operative_source_region(choice, unit['occurrence'], catalog, info, direct_blocks)
         known = admission.validate_complete_norm_known_input_v1(
             known_source_binding={'source_version_cid': unit['source_version']['record_cid'],
                 'occurrence_cid': unit['occurrence']['record_cid'],

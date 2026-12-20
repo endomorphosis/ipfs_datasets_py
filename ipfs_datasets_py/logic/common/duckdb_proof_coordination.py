@@ -599,7 +599,6 @@ class _FlightState:
     claim: ProofFenceClaim
     attempt: ProofAttemptRecord
     event: threading.Event = field(default_factory=threading.Event)
-    entry: UnifiedProofEntry | None = None
     error: BaseException | None = None
     published: bool = False
     waiter_count: int = 0
@@ -670,9 +669,9 @@ class DuckDBProofCoordinator:
         # Append-only attempt history (bounded by store max_entries * 4).
         self._attempts: list[ProofAttemptRecord] = []
         self._invalidations: list[ProofInvalidationRecord] = []
-        # Brief handoff of published outcomes so late waiters share without
-        # re-producing; not an authority root (store remains authoritative).
-        self._handoffs: dict[str, tuple[float, UnifiedProofEntry | None, BaseException | None, int]] = {}
+        # Only failures need an out-of-store handoff. A published claim
+        # signals waiters to read the current proof from the store.
+        self._handoffs: dict[str, tuple[float, ProofCoordinationExecutionError, str]] = {}
         self._stats = {
             "claims_acquired": 0,
             "claims_followed": 0,
@@ -928,22 +927,8 @@ class DuckDBProofCoordinator:
                     acquired=False,
                 )
             if active is not None and active.status is ClaimStatus.PUBLISHED:
-                handoff = self._handoffs.get(key_digest)
-                if handoff is not None and handoff[0] > current:
-                    self._stats["claims_followed"] += 1
-                    return ProofFenceClaim(
-                        key_digest=active.key_digest,
-                        claim_id=active.claim_id,
-                        owner_id=active.owner_id,
-                        fence_token="",
-                        fence_generation=active.fence_generation,
-                        claimed_at=active.claimed_at,
-                        expires_at=handoff[0],
-                        status=ClaimStatus.PUBLISHED,
-                        acquired=False,
-                    )
-                self._claims.pop(key_digest, None)
-                self._handoffs.pop(key_digest, None)
+                self._stats["claims_followed"] += 1
+                return replace(active, fence_token="", acquired=False)
 
             generation = self._generations.get(key_digest, 0) + 1
             self._generations[key_digest] = generation
@@ -1269,17 +1254,11 @@ class DuckDBProofCoordinator:
                     polarity=unified_entry.polarity,
                 )
             if flight is not None:
-                flight.entry = unified_entry
                 flight.published = True
                 flight.claim = published_claim
                 flight.event.set()
                 self._flights.pop(claim.key_digest, None)
-            self._handoffs[claim.key_digest] = (
-                handoff_expires,
-                unified_entry,
-                None,
-                published_claim.fence_generation,
-            )
+            self._handoffs.pop(claim.key_digest, None)
             self._stats["publications"] += 1
             if unified_entry.polarity is CachePolarity.NEGATIVE:
                 self._stats["negative_publications"] += 1
@@ -1341,9 +1320,8 @@ class DuckDBProofCoordinator:
             self._claims.pop(claim.key_digest, None)
             self._handoffs[claim.key_digest] = (
                 current + self.outcome_handoff_seconds,
-                None,
                 error,
-                active.fence_generation,
+                active.claim_id,
             )
             self._stats["producer_failures"] += 1
 
@@ -1661,7 +1639,6 @@ class DuckDBProofCoordinator:
 
             # Follower path: wait on flight or published handoff.
             self._stats["single_flight_waits"] += 1
-            observed_generation = claim.fence_generation
             while time.monotonic() < deadline:
                 # Store may have been filled by the leader.
                 hit = self.lookup(
@@ -1688,37 +1665,45 @@ class DuckDBProofCoordinator:
                     active = self._claims.get(unified.digest)
                     current = self.now() if now is None else float(now)
 
-                    if handoff is not None and handoff[3] == observed_generation:
-                        expires_at, entry, error, _generation = handoff
-                        if expires_at > current:
-                            if error is not None:
-                                raise error
-                            if entry is not None:
-                                self._store._require_same_owner(key, unified)
-                                evaluated = self._store._evaluate_entry(
-                                    entry,
-                                    unified,
-                                    max_trust_level=self._store._trust_ceiling(
-                                        max_trust_level, max_evidence_authority,
-                                    ),
-                                    max_evidence_authority=max_evidence_authority,
-                                    now=current,
+                    if handoff is not None:
+                        expires_at, error, failed_claim_id = handoff
+                        if failed_claim_id == claim.claim_id and expires_at > current:
+                            raise error
+
+                    if (
+                        active is not None
+                        and active.claim_id == claim.claim_id
+                        and active.status is ClaimStatus.PUBLISHED
+                    ):
+                        # Publication may have raced our miss. Another coordinator
+                        # can also retire or replace the row during the handoff.
+                        # Only the live store can supply evidence to this waiter.
+                        with self._store._lock:
+                            self._store._require_same_owner(key, unified)
+                            live = self._store.lookup(
+                                unified,
+                                max_trust_level=max_trust_level,
+                                max_evidence_authority=max_evidence_authority,
+                                now=current,
+                            )
+                            if self._store._lookup_is_final(live):
+                                return CoordinationResult(
+                                    lookup=replace(live, single_flight_shared=True),
+                                    role=CoordinationRole.WAITER,
+                                    claim=claim,
+                                    attempt=None,
                                     single_flight_shared=True,
+                                    recovered=False,
                                 )
-                                if self._store._lookup_is_final(evaluated):
-                                    return CoordinationResult(
-                                        lookup=evaluated,
-                                        role=CoordinationRole.WAITER,
-                                        claim=claim,
-                                        attempt=None,
-                                        single_flight_shared=True,
-                                        recovered=False,
-                                    )
+                            self._claims.pop(unified.digest, None)
+                        self._stats["waiter_recoveries"] += 1
+                        recovered = True
+                        break
 
                     # Producer still running under same generation?
                     if (
                         flight is not None
-                        and flight.claim.fence_generation == observed_generation
+                        and flight.claim.claim_id == claim.claim_id
                         and flight.claim.status is ClaimStatus.CLAIMED
                         and flight.claim.expires_at > current
                     ):
@@ -1728,7 +1713,7 @@ class DuckDBProofCoordinator:
                         # Fence gone / expired / superseded — recover.
                         if (
                             active is None
-                            or active.fence_generation != observed_generation
+                            or active.claim_id != claim.claim_id
                             or active.status
                             in {
                                 ClaimStatus.RELEASED,

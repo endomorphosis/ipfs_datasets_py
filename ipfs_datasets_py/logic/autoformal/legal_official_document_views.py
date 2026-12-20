@@ -277,13 +277,31 @@ class _Markup(HTMLParser):
         _profile(not self.stack and not self.fields and self.heads == self.bodies == 1, "complete balanced HTML and field population required")
 
 
-def _extract(raw, descriptor, limits):
+def _parse_markup(raw, limits):
     try:
         decoded = contexts._decode_source_html(raw)
     except ValueError as error:
         raise UnsupportedDocumentMarkup("shared strict source HTML decoding profile refused: " + str(error)) from error
     _profile("\x00" not in decoded, "NUL is outside the admitted HTML profile")
-    parser = _Markup(limits); parser.feed(decoded); parser.finish()
+    parser = _Markup(limits)
+    parser.feed(decoded)
+    parser.finish()
+    return parser
+
+
+def _replay_normalized_markup_blocks(raw, *, expected_extracted_text):
+    """Observe regions against already bound bytes and their exact normalized view."""
+    _need(type(raw) is bytes and 0 < len(raw) <= custody.MAX_HTML_BYTES, "complete bounded raw markup required")
+    blocks = _parse_markup(raw, _limits(None)).blocks
+    _need(type(expected_extracted_text) is str
+          and "\n".join(block["text"] for block in blocks) == expected_extracted_text,
+          "replayed official markup differs from the declared normalized source view")
+    fields = ("region_kind", "field_regions", "classes", "note_group_observation", "char_start", "char_end")
+    return [{key: block[key] for key in fields} for block in blocks]
+
+
+def _extract(raw, descriptor, limits):
+    parser = _parse_markup(raw, limits)
     headings = [block for block in parser.blocks if block["tag"] == "h3" and "section-head" in block["classes"]]
     _profile(len(headings) == 1, "one complete unambiguous section heading required")
     section = descriptor["legal_id"].split(":")[-1]
