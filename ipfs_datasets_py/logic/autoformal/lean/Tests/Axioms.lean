@@ -665,3 +665,14 @@ end IPFSLogic.Tests.FourWay
 #print axioms IPFSLogic.USCode.Reward.no_shortcut
 #print axioms IPFSLogic.USCode.Reward.fixed_baseline
 #print axioms IPFSLogic.USCode.Reward.direct_preferred
+#print axioms IPFSLogic.USCode.DefinitionRollout.Output
+#print axioms IPFSLogic.USCode.DefinitionRollout.recoverText
+#print axioms IPFSLogic.USCode.DefinitionRollout.spelling_sufficient
+#print axioms IPFSLogic.USCode.DefinitionRollout.spelling_required
+#print axioms IPFSLogic.USCode.DefinitionRollout.miss
+#print axioms IPFSLogic.USCode.DefinitionRollout.loss
+#print axioms IPFSLogic.USCode.DefinitionRollout.loss_zero
+#print axioms IPFSLogic.USCode.DefinitionRollout.aligned
+#print axioms IPFSLogic.USCode.DefinitionRollout.aligned_sound
+#print axioms IPFSLogic.USCode.DefinitionRollout.priceObserved
+#print axioms IPFSLogic.USCode.DefinitionRollout.feedback_bound

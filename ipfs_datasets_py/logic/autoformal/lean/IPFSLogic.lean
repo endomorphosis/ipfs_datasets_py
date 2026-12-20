@@ -44,3 +44,4 @@ import IPFSLogic.USCode.Correspondence
 import IPFSLogic.USCode.Credit
 import IPFSLogic.USCode.Choice
 import IPFSLogic.USCode.Reward
+import IPFSLogic.USCode.DefinitionRollout

@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.Reward
+import IPFSLogic.USCode.DefinitionRollout
 
 /- Compare a model term to a separately selected graph rule and its ordered
    label dictionary. Tabs separate all fields. In the graph field the
@@ -106,16 +106,50 @@ def score (i : Nat) (line roles verified offered : String) : Option String := do
 #guard (body "Gf".toList).isNone
 end Pricing
 
+namespace Rollout
+open IPFSLogic.USCode.DefinitionRollout
+
+private def observation (s : String) : Option Octets :=
+  if s.isEmpty then none else some (bytes s)
+
+private def bit (x : Bool) : String := if x then "1" else "0"
+
+/-- Empty fields are failed generations. Each nonempty field is compared
+    verbatim. The input and role tables supply the independent targets. -/
+def compareRow (i : Nat) (line roles trace : String) : Option String := do
+  let (outcome,p,c) ← decodeGraph i line roles
+  if outcome != "reconstructed" ||
+     !graphCheck p.roles p.rule p.statement p.reading p.source c p.normalized then none else
+  if trace.utf8ByteSize > 32768 || trace.contains '\r' || trace.contains '\x00' then none else
+  let [row,x,y,z,w] := trace.splitOn "\t" | none
+  if row != toString i then none else
+  let o : Output := ⟨observation x,observation y,observation z,observation w⟩
+  let (r,b) ← forward p.reading p.source
+  if encode r != c then none else
+  let exactBit := o.term.bind (fun t => recoverText t b)
+  return String.intercalate "\t" [
+    toString (miss o.term c),toString (miss o.prose p.normalized),
+    toString (miss o.viaTerm p.normalized),toString (miss o.viaProse c),
+    toString (loss p c o),bit (aligned p c o),
+    toString (miss o.prose p.source),toString (miss o.viaTerm p.source),
+    bit b,toString (miss exactBit p.source)]
+
+end Rollout
+
+private inductive Side where
+  | price (verified offered : IO.FS.Handle)
+  | compare (trace : IO.FS.Handle)
+
 private def requiredLine (file : IO.FS.Handle) (i : Nat) : IO String := do
   let data ← file.getLine
-  if !data.endsWith "\n" then throw (IO.userError s!"missing price row or line feed at {i}")
+  if !data.endsWith "\n" then throw (IO.userError s!"missing paired row or line feed at {i}")
   return (data.dropEnd 1).toString
 
 /-- The role table is a separately pinned input. Each row gives the
     same index, graph representation, then literal and symbol pairs in
     declaration order. The table must close on the same final row. -/
 def main (args : List String) : IO Unit := do
-  let (path, sidecar, pricing) ← match args with
+  let (path, sidecar, paired) ← match args with
     | [path] => pure (path, none, none)
     | [path, "--roles", table] => do
       let b ← IO.FS.Handle.mk table .read
@@ -124,7 +158,11 @@ def main (args : List String) : IO Unit := do
       let b ← IO.FS.Handle.mk table .read
       let left ← IO.FS.Handle.mk verified .read
       let right ← IO.FS.Handle.mk offered .read
-      pure (path, some b, some (left,right))
+      pure (path, some b, some (Side.price left right))
+    | [path, "--roles", table, "--measure", trace] => do
+      let b ← IO.FS.Handle.mk table .read
+      let observed ← IO.FS.Handle.mk trace .read
+      pure (path, some b, some (Side.compare observed))
     | _ => throw (IO.userError "supply one definition table and optionally --roles FILE")
   let h ← IO.FS.Handle.mk path .read
   let mut i := 0
@@ -139,9 +177,10 @@ def main (args : List String) : IO Unit := do
         let bs ← b.getLine
         if !bs.endsWith "\n" then throw (IO.userError s!"missing role row or line feed at {i}")
         let roles := (bs.dropEnd 1).toString
-        match pricing with
+        match paired with
         | none => pure (graphRow i input roles)
-        | some (left,right) =>
+        | some (.compare file) => pure (Rollout.compareRow i input roles (← requiredLine file i))
+        | some (.price left right) =>
           pure (Pricing.score i input roles (← requiredLine left i) (← requiredLine right i))
     let some res := action | throw (IO.userError s!"invalid definition record {i}")
     IO.println s!"{i}\t{res}"
@@ -149,9 +188,13 @@ def main (args : List String) : IO Unit := do
   if i == 0 then throw (IO.userError "empty definition table")
   if let some b := sidecar then
     if !(← b.getLine).isEmpty then throw (IO.userError "excess role rows")
-  if let some (left,right) := pricing then
+  match paired with
+  | none => pure ()
+  | some (.price left right) =>
     if !(← left.getLine).isEmpty || !(← right.getLine).isEmpty then
       throw (IO.userError "excess price rows")
+  | some (.compare file) =>
+    if !(← file.getLine).isEmpty then throw (IO.userError "excess observation rows")
   IO.println s!"complete\t{i}"
 
 section
@@ -185,4 +228,17 @@ private def side (tag : String) (x y : Char) : String :=
 #guard (graphRow 0 record (side "inclusion all" 'a' 'z')).isNone
 #guard (graphRow 0 record (side "inclusion atom" 'a' 'b')).isNone
 #guard (graphRow 0 record (side "inclusion all" 'a' 'b' ++ "\t")).isNone
+
+private def accepted := "includesClass \"part\" (bothOf \"disk\" \"sleeve\")"
+private def back := "“part” includes disk and sleeve."
+private def row := String.intercalate "\t" ["0",accepted,back,back,accepted]
+private def score := Rollout.compareRow 0 record (side "inclusion all" 'a' 'b')
+
+#guard score row == some "0\t0\t0\t0\t0\t1\t1\t1\t1\t0"
+#guard score "0\t\t\t\t" == some "1\t1\t1\t1\t4\t0\t1\t1\t1\t1"
+#guard score (row.replace "bothOf" "eitherOf") == some "1\t0\t0\t1\t2\t0\t1\t1\t1\t1"
+#guard score (row.replace " includes " " means ") == some "0\t1\t1\t0\t2\t0\t1\t1\t1\t0"
+#guard (score (row ++ "\t")).isNone
+#guard (score (row.replace "0\t" "1\t")).isNone
+#guard (Rollout.compareRow 0 record (side "inclusion all" 'b' 'a') row).isNone
 end

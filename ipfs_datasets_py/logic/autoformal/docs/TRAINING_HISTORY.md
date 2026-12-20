@@ -1,5 +1,75 @@
 # Training and experiment history
 
+## Conditional definitions with Lean feedback
+
+On release 119-102 the paired-copy grammar is given an extracted
+definition and a specified reading. It copies literal spans as slots.
+It does not decide whether to decompose a phrase or whether a definition
+governs another section. The [Lean scorer](guides/uscode_source_coordinates.md#check-a-model-in-both-directions)
+checks the statement, ordered graph predicates and four output channels.
+
+We resumed the width-8 plain weights (2,481 parameters) after 1,536
+steps. Each of three CPU fits started a fresh Adam state, with seed
+20261220, batch 64, learning rate 0.0015, gradient clipping at 5 and copy
+dropout 0.2. Each saw all 8,192 directional TRAIN pairs twice, 256 updates
+in the same order. Two treatments added 0.5 times the negative expected
+utility of complete, finite alternatives to the paired loss. One credited
+either valid proof equally. The other used scores from the Lean replay
+of 676 TRAIN comparisons. The 7 and 214 byte proofs had equal clause
+length and received 1 and 14/221 respectively. Neither counterexample
+received credit. The model differentiated the probabilities of these
+actions. Lean supplied the outcomes.
+
+| Small model | Short proof ranked first in 676 TRAIN menus | Expected proof bytes given support |
+| --- | ---: | ---: |
+| Starting weights | 4 | 120.26 |
+| Paired objective alone | 0 | 120.98 |
+| Equal support reward | 0 | 188.86 |
+| Length reward | 676 | 9.05 |
+| Midpoint of paired and length fits | 676 | 65.86 |
+| Transfer proof output difference only | 676 | 32.68 |
+
+The last edit transfers the direct-minus-bridge output weight and bias
+differences, preserving the two row means in the paired fit. These two
+weight experiments used no extra updates. The initial CPU proof-byte
+expectation differed from the recorded CUDA value by about 0.00104,
+slightly outside the provisional 0.001 tolerance. Two CPU computations
+agreed. The paired run stopped at its first checkpoint on a tuple versus
+JSON-list comparison. It verified and restored weights, Adam, sampler
+and CPU randomness and continued at update 129.
+
+We tested all 434 exposed validation readings of 395 occurrences.
+The 24-token greedy decoders received inputs separately. No validation
+term or proof was used for an update. Both cycles start from actual
+predictions. The first row includes the donor, all three continuations
+and both interventions. The other rows use frozen 1,536-step donors.
+
+| Decoder and objective | Exact term | Normalized prose | All four exact | Original prose | Exact term plus cue bit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Width 8, six variants above | 395 | 378 | 342 | 373 | 395 |
+| Width 8, archived compact | 395 | 378 | 342 | 373 | 395 |
+| Width 8, archived equal support | 395 | 342 | 342 | 337 | 395 |
+| Width 16, all three objectives | 434 | 395 | 395 | 390 | 434 |
+| Width 32, all three objectives | 434 | 434 | 434 | 429 | 434 |
+
+Each value in grouped rows applies to every listed variant. At width 8
+the paired and length fits differed on the final tag of 23 rejected
+terms. Both failed all 39 coordinated readings going forward. Width 16
+missed the same 39 in reverse. At width 32 all three objectives produced
+the expected normalized values and both cycles. Only the compact one
+chose the short tag on all 39 coordinated readings. No proof selection
+was credited on validation. All five raw differences normalized “shall
+mean” to “means”. The deterministic inverse with one spelling bit
+recovered all 434 from the width-32 terms.
+
+Lean checked 626 distinct reading and output tuples and the saved
+index expanded them to all 6,076 observations across 14 variants.
+The 434 reference declarations came from 88 archived modules. The
+62,674 dependency observations for that original project were replayed
+from its pinned log. These exposed examples support a conditional
+reconstruction comparison. No reserved evaluation, statutory meaning
+decision or model promotion followed.
+
 ## Balanced feedback on numbered clauses
 
 We continued the two 16,328-parameter [clause models](#numbered-phrases-and-the-limits-of-copying)
