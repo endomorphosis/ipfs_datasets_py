@@ -1,5 +1,24 @@
 # Current handoff
 
+## Recheck a ground action without inferring an event
+
+The [action report comparison](guides/uscode_source_coordinates.md#check-an-action-report-against-one-ground-reading)
+binds F-logic slots, a Datalog permission query and a bounded TLA+
+report to the same ground family requests. Unknown and conflicting
+reports stay separate from an explicit omission. TLC now executes
+the successor relation because each variable receives a value before
+the primed type check. A reversed report label fails in both TLC and Lean.
+
+The owning checks passed locally on 752 software cases, seven installed
+Lean cases and the 28 TLA+ adapter cases. The latter include a Java 21
+parser and installed Lake checks. On the repeated 119-102 pilot,
+[84 matched predictions](TRAINING_HISTORY.md#ground-action-replay-with-the-v12-verifier)
+passed the conditional checks. The proof reward and model midpoint did
+not beat supervised reconstruction. Keep unsupported modifiers and
+dependencies open. The next useful comparison needs separate source
+groups with more prohibitions and explicit scope changes. No permission,
+governing reading or corpus admission follows from these proofs.
+
 ## Resolve an ambiguous proof lookup
 
 An imported proof and a counterexample can share the shorter cache

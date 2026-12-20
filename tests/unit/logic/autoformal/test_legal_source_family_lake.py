@@ -2665,3 +2665,177 @@ def test_prefaced_list_keeps_multiple_declarations_separate_and_rejects_mutation
         with pytest.raises(ValueError):
             gate.read_enumerated_preface(phrase, symbol_table=term["symbol_table"])
     assert before == term
+
+
+def _monitor_requests(force="O", *, actor="The Agency", obj="records"):
+    return _ground_requests(actor=actor, action="retain", modality=force, obj=obj)
+
+
+@pytest.mark.parametrize("force,outcome,flag", [
+    ("O", "unknown", "omitted"), ("P", "allow", None), ("F", "deny", "performed"),
+])
+def test_action_monitor_keeps_norm_event_and_query_distinct(force, outcome, flag):
+    from ipfs_datasets_py.logic.backends.datalog.adapters import ReferenceAuthorizationEvaluator
+    from ipfs_datasets_py.logic.software_verification.authorization import AuthorizationIR
+    from ipfs_datasets_py.logic.software_verification.transitions import StateTransitionIR
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_tla_projection as tla
+    from ipfs_datasets_py.logic.families.registry import build_default_registry
+
+    requests = _monitor_requests(force)
+    original = deepcopy(requests)
+    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN)
+    assert requests == original
+    assert gate.validate_action_monitor_comparison(report, requests, toolchain=TOOLCHAIN)
+    row, = report["comparisons"]
+    view = row["monitor"]
+    assert view["outcome"] == outcome and view["flag_on_unopposed_report"] == flag
+    event_model = report["observation_model"]
+    state = StateTransitionIR.from_dict(event_model["native_document"])
+    assert tla.compile_bounded_state(state, max_steps=1) == event_model
+    assert not event_model["actual_event_occurrence_asserted"]
+    assert not event_model["model_checker_executed"]
+    assert event_model["lean_source"] in report["lean_source"]
+    assert "SPECIFICATION Spec" in event_model["tlc_config_text"]
+    assert "Action0 ==" in event_model["model_text"]
+    policy = AuthorizationIR.from_dict(view["datalog"])
+    decision, _, exhausted = ReferenceAuthorizationEvaluator().evaluate(policy)
+    assert not exhausted and decision.outcome.value == outcome
+    assert len(policy.rules) == 2 and all(r.kind.value == "datalog" for r in policy.rules)
+    assert policy.sources[0].content_sha256 == row["source_sha256"]
+    assert policy.queries[0].principal_id == "principal:" + row["frame"]["actor"]
+    assert policy.queries[0].resource == "resource:" + row["frame"]["obj"]
+    assert policy.queries[0].action == row["frame"]["pred"]
+    assert "actor -> c" in view["flogic"] and "target -> c" in view["flogic"]
+    assert view["flogic_lean"] in report["lean_source"]
+    assert row["goal"] != view["goal"]
+    assert set(report["axiom_queries"]) == {
+        row["goal"], view["goal"], "LegalSourceFamily.Indexed.Monitor.coherentReports",
+    }
+    for goal in report["axiom_queries"]:
+        assert report["lean_source"].count("#print axioms " + goal + "\n") == 1
+    assert set(report["family_roles"]) == {entry.family_id for entry in build_default_registry()}
+    assert report["family_roles"]["datalog"] == "conditional_permission_query"
+    assert report["family_roles"]["frame_logic"] == "addressed_slots"
+    assert report["family_roles"]["transition_system"] == "bounded_observations"
+    assert report["family_roles"]["epistemic"] == "not_projected"
+    assert all(report[name] is False for name in (
+        "admitted", "formalized", "source_semantics_verified", "proof_authority",
+        "all_logic_families_supported", "authorization_granted", "actual_event_occurrence_asserted",
+        "backend_executed", "cross_family_equivalence_verified",
+    ))
+
+
+@pytest.mark.parametrize("fault", [
+    "frame", "query", "rule", "event", "polarity", "scope", "declaration", "proof",
+    "second", "label", "producer", "extra",
+])
+def test_action_monitor_recomputes_every_projection_despite_resealing(fault):
+    a, b = _monitor_requests(), _monitor_requests("F", actor="The Board")
+    for item in b:
+        item["candidate"]["candidate_id"] = "second"
+        item["interpretation"]["candidate_sha256"] = bridge.digest(item["candidate"])
+    requests = a + b
+    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN)
+    first, second = [row["monitor"] for row in report["comparisons"]]
+    if fault == "frame":
+        first["flogic"] = first["flogic"].replace("actor ->", "owner ->")
+    elif fault == "query":
+        second["datalog"]["queries"][0]["principal_id"] = first["datalog"]["queries"][0]["principal_id"]
+    elif fault == "rule":
+        second["datalog"]["rules"][0]["body"] = []
+    elif fault == "event":
+        report["observation_model"]["model_text"] += "\\* different trace\n"
+    elif fault == "polarity":
+        second["flag_on_unopposed_report"] = "omitted"
+    elif fault == "scope":
+        report["authorization_granted"] = True
+    elif fault == "declaration":
+        report["lean_source"] = report["lean_source"].replace("action:Omitted", "action:Performed")
+    elif fault == "proof":
+        report["axiom_queries"].pop()
+    elif fault == "second":
+        report["comparisons"].pop()
+    elif fault == "label":
+        report["family_roles"]["higher_order"] = "addressed_slots"
+    elif fault == "producer":
+        report["producer_pins"] = {}
+    else:
+        report["selected_rule"] = 0
+    report["lean_sha256"] = gate._sha(report["lean_source"])
+    with pytest.raises(ValueError):
+        gate.validate_action_monitor_comparison(report, requests, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.parametrize("fault", ["unless", "extra", "passive", "unary", "repeat", "span", "alias", "role"])
+def test_action_monitor_requires_one_full_reading_per_bound_occurrence(fault):
+    requests = _monitor_requests()
+    if fault in ("unless", "passive", "unary"):
+        requests = _monitor_requests(obj={"unless": "records unless waived",
+                                          "passive": "records by the agency", "unary": ""}[fault])
+    if fault == "repeat":
+        requests = _ground_requests(actor="The Agency", repeat=True)
+    if fault == "extra":
+        for request in requests:
+            candidate = request["candidate"]
+            candidate["source_text"] += " Only if licensed."
+            candidate["source_sha256"] = gate._sha(candidate["source_text"])
+    if fault == "span":
+        requests[2]["occurrence_bindings"][0]["facets"]["actor"]["start_char"] += 1
+    if fault == "alias":
+        requests[-1]["family"] = "fol"
+    if fault == "role":
+        for request in requests:
+            rule = request["candidate"]["canonical_ir"]["rules"][0]
+            rule["actor"], rule["object"] = rule["object"], rule["actor"]
+    with pytest.raises(ValueError):
+        gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN)
+
+
+@pytest.mark.skipif(not os.environ.get("LEGAL_SOURCE_FAMILY_NATIVE_LAKE"), reason="explicit native pilot only")
+@pytest.mark.parametrize("change", ["unchanged", "slot", "principal", "label", "breach"])
+def test_native_action_monitor_rechecks_correspondence(change):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    executable, binaries, _ = gate.shared._installed_toolchain(
+        Path(os.environ["LEGAL_SOURCE_FAMILY_NATIVE_LAKE"]), TOOLCHAIN, admitted_probe_memory_bytes=768 << 20)
+    requests = []
+    for force in "OPF":
+        for row in _monitor_requests(force):
+            row["candidate"]["candidate_id"] = "case-" + force
+            row["interpretation"]["candidate_sha256"] = bridge.digest(row["candidate"])
+            requests.append(row)
+    report = gate.prepare_action_monitor_comparison(requests, toolchain=TOOLCHAIN)
+    source = report["lean_source"]
+    if change == "slot":
+        frame = report["comparisons"][0]["monitor"]["flogic_lean"]
+        source = source.replace(frame, frame.replace('"actor" =', '"target" =', 1), 1)
+    elif change == "principal":
+        query = next(line for line in source.splitlines() if line.startswith("def authorizationQuery_0 "))
+        source = source.replace(query, query.replace('"principal:', '"other:', 1), 1)
+    elif change == "label":
+        source = source.replace('label = "action:Performed"', 'label = "action:Omitted"', 1)
+    elif change == "breach":
+        source = source.replace("decision = .deny ∧ obs = .did", "decision = .deny ∧ obs = .omitted", 1)
+    assert (source == report["lean_source"]) == (change == "unchanged")
+    files = {"LegalSourceFamily.lean": source, "lean-toolchain": TOOLCHAIN + "\n", "lakefile.toml": gate._LAKEFILE}
+    result = ResourceAdmittedToolRunner().run(process.ToolRunRequest(
+        argv=(str(executable), "build", "legal"), input_files=files, output_paths=tuple(files),
+        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
+            max_output_bytes=262144, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20)))
+    assert result.native_lifecycle is not None, result.error
+    assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
+    assert result.workspace_cleaned and not result.output_truncated and not result.timed_out
+    assert not result.resource_exhausted and not result.cancelled and not result.unavailable
+    assert result.output_files == {name: body.encode() for name, body in files.items()}
+    assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
+    if change == "unchanged":
+        assert result.ok, result.stdout + result.stderr
+        goals = report["axiom_queries"]
+        observed, problems, clean = corpus._empty_axiom_observations(
+            result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, "LegalSourceFamily.lean"))
+        assert clean and not problems and len(observed) == len(goals) == 7
+    else:
+        assert result.returncode and not result.ok
+        assert "error:" in result.stdout + result.stderr and "LegalSourceFamily.lean:" in result.stdout + result.stderr

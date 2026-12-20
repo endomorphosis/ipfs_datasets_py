@@ -1,5 +1,40 @@
 # Training and experiment history
 
+## Ground action replay with the v12 verifier
+
+The local 119-102 ground experiment repeated the
+[matched update comparison](#matched-proof-feedback-and-locked-evaluation)
+on the original tiny cohort. The old cache belongs to a different
+verifier. Fresh Lean 4.34.1 checks accepted both proofs on each of 76
+training passages and rejected all 76 force changes and 76 duplicated
+word controls. A separate process replayed all 76 cases. With 64
+proof-choice updates the probability of the shorter accepted proof
+rose from 0.5 to 0.86928. This probability concerns proof style for
+a fixed statement.
+
+Both translation arms started at the same 70,541-parameter weights and
+ran 80 optimizer steps. Exact reconstruction in both directions on
+validation was 7/8 for the parent, 8/8 for supervised continuation,
+7/8 for expected reward plus supervised loss and 7/8 at the weight
+midpoint. The selected supervised arm had validation losses of 0.05041
+and 0.07070 nats per token. Its locked canary and holdout scores
+repeated the earlier 2/3 and 3/3. The object error again failed both
+proofs. These are repeated observations on exposed splits. They give
+no new independent test of generalization or reason to increase model size.
+
+The [action report comparison](guides/uscode_source_coordinates.md#check-an-action-report-against-one-ground-reading)
+took the selected arm's unchanged outputs for the 76 training and eight
+validation passages. All 84 matched their weak ground readings. There
+were 62 obligations, 21 permissions and just one prohibition. Across
+11 local Lake builds, all 179 axiom reports were empty. That count
+includes two names per occurrence and the same trace theorem in every
+build, for 169 distinct names. Four independent changes to the fictional
+example's slot, query principal, report label and flag rule all broke
+the proof. An earlier derivation depended on `propext` through string
+concatenation. The checked derivation compares the exact UTF-8 bytes.
+The retained files support source replay. There is no compiled object
+archive claim or independent legal review here.
+
 ## Classification decoder
 
 The [release commands](guides/uscode_source_coordinates.md#reconstructing-classification-alternatives)
