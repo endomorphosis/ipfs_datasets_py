@@ -16505,3 +16505,19 @@ finite comparison checked all 4,096 loop-free four-vertex graphs under
 complete, preferred and stable semantics with a one-extension display
 limit. These results describe the selected argumentation semantics.
 [Source-coordinate guide](guides/uscode_source_coordinates.md#distinguish-a-question-from-an-argument)
+
+### Count the selected compact V12 target against the output budget
+
+The offline V12 audit opens the compact checkpoint's pinned tokenizer
+recipe and rebuilds the source inputs from the original receipt. It
+measures the selected source-context shared target wire with BOS and
+EOS. The audit records the codec and source context artifact and
+rejects a reference with different source custody. Full-format V12
+audits keep their existing wire and report shape.
+
+The original audit refused the pinned compact recipe in the
+source-only and physical-corpus fixtures. All 54 selected audit and
+downstream software checks passed after the fix. Capacity can now be
+compared with saved output completeness under the same emitted-token
+budget. Legal fidelity and cost per accepted output require their own
+evidence.
