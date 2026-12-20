@@ -4240,6 +4240,169 @@ def _add_saved_llama_row_phases(call):
     return progress
 
 
+_CUDA_SAVED_PRODUCER_PREFIX = "reviewed-decoder-smollm2-cuda-producer/v1:"
+_CUDA_SAVED_UUID = "GPU-12345678-abcd-0123-abcd-123456789abc"
+_CUDA_SAVED_SCOPE_FIELDS = ("runtime_profile", "cuda_checkpoint_phase", "cuda_device_budget", "cuda_device")
+
+
+def _cuda_saved_retention_wire(artifact, phase):
+    offered, call = _profile_saved_llama_row_phases(artifact)
+    _add_saved_llama_row_phases(call)
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    pristine = phase == "pristine"
+    marker = {"schema": "reviewed-source-generation-checkpoint-selection/v2",
+              "checkpoint_phase": phase, "checkpoint_job_sha256": ("a" if pristine else "b") * 64,
+              "checkpoint_stage_sha256": "c" * 64, "optimizer_steps": 0 if pristine else 3,
+              "checkpoint_manifest_sha256": ("d" if pristine else "e") * 64,
+              "checkpoint_parent_manifest_sha256": None if pristine else "d" * 64}
+    offered["metadata"]["source_generation_checkpoint_selection"] = marker
+    commitment = offered["metadata"]["source_generation_observation"]["input_commitment"]
+    source = {"bound_component_inputs_sha256": "f" * 64,
+              "bound_component_identity": {"scope": "fictional heldout"}}
+    commitment.update(**source, checkpoint_admission_inputs_sha256="a1" * 32,
+        checkpoint_bound_component_inputs_sha256="a2" * 32,
+        checkpoint_job_sha256=marker["checkpoint_job_sha256"], optimizer_state_byte_limit=520 * 1024**2,
+        cuda_checkpoint_phase=phase, runtime_profile="builtin-smollm2-135m-bfloat16-adamw-cuda/v1",
+        cuda_device_budget={"uuid": _CUDA_SAVED_UUID, "budget_bytes": 2 * 1024**3, "safety_bytes": 1024**3},
+        cuda_device={"uuid": _CUDA_SAVED_UUID, "compute_capability": [12, 1], "runtime_version": "13.0"})
+    commitment["source_sha256"].update(source_bindings="a3" * 32, dependencies="a4" * 32)
+    commitment["backend_identity"].update(backend_id="torch-complete-reviewed-decoder/v2:" + "a5" * 32,
+        checkpoint_format="torch-weights-only-complete-reviewed-state-pair/v2", pretrained=True)
+    payload["configuration"]["checkpoint_declarations"]["decoder"]["id"] = commitment["backend_identity"]["backend_id"]
+    for field in ("admission_before", "admission_after"):
+        payload[field].update(source)
+    if pristine:
+        commitment["optimizer_checkpoint"]["sha256"] = "a6" * 32
+    return offered, commitment, marker, call
+
+
+@pytest.mark.parametrize("cuda", [True, False], ids=["cuda", "cpu"])
+def test_reviewed_saved_cuda_retention_compares_exact_checkpoint_lineage(reviewed_source_contrast_controls, cuda):
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    left, left_policy, left_marker, _ = _cuda_saved_retention_wire(artifact, "pristine")
+    right, right_policy, right_marker, _ = _cuda_saved_retention_wire(artifact, "fitted")
+    assert left_policy["model_checkpoint"] == right_policy["model_checkpoint"]
+    left_prefix = right_prefix = _CUDA_SAVED_PRODUCER_PREFIX
+    if not cuda:
+        for policy in (left_policy, right_policy):
+            for field in _CUDA_SAVED_SCOPE_FIELDS:
+                del policy[field]
+        del left_policy["checkpoint_job_sha256"]
+        del left_policy["optimizer_state_byte_limit"]
+        left_prefix = "reviewed-decoder-profiled-producer/v1:"
+        right_prefix = "reviewed-decoder-fitted-llama-producer/v1:"
+    before = _recommit_profiled_retention(artifact, left, prefix=left_prefix)
+    after = _recommit_profiled_retention(artifact, right, prefix=right_prefix)
+    report = _compare_reviewed_retention(before, after)
+    assert report["matched_checkpoint_training_stage"] == {"before": left_marker, "after": right_marker}
+    assert report["matched_checkpoint_manifest_lineage"] == {
+        "pristine_manifest_sha256": left_marker["checkpoint_manifest_sha256"],
+        "fitted_manifest_sha256": right_marker["checkpoint_manifest_sha256"],
+    }
+    assert report["denominator"] == 3
+    assert report["before_source_generation"]["fixed_commitment"].get("cuda_device_budget") == left_policy.get("cuda_device_budget")
+    assert report["after_source_generation"]["fixed_commitment"].get("cuda_device") == right_policy.get("cuda_device")
+    assert report["current_admission_replayed"] is report["loaded_checkpoint_identity_verified"] is False
+    assert report["heldout_generalization_established"] is report["proof_authority"] is False
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("v1", "CUDA retention requires an exact v2 checkpoint selection"),
+    ("no_marker", "CUDA retention requires an exact v2 checkpoint selection"),
+    ("stage", "same checkpoint TRAIN stage"),
+    ("parent", "direct training parent"),
+    ("phase", "CUDA retention phase differs from its checkpoint selection"),
+    ("same_phase", "ordered pristine and fitted"),
+    ("reverse", "ordered pristine and fitted"),
+    ("job", "checkpoint selection differs from its V5 job"),
+    ("cap", "exact V5 job and separate checkpoint source commitments"),
+    ("no_cuda_profile", "CUDA retention device or budget"),
+    ("bad_budget", "CUDA retention device or budget"),
+    ("bad_sm", "CUDA retention device or budget"),
+    ("bad_runtime", "CUDA retention device or budget"),
+    ("device_disagrees", "CUDA retention device or budget"),
+    ("other_gpu", "frozen producer inputs or tokenized source"),
+    ("other_runtime", "frozen producer inputs or tokenized source"),
+    ("other_allocator_limit", "frozen producer inputs or tokenized source"),
+    ("other_reserve", "frozen producer inputs or tokenized source"),
+    ("other_source_code", "frozen producer inputs or tokenized source"),
+    ("other_pipeline", "frozen producer inputs or tokenized source"),
+    ("missing_token_commitment", "source input receipt lacks exact row commitments"),
+    ("other_prompt_count", "prompt token counts differ"),
+    ("bounded_phase_missing", "fitted Llama retention requires bounded-prefill row observations"),
+    ("mixed_cpu", "CUDA retention requires two CUDA producer observations"),
+    ("prefix_downgrade", "source-generation commitment or derived profile differs"),
+])
+def test_reviewed_saved_cuda_retention_rejects_resealed_incompatible_inputs(
+        reviewed_source_contrast_controls, damage, message, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    left, _, _, left_call = _cuda_saved_retention_wire(artifact, "pristine")
+    right, commitment, marker, call = _cuda_saved_retention_wire(
+        artifact, "pristine" if damage == "same_phase" else "fitted")
+    prefix = _CUDA_SAVED_PRODUCER_PREFIX
+    if damage == "v1":
+        marker.update(schema="reviewed-source-generation-checkpoint-selection/v1")
+        del marker["checkpoint_manifest_sha256"]
+        del marker["checkpoint_parent_manifest_sha256"]
+    elif damage == "no_marker":
+        del right["metadata"]["source_generation_checkpoint_selection"]
+    elif damage == "stage":
+        marker["checkpoint_stage_sha256"] = "1" * 64
+    elif damage == "parent":
+        marker["checkpoint_parent_manifest_sha256"] = "1" * 64
+    elif damage == "phase":
+        commitment["cuda_checkpoint_phase"] = "pristine"
+    elif damage == "job":
+        commitment["checkpoint_job_sha256"] = "1" * 64
+    elif damage == "cap":
+        commitment["optimizer_state_byte_limit"] -= 1
+    elif damage == "no_cuda_profile":
+        commitment["runtime_profile"] = "builtin-smollm2-135m-bfloat16-adamw/v1"
+    elif damage == "bad_budget":
+        commitment["cuda_device_budget"]["budget_bytes"] = True
+    elif damage == "bad_sm":
+        commitment["cuda_device"]["compute_capability"] = [12, False]
+    elif damage == "bad_runtime":
+        commitment["cuda_device"]["runtime_version"] = []
+    elif damage == "device_disagrees":
+        commitment["cuda_device"]["uuid"] = "GPU-00000000-0000-0000-0000-000000000000"
+    elif damage == "other_gpu":
+        for field in ("cuda_device", "cuda_device_budget"):
+            commitment[field]["uuid"] = "GPU-00000000-0000-0000-0000-000000000000"
+    elif damage == "other_runtime":
+        commitment["cuda_device"]["runtime_version"] = "13.1"
+    elif damage == "other_allocator_limit":
+        commitment["cuda_device_budget"]["budget_bytes"] += 1
+    elif damage == "other_reserve":
+        commitment["cuda_device_budget"]["safety_bytes"] += 1
+    elif damage == "other_source_code":
+        commitment["source_sha256"]["inputs"] = "1" * 64
+    elif damage == "other_pipeline":
+        call["input_receipt"]["tokenizer_contract"]["pipeline_sha256"] = "1" * 64
+    elif damage == "missing_token_commitment":
+        for observed_call in (left_call, call):
+            del observed_call["input_receipt"]["row_commitments"][0]["source_token_ids_sha256"]
+    elif damage == "other_prompt_count":
+        call["row_phase_observation"]["rows"][0].update(prompt_tokens=4180, prefill_tokens=4180)
+    elif damage == "bounded_phase_missing":
+        del call["row_phase_observation"]
+    elif damage in ("mixed_cpu", "prefix_downgrade"):
+        prefix = "reviewed-decoder-fitted-llama-producer/v1:"
+        if damage == "mixed_cpu":
+            for field in _CUDA_SAVED_SCOPE_FIELDS:
+                del commitment[field]
+    before = _recommit_profiled_retention(artifact, left, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+    after = _recommit_profiled_retention(artifact, right, prefix=prefix)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("unmatched CUDA artifacts reached retention scoring"))
+    if damage == "reverse":
+        before, after = after, before
+    with pytest.raises(ValueError, match=message):
+        _compare_reviewed_retention(before, after)
+
+
 @pytest.mark.parametrize(("phase", "emitted"), [
     ("prefill", 0), ("after_prefill", 0), ("after_prefill", 1), ("decode", 1), ("decode", 2), (None, None),
 ])

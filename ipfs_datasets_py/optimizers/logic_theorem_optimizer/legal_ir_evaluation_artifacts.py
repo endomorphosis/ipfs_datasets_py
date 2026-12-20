@@ -2372,7 +2372,7 @@ def _check_observed_tokenizer_contract(tokenizer, *, scope):
     return vocab, bos, eos
 
 
-def _check_digest_omitted_retention_source_receipt(receipt):
+def _check_closed_retention_source_receipt(receipt):
     """Validate the saved source-only contract before comparing two receipts."""
     from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_DECODER_SOURCE_PROFILE
 
@@ -2433,6 +2433,9 @@ def compare_reviewed_source_span_retention(before, after, *, expected_before_sha
     Token observations count recorded emitted IDs by generation outcome,
     excluding the initial BOS and including recorded terminal IDs. Failed
     invocations keep the cohort in the denominator with token counts unset.
+    The CUDA SmolLM2 route pairs ordered pristine and fitted observations
+    with exact checkpoint manifest lineage, a common TRAIN stage, identical
+    saved tokenized inputs and matching device and allocator commitments.
     Completed full-wire observations must retain the candidate's exact
     canonical generated text. Digest-omitted observations replay strict
     saved-text assembly through the pure input owner. Both checks use the
@@ -2588,12 +2591,32 @@ _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON = (
 )
 _ROW_PHASE_OBSERVATION_SCHEMA = "reviewed-bounded-prefill-row-progress/v1"
 _ROW_PHASE_MAX_PROMPT_TOKENS = 262144  # Bounded Llama's maximum admitted sequence length.
+_SMOLLM2_CUDA_PRODUCER_PREFIX = "reviewed-decoder-smollm2-cuda-producer/v1:"
 _SOURCE_CONDITIONING_COMPARISONS = {
     "Llama": ("reviewed-decoder-source-producer-policy/v3",
               ("chatml-complete-legal-ir/v1", "llama-chatml-field-layouts/v1")),
     "Qwen": ("reviewed-decoder-source-producer-policy/v4",
              ("qwen2-chatml-complete-legal-ir/v1", "qwen2-chatml-field-layouts/v1")),
 }
+
+
+def _check_observed_cuda_retention_scope(commitment):
+    """Validate the saved GPU selection and device observation without loading CUDA."""
+    budget = commitment["cuda_device_budget"]
+    device = commitment["cuda_device"]
+    if (commitment["runtime_profile"] != "builtin-smollm2-135m-bfloat16-adamw-cuda/v1"
+            or type(budget) is not dict or set(budget) != {"uuid", "budget_bytes", "safety_bytes"}
+            or type(budget["uuid"]) is not str
+            or re.fullmatch(r"GPU-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", budget["uuid"]) is None
+            or any(type(budget[key]) is not int or budget[key] <= 0 for key in ("budget_bytes", "safety_bytes"))
+            or type(device) is not dict or set(device) != {"uuid", "compute_capability", "runtime_version"}
+            or device["uuid"] != budget["uuid"]
+            or type(device["compute_capability"]) is not list or len(device["compute_capability"]) != 2
+            or any(type(value) is not int or value < 0 for value in device["compute_capability"])
+            or device["compute_capability"][0] == 0
+            or type(device["runtime_version"]) is not str
+            or re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", device["runtime_version"]) is None):
+        raise InvalidEvaluationArtifactError("CUDA retention device or budget is malformed")
 
 
 def _check_observed_row_phase_progress(call, *, generation_profile):
@@ -3378,6 +3401,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "reviewed-decoder-fitted-llama-producer/v1:": (
                 "reviewed-decoder-source-producer-observation/v3", "reviewed-decoder-source-producer-policy/v3",
                 REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
+            _SMOLLM2_CUDA_PRODUCER_PREFIX: (
+                "reviewed-decoder-source-producer-observation/v3", "reviewed-decoder-source-producer-policy/v3",
+                REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
             "reviewed-decoder-qwen2-profiled-producer/v1:": (
                 "reviewed-decoder-source-producer-observation/v4", "reviewed-decoder-source-producer-policy/v4",
                 REVIEWED_V3_SCHEMA, REVIEWED_V3_PROFILE, "complete-reviewed-mixed-sort-norm-admission/v3"),
@@ -3422,13 +3448,22 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         terminal_generation = prefix == "reviewed-decoder-digest-omitted-terminal-producer/v1:"
         digest_omitted_generation = terminal_generation or prefix == "reviewed-decoder-digest-omitted-producer/v1:"
         qwen2_generation = digest_omitted_generation or prefix == "reviewed-decoder-qwen2-profiled-producer/v1:"
-        fitted_llama = prefix == "reviewed-decoder-fitted-llama-producer/v1:"
+        cuda_llama = prefix == _SMOLLM2_CUDA_PRODUCER_PREFIX
         pristine_llama = checkpoint_selection is not None and checkpoint_selection["checkpoint_phase"] == "pristine"
-        if checkpoint_selection is not None:
+        fitted_llama = prefix == "reviewed-decoder-fitted-llama-producer/v1:" or (cuda_llama and not pristine_llama)
+        if cuda_llama:
+            require(checkpoint_selection is not None and "checkpoint_manifest_sha256" in checkpoint_selection,
+                    "CUDA retention requires an exact v2 checkpoint selection")
+            require(type(commitment) is dict
+                    and commitment.get("cuda_checkpoint_phase") == checkpoint_selection["checkpoint_phase"],
+                    "CUDA retention phase differs from its checkpoint selection")
+            fields.update(("cuda_checkpoint_phase", "runtime_profile", "cuda_device_budget", "cuda_device"))
+        elif checkpoint_selection is not None:
             require((pristine_llama and prefix == "reviewed-decoder-profiled-producer/v1:")
                     or (not pristine_llama and fitted_llama),
                     "retention checkpoint selection differs from its producer profile")
-        profiled_generation = qwen2_generation or fitted_llama or prefix == "reviewed-decoder-profiled-producer/v1:"
+        profiled_generation = (qwen2_generation or fitted_llama or cuda_llama
+                               or prefix == "reviewed-decoder-profiled-producer/v1:")
         if profiled_generation:
             fields.add("generation_policy")
         if qwen2_generation:
@@ -3476,7 +3511,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                         "normal retention requires an exact checkpoint source commitment")
                 fields.update(checkpoint_source_fields)
                 checkpoint_sources = {key: commitment[key] for key in checkpoint_source_fields}
-        if fitted_llama:
+        if fitted_llama or cuda_llama:
             require(not rich and source_bound and checkpoint_source_fields <= checkpoint_sources.keys()
                     and type(commitment.get("checkpoint_job_sha256")) is str
                     and re.fullmatch(r"[0-9a-f]{64}", commitment["checkpoint_job_sha256"]) is not None
@@ -3488,7 +3523,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             require(checkpoint_selection is None
                     or checkpoint_selection["checkpoint_job_sha256"] == commitment["checkpoint_job_sha256"],
                     "retention fitted checkpoint selection differs from its V5 job")
-        if pristine_llama:
+        elif pristine_llama:
             require(not rich and source_bound and checkpoint_source_fields <= checkpoint_sources.keys(),
                     "pristine Llama retention requires separate checkpoint source commitments")
         require(type(commitment) is dict and set(commitment) == fields
@@ -3497,6 +3532,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and expected == observation.get("input_commitment_sha256") == stable_digest(commitment)
                 and observation.get("input_profile_id") == config["input_profile"]["profile_id"] == prefix + expected,
                 "normal retention source-generation commitment or derived profile differs")
+        if cuda_llama:
+            _check_observed_cuda_retention_scope(commitment)
         budget_profile = None
         if profiled_generation:
             # Metadata-only replay of the closed producer-policy contract. Do
@@ -3795,8 +3832,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                  == sha256(row["source_text"].encode("utf-8")).hexdigest())
                             for observed, row in zip(receipt["row_commitments"], rows, strict=True)),
                     "normal retention input receipt differs from source generation commitments")
-            if digest_omitted_generation:
-                _check_digest_omitted_retention_source_receipt(receipt)
+            if digest_omitted_generation or cuda_llama:
+                _check_closed_retention_source_receipt(receipt)
             tokenizer_scope = scope + " source input receipt" if digest_omitted_generation else scope
             vocab, bos, eos = _check_observed_tokenizer_contract(
                 receipt["tokenizer_contract"], scope=tokenizer_scope)
@@ -3810,6 +3847,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     raise InvalidEvaluationArtifactError("normal retention rich source wire could not be replayed") from error
         else:
             require(call.get("completed") is False, "normal retention completed generation requires its input receipt")
+            require(not cuda_llama, "CUDA retention requires a saved tokenized input receipt")
         if call["completed"]:
             require(2 <= profile["max_output_tokens"] <= 65536,
                     scope + " requires the saved output token budget")
@@ -3882,6 +3920,19 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     prior_generation, prior_row_phase = normal_source_observation(previous, prior_payload, prior_config)
     next_generation, next_row_phase = normal_source_observation(current, next_payload, next_config)
     require((prior_generation is None) == (next_generation is None), "retention producer routes differ")
+    cuda_pair = prior_generation is not None and any("cuda_checkpoint_phase" in generation["fixed_commitment"]
+                                                    for generation in (prior_generation, next_generation))
+    if cuda_pair:
+        phases = tuple(generation["fixed_commitment"].get("cuda_checkpoint_phase")
+                       for generation in (prior_generation, next_generation))
+        require(all(phase is not None for phase in phases), "CUDA retention requires two CUDA producer observations")
+        require(phases == ("pristine", "fitted") and matched_context_inputs is None
+                and not (llama_cache_profiles or source_conditioning_family or cache_source_epoch_profile),
+                "CUDA retention requires ordered pristine and fitted checkpoint observations")
+        if prior_row_phase is not None and next_row_phase is not None:
+            require(all(left["prompt_tokens"] == right["prompt_tokens"] for left, right in
+                        zip(prior_row_phase["rows"], next_row_phase["rows"], strict=True)),
+                    "CUDA retention prompt token counts differ")
     if cache_source_epoch_profile is not None:
         require(prior_generation is not None and next_generation is not None,
                 "cache retention profile requires actual normal digest source observations")
@@ -3989,12 +4040,18 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                 "retention requires the pristine checkpoint to be the fitted checkpoint's direct training parent")
                         matched_checkpoint_lineage = {"pristine_manifest_sha256": pristine_manifest,
                                                       "fitted_manifest_sha256": fitted_manifest}
-                    # The expanded optimizer limit bounds state loading. It
-                    # never controls which source tokens or outputs are used.
-                    projected_commitments = [prior_generation["fixed_commitment"], {
-                        key: value for key, value in next_generation["fixed_commitment"].items()
-                        if key != "optimizer_state_byte_limit"
-                    }]
+                    if cuda_pair:
+                        projected_commitments = [
+                            {key: value for key, value in generation["fixed_commitment"].items()
+                             if key != "cuda_checkpoint_phase"}
+                            for generation in (prior_generation, next_generation)
+                        ]
+                    else:
+                        # Only the older CPU fitted arm has the expanded load bound.
+                        projected_commitments = [prior_generation["fixed_commitment"], {
+                            key: value for key, value in next_generation["fixed_commitment"].items()
+                            if key != "optimizer_state_byte_limit"
+                        }]
                     matched_checkpoint_selections = {"before": prior_selection, "after": next_selection}
         require(stable_digest(prior_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[0]) == stable_digest(next_generation["fixed_commitment"] if projected_commitments is None else projected_commitments[1])
                 and (prior_generation["input_receipt"] is None or next_generation["input_receipt"] is None

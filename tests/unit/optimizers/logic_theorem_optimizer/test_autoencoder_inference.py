@@ -8298,7 +8298,7 @@ def test_reviewed_pristine_llama_v14_request_requires_exact_zero_step_pair(tmp_p
     assert not Path(request["output_directory"]).exists()
 
 
-def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, live_damage=None):
+def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, live_damage=None, cuda=False):
     from copy import deepcopy
 
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
@@ -8308,6 +8308,9 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     make_fixture = _pristine_llama_source_bound_request if pristine else _fitted_llama_source_bound_request
     fixture = make_fixture(tmp_path, retained=retained)
     request, spec, worker = fixture.request, fixture.spec, fixture.worker
+    if cuda:
+        _select_cuda_smollm2_heldout(fixture, "pristine" if pristine else "fitted")
+        grant, budget, budget_events = _mock_smollm2_cuda_grant(monkeypatch, request)
     replay = request["source_bound_replay"]
     selected = inference._source_bound_evaluation_commitment(request, retained.live)
     calls = []
@@ -8327,6 +8330,13 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     def loader(**options):
         assert options["spec"] == spec and spec.continuation_profile is None
         profile = "builtin-llama-bfloat16/v1" if pristine else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        if cuda:
+            profile = worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+            assert options["cuda_device_budget"] is budget
+            assert options["cuda_device_uuid"] == request["cuda_device"]["uuid"]
+            assert budget_events == ["verified grant", "open budget"]
+        else:
+            assert "cuda_device_budget" not in options
         assert options["runtime_profile"] == profile
         assert options["current_admission_provider"]() == retained.live["checkpoint_admission"]
         assert options["current_bound_component_inputs_provider"]() == retained.live["checkpoint_bound_component_inputs"]
@@ -8334,7 +8344,9 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
         assert asdict(spec.base_optimizer_checkpoint) == request["assets"]["optimizer_checkpoint"]
         options["execution_guard"]()
         policy = _fitted_llama_loader_policy(fixture)
-        if pristine:
+        if cuda:
+            policy.update(runtime_profile=profile, device="cuda:0", cuda_device_budget=request["cuda_device_budget"])
+        elif pristine:
             policy.pop("optimizer_state_byte_limit")
         options["asset_policy_guard"](policy)
         assert policy["stage_artifact"] == asdict(spec.stage_artifact)
@@ -8357,12 +8369,24 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             legal_meaning_verified=False, proof_authority=False, convergence_proved=False, corpus_admitted=False)
         runtime = object()
         if pristine:
-            receipt.pop("optimizer_state_byte_limit")
+            if not cuda:
+                receipt.pop("optimizer_state_byte_limit")
             backend = object.__new__(worker.TorchReviewedDecoderBackend)
             backend._optimizer_steps = 1 if live_damage == "steps" else 0
             state = {1: {"step": 1}} if live_damage == "adam-state" else {}
             backend.optimizer = SimpleNamespace(state=None if live_damage == "invalid-adam-state" else state)
             runtime = SimpleNamespace(backend=object() if live_damage == "backend" else backend)
+        if cuda:
+            allocation = {key: request["cuda_device_budget"][key] for key in ("budget_bytes", "safety_bytes")}
+            allocation.update(total_bytes=allocation["budget_bytes"] * 2, allocator_fraction=0.5,
+                              allocator_fraction_set=True, headroom_ok=True, admission=True)
+            receipt.update(device="cuda:0", cuda_device=request["cuda_device"], cuda_allocator_admission=allocation)
+            for damaged in (dict(receipt, device="cpu"),
+                            dict(receipt, cuda_device=dict(receipt["cuda_device"], runtime_version="12.0")),
+                            dict(receipt, cuda_allocator_admission=dict(allocation, allocator_fraction=0.8)),
+                            dict(receipt, cuda_allocator_admission=dict(allocation, allocator_fraction_set=False))):
+                with pytest.raises(ValueError, match="V5 loader receipt differs|allocator admission differs"):
+                    inference._check_fitted_llama_loader_output(damaged, request, spec)
         with pytest.raises(ValueError, match="V5 loader receipt differs"):
             inference._check_fitted_llama_loader_output(
                 dict(receipt, max_model_bytes=request["max_model_bytes"] + 1), request, spec)
@@ -8370,7 +8394,11 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
 
     def producer(_runtime, **options):
         assert calls == ["V5 pair"]
-        if pristine:
+        if cuda:
+            assert options["cuda_checkpoint_phase"] == request["cuda_checkpoint_phase"]
+            assert options["expected_checkpoint_job_sha256"] == spec.canonical_sha256
+            assert budget_events == ["verified grant", "open budget"]
+        elif pristine:
             assert "expected_checkpoint_job_sha256" not in options
             assert "expected_checkpoint_phase" not in options
         else:
@@ -8395,9 +8423,12 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             max_output_tokens=request["max_output_tokens"], operation="heldout_evaluation", training_requested=False,
             restore_requested=False, admission_profile=request["admission_profile"],
             generation_policy=deepcopy(request["generation_policy"]))
-        if not pristine:
+        if not pristine or cuda:
             policy.update(checkpoint_job_sha256=spec.canonical_sha256,
                           optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES)
+        if cuda:
+            policy.update({key: request[key] for key in
+                ("cuda_checkpoint_phase", "cuda_device_budget", "cuda_device", "runtime_profile")})
         parent.asset_policy_guard(policy)
         commitment = dict(policy, source_sha256=request["source_sha256"],
             exposure_sha256=worker._digest(inputs._reviewed_wire(options["exposure_records"])),
@@ -8406,7 +8437,8 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             checkpoint_admission_inputs_sha256=selected["checkpoint_admission"],
             checkpoint_bound_component_inputs_sha256=selected["checkpoint_bound_component_inputs"])
         digest = worker._digest(inputs._reviewed_wire(commitment))
-        prefix = ("reviewed-decoder-profiled-producer/v1:" if pristine
+        prefix = ("reviewed-decoder-smollm2-cuda-producer/v1:" if cuda
+                  else "reviewed-decoder-profiled-producer/v1:" if pristine
                   else "reviewed-decoder-fitted-llama-producer/v1:")
         generation = dict(schema="reviewed-decoder-source-producer-observation/v3", calls=1,
             admission_profile=request["admission_profile"], training_or_restore_performed=False,
@@ -8434,6 +8466,11 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
 
     cycle = inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
     assert calls == ["V5 pair", "profiled heldout producer"]
+    if cuda:
+        assert budget_events == ["verified grant", "open budget", "verified grant", "close budget"]
+        assert cycle["cuda_validation_grant"] == grant
+    else:
+        assert "cuda_validation_grant" not in cycle
     outputs = {key: worker._parse_json(worker._reviewed_decoder_artifact(
         worker.CheckpointArtifact.from_dict(descriptor)))
         for key, descriptor in cycle["output_artifacts"].items()}
@@ -8465,8 +8502,12 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     historical = {name: value for name, value in marker.items()
                   if name not in ("checkpoint_manifest_sha256", "checkpoint_parent_manifest_sha256")}
     metadata[key] = dict(historical, schema="reviewed-source-generation-checkpoint-selection/v1")
-    with pytest.raises(ReachedSavedReplay):
-        inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    if cuda:
+        with pytest.raises(ValueError, match="requires exact checkpoint manifest lineage"):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    else:
+        with pytest.raises(ReachedSavedReplay):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
     with pytest.raises(ValueError, match="live SmolLM2 evaluation requires exact checkpoint manifest lineage"):
         inference._check_source_bound_evaluation_outputs(
             cycle, request, outputs, require_checkpoint_manifest_lineage=True)
@@ -8478,7 +8519,10 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     with pytest.raises(ValueError, match="live SmolLM2 evaluation requires exact checkpoint manifest lineage"):
         inference._check_source_bound_evaluation_outputs(
             cycle, request, outputs, require_checkpoint_manifest_lineage=True)
-    if pristine:
+    if cuda:
+        with pytest.raises(ValueError, match="requires exact checkpoint manifest lineage"):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    elif pristine:
         with pytest.raises(ValueError, match="saved checkpoint selection differs"):
             inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
     else:
@@ -8497,3 +8541,136 @@ def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_
 @pytest.mark.parametrize("live_damage", [None, "adam-state", "invalid-adam-state", "steps", "backend"])
 def test_reviewed_pristine_llama_v14_routes_current_heldout_through_pristine_v5(tmp_path, monkeypatch, live_damage):
     _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, live_damage=live_damage)
+
+
+def _select_cuda_smollm2_heldout(fixture, phase):
+    request = fixture.request
+    uuid = "GPU-12345678-1234-4321-abcd-123456789abc"
+    request.update(schema="reviewed-source-evaluation-request/v15",
+        runtime_profile=fixture.worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,
+        cuda_checkpoint_phase=phase,
+        cuda_device_budget={"uuid": uuid, "budget_bytes": 2048 * 2**20, "safety_bytes": 2**28},
+        cuda_device={"uuid": uuid, "compute_capability": [12, 1], "runtime_version": "13.0"})
+    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+        **inference._reviewed_evaluation_lifecycle_options(request))
+    return request
+
+
+def _mock_smollm2_cuda_grant(monkeypatch, request, *, wrong_budget=False):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legacy_span_campaign_resources as campaign_resources, validation_run_resources as resources,
+    )
+
+    scratch = Path(request["attempt_directory"]) / "tmp"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    selection = request["cuda_device_budget"]
+    grant = dict(request_sha256="0" * 64, reservation_id="fixture", native_lease_id="fixture",
+        profile={"device_uuid": selection["uuid"],
+                 "gpu_memory_mb": selection["budget_bytes"] // 2**20 + int(wrong_budget)},
+        owner={"pid": 10, "birth": "20"}, child={"pid": 30, "birth": "40"})
+    events = []
+
+    def check():
+        events.append("verified grant")
+        return grant
+
+    class Budget:
+        def __enter__(self):
+            events.append("open budget")
+            return self
+
+        def __exit__(self, *_error):
+            events.append("close budget")
+
+    budget = Budget()
+
+    def allocate(path, **options):
+        assert path == scratch and options == {
+            "device": 0, **{key: selection[key] for key in ("budget_bytes", "safety_bytes")},
+        }
+        return budget
+
+    monkeypatch.setattr(resources, "verify_owned_validation_cuda_child", check)
+    monkeypatch.setattr(campaign_resources, "CudaDeviceBudget", allocate)
+    return grant, budget, events
+
+
+@pytest.mark.parametrize("pristine", [True, False])
+def test_reviewed_smollm2_v15_child_keeps_cuda_budget_open_through_evaluation(tmp_path, monkeypatch, pristine):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=pristine, cuda=True)
+
+
+@pytest.mark.parametrize("damage", ["original-grant", "allocator", "scratch"])
+def test_reviewed_smollm2_v15_refuses_unowned_cuda_before_allocator_open(tmp_path, monkeypatch, damage):
+    from contextlib import ExitStack
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import validation_run_resources as resources
+
+    if damage == "original-grant":
+        def no_grant():
+            raise resources.ValidationResourceError("test: no active owned child grant")
+
+        monkeypatch.setattr(resources, "verify_owned_validation_cuda_child", no_grant)
+        with ExitStack() as stack, pytest.raises(resources.ValidationResourceError, match="no active owned child"):
+            inference._enter_cuda_evaluation_budget({}, stack)
+        return
+    fixture = _pristine_llama_source_bound_request(tmp_path)
+    request = _select_cuda_smollm2_heldout(fixture, "pristine")
+    _, _, events = _mock_smollm2_cuda_grant(monkeypatch, request, wrong_budget=damage == "allocator")
+    if damage == "scratch":
+        monkeypatch.setenv("TMPDIR", str(tmp_path))
+    with ExitStack() as stack, pytest.raises(ValueError, match="differs from the original validation grant"):
+        inference._enter_cuda_evaluation_budget(request, stack)
+    assert events == ["verified grant"]
+
+
+def test_reviewed_smollm2_v15_parent_refuses_cpu_reservation_before_child(tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import time
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_daemon_resources import (
+        DaemonResourceReservation,
+    )
+
+    fixture = _pristine_llama_source_bound_request(tmp_path)
+    request = _select_cuda_smollm2_heldout(fixture, "pristine")
+    owner = object.__new__(DaemonResourceReservation)
+    owner._entered, owner._owner_pid = True, os.getpid()
+
+    def no_popen(*_args, **_options):
+        pytest.fail("a CPU reservation launched the CUDA evaluation child")
+
+    monkeypatch.setattr(subprocess, "Popen", no_popen)
+    with pytest.raises(ValueError, match="requires an original entered CUDA validation reservation"):
+        inference.run_reviewed_source_inference_cycle({
+            "execution_mode": "inference", "state_directory": request["attempt_directory"],
+            "reviewed_evaluation_request": fixture.write_request(),
+        }, None, owner=owner, source_guard=lambda: None, asset_policy_guard=lambda _: None,
+            current_admission_provider=lambda: None, deadline_monotonic=time.monotonic() + 10)
+    assert not Path(request["output_directory"]).exists()
+
+
+@pytest.mark.parametrize("phase", ["pristine", "fitted"])
+@pytest.mark.parametrize("damage", [None, "crossed-phase", "wrong-device", "unbacked-budget", "cpu-profile"])
+def test_reviewed_smollm2_v15_binds_exact_phase_and_cuda_selection(tmp_path, monkeypatch, phase, damage):
+    pristine = phase == "pristine"
+    fixture = (_pristine_llama_source_bound_request if pristine else _fitted_llama_source_bound_request)(tmp_path)
+    request = _select_cuda_smollm2_heldout(fixture, phase)
+    if damage == "crossed-phase":
+        request["cuda_checkpoint_phase"] = "fitted" if pristine else "pristine"
+    elif damage == "wrong-device":
+        request["cuda_device"]["uuid"] = "GPU-87654321-1234-4321-abcd-123456789abc"
+    elif damage == "unbacked-budget":
+        request["cuda_device_budget"]["budget_bytes"] += 1
+    elif damage == "cpu-profile":
+        request["runtime_profile"] = fixture.worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+
+    def no_model(**_options):
+        pytest.fail("request validation opened numerical runtime")
+
+    monkeypatch.setattr(fixture.worker, "load_local_reviewed_source_bound_decoder_runtime_v5", no_model)
+    if damage is None:
+        assert inference._read_reviewed_evaluation_request(fixture.write_request())[2] == request
+    else:
+        with pytest.raises(ValueError):
+            inference._read_reviewed_evaluation_request(fixture.write_request())

@@ -925,6 +925,32 @@ def _observe_reviewed_physical_custody(provider, expected_sha256):
 
 
 @dataclass(frozen=True)
+class _ReviewedCudaCheckpointScope:
+    """In-process authority and immutable DATA captured by an exact V5 load."""
+
+    execution_guard: Callable[[], Any]
+    uuid: str
+    budget_bytes: int
+    safety_bytes: int
+    compute_capability: tuple[int, int]
+    runtime_version: str
+    phase: str
+    optimizer_steps: int
+
+    def check_backend(self, backend):
+        if (type(backend) is not TorchReviewedDecoderBackend
+                or getattr(backend, "_loaded_cuda_checkpoint_scope", None) is not self
+                or backend._optimizer_state_profile != REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+                or backend._cuda_device_uuid != self.uuid
+                or type(backend._optimizer_steps) is not int
+                or backend._optimizer_steps != self.optimizer_steps
+                or not ((self.phase == "pristine" and self.optimizer_steps == 0
+                         and isinstance(backend.optimizer.state, dict) and not backend.optimizer.state)
+                        or (self.phase == "fitted" and self.optimizer_steps > 0))):
+            raise TrainingJobValidationError("CUDA checkpoint phase or loader-bound backend changed")
+
+
+@dataclass(frozen=True)
 class ReviewedDecoderRuntime:
     """Trusted application injection, not a portable grant or serialized job.
 
@@ -946,6 +972,8 @@ class ReviewedDecoderRuntime:
     _loaded_checkpoint_source_anchor: tuple[tuple[str, int], tuple[str, int], str, str] | None = field(
         default=None, init=False, repr=False, compare=False)
     _loaded_optimizer_state_scope: tuple[str, str] | None = field(
+        default=None, init=False, repr=False, compare=False)
+    _loaded_cuda_checkpoint_scope: _ReviewedCudaCheckpointScope | None = field(
         default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -4457,7 +4485,7 @@ class TorchReviewedDecoderBackend:
     def generate_batch(self, records, *, max_output_tokens, execution_guard,
                        generation_profile="full-prefix/v1", conditioning_profile="raw-source-bos/v1",
                        max_generation_seconds=None, context_budget_profile=None, terminal_profile=None,
-                       source_commitments=None, _row_phase_observations=None):
+                       source_commitments=None, _row_phase_observations=None, _cuda_checkpoint_scope=None):
         """Greedy BOS-to-EOS inference on the caller-owned model.
 
         The original five-key source-only v2 remains unchanged. A separate
@@ -4505,6 +4533,21 @@ class TorchReviewedDecoderBackend:
         """
         if not callable(execution_guard):
             raise TrainingJobValidationError("caller-owned generation execution guard required")
+        if _cuda_checkpoint_scope is not None:
+            if (type(_cuda_checkpoint_scope) is not _ReviewedCudaCheckpointScope
+                    or generation_profile != REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE
+                    or conditioning_profile not in _REVIEWED_LLAMA_CHATML_PROFILES
+                    or context_budget_profile is not None or terminal_profile is not None
+                    or source_commitments is not None):
+                raise TrainingJobValidationError("managed CUDA generation requires source-only bounded-prefill Llama")
+            _cuda_checkpoint_scope.check_backend(self)
+            caller_guard = execution_guard
+
+            def execution_guard():
+                _cuda_checkpoint_scope.check_backend(self)
+                _cuda_checkpoint_scope.execution_guard()
+                caller_guard()
+
         if type(max_output_tokens) is not int or not 2 <= max_output_tokens <= 65536:
             raise TrainingJobValidationError("finite generation budget including BOS and EOS required")
         self._assert_target_codec_profile()
@@ -4643,17 +4686,24 @@ class TorchReviewedDecoderBackend:
             type(model_owner).__module__ == "transformers.models.qwen2.modeling_qwen2" and
             type(model_owner).__qualname__ == "Qwen2ForCausalLM")
         projected_model = llama_model or qwen2_model
+
+        def exact_generation_device():
+            device = next(model_owner.parameters()).device
+            if _cuda_checkpoint_scope is None:
+                return device.type == "cpu"
+            return device.type == "cuda" and device.index == 0
+
         if cached_llama and ((not llama_model if generation_profile in _LLAMA_CACHE_GENERATION_PROFILES else not qwen2_model) or self.architecture != "causal_lm" or
-                next(model_owner.parameters()).device.type != "cpu" or
-                next(model_owner.parameters()).dtype != torch.bfloat16 or
+                not exact_generation_device() or next(model_owner.parameters()).dtype != torch.bfloat16 or
                 getattr(model_owner.config, "_attn_implementation", None) != "eager"):
-            raise TrainingJobValidationError("cached generation profile requires exact CPU BF16 eager Llama")
+            raise TrainingJobValidationError("cached generation profile requires exact CPU BF16 eager Llama"
+                if _cuda_checkpoint_scope is None else "managed CUDA generation requires exact CUDA BF16 eager Llama")
         if chatml and ((not qwen2_model if qwen2_chatml else not llama_model) or self.architecture != "causal_lm" or
-                next(model_owner.parameters()).device.type != "cpu" or
-                next(model_owner.parameters()).dtype != torch.bfloat16 or
+                not exact_generation_device() or next(model_owner.parameters()).dtype != torch.bfloat16 or
                 getattr(model_owner.config, "_attn_implementation", None) != "eager"):
             raise TrainingJobValidationError("Qwen2 ChatML requires exact profiled CPU BF16 eager Qwen2" if qwen2_chatml else
-                "ChatML conditioning requires exact CPU BF16 eager Llama")
+                "ChatML conditioning requires exact CPU BF16 eager Llama" if _cuda_checkpoint_scope is None else
+                "managed CUDA ChatML requires exact CUDA BF16 eager Llama")
         if llama_model:
             _reviewed_builtin_llama_rotary_buffers(model_owner)
         if qwen2_model:
@@ -4821,6 +4871,8 @@ class TorchReviewedDecoderBackend:
                 context_text, transport_source = None, source
                 if type(source) is dict and source.get("profile") in (
                         _REVIEWED_GENERATION_SHARED_SOURCE_PROFILES | {REVIEWED_GENERATION_CONTEXT_SOURCE_PROFILE}):
+                    if _cuda_checkpoint_scope is not None:
+                        raise TrainingJobValidationError("managed CUDA generation forbids supplied TRAIN context")
                     context_text = _reviewed_generation_context_wire(source, query_identifiers)
                     transport_source = {key: value for key, value in source.items() if key != "context"}
                     transport_source["profile"] = "reviewed-source-selection-context/v2"
@@ -5240,12 +5292,14 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
         expected_checkpoint_bound_component_inputs_sha256=None,
-        expected_checkpoint_job_sha256=None, _query_opening_reuse=None):
+        expected_checkpoint_job_sha256=None, cuda_checkpoint_phase=None, _query_opening_reuse=None):
     """Bind admission V3 source or explicitly reviewed heldout TRAIN context.
 
     A source-bound query has its own pinned component replay. For a V5 runtime,
     independently pin its staged training source population as well. The
     fitted SmolLM2 profile also requires the exact V5 checkpoint job digest.
+    An explicit CUDA phase selects only the exact restored CUDA V5 state with
+    its still-live admission guard and independently replayed checkpoint and query.
     """
     codec_options = {}
     if (isinstance(backend_identity, Mapping)
@@ -5267,7 +5321,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         expected_query_bound_component_inputs_sha256=expected_query_bound_component_inputs_sha256,
         expected_checkpoint_admission_inputs_sha256=expected_checkpoint_admission_inputs_sha256,
         expected_checkpoint_bound_component_inputs_sha256=expected_checkpoint_bound_component_inputs_sha256,
-        expected_checkpoint_job_sha256=expected_checkpoint_job_sha256,
+        expected_checkpoint_job_sha256=expected_checkpoint_job_sha256, cuda_checkpoint_phase=cuda_checkpoint_phase,
         _admission_version="v3", _query_opening_reuse=_query_opening_reuse, **codec_options)
 
 
@@ -5284,7 +5338,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         expected_query_bound_component_inputs_sha256=None,
         expected_checkpoint_admission_inputs_sha256=None,
         expected_checkpoint_bound_component_inputs_sha256=None,
-        expected_checkpoint_job_sha256=None,
+        expected_checkpoint_job_sha256=None, cuda_checkpoint_phase=None,
         _admission_version, _target_codec="complete-reviewed-norm-json/v2", _query_opening_reuse=None):
     """Bind a trusted admitted runtime to the reviewed source evaluator.
 
@@ -5397,8 +5451,25 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     optimizer_scope = runtime._loaded_optimizer_state_scope
     optimizer_profile = (getattr(backend, "_optimizer_state_profile", None)
                          if type(backend) is TorchReviewedDecoderBackend else None)
-    fitted_llama = optimizer_scope is not None or optimizer_profile is not None or expected_checkpoint_job_sha256 is not None
+    cuda_checkpoint = cuda_checkpoint_phase is not None
+    cuda_scope = runtime._loaded_cuda_checkpoint_scope if cuda_checkpoint else None
+    fitted_llama = not cuda_checkpoint and (
+        optimizer_scope is not None or optimizer_profile is not None or expected_checkpoint_job_sha256 is not None)
     optimizer_state_limit = state_byte_limit
+    if cuda_checkpoint:
+        need(type(cuda_checkpoint_phase) is str and cuda_checkpoint_phase in ("pristine", "fitted")
+             and _admission_version == "v3" and query_bound and checkpoint_bound_provider is not None
+             and allow_heldout_evaluation is True and context_profile is None and context_transport == "plain_json_v1"
+             and not shared_target and context_projection is None
+             and type(expected_checkpoint_job_sha256) is str
+             and re.fullmatch(r"[0-9a-f]{64}", expected_checkpoint_job_sha256) is not None
+             and optimizer_scope == (REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE, expected_checkpoint_job_sha256)
+             and type(cuda_scope) is _ReviewedCudaCheckpointScope and cuda_scope.phase == cuda_checkpoint_phase
+             and cuda_scope.execution_guard is runtime.execution_guard
+             and generation_copy is not None and generation_copy["schema"] == "reviewed-decoder-generation-policy/v1"
+             and generation_copy["generation_profile"] == REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
+             "managed CUDA generation requires the exact V5 job, checkpoint phase and separate source-bound replay")
+        cuda_scope.check_backend(backend)
     if fitted_llama:
         need(_admission_version == "v3" and query_bound and checkpoint_bound_provider is not None
              and allow_heldout_evaluation is True and context_profile is None and context_transport == "plain_json_v1"
@@ -5412,6 +5483,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
              "fitted Llama generation requires the exact V5 job, fitted profile and separate source-bound replay")
         need(type(backend._optimizer_steps) is int and backend._optimizer_steps > 0,
              "fitted Llama generation requires an optimizer step in the loaded pair")
+    if fitted_llama or cuda_checkpoint:
         optimizer_state_limit = TorchReviewedDecoderBackend._checkpoint_byte_limit(backend, optimizer=True)
     if generation_copy is not None:
         need(type(backend) is TorchReviewedDecoderBackend and backend.architecture == "causal_lm"
@@ -5552,9 +5624,16 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         policy.update(schema="reviewed-decoder-source-producer-policy/v4" if qwen2_generation else "reviewed-decoder-source-producer-policy/v3", generation_policy=generation_copy)
         if qwen2_generation:
             policy["runtime_profile"] = "builtin-qwen2-bfloat16/v1"
-    if fitted_llama:
+    if fitted_llama or cuda_checkpoint:
         policy.update(checkpoint_job_sha256=expected_checkpoint_job_sha256,
                       optimizer_state_byte_limit=optimizer_state_limit)
+    if cuda_checkpoint:
+        policy.update(cuda_checkpoint_phase=cuda_checkpoint_phase,
+                      runtime_profile=REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,
+                      cuda_device_budget={"uuid": cuda_scope.uuid, "budget_bytes": cuda_scope.budget_bytes,
+                                          "safety_bytes": cuda_scope.safety_bytes},
+                      cuda_device={"uuid": cuda_scope.uuid, "compute_capability": list(cuda_scope.compute_capability),
+                                   "runtime_version": cuda_scope.runtime_version})
     if digest_omitted:
         policy.update(schema=("reviewed-decoder-digest-omitted-terminal-source-producer-policy/v1"
             if generation_copy["schema"] == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA else
@@ -5578,6 +5657,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
              and (type(backend) is not TorchReviewedDecoderBackend
                   or getattr(backend, "_optimizer_state_profile", None) == optimizer_profile),
              "runtime loaded optimizer state scope changed")
+        if cuda_checkpoint:
+            need(runtime._loaded_cuda_checkpoint_scope is cuda_scope and runtime.execution_guard is cuda_scope.execution_guard,
+                 "runtime loaded CUDA checkpoint scope changed")
+            cuda_scope.check_backend(backend)
         need(wire(originals) == frozen_raw, "bound producer inputs changed")
         need(all(file_stamp(path) == expected for path, expected in stamps.items()),
              "producer source or asset file identity changed")
@@ -5808,9 +5891,10 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
              expected_admission_inputs_sha256), admission_error)
         return admission, bound
 
-    def current(*, replay=False, full_files=False):
+    def current(*, replay=False, full_files=False, cuda_guard_checked=False):
         nonlocal pair_bytes, first_review
-        runtime.execution_guard()
+        if not cuda_guard_checked:
+            runtime.execution_guard()
         guards["execution"] += 1
         check_input_identities()
         runtime.asset_policy_guard(copy_json(policy))
@@ -5822,8 +5906,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                  **({"source_bound": True} if query_bound else {})) == source_pins, "producer source pins changed")
             need(copy_json(backend.identity()) == identity_copy, "producer backend identity changed")
             loaded = {}
-            if fitted_llama:
+            if fitted_llama or cuda_checkpoint:
                 need(TorchReviewedDecoderBackend._checkpoint_byte_limit(backend, optimizer=True) == optimizer_state_limit,
+                     "SmolLM2 optimizer checkpoint limit changed" if cuda_checkpoint else
                      "fitted Llama optimizer checkpoint limit changed")
             for path, item in references.items():
                 limit = optimizer_state_limit if path == optimizer_checkpoint.path else state_byte_limit
@@ -5923,6 +6008,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         input_profile_id=("reviewed-decoder-digest-omitted-terminal-producer/v1:"
                           if digest_omitted and generation_copy["schema"] == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA
                           else "reviewed-decoder-digest-omitted-producer/v1:" if digest_omitted else "reviewed-decoder-qwen2-profiled-producer/v1:" if qwen2_generation
+                          else "reviewed-decoder-smollm2-cuda-producer/v1:" if cuda_checkpoint
                           else "reviewed-decoder-fitted-llama-producer/v1:" if fitted_llama
                           else "reviewed-decoder-source-context-shared-producer/v1:" if shared_target
                           else "reviewed-decoder-profiled-producer/v1:" if generation_copy is not None
@@ -5990,7 +6076,12 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             if generation_options.get("generation_profile") in _LLAMA_BOUNDED_PREFILL_PROFILES:
                 phase_rows = []
                 generation_options["_row_phase_observations"] = phase_rows
-            generated = backend.generate_batch(records, max_output_tokens=max_output_tokens, execution_guard=current,
+            generation_guard = current
+            if cuda_checkpoint:
+                generation_options["_cuda_checkpoint_scope"] = cuda_scope
+                # The backend checks its pinned live CUDA guard first.
+                generation_guard = lambda: current(cuda_guard_checked=True)
+            generated = backend.generate_batch(records, max_output_tokens=max_output_tokens, execution_guard=generation_guard,
                 **generation_options)
             need(wire(arguments) == arguments_raw and wire(records) == records_raw,
                  "producer source arguments or records mutated")
@@ -6833,6 +6924,15 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                  expected_admission_inputs_sha256, bound_inputs_sha256))
             if smollm2_optimizer_profile:
                 object.__setattr__(runtime, "_loaded_optimizer_state_scope", (_runtime_profile, job_spec_sha256))
+            if cuda_profile and continuation is None:
+                phase = ("pristine" if parent["training_binding"] is None else
+                         "fitted" if progress["optimizer_steps"] > 0 else None)
+                if phase is not None:
+                    scope = _ReviewedCudaCheckpointScope(runtime_execution_guard, cuda_identity["uuid"],
+                        *cuda_budget_limits, tuple(cuda_identity["compute_capability"]),
+                        cuda_identity["runtime_version"], phase, progress["optimizer_steps"])
+                    backend._loaded_cuda_checkpoint_scope = scope
+                    object.__setattr__(runtime, "_loaded_cuda_checkpoint_scope", scope)
         succeeded = True
         return runtime, receipt
     finally:
