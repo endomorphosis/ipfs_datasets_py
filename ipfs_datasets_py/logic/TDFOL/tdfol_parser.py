@@ -441,15 +441,18 @@ class TDFOLParser:
         return left
 
     def parse_implies(self) -> Formula:
-        """Parse implication."""
-        left = self.parse_or()
+        """Parse right-associative implication without recursive chaining."""
+        antecedents = []
+        formula = self.parse_or()
 
         while self.current_token().type == TokenType.IMPLIES:
+            antecedents.append(formula)
             self.advance()
-            right = self.parse_or()
-            left = BinaryFormula(LogicOperator.IMPLIES, left, right)
+            formula = self.parse_or()
 
-        return left
+        for antecedent in reversed(antecedents):
+            formula = BinaryFormula(LogicOperator.IMPLIES, antecedent, formula)
+        return formula
 
     def parse_or(self) -> Formula:
         """Parse disjunction."""

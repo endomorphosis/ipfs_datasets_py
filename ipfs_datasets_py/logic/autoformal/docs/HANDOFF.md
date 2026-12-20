@@ -17920,3 +17920,36 @@ positions. The local fit-input checks passed all nine cases. The isolated
 vendor preview verified 61 native mappings and agreed with the sealed
 tokenizer contract. The SDK reported missing operator binding
 configuration. The CUDA import and fit selections remain inert.
+
+### Choose CUDA for eligible LegalIR model work
+
+Select the workload's qualified CUDA environment and the existing GPU
+profile for batched embeddings, retrieval fits and model decoding or
+training. Check `torch.version.cuda` and `torch.cuda.is_available()` in
+the exact interpreter the worker will launch. The shared test environment
+can have a CPU-only Torch build on a host with a visible NVIDIA GPU.
+Check the worker's observed tensor device before attributing results to
+CUDA. Run Lean, parser checks and CPU parity references in parallel on
+their existing CPU profiles.
+
+The NVIDIA GB10 check used PyTorch 2.13.0 with CUDA 13.0. It exercised
+three authored inputs per dimension on both the 8D and 384D formula
+decoders. CPU and CUDA returned the same tokens and dispositions. The
+largest projection difference was below 6e-8. The CUDA resource lease
+released and the PyTorch allocator returned to zero live bytes after
+cleanup. These are small software fixtures. The current reviewed SmolLM2
+fit still needs its operator binding and current CUDA checkpoint pair.
+
+### Preserve implication scope and lettered source locators
+
+The TDFOL parser groups unparenthesized implications from the right, as
+the typed import already does. Lean checked both agreement with an
+explicit right-associated interpretation and a counterexample to the
+explicitly left-associated formula. Both authored checks reported no
+axiom dependencies.
+
+External benchmark scoring preserves separators inside compact lettered
+locators. For example, `art. 7a.2` and `art. 7a-2` remain separate
+anchors when they share a source span. All 14 added tests passed. The
+combined local run recorded 675 passes and reproduced the same two
+unrelated TDFOL failures as the 661-pass baseline.

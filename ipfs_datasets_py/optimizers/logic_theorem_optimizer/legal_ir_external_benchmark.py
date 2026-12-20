@@ -206,9 +206,12 @@ def _citation_identity(value: str) -> str:
             # An unparsed label may carry the law name or article in another
             # script. Preserve it instead of falling back to a bare number.
             return f"text:{citation}" if any(char.isalnum() for char in citation) else ""
-        # In an opaque locator, punctuation between numbers can distinguish
-        # provisions even when surrounding prose and abbreviations normalize.
-        text_key = ":".join(re.findall(r"(?:[a-z0-9]|(?<=[0-9])[-./](?=[0-9]))+", citation.lower()))
+        # Keep separators within a compact locator starting with a
+        # digit-bearing component, including letter-bearing subdivisions.
+        # Prose and abbreviations still split at punctuation.
+        text_key = ":".join(re.findall(
+            r"[a-z]*[0-9][a-z0-9]*(?:[-./][a-z0-9]+)+|[a-z0-9]+", citation.lower(),
+        ))
         return f"text:{text_key}" if text_key else ""
     title, section, subdivisions = match.groups()
     path = "".join(subdivisions.split())

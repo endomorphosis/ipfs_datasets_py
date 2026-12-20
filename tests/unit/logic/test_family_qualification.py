@@ -54,6 +54,31 @@ def test_supported_native_syntax_is_only_unbound_syntax_evidence(family, formula
     assert report["parser_source_sha256"]
 
 
+def test_tdfol_qualification_and_lean_lowering_follow_explicit_implication_scope():
+    from ipfs_datasets_py.logic.TDFOL.tdfol_parser import parse_tdfol
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_family_lean_emitters import native_modal
+    from ipfs_datasets_py.logic.intent_ir.formalize.modal_projections import _ast
+    from ipfs_datasets_py.logic.parsers.legacy_modal import import_legacy_tdfol
+    from ipfs_datasets_py.logic.syntax_core.ast import NodeKind
+
+    implicit = "forall x. HasPermit(x) -> IsDue(x) -> O(FileNotice(x))"
+    right = "forall x. HasPermit(x) -> (IsDue(x) -> O(FileNotice(x)))"
+    left = "forall x. (HasPermit(x) -> IsDue(x)) -> O(FileNotice(x))"
+    typed = import_legacy_tdfol(implicit)
+    assert typed.ok
+    body = typed.root.arguments[0]
+    assert body.arguments[0].kind is NodeKind.PREDICATE
+    assert body.arguments[1].kind is NodeKind.IMPLIES
+
+    reports = [qualification.validate_family_artifact("tdfol", text) for text in (implicit, right, left)]
+    assert all(row["passed"] and row["consumed_all_input"] for row in reports)
+    lowerings = [native_modal({"source": text, "ast": _ast(parse_tdfol(text))}, "tdfol")[0]
+                 for text in (implicit, right, left)]
+    assert (reports[0]["printed"], lowerings[0]) == (reports[1]["printed"], lowerings[1])
+    assert reports[0]["printed"] != reports[2]["printed"]
+    assert lowerings[0] != lowerings[2]
+
+
 @pytest.mark.parametrize(("family", "formula"), [
     ("fol", ""),
     ("fol", "   "),

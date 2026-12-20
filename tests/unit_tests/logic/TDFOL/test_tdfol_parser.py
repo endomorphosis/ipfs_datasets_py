@@ -571,6 +571,16 @@ class TestParserQuantifiers:
 class TestParserLogicOperators:
     """Test parsing logical operators."""
 
+    @pytest.mark.parametrize("arrow", ["->", "→", "=>", "implies"])
+    def test_chained_implication_preserves_antecedent_scope(self, arrow):
+        implicit = parse_tdfol(f"forall x. HasPermit(x) {arrow} IsDue(x) {arrow} O(FileNotice(x))")
+        right = parse_tdfol("forall x. HasPermit(x) -> (IsDue(x) -> O(FileNotice(x)))")
+        left = parse_tdfol("forall x. (HasPermit(x) -> IsDue(x)) -> O(FileNotice(x))")
+
+        assert implicit == right
+        assert implicit != left
+        assert isinstance(left.formula.left, BinaryFormula)
+
     def test_parse_conjunction(self):
         """Test parsing conjunction."""
         # GIVEN a conjunction (use multi-letter names to avoid keyword conflicts)

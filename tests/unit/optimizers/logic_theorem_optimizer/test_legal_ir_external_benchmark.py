@@ -2511,3 +2511,60 @@ def test_external_replay_requires_one_opaque_locator_per_legacy_repeated_label(m
         detail["repeated_label_anchors"][1]["citation"] = "Model Procedure Act art. 7-2"
 
     assert external_benchmark_acceptance_consistent(row) is not mixed_locators
+
+
+@pytest.mark.parametrize(
+    "required,offered,matched",
+    [
+        ("7a.2", "MODEL PROCEDURE ACT ART 7A.2", True),
+        ("7a.2", "Model Procedure Act art.7A.2", True),
+        ("7a.2", "Model Procedure Act art. 7a-2", False),
+        ("7a.2", "Model Procedure Act art. 7a/2", False),
+        ("7a.2", "Model Procedure Act art. 7a 2", False),
+        ("A7.B2", "Model Procedure Act art. A7-B2", False),
+        ("7a.b/2c", "Model Procedure Act art. 7a.b-2c", False),
+    ],
+)
+def test_external_opaque_citation_preserves_alphanumeric_locator(required, offered, matched):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    anchor = replace(packet.citations[0], citation=f"Model Procedure Act art. {required}")
+    selected = replace(packet, citations=(anchor,))
+    prediction = {**_prediction(selected), "citations": [{**anchor.to_dict(), "citation": offered}]}
+    report = evaluate_external_legal_expert_benchmark([selected], [prediction])
+    result, = report.packet_results
+    coverage = report.to_dict()["source_anchor_coverage"]
+
+    assert result.scores["citations"] == float(matched)
+    assert result.accepted is matched
+    assert result.block_reasons == (() if matched else ("missing_required_citation",))
+    assert coverage["required_anchor_count"] == coverage["reference_span_count"] == 1
+    assert coverage["matched_anchor_count"] == int(matched)
+
+
+@pytest.mark.parametrize("second_locator", ["7a-2", "7a/2"])
+def test_external_alphanumeric_locators_keep_distinct_same_span_anchors(second_locator):
+    from dataclasses import replace
+
+    packet = _packets()[0]
+    first = replace(packet.citations[0], citation="Model Procedure Act art. 7a.2")
+    second = replace(first, citation=f"Model Procedure Act art. {second_locator}")
+    selected = replace(packet, citations=(first, second))
+    prediction = {**_prediction(selected), "citations": [first.to_dict()]}
+
+    partial = evaluate_external_legal_expert_benchmark([selected], [prediction])
+    partial_row, = partial.packet_results
+    partial_coverage = partial.to_dict()["source_anchor_coverage"]
+    assert partial_coverage["required_anchor_count"] == partial_coverage["reference_span_count"] == 2
+    assert partial_coverage["matched_anchor_count"] == 1
+    assert partial_coverage["required_anchor_coverage"] == partial_row.scores["citations"] == 0.5
+    assert not partial_row.accepted
+
+    prediction["citations"].append(second.to_dict())
+    complete = evaluate_external_legal_expert_benchmark([selected], [prediction])
+    complete_row, = complete.packet_results
+    complete_coverage = complete.to_dict()["source_anchor_coverage"]
+    assert complete_coverage["required_anchor_count"] == complete_coverage["matched_anchor_count"] == 2
+    assert complete_coverage["required_anchor_coverage"] == complete_row.scores["citations"] == 1.0
+    assert complete_row.accepted and external_benchmark_acceptance_consistent(complete_row.to_dict())
