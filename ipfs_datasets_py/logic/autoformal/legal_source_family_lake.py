@@ -2885,7 +2885,7 @@ def _monitor_source(request):
         raise ValueError("action monitor requires the exact ordered source spans")
 
 
-def prepare_action_monitor_comparison(requests, *, toolchain, history=False):
+def prepare_action_monitor_comparison(requests, *, toolchain, history=False, perspectives=False):
     """Relate one ground O/P/F reading to slots, a permission query and explicit observations.
 
     Each row has its own observation trace. The caller supplies the norm's
@@ -2898,6 +2898,11 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False):
     requests = _inputs(requests)
     if type(history) is not bool:
         raise ValueError("Boolean report history option required")
+    if type(perspectives) is not bool:
+        raise ValueError("Boolean perspectives option required")
+    if perspectives and not history:
+        raise ValueError("perspectives require report history")
+    perspective_pins = _perspective_pins() if perspectives else None
     history_pins = _history_pins() if history else None
     pins = _monitor_pins()
     primary = prepare_shared_ground_comparison(requests, toolchain=toolchain)
@@ -2929,12 +2934,14 @@ def prepare_action_monitor_comparison(requests, *, toolchain, history=False):
             "actual_event_occurrence_asserted": False, "authorization_granted": False,
             "scope": "One conditional query on an isolated ground reading. Only unopposed explicit reports flag "
                      "a potential breach under the assumed active norm. No actual reports or legal decisions."}
-    return _with_report_history(monitor, history_pins) if history else monitor
+    base = _with_report_history(monitor, history_pins) if history else monitor
+    return _with_perspectives(base, perspective_pins) if perspectives else base
 
 
-def validate_action_monitor_comparison(report, requests, *, toolchain, history=False):
+def validate_action_monitor_comparison(report, requests, *, toolchain, history=False, perspectives=False):
     """Rebuild the complete report from independent source requests before using any row."""
-    expected = prepare_action_monitor_comparison(requests, toolchain=toolchain, history=history)
+    expected = prepare_action_monitor_comparison(requests, toolchain=toolchain, history=history,
+                                                 perspectives=perspectives)
     try:
         if type(report) is dict and _json(report) == _json(expected):
             return True
@@ -3219,3 +3226,266 @@ def _with_report_history(primary, pins):
             "monitor_lean_sha256": primary["lean_sha256"], "lean_source": source, "lean_sha256": _sha(source),
             "scope": primary["scope"] + " Alternative signed event traces per occurrence. Situation successors "
                      "and four-valued observations are declared Lean interpretations only."}
+
+
+_PERSPECTIVE_NS = "LegalSourceFamily.Indexed.Monitor.Perspective"
+_PERSPECTIVE_CORE = r'''
+open LegalSourceFamily.Indexed.Monitor.ReportHistory
+
+-- The occurrence is part of the observation address. Neither the action nor
+-- a receipt in another world is a legal finding in the designated world.
+structure Outlook (W : Type) where
+  seen : String → String → W → Signs
+  credible : String → W → W → Prop
+  desired : String → W → W → Prop
+  accessible : W → W → Prop
+
+variable {W : Type}
+
+def unopposed (s : Signs) : Prop := s.support = true ∧ ¬ s.against = true
+
+def knows (m : Outlook W) (a k : String) (p : W → Prop) (w : W) : Prop :=
+  ∀ v, m.seen a k w = m.seen a k v → p v
+
+def accepts (rel : W → W → Prop) (p : W → Prop) (w : W) : Prop :=
+  (∃ v, rel w v) ∧ ∀ v, rel w v → p v
+
+def box (m : Outlook W) (p : W → Prop) (w : W) : Prop :=
+  ∀ v, m.accessible w v → p v
+
+def diamond (m : Outlook W) (p : W → Prop) (w : W) : Prop :=
+  ∃ v, m.accessible w v ∧ p v
+
+theorem factive (m : Outlook W) (a k : String) (p : W → Prop) (w : W) :
+    knows m a k p w → p w := fun h => h w rfl
+
+theorem soundReports (m : Outlook W) (a k : String) (p : W → Prop) (w : W)
+    (sound : ∀ v, unopposed (m.seen a k v) → p v) (yes : unopposed (m.seen a k w)) :
+    knows m a k p w := by
+  intro v same
+  exact sound v (same ▸ yes)
+
+theorem compatible (m : Outlook W) (p q : W → Prop) (w : W) :
+    box m (fun v => p v → q v) w → diamond m p w → diamond m q w := by
+  rintro h ⟨v, hv, pv⟩
+  exact ⟨v, hv, h v hv pv⟩
+
+theorem signs (s : Signs) : unopposed s ↔ reading s = .did := by
+  rcases s with ⟨a, b⟩
+  cases a <;> cases b
+  · exact ⟨fun h => (Bool.false_ne_true h.1).elim, fun h => nomatch h⟩
+  · exact ⟨fun h => (Bool.false_ne_true h.1).elim, fun h => nomatch h⟩
+  · exact ⟨fun _ => rfl, fun _ => ⟨rfl, Bool.false_ne_true⟩⟩
+  · exact ⟨fun h => (h.2 rfl).elim, fun h => nomatch h⟩
+
+-- A complete, signed report for the right actor can support knowledge only
+-- under an independently supplied accuracy premise for indistinguishable worlds.
+theorem fromTrace (r : Frame) (m : Outlook W) (p : W → Prop) (w : W)
+    (trace : Nat → BoundedState) (ok : specification trace) (n : Nat)
+    (linked : m.seen r.fnActor r.request w = information (history trace n))
+    (yes : labelKind (trace n).lastLabel = .did)
+    (sound : ∀ v, unopposed (m.seen r.fnActor r.request v) → p v) :
+    knows m r.fnActor r.request p w := by
+  apply soundReports m r.fnActor r.request p w sound
+  rw [linked, (evolution trace ok n).2, yes]
+  exact (signs _).2 rfl
+
+-- Two worlds agree about the report and disagree about the event.
+def exampleModel (s : Observation) (b g : Bool) : Outlook Bool :=
+  ⟨fun _ _ _ => signed s, fun _ _ v => v = b, fun _ _ v => v = g, fun _ _ => True⟩
+
+def occurred (v : Bool) : Prop := v = true
+
+theorem mistaken (a k : String) :
+    let m := exampleModel .did true false
+    unopposed (m.seen a k false) ∧ accepts (m.credible a) occurred false ∧
+    ¬ accepts (m.desired a) occurred false ∧ ¬ knows m a k occurred false ∧
+    diamond m occurred false ∧ ¬ box m occurred false ∧ ¬ occurred false :=
+  ⟨⟨rfl, Bool.false_ne_true⟩, ⟨⟨true, rfl⟩, fun _ h => h⟩,
+   fun h => Bool.false_ne_true (h.2 false rfl),
+   fun h => Bool.false_ne_true (h false rfl), ⟨true, True.intro, rfl⟩,
+   fun h => Bool.false_ne_true (h false True.intro), Bool.false_ne_true⟩
+
+theorem unfulfilled (a k : String) :
+    let m := exampleModel .conflict false true
+    ¬ unopposed (m.seen a k false) ∧ accepts (m.desired a) occurred false ∧
+    ¬ accepts (m.credible a) occurred false ∧ ¬ knows m a k occurred true ∧
+    ¬ occurred false :=
+  ⟨fun h => h.2 rfl, ⟨⟨true, rfl⟩, fun _ h => h⟩, fun h => Bool.false_ne_true (h.2 false rfl),
+   fun h => Bool.false_ne_true (h false rfl), Bool.false_ne_true⟩
+
+theorem emptyAlternatives (w : W) (p : W → Prop) :
+    ¬ accepts (fun _ _ => False) p w := fun h => h.1.elim (fun _ absurdity => absurdity)
+
+-- The six bodies use request handles. Constructor tags keep report atoms,
+-- agents and performed actions in separate sorts of query.
+inductive Question where
+  | knows (agent action : String)
+  | believes (agent action : String)
+  | intends (agent action : String)
+  | box (action : String)
+  | diamond (action : String)
+  | unopposed (support against : String)
+
+def holds (m : Outlook W) (actual : String → W → Prop) (w : W) (reporter : String) :
+    Question → Prop
+  | .knows a k => knows m a k (actual k) w
+  | .believes a k => accepts (m.credible a) (actual k) w
+  | .intends a k => accepts (m.desired a) (actual k) w
+  | .box k => box m (actual k) w
+  | .diamond k => diamond m (actual k) w
+  | .unopposed a b => (m.seen reporter a w).support = true ∧ ¬ (m.seen reporter b w).against = true
+
+structure Panel where
+  knowledge : Question
+  belief : Question
+  intention : Question
+  necessary : Question
+  possible : Question
+  report : Question
+
+def expected (r : Frame) : Panel :=
+  ⟨.knows r.fnActor r.request, .believes r.fnActor r.request, .intends r.fnActor r.request,
+   .box r.request, .diamond r.request, .unopposed r.request r.request⟩
+
+def Corresponds (r : Frame) (qs : Panel) : Prop :=
+  qs = expected r ∧ Preserves r ∧
+  ∀ {V E A : Type} (m : Outlook V) (i : V → Interpretation E A) (w : V) (t : Nat),
+    let p := fun v => fol r (i v) t
+    let h := holds m (fun k v => k = r.request ∧ p v) w r.fnActor
+    (h qs.knowledge → p w) ∧
+    (h qs.report ↔ reading (m.seen r.fnActor r.request w) = .did) ∧
+    (h qs.belief ↔ accepts (m.credible r.fnActor) p w) ∧
+    (h qs.intention ↔ accepts (m.desired r.fnActor) p w) ∧
+    (h qs.necessary ↔ box m p w) ∧ (h qs.possible ↔ diamond m p w) ∧
+    ((h qs.knowledge ∧ deontic r (i w) t) ↔
+      (h qs.knowledge ∧ temporal r (i w) t ∧ dcec r (adapt r (i w)) t))
+
+theorem identified (r : Frame) (rel : W → W → Prop) (p : W → Prop) (w : W) :
+    accepts rel (fun v => r.request = r.request ∧ p v) w ↔ accepts rel p w :=
+  ⟨fun h => ⟨h.1, fun v hv => (h.2 v hv).2⟩, fun h => ⟨h.1, fun v hv => ⟨rfl, h.2 v hv⟩⟩⟩
+
+theorem connects (r : Frame) (qs : Panel) (same : qs = expected r) : Corresponds r qs := by
+  subst qs
+  refine ⟨rfl, liftAgreement r, ?_⟩
+  intro V E A m i w t p h
+  refine ⟨fun k => (factive m r.fnActor r.request (fun v => r.request = r.request ∧ p v) w k).2,
+          signs _, identified r _ p w, identified r _ p w, ?_, ?_, ?_⟩
+  · exact ⟨fun x v hv => (x v hv).2, fun x v hv => ⟨rfl, x v hv⟩⟩
+  · constructor
+    · rintro ⟨v, hv, _, hp⟩
+      exact ⟨v, hv, hp⟩
+    · rintro ⟨v, hv, hp⟩
+      exact ⟨v, hv, rfl, hp⟩
+  · have norm : deontic r (i w) t = dcec r (adapt r (i w)) t :=
+      congrFun (agreement r (i w)) t
+    constructor
+    · rintro ⟨k, d⟩
+      exact ⟨k, (k w rfl).2, norm.mp d⟩
+    · exact fun x => ⟨x.1, norm.mpr x.2.2⟩
+'''
+
+
+def _perspective_pins():
+    from ..parsers import modal
+    from ..syntax_core import algebra, ast, contracts, diagnostics, lexer, signatures
+
+    return _history_pins() | {str(Path(m.__file__).resolve()): _sha(Path(m.__file__).read_bytes())
+                              for m in (modal, algebra, ast, contracts, diagnostics, lexer, signatures)}
+
+
+def _perspective_question(kind, profile, text, frame):
+    """Translate only the six closed forms by inspecting the parser's actual argument tree."""
+    from ..parsers import modal
+
+    result = modal.parse_print_parse(text, profile)
+    if not result.ok or result.printed != text:
+        raise ValueError("ground perspective did not round-trip")
+    node = result.root
+    key = frame["request"]
+
+    def occurrence(atom, tag):
+        if (atom.kind.value != "predicate" or atom.extension is not None or atom.arguments
+                or atom.symbol != tag + key):
+            raise ValueError("wrong perspective action or report address")
+        return emitters.string(atom.symbol[len(tag):])
+
+    if kind == "unopposed":
+        if node.kind.value != "and" or len(node.arguments) != 2:
+            raise ValueError("expected a pair of signed reports")
+        support, neg = node.arguments
+        if neg.kind.value != "not" or len(neg.arguments) != 1:
+            raise ValueError("expected explicit opposition test")
+        args = [occurrence(support, "Affirms"), occurrence(neg.arguments[0], "Opposes")]
+    else:
+        ext = node.extension
+        if (node.kind.value != "extension" or node.arguments or ext is None or len(ext.children) != 1
+                or ext.payload_schema != "modal.operator/v1" or ext.payload["kind"] != kind
+                or ext.payload["profile_id"] != profile.profile_id or ext.payload["family"] != profile.family.value):
+            raise ValueError("wrong perspective operator")
+        agent = ext.payload.get("agent")
+        if agent != (frame["fnActor"] if kind in {"knows", "believes", "intends"} else None):
+            raise ValueError("wrong perspective agent")
+        args = ([emitters.string(agent)] if agent else []) + [occurrence(ext.children[0], "Performed")]
+    return ({"formula": result.printed, "identity": modal.modal_semantic_identity(node, profile),
+             "content_digest": result.expression.content_digest}, "." + kind + " " + " ".join(args))
+
+
+def _perspective_panel(frame):
+    from ..parsers import modal
+
+    key, actor = frame["request"], frame["fnActor"]
+    profiles = {"knows": modal.profile_epistemic(), "believes": modal.profile_doxastic(),
+                "intends": modal.profile_intention(), "box": modal.profile_k(),
+                "diamond": modal.profile_k(), "unopposed": modal.profile_k()}
+    records, terms = {}, []
+    for kind, profile in profiles.items():
+        if kind == "unopposed":
+            text = f"Affirms{key} and not Opposes{key}"
+        else:
+            agent = f"[{actor}]" if kind in {"knows", "believes", "intends"} else ""
+            text = kind + agent + " Performed" + key
+        records[kind], term = _perspective_question(kind, profile, text, frame)
+        terms.append(term)
+    goal = "checks_" + key
+    definition = (f"def panel_{key} : Panel :=\n  ⟨" + ",\n   ".join(terms) + "⟩\n"
+                  f"theorem {goal} : Corresponds row_{key} panel_{key} :=\n"
+                  f"  connects row_{key} panel_{key} rfl")
+    return ({"request": key, "actor": actor, "content": [frame["pred"], actor, frame["fnObj"]],
+             "formulas": records, "goal": _PERSPECTIVE_NS + "." + goal}, definition)
+
+
+def _with_perspectives(primary, pins):
+    """Append questions about performance. Neither the norm nor a report asserts an attitude."""
+    names = ("factive", "soundReports", "compatible", "signs", "fromTrace", "mistaken",
+             "unfulfilled", "emptyAlternatives", "identified", "connects")
+    goals = [_PERSPECTIVE_NS + "." + name for name in names]
+    parts = [primary["lean_source"], "namespace " + _PERSPECTIVE_NS, "set_option autoImplicit false",
+             _PERSPECTIVE_CORE]
+    panels = []
+    for row in primary["comparisons"]:
+        panel, body = _perspective_panel(row["frame"])
+        panels.append(panel)
+        goals.append(panel["goal"])
+        parts.append(body)
+    parts.append("end " + _PERSPECTIVE_NS)
+    parts.extend("#print axioms " + name for name in goals)
+    source = "\n\n".join(parts) + "\n"
+    goals = primary["axiom_queries"] + goals
+    if (len(source.encode()) > MAX_PROJECT_BYTES or shared._REFUSED.search(source)
+            or len(goals) != len(set(goals))
+            or [s[14:] for s in source.splitlines() if s.startswith("#print axioms ")] != goals):
+        raise ValueError("inconsistent or oversized action perspectives")
+    roles = {"modal": "arbitrary_accessibility", "epistemic": "same_observation_knowledge",
+             "doxastic": "nonempty_credible_alternatives", "intention_agency": "nonempty_goal_alternatives",
+             "propositional": "unopposed_support"}
+    if not roles.keys() <= primary["family_roles"].keys() or _perspective_pins() != pins:
+        raise ValueError("perspective producers or families changed")
+    return {**primary, "schema": "legal-source-ground-action-monitor/v3",
+            "family_roles": primary["family_roles"] | roles, "perspectives": panels,
+            "producer_pins": pins, "axiom_queries": goals, "attitudes_asserted": False,
+            "reports_authenticated": False, "history_lean_sha256": primary["lean_sha256"],
+            "lean_source": source, "lean_sha256": _sha(source),
+            "scope": primary["scope"] + " Six questions per occurrence. Knowledge, belief, intention "
+                     "and modal alternatives concern action content under declared world relations. "
+                     "Neither report accuracy nor actual mental states are inferred."}

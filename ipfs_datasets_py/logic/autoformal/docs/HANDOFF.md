@@ -1,5 +1,31 @@
 # Current handoff
 
+## Keep action reports, knowledge and intention separate
+
+The ground action monitor accepts `history=True, perspectives=True`.
+The source-coordinate guide shows how to regenerate the six questions
+against each frame. Without the second flag, v1 and v2 keep their
+original Lean expressions. The new comparison covers fragments of
+17 of 35 registered families. It assumes separate world relations for
+belief and goals. A positive report alone cannot prove either a mental
+state or an action. Keep the event, authority and admission flags false.
+
+The unchanged 84 prediction inputs from the 119-102 experiment gave
+504 questions across 11 projects. The earlier history programs are
+byte-identical prefixes. Installed Lean 4.34.1 reported no dependencies
+for 512 axiom queries, including repeated common theorems. The
+underlying readings are unreviewed. No weights or split assignments
+changed. The source owner passed 806 software and 23 installed tests.
+A separate integration repeated 36 software and eight installed cases,
+including seven rejected changes to the action, actor or semantics.
+The first mutation fixture reused a candidate ID. An earlier native
+launcher changed affinity after scheduler setup and failed admission.
+Use the existing host affinity for scheduler-managed tests.
+
+A useful next check is whether a competing exception actually defeats
+the rule for the same occurrence. Keep missing exceptions, contrary
+evidence and absent evidence separate.
+
 ## Read or reproduce the CUDA modal releases
 
 The [passage guide](guides/uscode_source_coordinates.md#preserve-the-boundaries-of-adjacent-modal-cues)
