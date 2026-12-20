@@ -298,6 +298,77 @@ def test_gpu_unavailable_keeps_gpu_values_unknown(monkeypatch: pytest.MonkeyPatc
     assert "gpu_unavailable" in snapshot.collector_status
 
 
+@pytest.mark.parametrize(
+    "gpu_output, process_output, torch_visible, expected",
+    [
+        (
+            "37, [N/A], [N/A]\n", "515, [N/A]\n", False,
+            (1, 37.0, None, None, None, {515: None}),
+        ),
+        (
+            "20, 1024, 8192\n40, [N/A], [N/A]\n", "515, 128\n516, [N/A]\n", False,
+            (2, 30.0, None, None, None, {515: 128, 516: None}),
+        ),
+        (
+            "20, 1024, 8192\n40, [N/A], [N/A]\n", "", True,
+            (2, 30.0, None, None, 512, {515: 512}),
+        ),
+        (
+            "20, 1024, 8192\n40, N/A, 8192\n", "515, 128\n", False,
+            (2, 30.0, None, 16384, 128, {515: 128}),
+        ),
+        (
+            "[Not Supported], 2048, 8192\n", "", False,
+            (1, None, 2048, 8192, None, {}),
+        ),
+        (
+            "0, 0, 8192\n", "515, 0\n", False,
+            (1, 0.0, 0, 8192, 0, {515: 0}),
+        ),
+    ],
+)
+def test_nvidia_smi_preserves_partial_telemetry(monkeypatch, gpu_output, process_output, torch_visible, expected):
+    # A scheduler may have CUDA completely masked or see only one of the host's devices.
+    cuda = _Cuda() if torch_visible else types.SimpleNamespace(is_available=lambda: False)
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    monkeypatch.setitem(sys.modules, "pynvml", None)
+    monkeypatch.setattr("shutil.which", lambda name: "/fake/nvidia-smi")
+    monkeypatch.setattr(
+        "ipfs_datasets_py.optimizers.logic_theorem_optimizer.runtime_telemetry._process_details",
+        lambda pid, current_pid: ("current", None),
+    )
+
+    def run(argv, **kwargs):
+        assert argv[0] == "/fake/nvidia-smi"
+        if argv[1] == "--query-gpu=utilization.gpu,memory.used,memory.total":
+            return types.SimpleNamespace(stdout=gpu_output)
+        assert argv[1] == "--query-compute-apps=pid,used_memory"
+        return types.SimpleNamespace(stdout=process_output)
+
+    monkeypatch.setattr("subprocess.run", run)
+    snapshot = collect_resource_snapshot()
+    count, utilization, used, total, process_used, processes = expected
+    mib = 1024 * 1024
+
+    assert snapshot.cuda_available is True
+    assert snapshot.gpu_telemetry_available is True
+    assert snapshot.gpu_device_count == count
+    assert snapshot.gpu_utilization_percent == utilization
+    assert snapshot.gpu_memory_used_bytes == (used * mib if used is not None else None)
+    assert snapshot.gpu_memory_total_bytes == (total * mib if total is not None else None)
+    assert snapshot.gpu_memory_percent == (
+        round(used * 100 / total, 3) if used is not None and total else None
+    )
+    assert snapshot.process_gpu_memory_used_bytes == (process_used * mib if process_used is not None else None)
+    assert {row["pid"]: row["gpu_memory_used_bytes"] for row in snapshot.gpu_processes} == {
+        (os.getpid() if torch_visible else pid): memory * mib if memory is not None else None
+        for pid, memory in processes.items()
+    }
+    assert "nvidia_smi_ok" in snapshot.collector_status
+    assert "nvidia_smi_process_ok" in snapshot.collector_status
+    assert "gpu_unavailable" not in snapshot.collector_status
+
+
 def test_scheduler_admits_gpu_work_against_reserved_unified_memory_and_pressure(
     tmp_path: Path,
 ) -> None:

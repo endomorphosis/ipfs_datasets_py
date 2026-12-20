@@ -412,6 +412,8 @@ def _aggregate_process_field(
         value = record.get(field)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             values.append(int(value))
+        elif field == "gpu_memory_used_bytes":
+            return None
     return sum(values) if values else 0
 
 
@@ -551,6 +553,15 @@ def _nvml_gpu_snapshot(current_pid: int) -> dict[str, Any]:
     return result
 
 
+def _nvidia_smi_number(value: str) -> Optional[float]:
+    if value.strip("[]").casefold() in {"n/a", "not available", "not supported"}:
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise ValueError("invalid nvidia-smi measurement")
+    return number
+
+
 def _nvidia_smi_gpu_snapshot(current_pid: int) -> dict[str, Any]:
     executable = shutil.which("nvidia-smi")
     if not executable:
@@ -570,27 +581,33 @@ def _nvidia_smi_gpu_snapshot(current_pid: int) -> dict[str, Any]:
             timeout=0.75,
         )
         utilizations: list[float] = []
-        memory_used = 0
-        memory_total = 0
+        used_by_device: list[int] = []
+        total_by_device: list[int] = []
         count = 0
         for line in completed.stdout.splitlines():
             parts = [part.strip() for part in line.split(",")]
             if len(parts) < 3:
                 continue
-            utilizations.append(float(parts[0]))
-            memory_used += int(float(parts[1]) * 1024 * 1024)
-            memory_total += int(float(parts[2]) * 1024 * 1024)
+            utilization, used, total = map(_nvidia_smi_number, parts[:3])
+            if utilization is not None:
+                utilizations.append(utilization)
+            if used is not None:
+                used_by_device.append(int(used * 1024 * 1024))
+            if total is not None:
+                total_by_device.append(int(total * 1024 * 1024))
             count += 1
+        # Unified-memory GPUs may report device presence without VRAM figures.
+        memory_total = sum(total_by_device) if len(total_by_device) == count else None
         statuses.append("nvidia_smi_ok" if count else "nvidia_smi_no_devices")
         result.update(
             {
                 "cuda_available": True if count else None,
                 "gpu_device_count": count,
                 "gpu_utilization_percent": (
-                    round(sum(utilizations) / len(utilizations), 3) if utilizations else None
+                    round(sum(utilizations) / count, 3) if count and len(utilizations) == count else None
                 ),
-                "gpu_memory_used_bytes": memory_used if count else None,
-                "gpu_memory_total_bytes": memory_total if memory_total else None,
+                "gpu_memory_used_bytes": sum(used_by_device) if count and len(used_by_device) == count else None,
+                "gpu_memory_total_bytes": memory_total or None,
             }
         )
     except Exception:
@@ -613,10 +630,11 @@ def _nvidia_smi_gpu_snapshot(current_pid: int) -> dict[str, Any]:
             parts = [part.strip() for part in line.split(",")]
             if len(parts) < 2 or not parts[0]:
                 continue
+            used = _nvidia_smi_number(parts[1])
             processes.append(
                 _process_record(
                     pid=int(parts[0]),
-                    gpu_memory_used_bytes=int(float(parts[1]) * 1024 * 1024),
+                    gpu_memory_used_bytes=int(used * 1024 * 1024) if used is not None else None,
                     source="nvidia-smi",
                     current_pid=current_pid,
                 )
@@ -638,18 +656,15 @@ def _gpu_snapshot(
     """Collect CUDA/GPU facts from independent collectors and merge known values."""
 
     pid = int(current_pid if current_pid is not None else os.getpid())
-    collector_results = (
-        _torch_gpu_snapshot(pid),
-        _nvml_gpu_snapshot(pid),
-        _nvidia_smi_gpu_snapshot(pid),
-    )
+    torch_result = _torch_gpu_snapshot(pid)
+    nvml_result = _nvml_gpu_snapshot(pid)
+    smi_result = _nvidia_smi_gpu_snapshot(pid)
+    collector_results = (torch_result, nvml_result, smi_result)
     statuses: list[str] = []
     processes: list[Mapping[str, Any]] = []
     device_count = 0
     cuda_available: Optional[bool] = None
     gpu_utilization: list[float] = []
-    memory_used_values: list[int] = []
-    memory_total_values: list[int] = []
     for result in collector_results:
         statuses.extend(str(item) for item in result.get("statuses", ()) if item)
         if result.get("cuda_available") is True:
@@ -660,23 +675,28 @@ def _gpu_snapshot(
             device_count = max(device_count, int(result["gpu_device_count"]))
         if isinstance(result.get("gpu_utilization_percent"), (int, float)):
             gpu_utilization.append(float(result["gpu_utilization_percent"]))
-        if isinstance(result.get("gpu_memory_used_bytes"), int):
-            memory_used_values.append(int(result["gpu_memory_used_bytes"]))
-        if isinstance(result.get("gpu_memory_total_bytes"), int):
-            memory_total_values.append(int(result["gpu_memory_total_bytes"]))
         if isinstance(result.get("processes"), Sequence):
             processes.extend(result["processes"])
 
+    # A collector can see fewer devices than the host. PyTorch usage and the
+    # process list cannot stand in for device usage when nvidia-smi reports N/A.
+    memory_results = [result for result in collector_results if result.get("gpu_device_count") == device_count]
+    smi_usage_unknown = bool(smi_result.get("gpu_device_count") and smi_result.get("gpu_memory_used_bytes") is None)
+    memory_used_values = [
+        result["gpu_memory_used_bytes"]
+        for result in memory_results
+        if isinstance(result.get("gpu_memory_used_bytes"), int) and (result is not torch_result or not smi_usage_unknown)
+    ]
+    memory_total_values = [
+        result["gpu_memory_total_bytes"]
+        for result in memory_results
+        if isinstance(result.get("gpu_memory_total_bytes"), int)
+    ]
     merged_processes = _merge_process_records(processes)
     gpu_memory_used = max(memory_used_values) if memory_used_values else None
     gpu_memory_total = max(memory_total_values) if memory_total_values else None
-    if gpu_memory_used is None:
-        process_gpu_values = [
-            int(record["gpu_memory_used_bytes"])
-            for record in merged_processes
-            if isinstance(record.get("gpu_memory_used_bytes"), int)
-        ]
-        gpu_memory_used = sum(process_gpu_values) if process_gpu_values else None
+    if gpu_memory_used is None and not smi_usage_unknown:
+        gpu_memory_used = _aggregate_process_field(merged_processes, field="gpu_memory_used_bytes")
     gpu_available = bool(
         device_count > 0
         or cuda_available is True

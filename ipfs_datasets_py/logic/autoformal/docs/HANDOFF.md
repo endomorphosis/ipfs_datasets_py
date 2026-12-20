@@ -17768,3 +17768,18 @@ trainable parameters on cuda:0. An unavailable or revoked CUDA device
 stops the run. CPU-only tokenizer and zero-step metadata checks are
 preparation evidence. Check the current Source frame, managed resource
 binding and pristine CUDA checkpoint pair before launching a fit.
+
+### Preserve GB10 GPU telemetry when memory counters are unavailable
+
+The `nvidia-smi` collector retains device count, utilization and compute
+processes when individual memory counters report `[N/A]`. Missing device
+memory remains unknown. A scheduler policy that requires a measured GPU
+memory percentage still refuses admission without that measurement.
+
+A local GB10 run under the existing validation lease used CUDA 13.0
+PyTorch for the reviewed retrieval objective on authored tensors. Its
+loss and gradients matched the CPU reference within float32 tolerance,
+the positive-only control returned exact zero, and the device and
+scheduler leases released. The same run observed the CUDA process and
+available telemetry with the revised collector. Managed decoding and
+model fitting still require their existing runtime bindings.
