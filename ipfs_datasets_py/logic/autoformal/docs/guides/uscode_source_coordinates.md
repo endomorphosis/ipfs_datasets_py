@@ -1321,6 +1321,67 @@ the independent proof menu and give no authority to use a statute.
 See [the fixed-weight comparison](../TRAINING_HISTORY.md#copying-subjects-and-labels)
 for the effect of changing the two temporary names.
 
+## Check voting restrictions with the accompanying enforcement power
+
+[Ballot.lean](../../lean/IPFSLogic/Constitution/Ballot.lean) covers four pairs
+in the [later amendments transcript](https://www.archives.gov/founding-docs/amendments-11-27).
+Use the same authenticated page and byte window as for `powers`. From a
+copy of the Lean package, with the inputs and the absent output path
+specified in the environment, run
+
+```bash
+lake build IPFSLogic.Constitution.Ballot
+lake env lean --run Tools/ReadConstitution.lean ballots "$window" "$output" "$html"
+lake env lean "$output"
+```
+
+Use a fresh output name ending in `.lean`. Omitting the last argument
+checks a saved extract in isolation. Authenticate the inputs separately
+in both cases. The generated module carries the row lines, half-open byte
+ranges, normalized text, typed rules and enforcement powers. Its location
+theorems take successful page replay and both coordinate matches as
+hypotheses. Each conditional preservation proof is independent of file IO.
+
+| Amendment | Restriction and power lines in this capture | Protected grounds in this reading | Additional scope |
+| --- | --- | --- | --- |
+| XV | 436 and 440 | Race, color or former servitude | No office or age filter in this clause |
+| XIX | 482 and 484 | Sex | Two unsectioned paragraphs |
+| XXIV | 564 and 568 | Nonpayment of a poll tax or another tax | Primary or other elections for the listed federal offices and electors |
+| XXVI | 602 and 606 | Age | At least eighteen years |
+
+### Reading and limits
+
+The TDFOL formula covers denial and abridgment by federal and state
+actors. At each reference time the model supplies the effective status,
+actor class, citizenship, age and the particular contest. A ballot with
+multiple contests therefore supplies multiple objects. The prohibition
+rules out interference **because of** the given ground at every accessible
+normative alternative. The underlying voting right and the causal link
+are part of the meaning of `interferesBecause`. An observation that
+someone owes a tax alone cannot supply that link. No conclusion about
+current eligibility, causation or a real person's conduct follows here.
+
+`paired` checks that the adjacent power identifies this same amendment.
+`combined` gives Congress the associated competence with the same
+effective-time predicate. `prohibited` composes evidence for a more
+specific motive with F-logic class inclusion through the finite Datalog
+program. Both facts need an independent interpretation. A missing
+derivation leaves the factual question open.
+
+`unpack` follows all five binders, including the two agent positions.
+`fromFormula` reconstructs only exact profiles with a matching amendment
+number. `roundtrip` proves recovery of a generated rule, even a variant
+outside the four profiles. `reading` proves recovery of the normalized
+wording and coordinate for each supported profile. Neither takes the
+source as a decoding argument.
+
+`criterion` and `reflects` relate the executable finite test to TDFOL
+truth in a particular two-world model. A negative test means this
+model provides no counterexample. It grants no permission. The six
+distinguishing examples isolate dropped color, missing state actors,
+lost abridgment, exclusion of other taxes, extension to other offices
+and an age cutoff changed from eighteen to nineteen.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

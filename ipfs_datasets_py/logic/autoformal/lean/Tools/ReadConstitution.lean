@@ -1,4 +1,4 @@
-import IPFSLogic.Constitution.Archives
+import IPFSLogic.Constitution.Ballot
 
 /- Keep the proof-producing reader independent of the file system. Use
    the three pinned HTML regions described in the source coordinate guide.
@@ -88,9 +88,78 @@ private def emit (rows : List Row) : IO String := do
   unless count == 9 do throw (IO.userError "missing reading")
   return String.intercalate "\n" (parts ++ ["","end ConstitutionalExercise",""])
 
+
+open IPFSLogic.Constitution
+
+private def literalLine (r : Row) (expected : Text) (loc : String) : IO String := do
+  let some s := String.fromUTF8? ⟨(expected.map Nat.toUInt8).toArray⟩ |
+    throw (IO.userError "inverse encoding")
+  unless w s == expected && r.text == expected && s.toList.all
+      (fun c => c.isAlpha || c == ' ' || c == ',' || c == '.' || c == '-') do
+    throw (IO.userError "unsupported ballot text")
+  return s!"⟨.later,.passage ({loc}),{r.line},{r.start},{r.stop},w \"{s}\"⟩"
+
+private def ballotArticle : Ballot.Article → String
+  | .fifteenth => ".fifteenth"
+  | .nineteenth => ".nineteenth"
+  | .twentyFourth => ".twentyFourth"
+  | .twentySixth => ".twentySixth"
+
+/-- Output verified fields from the corresponding two rows only. The
+    caller still needs the original page to check the source coordinates. -/
+private def ballots (rows : List Row) : IO String := do
+  let mut parts := ["import IPFSLogic.Constitution.Ballot", "set_option autoImplicit false", "set_option maxRecDepth 8192",
+    "open IPFSLogic IPFSLogic.Constitution IPFSLogic.Constitution.Ballot IPFSLogic.USCode.Surface",
+    "namespace BallotExercise"]
+  let mut count := 0
+  for a in Ballot.articles do
+    let n := Ballot.number a
+    let some r := Ballot.paired a rows | throw (IO.userError "unpaired ballot")
+    let some x := lookup rows (Ballot.right a) | throw (IO.userError "right")
+    let some y := lookup rows (Ballot.power a) | throw (IO.userError "power")
+    let some (p,t) := Ballot.fromFormula (Ballot.sentence n r) | throw (IO.userError "rule")
+    let some (q,u) := recover (direct n) | throw (IO.userError "competence")
+    unless p == Ballot.right a && q == Ballot.power a && x.stop ≤ y.start &&
+        Ballot.paired a [x,y] == some r do throw (IO.userError "ballot order")
+    let one ← literalLine x t "right article"
+    let two ← literalLine y u "power article"
+    let k := s!"Amendment{n}"
+    parts := parts ++ ["",s!"namespace {k}",
+      s!"def article : Article := {ballotArticle a}",
+      s!"def restriction : Archives.Row := {one}",
+      s!"def authorityRow : Archives.Row := {two}",
+      "def fragment := [restriction,authorityRow]",
+      "def law : Rule := standard article",
+      s!"def formal := sentence {n} law",
+      s!"def competence := Archives.sentence (Archives.direct {n})",
+      "theorem source : paired article fragment = some law := by decide",
+      "theorem restored : fromFormula formal = some (right article,restriction.text) :=",
+      "  restore source (by decide)",
+      "theorem sameRule : unpack formal = some (number article,law) := roundtrip _ _",
+      "theorem location (page window : Text) (rows : List Archives.Row)",
+      "    (captured : Archives.replayPage .later window page = some rows)",
+      "    (first : Archives.lookup rows (right article) = some restriction)",
+      "    (second : Archives.lookup rows (power article) = some authorityRow) :",
+      "    restriction.bound .later page = true ∧ authorityRow.bound .later page = true := by",
+      "  unfold Archives.replayPage at captured",
+      "  split at captured",
+      "  · exact ⟨Archives.coordinate captured (Archives.located first),",
+      "      Archives.coordinate captured (Archives.located second)⟩",
+      "  · contradiction",
+      "theorem faithful (W : Type) (m : Reading W) (b : W) (i : Nat)",
+      "    (congress : m.person) (can : m.person → Archives.Enforcement → Claim W) :",
+      "    (TDFOL.holds m.model TDFOL.empty formal b i ∧",
+      "     TDFOL.holds (m.legislature congress can).model TDFOL.empty competence b i) ↔",
+      s!"    (intended m {n} law b i ∧",
+      s!"      ∀ j, i ≤ j → m.active {n} b j → can congress ⟨{n},.article,.appropriateLegislation⟩ b j) :=",
+      "  combined source m b i congress can",s!"end {k}"]
+    count := count + 1
+  unless count == 4 do throw (IO.userError "incomplete ballots")
+  return String.intercalate "\n" (parts ++ ["","end BallotExercise",""])
+
 def main (args : List String) : IO Unit := do
-  let name :: saved :: dest :: rest := args | throw (IO.userError "original|rights|later|powers window output [html]")
-  let moduleOnly := name == "powers"
+  let name :: saved :: dest :: rest := args | throw (IO.userError "original|rights|later|powers|ballots window output [html]")
+  let moduleOnly := name == "powers" || name == "ballots"
   let some p := pageName (if moduleOnly then "later" else name) | throw (IO.userError "page")
   let win := limits p
   let capture ← bounded saved (win.stop - win.start)
@@ -108,7 +177,7 @@ def main (args : List String) : IO Unit := do
       unless lookup result address == some row && divisionPage address.division == p do
         throw (IO.userError "address mismatch")
     fields := fields ++ (← observation name row).toArray
-  let output ← if moduleOnly then emit result else pure (String.intercalate "\x00" fields.toList)
+  let output ← if name == "ballots" then ballots result else if moduleOnly then emit result else pure (String.intercalate "\x00" fields.toList)
   IO.FS.withFile dest .writeNew fun h => do
     h.write output.toUTF8
     h.flush

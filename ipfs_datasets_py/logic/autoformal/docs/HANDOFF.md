@@ -1,5 +1,20 @@
 # Current handoff
 
+## Read voting protections and powers together
+
+The [ballots command](guides/uscode_source_coordinates.md#check-voting-restrictions-with-the-accompanying-enforcement-power)
+pairs four new restrictions with four previously formalized powers. It
+requires the exact amendment and both paragraph coordinates. The
+source-withheld inverse operates on the sorted formula. Use the
+two-world examples to check actor, motive, harm, election and age
+mutations. Keep supplied facts and effective-time assumptions explicit.
+
+Across the 139 transcript passages, the enforcement, repeal and voting
+commands give distinct paired readings for 13. The other 126 are still
+outside these commands. No official legal review, fact finding or
+training admission follows from the proofs. Retain the difference
+between a recorded prohibition and behavior in the observed world.
+
 ## Keep the subject and name separate from the generated reading
 
 The [fixed-weight comparison](TRAINING_HISTORY.md#copying-subjects-and-labels)
