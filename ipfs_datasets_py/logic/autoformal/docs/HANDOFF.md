@@ -1,5 +1,16 @@
 # Current handoff
 
+## Keep constitutional occurrences separate from legal effect
+
+[Reopen the three Archives transcripts](guides/uscode_source_coordinates.md#locate-a-constitutional-provision-before-interpreting-it)
+with their fixed regions. Lean reproduced the ordered source inventory
+from both complete pages and saved regions. Nine of the 139 passages
+also produced typed conditional readings. The generated module compiled
+with 63 empty axiom reports, including the exact-text, inverse and
+interpretation proofs. The signed-review and governing-date decisions
+remain open. Preserve all passages, especially repeated grants and the
+historical text of XVIII, when extending coverage.
+
 ## Judge all four directions of naming reconstruction in Lean
 
 [The decoder checks](guides/uscode_source_coordinates.md#check-a-decoder-against-independent-naming-choices)
