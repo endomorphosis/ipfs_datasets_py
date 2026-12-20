@@ -17414,3 +17414,23 @@ budget fit all three recorded prompt profiles. The new six-case handoff
 includes a 3,679-token target and needs a newly checked output and prompt
 budget. Independent signed statutory reviews and managed CUDA model
 qualification remain pending.
+
+### Preserve legal revision identity and unambiguous corpus rows
+
+Reviewed V2 and V3 admission require one document revision label per
+logical release, edition, and provision. Distinct occurrences may share
+that revision. A different source identifier for the same provision and
+release cannot introduce a conflicting label. Independently reviewed
+revisions of distinct provisions remain supported.
+
+Physical V4 release replay checks that every selected or provenance-bearing
+viewer row has a unique entry CID across the default corpus. A second
+row carrying the same CID conflicts even if it uses the legacy projection.
+The source and proof admission gates retain their existing scope.
+
+The six-case fictional holdout now has target-free source-only tokenizer
+preparation. Standard ChatML and public field layouts fit every complete
+reference with a common 3,679-token reserve within the existing 8,192
+positions. The historical 3,500 cap would cut one reference short. The
+scorer measured reference lengths separately using the same live tokenizer
+pipeline. No model ran. Independent statutory review remains pending.

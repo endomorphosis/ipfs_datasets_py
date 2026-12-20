@@ -11841,7 +11841,7 @@
       "successor_evidence_id": "parent-shared-native-20261020-01"
     }
   ],
-  "last_updated_at_utc": "2026-12-20T10:21:47+00:00",
+  "last_updated_at_utc": "2026-12-20T10:40:23Z",
   "limits": [
     "Selected current owners and selected evidence references; a curated navigation catalog, not an exhaustive audit or a second task board.",
     "Recorded hashes are historical observations. Check validates explicit paths/APIs, not numerical qualification.",
@@ -42681,6 +42681,17 @@
       "required_for_catalog_check": false,
       "root": "artifact_workspace",
       "scope": "LIR-07, LIR-14, LIR-20 and LIR-23. Passive roles, same-query governing definitions, complete decoder payload evidence, and forward observations on failed round trips. Local fictional and controlled fixtures.",
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
+    },
+    {
+      "evidence_ordinal": 785,
+      "id": "legalir-revision-viewer-and-six-case-capacity-20261220",
+      "observed_bytes": 4877,
+      "observed_sha256": "da3da3d23eb9426acd216a722a16ef024914d704b1c5a204f50c3d7381c2d3c0",
+      "path": "/home/barberb/codex-recovery/2026-12-16/phase8-viewer-cid-9eae-Zl3M9ot8/publication/engineering-qualification.json",
+      "required_for_catalog_check": false,
+      "root": "artifact_workspace",
+      "scope": "LIR-02, LIR-20, LIR-21 and LIR-23. Revision identity, V4 viewer identity, and six source-only heldout prompt budgets. Controlled fictional evidence.",
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY"
     }
   ]

@@ -832,6 +832,7 @@ class _ReviewedSourceUseTracker:
         self.raw_views = {}
         self.logical_occurrences = set()
         self.logical_norm_intervals = []
+        self.document_revisions = {}
 
     def add(self, unit, version, occurrence):
         # Never trim a signed identity. Padding must neither bypass the fixture
@@ -867,6 +868,10 @@ class _ReviewedSourceUseTracker:
             _need(not any(parent == logical_parent and max(begin, start) < min(finish, end)
                 for parent, begin, finish in self.logical_norm_intervals),
                 "overlapping logical source interpretations are not two distinct normative uses")
+        # A new source label or raw representation does not rename a legal revision.
+        revision = unit["document_revision"]
+        _need(self.document_revisions.setdefault(legal_revision, revision) == revision,
+              "conflicting document revisions for one source version")
         self.physical_occurrences.add(physical)
         self.logical_views[legal_revision] = view_sha
         self.raw_views[raw_sha] = view_sha

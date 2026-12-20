@@ -3025,26 +3025,41 @@ def test_original_official_governing_context_covers_selected_typed_uses(
     assert report["semantic_use_eligible"] is report["corpus_admitted"] is False
 
 
-@pytest.mark.parametrize("same_version", [True, False], ids=["same-version", "distinct-versions"])
-def test_reviewed_v3_document_revision_must_agree_only_within_one_exact_version(
-        sibling, mixed_case, same_version):
-    variant = "nonoverlapping_paragraphs" if same_version else "different_provision"
-    original, alternate = fixture.reviewed_repeated_permission_source_v2(mixed_case, variant)
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize(("variant", "same_record", "same_revision"), [
+    ("nonoverlapping_paragraphs", True, True),
+    ("nonoverlapping_paragraphs_different_source_id", False, True),
+    ("different_provision", False, False),
+], ids=["same-version", "aliased-version", "distinct-versions"])
+def test_reviewed_document_revision_must_agree_within_one_logical_source_version(
+        sibling, mixed_case, v2_saved, domain, variant, same_record, same_revision):
+    if domain == "v2":
+        case = cloned(v2_saved[0])
+        prepare_admission = legacy.prepare_reviewed_norm_admission_v2
+    else:
+        case = mixed_case
+        prepare_admission = sibling.prepare_reviewed_norm_admission_v3
+
+    def prepare_current():
+        fixture.reviewed_refresh_manifest_v2(case)
+        return prepare_admission(case["declaration"], **prepare_args(case))
+
+    original, alternate = fixture.reviewed_repeated_permission_source_v2(case, variant)
     original_version = original["source_version"]["record_cid"]
     alternate_version = alternate["source_version"]["record_cid"]
-    assert (original_version == alternate_version) is same_version
+    assert (original_version == alternate_version) is same_record
     assert original["occurrence"]["record_cid"] != alternate["occurrence"]["record_cid"]
-    baseline = prepare(sibling, mixed_case)
+    baseline = prepare_current()
     assert [unit["canonical_ir"]["source_binding"]["document_revision"] for unit in baseline["units"][1:]] == [
         original["document_revision"], original["document_revision"],
     ]
 
     alternate["document_revision"] += ":independently-reviewed-revision"
-    if same_version:
+    if same_revision:
         with pytest.raises(ValueError, match="conflicting document revisions for one source version"):
-            prepare(sibling, mixed_case)
+            prepare_current()
     else:
-        prepared = prepare(sibling, mixed_case)
+        prepared = prepare_current()
         assert {unit["unit_id"]: unit["canonical_ir"]["source_binding"]["document_revision"]
                 for unit in prepared["units"][1:]} == {
             unit["unit_id"]: unit["document_revision"] for unit in (original, alternate)

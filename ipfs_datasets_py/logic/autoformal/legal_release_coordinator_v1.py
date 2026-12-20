@@ -504,6 +504,7 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
     remaining = set(reviewed_sources)
     selected_rows = {}
     entry_counts = Counter()
+    checked_entry_cids = set()
     # Minimal legacy projections can carry the source reference, release
     # point and admitted disposition without asserting provenance.
     publication_fields = (REQUIRED_PROVENANCE_FIELDS - {"source_cid", "release_point"}) | {
@@ -543,6 +544,7 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                     except UscodeReleaseSchemaError as exc:
                         raise ReleaseCoordinatorError(error + ": invalid entry CID") from exc
                     _need(canonical_entry_cid == entry_cid, error + ": invalid entry CID")
+                    checked_entry_cids.add(entry_cid)
                     _need(row["family"] == body.get("family") == "corpus"
                           and hashlib.sha256(raw).hexdigest() == row["record_sha256"]
                           and body.get("entry_cid") == entry_cid
@@ -575,8 +577,7 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                         "parquet_sha256": artifact["sha256"],
                     }
     _need(not remaining, error)
-    _need(all(entry_counts[row["entry_cid"]] == 1 for row in selected_rows.values()),
-          error + ": duplicate entry CID")
+    _need(all(entry_counts[cid] == 1 for cid in checked_entry_cids), error + ": duplicate entry CID")
     return selected_rows
 
 

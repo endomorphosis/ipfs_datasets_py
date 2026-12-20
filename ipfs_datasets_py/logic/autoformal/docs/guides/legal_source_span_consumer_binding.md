@@ -474,3 +474,18 @@ compare statute families using the split builder's normalized key. Retained
 labels that differ only in case or spacing still identify the same family.
 The exclusion also applies to any governing definition pulled into the
 context. Original manifest bytes and citation identities remain intact.
+
+### Check the exact source-only six-case input geometry
+
+The managed two-parent checked corpus provides a fictional six-occurrence
+holdout with empty retrieval. The source-only producer built all six
+canonical source wires without offering reference values. A separate
+scorer pass using the same current tokenizer pipeline counted each complete
+reference through EOS. Its largest reference takes 3,679 tokens including
+BOS and EOS, so the older 3,500 output cap would cut one reference short.
+
+The largest real ChatML prompt uses 478 positions. With the public field
+layouts it uses 770. Keeping the 3,679-token output reserve brings the
+largest totals to 4,156 and 4,448 respectively in the 8,192-position
+context. This measures input and reference capacity. The fixture retains
+zero training and evaluation gold masks and no retrieval examples.

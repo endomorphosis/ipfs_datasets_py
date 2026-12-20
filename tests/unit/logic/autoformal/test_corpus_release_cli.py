@@ -1313,6 +1313,17 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             elif variant == "unverified-missing-schema":
                 extra["verification_result"] = "failed"
                 del extra["schema_version"]
+            elif variant in ("distinct-entry-cids", "duplicate-published-entry-cid", "duplicate-legacy-entry-cid"):
+                second = dict(entry_cid=extra["entry_cid"], legal_id="usc:us:42:999998",
+                    source_cid=cid("another-fictional-viewer-source"),
+                    text="A separate unselected fictional provision.",
+                    release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
+                if variant == "distinct-entry-cids":
+                    second["entry_cid"] = cid("another-fictional-viewer-entry")
+                if variant != "duplicate-legacy-entry-cid":
+                    second = dict(extra, **second, section="999998",
+                        source_checksum=hashlib.sha256(second["text"].encode("utf-8")).hexdigest())
+                corpus_rows.append(second)
             else:
                 assert variant == "complete"
     elif packaged_corpus_variant is not None and packaged_corpus_variant.startswith("status-"):
@@ -7260,6 +7271,9 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
 
 @pytest.mark.parametrize(("variant", "message"), [
     ("complete", None),
+    ("distinct-entry-cids", None),
+    ("duplicate-published-entry-cid", "duplicate entry CID"),
+    ("duplicate-legacy-entry-cid", "duplicate entry CID"),
     ("missing-admission", "invalid published row"),
     ("wrong-release", "release point differs"),
     ("wrong-identity", "published row legal identity"),
