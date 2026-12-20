@@ -876,8 +876,9 @@ def _definition_roster(pool, *, pair=_definition_pair, exposure=_EXPOSURE):
     for row in pool:
         if "unsupported" in row:
             continue
-        if any(len(streams[direction, role, pair(row, direction)[role]]) != 1
-               for direction in ("encode", "decode") for role in ("source", "target")):
+        if any(len(streams[direction, role, sample[role]]) != 1
+               for direction in ("encode", "decode") for sample in (pair(row, direction),)
+               for role in ("source", "target")):
             blocked.add(clusters[row["source"]])
     seen = {}
     for row in pool:
@@ -6972,6 +6973,68 @@ def inspect_chain_prediction(text,term):
                 bearer_identity_verified=False,meaning_selected=False)
 
 
+def single_modal_hypothesis(text, *, flags=0):
+    """Refine a USCodeBody candidate only when both grammars agree on its force.
+
+    A bearer is a proposed span. An exception, legal effect or applicability
+    condition cannot be inferred from a successful structural round trip.
+    """
+    from . import legal_flat_scope_dependencies_v3 as scope, legal_relational_contrast as contrast
+
+    def abstain(reason):
+        return dict(status="open", gap=reason, meaning_selected=False, training_allowed=False)
+
+    require(type(text) is str and text.strip() and not re.search(r"[\0\t\r\n]", text)
+            and type(flags) is int and 0 <= flags < 1 << len(source._BODY_FLAGS),
+            "invalid single modal input")
+    if flags & ~(32 | 64) or not text.endswith(".") or len(text.encode()) > scope.MAX_SOURCE_BYTES:
+        return abstain("body_boundary")
+    protected, issues = scope._protect(text)
+    if issues:
+        return abstain("uncertain_literal")
+    cues = list(scope.MODAL.finditer(scope._mask(text, protected)))
+    if len(cues) != 1:
+        return abstain("expected_one_cue")
+    lo, hi = cues[0].span()
+    left, cue, right = text[:lo], text[lo:hi], text[hi:]
+    if not (left.endswith(" ") and left.strip() and right.startswith(" ")
+            and right[:-1].strip() and cue in source._MODES):
+        return abstain("surface")
+    mode = source.cue_mode(left, cue)
+    choices = list(contrast._CUE_READINGS[mode])
+    if not choices:
+        return abstain("unresolved")
+    proposal = source.modal_chain(text, kind="s", flags=flags, container="content", grouped=False)
+    if not proposal or proposal["status"] != "hypothesis":
+        return abstain((proposal or {}).get("gap", "absent"))
+    if len(proposal["units"]) != 1 or proposal["units"][0]["actor_site"] != "stated":
+        return abstain("incomplete_site")
+    if proposal["units"][0]["mode"] != mode:
+        return abstain("polarity_difference")
+    fields = _chain_fields(text, proposal)
+    require(fields[0][0]+fields[1][0] == left and fields[2] == [cue] and fields[3][0]+fields[-1] == right
+            and fields[5] == [_LEAN_MODES[mode]] and fields[6] == ["final"] and _chain_words(fields) == text,
+            "different single modal boundaries")
+    term = chain_term(fields)
+    check = inspect_chain_prediction(text, term)
+    require(check["supported"] and check["codes"] == [mode] and check["readings"] == [choices],
+            "inconsistent single modal alternatives")
+    return dict(status="hypothesis", mode=mode, readings=choices, term=term,
+                positions=proposal["positions"], assumptions=proposal["assumptions"],
+                meaning_selected=False, training_allowed=False)
+
+
+def inspect_single_modal_prediction(text, term, *, flags=0):
+    """Require the literal, cue, force and proposed scope. Never change the model's output."""
+    expected = single_modal_hypothesis(text, flags=flags)
+    if expected["status"] != "hypothesis":
+        return dict(supported=False, status="unsupported_source", gap=expected["gap"])
+    result = inspect_chain_prediction(text, term)
+    if result["supported"] and term != expected["term"]:
+        return dict(result, supported=False, status="different_scope")
+    return result
+
+
 def _chain_observable(fields,codes):
     """Read the complete native result, including references to all local scope alternatives."""
     from . import legal_relational_contrast as contrast
@@ -12682,6 +12745,109 @@ def _site_unit(rows,number,*,strategies,recipe,finite):
                 expected=b"".join(observed),locations=locs,message=message)
 
 
+_SINGLE_MODAL_PAIRS = "legal-uslm-single-modal-pairs/v1"
+
+
+def _single_modal_pair_record(site):
+    from . import uscode_definitions as d
+    member, part, parent = site["member"],site["part"],site["parent"]
+    key = site["id"]
+    text = "".join(part[8:11])
+    require(len(part)==12 and part[7]=="s" and site["prior"]=="earlier_only"
+            and parent["block"]==part[0] and key==f"{member}:{part[0]}:{part[5]}"
+            and sha(text.encode())==site["source_sha256"] and part[5]+len(text)==site["stop"],
+            "different single modal occurrence")
+    result = single_modal_hypothesis(text,flags=part[6])
+    if result["status"]!="hypothesis":
+        return None,result["gap"]
+    require(result["mode"]==part[11] and site["choices"]==[result["readings"]], "changed modal readings")
+    return dict(id=key,source=key,wording=text,normalized=text,term=result["term"],member=member,
+                part=part,kind=part[7],source_sha256=site["source_sha256"],parents=[parent],
+                split=parent["split"] if d._joint_section([parent]) else None,choices=site["choices"],
+                modes=[part[11]],arity=1,windows=[],ambiguous=len(result["readings"])>1,
+                positions=result["positions"],assumptions=result["assumptions"],
+                reading_sha256=site["reading_sha256"],observed_sha256=site["observed_sha256"]),None
+
+
+def prepare_single_modal_pairs(directory, *, unified, crosswalk, partitions, out):
+    """Separate the occurrence census from the smaller trainable cohort before fitting."""
+    from . import corpus_index as index, uscode_definitions as d, legal_relational_contrast as contrast
+    from . import legal_flat_scope_dependencies_v3 as flat, legal_statutory_routing as routing
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    out = custody._canonical(out, existing=False)
+    locations = [custody._canonical(p,directory=True) for p in (directory, unified, crosswalk)]
+    require(not out.exists() and all(p not in out.parents for p in locations), "new modal output required")
+    books = d._pinned_json(custody._canonical(directory/"corpus/books.json"), source._PUBLIC_BOOKS_SHA256)
+    pool, audit, survey, counts = [], [], Counter(), Counter()
+    for site in index.single_modal_sources(directory,unified=unified,crosswalk=crosswalk,partitions=partitions):
+        row, reason = (None,"already_indexed_or_open")
+        if site["prior"]=="earlier_only":
+            row,reason = _single_modal_pair_record(site)
+        survey["prior:"+site["prior"]]+=1
+        survey[reason or "hypothesis"]+=1
+        audit.append(wire(dict(site,status=reason or "hypothesis")))
+        if row is not None:
+            _screen_modal_pair(row,counts,_chain_pair,"chain token budget")
+            pool.append(row)
+    files = _save_modal_pairs(out,partitions,pool,counts,defaultdict(list),_chain_pair,exposure=_NEGATIVE_EXPOSURE)
+    require(counts["screened"]==survey["hypothesis"]==len(pool), "missing modal pairs")
+    source._snapshot_write(out/"sites.jsonl",b"".join(audit))
+    result = dict(schema=_SINGLE_MODAL_PAIRS,books_sha256=source._PUBLIC_BOOKS_SHA256,
+                  prior_index_sha256=hub._PASSAGE_INDEX,unified_sha256=index._SINGLE_MODAL_RECEIPT,
+                  crosswalk_sha256=books["crosswalk_sha256"],partitions=partitions.verification_summary(),
+                  files=files,counts=dict(counts),survey=dict(survey),occurrences=len(audit),
+                  sites=file_sha(out/"sites.jsonl"),decisions=file_sha(out/"decisions.jsonl"),
+                  near_duplicate_threshold=_NEAR,exposure_titles=sorted(_NEGATIVE_EXPOSURE),
+                  producers={m.__name__:file_sha(Path(m.__file__)) for m in (source,index,d,contrast,flat,routing,hub)},
+                  producer=file_sha(Path(__file__)),independent_review_required=False,meaning_selected=False,
+                  target="One proposed subject boundary and all original modal readings. Keep dependencies open.",
+                  **_LIMITS)
+    source._snapshot_write(out/"manifest.json",wire(result))
+    return result
+
+
+def read_single_modal_pairs(directory, *, manifest_sha256, partitions, split, operation):
+    """Authorize exactly one operation. Reconstruct the selected hypotheses from their source sites."""
+    from . import corpus_index as index, uscode_definitions as d
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    directory = custody._canonical(directory,directory=True)
+    require(split in _OPERATIONS and _OPERATIONS[split]==operation,"protected operation")
+    for name in ("manifest.json","decisions.jsonl","sites.jsonl",split+".jsonl"):
+        custody._canonical(directory/name)
+    meta = d._pinned_json(directory/"manifest.json",manifest_sha256)
+    require(meta["books_sha256"]==source._PUBLIC_BOOKS_SHA256 and meta["prior_index_sha256"]==hub._PASSAGE_INDEX
+            and meta["unified_sha256"]==index._SINGLE_MODAL_RECEIPT
+            and meta["near_duplicate_threshold"]==_NEAR and meta["exposure_titles"]==sorted(_NEGATIVE_EXPOSURE)
+            and file_sha(directory/"sites.jsonl")==meta["sites"]
+            and file_sha(directory/"decisions.jsonl")==meta["decisions"],"different modal filters")
+    rows = _read_modal_pairs(directory,manifest_sha256,partitions,split,operation,_SINGLE_MODAL_PAIRS)
+    with (directory/"decisions.jsonl").open("rb") as stream:
+        selected = {r["id"]:r["cluster"] for r in map(json.loads,stream)
+                    if r["decision"]=="selected" and r["split"]==split}
+    require(selected=={r["id"]:r["cluster"] for r in rows}, "different modal selection")
+    pending = {r["id"]:r for r in rows}
+    with (directory/"sites.jsonl").open("rb") as stream:
+        for site in map(json.loads,stream):
+            key = site["id"]
+            if key not in selected:
+                continue
+            row,reason = _single_modal_pair_record(site)
+            require(site["status"]=="hypothesis" and row is not None and reason is None
+                    and split==row["split"]==partitions.binding_for(site["parent"]["parent"])["split"]
+                    and (split=="train" or row["member"] not in _NEGATIVE_EXPOSURE)
+                    and pending.pop(key,None)==dict(row,cluster=selected[key]),"different single modal example")
+    require(not pending,"missing single modal sources")
+    return rows
+
+
+def single_modal_development_split(rows):
+    return _scope_development_split(rows,_chain_pair,"single-modal-development-v1")
+
+
 def _negative_pair_record(site):
     return _scope_pair_record(site, citations=False)
 
@@ -12833,20 +12999,28 @@ def _scope_development_split(rows,pair,salt):
     require(rows and len({r["id"] for r in rows})==len(rows)==len({r["cluster"] for r in rows}) and
             all(r["split"]=="train" and len(r["parents"])==1 and r["parents"][0]["split"]=="train"
                 and r["parents"][0]["result"]=="unique_literal" for r in rows), "training sources only")
-    groups = {}
-    for r in rows:
-        parent = r["parents"][0]["parent"]
-        keys = [("parent",parent)] + [(d,k,pair(r,d)[k]) for d in ("encode","decode")
-                                       for k in ("source","target")]
-        prior = [groups[k] for k in keys if k in groups]
-        merged = set(keys).union(*prior)
-        for key in merged:
-            groups[key] = merged
+    # The same parent can connect thousands of short identical streams. Union
+    # just the parent IDs and hash each component once, retaining the original
+    # sorted-parent decision independent of tie order and representative.
+    from ...optimizers.logic_theorem_optimizer import legal_ir_eval_splits as grouping
+    parents = {r["parents"][0]["parent"] for r in rows}
+    groups = grouping._UnionFind(tuple(parents))
+    seen = {}
+    for row in rows:
+        parent = row["parents"][0]["parent"]
+        for direction in ("encode","decode"):
+            sample = pair(row,direction)
+            for role in ("source","target"):
+                key = direction,role,sample[role]
+                groups.union(parent,seen.setdefault(key,parent))
+    components = defaultdict(list)
+    for parent in sorted(parents):
+        components[groups.find(parent)].append(parent)
+    develop = {root for root,ids in components.items() if int(sha(wire([salt,ids])),16)%5==0}
     train, development = [], []
     for row in rows:
-        ids = sorted(k[1] for k in groups["parent",row["parents"][0]["parent"]] if k[0]=="parent")
-        digest = sha(wire([salt,ids]))
-        (development if int(digest,16)%5==0 else train).append(row)
+        root = groups.find(row["parents"][0]["parent"])
+        (development if root in develop else train).append(row)
     require(train and development, "empty training or development population")
     return train, development
 
@@ -12973,6 +13147,174 @@ def _negative_library():
     paths = {name+"."+k:name+".lean" for k in re.findall(r"^theorem (\w+)",_NEGATIVE_LIBRARY,re.M)}
     return dict(module=name,source=_NEGATIVE_LIBRARY+"".join("#print axioms "+k+"\n" for k in paths),
                 paths=paths)
+
+
+_SINGLE_MODAL_LIBRARY = r"""import USCode
+import USCodeNegative
+namespace USCodeSingleModal
+open USCodeBody USCodeModal USCodeNegative USCodeConjunctions
+set_option autoImplicit false
+
+-- The source occurrence and the interpretation remain explicit.
+structure Slice where
+  member : String
+  block : Nat
+  node : Nat
+  owner : Nat
+  charPos : Nat
+  bytePos : Nat
+  offset : Nat
+  flags : Nat
+  before : String
+  after : String
+  lead : String
+  subject : String
+  cue : String
+  act : String
+  ending : String
+  mode : Mode
+
+def Slice.surface (s : Slice) : Part :=
+  ⟨s.block, s.node, s.owner, s.charPos, s.bytePos, s.offset, s.flags,
+   .candidate s.before s.cue s.after s.mode⟩
+
+def Slice.packet (s : Slice) : Packet :=
+  sequenceOf [bindAt s.lead s.subject s.cue s.act .stated s.mode .final] s.ending
+
+-- The reader checks actual concatenation, surface position and book fields.
+-- This theorem is about the ordered slots, before string normalization.
+theorem pieces (s : Slice) :
+    s.surface.form.pieces = [s.before, s.cue, s.after] := rfl
+
+theorem sameChoices (s : Slice) : s.packet.readings 0 = s.surface.form.choices := rfl
+
+variable {E : Type}
+
+theorem routing (s : Slice) (r : Reading) (c : Context E) (e : E) (t : Nat)
+    (link : Part → Reading → Context E → Prop) :
+    Routed s.surface r c e t link ↔ link s.surface r c ∧ s.packet.offers r c e t :=
+  ⟨fun h => ⟨h.2.1,h.1,h.2.2⟩, fun h => ⟨h.2.1,h.1,h.2.2⟩⟩
+
+theorem guarded (s : Slice) (r : Reading) (c : Context E) (e : E) (t : Nat)
+    (link : Part → Reading → Context E → Prop) :
+    Routed s.surface r c e t link ↔ link s.surface r c ∧ r ∈ s.packet.readings 0 ∧
+      ∀ x, c.category x t ∧ c.applies x t → content c x t r :=
+  ⟨fun h => ⟨h.2.1,h.1,(projection r c e t).mp h.2.2⟩,
+   fun h => ⟨h.2.1,h.1,(projection r c e t).mpr h.2.2⟩⟩
+
+theorem needsMapping (s : Slice) (r : Reading) (c : Context E) (e : E) (t : Nat)
+    (link : Part → Reading → Context E → Prop) (h : ¬ link s.surface r c) :
+    ¬ Routed s.surface r c e t link := fun a => h a.2.1
+
+theorem nonemptyConflict (p q : Slice) (c : Context E) (e x : E) (t : Nat)
+    (link : Part → Reading → Context E → Prop)
+    (cat : c.category x t) (live : c.applies x t)
+    (yes : Routed p.surface .allowed c e t link)
+    (no : Routed q.surface .noPermission c e t link) : False :=
+  directConflict x cat live yes.2.2 no.2.2
+
+theorem noEmptyWitness (s : Slice) (c : Context E) (e : E) (t : Nat)
+    (link : Part → Reading → Context E → Prop)
+    (empty : ∀ x, ¬ (c.category x t ∧ c.applies x t)) (r : Reading)
+    (available : r ∈ s.surface.form.choices) (mapped : link s.surface r c) :
+    Routed s.surface r c e t link := ⟨available, mapped, inactive c e t empty r⟩
+
+end USCodeSingleModal
+"""
+
+
+def _single_modal_library():
+    module = "USCodeSingleModal"
+    paths = {module+"."+k: module+".lean" for k in re.findall(r"^theorem (\w+)", _SINGLE_MODAL_LIBRARY, re.M)}
+    return dict(module=module, source=_SINGLE_MODAL_LIBRARY+"".join("#print axioms "+k+"\n" for k in paths),
+                paths=paths)
+
+
+def _single_modal_reader(module):
+    return "import "+module+"\nopen "+module+r"""
+open USCodeBody USCodeNegative USCodeSingleModal
+set_option autoImplicit false
+
+def tag (s : String) : String := ((s.splitOn ".").getLast?).getD ""
+
+def inspectPacket (s : Slice) (p : Packet) : Option (List String) := do
+  let [b] := p.sites | none
+  guard (b.site == .stated && b.edge == .final && b.mode == s.mode)
+  guard (b.lead ++ b.subject == s.before && b.cue == s.cue && b.act ++ p.ending == s.after)
+  guard (p.words == s.surface.form.source && s.block > 0 && s.node > 0)
+  let (m, code) ← decodeMode s.before b.cue
+  guard (b.mode == m)
+  let _ ← decodeForm s.flags ["s", s.before, b.cue, s.after, code]
+  let rs := (p.readings 0).map (fun r => tag (reprStr r))
+  return [s!"{s.member}:{s.block}:{s.offset}", toString s.node, toString s.owner,
+          toString s.charPos, toString s.bytePos, toString s.flags, b.lead, b.subject,
+          b.cue, b.act, p.ending, code, String.intercalate "," rs, p.words]
+
+def main : IO Unit := do
+  IO.FS.withFile "observed.tsv" .write fun h => do
+    for (s,p) in packets do
+      let some values := inspectPacket s p | throw (IO.userError "wrong modal site")
+      h.putStrLn (String.intercalate "\t" values)
+  IO.println "checked single modal sites"
+"""
+
+
+def _single_modal_unit(rows, number, *, strategies=False, recipe="reuse"):
+    """Relate each prediction to the source Part and retain every admitted reading."""
+    from . import uscode_definitions as d
+    require(type(number) is int and 0 < number < 10000 and 1 <= len(rows) <= 512
+            and recipe in _NEGATIVE_BODIES and type(strategies) is bool, "invalid single modal module")
+    module = f"USCodeSingleModal{number:04d}"
+    lines = ["import USCode","import USCodeSingleModal","namespace "+module,
+             "open USCodeBody USCodeNegative USCodeModal USCodeConjunctions USCodeSingleModal",
+             "set_option autoImplicit false"]
+    paths, observed, packets, locs, seen = {}, [], [], [], set()
+    members = set(source.member_names())
+    for row in rows:
+        key, text, term, member, part = (row[k] for k in ("id","wording","term","member","part"))
+        require(len(part)==12 and all(type(x) is int and x>=0 for x in part[:7])
+                and part[0] and part[1] and part[7]=="s" and member in members and key not in seen
+                and key==f"{member}:{part[0]}:{part[5]}" and row["source_sha256"]==sha(text.encode())
+                and text=="".join(part[8:11]), "unbound modal occurrence")
+        result = inspect_single_modal_prediction(text,term,flags=part[6])
+        require(result["supported"] and row["choices"]==result["readings"] and result["codes"]==[part[11]],
+                "unbound modal prediction")
+        seen.add(key)
+        ns = "Local"+sha(wire([key,term]))
+        expr = re.sub(_LIST_STR,lambda m:_list_literal(json.loads(m[0])),term)
+        declaration = "def emitted : Packet := "+expr
+        require(_emitted_term("chain",declaration)==term,"changed single modal spelling")
+        lines.extend(["namespace "+ns,declaration])
+        fields = parse_chain_term(term)
+        lead, subject, cue, act = (x[0] for x in fields[:4])
+        ending = fields[-1]
+        require(lead+subject==part[8] and cue==part[9] and act+ending==part[10], "changed modal cut")
+        choices = row["choices"][0]
+        expected = d._tsv(key,*part[1:5],part[6],lead,subject,cue,act,ending,part[11],",".join(choices),text)
+        observed.append(expected)
+        locs.append(dict(id=key,module=module,namespace=ns,line=len(lines),source_sha256=row["source_sha256"],
+                         term_sha256=sha(term.encode()),readback_sha256=sha(expected)))
+        values = [_list_literal(member), *map(str,part[:7]), *map(_list_literal,
+                  (part[8],part[10],lead,subject,cue,act,ending)), "."+fields[5][0]]
+        options = "["+", ".join("."+x for x in choices)+"]"
+        lines.extend(["def cut : Slice := ⟨"+", ".join(values)+"⟩",
+                      "theorem bound : emitted = cut.packet := rfl",
+                      "theorem options : emitted.readings 0 = "+options+" := rfl"])
+        names = ["bound","options"]
+        for k,body in _NEGATIVE_BODIES.items():
+            if strategies or k==recipe:
+                names.append(k)
+                lines.extend(("theorem "+k+" "+_NEGATIVE_GOAL+" :=\n  "+body).split("\n"))
+        lines.append("end "+ns)
+        for k in names:
+            theorem = module+"."+ns+"."+k
+            paths[theorem] = module+".lean"
+            lines.append("#print axioms "+theorem)
+        packets.append("("+ns+".cut, "+ns+".emitted)")
+    lines.extend(["def packets : Array (Slice × Packet) := #["+",\n  ".join(packets)+"]","end "+module,""])
+    require(len(paths)==len(rows)*(2+(len(_NEGATIVE_BODIES) if strategies else 1)), "missing single modal checks")
+    return dict(module=module,source="\n".join(lines),paths=paths,reader=_single_modal_reader(module),
+                expected=b"".join(observed),locations=locs,message="checked single modal sites\n")
 
 
 def _negative_reader(module):

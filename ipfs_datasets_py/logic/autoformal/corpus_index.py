@@ -3124,6 +3124,90 @@ def finite_sources(directory, *, coverage, counts, crosswalk=None):
     yield from _scope_sources(directory,coverage,counts,crosswalk,citations=False,finite=True)
 
 
+_SINGLE_MODAL_RECEIPT = "c9f912c7631017276aa155df178706c043d1840c1ea3f0bc51b2ec05e3e4cc1b"
+
+
+def single_modal_sources(directory, *, unified, crosswalk, partitions):
+    """Rejoin the original per-cue readback, physical occurrence and v1 passage disposition.
+
+    Exhaust the generator to verify all 58 titles. A later reference or finite
+    increment only covers previously open parts. Restrict this pass to parts
+    that already had evidence but lacked their own declaration.
+    """
+    import json
+    from . import uscode_definitions as d, uscode_uslm as u, legal_relational_contrast as contrast
+    from .uscode_uslm import require, file_sha, sha
+    from ..formalization.autoencoder import checkpoint_hub as hub
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    directory, unified, crosswalk = (custody._canonical(path, directory=True)
+                                     for path in (directory, unified, crosswalk))
+    books = d._pinned_json(custody._canonical(directory/"corpus/books.json"), u._PUBLIC_BOOKS_SHA256)
+    original = d._pinned_json(custody._canonical(unified/"receipt.json"), _SINGLE_MODAL_RECEIPT)
+    ledger = custody._canonical(unified/"readings.jsonl")
+    observed = custody._canonical(unified/"observed.tsv")
+    previous = directory/"passages/v1"
+    index = d._pinned_json(custody._canonical(previous/"manifest.json"), hub._PASSAGE_INDEX)
+    dispatch = original["dispatch"]
+    require(original["schema"]=="legal-uslm-conditional-modal-corpus/v3"
+            and original["inventory_sha256"]==books["inventory_sha256"]
+            and all(original[k] is True for k in ("passed","templates_passed","source_match","import_passed"))
+            and original["meaning_selected"] is False and dispatch["match"] and dispatch["passed"]
+            and dispatch["rows"]==dispatch["expected"]==original["counts"]["cue"]
+            and dispatch["expected_sha256"]==dispatch["observed_sha256"]==file_sha(observed)
+            and index["books_sha256"]==u._PUBLIC_BOOKS_SHA256, "unbound modal source inventory")
+    for name in ("manifest.json","parents.jsonl",*(member+".jsonl" for member in u.member_names())):
+        custody._canonical(crosswalk/name)
+    cross = u.open_crosswalk(crosswalk,inventory_sha256=books["inventory_sha256"],
+                             crosswalk_sha256=books["crosswalk_sha256"])
+    require(cross["splits"]==partitions.verification_summary(), "different modal partitions")
+    replay = d._replay_ledger(ledger,original["files"]["readings.jsonl"])
+    last, table, count, nonblank = None, None, 0, 0
+    links = u._crosswalk_stream(crosswalk,cross)
+    with ledger.open("rb") as inputs, observed.open("rb") as outputs:
+        for (member,block,body,parts),(book,link) in zip(u.published_body_blocks(directory),links,strict=True):
+            require((member,block,sha(body.encode()))==(book,link["block"],link["sha256"]),
+                    "unbound modal source block")
+            if last!=member:
+                require(table is None or not table.read(1), "orphaned modal passage")
+                last = member
+                table = hub._passage_lines(previous,member,index["books"][member])
+            for part in parts:
+                if part[7] not in ("s","f"):
+                    continue
+                nonblank += 1
+                address = hub._part_fields(table.readline())
+                key = f"{member}:{block}:{part[5]}"
+                require(address["id"]==key and address["kind"]==part[7] and int(address["flags"])==part[6],
+                        "shifted passage index")
+                if len(part)!=12:
+                    continue
+                raw = inputs.readline()
+                row = json.loads(raw)
+                line = outputs.readline()
+                left, cue, right, mode = part[8:]
+                text = left+cue+right
+                lo = part[5]+len(left)
+                hi = lo+len(cue)
+                stop = hi+len(right)
+                require(part[7]=="s" and row["id"]==key and row["source_sha256"]==link["sha256"]
+                        and row["mode"]==mode==u.cue_mode(left,cue) and row["meaning_selected"] is False
+                        and row["readings"]==list(contrast._CUE_READINGS[mode])
+                        and row["ranges"]==[[part[5],lo],[lo,hi],[hi,stop]]
+                        and list(part[1:5])==[row["node"],row["owner"],*row["position"]]
+                        and part[6]==row["flags"] and address["text_sha256"]==sha(text.encode())
+                        and stop==int(address["stop"]) and text==body[part[5]:stop]
+                        and line==next(replay,None)==d._tsv(key,*part[1:5],part[6],lo,hi,stop,",".join(row["readings"])),
+                        "unbound modal readback or source span")
+                count += 1
+                yield dict(id=key,member=member,part=list(part),parent=link,prior=address["status"],
+                           stop=stop,source_sha256=address["text_sha256"],choices=[row["readings"]],
+                           reading_sha256=sha(raw),observed_sha256=sha(line))
+        require(count==dispatch["rows"] and nonblank==index["counts"]["parts"]
+                and not inputs.read(1) and not outputs.read(1) and next(replay,None) is None
+                and table is not None and not table.read(1), "incomplete modal readback")
+
+
 def _scope_sources(directory,coverage,counts,crosswalk,*,citations,finite=False):
     from pathlib import Path
     from . import uscode_uslm as u, uscode_definitions as d

@@ -2977,7 +2977,7 @@ def _chain_witness(frames,side,kept,rival,neighbor):
     return None
 
 
-def _chain_controls(rows,frames,vocab):
+def _chain_controls(rows,frames,vocab,*,single=False):
     from collections import Counter
     from . import legal_relational_contrast as contrast
 
@@ -3005,7 +3005,7 @@ def _chain_controls(rows,frames,vocab):
             neighbor=tuple(r["choices"][position-1 if side else 1]) if r["arity"]>1 else ()
             lookup=(side,kept,other,neighbor)
             if lookup not in cache:
-                cache[lookup]=_chain_witness(frames,*lookup)
+                cache[lookup]=(_single_modal_witness if single else _chain_witness)(frames,*lookup)
             witness=cache[lookup]
             if not witness:
                 counts["not_separated"]+=1
@@ -8085,6 +8085,159 @@ def _reopen_site_training(directory,manifest_sha256,partitions,release,local,cac
     require(report["controls"]==len(choices) and choices==read("choices.json") and proofs==read("witnesses.json"),
             "changed reference learning signal")
     return train,dev,inputs,choices,checked
+
+
+def _single_modal_witness(frames,side,kept,rival,neighbor):
+    """Require an active separating assignment for every reading in both sets."""
+    from . import legal_relational_contrast as contrast
+
+    require(not side and not neighbor and kept and rival and set(kept).isdisjoint(rival),
+            "expected two disjoint one-site alternatives")
+    predicates = list(contrast._MODAL_FORMS)
+    yes,no = ([predicates.index(r) for r in group] for group in (kept,rival))
+    for label in ("shared","independent"):
+        comparison = frames["contexts"][label]["comparison"]
+        require(comparison["alternatives"]==predicates, "different modal template order")
+        for row in comparison["observations"]:
+            if not all(row["active"][i] for i in yes+no):
+                continue
+            a,b = ([row["values"][i] for i in ids] for ids in (yes,no))
+            if all(a) and not any(b) or all(b) and not any(a):
+                return dict(profile=label,case=row["case"],side=0,kept=list(kept),rival=list(rival),
+                            neighbor=[],left_indices=yes,right_indices=no,observed=a,counterfactual=b,
+                            active=True,scope="one guarded site")
+    return None
+
+
+def _single_modal_sample(train, size):
+    """Deterministic breadth by cue, polarity and prefix. Avoid counting aliases twice."""
+    from collections import defaultdict
+    require(type(size) is int and 1<=size<=4096 and train,"bounded training draw required")
+    groups = defaultdict(list)
+    seen = set()
+    for row in sorted(train,key=lambda r:sha(wire(["single-modal-draw-v1",r["id"]]))):
+        require(row["split"]=="train" and row["source"]==row["id"] and row["arity"]==1
+                and row["parents"][0]["split"]=="train" and row["parents"][0]["result"]=="unique_literal"
+                and row["source_sha256"]==sha(row["wording"].encode()), "training hypotheses only")
+        stream = pairs._chain_pair(row,"encode")["source"]
+        if stream in seen:
+            continue
+        seen.add(stream)
+        signature = row["modes"][0],row["part"][9],bool(row["positions"]["actor0"][0])
+        groups[signature].append(row)
+    require(len(seen)>=size,"insufficient distinct single modal inputs")
+    selected = []
+    for i in range(size):
+        for key in sorted(groups):
+            if i < len(groups[key]):
+                selected.append(groups[key][i])
+                if len(selected)==size:
+                    return selected
+
+
+def _single_modal_controls(rows,frames,index):
+    """Require an exact one-to-one join to reopened proof locations for both directions."""
+    from . import legal_relational_contrast as contrast
+
+    require(wire(frames)==wire(contrast.modal_contrasts()),"changed modal diagnostics")
+    for r,loc in zip(rows,index,strict=True):
+        require(r["arity"]==1 and len(r["modes"])==len(r["choices"])==1 and loc["id"]==r["id"]
+                and loc["term_sha256"]==sha(r["term"].encode())
+                and loc["source_sha256"]==r["source_sha256"]==sha(r["wording"].encode())
+                and pairs.inspect_single_modal_prediction(r["wording"],r["term"],flags=r["part"][6])["supported"],
+                "unbound modal proof location")
+    examples = pairs._chain_examples(rows)
+    vocab = {token for p in examples for role in ("source","target") for token in p[role].split()}
+    choices,certs,counts = _chain_controls(rows,frames,vocab,single=True)
+    for loc in index:
+        certs[loc["id"]]["proof_sha256"] = sha(wire(loc))
+    return examples,choices,certs,dict(counts)
+
+
+def _single_modal_training_inputs(directory,manifest_sha256,partitions,size):
+    rows = pairs.read_single_modal_pairs(directory,manifest_sha256=manifest_sha256,partitions=partitions,
+                                         split="train",operation="training")
+    train,development = pairs.single_modal_development_split(rows)
+    sample = _single_modal_sample(train,size)
+    design = dict(schema="legal-uslm-single-modal-training/v1",manifest_sha256=manifest_sha256,
+                  sample_sha256=sha(wire(sample)),rows=len(sample),train_rows=len(train),
+                  development_rows=len(development),train_ids_sha256=sha(wire([r["id"] for r in train])),
+                  development_ids_sha256=sha(wire([r["id"] for r in development])),
+                  source_partitions_sha256=partitions.verification_summary()["source_partitions_sha256"],
+                  train_only=True,independent_review_required=False,meaning_selected=False,
+                  development_used_for_updates=False,semantic_gold=False)
+    return sample,development,design
+
+
+def _single_modal_training_units(rows,frames):
+    yield pairs._negative_library()
+    yield pairs._negative_frame_unit(frames)
+    yield pairs._single_modal_library()
+    for offset in range(0,len(rows),512):
+        yield pairs._single_modal_unit(rows[offset:offset+512],1+offset//512)
+
+
+def check_single_modal_training(directory, *, manifest_sha256, partitions, release, local, out, size=4096):
+    """Cache exact typed targets and active countermodels from training sections only."""
+    from . import legal_relational_contrast as contrast
+    import time
+
+    start = time.monotonic()
+    sample,_,design = _single_modal_training_inputs(directory,manifest_sha256,partitions,size)
+    checked = _effect_local(local)
+    templates = pairs._negative_modal_templates(release)
+    frames = contrast.modal_contrasts()
+    out = _effect_destination(out,directory,release,local["proof"],local["rebuilt"])
+    imports, reports, index = dict(checked["inputs"]), [], []
+    for unit in _single_modal_training_units(sample,frames):
+        result, compiled = _check_group_unit(checked,imports,unit,out/unit["module"])
+        _reopen_effect_unit(out,result,unit,checked["binaries"])
+        reports.append(result)
+        if unit["module"] in ("USCodeNegative","USCodeSingleModal"):
+            imports.update(compiled)
+        elif unit["module"]!="USCodeNegativeCases":
+            index.extend(unit["locations"])
+    require(sum(r["axiom_reports"] for r in reports)==19+3*size
+            and all(file_sha(Path(k))==v for k,v in checked["binaries"].items()),"incomplete modal proofs")
+    examples,choices,certificates,counts = _single_modal_controls(sample,frames,index)
+    files = {k+".json":_reservation_write(out,k,v) for k,v in
+             (("templates",templates),("frames",frames),("index",index),("examples",examples),
+              ("choices",choices),("witnesses",certificates),("sample",sample))}
+    receipt = dict(**design,files=files,reports=reports,counts=counts,controls=len(choices),
+                   binaries_sha256=sha(wire(checked["binaries"])),proof_sha256=local["proof_sha256"],
+                   rebuilt_sha256=local["rebuilt_sha256"],elapsed_seconds=time.monotonic()-start,passed=True)
+    _reservation_write(out,"receipt",receipt)
+    return receipt
+
+
+def reopen_single_modal_training(directory, *, manifest_sha256, partitions, release, local, cache_dir, cache_sha256):
+    """Recompute the cohort, every proof binding and reward. No policy is selected here."""
+    from . import legal_relational_contrast as contrast
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as custody
+
+    folder = custody._canonical(cache_dir,directory=True)
+    receipt = _pinned(custody._canonical(folder/"receipt.json"),cache_sha256,canonical=True)
+    def read(k):
+        name = k+".json"
+        return _pinned(custody._canonical(folder/name),receipt["files"][name],canonical=True)
+    checked = _effect_local(local)
+    sample,development,design = _single_modal_training_inputs(directory,manifest_sha256,partitions,receipt["rows"])
+    frames = contrast.modal_contrasts()
+    require(receipt["passed"] is True and all(wire(receipt[k])==wire(v) for k,v in design.items())
+            and receipt["proof_sha256"]==local["proof_sha256"] and receipt["rebuilt_sha256"]==local["rebuilt_sha256"]
+            and receipt["binaries_sha256"]==sha(wire(checked["binaries"]))
+            and wire(read("templates"))==wire(pairs._negative_modal_templates(release))
+            and wire(read("frames"))==wire(frames) and read("sample")==sample,"changed modal training cache")
+    index = []
+    for unit,report in zip(_single_modal_training_units(sample,frames),receipt["reports"],strict=True):
+        _reopen_effect_unit(folder,report,unit,checked["binaries"])
+        if unit["module"].removeprefix("USCodeSingleModal").isdigit():
+            index.extend(unit["locations"])
+    inputs,controls,proofs,counts = _single_modal_controls(sample,frames,index)
+    require(read("index")==index and read("examples")==inputs and read("choices")==controls
+            and wire(read("witnesses"))==wire(proofs) and receipt["counts"]==counts
+            and receipt["controls"]==len(controls),"changed modal rewards")
+    return sample,development,inputs,controls,checked
 
 
 def _negative_cache_units(train,frames):

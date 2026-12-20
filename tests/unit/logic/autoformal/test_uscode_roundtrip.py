@@ -362,6 +362,130 @@ def test_reference_cli_roundtrip_cannot_repair_a_failed_role(tmp_path,monkeypatc
     assert record["wording_exact"] and not record["roundtrip_and_cues"]
 
 
+def _one_site(text, block=1, *, flags=0):
+    info = p.single_modal_hypothesis(text,flags=flags)
+    assert info["status"]=="hypothesis"
+    start, end = info["positions"]["cue0"]
+    key = f"usc01.xml:{block}:0"
+    site = dict(id=key,member="usc01.xml",part=[block,3,0,0,0,0,flags,"s",text[:start],
+                text[start:end],text[end:],info["mode"]],source_sha256=p.sha(text.encode()),
+                choices=[info["readings"]],parent=dict(block=block,result="unique_literal",parent=key,
+                split="train",char_span=[0,len(text)],utf8_span=[0,len(text.encode())]),
+                prior="earlier_only",stop=len(text),reading_sha256="2"*64,observed_sha256="a"*64)
+    row,gap = p._single_modal_pair_record(site)
+    assert row and not gap
+    return dict(row,cluster=key)
+
+
+@pytest.mark.parametrize("sentence,mode,readings",[
+    ("The officer shall file the report.","O",["required"]),
+    ("If authorized, the officer may inspect the record.","P",["allowed"]),
+    ("Each clerk must not destroy the notice.","ON",["forbidden","requiredOmission"]),
+    ("The office may not change the form.","PN",["forbidden","noPermission","allowedOmission"]),
+    ("No person shall take the fruit.","NShall",["forbidden","requiredOmission","noDuty"]),
+])
+def test_single_modal_checks_original_slots_and_all_alternatives(sentence,mode,readings):
+    row = _one_site(sentence,flags=96)
+    term = row["term"]
+    assert row["choices"]==[readings] and row["modes"]==[mode]
+    assert p.read_paired_term("chain",p.standalone_lean("chain",term))==term
+    assert p.chain_prose(term)==sentence
+    result = p.inspect_single_modal_prediction(sentence,term,flags=96)
+    assert result["supported"] and not result["meaning_selected"] and not result["bearer_identity_verified"]
+    assert not p.inspect_single_modal_prediction(sentence,term,flags=1)["supported"]
+    assert not p.inspect_single_modal_prediction(sentence,term+" ")["supported"]
+    assert not p.inspect_single_modal_prediction(sentence+"x.",term)["supported"]
+    group = p._single_modal_unit([row],1,strategies=True)
+    assert len(group["paths"])==5
+    loc, = group["locations"]
+    line = group["source"].splitlines()[loc["line"]-1]
+    assert p._emitted_term("chain",line)==term
+    assert loc["readback_sha256"]==p.sha(group["expected"])
+    assert group["expected"].decode().strip().endswith("\t"+mode+"\t"+",".join(readings)+"\t"+sentence)
+    assert "decodeMode" in group["reader"] and "decodeForm" in group["reader"]
+    assert "theorem guarded " in p._single_modal_library()["source"]
+    for edit in (dict(id="invalid"),dict(choices=[[]]),dict(source_sha256="e"*64),
+                 dict(part=[*row["part"][:5],1,*row["part"][6:]]),dict(term=term+"\n#check False")):
+        with pytest.raises(ValueError):
+            p._single_modal_unit([dict(row,**edit)],1)
+    with pytest.raises(ValueError):
+        p._single_modal_unit([row,row],1)
+
+
+def test_single_modal_reconstruction_does_not_hide_force_or_bearer_errors():
+    sentence = "If authorized, the officer may inspect the record."
+    row = _one_site(sentence)
+    term = row["term"]
+    shifted = term.replace('"If authorized, " "the officer "', '"" "If authorized, the officer "')
+    forced = term.replace(".permission",".obligation")
+    assert p.chain_prose(shifted)==p.chain_prose(forced)==sentence
+    assert p.inspect_chain_prediction(sentence,shifted)["supported"]
+    for guess,why in ((shifted,"different_scope"),(forced,"different_force")):
+        result = p.inspect_single_modal_prediction(sentence,guess)
+        assert not result["supported"] and result["status"]==why
+        with pytest.raises(ValueError):
+            p._single_modal_unit([dict(row,term=guess)],2)
+    for rejected in ("No member of the Board shall attend.","A clerk may sign or shall refuse.",
+                     "A May day.", "The fruit is ripe.", "The officer must attend"):
+        x = p.single_modal_hypothesis(rejected)
+        assert x["status"]=="open" and not x["meaning_selected"] and not x["training_allowed"]
+    with pytest.raises(ValueError):
+        p.single_modal_hypothesis(sentence,flags=True)
+
+
+def test_single_modal_feedback_requires_disjoint_active_countermodels_and_bound_examples():
+    from ipfs_datasets_py.logic.autoformal import uscode_proof_feedback as proof
+    from ipfs_datasets_py.logic.autoformal import legal_relational_contrast as contrast
+    rows = [_one_site("A clerk "+cue+" file the report.",i+1) for i,cue in
+            enumerate(("may","shall","may not","shall not","must not","is required to"))]
+    locations = p._single_modal_unit(rows,2)["locations"]
+    frames = contrast.modal_contrasts()
+    samples,choices,certs,counts = proof._single_modal_controls(rows,frames,locations)
+    assert len(samples)==len(rows)*2 and counts["used"]>0 and len(choices)==2*counts["used"]
+    assert {c["id"] for c in choices}<={s["id"] for s in samples}
+    for c in choices:
+        assert len({*c["rejected"],c["target"]})==3 and c["reward"]==1
+    for entry in certs.values():
+        for case in entry["comparisons"]:
+            a,b = case["observed"],case["counterfactual"]
+            assert case["active"] and set(case["kept"]).isdisjoint(case["rival"])
+            assert (all(a) and not any(b)) or (all(b) and not any(a))
+    assert proof._single_modal_sample(rows,4)==proof._single_modal_sample(list(reversed(rows)),4)
+    with pytest.raises(ValueError):
+        proof._single_modal_sample([dict(rows[0],split="holdout")],1)
+    with pytest.raises(ValueError):
+        proof._single_modal_controls(rows,frames,list(reversed(locations)))
+    with pytest.raises(ValueError):
+        proof._single_modal_witness(frames,0,("forbidden",),("forbidden","noPermission"),())
+    for context in frames["contexts"].values():
+        for obs in context["comparison"]["observations"]:
+            obs["active"]=[False]*7
+    assert proof._single_modal_witness(frames,0,("required",),("allowed",),()) is None
+    with pytest.raises(ValueError):
+        proof._single_modal_controls(rows,frames,locations)
+
+
+def test_scope_components_transitive_aliases_retain_original_partition_hash():
+    rows = [dict(id=str(i),cluster=str(i),split="train",parents=[dict(result="unique_literal",
+                 split="train",parent="parent"+str(i))]) for i in range(96)]
+    def pair(row,direction):
+        i = int(row["id"])
+        s = "same" if i in (1,2) and direction=="decode" else str(i)
+        t = "same" if i in (0,1) and direction=="encode" else str(i)
+        return dict(source=s,target=t)
+    salt = "fixed"
+    train,test = p._scope_development_split(rows,pair,salt)
+    expected = []
+    for i,r in enumerate(rows):
+        parents = ["parent0","parent1","parent2"] if i<3 else ["parent"+str(i)]
+        if int(p.sha(p.wire([salt,parents])),16)%5==0:
+            expected.append(r)
+    assert test==expected and len(train)+len(test)==len(rows)
+    assert p._scope_development_split(list(reversed(rows)),pair,salt)[1]==list(reversed(expected))
+    with pytest.raises(ValueError):
+        p.single_modal_development_split([dict(rows[0],split="validation")])
+
+
 def test_negative_predictions_must_preserve_scope_and_force():
     text = "None of the documents in the office may be copied."
     term = p.negative_subject_term(text)
