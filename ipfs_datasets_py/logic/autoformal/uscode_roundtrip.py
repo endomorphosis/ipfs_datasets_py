@@ -14151,6 +14151,190 @@ _SINGLE_MIXES = {"parent":"c9120d69585017b837cd50f76d0ed8818c99ce1302cb2e42b1891
                  "large":"3ef118c4587008d8cf03e3c3f1560297b45e62399e64f413010d8664fde7617a"}
 
 
+_CHAIN_WINDOW_SELECTION = "8a422b4da0dc5a026ced5f82a28b34f778258f96952a99a065786ffd237b5cf4"
+_CHAIN_ACTIVE = ("short", "windows-2", "windows-3")
+
+
+def _chain_catalog(directory):
+    """Load the pinned development selection, independently of the historical chain release."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+    root = Path(directory).absolute()
+    raw = pointer._read(root/"selection.json")
+    require(sha(raw) == _CHAIN_WINDOW_SELECTION, "chain selection SHA256 mismatch")
+    catalog = pointer._json(raw)
+    require(catalog["schema"] == "uslm-chain-windows/v1" and catalog["parent"] == _NEGATIVE_REFERENCE
+            and set(_CHAIN_ACTIVE) == {k for k,v in catalog["arms"].items() if v["active"]},
+            "unknown chain window selection")
+    return root,catalog["arms"]
+
+
+def _chain_overlay(parent, root, arms, name):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+
+    spec = arms[name]
+    state = adapter.load(parent,path=root/spec["path"],sha256=spec["sha256"],profile="chain")
+    info = state["training"]
+    previous = spec["parent_overlay"]
+    require(info["previous_overlay"] == previous and
+            (previous is None or previous == arms["short"]["sha256"])
+            and info["initial_state_sha256"] == spec["initial_weights"] ==
+                (parent["training"]["final_state_sha256"] if previous is None else arms["short"]["weights"])
+            and info["final_state_sha256"] == spec["weights"]
+            and all(info[k]==spec[k] for k in ("scope","steps","epochs","seed","batch_size",
+                                             "learning_rate","training_pairs_sha256")),
+            "different chain training state")
+    return state
+
+
+def load_chain_windows(directory, *, budget=None):
+    """Read three CUDA-trained overlays from chains/v1. Optional local GPU lease, no network."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    root,arms = _chain_catalog(directory)
+    parent = _single_parent(root)
+    models = {}
+    for name in _CHAIN_ACTIVE:
+        state = _chain_overlay(parent,root,arms,name)
+        models[name] = state if budget is None else search.cuda_inference(state,budget=budget)
+    return dict(models["short"],chain_windows=models,selection_sha256=_CHAIN_WINDOW_SELECTION)
+
+
+def _chain_windows(stream, width):
+    """Split before a cue, with one shared cue and one whole-input spelling table.
+
+    The actor marker before that cue stays on the left and its force
+    marker stays on the right. Cuts use only the input token stream.
+    """
+    words = stream.split()
+    cues = [i for i,t in enumerate(words) if t.startswith("cue")]
+    require(1<=len(cues)<=8 and type(width) is int and 1<=width<=4, "invalid chain window")
+    cuts = cues[width::width]
+    return [" ".join(words[left:right]) for left,right in
+            zip([0,*cuts],[*(i+1 for i in cuts),len(words)],strict=True)]
+
+
+def _join_chain_windows(parts, replies):
+    """Reject changed spellings and overlap disagreement. Preserve every predicted role."""
+    require(len(parts)==len(replies)>0, "changed window count")
+    def spelling(words):
+        return [t for t in words if t=="ending" or not t.startswith(("at","mode","end"))]
+    merged = []
+    for i,(src,tokens) in enumerate(zip(parts,replies,strict=True)):
+        require(tokens and spelling(tokens)==spelling(src.split()),"changed window spelling")
+        if i:
+            require(tokens[0]==merged[-1] and tokens[0].startswith("cue"), "changed overlapping cue")
+        merged.extend(tokens[1:] if i else tokens)
+    return merged
+
+
+def _chain_window_generation(loaded, requests, direction, maximum):
+    """Choose each model by visible cue count and direction before generating any tokens."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    models = loaded["chain_windows"]
+    require(loaded["selection_sha256"]==_CHAIN_WINDOW_SELECTION and set(models)==set(_CHAIN_ACTIVE),
+            "incomplete chain window models")
+    limit = 512 if "cuda_inference" in loaded else 64
+    require(all((("cuda_inference" in state)==(limit==512)) for state in models.values()),
+            "mixed window devices")
+    stage = "windows-3" if direction=="encode" else "windows-2"
+    def parts(text):
+        count = sum(t.startswith("cue") for t in text.split())
+        width = 2 if direction=="decode" else (4 if count<=4 else 3)
+        return _chain_windows(text,width)
+    groups = [parts(text) for text in requests]
+    def generate(multiple, name):
+        pool = [p for group in groups if (len(group)>1)==multiple for p in group]
+        return iter([r for start in range(0,len(pool),limit)
+                     for r in search.infer_paired_copy_batch(models[name],pool[start:start+limit],direction,
+                                                             max_new_tokens=maximum)])
+    responses = {stage:generate(True,stage), "short":generate(False,"short")}
+    results = []
+    for group in groups:
+        name = "short" if len(group)==1 else stage
+        state = models[name]
+        batch = [next(responses[name]) for _ in group]
+        require(all(item["teacher_forcing"] is item["target_access"] is False for item in batch),
+                "assisted chain window")
+        status,tokens = "tile_incomplete",[]
+        if all(r["status"]=="generated" for r in batch):
+            try:
+                tokens = _join_chain_windows(group,[r["tokens"] for r in batch])
+            except ValueError:
+                status = "tile_invalid"
+            else:
+                status = "generated"
+        sizes = [v["batch_size"] for v in batch]
+        results.append(dict(status=status,tokens=tokens,teacher_forcing=False,target_access=False,
+                            batch_size=max(sizes),tile_batch_sizes=sizes,tile_status=[v["status"] for v in batch],
+                            scalar_recheck=any(v["scalar_recheck"] for v in batch),
+                            scalar_changed=any(v["scalar_changed"] for v in batch),
+                            chain_arm=name,selection_sha256=_CHAIN_WINDOW_SELECTION,
+                            state_sha256=state["training"]["final_state_sha256"],
+                            artifact_sha256=state["descriptor"]["sha256"]))
+    require(all(next(response,None) is None for response in responses.values()),"extra chain prediction")
+    return results
+
+
+def _chain_training_pairs(root, spec):
+    """Replay the sealed ordered inputs. No scoring rows or current model outputs enter the fit."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+
+    raw = adapter.shared._read(root/spec["pairs"])
+    require(sha(raw)==spec["inputs_sha256"], "chain training file SHA256 mismatch")
+    pairs = [adapter.shared._json(line) for line in raw.splitlines()]
+    require(len(pairs)==8192 and sha(adapter.raw(pairs))==spec["training_pairs_sha256"],
+            "different chain training pairs")
+    for f,b in zip(pairs[::2],pairs[1::2],strict=True):
+        require(f["direction"]=="encode" and b["direction"]=="decode"
+                and f["source"]==b["target"] and f["target"]==b["source"]
+                and f["id"].removesuffix("/encode")==b["id"].removesuffix("/decode"),
+                "inconsistent training directions")
+    return pairs
+
+
+def replay_chain_windows(directory, *, out, budget, arm=None):
+    """Rebuild both branches from the same freshly fitted short overlay on CUDA.
+
+    A mismatched overlay is retained and reported. Never silently switch
+    to the published tensor state if a local stage fails.
+    """
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_adapter as adapter
+
+    root,arms = _chain_catalog(directory)
+    out = Path(out).absolute()
+    require(budget is not None and torch.get_num_threads()==1 and out.resolve()==out and not out.exists()
+            and root not in out.parents and root!=out, "use CUDA, one host thread and a fresh external directory")
+    require(arm is None or arm in arms,"unknown chain overlay")
+    stages = (_CHAIN_ACTIVE if arm is None else
+              (("short",arm) if arms[arm]["parent_overlay"] else (arm,)))
+    parent = _single_parent(root)
+    out.mkdir(mode=0o700,parents=True)
+    trained = {}
+    for name in stages:
+        spec = arms[name]
+        _chain_overlay(parent,root,arms,name)
+        pairs = _chain_training_pairs(root,spec)
+        previous = trained["short"]["descriptor"] if spec["parent_overlay"] else None
+        desc = adapter.fit(parent,pairs,profile="chain",output=out/(name+".json"),previous=previous,
+                           budget=budget,**{k:spec[k] for k in ("scope","epochs","seed","batch_size","learning_rate")})
+        result = adapter.load(parent,**desc,profile="chain")["training"]
+        require(result["initial_state_sha256"]==spec["initial_weights"]
+                and result["training_pairs_sha256"]==spec["training_pairs_sha256"],
+                "different chain training inputs")
+        ok = result["final_state_sha256"]==spec["weights"]
+        trained[name] = dict(descriptor=desc,weights=result["final_state_sha256"],steps=result["steps"],
+                             initial=result["initial_state_sha256"],expected=spec["weights"],matched=ok,
+                             checkpoint_matched=desc["sha256"]==spec["sha256"])
+        if not ok:
+            break
+    return dict(selection_sha256=_CHAIN_WINDOW_SELECTION,stages=list(stages),trained=trained,
+                all_matched=len(trained)==len(stages) and all(v["matched"] for v in trained.values()),
+                meaning_selected=False)
+
+
 def _single_input(path, digest):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
     raw = pointer._read(path)
@@ -15804,7 +15988,11 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
         pending.append((result, table))
     if not requests:
         return results
-    if tiled:
+    windows = profile=="chain" and "chain_windows" in loaded
+    if windows:
+        require(batch and not negative_cue and not tiled, "different chain window grammar")
+        forecasts = _chain_window_generation(loaded,requests,direction,maximum)
+    elif tiled:
         forecasts = _tiled_generation(loaded,requests,direction,maximum)
     elif batch:
         from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
@@ -15815,8 +16003,10 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
         require(pred["target_access"] is pred["teacher_forcing"] is False, "assisted prediction")
         if batch:
             row.update({k: pred[k] for k in ("batch_size", "scalar_recheck", "scalar_changed")})
-        if tiled:
+        if tiled or windows:
             row.update({k: pred[k] for k in ("tile_batch_sizes", "tile_status")})
+        if windows:
+            row.update({k:pred[k] for k in ("chain_arm","selection_sha256","artifact_sha256","state_sha256")})
         row.update(status=pred["status"])
         if pred["status"] != "generated":
             continue
@@ -15825,15 +16015,15 @@ def _paired_inference(loaded, profile, values, direction, reading, *, batch, neg
             if direction == "encode":
                 read_paired_term(profile, value)
         except ValueError:
-            row.update(status="invalid_prediction")
+            row.update(status="tile_invalid" if windows else "invalid_prediction")
         else:
             row.update(generated=True, value=value)
-    if profile in ("negative","citation","finite"):
+    if windows or profile in ("negative","citation","finite"):
         for src,row in zip(values,results,strict=True):
             if row["generated"]:
                 term = row["value"] if direction=="encode" else read_paired_term(profile,src)
                 text = src if direction=="encode" else row["value"]
-                check = {"citation":inspect_citation_prediction, "finite":inspect_finite_prediction,
+                check = {"chain":inspect_chain_prediction, "citation":inspect_citation_prediction, "finite":inspect_finite_prediction,
                          "negative":inspect_negative_prediction}[profile]
                 row["cue_check"] = (check(text, term, bracketed_usc=True) if bracketed_usc
                                     else check(text, term))
@@ -15844,7 +16034,7 @@ def predict_paired(loaded, profile, value, direction, *, reading=None, bracketed
     """Run one free neural decode. Malformed predictions have no substitute answer."""
     tiled = profile in ("citation","finite") and loaded.get(profile+"_windows",True)
     return _paired_inference(loaded, profile, [value], direction, reading,
-                             batch=tiled or "cuda_inference" in loaded, tiled=tiled,
+                             batch=tiled or "cuda_inference" in loaded or "chain_windows" in loaded, tiled=tiled,
                              bracketed_usc=bracketed_usc)[0]
 
 
@@ -17383,6 +17573,36 @@ def _select_device(choice, action, torch):
     return usable
 
 
+def _paired_device_budget(directory, memory_mb, *, wait_seconds=300):
+    """Wait on measured memory pressure at a polling boundary, never repeat an optimizer step."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as owner
+    import time
+
+    require(type(memory_mb) is int and memory_mb in (512,2048), "unknown CUDA allocation")
+    require(type(wait_seconds) is int and 0 <= wait_seconds <= 300, "invalid CUDA pressure allowance")
+
+    class Budget(owner.gpu.CudaDeviceBudget):
+        def check(self, *, admission=False):
+            check = super().check
+            try:
+                return check(admission=admission)
+            except owner.gpu.CudaHeadroomPressure as error:
+                remaining = wait_seconds - sum(event["seconds"] for event in self.pressure)
+                if remaining <= 0:
+                    raise
+                # Report the first sample and wait once before resampling.
+                first = [error]
+                def observe():
+                    if first:
+                        raise first.pop()
+                    return check(admission=admission)
+                return owner._available(observe,deadline=time.monotonic()+remaining,pressure=self.pressure)
+
+    budget = Budget(directory,budget_bytes=memory_mb << 20)
+    budget.pressure = []
+    return budget
+
+
 def _paired_cuda(stack, directory, torch, *, memory_mb=2048):
     """Own the scheduler lease and CUDA budget for this CLI process only."""
     import os
@@ -17397,7 +17617,7 @@ def _paired_cuda(stack, directory, torch, *, memory_mb=2048):
         scheduler.ResourceLane.TRAINER, cpu_slots=1, memory_mb=4608,
         requires_gpu=True, gpu_memory_mb=memory_mb, timeout=300,
     ))
-    budget = stack.enter_context(owner.gpu.CudaDeviceBudget(directory, budget_bytes=memory_mb << 20))
+    budget = stack.enter_context(_paired_device_budget(directory,memory_mb))
     info = owner.device_check(torch, torch.device("cuda:0"))
     torch.cuda.reset_peak_memory_stats(0)
     return lease, budget, info
@@ -17416,6 +17636,7 @@ def _paired_cli(argv=None):
                         help="prefer CUDA for inference, score and fit. Historical replay stays on CPU")
     parser.add_argument("--cuda-lock-dir", type=Path, default=Path.cwd(),
                         help="existing shared campaign directory for the CUDA worker lock")
+    parser.add_argument("--chain-windows", action="store_true", help="chain only. Use the chains/v1 multi-cue checkpoints")
     parser.add_argument("--single-arm", help="chain only. Use selected or a single-modal/v1 comparison name")
     parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
@@ -17476,6 +17697,9 @@ def _paired_cli(argv=None):
     fit.add_argument("--batch-size", type=int, default=16)
     fit.add_argument("--seed", type=int, default=1729)
     fit.add_argument("--output", type=Path, required=True)
+    chain_replay = sub.add_parser("replay-chain", help="replay chains/v1 CUDA training, both branches by default")
+    chain_replay.add_argument("--output",type=Path,required=True)
+    chain_replay.add_argument("--arm",help="optional single overlay, including any required initial stage")
     single_replay = sub.add_parser("replay-single", help="repeat one single-site training recipe on CUDA")
     single_replay.add_argument("--output",type=Path,required=True)
     args = parser.parse_args(argv)
@@ -17485,6 +17709,12 @@ def _paired_cli(argv=None):
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
         single = args.single_arm is not None or args.action == "replay-single"
+        train_chain = args.action=="replay-chain"
+        windows = args.chain_windows or train_chain
+        if windows:
+            require(profile=="chain" and not single and extra is None
+                    and args.action in ("encode","decode","roundtrip","replay-chain")
+                    and not getattr(args,"reading",None), "choose one chain window model and plain input")
         single_arm = None if args.single_arm == "selected" else args.single_arm
         if single:
             require(profile=="chain" and extra is None and args.action in ("encode","decode","roundtrip","replay-single")
@@ -17534,11 +17764,14 @@ def _paired_cli(argv=None):
         torch.set_num_threads(1)
         budget = None
         train_single = args.action == "replay-single"
-        use_gpu = _select_device(args.device, "fit" if train_single else args.action, torch)
+        use_gpu = _select_device(args.device, "fit" if train_single or train_chain else args.action, torch)
+        require(not train_chain or use_gpu, "replay-chain requires CUDA")
         require(not train_single or use_gpu, "replay-single requires CUDA")
         if use_gpu:
-            lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch, memory_mb=512 if single else 2048)
-        if train_single:
+            lease, budget, info = _paired_cuda(stack, args.cuda_lock_dir, torch, memory_mb=512 if single or windows else 2048)
+        if train_chain:
+            result = replay_chain_windows(directory,out=args.output,budget=budget,arm=args.arm)
+        elif train_single:
             result = replay_single_modal_training(directory,out=args.output,budget=budget,arm=single_arm)
         elif args.action == "replay-feedback":
             require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
@@ -17564,10 +17797,11 @@ def _paired_cli(argv=None):
                 previous=extra, feedback_arm=arm, output=args.output, epochs=args.epochs, batch_size=args.batch_size,
                 learning_rate=args.learning_rate, seed=args.seed, scope=args.scope, budget=budget)
         else:
-            state = (load_single_modal_checkpoint(directory,arm=single_arm) if single else
+            state = (load_chain_windows(directory,budget=budget) if windows else
+                     load_single_modal_checkpoint(directory,arm=single_arm) if single else
                      load_finite_checkpoint(directory,arm=stage) if profile=="finite" and extra is None else
                      load_paired_release(directory, profile, overlay=extra, feedback_arm=arm))
-            if budget is not None:
+            if budget is not None and not windows:
                 from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
                 state = search.cuda_inference(state, budget=budget)
             if args.action.startswith("branch-"):
@@ -17642,7 +17876,7 @@ def _paired_cli(argv=None):
                 if origin is not None:
                     result["source"] = origin
                 if args.action != "decode" and result["generated"]:
-                    if args.lean_out is not None and (not single or result["cue_check"]["supported"]):
+                    if args.lean_out is not None and (not (single or windows) or result["cue_check"]["supported"]):
                         data = standalone_lean(profile, result["value"]).encode()
                         with args.lean_out.open("xb") as f:
                             f.write(data)
@@ -17650,9 +17884,9 @@ def _paired_cli(argv=None):
                     if args.action == "roundtrip":
                         result["reverse"] = (predict_single_modal(state,result["value"],"decode") if single else
                                              predict_paired(state,profile,result["value"],"decode"))
-                        if single or profile in ("negative","citation","finite"):
+                        if single or windows or profile in ("negative","citation","finite"):
                             result["wording_exact"] = result["reverse"].get("value")==text
-                            if single or profile in ("citation","finite"):
+                            if single or windows or profile in ("citation","finite"):
                                 result["roundtrip_and_cues"] = result["wording_exact"] and result["cue_check"]["supported"]
                 if saved_negative is not None or saved_citation is not None or saved_finite is not None:
                     result["saved_wording_exact"] = (result["generated"] and
@@ -17663,11 +17897,13 @@ def _paired_cli(argv=None):
             require(not lease.cancelled, "CUDA worker lease cancelled")
             result["execution"] = dict(info, peak_allocated_bytes=torch.cuda.max_memory_allocated(),
                                        peak_reserved_bytes=torch.cuda.max_memory_reserved(),
-                                       allocator_budget_bytes=budget.budget_bytes, gpu_lease=True)
+                                       allocator_budget_bytes=budget.budget_bytes, gpu_lease=True,
+                                       pressure=budget.pressure)
         sys.stdout.buffer.write(wire(result))
         return 0 if (result.get("generated",True) and result.get("reverse",{}).get("generated",True)
                      and result.get("all_matched",True) and result.get("roundtrip_and_cues",True)
                      and (saved_citation is saved_finite is None or result.get("saved_wording_exact",False))
+                     and (not windows or train_chain or result.get("cue_check",{}).get("supported",False))
                      and (not single or train_single or result["cue_check"]["supported"])
                      and (profile not in ("citation","finite") or result.get("cue_check",{}).get("supported",True))) else 1
     except (ValueError, OSError, KeyError, TypeError) as exc:

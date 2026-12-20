@@ -2198,6 +2198,90 @@ def test_scope_chain_checks_addresses_all_readings_and_lean_locations():
             p._scope_chain_unit([dict(row,**{k:v})],1)
 
 
+@pytest.mark.parametrize("width",[1,2,3,4])
+def test_chain_windows_preserve_both_directions_and_overlapping_spelling(width):
+    for n in range(1,9):
+        text = "The clerk shall count" + " and may file"*(n-1) + "."
+        analysis = p._chain_rule(text,kind="s",flags=0,container="content",grouped=False)
+        term = p.chain_term(p._chain_fields(text,analysis))
+        obs = p._chain_pair(dict(id="x",wording=text,term=term),"encode")
+        src,dst = [p._chain_windows(obs[k],width) for k in ("source","target")]
+        assert len(src)==len(dst)==(n+width-1)//width
+        for prompts,answers,side in [(src,dst,"target"),(dst,src,"source")]:
+            tokens = [w.split() for w in answers]
+            assert p._join_chain_windows(prompts,tokens)==obs[side].split()
+            with pytest.raises(ValueError,match="spelling"):
+                p._join_chain_windows(prompts,[[*tokens[0],"w1000"],*tokens[1:]])
+            if len(tokens)>1:
+                with pytest.raises(ValueError,match="overlapping"):
+                    p._join_chain_windows(prompts,[tokens[0],["atparameter",*tokens[1]],*tokens[2:]])
+    for value in ("", "run w0", "cueMay "*9):
+        with pytest.raises(ValueError):
+            p._chain_windows(value,width)
+
+
+def test_chain_windows_use_the_actual_directional_overlay_and_never_fix_bad_windows(monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+    seen = []
+    def model(name):
+        return dict(name=name,profile="chain",descriptor=dict(sha256=p.sha(name.encode())),
+                    training=dict(final_state_sha256=p.sha((name+"-state").encode())))
+    arms = {k:model(k) for k in p._CHAIN_ACTIVE}
+    active = dict(arms["short"],chain_windows=arms,selection_sha256=p._CHAIN_WINDOW_SELECTION)
+    def generate(m,group,direction,**kwargs):
+        seen.append((m["name"],len(group)))
+        return [dict(tokens=(v.split() if i else []),target_access=False,teacher_forcing=False,
+                     status="generated",scalar_recheck=False,scalar_changed=False,batch_size=len(group))
+                for i,v in enumerate(group)]
+    monkeypatch.setattr(search,"infer_paired_copy_batch",generate)
+    items = ["cueMay "*i+"run w0" for i in (2,4,5)]
+    a = p._chain_window_generation(active,items,"encode",192)
+    b = p._chain_window_generation(active,items,"decode",192)
+    assert seen==[("windows-3",2),("short",2),("windows-2",5),("short",1)]
+    assert [v["chain_arm"] for v in a]==["short","short","windows-3"]
+    assert [v["chain_arm"] for v in b]==["short","windows-2","windows-2"]
+    for v in a+b:
+        assert v["artifact_sha256"]==arms[v["chain_arm"]]["descriptor"]["sha256"]
+    assert a[2]["status"]=="tile_invalid" and not a[2]["tokens"]
+    with pytest.raises(ValueError,match="incomplete"):
+        p._chain_window_generation(dict(active,chain_windows={}),items,"encode",192)
+
+
+def test_chain_windows_refuse_changed_selection_training_and_profile(tmp_path):
+    (tmp_path/"selection.json").write_text("{}")
+    with pytest.raises(ValueError,match="selection"):
+        p.load_chain_windows(tmp_path)
+    with pytest.raises(ValueError,match="training file"):
+        p._chain_training_pairs(tmp_path,dict(pairs="selection.json",inputs_sha256="0"*64))
+    flags = ["--model-dir",str(tmp_path),"--device","cpu","--chain-windows","--profile"]
+    for values in (["finite","encode","--input","x"],["chain","--single-arm","selected","encode","--input","x"],
+                   ["chain","files"],["chain","replay-chain","--output",str(tmp_path/"foo")]):
+        with pytest.raises(SystemExit):
+            p._paired_cli(flags+values)
+
+
+def test_paired_memory_wait_rechecks_only_a_measured_shortfall(tmp_path,monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as owner
+    ticks = []
+    gib = 1 << 30
+    memory = iter([gib,3*gib,2*gib-1,3*gib,10*gib])
+    def snapshot(*args):
+        return dict(free_bytes=next(memory),total_bytes=8*gib,reserved_bytes=0,allocated_bytes=0)
+    monkeypatch.setattr(owner.gpu,"cuda_memory_snapshot",snapshot)
+    monkeypatch.setattr(owner.time,"sleep",ticks.append)
+    with p._paired_device_budget(tmp_path,512,wait_seconds=5) as budget:
+        assert budget.check()["headroom_ok"]
+        assert len(ticks)==2 and all(v["recovered"] for v in budget.pressure)
+        assert [v["required_free_bytes"] for v in budget.pressure]==[gib*5//2,2*gib]
+        with pytest.raises(owner.gpu.LegacySpanResourceError,match="telemetry"):
+            budget.check()
+        assert len(ticks)==2
+    memory = iter([gib])
+    with pytest.raises(owner.gpu.CudaHeadroomPressure):
+        with p._paired_device_budget(tmp_path,512,wait_seconds=0):
+            pytest.fail("unexpected admission")
+
+
 def test_chain_passage_retains_every_reading_and_earlier_only_coordinates():
     from ipfs_datasets_py.logic.autoformal import corpus_index as ci
 
