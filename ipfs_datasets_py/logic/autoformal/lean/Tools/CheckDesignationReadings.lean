@@ -205,7 +205,7 @@ private def witness (k sentence tag tokens : String) : IO (List String) := do
   return [k,if ok then "aligned" else "different",← string expression,
     String.intercalate "\n" (lines ++ queries) ++ "\n"]
 
-private def classroom (xs : Array String) (cmd : String) : IO (Array String) := do
+private def classroom (xs : Array String) (cmd : String) (slots : Option Copy.Names := none) : IO (Array String) := do
   let stride := if cmd == "exercise" then 3 else if cmd == "witness" then 4 else 7
   unless xs.size % stride == 0 && xs.size / stride ≤ 128 do throw (IO.userError "task count")
   let mut seen := #[]
@@ -230,12 +230,87 @@ private def classroom (xs : Array String) (cmd : String) : IO (Array String) := 
       let preds := xs.extract (i+3) (i+7)
       let [t,b,u,v] ← preds.toList.mapM prediction | throw (IO.userError "missing direction")
       let o : DefinitionRollout.Output := ⟨t,b,u,v⟩
-      let obs := readings o
       let ref := tagged c x.special
-      let errors := [DefinitionRollout.miss obs.term ref,DefinitionRollout.miss obs.prose x.sentence,
-        DefinitionRollout.miss obs.viaTerm x.sentence,DefinitionRollout.miss obs.viaProse ref]
-      values := values ++ #[k, toString (reconstruction x c o), String.intercalate "\t" (errors.map toString)]
+      match slots with
+      | none =>
+        let obs := readings o
+        let errors := [DefinitionRollout.miss obs.term ref,DefinitionRollout.miss obs.prose x.sentence,
+          DefinitionRollout.miss obs.viaTerm x.sentence,DefinitionRollout.miss obs.viaProse ref]
+        values := values ++ #[k, toString (reconstruction x c o), String.intercalate "\t" (errors.map toString)]
+      | some m =>
+        unless (Copy.encodeInput m x.sentence).isSome do throw (IO.userError "unusable slots")
+        let obs := Copy.steps x c m o
+        let errors := [DefinitionRollout.miss obs.term ref,DefinitionRollout.miss obs.prose x.sentence,
+          DefinitionRollout.miss obs.viaTerm x.sentence,DefinitionRollout.miss obs.viaProse ref]
+        let formula := match o.term.bind (Copy.term m (Copy.names x.special)) with
+          | some plan => if plan.choice == c then "same" else "different"
+          | none => "missing"
+        let some (key,choice,restored) := readText x.special.style (lowerRule x.key x.special c) |
+          throw (IO.userError "grammar baseline")
+        unless key == x.key && choice == c && restored == x.sentence &&
+            decodeTagged ref == some (c,x.sentence) do throw (IO.userError "reference mismatch")
+        values := values ++ #[k,toString (Copy.loss x c m o),String.intercalate "\t" (errors.map toString),
+          formula,← string ref,← string restored]
   return values
+
+/-- Literal substitution is by argument position. Input modes issue
+    proxies and two copy fields. Output modes accept only the two
+    returned fields and actual generated tokens. A caller using a file
+    between those calls must bind the file, keys, mask and task order. -/
+private def slotNames (xs : Array String) : IO Copy.Names := do
+  let m : Copy.Names := ⟨w (← field xs 0),w (← field xs 1)⟩
+  unless identifierWords m.subject && identifierWords m.label && m.subject != m.label do
+    throw (IO.userError "slot identifiers")
+  return m
+
+private def byNames (cmd : String) (xs : Array String) : IO (Array String) := do
+  unless xs.size ≥ 6 && (xs.size - 2) % 4 == 0 && xs.size ≤ 514 do
+    throw (IO.userError "slot task count")
+  let m ← slotNames xs
+  let mut seen := #[]
+  let mut out := #[]
+  for j in [:(xs.size - 2) / 4] do
+    let i := 2 + 4*j
+    let k ← field xs i
+    let s ← field xs (i+1)
+    let t ← field xs (i+2)
+    let some a := xs[i+3]? | throw (IO.userError "missing value")
+    unless k.utf8ByteSize ≤ 64 && (w k).all alnum && s.utf8ByteSize ≤ 4224 &&
+        t.utf8ByteSize ≤ 480 && a.utf8ByteSize ≤ 4224 do
+      throw (IO.userError "invalid slot extent")
+    if seen.contains k then throw (IO.userError "duplicate slot key")
+    seen := seen.push k
+    if cmd == "copy-source" || cmd == "copy-formula" then
+      if !a.isEmpty then throw (IO.userError "unexpected answer")
+      let c ← reading t
+      if cmd == "copy-source" then
+        let some (payload,proxy) := Copy.encodeInput m (w s) |
+          throw (IO.userError "unsupported name source")
+        out := out ++ #[k,← string payload.subject,← string payload.label,
+          ← string proxy,← string (question proxy c)]
+      else
+        let some p := readTerm (w s) | throw (IO.userError "invalid naming term")
+        let some (key,payload,q) := Copy.decodeInput m p.style (lowerRule (w k) p c) |
+          throw (IO.userError "formula slots")
+        let some expression := q.source | throw (IO.userError "unsupported proxy")
+        unless key == w k && q.choice == c && forward (render q.packet) == some q.packet do
+          throw (IO.userError "proxy verification")
+        out := out ++ #[k,← string payload.subject,← string payload.label,← string expression,
+          ← string (question [] q.choice)]
+    else
+      let payload : Copy.Names := ⟨w s,w t⟩
+      if cmd == "copy-term" then
+        match Copy.term m payload (w a) with
+        | some p =>
+          let some (key,c,sentence) := p.restore (w k) | throw (IO.userError "slot inverse")
+          unless key == w k && c == p.choice do throw (IO.userError "slot meaning")
+          out := out ++ #[k,← string p.normal,← string sentence,← string (methodName p.method)]
+        | none => out := out ++ #[k,"","",""]
+      else
+        match Copy.prose m payload (w a) with
+        | some result => out := out ++ #[k,← string result]
+        | none => out := out ++ #[k,""]
+  return out
 
 private def inputs (p : String) (maxFields : Nat) : IO (Array String) := do
   let bytes ← IO.FS.withFile p .read fun h => do
@@ -251,9 +326,16 @@ private def inputs (p : String) (maxFields : Nat) : IO (Array String) := do
 
 def main (args : List String) : IO Unit := do
   let cmd :: path :: dest :: more := args | throw (IO.userError "mode input output")
-  let xs ← inputs path (if cmd == "price" then 384 else if cmd == "score" then 896 else 512)
+  let copyMode := ["copy-source","copy-formula","copy-term","copy-prose"].contains cmd
+  let xs ← inputs path (if cmd == "copy-score" then 898 else if copyMode then 514 else if cmd == "price" then 384 else if cmd == "score" then 896 else 512)
   let mut out := #[]
-  if cmd == "exercise" || cmd == "score" || cmd == "witness" then
+  if cmd == "copy-score" then
+    unless more.isEmpty && xs.size > 2 do throw (IO.userError "copy score fields")
+    out ← classroom (xs.extract 2 xs.size) "score" (some (← slotNames xs))
+  else if copyMode then
+    unless more.isEmpty do throw (IO.userError "unexpected file")
+    out ← byNames cmd xs
+  else if cmd == "exercise" || cmd == "score" || cmd == "witness" then
     unless more.isEmpty do throw (IO.userError "unexpected file")
     out ← classroom xs cmd
   else if cmd == "tokens" then

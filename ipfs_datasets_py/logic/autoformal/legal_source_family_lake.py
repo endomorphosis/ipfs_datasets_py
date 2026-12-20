@@ -4808,7 +4808,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/DefinitionUse.lean", 13271, "b5e44b56d91703463a7e7f1328f2b2f497ac1d7ad57201e2a385492df27a5c95"),
     ("IPFSLogic/USCode/Designation.lean", 17028, "71fa68cd8cfab0a42abe2deb476d52dadd4a8d9325514ddb53dea64c058e9751"),
     ("IPFSLogic/USCode/DesignationRefinement.lean", 18313, "a9166c706d2df7953875ba193d3a0b607fb74154f5e88b68e9944bb58d5027f3"),
-    ("IPFSLogic/USCode/DesignationRollout.lean", 18746, "3735b051ad25d543db3a41499cfc4c2d214beed4889826d7a7b200f300d285a7"),
+    ("IPFSLogic/USCode/DesignationRollout.lean", 32963, "3b2b11c74b4501ec8dd24307cf318f4283424df56a12b7baff62db4fed8493d6"),
     ("IPFSLogic/USCode/FairWorkflow.lean", 4305, "486fcdcc72763c97eef1d4da56012dad34f059135683fdf10627bca7a588bf50"),
     ("IPFSLogic/USCode/Feedback.lean", 7097, "3e054f5eaceedb1d44b1cd9232a7a9156d5e13c7bedb5f5c4e7b7acde9f28ce0"),
     ("IPFSLogic/USCode/Fiscal.lean", 9243, "37daa9b6db6296a3f45a7cdbc6ad1b047e6e103936ade73544b9d9d5e8739485"),
@@ -4833,7 +4833,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/StatusMeaning.lean", 9041, "a4d82e110ec14923bccb40539ce5c5556e913764a6cfc48f809c520a4f89778f"),
     ("IPFSLogic/USCode/Surface.lean", 2052, "3f2dcc9a79b1ff1f095217abd4812d6ced621f6b7099a76bae144a3e00a2b7e3"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 87987, "838702a38a268ea479b3b570a3029e6ce5b2b52ac52589ba911a00f5afa68922"),
+    ("Tests/Axioms.lean", 89487, "5bc722dd79f02f4e89cb811536cd508d0e25c331236026813a32bbd0aafbcd02"),
     ("lakefile.toml", 101, "07c5d25d2cefc3101032f3cac27e2e9d5242f499ffa11716509f3c07385bb0d3"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),
 )
