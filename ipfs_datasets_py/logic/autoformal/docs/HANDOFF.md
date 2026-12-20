@@ -1,5 +1,16 @@
 # Current handoff
 
+## Read or reproduce the CUDA modal releases
+
+The [passage guide](guides/uscode_source_coordinates.md#preserve-the-boundaries-of-adjacent-modal-cues)
+links the checkpoint and proof guides. Both public clients are pinned.
+Their examples and training replays ran on the GB10. The five-index
+reader reproduced the plain Lean example by address and wording.
+The [training record](TRAINING_HISTORY.md#modal-reconstruction-on-cuda)
+distinguishes rule recoveries, exact pairs and misleading cycles.
+Keep the 102,300 missing addresses separate from the 669,608 with
+a candidate. Neither figure measures interpretation of the law.
+
 ## Printed citations and finite verb readings
 
 The [occurrence check](guides/uscode_source_coordinates.md#check-printed-references-against-the-xml-and-lean)

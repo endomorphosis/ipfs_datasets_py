@@ -1,5 +1,309 @@
 {
   "profile": "USLM-119-102-ground-v1",
+  "modal_cuda_v1": {
+    "schema": "legal-uslm-modal-cuda/v1",
+    "prefix": "releases/uslm-119-102-files-v1",
+    "source": "d1fd4751c2eb9901c171dcdb158be6d9b4699287",
+    "cards": {
+      "proof": {
+        "authenticated_read": false,
+        "file": {
+          "bytes": 20271,
+          "sha256": "3b77bae2155b4c803702cd300f9c354ad6b090000ebb61eb865ca140fae9aef9"
+        },
+        "parent_observed": "63c5a26d951af155faa5073185057a0c1d55480b",
+        "preserved_files": 12010,
+        "repo": "Publicus/autoformalization-artifacts",
+        "restored": true,
+        "revision": "9c4670888705de86b4d19eb3700aaac1bf503bce",
+        "type": "dataset"
+      },
+      "model": {
+        "authenticated_read": false,
+        "file": {
+          "bytes": 18818,
+          "sha256": "8132ef885cb698652eda89616e3062929d3e77ef3fb12aae1e5414d325b95a73"
+        },
+        "parent_observed": "56bda89e9a0740caf26c352b50549b0defde738b",
+        "preserved_files": 12097,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "restored": true,
+        "revision": "ceec574f4f0dfd8b9d64f9678fb63c41594fd5cb",
+        "type": "model"
+      }
+    },
+    "retrievals": [
+      {
+        "aggregate_sha256": "c2ddf8da36c4942fa269813d52711dec1e5dcc9e986144f0fb52d9f8c0ee61d3",
+        "authenticated": false,
+        "bytes": 1020957,
+        "downloaded": true,
+        "files": 10,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "03a7771159e291875a1ec7741ff3fe9a410bec8b"
+      },
+      {
+        "aggregate_sha256": "7fb120e30e37a0b52dbef2858e59725752e2f56f449ebdcb2f14e3d60dd1e494",
+        "authenticated": false,
+        "bytes": 21705,
+        "downloaded": true,
+        "files": 1,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "56bda89e9a0740caf26c352b50549b0defde738b"
+      },
+      {
+        "aggregate_sha256": "543b943e3f5c764de7e2d6dafd59ad4d838f212e8761d8fa34aa859949299516",
+        "authenticated": false,
+        "bytes": 1032579,
+        "downloaded": true,
+        "files": 8,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "b50d8d78e5362178ce86601d57721af6fda29d81"
+      },
+      {
+        "aggregate_sha256": "816d49be7845d9d5dc3f8218e0fd6cce98cd6fd0af91450eb357dfbe2699934d",
+        "authenticated": false,
+        "bytes": 216770949,
+        "downloaded": true,
+        "files": 81,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "437feefaac5c968f50d6978102daac0f4dd86898"
+      },
+      {
+        "aggregate_sha256": "cd64f127e3979858f9178bdcf4d7b962130bec732ea5153c577ef898ae4de985",
+        "authenticated": false,
+        "bytes": 22441899,
+        "downloaded": true,
+        "files": 16,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "e3ac0a1092530f2710e6ffff102bb04414b9bd66"
+      },
+      {
+        "aggregate_sha256": "e289031542e1befa823982e0f455cbe7c1f80535f624611a54dd72fde50d1844",
+        "authenticated": false,
+        "bytes": 87984502,
+        "downloaded": true,
+        "files": 109,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "19533b6f30f1bca27c476c2aa5441b13723df785"
+      },
+      {
+        "aggregate_sha256": "9d0e2771d61627df4fb4920dafc2e5487ecd5b9ed65d3df436469c8f84fa7082",
+        "authenticated": false,
+        "bytes": 113617252,
+        "downloaded": true,
+        "files": 140,
+        "repo": "Publicus/legal-ir-autoencoder",
+        "revision": "32fec40cf952894368b5af979b4aad49be134201"
+      },
+      {
+        "aggregate_sha256": "08163aeeeb02b746b86e4fcdedc63afceb5827814be8e24a09aa74756df06378",
+        "authenticated": false,
+        "bytes": 201611495,
+        "downloaded": true,
+        "files": 117,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "5e04e1f8cafd3c4aa30977a84c07a2b3b42639b6"
+      },
+      {
+        "aggregate_sha256": "8e74f6c8fb89c1bdd3d3efa3b1f8b8bd9e9d5db46cbc065a17bbf378b5b475d1",
+        "authenticated": false,
+        "bytes": 397875253,
+        "downloaded": true,
+        "files": 1050,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "9c88ab44e315b18281c4a9442d18918a79b83a9c"
+      },
+      {
+        "aggregate_sha256": "0ab9c120dcbab6d4c092dfc0e076b97c8331ecf200198c810b3a1bf2d1bd3aac",
+        "authenticated": false,
+        "bytes": 653867,
+        "downloaded": true,
+        "files": 8,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "a3f239988746c5e0af50f978d0c75580c43494f5"
+      },
+      {
+        "aggregate_sha256": "6870bcce8721d3f11ccedb96bec1034e1d8f69fa6a1a6c71fd9dbdd68c976448",
+        "authenticated": false,
+        "bytes": 13995,
+        "downloaded": true,
+        "files": 1,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "63c5a26d951af155faa5073185057a0c1d55480b"
+      },
+      {
+        "aggregate_sha256": "f1e705c3fecdb5c2cd609c5fa8194b907165ff931c0200b0e32c0295b592b17c",
+        "authenticated": false,
+        "bytes": 13360955,
+        "downloaded": true,
+        "files": 63,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "e17749bdf3a355cd5d36c060277ebb0f96743d8e"
+      },
+      {
+        "aggregate_sha256": "8e475588ab0dadf4c7a7202c3c0531aa24ee27b8010af88860a2ff3022551f13",
+        "authenticated": false,
+        "bytes": 706835784,
+        "downloaded": true,
+        "files": 1450,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "17a0544fdc55568d1bd4b363ee01bd7e367fbb4a"
+      },
+      {
+        "aggregate_sha256": "96c489ad0632575c39428bc484a4697d4fa8601ec2d5a3c00a262ed762dfccf9",
+        "authenticated": false,
+        "bytes": 179016289,
+        "downloaded": true,
+        "files": 117,
+        "repo": "Publicus/autoformalization-artifacts",
+        "revision": "d95efd5e472693243efc1653d2cacb3cce848b39"
+      }
+    ],
+    "counts": {
+      "all": 771908,
+      "available": 669608,
+      "chains/v1/passages": 88171,
+      "earlier_only": 84723,
+      "finite/v1/passages": 13484,
+      "open": 17577,
+      "passages/v1": 459032,
+      "references/v1/passages": 9000,
+      "single-modal/v1/passages": 99921
+    },
+    "address_sha256": "76b62a3d78f2d78a276359576464d43275885bb0c02bc55ee12b159a592c8188",
+    "exposures": "All-corpus reconstruction diagnostic. Earlier split memberships preserved. No blind estimate or legal interpretation.",
+    "single_modal": {
+      "lean": {
+        "rows": 99921,
+        "elapsed": 495.0958594700787,
+        "axiom_reports": 299770,
+        "passed": true,
+        "meaning_selected": false
+      },
+      "counts": {
+        "alternatives": 115716,
+        "cycle_without_relation": 5,
+        "declarations": 99921,
+        "forward_exact": 99915,
+        "origin:prediction": 99915,
+        "origin:rule": 6,
+        "reverse_exact": 99921,
+        "sites": 99921,
+        "through_lean": 99920,
+        "through_prose": 99915
+      },
+      "proof_files": {
+        "README.md": "141a902d6366482774ed9055233aa3d7a2373c2edde2739e224902f6f60a6ee6",
+        "proofs/files.json": "60a2597ef5d59e7e27faa315a0767f6d7a739a5a911b7ed85ed0dc0a3450ff77",
+        "proofs/receipt.json": "4430c669d4f5ad6ed93d84eb8eb4ed924b149790d2f24e1f109ec5339d49462b",
+        "passages/manifest.json": "df6b2f54c7f9b02ff5fd3fe8c3dd8833b181420c22455d5ae37d17cdd329b093",
+        "proofs/ordered.json": "a89f9fec507940c65afe407145c30c11c497d6946a02ef84943fa8ee27cc856b"
+      },
+      "model_files": {
+        "README.md": "9db08f1501c4a13086c6cc0a215519c995a3a7b644c9af8b502f792a8ba3e24c",
+        "client/ORIGIN.json": "b6b83b104b309dda6b3d85daed38c52ad3b3f960406cac8e5afa945ec2039264",
+        "examples/lean-check.json": "c4452490df43cbe8043be06be3ee7ab358df5c959d40c9f4573ad094ad6c075e"
+      },
+      "training": {
+        "arm": "all-single-128-mix-03",
+        "weights": "64612ac1c14a7aa34ebcc044553ab469848dbd5cb75a930a4207ef001f09e401",
+        "updates": 640,
+        "all_matched": true,
+        "examples": 8192
+      }
+    },
+    "chains": {
+      "lean": {
+        "rows": 88171,
+        "elapsed": 489.2788311049808,
+        "axiom_reports": 220642,
+        "passed": true,
+        "meaning_selected": false
+      },
+      "counts": {
+        "alternatives": 147183,
+        "cycle_without_relation": 1082,
+        "declarations": 88171,
+        "forward_exact": 85570,
+        "origin:prediction": 85570,
+        "origin:rule": 2601,
+        "reverse_exact": 87179,
+        "scope_mismatch": 990,
+        "sites": 132464,
+        "through_lean": 86498,
+        "through_prose": 85416,
+        "window_products": 214028
+      },
+      "proof_files": {
+        "README.md": "0dba4f03193e2409945fbceba36974302953b9a93031f3f8abe301871e8cbf09",
+        "proofs/files.json": "8b12e5a299fa842544e225a65054a1e8f5e835f7c582e0318581e46065b8af10",
+        "proofs/receipt.json": "0aae9acaad770d75d2c6665f3c7cc1b1f4ba1f290164f94995a18c9fd7d2042b",
+        "passages/manifest.json": "be07470456383eb55a1ee6263f2fa1edf70a58d2777844a1d6b008bd51dbe8b9",
+        "proofs/ordered.json": "f335299240c0bc8d246b8eb1cd0ac7c1e36b896b4c46bce1375108917c3b9e01"
+      },
+      "model_files": {
+        "README.md": "c791d3201858a7fbe67b5aabbdcacd6e8a50f153c492dd619eb66f4a2aaf3bdc",
+        "client/ORIGIN.json": "40b3de7eddae00fec953fb8aeb064fef4a18a95317b104645fe37b4886b1bcbe",
+        "examples/lean-check.json": "6a1bb75c62c5ca521efb5f143c47ffb96c9481ce6cf3c4505133b1215e8299a3"
+      },
+      "updates": {
+        "short": {
+          "steps": 384,
+          "weights": "ee777196d7d08e957c7abd4eac690ea36ba77baaa48a443fd262214dcd1f4d84",
+          "checkpoint_matched": true
+        },
+        "windows-2": {
+          "steps": 640,
+          "weights": "1886247b5de633c07b79aebf058ce53a06897352fb978705093039fb0a349e12",
+          "checkpoint_matched": true
+        },
+        "windows-3": {
+          "steps": 640,
+          "weights": "7ee409c443907f0327ab079e3d9922b2a02148d9e6d503034347f2e9e2bc88c7",
+          "checkpoint_matched": true
+        }
+      },
+      "windows": {
+        "both": 85898,
+        "changed": 0,
+        "cycle_without_relation": 1143,
+        "decode:generated": 88119,
+        "decode:tile_incomplete": 2,
+        "decode:tile_invalid": 50,
+        "forward": 85909,
+        "rechecks": 1,
+        "reverse": 88119,
+        "rows": 88171,
+        "status:different_force": 39,
+        "status:match": 85909,
+        "status:open_force": 79,
+        "status:supported": 1028,
+        "status:tile_incomplete": 92,
+        "status:tile_invalid": 1024,
+        "through_lean": 87041,
+        "through_prose": 85898
+      },
+      "observations_sha256": "423a79ae990e291e96e685550c98e56cdac05d861c4955ba3ab41d2fcff366b2",
+      "direct_rechecks_sha256": "094fe890f2fb224bc95e401ea3b02dd95b96d72a7c05011343cfb9bc69d2a2bf",
+      "historical_counts_matched": false,
+      "historical_outcomes_matched": true,
+      "historical_difference": "One scalar recheck preserved the forward output. The original wrapper dropped its flag.",
+      "artifacts": {
+        "selection.json": "8a422b4da0dc5a026ced5f82a28b34f778258f96952a99a065786ffd237b5cf4",
+        "examples/training.json": "520fbfa336e430dab7292186d45c6e343572f02377e18269e179662f86fd1b79",
+        "scoring-v2/indexes.json": "d5a27bc65640cba3427ddc6f4149731d13df98c80e1792dfa9e4964540103865",
+        "scoring-v2/train-scalar.json": "094fe890f2fb224bc95e401ea3b02dd95b96d72a7c05011343cfb9bc69d2a2bf",
+        "scoring-v2/development.json": "77bf55a9f3b693fb9d722261f745dcd74f8fbcc05bc541cb49ab4b70534afd39",
+        "scoring-v2/diagnostic.json": "30d7268e5f12047427334d1f6a0964eee0def22f1a2c90f55787233830718d41",
+        "scoring-v2/first-replay.json": "a146a34165536f884cc177bfc3738d93a4a1c2569609eb7a981d6fab00ce0efd",
+        "scoring-v2/ORIGIN.json": "1fb7b81e7e1a0eb8d0b7644f4a6c894dc1b4d056225d9704b4f60548c9498819"
+      }
+    },
+    "models_promoted": false,
+    "legal_meaning_verified": false,
+    "formalized": false
+  },
   "paired_cuda_v1": {
     "anonymous": [
       {

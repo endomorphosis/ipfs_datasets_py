@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Generate Lean on CUDA and reconstruct the wording](docs/guides/uscode_source_coordinates.md#preserve-the-boundaries-of-adjacent-modal-cues) for single cues and modal sequences. The public examples include the wrong readings that still reconstruct every word.
+
 [Preserve a space before a final period](docs/guides/uscode_source_coordinates.md#preserving-a-space-before-a-final-period) when decoding a literal span. The [proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ef720c5604bac2876afbeff31a3b5fcc167977f0/experiments/20261219-ipfs-uscode-period-proofs-v1) includes both punctuation choices, refusal records and an offline verifier.
 
 [Review a second “may” inside a copied phrase](docs/guides/uscode_source_coordinates.md#reviewing-an-embedded-may) with the existing decoder, compare the proposed readings in Lean and look up the original span in `ipfs_uscode`. In a local test, 102 incorrect readings copied the text exactly. Check the field boundaries and the proposed modality before crediting a reconstruction.

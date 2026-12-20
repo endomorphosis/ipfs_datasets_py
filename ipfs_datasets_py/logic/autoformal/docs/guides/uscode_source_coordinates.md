@@ -1035,6 +1035,49 @@ the nine subject-dependent answers. An anonymous download of all
 running Lean. This adds no coverage and leaves interpretation open.
 See `public_group_build_v9` for the file commitments and toolchain.
 
+## Preserve the boundaries of adjacent modal cues
+
+Start with the [one-cue model](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/42bbdeab90cc3b5e15667f6dcdb1618b0d83893f/releases/uslm-119-102-files-v1/single-modal/v1/README.md)
+and its [source proofs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/ffe784c4d07d2717d416ba535eccda1592d67251/releases/uslm-119-102-files-v1/single-modal/v1/README.md)
+or the [windowed model](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/56bda89e9a0740caf26c352b50549b0defde738b/releases/uslm-119-102-files-v1/chains/v1/README.md)
+and its [five-index reader](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/63c5a26d951af155faa5073185057a0c1d55480b/releases/uslm-119-102-files-v1/chains/v1/README.md).
+These downloads contain the pinned CUDA clients, training pairs,
+JSON tensor files and plain Lean. Use the model and data from the same
+guide. The scorer needs the small `scoring-v2` update documented there.
+
+For a quick check, run the installation and example retrieval in the
+windowed guide. Keep the same shell and use fresh output paths.
+
+```bash
+run_chain encode --input-file original.txt --lean-out Window.lean > generated.json
+run_chain decode --input-file Window.lean > recovered.json
+cmp Window.lean original.lean
+lean Window.lean
+```
+
+The example contains five cues. The reader takes the member, block
+and normalized offset `usc02.xml:6356:0` and JSONL record 1188. The
+original predictor changed the text and a rule supplied the stored term.
+The updated predictor reproduces the same term on this training example.
+The declaration typechecks by itself. The [conditional proof](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/63c5a26d951af155faa5073185057a0c1d55480b/releases/uslm-119-102-files-v1/chains/v1/proofs/lean/USCodeScopeChain0003.lean#L2177)
+requires the source library. It retains both prohibition and required
+omission at the fifth cue. It leaves interpretation and applicability open.
+
+| Indexed source | Distinct additional parts |
+| --- | ---: |
+| Base | 459,032 |
+| Printed references | 9,000 |
+| Finite clauses | 13,484 |
+| Single cues | 99,921 |
+| Adjacent cue candidates | 88,171 |
+
+The [address inventory](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/56bda89e9a0740caf26c352b50549b0defde738b/releases/uslm-119-102-files-v1/chains/v1/metrics/addresses.json)
+finds 669,608 parts with a retrievable term among 771,908 nonblank
+parts. Another 84,723 have earlier records only and 17,577 remain
+open. Count each source address once, even when several readings
+survive. The [CUDA comparison](../TRAINING_HISTORY.md#modal-reconstruction-on-cuda)
+records failures separately from rule recoveries.
+
 ## Run paired decoders on CUDA
 
 [Run text → Lean → text](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/8a4da30e40c2d03beb8bc2da74c4c8da8be44eb1/releases/uslm-119-102-files-v1/unified/v6/README.md) or [train all 18 profiles and verify

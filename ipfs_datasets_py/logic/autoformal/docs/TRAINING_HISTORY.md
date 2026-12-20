@@ -1,5 +1,34 @@
 # Training and experiment history
 
+## Modal reconstruction on CUDA
+
+The [single-cue study](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/42bbdeab90cc3b5e15667f6dcdb1618b0d83893f/releases/uslm-119-102-files-v1/single-modal/v1/README.md)
+and [windowed study](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/56bda89e9a0740caf26c352b50549b0defde738b/releases/uslm-119-102-files-v1/chains/v1/README.md)
+use different exposed U.S. Code collections. Compare the two chain
+rows on the same addresses. All three rows compare free generation
+against source-derived candidates. The reverse leg gets a fresh copy
+table from the term alone.
+
+| Decoder | Parts | Text → Lean | Lean → text | Both | Correct wording through an incorrect term |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single cue | 99,921 | 99,915 | 99,921 | 99,915 | 5 |
+| Chain parent | 88,171 | 85,570 | 87,179 | 85,416 | 1,082 |
+| Chain windows | 88,171 | 85,909 | 88,119 | 85,898 | 1,143 |
+
+The two releases retain six and 2,601 rule recoveries respectively.
+The chain score excludes 4,162 unresolved candidates. On a synthetic
+control, an exact cycle hid a missing subject. The updated chain
+decoder gains 482 pairs while adding 61 misleading cycles. Recheck
+the bearer and action boundaries even when the words match.
+
+The selected single update replayed 640 steps. The chain replay
+reproduced the three JSON checkpoints in 384, 640 and 640 steps.
+The chain updates used paired reconstruction. Proof strategy ranking
+was a separate experiment. The newer scorer retained one scalar
+recheck omitted by the historical wrapper. The prediction stayed
+unchanged. The public CUDA rerun matched the instrumented commitment
+and all original outcome counts. Keep the initial count discrepancy.
+
 ## Renumbering copied words
 
 The CPU finite decoder assigns words and phrases copy IDs from a
