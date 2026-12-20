@@ -15725,3 +15725,42 @@ statutory meaning and checked corpus eligibility remain pending.
 
 The [LIR-02 qualification](/home/barberb/lift_coding/workspace/power-loss-recovery-20261216/phase2-direct-official-region-d09-jvY6PU5c/CLOSED-private-Title10-direct-official-region-d09-v2.json) is indexed as
 legalir-direct-official-markup-region-20261220.
+
+### Admit an explicit CUDA SmolLM2 V5 fit
+
+The durable validation owner accepts `owned-validation-ordinary-scratch-cuda/v1`
+as an explicit V5 scratch profile. The selected physical GPU UUID and PCI bus
+ID, GPU memory allowance and unified-memory allowance bind to the actual native
+lease and attached child. The child rechecks that lease before numerical work.
+The parent samples the selected GPU's allocations across the birth-verified
+process tree, excludes unrelated peers, and holds the original run open through
+cleanup. Positive CUDA residency and the existing output checks are required for
+successful sealing. NVML accounting is sampled. The allocator cap applies to
+the selected process's PyTorch allocator.
+
+The V5 worker profile `builtin-smollm2-135m-bfloat16-adamw-cuda/v1` keeps the
+complete typed TRAIN records and the existing 512 MiB model and 520 MiB optimizer
+state ceilings. It verifies one visible physical GPU with native BF16 support,
+checks the open CUDA budget and allocator before model materialization, and
+requires BF16 parameters and FP32 rotary values on the selected device. Its
+paired state binds the physical device, CUDA runtime, model, optimizer, and both
+RNG states. The normal training entry preserves the exact device UUID of the
+loaded V5 job. Its loader reports the replayed TRAIN record count and digest so
+the one-step caller can check them before updating weights.
+
+Local qualification covered 33 worker controls, 35 CUDA ownership controls,
+65 CPU binding controls and 32 ordinary V5 lifecycle controls. In an additional
+broader lifecycle run, the first teardown error reproduced on the unchanged
+base. The full additional run reached its deadline. The pristine importer
+preparation checks the exact recipe, Transformers configuration and tokenizer
+before weight access. A real SmolLM2 run still needs an admitted CUDA runtime
+with the frozen Transformers 5.19.0 configuration, a new CUDA pristine pair,
+and a numerical update and restore receipt. Existing CPU evaluator results
+and the separate compact-decoder GPU results retain their original scopes.
+
+A separately admitted model-free check ran a synchronized BF16 matrix multiply
+on the selected GB10 using Torch 2.13.0+cu130. The physical UUID and allocator
+readback matched, both allocator counters returned to zero, and the lease
+closed. This qualifies that hardware/runtime operation. The SmolLM2 import
+and fit still require the verified combination of this CUDA runtime and the
+Transformers/tokenizers packages that reproduce the frozen configuration.

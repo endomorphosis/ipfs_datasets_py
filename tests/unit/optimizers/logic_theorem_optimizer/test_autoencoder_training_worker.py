@@ -5844,7 +5844,8 @@ def test_reviewed_smollm2_optimizer_envelope_requires_pinned_v5_assets(tmp_path)
         worker._require_reviewed_smollm2_optimizer_assets(spec, identity, *selected)
 
 
-def test_reviewed_smollm2_optimizer_state_ceiling_does_not_expand_model_ceiling():
+@pytest.mark.parametrize("cuda", [False, True])
+def test_reviewed_smollm2_optimizer_state_ceiling_does_not_expand_model_ceiling(cuda):
     from types import SimpleNamespace
 
     class AdamW:
@@ -5867,12 +5868,127 @@ def test_reviewed_smollm2_optimizer_state_ceiling_does_not_expand_model_ceiling(
     backend._optimizer_state_profile = None
     assert backend._checkpoint_byte_limit(optimizer=True) == model_limit
 
-    backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+    backend._optimizer_state_profile = (worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE if cuda
+                                        else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE)
+    if cuda:
+        with pytest.raises(worker.TrainingJobValidationError, match="exact pretrained SmolLM2 profile"):
+            backend._checkpoint_byte_limit(optimizer=True)
+        param.device = SimpleNamespace(type="cuda", index=0)
     assert backend._checkpoint_byte_limit() == model_limit == 536_870_912
     assert model_limit < 2 * 2 * param.numel() < backend._checkpoint_byte_limit(optimizer=True) == 545_259_520
+    if cuda:
+        param.device.index = 1
+        with pytest.raises(worker.TrainingJobValidationError, match="exact pretrained SmolLM2 profile"):
+            backend._checkpoint_byte_limit(optimizer=True)
+        param.device.index = 0
     param.dtype = "fp32"
     with pytest.raises(worker.TrainingJobValidationError, match="exact pretrained SmolLM2 profile"):
         backend._checkpoint_byte_limit(optimizer=True)
+
+
+@pytest.mark.parametrize("change", [None, "cpu_build", "visibility", "multiple_devices",
+                                    "wrong_device", "emulated_bf16"])
+def test_reviewed_smollm2_cuda_device_checks_actual_uuid_and_native_bf16(monkeypatch, change):
+    from types import SimpleNamespace
+
+    selected = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+    properties = SimpleNamespace(uuid=selected.removeprefix("GPU-"), major=12, minor=1)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0" if change == "visibility" else selected)
+    if change == "wrong_device":
+        properties.uuid = "12345678-89ab-cdef-0123-456789abcdef"
+
+    def native_bf16(*, including_emulation):
+        assert including_emulation is False
+        return change != "emulated_bf16"
+
+    def get_properties(device):
+        assert device == 0
+        return properties
+
+    torch = SimpleNamespace(version=SimpleNamespace(cuda=None if change == "cpu_build" else "13.0"),
+        cuda=SimpleNamespace(is_available=lambda: True, device_count=lambda: 2 if change == "multiple_devices" else 1,
+            get_device_properties=get_properties, is_bf16_supported=native_bf16))
+    if change is None:
+        assert worker._reviewed_smollm2_cuda_device(torch, selected) == {
+            "uuid": selected, "compute_capability": [12, 1], "runtime_version": "13.0"}
+    else:
+        with pytest.raises(worker.TrainingJobValidationError, match="CUDA|BF16"):
+            worker._reviewed_smollm2_cuda_device(torch, selected)
+
+
+def test_reviewed_smollm2_cuda_loader_rejects_missing_budget_before_artifacts(tmp_path):
+    spec = object.__new__(worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec)
+    recipe, config, tokenizer, license_ref, model, optimizer = (
+        worker.CheckpointArtifact(str(tmp_path / name), "1" * 64, 1)
+        for name in ("recipe", "config", "tokenizer", "license", "model", "optimizer"))
+    for name, value in {"backend_artifacts": (recipe, config), "tokenizer_artifact": tokenizer,
+                        "license_artifact": license_ref, "base_model_checkpoint": model,
+                        "base_optimizer_checkpoint": optimizer, "expected_source_sha256": {},
+                        "expected_admission_inputs_sha256": "1" * 64,
+                        "backend_identity": {"target_codec": "complete-reviewed-norm-json/v2"}}.items():
+        object.__setattr__(spec, name, value)
+
+    def unused():
+        pytest.fail("missing CUDA budget must stop before artifact and live policy access")
+
+    with pytest.raises(worker.TrainingJobValidationError, match="explicit resident CUDA budget and GPU UUID"):
+        worker.load_local_reviewed_source_bound_decoder_runtime_v5(spec=spec, registry=None,
+            current_admission_provider=unused, current_bound_component_inputs_provider=unused,
+            execution_guard=unused, asset_policy_guard=unused, recipe_artifact=recipe, model_config_artifact=config,
+            max_model_bytes=1, runtime_profile=worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,
+            cuda_device_uuid="GPU-01234567-89ab-cdef-0123-456789abcdef")
+
+
+def test_reviewed_smollm2_cuda_admission_requires_open_budget_before_device_queries(tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import (
+        CudaDeviceBudget, LegacySpanResourceError,
+    )
+
+    budget = CudaDeviceBudget(tmp_path, device=0, budget_bytes=1024, safety_bytes=1024)
+    with pytest.raises(LegacySpanResourceError, match="CUDA budget is not owned"):
+        worker._admit_reviewed_smollm2_cuda_device(
+            object(), budget, "GPU-01234567-89ab-cdef-0123-456789abcdef")
+
+
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("cuda", None), ("cpu", None), ("crossed_job", "exact V5 loader scope"),
+    ("missing_uuid", "selected GPU UUID"), ("changed_visibility", "managed SmolLM2 CUDA device selection changed"),
+])
+def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(monkeypatch, case, diagnostic):
+    uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+    offered = "1" if case == "changed_visibility" else uuid
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", offered)
+    spec_type = worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec
+    spec = object.__new__(spec_type)
+    monkeypatch.setattr(spec_type, "canonical_sha256", property(lambda _: "1" * 64))
+    cuda = case != "cpu"
+    profile = (worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE if cuda
+               else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE)
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend._optimizer_state_profile = profile
+    backend._cuda_device_uuid = None if case == "missing_uuid" else uuid
+    runtime = object.__new__(worker.ReviewedDecoderRuntime)
+    events = []
+    object.__setattr__(runtime, "backend", backend)
+    object.__setattr__(runtime, "_loaded_optimizer_state_scope",
+                       (profile, ("2" if case == "crossed_job" else "1") * 64))
+    object.__setattr__(runtime, "execution_guard", lambda: events.append("guard"))
+
+    def execute(active_spec, _trainer, _job_file_sha, _resources, **options):
+        assert active_spec is spec and options["reviewed_runtime"] is runtime
+        assert os.environ["CUDA_VISIBLE_DEVICES"] == (uuid if cuda else "")
+        events.append("dispatch")
+        return {"dispatched": True}
+
+    monkeypatch.setattr(worker, "_execute", execute)
+    if diagnostic:
+        with pytest.raises(worker.TrainingJobValidationError, match=diagnostic):
+            worker.execute_training_job(spec, reviewed_runtime=runtime)
+        assert "dispatch" not in events
+    else:
+        assert worker.execute_training_job(spec, reviewed_runtime=runtime) == {"dispatched": True}
+        assert events == (["guard", "dispatch"] if cuda else ["dispatch"])
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == offered
 
 
 def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source_bound_inputs(tmp_path, monkeypatch):
