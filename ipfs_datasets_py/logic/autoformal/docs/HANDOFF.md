@@ -15627,3 +15627,20 @@ retention cases gave 12 passes and the same two failures before and after.
 Both failing fixtures supply conflicting decoded text for identical saved
 token IDs and are refused by the existing consistency check. These reports
 describe checked fictional observations, without a new model run.
+
+### 2026-12-20 — Retained corpus replay binds the upstream preservation project
+
+The existing ordinary and grouped retained corpus paths now require the
+saved upstream Lean project manifest to match the independently rebuilt
+preservation project. They also require the retained realization and
+compiler receipt to agree on that manifest. This comparison uses the
+canonical corpus byte format and keeps the existing archive limits.
+
+An ordinary retained replay control reopened signed fictional source, IR,
+graph and current-review inputs. The baseline accepted a different nested
+project commitment. The corrected owner refuses it and preserves matching
+archives. All six selected controls passed against the exact composed
+decoder epoch, including the four existing proof-profile checks and the
+retained receipt/realization check. Earlier fixture rejections and baseline
+outcomes remain archived. The worksheet still awaits independent statutory
+responses and governing-edition selection.

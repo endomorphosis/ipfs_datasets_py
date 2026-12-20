@@ -42518,6 +42518,17 @@
       "required_for_catalog_check": false,
       "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
       "scope": "Recorded held-out token exposure and full-cohort payload facet denominators. Fictional saved evidence."
+    },
+    {
+      "evidence_ordinal": 771,
+      "id": "legalir-retained-upstream-project-20261219",
+      "path": "/home/barberb/codex-recovery/2026-12-16/reviewed-compact-decoder-v5-worker-PGWMJMjn/phase2-upstream-replay-publication/legalir-retained-upstream-project-20261219.json",
+      "observed_bytes": 3479,
+      "observed_sha256": "737c3ac423150bbb7219785bcb16f1272d361d63b53a27012b23659006477592",
+      "root": "artifact_workspace",
+      "required_for_catalog_check": false,
+      "status": "CLOSED_CONTROLLED_ENGINEERING_EVIDENCE_ONLY",
+      "scope": "Exact archived upstream preservation project compared with independently replayed project. Signed fictional source."
     }
   ]
 }
