@@ -16144,3 +16144,32 @@ cohort. A report with facet totals but without each prediction commitment
 refuses saved replay. Reports written before the extension remain supported.
 The dedicated benchmark and downstream software cohort passed 526 tests.
 These checks do not establish legal approval or model quality.
+
+### Close CUDA fit custody and join preservation and paired evidence
+
+The checked decoder loader now keeps the SmolLM2 model configuration and the
+original live CUDA budget scope bound to its training entry point. A loaded
+SmolLM2 pair requires that scope before numerical work and again before the
+optimizer update. The final check also refuses a success report if the live
+grant expired during the update. An update that already ran keeps its recorded
+progress. Closing and reopening the budget invalidates the old scope. CPU reconstruction and read-only inspection remain available. The
+shared resource ledger still names a replaced temporary directory. Its
+outstanding reservation total exceeds the observed free space, so managed
+training remains pending.
+
+The unary, relational, fixed-count, pointwise and definition-use preservation
+validators now check the regenerated project against the independently
+selected digest before returning it. Five regressions reproduced the mismatch
+and all 389 selected local software checks passed.
+
+The existing comparison reports can now show exactness on the same set of
+complete, structurally supported outputs from both arms. The saved SmolLM2
+replay covered nine edges over six zero-update panels. All edges kept all
+three held-out cases, with zero joint complete candidates. Conditional
+exactness remains unmeasured.
+
+A reviewed supersession or repeal link with a dated transition now takes a
+precedent out of the existing retrieval selection at its recorded effective
+boundary. Local controls cover both dates before, on and after the transition,
+with existing conservative handling for undated links. The cases use
+fictional records.

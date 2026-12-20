@@ -515,6 +515,6 @@ def validate_definition_use_preservation_v2(preparation, corpus_preparation, ass
         expected_corpus_preparation_sha256=expected_corpus_preparation_sha256,
         expected_assessment_file_sha256=expected_assessment_file_sha256,
         review_inputs=review_inputs, toolchain=toolchain)
-    _need(expected == preparation,
+    _need(expected == preparation and preparation_sha256(expected) == expected_preparation_sha256,
           "corpus preservation preparation differs from complete authoritative regeneration")
     return expected

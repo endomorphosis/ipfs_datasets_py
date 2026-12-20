@@ -6067,7 +6067,10 @@ def test_reviewed_smollm2_cuda_generation_requires_its_actual_loaded_scope(monke
     assert events == expected.get(case, [])
 
 
-def test_reviewed_smollm2_cuda_loader_rejects_missing_budget_before_artifacts(tmp_path):
+@pytest.mark.parametrize("closed_budget", [False, True])
+def test_reviewed_smollm2_cuda_loader_rejects_missing_budget_before_artifacts(tmp_path, closed_budget):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legacy_span_campaign_resources import CudaDeviceBudget
+
     spec = object.__new__(worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec)
     recipe, config, tokenizer, license_ref, model, optimizer = (
         worker.CheckpointArtifact(str(tmp_path / name), "1" * 64, 1)
@@ -6082,12 +6085,64 @@ def test_reviewed_smollm2_cuda_loader_rejects_missing_budget_before_artifacts(tm
     def unused():
         pytest.fail("missing CUDA budget must stop before artifact and live policy access")
 
-    with pytest.raises(worker.TrainingJobValidationError, match="explicit resident CUDA budget and GPU UUID"):
+    budget = CudaDeviceBudget(tmp_path) if closed_budget else None
+    diagnostic = "open owned CUDA budget" if closed_budget else "explicit resident CUDA budget and GPU UUID"
+    with pytest.raises(worker.TrainingJobValidationError, match=diagnostic):
         worker.load_local_reviewed_source_bound_decoder_runtime_v5(spec=spec, registry=None,
             current_admission_provider=unused, current_bound_component_inputs_provider=unused,
             execution_guard=unused, asset_policy_guard=unused, recipe_artifact=recipe, model_config_artifact=config,
             max_model_bytes=1, runtime_profile=worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,
-            cuda_device_uuid="GPU-01234567-89ab-cdef-0123-456789abcdef")
+            cuda_device_uuid="GPU-01234567-89ab-cdef-0123-456789abcdef", cuda_device_budget=budget)
+
+
+def test_reviewed_smollm2_cuda_loader_refuses_reentered_budget_before_asset_policy(tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legacy_span_campaign_resources as resources
+
+    uuid = "GPU-01234567-89ab-cdef-0123-456789abcdef"
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", uuid)
+    monkeypatch.setattr(resources, "cuda_memory_snapshot",
+        lambda _: dict(total_bytes=128, free_bytes=128, allocated_bytes=0, reserved_bytes=0))
+    names = ("recipe", "config", "tokenizer", "license", "model", "optimizer", "exposure", "contexts", "parent", "stage")
+    digests = (*worker._REVIEWED_SMOLLM2_135M_ASSET_DIGESTS, *("1" * 64 for _ in names[3:]))
+    recipe, config, tokenizer, license_ref, model, optimizer, exposure, contexts, parent, stage = [
+        worker.CheckpointArtifact(str(tmp_path / name), digest, 1)
+        for name, digest in zip(names, digests, strict=True)]
+    pins = dict.fromkeys(worker.REVIEWED_SOURCE_BOUND_DECODER_SOURCE_NAMES, "1" * 64)
+    identity = {"backend_id": "torch-complete-reviewed-decoder/v2:" + "1" * 64,
+                "implementation_sha256": pins["worker"], "pretrained": True,
+                "source_conditioned": True, "target_codec": "complete-reviewed-norm-json/v2",
+                "checkpoint_format": "torch-weights-only-complete-reviewed-state-pair/v2"}
+    spec_type = worker.ReviewedSourceBoundMixedDecoderTrainingJobSpec
+    spec = object.__new__(spec_type)
+    for name, value in {"backend_artifacts": (recipe, config), "tokenizer_artifact": tokenizer,
+                        "license_artifact": license_ref, "base_model_checkpoint": model,
+                        "base_optimizer_checkpoint": optimizer, "model_artifact": model,
+                        "exposure_artifact": exposure, "source_contexts_artifact": contexts,
+                        "parent_checkpoint_artifact": parent, "stage_artifact": stage,
+                        "expected_source_sha256": pins, "expected_admission_inputs_sha256": "1" * 64,
+                        "expected_bound_component_inputs_sha256": "1" * 64, "backend_identity": identity}.items():
+        object.__setattr__(spec, name, value)
+    monkeypatch.setattr(spec_type, "canonical_sha256", property(lambda _: "1" * 64))
+    monkeypatch.setattr(worker, "_reviewed_decoder_source_pins", lambda **_: pins)
+
+    def unused(*args):
+        pytest.fail("changed CUDA budget reached asset or admission policy")
+
+    with resources.CudaDeviceBudget(tmp_path, budget_bytes=16, safety_bytes=16) as budget:
+        original = budget.open_token
+
+        def reopen():
+            budget.close()
+            budget.__enter__()
+            assert original is not None and budget.open_token is not original
+
+        with pytest.raises(worker.TrainingJobValidationError, match="CUDA device or budget binding changed"):
+            worker.load_local_reviewed_source_bound_decoder_runtime_v5(spec=spec, registry=None,
+                current_admission_provider=unused, current_bound_component_inputs_provider=unused,
+                execution_guard=reopen, asset_policy_guard=unused, recipe_artifact=recipe,
+                model_config_artifact=config, max_model_bytes=1,
+                runtime_profile=worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE,
+                cuda_device_uuid=uuid, cuda_device_budget=budget)
 
 
 def test_reviewed_smollm2_cuda_admission_requires_open_budget_before_device_queries(tmp_path):
@@ -6154,14 +6209,101 @@ def test_reviewed_smollm2_training_public_entry_preserves_only_owned_cuda(tmp_pa
     assert os.environ["CUDA_VISIBLE_DEVICES"] == offered
 
 
-def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source_bound_inputs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("case", ["legacy_cpu", "cuda_without_loader", "cuda_revoked", "cuda_owned"])
+def test_reviewed_smollm2_direct_training_checks_the_live_loader_scope(case, monkeypatch):
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend._optimizer_state_profile = (worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        if case == "legacy_cpu" else worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE)
+    backend._optimizer_steps = 0
+    backend.training_conditioning_profile = None
+    backend.architecture = "causal_lm"
+    backend.model_profile = None
+    backend._loaded_smollm2_config = False
+    events = []
+
+    def check_live():
+        events.append("guard")
+        if case == "cuda_revoked":
+            raise worker.TrainingJobValidationError("selected CUDA grant is no longer current")
+
+    def begin_model_work():
+        events.append("model")
+        raise RuntimeError("model boundary")
+
+    backend._smollm2_execution_guard = check_live if case in {"cuda_revoked", "cuda_owned"} else None
+    monkeypatch.setattr(backend, "_torch", begin_model_work)
+    monkeypatch.setattr(backend, "_checkpoint_byte_limit", lambda *, optimizer: events.append("device"))
+    if case == "cuda_owned":
+        with pytest.raises(RuntimeError, match="model boundary"):
+            backend.train_batch([])
+        assert events == ["guard", "device", "model"]
+    else:
+        message = "selected CUDA grant is no longer current" if case == "cuda_revoked" else "SmolLM2 training requires"
+        with pytest.raises(worker.TrainingJobValidationError, match=message):
+            backend.train_batch([])
+        assert events == (["guard"] if case == "cuda_revoked" else [])
+
+
+def test_reviewed_smollm2_direct_training_rechecks_live_scope_before_update(monkeypatch):
+    _, backend, records = _torch_reviewed_backend_fixture()
+    configuration = backend._configuration()
+    backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+    checks = []
+
+    def guard():
+        checks.append(len(backend.model.calls))
+        if backend.model.calls:
+            raise worker.TrainingJobValidationError("selected CUDA grant expired during forward")
+
+    backend._smollm2_execution_guard = guard
+    monkeypatch.setattr(backend, "_configuration", lambda: configuration)
+    monkeypatch.setattr(backend, "_checkpoint_byte_limit", lambda *, optimizer: worker.MAX_CHECKPOINT_BYTES)
+    monkeypatch.setattr(backend.optimizer, "step", lambda: pytest.fail("expired CUDA grant reached optimizer step"))
+    with pytest.raises(worker.TrainingJobValidationError, match="selected CUDA grant expired during forward"):
+        backend.train_batch(records)
+    assert checks == [0, 1] and backend._optimizer_steps == 0 and not backend.optimizer.state
+
+
+def test_reviewed_smollm2_direct_training_refuses_success_after_grant_loss_in_update(monkeypatch):
+    _, backend, records = _torch_reviewed_backend_fixture()
+    configuration = backend._configuration()
+    backend._optimizer_state_profile = worker.REVIEWED_SMOLLM2_135M_CUDA_OPTIMIZER_PROFILE
+    completed_steps = []
+
+    def guard():
+        if completed_steps:
+            raise worker.TrainingJobValidationError("selected CUDA grant expired during update")
+
+    step = backend.optimizer.step
+
+    def step_then_revoke():
+        step()
+        completed_steps.append(True)
+
+    backend._smollm2_execution_guard = guard
+    monkeypatch.setattr(backend, "_configuration", lambda: configuration)
+    monkeypatch.setattr(backend, "_checkpoint_byte_limit", lambda *, optimizer: worker.MAX_CHECKPOINT_BYTES)
+    monkeypatch.setattr(backend.optimizer, "step", step_then_revoke)
+    with pytest.raises(worker.TrainingJobValidationError, match="selected CUDA grant expired during update"):
+        backend.train_batch(records)
+    assert completed_steps == [True] and backend._optimizer_steps == 1
+
+
+@pytest.mark.parametrize("smollm2_config", [False, True])
+def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source_bound_inputs(tmp_path, monkeypatch, smollm2_config):
     from collections import Counter
 
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
 
+    train_batch = worker.TorchReviewedDecoderBackend.train_batch
     maximum = 4096
     fixture = _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch,
         model_limit=maximum, job_limit=maximum, compact_tokenizer=True)
+    if smollm2_config:
+        # Select the tiny fixture's config for this model-identity control
+        # so the actual generic loader and exact restored pair can be tested.
+        monkeypatch.setattr(worker, "_REVIEWED_SMOLLM2_135M_CONFIG_SHA256",
+                            fixture.load_options["model_config_artifact"].sha256)
     data, local = fixture.data, fixture.local
     source_checks = Counter()
 
@@ -6183,6 +6325,9 @@ def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source
     runtime, receipt = worker.load_local_reviewed_source_bound_decoder_runtime_v5(**fixture.load_options)
     assert source_checks == {"full": 1, "current_review": 15, "intermediate": 15, "readback": 29}
     assert type(runtime.backend) is worker.TorchReviewedDecoderBackend and runtime.backend is not local.backend
+    if smollm2_config:
+        with pytest.raises(worker.TrainingJobValidationError, match="SmolLM2 training requires"):
+            train_batch(runtime.backend, [])
     assert runtime.backend.restored_checkpoint_matches(local.checkpoint["model_state"], local.checkpoint["optimizer_state"])
     assert local.torch.equal(local.torch.get_rng_state(), local.pair_rng)
     assert not runtime.backend.optimizer.state

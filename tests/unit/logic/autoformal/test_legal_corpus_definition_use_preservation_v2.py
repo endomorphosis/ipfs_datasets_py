@@ -198,7 +198,8 @@ def test_all_four_roles_target_exact_original_modules_under_one_interpretation(f
 @pytest.mark.parametrize("status", ["pending", "rejected", "stale_dependency"])
 def test_source_review_outcome_remains_separate_from_prepared_kernel_obligations(base, status):
     original, _ = base
-    signed = deepcopy(original["signed"])
+    original_signed = original["signed"]
+    signed = _FIXTURE.copy_signed_case(original_signed, original_signed)
     if status == "pending":
         signed["registry"]["mode"] = signed["policy"]["mode"] = "unavailable"
         signed["registry"]["keys"] = []
@@ -237,7 +238,7 @@ def test_independent_commitments_and_toolchain_refuse_before_owners(base, field,
 @pytest.mark.parametrize("damage", ["raw_html", "review", "dependency", "component", "assessment"])
 def test_full_original_source_review_and_dependency_inputs_are_replayed(base, damage):
     original, _ = base
-    data = deepcopy(original)
+    data = _FIXTURE.copy_signed_case(original, original["signed"])
     inputs = data["review_inputs"]
     if damage == "raw_html":
         source = inputs["use_inputs"]["donor_evidence_inputs"]["candidate_inputs"]
@@ -285,7 +286,7 @@ def test_resealed_complete_project_cannot_retarget_original_or_preservation_obli
 @pytest.mark.parametrize("damage", ["mutable_assessment", "oversize_assessment", "duplicate_assessment", "nonfinite_assessment", "extra_review_field"])
 def test_bounded_closed_transport_refuses_before_lazy_operation_imports(base, damage):
     original, _ = base
-    data = deepcopy(original)
+    data = _FIXTURE.copy_signed_case(original, original["signed"])
     if damage == "mutable_assessment": data["assessment_raw"] = bytearray(data["assessment_raw"])
     elif damage == "oversize_assessment": data["assessment_raw"] = b" " * (1024**2 + 1)
     elif damage == "duplicate_assessment": data["assessment_raw"] = b'{"schema":"a","schema":"b"}'
@@ -325,3 +326,25 @@ def test_warm_preservation_cache_rechecks_non_direct_native_producer(base, monke
         prepare(data)
     assert observed
     assert type(prepared) is owner.DefinitionUsePreservationPreparation
+
+
+def test_definition_use_validation_keeps_the_independently_selected_project_pin(base, monkeypatch):
+    _, original = base
+    offered = replace(original)
+    independent_pin = owner.preparation_sha256(offered)
+    alternate = original_data("tdfol")
+    replacement = prepare(alternate)
+    assert owner.preparation_sha256(replacement) != independent_pin
+    prepare_project = owner.prepare_definition_use_preservation_v2
+
+    def replay_then_update_offered_project(*args, **kwargs):
+        replayed = prepare_project(*args, **kwargs)
+        assert replayed == replacement
+        object.__setattr__(offered, "manifest_json", replayed.manifest_json)
+        object.__setattr__(offered, "files", replayed.files)
+        return replayed
+
+    monkeypatch.setattr(owner, "prepare_definition_use_preservation_v2", replay_then_update_offered_project)
+    with pytest.raises(ValueError, match="corpus preservation preparation differs from complete authoritative regeneration"):
+        validate(alternate, offered, expected_preparation_sha256=independent_pin)
+    assert offered == replacement
