@@ -1,5 +1,18 @@
 # Current handoff
 
+## Check naming clauses through frame logic and TDFOL
+
+[The Lean naming grammar](guides/uscode_source_coordinates.md#distinguish-naming-from-knowledge)
+recovered 28 normalized blocks from their N1 terms. One block with
+additional context and reference flags stayed out of generation.
+Four generated modules covering 27 candidates compiled under Lean
+4.34.1. All 243 named declarations had empty axiom reports. Per example,
+both inversion and the frame theorem quantify over four possible readings.
+The three full builds on the combined 0.5.0 library each checked 1,239
+declarations. The original source flags remain open. No legal choice, proof reward or eligibility
+follows from matching text. Preserve this separation when comparing
+a learned choice of construction with a deterministic parser.
+
 [Keep competing readings visible](guides/uscode_source_coordinates.md#keep-competing-readings-visible) when handing a clause to a reviewer. In IPFSLogic 0.5 the Lean decoder can find two exact text inverses with different grammar tags. Preserve both and the source context. Use `Bilateral.closedCycle` for the narrower case where both untagged directions are unique in this two-grammar library. `Collective` and `TemporalNorm` record the additional facts needed to propagate knowledge or a duty. `USCode.Intervention` checks before and after moves against the same ordered, proof-bound examples. A successful edit on a training occurrence supplies no evidence of an improvement elsewhere.
 
 ## Recover a mental condition from a DCEC expression
