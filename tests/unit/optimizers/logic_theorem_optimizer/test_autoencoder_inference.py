@@ -9440,18 +9440,39 @@ def test_reviewed_generation_tokenizer_preserves_scoped_recipe_versions(tmp_path
             inference._reviewed_generation_tokenizer(assets, expected, scope=scope)
 
 
-def _v12_incremental_t5_policy():
+def _v12_incremental_t5_policy(generation_profile="builtin-compact-t5-incremental/v1"):
     return {"schema": "reviewed-compact-t5-generation-policy/v1",
-            "generation_profile": "builtin-compact-t5-incremental/v1",
+            "generation_profile": generation_profile,
             "conditioning_profile": "raw-source-bos/v1", "max_generation_seconds": None}
 
 
-@pytest.mark.parametrize("case", ["t5", "gpt2", "cpu", "bad_conditioning", "extra", "row_time"])
-def test_v12_incremental_t5_request_binds_only_compact_cuda_t5(tmp_path, case):
+_V12_INCREMENTAL_T5_PROFILES = (
+    "builtin-compact-t5-incremental/v1",
+    "builtin-compact-t5-batched-incremental/v1",
+)
+
+
+@pytest.mark.parametrize("generation_profile", _V12_INCREMENTAL_T5_PROFILES, ids=("single", "batched"))
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("t5", None),
+    ("gpt2", "T5.*recipe"),
+    ("cpu", "explicit V12 CUDA request"),
+    ("v7", "generation policy version differs from request profile"),
+    ("codec", "CUDA requires the compact source-context objective"),
+    ("bad_conditioning", "closed compact T5 generation policy"),
+    ("extra", "closed compact T5 generation policy"),
+    ("row_time", "closed compact T5 generation policy"),
+])
+def test_v12_incremental_t5_request_binds_only_compact_cuda_t5(tmp_path, generation_profile, case, diagnostic):
     fixture = _compact_v12_cuda_request_fixture(tmp_path, model_type="gpt2" if case == "gpt2" else "t5")
-    policy = _v12_incremental_t5_policy()
+    policy = _v12_incremental_t5_policy(generation_profile)
     if case == "cpu":
         fixture.request["runtime_profile"] = "builtin-t5-gpt2-float32/v1"
+    elif case == "v7":
+        fixture.request.update(schema="reviewed-source-evaluation-request/v7", runtime_profile="builtin-llama-bfloat16/v1")
+        fixture.request.pop("source_bound_replay")
+    elif case == "codec":
+        fixture.request["backend_identity"]["target_codec"] = "complete-reviewed-norm-json/v2"
     elif case == "bad_conditioning":
         policy["conditioning_profile"] = "chatml-complete-legal-ir/v1"
     elif case == "extra":
@@ -9460,20 +9481,27 @@ def test_v12_incremental_t5_request_binds_only_compact_cuda_t5(tmp_path, case):
         policy["max_generation_seconds"] = 1
     fixture.request["generation_policy"] = policy
     artifact = fixture.write_request()
-    if case == "t5":
+    if diagnostic is None:
         assert inference._read_reviewed_evaluation_request(artifact)[2] == fixture.request
     else:
-        with pytest.raises(ValueError, match="incremental T5|compact T5"):
+        with pytest.raises(ValueError, match=diagnostic):
             inference._read_reviewed_evaluation_request(artifact)
+    assert not Path(fixture.request["output_directory"]).exists()
 
 
-def test_v12_incremental_t5_parent_binds_producer_policy_but_preserves_load_policy(tmp_path):
+@pytest.mark.parametrize("generation_profile", _V12_INCREMENTAL_T5_PROFILES, ids=("single", "batched"))
+def test_v12_incremental_t5_parent_binds_producer_policy_but_preserves_load_policy(tmp_path, generation_profile):
     fixture = _compact_v12_cuda_request_fixture(tmp_path)
     load, old_producer = _compact_v12_cuda_policies(fixture)
-    fixture.request["generation_policy"] = _v12_incremental_t5_policy()
+    fixture.request["generation_policy"] = _v12_incremental_t5_policy(generation_profile)
     _, producer = _compact_v12_cuda_policies(fixture)
     for policy in (load, producer):
         inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
-    for policy in (old_producer, dict(load, generation_policy=fixture.request["generation_policy"])):
+    other_profile, = (profile for profile in _V12_INCREMENTAL_T5_PROFILES if profile != generation_profile)
+    for policy in (
+        old_producer,
+        dict(load, generation_policy=fixture.request["generation_policy"]),
+        dict(producer, generation_policy=_v12_incremental_t5_policy(other_profile)),
+    ):
         with pytest.raises(ValueError, match="asset policy differs"):
             inference._check_source_bound_asset_policy(fixture.request, fixture.spec, policy)
