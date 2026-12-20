@@ -45,3 +45,4 @@ import IPFSLogic.USCode.Credit
 import IPFSLogic.USCode.Choice
 import IPFSLogic.USCode.Reward
 import IPFSLogic.USCode.DefinitionRollout
+import IPFSLogic.USCode.DefinitionUse
