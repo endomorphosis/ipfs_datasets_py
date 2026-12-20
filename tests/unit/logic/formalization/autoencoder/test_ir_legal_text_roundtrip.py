@@ -1550,6 +1550,9 @@ def test_civil_deadline_roundtrip_distinguishes_opposite_unit_reference():
 
 
 @pytest.mark.parametrize("with_effective_window", [False, True], ids=["deadline", "effective-window"])
+@pytest.mark.parametrize(("unit", "cutoff"), [
+    ("calendar", "2024-05-26"), ("business", "2024-05-29"),
+])
 @pytest.mark.parametrize(("reference_limit", "candidate_limit"), [
     ("within", "within"),
     ("less than", "less than"),
@@ -1557,7 +1560,7 @@ def test_civil_deadline_roundtrip_distinguishes_opposite_unit_reference():
     ("within", "less than"),
 ])
 def test_civil_deadline_roundtrip_separates_the_cutoff_date_from_its_boundary(
-        with_effective_window, reference_limit, candidate_limit):
+        with_effective_window, unit, cutoff, reference_limit, candidate_limit):
     from datetime import date
 
     from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
@@ -1568,7 +1571,7 @@ def test_civil_deadline_roundtrip_separates_the_cutoff_date_from_its_boundary(
     def text(limit):
         window = "effective through 2024-05-28; " if with_effective_window else ""
         return ('Norm: "Agency" must "file" "report". Temporal: '
-                + window + f'{limit} 2 calendar days after event "notice".')
+                + window + f'{limit} 2 {unit} days after event "notice".')
 
     if with_effective_window:
         profile = EFFECTIVE_DATE_PROSE_PROFILE
@@ -1580,16 +1583,18 @@ def test_civil_deadline_roundtrip_separates_the_cutoff_date_from_its_boundary(
         context = {}
     reference = compile_extended(text(reference_limit), profile=profile)
     assert reference is not None
-    report = score(reference, text(candidate_limit), anchor_dates={"notice": date(2024, 5, 24)}, **context)
+    calendar = _civil_deadline_may_2024_calendar() if unit == "business" else None
+    report = score(reference, text(candidate_limit), anchor_dates={"notice": date(2024, 5, 24)},
+                   workday_calendar=calendar, **context)
     assert report["status"] == "complete_candidate_scored"
     if with_effective_window:
         assert report["deadline_evaluation_status"] == "complete_candidate_scored"
         assert report["measurements"]["effective_window_exact_as_of"] is True
-    assert report["reference_due_dates"] == report["candidate_due_dates"] == ["2024-05-26"]
+    assert report["reference_due_dates"] == report["candidate_due_dates"] == [cutoff]
     for side, limit in (("reference", reference_limit), ("candidate", candidate_limit)):
         interval, = report[f"{side}_deadline_intervals"]
         assert interval == {"statement_index": 0, "trigger_date": "2024-05-24",
-                            "cutoff_date": "2024-05-26", "lower_inclusive": False,
+                            "cutoff_date": cutoff, "lower_inclusive": False,
                             "upper_inclusive": limit == "within"}
     exact = reference_limit == candidate_limit
     assert report["measurements"]["due_dates_exact"] is True
@@ -1712,7 +1717,9 @@ def test_civil_deadline_roundtrip_retains_blank_candidate(candidate):
 @pytest.mark.parametrize(("clause", "with_calendar"), [
     pytest.param('within 2 calendar days after event "filing"', False, id="missing-candidate-anchor"),
     pytest.param('within 2 business days after event "notice"', False, id="missing-candidate-calendar"),
+    pytest.param('less than 2 business days after event "notice"', False, id="missing-strict-candidate-calendar"),
     pytest.param('within 3 business days after event "notice"', True, id="insufficient-candidate-workdays"),
+    pytest.param('less than 3 business days after event "notice"', True, id="insufficient-strict-candidate-workdays"),
     pytest.param('within 999999999 calendar days after event "notice"', False, id="candidate-date-overflow"),
     pytest.param('within 2 calendar days before event "notice"', False, id="unsupported-civil-constraint"),
 ])

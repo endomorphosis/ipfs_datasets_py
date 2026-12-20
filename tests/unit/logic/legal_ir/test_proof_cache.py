@@ -4178,9 +4178,38 @@ def test_reload_rejects_disagreeing_proof_index_selections(
     assert cache.get(historical.content_cid).to_dict() == historical.to_dict()
 
 
-@pytest.mark.parametrize("missing_selector", ["profiles", "source_digests"])
+@pytest.mark.parametrize("interface", ["LegalProofCache@2", "", None, {"name": "LegalProofCache@1"}])
+def test_reload_refuses_unrecognized_proof_index_interface(tmp_path: Path, interface: Any) -> None:
+    cache = LegalProofCache(root=tmp_path)
+    artifact = _legal_artifact()
+    historical = cache.put(artifact, profile="legal-strict", jurisdiction="fictional")
+    current = cache.put(artifact, profile="legal-strict", jurisdiction="fictional-revision")
+    profile, source = current.profile, current.source_digest
+    index_path = tmp_path / "index.json"
+    index = _load_json(index_path)
+    assert index["interface"] == LEGAL_PROOF_CACHE_INTERFACE
+    assert historical.content_cid != current.content_cid
+    index["interface"] = interface
+    index["profiles"][profile] = historical.content_cid
+    index["source_digests"][source][profile] = historical.content_cid
+    stored = json.dumps(index).encode("utf-8")
+    index_path.write_bytes(stored)
+
+    for select in (cache.reload, lambda: cache.get_by_profile(profile),
+                   lambda: cache.get_by_source_digest(source, profile=profile),
+                   lambda: LegalProofCache(root=tmp_path)):
+        with pytest.raises(LegalProofIntegrityError, match="unsupported legal proof cache index interface"):
+            select()
+    assert cache._profile_index == {profile: current.content_cid}
+    assert cache._source_index == {source: {profile: current.content_cid}}
+    assert index_path.read_bytes() == stored
+    assert LegalProofCache.read_exact(tmp_path, historical.content_cid) == historical
+    assert LegalProofCache.read_exact(tmp_path, current.content_cid) == current
+
+
+@pytest.mark.parametrize("missing_field", ["profiles", "source_digests", "interface"])
 def test_reload_legacy_partial_proof_index_preserves_explicit_selection(
-    tmp_path: Path, missing_selector: str,
+    tmp_path: Path, missing_field: str,
 ) -> None:
     cache = LegalProofCache(root=tmp_path)
     artifact = _legal_artifact()
@@ -4192,7 +4221,7 @@ def test_reload_legacy_partial_proof_index_preserves_explicit_selection(
     index = _load_json(index_path)
     index["profiles"][profile] = selected.content_cid
     index["source_digests"][source][profile] = selected.content_cid
-    del index[missing_selector]
+    del index[missing_field]
     legacy = json.dumps(index).encode("utf-8")
     index_path.write_bytes(legacy)
 

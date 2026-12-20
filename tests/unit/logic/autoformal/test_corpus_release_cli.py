@@ -1264,7 +1264,10 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
     elif packaged_corpus_variant in (
         "unselected-addition", "unselected-admitted", "unselected-quarantined",
-        "unselected-duplicate-entry-cid",
+        "unselected-duplicate-entry-cid", "unselected-published-complete",
+        "unselected-published-missing-admission", "unselected-published-wrong-release",
+        "unselected-published-wrong-identity", "unselected-published-unverified",
+        "unselected-published-foreign-schema",
     ):
         extra_entry_cid = (
             corpus_rows[0]["entry_cid"]
@@ -1279,6 +1282,25 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 row["admission_status"] = "admitted"
         elif packaged_corpus_variant == "unselected-quarantined":
             corpus_rows[-1]["admission_status"] = "quarantined"
+        elif packaged_corpus_variant.startswith("unselected-published-"):
+            from ipfs_datasets_py.processors.legal_data.uscode_release_schema import SCHEMA_VERSION
+
+            extra = corpus_rows[-1]
+            extra.update(legal_id="usc:us:42:999999", title="42", section="999999",
+                schema_version=SCHEMA_VERSION, admission_status="admitted",
+                admission_reason="fictional extra viewer row",
+                source_checksum=hashlib.sha256(extra["text"].encode("utf-8")).hexdigest(),
+                verification_result="verified", acquisition_time="2024-01-01T00:00:00Z")
+            if packaged_corpus_variant == "unselected-published-missing-admission":
+                del extra["admission_status"]
+            elif packaged_corpus_variant == "unselected-published-wrong-release":
+                extra["release_point"] = "us/pl/117/263"
+            elif packaged_corpus_variant == "unselected-published-wrong-identity":
+                extra["title"] = "41"
+            elif packaged_corpus_variant == "unselected-published-unverified":
+                extra["verification_result"] = "failed"
+            elif packaged_corpus_variant == "unselected-published-foreign-schema":
+                extra["schema_version"] = "fictional-other-corpus/v1"
     elif packaged_corpus_variant is not None and packaged_corpus_variant.startswith("status-"):
         corpus_rows[0]["admission_status"] = packaged_corpus_variant.removeprefix("status-")
     elif packaged_corpus_variant is not None:
@@ -7185,6 +7207,29 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize(("variant", "message"), [
+    ("complete", None),
+    ("missing-admission", "invalid published row"),
+    ("wrong-release", "release point differs"),
+    ("wrong-identity", "published row legal identity"),
+    ("unverified", "published row source verification is not verified"),
+    ("foreign-schema", "published row schema version"),
+])
+def test_physical_v4_checks_unselected_published_viewer_rows(physical_closure_material_v3, variant, message):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    request = reviewed_physical_whole_norm_control_v2(physical_closure_material_v3,
+        packaged_corpus_variant="unselected-published-" + variant, derive_realization=False)
+    raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
+    if message is not None:
+        with pytest.raises(release.ReleaseCoordinatorError, match=message):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+
+    assert_release_v3_byte_authority_only(
+        release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin))
 
 
 @pytest.mark.parametrize("variant", [

@@ -16036,3 +16036,33 @@ bodies matched the retained requests. Both Source READs closed. The
 current CLI passed eight refusal controls, and readback verified all nine
 ZIP members. The six returns still require independent reviewers, selected
 trust and a governing-edition decision.
+
+### Validate viewer records, proof indexes and evaluation measurements
+
+Physical V4 now checks every default-viewer row that declares the published
+schema. Its Parquet header, canonical legal identity, admission and
+verification fields, and release point must agree with the package. The
+reviewed selection also binds the captured text, checksum and supplied URL.
+Five signed fictional controls exposed invalid rows outside that selection.
+All 30 selected viewer cases passed, including valid extra rows and the
+selected law's existing provenance checks.
+
+The proof cache now rejects an explicit index interface marker other than
+`LegalProofCache@1` before loading selectors. Four malformed-marker cases
+reproduced the gap. All 927 local cache tests passed. The test coverage
+includes markerless legacy indexes, exact CID reads and SQL context checks.
+
+The civil-deadline scorer uses the explicit workday calendar to compute a
+strict business-day threshold, and records endpoint inclusion from the
+original typed clause. Six cases reproduced the missing scoring behavior.
+The 149 selected round-trip tests distinguish strict and inclusive bounds
+and preserve unresolved dates when the calendar cannot support them.
+
+The V12 paired audit checks each saved parent duration against the callback
+and comparison work measured within that run. Two contradictions reproduced
+on the old code. All 35 audit cases passed, including receipts without a
+parent duration. In two separately retained runs, the recorded parent and
+child evaluation clocks were 169.076 and 36.009 seconds for three incomplete
+outputs, and 61.481 and 6.642 seconds for three errors. The first retained
+six emitted tokens beyond BOS. The second had no per-row token traces.
+Legal acceptance and monetary cost were unmeasured in both runs.

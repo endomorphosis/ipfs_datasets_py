@@ -524,11 +524,10 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                     if entry_cid:
                         entry_counts[entry_cid] += 1
                     payload_id = body.get("legal_id")
-                    # A row claiming a reviewed source in either view must
-                    # satisfy the complete selected-row binding.
-                    if row["legal_id"] not in selected_ids and (
-                        type(payload_id) is not str or payload_id not in selected_ids
-                    ):
+                    selected = (row["legal_id"] in selected_ids
+                                or (type(payload_id) is str and payload_id in selected_ids))
+                    published = reviewed_version == 4 and "schema_version" in body
+                    if not (selected or published):
                         continue
                     try:
                         canonical_entry_cid = validate_entry_cid(entry_cid)
@@ -541,19 +540,20 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                           and payload_id == row["legal_id"]
                           and type(body.get("source_cid")) is str, error)
                     key = (row["legal_id"], body["source_cid"])
-                    _need(key in remaining and body.get("text") == reviewed_sources[key], error)
+                    if selected:
+                        _need(key in remaining and body.get("text") == reviewed_sources[key], error)
                     _need(body.get("release_point") == manifest["release_point"],
                           error + ": release point differs from the selected manifest")
-                    # Legacy authored rows carry only the physical source
-                    # projection. Statutory or schema-bearing V4 rows must
-                    # also satisfy the published row contract.
-                    if reviewed_version == 4 and (
-                        provenance_kind == "statutory" or "schema_version" in body
-                    ):
-                        expected_checksum = None if reviewed_source_checksums is None else reviewed_source_checksums[key]
-                        expected_url = None if reviewed_source_urls is None else reviewed_source_urls[key]
+                    # Check the published schema across the V4 viewer. The
+                    # independent reviewed checksum and URL apply to its selection.
+                    if published or (reviewed_version == 4 and provenance_kind == "statutory"):
+                        expected_checksum = (reviewed_source_checksums[key]
+                                             if selected and reviewed_source_checksums is not None else None)
+                        expected_url = reviewed_source_urls[key] if selected and reviewed_source_urls is not None else None
                         _require_published_hf_corpus_row(body, error=error, expected_source_checksum=expected_checksum,
                             expected_official_source_url=expected_url)
+                    if not selected:
+                        continue
                     remaining.remove(key)
                     selected_rows[key] = {
                         "entry_cid": entry_cid,

@@ -369,6 +369,12 @@ def compare_reviewed_v12(before_request_artifact, before_parent_artifact,
         LegalIREvaluationArtifact.from_dict(before), LegalIREvaluationArtifact.from_dict(after),
         expected_before_sha256=stable_digest(before), expected_after_sha256=stable_digest(after),
     )
+    # Both child measurements occur inside the original parent's elapsed window.
+    for arm, timing in (("before", before_timing), ("after", after_timing)):
+        elapsed = timing.get("original_parent_elapsed_seconds")
+        child_seconds = retention["runtime_observations"][arm]["callback_and_comparison_seconds"]
+        require(elapsed is None or elapsed >= child_seconds,
+                f"{arm} original V12 parent elapsed seconds cannot be shorter than the callback and comparison")
     return {
         "schema": "reviewed-v12-parent-retention/v1",
         "physical_corpus_handoff_sha256": handoff_sha256,

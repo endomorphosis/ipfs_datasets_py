@@ -175,6 +175,12 @@ must equal the selected entry CID. A physical package accepted by an
 earlier producer can fail these checks. Keep the original bytes and
 producer identity alongside the refusal.
 
+Every schema-bearing V4 corpus row must pass the published corpus record
+checks and agree with the Parquet entry and the package release point.
+This includes rows outside the selected component. For the independently
+reviewed selection, replay also matches the captured law text, source
+checksum and any supplied official source URL.
+
 In the official dual-view V4 profile, the retained law Parquet descriptor
 must name the same repository and immutable revision as the replayed law
 namespace. This check also applies when the exact descriptor-bound bytes

@@ -115,7 +115,8 @@ def saved_v12_capacity(tmp_path, monkeypatch):
     reference_events = {}
     read_artifact = worker._reviewed_decoder_artifact
 
-    def check_selected_outputs(value, selected, saved, *, physical_corpus_handoff):
+    def check_selected_outputs(value, selected, saved, *, physical_corpus_handoff, require_checkpoint_manifest_lineage):
+        assert require_checkpoint_manifest_lineage is False
         return output_checks[selected["output_directory"]](value, selected, saved, physical_corpus_handoff)
 
     def observe_read(reference, *args, **kwargs):
@@ -377,26 +378,46 @@ def test_v12_capacity_reports_original_parent_elapsed(saved_v12_capacity):
     assert report["original_parent_elapsed_seconds"] == 110.82357720797881
 
 
-@pytest.mark.parametrize("after_elapsed", [0, None], ids=["zero", "legacy-no-measurement"])
+@pytest.mark.parametrize("measured_after", [True, False], ids=["exact-boundary", "legacy-no-measurement"])
 def test_v12_paired_retention_preserves_parent_elapsed_per_arm(
-        saved_v12_capacity, reviewed_retention_artifacts, after_elapsed):
+        saved_v12_capacity, reviewed_retention_artifacts, measured_after):
     before_evaluation, after_evaluation, _ = reviewed_retention_artifacts
     before = saved_v12_capacity(evaluation=before_evaluation.to_dict())
     after = saved_v12_capacity(evaluation=after_evaluation.to_dict())
-    before_parent = before.save("parent-cycle.json", dict(before.parent, elapsed_seconds=3.125))
-    after_parent = after.parent_ref if after_elapsed is None else after.save(
-        "parent-cycle.json", dict(after.parent, elapsed_seconds=after_elapsed))
+    before_elapsed = before_evaluation.metric_seconds + 1
+    before_parent = before.save("parent-cycle.json", dict(before.parent, elapsed_seconds=before_elapsed))
+    after_elapsed = after_evaluation.metric_seconds
+    after_parent = (after.save("parent-cycle.json", dict(after.parent, elapsed_seconds=after_elapsed))
+                    if measured_after else after.parent_ref)
 
     report = audit.compare_reviewed_v12(before.request_ref, before_parent, after.request_ref, after_parent)
 
     assert report["before"]["parent_artifact"] == before_parent
-    assert report["before"]["original_parent_elapsed_seconds"] == 3.125
+    assert report["before"]["original_parent_elapsed_seconds"] == before_elapsed
     assert report["after"]["parent_artifact"] == after_parent
-    if after_elapsed is None:
-        assert "original_parent_elapsed_seconds" not in report["after"]
+    if measured_after:
+        assert report["after"]["original_parent_elapsed_seconds"] == after_elapsed
     else:
-        assert report["after"]["original_parent_elapsed_seconds"] == 0
+        assert "original_parent_elapsed_seconds" not in report["after"]
     assert report["retention"]["denominator"] == 3
+
+
+@pytest.mark.parametrize("short_arm,fraction", [("before", 0), ("after", 0.5)])
+def test_v12_paired_retention_refuses_parent_shorter_than_child_measurements(
+        saved_v12_capacity, reviewed_retention_artifacts, short_arm, fraction):
+    before_evaluation, after_evaluation, _ = reviewed_retention_artifacts
+    before = saved_v12_capacity(evaluation=before_evaluation.to_dict())
+    after = saved_v12_capacity(evaluation=after_evaluation.to_dict())
+    short_fixture, evaluation = ((before, before_evaluation) if short_arm == "before" else (after, after_evaluation))
+    assert evaluation.metric_seconds > 0
+    short_parent = short_fixture.save("parent-cycle.json", dict(
+        short_fixture.parent, elapsed_seconds=evaluation.metric_seconds * fraction))
+
+    with pytest.raises(ValueError, match=rf"{short_arm} original V12 parent elapsed seconds.*callback and comparison"):
+        audit.compare_reviewed_v12(
+            before.request_ref, short_parent if short_arm == "before" else before.parent_ref,
+            after.request_ref, short_parent if short_arm == "after" else after.parent_ref)
+    assert before.events == after.events == ["checked outputs"]
 
 
 @pytest.mark.parametrize("elapsed", [True, -1, "5", None, 10**400],
