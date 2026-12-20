@@ -1,5 +1,18 @@
 # Current handoff
 
+## Check predicate labels even when every word comes back
+
+The [printed-reference pass](guides/uscode_source_coordinates.md#read-finite-predicates-around-printed-us-code-references)
+recovered 1,755 candidate readings from the pinned residual inventory.
+The frozen model matched 1,717 in both directions. In 31 other outputs
+the recovered words hid a force or form error. Retain those errors and
+all 447 invalid or unsupported cases in the denominator. No model update
+or statutory decision followed. The index now parses exactly the bytes
+it hashed, closing a reproduced substitution between reads. In the
+integrated checkout 999 software tests and seven installed Lean regressions
+passed. The first run lacked a tracked CUDA import in the sparse checkout.
+The seven regressions exercise the existing book and class fixtures.
+
 ## Verify the sentence before projecting a ground term
 
 The [ground projection checks](guides/uscode_source_coordinates.md#bind-ground-projections-to-the-original-sentence)

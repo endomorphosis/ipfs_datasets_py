@@ -1098,6 +1098,49 @@ reload checked the outputs. Keep the `paired_cuda_v1` entry with
 legal interpretation. At `usc02.xml:1977:222` the wording still
 reconstructs exactly while the formal relation fails.
 
+## Read finite predicates around printed US Code references
+
+The optional `bracketed_usc=True` pass handles passages such as
+`The clerk shall keep the list [see 5 U.S.C. 552(a)(1)].` This is an
+illustration. It makes no claim about the content of that section.
+
+```python
+from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as rt
+from ipfs_datasets_py.logic.autoformal import uscode_uslm as u
+
+text = "The clerk shall keep the list [see 5 U.S.C. 552(a)(1)]."
+sites = u.finite_sites(text, bracketed_usc=True)
+pointer, = sites["references"]
+assert pointer["subdivisions"] == ["a", "1"]
+assert text[slice(*pointer["span"])] == "[see 5 U.S.C. 552(a)(1)]"
+term = rt.finite_rule(text, bracketed_usc=True)
+assert rt.finite_prose(term) == text
+assert rt.inspect_finite_prediction(text, term, bracketed_usc=True)["status"] == "open_binding"
+```
+
+Each visible bracket must contain a complete supported reference. The
+scanner excludes its contents when finding predicates. The copy table
+keeps the original words. Character and UTF-8 intervals are half-open
+and relative to this exact input. `see` and `et_seq` preserve printed
+qualifiers. An open series has no inferred endpoint. Pointers neither
+supply missing verb complements nor resolve an edition, cross-reference
+or legal interpretation.
+
+For a corpus replay, exhaust `corpus_index.finite_sources` with the
+published books root, the pinned finite remainder directory as
+`coverage`, an empty `Counter` as `counts`, and `bracketed_usc=True`.
+It verifies the earlier index and revisits previously uncertain literals.
+Without a physical crosswalk, every returned hypothesis has an unset split.
+Leave the option off to replay the earlier finite pass.
+
+For the frozen paired decoder, pass the option to `predict_paired` or
+`predict_paired_batch` with profile `finite` in both directions. Give
+the inverse only `rt.standalone_lean("finite", prediction["value"])`.
+Check the predicted term against the original with
+`inspect_finite_prediction` before counting a match. The
+[measured errors](../TRAINING_HISTORY.md#finite-verbs-with-printed-us-code-references)
+include exact text recoveries with changed predicates.
+
 ## Decode a finite verb and check its reading
 
 [Generate Lean and train on CPU](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/24da498db3a6de8adfa29ba890df4aaa9bbc4fe2/releases/uslm-119-102-files-v1/unified/v5/README.md) · [Extract a declaration](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/84d99ddbe1a5ddadc25c7437498d20c3321e6169/releases/uslm-119-102-files-v1/passages/v2/README.md) · [Understand the files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/blob/5cb6b06cb2e65024cb9b0252c13990c6cca1a8ef/releases/uslm-119-102-files-v1/finite/v1/README.md) · [Reproduce all 18 models](https://huggingface.co/Publicus/legal-ir-autoencoder/blob/e4d59147a1b9e802570885e304a077a7775345f4/releases/uslm-119-102-files-v1/unified/v5/replay/README.md)
