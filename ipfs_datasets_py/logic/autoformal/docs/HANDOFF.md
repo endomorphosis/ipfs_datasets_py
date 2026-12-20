@@ -14,6 +14,13 @@ including a second import while a caller waited and a valid record
 placed in the wrong slot. These software checks confer no new Lean or
 statutory authority. A managed SQL replay remains separate.
 
+A second DQK-025 case involved a worker already waiting for a result.
+Deleting the row and importing one with different premises changed a
+shared answer from `satisfiable` to `proved` after invalidation, clearing,
+eviction or expiry. All nine local cases now pass. On a changed key,
+start a fresh lookup with the original premises. Replacing the value
+under the same full key remains supported.
+
 ## Recover a saved proof without losing evidence
 
 The [proof cache](ARCHITECTURE.md#bind-reuse-to-immutable-evidence) used
@@ -15583,3 +15590,108 @@ rebinding onto the published compact-target epoch. The plain replay path was
 reviewed statically. This is replay qualification for fictional inputs and an
 authored retained projection. No Lean invocation, statutory interpretation
 approval or corpus admission was performed.
+
+### 2026-12-20 — Compact source-bound decoder checkpoint and replay
+
+The existing source-bound V5 training job now selects
+`complete-reviewed-norm-source-context-shared-json/v1` through the
+checkpoint's backend identity and matching local recipe. The numerical
+backend uses a distinct configuration hash and checkpoint format and checks
+the compact target against the already bound source input. Exchange of
+full-format and compact paired checkpoints fails before restoration.
+The existing full-target and digest-omitted routes retain their separate
+identities and resource limits.
+
+The source-only v12 held-out path passes the checked ordered source
+commitments with the generation request. Its original parent reopens the
+selected tokenizer and source inputs, replays the exact emitted token body,
+and validates reconstruction under the selected compact checkpoint lineage.
+Source binding, governing context and interpretation selection come from the
+request's source input. The typed expression digest is derived from the
+emitted expression. Complete-candidate scores measure the assembled target.
+Raw generated tokens and text remain available separately.
+
+Qualification exercised one actual Torch optimizer update on a small
+fictional T5 pair and measured its persisted compact training binding. The
+controlled emitted-token fixture checked reconstruction and source/codec
+drift refusals. The fixed-child fixture exercised the existing original
+parent's saved-output checks with authored abstention. These are software
+and fictional numerical results. Model-quality and independently reviewed
+statutory comparisons remain pending.
+
+### 2026-12-20 — Recorded source contrast exposure and original-cohort facets
+
+Saved source-contrast replay now reports which measured pairs retained
+identical versus different recorded input-token digests. It also preserves
+the recomputed semantic payload facet numerators and denominators for the
+original cohort, including unpaired, incomplete and invalid rows. The
+existing typed candidate pair counts remain separate. Distinct recorded
+digests alone do not establish causal source dependence.
+
+The same 25 cases improved from 20 passing to 25 passing. With the compact
+decoder source epoch composed, all 25 still passed. Fourteen additional
+retention cases gave 12 passes and the same two failures before and after.
+Both failing fixtures supply conflicting decoded text for identical saved
+token IDs and are refused by the existing consistency check. These reports
+describe checked fictional observations, without a new model run.
+
+### 2026-12-20 — Retained corpus replay binds the upstream preservation project
+
+The existing ordinary and grouped retained corpus paths now require the
+saved upstream Lean project manifest to match the independently rebuilt
+preservation project. They also require the retained realization and
+compiler receipt to agree on that manifest. This comparison uses the
+canonical corpus byte format and keeps the existing archive limits.
+
+An ordinary retained replay control reopened signed fictional source, IR,
+graph and current-review inputs. The baseline accepted a different nested
+project commitment. The corrected owner refuses it and preserves matching
+archives. All six selected controls passed against the exact composed
+decoder epoch, including the four existing proof-profile checks and the
+retained receipt/realization check. Earlier fixture rejections and baseline
+outcomes remain archived. The worksheet still awaits independent statutory
+responses and governing-edition selection.
+
+### 2026-12-20 — Managed typed-record and original envelope comparison
+
+The previously pending typed-record arm acquired the existing managed
+resource lease and completed. Independent replay verified the same frozen
+zero-step SmolLM2 checkpoint, tokenizer, three fictional held-out source
+frames, full input token vectors, rights and resource guards, and the
+existing 20-second per-row and 3,500-token output limits. The selected
+generation profile was the only experimental change. Both arms closed
+their Source and resource scopes.
+
+The original envelope emitted 323 body tokens and the typed-record
+envelope emitted 349. All three outputs in each arm were incomplete at
+the time limit. Both arms reached EOS on zero cases and matched the
+complete typed payload on zero cases. Measured evaluation CPU was 63.99
+seconds for the original envelope and 63.95 seconds for typed records.
+These are actual constrained inference observations for this one frozen
+fictional cohort. They do not establish a complete-output or semantic
+accuracy improvement. The independently verified seven-file zero-step
+checkpoint revision on Publicus remains the checkpoint used in both arms.
+
+### Matched pristine and fitted SmolLM2 evaluation
+
+The V14 receiver replays the selected V5 checkpoint and requires zero optimizer
+steps, null TRAIN progress binding, and an empty AdamW state. It uses the same
+source-only token inputs, bounded prefill, generation policy, and scoring as the
+fitted V13 receiver. Both receivers record the selected checkpoint job and TRAIN
+stage with the observed optimizer step count. The original parent checks this
+selection before accepting the saved evaluation.
+
+Saved retention can compare pristine V14 followed by fitted V13 on the same frozen
+held-out component. It checks the declared TRAIN stage and independent checkpoint
+source commitments, a distinct optimizer state and job, and the same frozen
+reference rows, exposure, source token inputs, and generation limits. The fitted
+optimizer storage ceiling is excluded from that comparison. Earlier V13 evidence
+without the selection record remains readable through its existing replay path.
+This comparison verifies the saved artifact commitments. Numerical fit, measured
+held-out performance, and legal review require their own evidence.
+
+The next SmolLM2 training run requires CUDA and an explicitly selected GPU.
+The prepared CPU one-step recipe remains historical. The current SmolLM2
+loader and state-pair checks require CPU, while the paired-copy CUDA worker
+owns a different objective. A managed SmolLM2 fit needs GPU admission and
+device-bound checkpoint and RNG restoration before it can run.

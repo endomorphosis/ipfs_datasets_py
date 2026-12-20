@@ -3563,13 +3563,16 @@ def _physical_bound_source_selection(bound_component_inputs, expected_bound_comp
 
 
 def _require_retained_corpus_manifest_binding(manifest, receipt):
+    from ...utils.cid_utils import canonical_dag_json_bytes
     from . import legal_corpus_definition_use_native_v2 as native
 
     expected = native._reviewed_physical_definition_realization_receipt_binding(
         manifest, {"formal_assumptions": receipt["formal_assumptions"]},
         instance_identity_profile=receipt["instance_identity_profile"],
         definition_application_profile=receipt["definition_application_profile"], source_bound=True)
-    _need(all(key in receipt and receipt[key] == value for key, value in expected.items()),
+    _need(all(key in receipt and receipt[key] == value for key, value in expected.items())
+          and canonical_dag_json_bytes(receipt["upstream_manifest"])
+          == canonical_dag_json_bytes(manifest["upstream_manifest"]),
           "retained checked corpus build receipt differs from its original manifest binding")
 
 
@@ -3788,10 +3791,16 @@ def _replay_retained_checked_corpus_review(context, selection, current_review, a
 
 
 def _require_retained_checked_corpus_context(record, receipt, context):
+    from ...utils.cid_utils import canonical_dag_json_bytes
+
     _need(receipt["toolchain"] == context["toolchain"],
           "retained checked corpus toolchain differs from the replayed physical request")
     _need(record["formal_assumptions"] == context["admission"]["formal_assumptions"],
           "retained checked corpus formal assumptions differ from the replayed admission")
+    upstream = context["preparation"].to_dict()
+    _need(canonical_dag_json_bytes(receipt["upstream_manifest"]) == canonical_dag_json_bytes(upstream),
+          "retained checked corpus application belongs to a different preservation project")
+    return upstream
 
 
 def _retained_checked_corpus_observation(archived, report, review, retained_application_scope, *,
@@ -3857,6 +3866,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     replays the archived evaluation time with the same selected review
     inputs. The saved toolchain must match the independently replayed physical
     request, and formal assumptions must match the replayed admission.
+    The archived realization must include the exact replayed upstream
+    preservation manifest.
     For the grouped multi-use profile, the archived checked application
     order and realization artifact
     must also agree with the signed graph. The result records historical
@@ -4567,10 +4578,7 @@ def _replay_retained_multi_use_application_scope(context, archived, review):
     from . import legal_corpus_shared_lake as shared, legal_native_ast_preservation as ast
 
     record, historical_review, checked, _, (manifest, receipt) = archived
-    _require_retained_checked_corpus_context(record, receipt, context)
-    upstream = context["preparation"].to_dict()
-    _need(_canonical(manifest["upstream_manifest"]) == _canonical(upstream),
-          "retained checked corpus application belongs to a different preservation project")
+    upstream = _require_retained_checked_corpus_context(record, receipt, context)
     # Reuse the verified current admission to regenerate the selection and
     # typed expansions, leaving the saved compiler and physical owner pins historical.
     selection = shared._reviewed_definition_realization_selection(

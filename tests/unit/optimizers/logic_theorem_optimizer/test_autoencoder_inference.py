@@ -5116,6 +5116,10 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
         tokenizer_assets, native, special = _reviewed_saved_text_assets(put)
         backend.tokenizer = _reviewed_saved_fixture_tokenizer(worker, tokenizer_assets, native, special)
         assets.update(tokenizer_assets)
+        if identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+            recipe = worker._parse_json(Path(assets["recipe_artifact"]["path"]).read_bytes())
+            recipe.update(schema=worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA, target_codec=identity["target_codec"])
+            assets["recipe_artifact"] = put("compact-recipe.json", worker._json_bytes(recipe))
     assets.update(model_checkpoint=put("model_checkpoint", pair["model_state"]),
                   optimizer_checkpoint=put("optimizer_checkpoint", pair["optimizer_state"]))
     stage_child = put("stage-child.json", b"{}")
@@ -5145,11 +5149,13 @@ def _source_bound_v12_request_data(tmp_path, live=None, *, backend=None):
                 }}}
             for key, selection in physical_custody.items()]}
     stage = put("stage.json", inputs._reviewed_wire(stage_document))
-    parent = put("checkpoint-lineage.json", worker._json_bytes({
-        "schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
+    parent_value = {"schema": worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA,
         "training_binding": None,
-        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0},
-    }))
+        "progress": {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}}
+    if identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+        parent_value.update(backend_identity=identity, model_state=assets["model_checkpoint"],
+                            optimizer_state=assets["optimizer_checkpoint"])
+    parent = put("checkpoint-lineage.json", worker._json_bytes(parent_value))
     exposure = put("checkpoint-exposure.json", b"[]")
     contexts = put("checkpoint-context.json", b"{}")
     role_digests = {role: consumer.reviewed_admission_inputs_sha256(value) for role, value in live.items()}
@@ -5281,6 +5287,26 @@ def test_reviewed_inference_v12_request_is_closed_before_model(tmp_path, monkeyp
             inference._read_reviewed_evaluation_request(fixture.write_request())
     assert not Path(fixture.spec.output_directory).exists()
     assert not Path(request["output_directory"]).exists()
+
+
+def test_reviewed_v12_compact_request_refuses_a_relabelled_full_checkpoint_identity(tmp_path):
+    fixture = _source_bound_v12_request_data(tmp_path)
+    worker, request = fixture.worker, fixture.request
+    identity = request["backend_identity"]
+    identity["target_codec"] = worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    with pytest.raises(ValueError, match="distinct V5 pair"):
+        inference._read_reviewed_evaluation_request(fixture.write_request())
+    identity["backend_id"] = "torch-source-context-shared-reviewed-decoder/v1:" + "a" * 64
+    identity["checkpoint_format"] = "torch-weights-only-source-context-shared-reviewed-state-pair/v1"
+    request["checkpoint_declarations"]["decoder"]["id"] = identity["backend_id"]
+    # Both identities are checked by the closed public request parser.
+    with pytest.raises(ValueError, match="checkpoint job differs"):
+        inference._read_reviewed_evaluation_request(fixture.write_request())
+    job = fixture.spec.to_dict()
+    job["backend_identity"] = identity
+    request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
+        "compact-objective-pinned-job.json", worker._json_bytes(job))
+    assert inference._read_reviewed_evaluation_request(fixture.write_request())[2] == request
 
 
 @pytest.mark.parametrize("damage", [None, "null", "pins-only", "extra", "role-swap", "changed-checkpoint-source"])
@@ -5676,6 +5702,68 @@ def test_reviewed_inference_v12_saved_emitted_text_matches_decoded_ids(tmp_path,
             inference._check_source_bound_generation_rows({"last_call": call}, request, [source_row], scope)
 
 
+def test_source_bound_v12_saved_compact_output_rebuilds_only_the_pinned_source(tmp_path):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_training_worker import (
+        _digest_omitted_small_generation_target,
+    )
+
+    def put(name, raw):
+        return {"path": str(tmp_path / name), "sha256": hashlib.sha256(raw).hexdigest(),
+                "bytes": (tmp_path / name).write_bytes(raw)}
+
+    codec = inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    _, _, target = _digest_omitted_small_generation_target()
+    assets, native, special = _reviewed_saved_text_assets(put)
+    legacy_recipe = assets["recipe_artifact"]
+    recipe = worker._parse_json(Path(legacy_recipe["path"]).read_bytes())
+    recipe.update(schema=worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA, target_codec=codec)
+    assets["recipe_artifact"] = put("compact-recipe.json", worker._json_bytes(recipe))
+    source = {"id": "sample", "unit_id": "provision", "source_text": "Fictional service § 1."}
+    contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": target["interpretation_id"], "selection_mode": "identifier_only"},
+        "rows": [{"id": source["id"], "unit_id": source["unit_id"],
+                  "governing_context": target["governing_context"], "source_binding": target["source_binding"]}]}
+    context_pin = put("source-contexts.json", inputs._reviewed_wire(contexts))
+    arguments = [{"id": source["id"], "source_text": source["source_text"],
+                  "context": {"permitted": [], "retrieved": []}}]
+    tokenizer = _reviewed_saved_fixture_tokenizer(worker, assets, native, special)
+    preparation = inputs.prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=contexts,
+        expected_source_contexts_sha256=context_pin["sha256"], tokenizer=tokenizer, max_source_tokens=4096)
+    receipt = preparation["receipt"]
+    text = inputs.encode_reviewed_decoder_source_context_shared_target(target, target_codec=codec,
+        source_wire=preparation["records"][0]["source_wire"],
+        expected_source_wire_sha256=receipt["row_commitments"][0]["source_wire_sha256"])
+    body = native.encode(text, add_special_tokens=False).ids
+    row = dict(id=source["id"], unit_id=source["unit_id"], outcome="complete", candidate=target,
+        generated_token_ids=[special["bos_token_id"], *body, special["eos_token_id"]], generated_text=text, reason=None)
+    call = dict(raw_generation_outputs=[row], producer_outputs=[{key: row[key] for key in ("id", "outcome", "candidate")}],
+        source_arguments_sha256=receipt["source_arguments_sha256"], source_records_sha256=receipt["prepared_records_sha256"],
+        exception_type=None, input_receipt=receipt)
+    request = dict(schema=inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+        backend_identity={"target_codec": codec}, assets=assets, source_contexts_artifact=context_pin,
+        max_source_tokens=4096, max_output_tokens=4096)
+    inference._check_source_bound_generation_rows({"last_call": call}, request, [source], context_pin["sha256"])
+    wrong_recipe = dict(request, assets=dict(assets, recipe_artifact=legacy_recipe))
+    with pytest.raises(ValueError, match="request-pinned lossless tokenizer recipe"):
+        inference._check_source_bound_generation_rows({"last_call": call}, wrong_recipe, [source], context_pin["sha256"])
+
+    wrong = deepcopy(call)
+    wrong["raw_generation_outputs"][0]["candidate"]["source_binding"]["document_revision"] = "fixture:unselected"
+    # Both saved views agree, but independently replayed input reconstruction disagrees.
+    assert wrong["producer_outputs"][0]["candidate"] == wrong["raw_generation_outputs"][0]["candidate"]
+    with pytest.raises(ValueError, match="saved complete output differs"):
+        inference._check_source_bound_generation_rows({"last_call": wrong}, request, [source], context_pin["sha256"])
+    tampered = deepcopy(call)
+    tampered["input_receipt"]["row_commitments"][0]["source_wire_sha256"] = "d" * 64
+    with pytest.raises(ValueError, match="original request"):
+        inference._check_source_bound_generation_rows({"last_call": tampered}, request, [source], context_pin["sha256"])
+
+
 @pytest.mark.parametrize(("checkpoint_steps", "receipt_change", "progress_change"), [
     pytest.param(0, {}, {}, id="pristine"),
     pytest.param(1, {}, {}, id="resumed"),
@@ -5958,7 +6046,8 @@ def test_v12_retained_group_refuses_source_mutation_inside_closing_ack(
     assert group.events == [("ack",), *expected_reads, ("ack",)]
 
 
-@pytest.mark.parametrize("checkpoint_custody", [False, True], ids=["four-roles", "physical-train-custody"])
+@pytest.mark.parametrize("checkpoint_custody", [False, True, "compact"],
+                         ids=["four-roles", "physical-train-custody", "compact-source-profile"])
 def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins(tmp_path, monkeypatch, checkpoint_custody):
     from copy import deepcopy
     from dataclasses import replace
@@ -5992,6 +6081,8 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
             "report": {}, "expected_report_sha256": "b" * 64, "preparation_inputs": {"raw": b"aggregate source"}}},
     }
     custody_role = "checkpoint_physical_custody_inputs"
+    compact = checkpoint_custody == "compact"
+    checkpoint_custody = checkpoint_custody is True
     if checkpoint_custody:
         live[custody_role] = {training_id: _v12_fixture_training_custody()}
     calls = []
@@ -6000,11 +6091,21 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
 
     class AnalyticBackend(_CompleteReviewedSGDBackend):
         def identity(self):
-            return dict(super().identity(), implementation_sha256=_sha(worker.__file__))
+            identity = dict(super().identity(), implementation_sha256=_sha(worker.__file__))
+            if compact:
+                identity.update(backend_id="torch-source-context-shared-reviewed-decoder/v1:" + "e" * 64,
+                    checkpoint_format="torch-weights-only-source-context-shared-reviewed-state-pair/v1",
+                    target_codec=worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC)
+            return identity
 
-        def generate_batch(self, records, *, max_output_tokens, execution_guard):
+        def generate_batch(self, records, *, max_output_tokens, execution_guard, source_commitments=None):
             execution_guard()
             calls.append(("generate", [row["id"] for row in records]))
+            if compact:
+                assert [row["source_wire_sha256"] for row in source_commitments] == [
+                    hashlib.sha256(row["source_wire"].encode()).hexdigest() for row in records]
+            else:
+                assert source_commitments is None
             if corrupt_after_generation is not None:
                 with corrupt_after_generation.open("r+b") as handle:
                     handle.seek(-1, 2)
@@ -6216,6 +6317,12 @@ def test_reviewed_inference_v12_fixed_child_uses_distinct_replay_and_saved_joins
     assert [call for call in calls if call[0] == "generate"] == [("generate", [row["id"] for row in rows])]
     assert cycle["training_executed"] is cycle["corpus_admitted"] is False
     assert not Path(fixture.spec.output_directory).exists()
+    if compact:
+        saved = worker._parse_json(Path(cycle["output_artifacts"]["generation"]["path"]).read_bytes())
+        assert saved["input_profile_id"].startswith("reviewed-decoder-source-context-shared-producer/v1:")
+        assert saved["last_call"]["input_receipt"]["target_access_performed"] is False
+        assert all(item["outcome"] == "abstained" for item in saved["last_call"]["raw_generation_outputs"])
+        return
     if checkpoint_custody:
         receipt = cycle["checkpoint_physical_custody_replay"]
         assert receipt["transport_artifact"] == replay["checkpoint_physical_custody_transport_artifact"]
@@ -7942,6 +8049,10 @@ def _fitted_llama_source_bound_request(tmp_path, *, retained=None, steps=1):
         for name in ("rows_artifact", "split_manifest_artifact", "source_contexts_artifact", "exposure_artifact"):
             request[name] = retained.query[name]
     count = 1  # one TRAIN member in the existing controlled V12 stage
+    if retained is not None:
+        stage = dict(fixture.stage_document, consumer_receipt={"row_count": count, "components": []})
+        specifications["stage_artifact"] = fixture.put("smollm2-train-stage.json",
+            training_cycle_inputs._reviewed_wire(stage))
     binding = None if steps == 0 else {
         "schema": training_cycle_inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_RECEIPT_SCHEMA,
         "profile": training_cycle_inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_PROFILE,
@@ -8142,17 +8253,65 @@ def _fitted_llama_current_v12_sources(tmp_path):
     return SimpleNamespace(query=query, live=live, query_rows=rows)
 
 
-def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_path, monkeypatch):
+def _pristine_llama_source_bound_request(tmp_path, *, retained=None, steps=0):
+    fixture = _fitted_llama_source_bound_request(tmp_path, retained=retained, steps=steps)
+    fixture.request.update(schema=inference.REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA,
+                           runtime_profile="builtin-llama-bfloat16/v1")
+    return fixture
+
+
+@pytest.mark.parametrize("damage", [None, "fitted-checkpoint", "boolean-zero", "nonzero-cursor", "nonempty-binding",
+                                    "missing-binding", "crossed-pair", "expanded-profile"])
+def test_reviewed_pristine_llama_v14_request_requires_exact_zero_step_pair(tmp_path, monkeypatch, damage):
+    fixture = _pristine_llama_source_bound_request(tmp_path, steps=1 if damage == "fitted-checkpoint" else 0)
+    worker, request = fixture.worker, fixture.request
+    if damage == "expanded-profile":
+        request["runtime_profile"] = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+    elif damage not in (None, "fitted-checkpoint"):
+        parent = worker._parse_json(Path(fixture.spec.parent_checkpoint_artifact.path).read_bytes())
+        if damage == "boolean-zero":
+            parent["progress"]["optimizer_steps"] = False
+        elif damage == "nonzero-cursor":
+            parent["progress"]["row_cursor"] = 1
+        elif damage == "nonempty-binding":
+            parent["training_binding"] = {}
+        elif damage == "missing-binding":
+            parent.pop("training_binding")
+        else:
+            parent["optimizer_state"] = parent["model_state"]
+        changed = dict(fixture.spec.to_dict(),
+            parent_checkpoint_artifact=fixture.put("altered-pristine-parent.json", worker._json_bytes(parent)))
+        request["source_bound_replay"]["checkpoint_job_artifact"] = fixture.put(
+            "altered-pristine-job.json", worker._json_bytes(changed))
+
+    def no_model(**_options):
+        pytest.fail("request validation opened a model loader")
+
+    monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", no_model)
+    artifact = fixture.write_request()
+    if damage is None:
+        assert inference._read_reviewed_evaluation_request(artifact)[2] == request
+    else:
+        with pytest.raises(ValueError):
+            inference._read_reviewed_evaluation_request(artifact)
+    assert not Path(request["output_directory"]).exists()
+
+
+def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, live_damage=None):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     source_root = tmp_path / "current-v12-source-fixture"
     source_root.mkdir()
     retained = _fitted_llama_current_v12_sources(source_root)
-    fixture = _fitted_llama_source_bound_request(tmp_path, retained=retained)
+    make_fixture = _pristine_llama_source_bound_request if pristine else _fitted_llama_source_bound_request
+    fixture = make_fixture(tmp_path, retained=retained)
     request, spec, worker = fixture.request, fixture.spec, fixture.worker
     replay = request["source_bound_replay"]
     selected = inference._source_bound_evaluation_commitment(request, retained.live)
     calls = []
 
-    class ReachedGenerationBoundary(Exception):
+    class ReachedSavedReplay(Exception):
         pass
 
     def acknowledge(offered):
@@ -8161,18 +8320,24 @@ def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_
         return offered
 
     parent = SimpleNamespace(execution_guard=lambda: None, current_admission_digest=acknowledge,
-        asset_policy_guard=lambda policy: inference._check_source_bound_asset_policy(request, spec, policy))
+        asset_policy_guard=lambda policy: inference._check_source_bound_asset_policy(request, spec, policy),
+        observation=lambda: {"fixture": "in-process callback"})
 
     def loader(**options):
         assert options["spec"] == spec and spec.continuation_profile is None
-        assert options["runtime_profile"] == worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        profile = "builtin-llama-bfloat16/v1" if pristine else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
+        assert options["runtime_profile"] == profile
         assert options["current_admission_provider"]() == retained.live["checkpoint_admission"]
         assert options["current_bound_component_inputs_provider"]() == retained.live["checkpoint_bound_component_inputs"]
         assert asdict(spec.base_model_checkpoint) == request["assets"]["model_checkpoint"]
         assert asdict(spec.base_optimizer_checkpoint) == request["assets"]["optimizer_checkpoint"]
         options["execution_guard"]()
-        options["asset_policy_guard"](_fitted_llama_loader_policy(fixture))
-        calls.append("V5 fitted pair")
+        policy = _fitted_llama_loader_policy(fixture)
+        if pristine:
+            policy.pop("optimizer_state_byte_limit")
+        options["asset_policy_guard"](policy)
+        assert policy["stage_artifact"] == asdict(spec.stage_artifact)
+        calls.append("V5 pair")
         artifacts = list(request["assets"].values())
         receipt = dict(schema="reviewed-local-source-bound-decoder-runtime-load/v1",
             artifacts=artifacts, assets=artifacts, producer_pins=request["source_sha256"],
@@ -8181,21 +8346,34 @@ def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_
             parent_checkpoint_sha256=spec.parent_checkpoint_artifact.sha256,
             staged_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
             current_bound_component_inputs_sha256=spec.expected_bound_component_inputs_sha256,
-            training_input_receipt_sha256=worker._digest(worker._json_bytes(fixture.fitted_binding)),
+            training_input_receipt_sha256=("c" * 64 if pristine
+                else worker._digest(worker._json_bytes(fixture.fitted_binding))),
             device="cpu", dtype="bfloat16", runtime_profile=request["runtime_profile"],
             max_model_bytes=request["max_model_bytes"],
             optimizer_steps=fixture.fitted_steps, optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES,
             checkpoint_restored=True, matched_pair=True, training_performed=False, downloads_performed=False,
             resource_granted=False, license_bytes_are_permission=False, pretrained_quality_verified=False,
             legal_meaning_verified=False, proof_authority=False, convergence_proved=False, corpus_admitted=False)
-        with pytest.raises(ValueError, match="fitted V5 loader receipt differs"):
+        runtime = object()
+        if pristine:
+            receipt.pop("optimizer_state_byte_limit")
+            backend = object.__new__(worker.TorchReviewedDecoderBackend)
+            backend._optimizer_steps = 1 if live_damage == "steps" else 0
+            state = {1: {"step": 1}} if live_damage == "adam-state" else {}
+            backend.optimizer = SimpleNamespace(state=None if live_damage == "invalid-adam-state" else state)
+            runtime = SimpleNamespace(backend=object() if live_damage == "backend" else backend)
+        with pytest.raises(ValueError, match="V5 loader receipt differs"):
             inference._check_fitted_llama_loader_output(
                 dict(receipt, max_model_bytes=request["max_model_bytes"] + 1), request, spec)
-        return object(), receipt
+        return runtime, receipt
 
     def producer(_runtime, **options):
-        assert calls == ["V5 fitted pair"]
-        assert options["expected_checkpoint_job_sha256"] == spec.canonical_sha256
+        assert calls == ["V5 pair"]
+        if pristine:
+            assert "expected_checkpoint_job_sha256" not in options
+            assert "expected_checkpoint_phase" not in options
+        else:
+            assert options["expected_checkpoint_job_sha256"] == spec.canonical_sha256
         assert options["generation_policy"] == request["generation_policy"]
         assert options["allow_heldout_evaluation"] is True
         assert options["rows"] == retained.query_rows
@@ -8205,16 +8383,96 @@ def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_
         assert options["expected_checkpoint_bound_component_inputs_sha256"] == replay["checkpoint_bound_component_inputs_sha256"]
         assert asdict(options["model_checkpoint"]) == request["assets"]["model_checkpoint"]
         assert asdict(options["optimizer_checkpoint"]) == request["assets"]["optimizer_checkpoint"]
+        contexts = options["source_contexts"]
+        assets = request["assets"]
+        policy = dict(schema="reviewed-decoder-source-producer-policy/v3",
+            backend_identity=request["backend_identity"], assets=[assets[name] for name in (
+                "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact")],
+            model_checkpoint=assets["model_checkpoint"], optimizer_checkpoint=assets["optimizer_checkpoint"],
+            source_contexts_sha256=worker._digest(worker._json_bytes(contexts)),
+            admission_inputs_sha256=request["admission_inputs_sha256"], max_source_tokens=request["max_source_tokens"],
+            max_output_tokens=request["max_output_tokens"], operation="heldout_evaluation", training_requested=False,
+            restore_requested=False, admission_profile=request["admission_profile"],
+            generation_policy=deepcopy(request["generation_policy"]))
+        if not pristine:
+            policy.update(checkpoint_job_sha256=spec.canonical_sha256,
+                          optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES)
+        parent.asset_policy_guard(policy)
+        commitment = dict(policy, source_sha256=request["source_sha256"],
+            exposure_sha256=worker._digest(inputs._reviewed_wire(options["exposure_records"])),
+            supplied_context_supported="empty_permitted_and_retrieved_only", bound_component_identity={},
+            bound_component_inputs_sha256=selected["query_bound_component_inputs"],
+            checkpoint_admission_inputs_sha256=selected["checkpoint_admission"],
+            checkpoint_bound_component_inputs_sha256=selected["checkpoint_bound_component_inputs"])
+        digest = worker._digest(inputs._reviewed_wire(commitment))
+        prefix = ("reviewed-decoder-profiled-producer/v1:" if pristine
+                  else "reviewed-decoder-fitted-llama-producer/v1:")
+        generation = dict(schema="reviewed-decoder-source-producer-observation/v3", calls=1,
+            admission_profile=request["admission_profile"], training_or_restore_performed=False,
+            resource_authority_granted=False, pretrained_quality_verified=False, process_sandbox=False,
+            input_commitment=commitment, input_commitment_sha256=digest, input_profile_id=prefix+digest)
+        evaluation = dict(schema_version="legal-ir-evaluation-artifact-v1", metadata=dict(
+            source_generation_observation=deepcopy(generation), source_generation_input_commitment_sha256=digest))
         calls.append("profiled heldout producer")
-        raise ReachedGenerationBoundary
+        artifact = SimpleNamespace(to_dict=lambda: evaluation)
+        return SimpleNamespace(evaluate=lambda **_: artifact, observation=lambda: generation)
 
     def legacy_loader(**_options):
-        pytest.fail("fitted V13 fell through to legacy T5/V3 loading")
+        pytest.fail("source-bound SmolLM2 fell through to legacy T5/V3 loading")
 
     monkeypatch.setattr(worker, "load_local_reviewed_decoder_runtime_v3", legacy_loader)
     monkeypatch.setattr(worker, "load_local_reviewed_source_bound_decoder_runtime_v5", loader)
     monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", producer)
-    with pytest.raises(ReachedGenerationBoundary):
-        inference._execute_reviewed_evaluation_request(fixture.write_request(), parent_client=parent)
-    assert calls == ["V5 fitted pair", "profiled heldout producer"]
-    assert not Path(request["output_directory"]).exists()
+    input_artifact = fixture.write_request()
+    if live_damage:
+        with pytest.raises(ValueError, match="zero optimizer steps and empty AdamW state"):
+            inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
+        assert calls == ["V5 pair"]
+        assert not Path(request["output_directory"]).exists()
+        return
+
+    cycle = inference._execute_reviewed_evaluation_request(input_artifact, parent_client=parent)
+    assert calls == ["V5 pair", "profiled heldout producer"]
+    outputs = {key: worker._parse_json(worker._reviewed_decoder_artifact(
+        worker.CheckpointArtifact.from_dict(descriptor)))
+        for key, descriptor in cycle["output_artifacts"].items()}
+    key = "source_generation_checkpoint_selection"
+    metadata = outputs["evaluation"]["metadata"]
+    marker = {
+        "schema": "reviewed-source-generation-checkpoint-selection/v1",
+        "checkpoint_phase": "pristine" if pristine else "fitted",
+        "checkpoint_job_sha256": spec.canonical_sha256,
+        "checkpoint_stage_sha256": spec.stage_artifact.sha256,
+        "optimizer_steps": fixture.fitted_steps,
+    }
+    assert metadata[key] == marker
+    assert metadata["source_generation_observation"] == outputs["generation"]
+    assert key not in outputs["generation"]
+
+    def saved_replay(generation, offered, rows, _contexts_digest):
+        assert generation == outputs["generation"] and offered == request and rows == retained.query_rows
+        raise ReachedSavedReplay
+
+    monkeypatch.setattr(inference, "_check_source_bound_generation_rows", saved_replay)
+    with pytest.raises(ReachedSavedReplay):
+        inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    metadata.pop(key)
+    if pristine:
+        with pytest.raises(ValueError, match="saved checkpoint selection differs"):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    else:
+        # Archived fitted v13 records do not have the new explicit marker.
+        with pytest.raises(ReachedSavedReplay):
+            inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+    metadata[key] = dict(marker, checkpoint_stage_sha256="0" * 64)
+    with pytest.raises(ValueError, match="saved checkpoint selection differs"):
+        inference._check_source_bound_evaluation_outputs(cycle, request, outputs)
+
+
+def test_reviewed_fitted_llama_v13_routes_current_heldout_through_fitted_v5(tmp_path, monkeypatch):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("live_damage", [None, "adam-state", "invalid-adam-state", "steps", "backend"])
+def test_reviewed_pristine_llama_v14_routes_current_heldout_through_pristine_v5(tmp_path, monkeypatch, live_damage):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, live_damage=live_damage)

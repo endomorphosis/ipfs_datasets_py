@@ -11309,6 +11309,53 @@ def test_retained_checked_corpus_requires_the_replayed_proof_profiles(archived_p
             release._retained_checked_corpus_observation(archived, report, review, {})
 
 
+def test_retained_plain_corpus_requires_the_independently_replayed_upstream_project(
+        source_bound_physical_context_packet):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_context_packet
+    control = packet["control"]
+    source_options = release._physical_bound_source_selection(
+        packet["source_options"]["bound_component_inputs"],
+        packet["source_options"]["expected_bound_component_inputs_sha256"])
+    selection = release._physical_v4_current_review_selection(
+        _physical_v4_review_observation_inputs(control), source_bound=True)
+    openings = release._physical_source_openings()
+    upstream = control["preparation"].to_dict()
+    record = {"formal_assumptions": control["admission"]["formal_assumptions"]}
+    receipt = {"toolchain": upstream["toolchain"], "upstream_manifest": upstream}
+    changed_files = {**upstream["file_sha256"],
+        "lakefile.toml": hashlib.sha256(b"fictional alternate Lean project").hexdigest()}
+    assert changed_files != upstream["file_sha256"]
+    different = seal_record({
+        **{key: value for key, value in upstream.items() if key not in {"record_cid", "cid_scope"}},
+        "file_sha256": changed_files,
+    })
+    observed = []
+
+    def observe(context):
+        assert context["definition_application_profile"] == "whole-norm-definition-expansion/v1"
+        assert context["preparation"].to_dict() == upstream
+        assert context["pins"]["graph"] == control["graph_sha"]
+        observed.append(release._observe_physical_v4_current_review(
+            context, selection, source_options=source_options, opening_reuse=openings))
+        # Use the existing non-grouped archive join with an authored
+        # post-parser receipt projection. The replay context is independent.
+        release._require_retained_checked_corpus_context(record, receipt, context)
+        with pytest.raises(release.ReleaseCoordinatorError, match="different preservation project"):
+            release._require_retained_checked_corpus_context(
+                record, {**receipt, "upstream_manifest": different}, context)
+
+    result = release._validate_uscode_release_physical_closure(
+        packet["raw"], expected_request_sha256=packet["request_sha256"], reviewed_version=4,
+        _native_transport="direct-packet/v1", _observe_checked_context=observe,
+        _bound_source_options=source_options, _include_verified_corpus_row_bindings=True,
+        _opening_reuse=openings)
+    assert len(observed) == 1 and result["verified_corpus_row_bindings"]
+    assert result["fixture_only"] is True
+    assert result["release_ready"] is result["admitted"] is result["proof_verified"] is False
+
+
 @pytest.mark.parametrize("selection", ["selected", "absent", "wrong-pin", "null"])
 def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
         tmp_path, capsys, monkeypatch, selection):

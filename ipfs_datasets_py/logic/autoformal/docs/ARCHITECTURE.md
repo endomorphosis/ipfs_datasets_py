@@ -809,6 +809,14 @@ from the original request. Keep both records until their individual
 retention policies allow removal. A row stored under a different full
 key cannot satisfy the request.
 
+A waiting caller already joined a computation for one complete key.
+If another worker deletes that row and imports a proof with different
+premises, the portable key may again have a single match. The store
+checks the original full key under the same lock as the read. It refuses
+the different match before counting a cache hit. A new lookup can use
+the current selection. A replacement under the original full key still
+goes through the waiting caller's authority checks.
+
 The [coordinator](../../common/duckdb_proof_coordination.py) checks
 the caller's key after an expired row leaves the cache, before saving
 a producer's result and when returning a result to a waiter. A claim

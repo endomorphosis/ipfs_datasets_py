@@ -2718,15 +2718,18 @@ class DuckDBProofStore:
                     key_digest=unified.digest,
                     single_flight_shared=True,
                 )
-            # A completed flight can outlive its cache selection while this
-            # caller waits. Replay the current entry under the caller's policy.
-            result = self.lookup(
-                key,
-                require_result_authority=require_result_authority,
-                max_evidence_authority=max_evidence_authority,
-                max_trust_level=max_trust_level,
-                now=now,
-            )
+            # A replacement can be the only row for this portable key yet
+            # have different premises. Resolve and read under the same lock
+            # so we never count a hit or share an answer for another flight.
+            with self._lock:
+                self._require_same_owner(key, unified)
+                result = self.lookup(
+                    unified,
+                    require_result_authority=require_result_authority,
+                    max_evidence_authority=max_evidence_authority,
+                    max_trust_level=max_trust_level,
+                    now=now,
+                )
             return VerificationCacheLookup(
                 entry=result.entry,
                 hit=result.hit,

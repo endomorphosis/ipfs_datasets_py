@@ -598,11 +598,16 @@ REVIEWED_EVALUATION_OUTPUT_LIMIT = 32 * 1024**2
 REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v11"
 REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v12"
 REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v13"
-_SOURCE_BOUND_EVALUATION_SCHEMAS = (
-    REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA = "reviewed-source-evaluation-request/v14"
+_SMOLLM2_EVALUATION_SCHEMAS = (
     REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA,
+    REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA,
+)
+_SOURCE_BOUND_EVALUATION_SCHEMAS = (
+    REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA, *_SMOLLM2_EVALUATION_SCHEMAS,
 )
 _FITTED_LLAMA_PRODUCER_PROFILE_PREFIX = "reviewed-decoder-fitted-llama-producer/v1:"
+_SOURCE_GENERATION_CHECKPOINT_SELECTION = "source_generation_checkpoint_selection"
 _SOURCE_BOUND_DIGEST_KEYS = {
     "query_admission": "admission_inputs_sha256",
     "query_bound_component_inputs": "query_bound_component_inputs_sha256",
@@ -963,7 +968,7 @@ def _source_bound_admission_callbacks(request, current_admission_provider):
 
 
 def _check_fitted_llama_checkpoint(request, spec):
-    """Require the expanded V5 profile's exact assets and an already fitted pair."""
+    """Bind the V5 SmolLM2 evaluation to its exact assets and selected checkpoint phase."""
     from dataclasses import asdict
     from . import autoencoder_training_worker as worker
     from ...logic.autoformal import training_cycle_inputs as inputs
@@ -973,16 +978,24 @@ def _check_fitted_llama_checkpoint(request, spec):
         for key in ("recipe_artifact", "model_config_artifact", "tokenizer_artifact")))
     parent = worker._parse_json(worker._reviewed_decoder_artifact(
         spec.parent_checkpoint_artifact, limit=worker.MAX_REVIEWED_DECODER_STATE_BYTES))
-    if type(parent) is not dict or parent.get("schema") != worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA:
-        raise ValueError("v13 requires an exact-resume V5 fitted checkpoint")
-    binding, progress = parent.get("training_binding"), parent.get("progress")
+    scope = request["schema"].rsplit("/", 1)[-1]
+    if (type(parent) is not dict
+            or parent.get("schema") != worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA
+            or "training_binding" not in parent
+            or worker._json_bytes(parent.get("model_state")) != worker._json_bytes(asdict(spec.base_model_checkpoint))
+            or worker._json_bytes(parent.get("optimizer_state")) != worker._json_bytes(asdict(spec.base_optimizer_checkpoint))):
+        raise ValueError(f"{scope} requires the exact-resume V5 checkpoint and its exact model/optimizer pair")
+    binding, progress = parent["training_binding"], parent.get("progress")
+    if request["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA:
+        if binding is not None or worker._json_bytes(progress) != worker._json_bytes(
+                {"epochs_completed": 0, "row_cursor": 0, "optimizer_steps": 0}):
+            raise ValueError("v14 requires pristine zero progress and null TRAIN binding")
+        return
     if (type(binding) is not dict or binding.get("stage_artifact_sha256") != spec.stage_artifact.sha256
             or type(binding.get("record_count")) is not int
             or not 1 <= binding["record_count"] <= inputs.MAX_REVIEWED_CYCLE_ROWS
             or type(progress) is not dict or type(progress.get("optimizer_steps")) is not int
-            or progress["optimizer_steps"] <= 0
-            or parent.get("model_state") != asdict(spec.base_model_checkpoint)
-            or parent.get("optimizer_state") != asdict(spec.base_optimizer_checkpoint)):
+            or progress["optimizer_steps"] <= 0):
         raise ValueError("v13 requires a fitted model and optimizer pair on the selected TRAIN stage")
     worker._reviewed_validate_resume_progress(progress, binding["record_count"], spec.batch_size)
 
@@ -990,6 +1003,8 @@ def _check_fitted_llama_checkpoint(request, spec):
 def _check_fitted_llama_loader_output(loader, request, spec):
     from . import autoencoder_training_worker as worker
 
+    pristine = request["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA
+    minimum_steps, maximum_steps = (0, 0) if pristine else (1, 10**9)
     if (type(loader) is not dict
             or loader.get("schema") != "reviewed-local-source-bound-decoder-runtime-load/v1"
             or loader.get("runtime_profile") != request["runtime_profile"]
@@ -999,11 +1014,25 @@ def _check_fitted_llama_loader_output(loader, request, spec):
             or loader.get("device") != "cpu" or loader.get("dtype") != "bfloat16"
             or type(loader.get("max_model_bytes")) is not int
             or loader["max_model_bytes"] != request["max_model_bytes"]
-            or type(loader.get("optimizer_state_byte_limit")) is not int
-            or loader["optimizer_state_byte_limit"] != worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES
+            or ("optimizer_state_byte_limit" in loader if pristine else (
+                type(loader.get("optimizer_state_byte_limit")) is not int
+                or loader["optimizer_state_byte_limit"] != worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES))
             or loader.get("checkpoint_restored") is not True or loader.get("matched_pair") is not True
-            or type(loader.get("optimizer_steps")) is not int or not 1 <= loader["optimizer_steps"] <= 10**9):
-        raise ValueError("v13 fitted V5 loader receipt differs from the selected job and profile")
+            or type(loader.get("optimizer_steps")) is not int
+            or not minimum_steps <= loader["optimizer_steps"] <= maximum_steps):
+        phase = "v14 pristine" if pristine else "v13 fitted"
+        raise ValueError(f"{phase} V5 loader receipt differs from the selected job and profile")
+
+
+def _source_generation_checkpoint_selection(request, spec, loader):
+    pristine = request["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA
+    return {
+        "schema": "reviewed-source-generation-checkpoint-selection/v1",
+        "checkpoint_phase": "pristine" if pristine else "fitted",
+        "checkpoint_job_sha256": spec.canonical_sha256,
+        "checkpoint_stage_sha256": spec.stage_artifact.sha256,
+        "optimizer_steps": loader["optimizer_steps"],
+    }
 
 
 def _read_source_bound_checkpoint_job(request):
@@ -1031,7 +1060,7 @@ def _read_source_bound_checkpoint_job(request):
             or any(worker.CheckpointArtifact.from_dict(assets[key]) not in spec.backend_artifacts
                    for key in ("recipe_artifact", "model_config_artifact"))):
         raise ValueError("source-bound evaluation checkpoint job differs from original request")
-    if request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA:
+    if request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS:
         _check_fitted_llama_checkpoint(request, spec)
     return spec
 
@@ -1104,7 +1133,8 @@ def _check_source_bound_asset_policy(request, spec, policy):
         raise ValueError("closed source-bound evaluation asset policy required")
     schema = policy.get("schema")
     fitted_llama = request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
-    producer_schema = ("reviewed-decoder-source-producer-policy/v3" if fitted_llama
+    smollm2 = request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS
+    producer_schema = ("reviewed-decoder-source-producer-policy/v3" if smollm2
                        else "reviewed-decoder-source-producer-policy/v2")
     if schema == "reviewed-local-source-bound-decoder-load-policy/v1":
         all_assets = base + [model, optimizer]
@@ -1117,9 +1147,10 @@ def _check_source_bound_asset_policy(request, spec, policy):
             max_model_bytes=request["max_model_bytes"], device="cpu", dtype="float32", load_requested=True,
             restore_requested=True, training_requested=False, downloads_requested=False,
             resource_grant_requested=False, admission_profile=request["admission_profile"])
+        if smollm2:
+            expected.update(dtype="bfloat16", runtime_profile=request["runtime_profile"])
         if fitted_llama:
-            expected.update(dtype="bfloat16", runtime_profile=request["runtime_profile"],
-                            optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES)
+            expected["optimizer_state_byte_limit"] = worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES
     elif schema == producer_schema:
         contexts = worker._parse_json(worker._reviewed_decoder_artifact(
             worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]),
@@ -1131,8 +1162,10 @@ def _check_source_bound_asset_policy(request, spec, policy):
             max_source_tokens=request["max_source_tokens"], max_output_tokens=request["max_output_tokens"],
             operation=request["operation"], training_requested=False, restore_requested=False,
             admission_profile=request["admission_profile"])
+        if smollm2:
+            expected["generation_policy"] = request["generation_policy"]
         if fitted_llama:
-            expected.update(generation_policy=request["generation_policy"], checkpoint_job_sha256=spec.canonical_sha256,
+            expected.update(checkpoint_job_sha256=spec.canonical_sha256,
                             optimizer_state_byte_limit=worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_BYTES)
     else:
         raise ValueError("source-bound evaluation asset policy domain differs")
@@ -1140,7 +1173,7 @@ def _check_source_bound_asset_policy(request, spec, policy):
         raise ValueError("source-bound evaluation asset policy differs from original request")
 
 
-def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
+def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope, target_codec=None):
     """Reopen the request's exact token transport without restoring a model."""
     from . import autoencoder_training_worker as worker
 
@@ -1150,9 +1183,12 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
     keys = ("bos_token", "eos_token", "unk_token", "pad_token", "model_max_length",
             "clean_up_tokenization_spaces")
     profiled_qwen = scope in ("v9", "v10")
-    if profiled_qwen:
+    shared_target = scope == "v12" and target_codec == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    if shared_target:
+        recipe_schemas = (worker.REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA,)
+    elif profiled_qwen:
         recipe_schemas = ("reviewed-local-decoder-recipe/v2", "reviewed-local-decoder-recipe/v3")
-    elif scope in ("v7", "v8", "v13"):
+    elif scope in ("v7", "v8", "v13", "v14"):
         recipe_schemas = ("reviewed-local-decoder-recipe/v2",)
     elif scope == "v11":
         recipe_schemas = (worker.REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA,)
@@ -1161,6 +1197,7 @@ def _reviewed_generation_tokenizer(assets, expected_tokens, *, scope):
     if (type(options) is not dict or set(options) != set(keys)
             or recipe.get("schema") not in recipe_schemas
             or (scope == "v11" and recipe.get("target_codec") != worker.REVIEWED_DIGEST_OMITTED_TARGET_CODEC)
+            or (shared_target and recipe.get("target_codec") != target_codec)
             or type(options["model_max_length"]) is not int
             or not 3 <= options["model_max_length"] <= 65536
             or options["model_max_length"] != recipe.get("max_sequence_tokens")
@@ -1422,7 +1459,8 @@ def _replay_saved_source_inputs(call, request, rows, contexts, contexts_sha256, 
     # Do not pass the evaluation rows or their reference targets to the tokenizer.
     arguments = [{"id": row["id"], "source_text": row["source_text"],
                   "context": {"permitted": [], "retrieved": []}} for row in rows]
-    tokenizer = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope)
+    tokenizer = _reviewed_generation_tokenizer(request["assets"], expected_tokens, scope=scope,
+        target_codec=request.get("backend_identity", {}).get("target_codec"))
     prepared = inputs.prepare_reviewed_decoder_generation_inputs(
         arguments, source_contexts=contexts, expected_source_contexts_sha256=contexts_sha256,
         tokenizer=tokenizer, max_source_tokens=request["max_source_tokens"])
@@ -1506,16 +1544,16 @@ def _replay_reviewed_generation_text(item, decoder, *, scope):
             raise ValueError(f"{scope} saved text differs from the request-pinned tokenizer output")
 
 
-def _check_reviewed_full_generation_body(item, *, scope):
-    """Bind the saved full target to its verified emitted text."""
+def _check_reviewed_full_generation_body(item, *, scope, **assembly_options):
+    """Bind the saved full target to its verified emitted text and selected inputs."""
     from . import autoencoder_training_worker as worker
 
     text = item["generated_text"]
     canonical = None
     if text is not None:
         try:
-            canonical = worker._reviewed_decoder_complete_norm_output(text)
-        except (ValueError, TypeError, UnicodeError, RecursionError):
+            canonical = worker._reviewed_decoder_assemble_generation_output(text, **assembly_options)
+        except (ValueError, TypeError, UnicodeError, KeyError, RecursionError):
             pass
     if item["outcome"] == "complete":
         if canonical is None or worker._json_bytes(canonical) != worker._json_bytes(item["candidate"]):
@@ -1529,17 +1567,18 @@ def _check_fitted_llama_generation_frames(call, request, decoder, prepared_recor
     from . import autoencoder_training_worker as worker
     from .legal_ir_evaluation_artifacts import _check_observed_row_phase_progress
 
+    scope = request["schema"].rsplit("/", 1)[-1]
     policy = request["generation_policy"]
     phase = _check_observed_row_phase_progress(call, generation_profile=policy["generation_profile"])
     if phase is None:
-        raise ValueError("v13 completed generation requires bounded-prefill row observations")
+        raise ValueError(f"{scope} completed generation requires bounded-prefill row observations")
     framing = SimpleNamespace(tokenizer=decoder, target_codec=request["backend_identity"]["target_codec"])
     for record, observation in zip(prepared_records, phase["rows"], strict=True):
         prompt = worker.TorchReviewedDecoderBackend._chatml_frame(
             framing, record["source_wire"], policy["conditioning_profile"], contract)
         if (record["id"] != observation["id"] or len(prompt) != observation["prompt_tokens"]
                 or len(prompt) + request["max_output_tokens"] - 1 > decoder.tokenizer.model_max_length):
-            raise ValueError("v13 saved prompt progress differs from the exact bounded ChatML frame")
+            raise ValueError(f"{scope} saved prompt progress differs from the exact bounded ChatML frame")
 
 
 def _check_source_bound_generation_rows(generation, request, rows, contexts_sha256):
@@ -1547,8 +1586,11 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
     from . import autoencoder_training_worker as worker
     from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
 
-    fitted_llama = request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
-    scope = "v13" if fitted_llama else "v12"
+    schema = request.get("schema", REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA)
+    smollm2 = schema in _SMOLLM2_EVALUATION_SCHEMAS
+    scope = schema.rsplit("/", 1)[-1]
+    shared_target = (request.get("backend_identity", {}).get("target_codec") ==
+                     worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC)
     call = generation.get("last_call")
     if type(call) is not dict or type(rows) is not list:
         raise ValueError(f"{scope} saved generation input must include a call and its source rows")
@@ -1560,7 +1602,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         # Never infer a generated token sequence for the failed invocation.
         valid_call = (call.get("completed") is False and outputs is None
                       and type(call.get("exception_type")) is str and bool(call["exception_type"])
-                      and (not fitted_llama or "row_phase_observation" not in call))
+                      and (not smollm2 or "row_phase_observation" not in call))
     else:
         valid_call = (type(raw) is list and len(raw) == len(rows) and call.get("exception_type", False) is None
                       and type(outputs) is list and len(outputs) == len(raw))
@@ -1592,7 +1634,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
 
     contexts = worker._parse_json(worker._reviewed_decoder_artifact(
         worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
-    if fitted_llama:
+    if smollm2 or shared_target:
         decoder, prepared_records = _replay_saved_source_inputs(
             call, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope, include_records=True)
     else:
@@ -1601,7 +1643,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
     if raw is None:
         return
     fields = {"id", "unit_id", "outcome", "candidate", "generated_token_ids", "generated_text", "reason"}
-    for row, item, output, source in zip(rows, raw, outputs, receipt["row_commitments"], strict=True):
+    for index, (row, item, output, source) in enumerate(zip(rows, raw, outputs, receipt["row_commitments"], strict=True)):
         if (type(item) is not dict or set(item) != fields
                 or type(row.get("unit_id")) is not str or not row["unit_id"]
                 or item["id"] != source["id"] or item["unit_id"] != source["unit_id"]
@@ -1610,10 +1652,13 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
                     {key: item[key] for key in ("id", "outcome", "candidate")})):
             raise ValueError(f"{scope} exact raw unit and producer output evidence required")
         _check_reviewed_generation_terminal(item, vocab=vocab, bos=bos, eos=eos,
-            max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=fitted_llama)
+            max_output_tokens=request["max_output_tokens"], scope=scope, time_limit_supported=smollm2)
         _replay_reviewed_generation_text(item, decoder, scope=scope)
-        _check_reviewed_full_generation_body(item, scope=scope)
-    if fitted_llama:
+        assembly_options = ({"target_codec": worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC,
+            "source_wire": prepared_records[index]["source_wire"],
+            "expected_source_wire_sha256": source["source_wire_sha256"]} if shared_target else {})
+        _check_reviewed_full_generation_body(item, scope=scope, **assembly_options)
+    if smollm2:
         _check_fitted_llama_generation_frames(call, request, decoder, prepared_records, tokenizer)
 
 
@@ -1704,7 +1749,8 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
                                                 limit=REVIEWED_EVALUATION_OUTPUT_LIMIT)
 
     spec = _read_source_bound_checkpoint_job(request)
-    fitted_llama = request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
+    smollm2 = request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS
+    pristine = request["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA
     expected = _source_bound_evaluation_commitment(request)
     if (cycle.get("source_bound_evaluation_inputs") != expected
             or cycle.get("current_admission_sha256") != expected["query_admission"]):
@@ -1712,7 +1758,7 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     loader, generation, evaluation = (outputs[key] for key in ("loader", "generation", "evaluation"))
     if any(type(value) is not dict for value in (loader, generation, evaluation)):
         raise ValueError("complete saved source-bound evaluation objects required")
-    if fitted_llama:
+    if smollm2:
         _check_fitted_llama_loader_output(loader, request, spec)
     assets = request["assets"]
     references = [assets[key] for key in ("recipe_artifact", "model_config_artifact", "tokenizer_artifact",
@@ -1754,6 +1800,13 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     binding = parent.get("training_binding") if type(parent) is dict else None
     progress = parent.get("progress") if type(parent) is dict else None
     schema = parent.get("schema") if type(parent) is dict else None
+    shared_target = spec.backend_identity["target_codec"] == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    if shared_target and (type(parent) is not dict or parent.get("backend_identity") != request["backend_identity"]
+            or parent.get("model_state") != asdict(spec.base_model_checkpoint)
+            or parent.get("optimizer_state") != asdict(spec.base_optimizer_checkpoint)
+            or binding is not None and (type(binding) is not dict
+                or binding.get("target_codec") != worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC)):
+        raise ValueError("saved source-context shared checkpoint lineage differs from the original v12 request")
     offset = 0
     if spec.continuation_profile is None:
         if (schema != worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CHECKPOINT_SCHEMA
@@ -1795,9 +1848,11 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     policy_keys = {"schema", "backend_identity", "assets", "model_checkpoint", "optimizer_checkpoint",
         "source_contexts_sha256", "admission_inputs_sha256", "max_source_tokens", "max_output_tokens",
         "operation", "training_requested", "restore_requested", "admission_profile"}
-    if fitted_llama:
-        policy_keys.update({"generation_policy", "checkpoint_job_sha256", "optimizer_state_byte_limit"})
-    observation_schema = ("reviewed-decoder-source-producer-observation/v3" if fitted_llama
+    if smollm2:
+        policy_keys.add("generation_policy")
+    if smollm2 and not pristine:
+        policy_keys.update({"checkpoint_job_sha256", "optimizer_state_byte_limit"})
+    observation_schema = ("reviewed-decoder-source-producer-observation/v3" if smollm2
                           else "reviewed-decoder-source-producer-observation/v2")
     bound_keys = {"source_sha256", "exposure_sha256", "supplied_context_supported", "bound_component_identity",
                   "bound_component_inputs_sha256", "checkpoint_admission_inputs_sha256",
@@ -1818,8 +1873,14 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
         raise ValueError("saved generation differs from independent source-bound replay roles")
     _check_source_bound_asset_policy(request, spec, {key: commitment[key] for key in policy_keys})
     commitment_sha256 = worker._digest(inputs._reviewed_wire(commitment))
-    profile_prefix = (_FITTED_LLAMA_PRODUCER_PROFILE_PREFIX if fitted_llama
-                      else "reviewed-decoder-source-producer/v2:")
+    if pristine:
+        profile_prefix = "reviewed-decoder-profiled-producer/v1:"
+    elif smollm2:
+        profile_prefix = _FITTED_LLAMA_PRODUCER_PROFILE_PREFIX
+    elif shared_target:
+        profile_prefix = "reviewed-decoder-source-context-shared-producer/v1:"
+    else:
+        profile_prefix = "reviewed-decoder-source-producer/v2:"
     profile_id = profile_prefix + commitment_sha256
     metadata = evaluation.get("metadata")
     if (generation.get("input_commitment_sha256") != commitment_sha256
@@ -1829,6 +1890,10 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
             or worker._json_bytes(metadata.get("source_generation_observation")) != worker._json_bytes(generation)
             or metadata.get("source_generation_input_commitment_sha256") != commitment_sha256):
         raise ValueError("saved source-bound evaluation observation differs from generation")
+    if smollm2 and (pristine or _SOURCE_GENERATION_CHECKPOINT_SELECTION in metadata):
+        expected_checkpoint = _source_generation_checkpoint_selection(request, spec, loader)
+        if worker._json_bytes(metadata.get(_SOURCE_GENERATION_CHECKPOINT_SELECTION)) != worker._json_bytes(expected_checkpoint):
+            raise ValueError("saved checkpoint selection differs from the original request and V5 receipt")
 
     rows = worker._parse_json(read(request["rows_artifact"]))
     manifest = worker._parse_json(read(request["split_manifest_artifact"]))
@@ -2217,12 +2282,12 @@ def _read_reviewed_evaluation_request(request_artifact):
             *_SOURCE_BOUND_EVALUATION_SCHEMAS):
         raise ValueError("closed reviewed source evaluation DATA request required")
     source_bound = value["schema"] in _SOURCE_BOUND_EVALUATION_SCHEMAS
-    fitted_llama = value["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
+    smollm2 = value["schema"] in _SMOLLM2_EVALUATION_SCHEMAS
     rich_context = value["schema"] in ("reviewed-source-evaluation-request/v2", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v10")
     mixed_admission = value["schema"] in ("reviewed-source-evaluation-request/v3", "reviewed-source-evaluation-request/v4", "reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_runtime = value["schema"] in ("reviewed-source-evaluation-request/v5", "reviewed-source-evaluation-request/v6", "reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
     explicit_generation = value["schema"] in ("reviewed-source-evaluation-request/v7", "reviewed-source-evaluation-request/v8", "reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10", REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA)
-    if explicit_generation or fitted_llama:
+    if explicit_generation or smollm2:
         fields.add("generation_policy")
     if explicit_runtime or source_bound:
         fields.add("runtime_profile")
@@ -2245,14 +2310,15 @@ def _read_reviewed_evaluation_request(request_artifact):
         raise ValueError("closed reviewed source evaluation DATA request required")
     digest_omitted = value["schema"] == REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA
     qwen2 = digest_omitted or value["schema"] in ("reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10")
-    if explicit_generation or fitted_llama:
+    if explicit_generation or smollm2:
         policy = worker._reviewed_decoder_generation_policy(value["generation_policy"])
         expected_policy = "reviewed-decoder-generation-policy/v2" if qwen2 else "reviewed-decoder-generation-policy/v1"
         if (not digest_omitted and policy["schema"] != expected_policy
                 or digest_omitted and _digest_omitted_generation_contract(policy["schema"]) is None):
             raise ValueError("generation policy version differs from request profile")
-    if fitted_llama and policy["generation_profile"] != worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE:
-        raise ValueError("v13 requires the bounded-prefill Llama generation profile")
+    if smollm2 and policy["generation_profile"] != worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE:
+        scope = value["schema"].rsplit("/", 1)[-1]
+        raise ValueError(f"{scope} requires the bounded-prefill Llama generation profile")
     if explicit_runtime and (type(value["runtime_profile"]) is not str or
             value["runtime_profile"] != ("builtin-qwen2-bfloat16/v1" if qwen2 else "builtin-llama-bfloat16/v1")):
         raise ValueError("explicit built-in Llama/BF16 runtime profile required")
@@ -2260,11 +2326,14 @@ def _read_reviewed_evaluation_request(request_artifact):
             or value["admission_profile"] != worker.REVIEWED_MIXED_ADMISSION_PROFILE):
         raise ValueError("explicit mixed-sort admission V3 request profile required")
     if source_bound:
-        runtime_profile = (worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE if fitted_llama
-                           else "builtin-t5-gpt2-float32/v1")
+        runtime_profile = (
+            "builtin-llama-bfloat16/v1" if value["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA
+            else worker.REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE if smollm2
+            else "builtin-t5-gpt2-float32/v1"
+        )
         if (type(value["runtime_profile"]) is not str or value["runtime_profile"] != runtime_profile
                 or value["operation"] != "heldout_evaluation"):
-            scope = "v13" if fitted_llama else "v12"
+            scope = value["schema"].rsplit("/", 1)[-1]
             raise ValueError(f"{scope} requires the source-only V5 heldout evaluation profile")
     identity = value.get("backend_identity")
     if digest_omitted:
@@ -2279,6 +2348,12 @@ def _read_reviewed_evaluation_request(request_artifact):
             raise ValueError("v11 requires exact digest-omitted backend identity, not an old pair/objective")
     elif type(identity) is dict and identity.get("target_codec") == "complete-reviewed-norm-digest-omitted-json/v1":
         raise ValueError("digest-omitted objective requires explicit v11 request")
+    elif type(identity) is dict and identity.get("target_codec") == worker.REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+        if (value["schema"] != REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA
+                or identity.get("checkpoint_format") != "torch-weights-only-source-context-shared-reviewed-state-pair/v1"
+                or type(identity.get("backend_id")) is not str
+                or re.fullmatch(r"torch-source-context-shared-reviewed-decoder/v1:[0-9a-f]{64}", identity["backend_id"]) is None):
+            raise ValueError("source-context shared objective requires a distinct V5 pair and source-only v12 request")
     from . import legal_span_consumer_binding as consumer
     heldout = value["operation"] == "heldout_evaluation"
     heldout_purpose = (consumer.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE if rich_context and mixed_admission else
@@ -2420,6 +2495,7 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
 
     source_bound = request["schema"] in _SOURCE_BOUND_EVALUATION_SCHEMAS
     fitted_llama = request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
+    pristine = request["schema"] == REVIEWED_PRISTINE_LLAMA_EVALUATION_REQUEST_SCHEMA
     bound_replay = request.get("source_bound_replay")
     checkpoint_custody_provider = None
     if source_bound:
@@ -2633,8 +2709,13 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
             asset_policy_guard=parent_client.asset_policy_guard, recipe_artifact=assets["recipe_artifact"],
             model_config_artifact=assets["model_config_artifact"], max_model_bytes=request["max_model_bytes"],
             runtime_profile=request["runtime_profile"], **continuation_options, **custody_options)
-        if fitted_llama:
+        if fitted_llama or pristine:
             _check_fitted_llama_loader_output(load_receipt, request, checkpoint_spec)
+        if pristine and (type(runtime.backend) is not worker.TorchReviewedDecoderBackend
+                or type(runtime.backend._optimizer_steps) is not int or runtime.backend._optimizer_steps != 0
+                or not isinstance(runtime.backend.optimizer.state, dict)
+                or runtime.backend.optimizer.state):
+            raise ValueError("v14 requires the owned V5 backend with zero optimizer steps and empty AdamW state")
         source_options = dict(current_query_admission_provider=current_admission,
             current_query_bound_component_inputs_provider=current_query_source,
             expected_query_bound_component_inputs_sha256=bound_replay["query_bound_component_inputs_sha256"],
@@ -2670,8 +2751,15 @@ def _execute_reviewed_evaluation_request(request_artifact, *, parent_client):
         checkpoint_custody_provider()
     directory = Path(request["output_directory"])
     directory.mkdir(mode=0o700)
+    evaluation = artifact.to_dict()
+    if fitted_llama or pristine:
+        evaluation["metadata"] = {
+            **evaluation["metadata"],
+            _SOURCE_GENERATION_CHECKPOINT_SELECTION: _source_generation_checkpoint_selection(
+                request, checkpoint_spec, load_receipt),
+        }
     output_artifacts = {}
-    for name, value in (("evaluation.json", artifact.to_dict()), ("loader.json", load_receipt),
+    for name, value in (("evaluation.json", evaluation), ("loader.json", load_receipt),
                         ("generation.json", producer.observation())):
         raw = worker._json_bytes(value)
         if len(raw) > REVIEWED_EVALUATION_OUTPUT_LIMIT:
@@ -2790,7 +2878,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
     if source_bound:
         if any(value is not None for value in (current_training_admission_provider, context_policy_guard,
                                                  typed_structure_profile, candidate_syntax_profile)):
-            scope = "v13" if request["schema"] == REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA else "v12"
+            scope = request["schema"].rsplit("/", 1)[-1]
             raise ValueError(f"{scope} source-only evaluation requires its closed original parent profile")
         checkpoint_spec = _read_source_bound_checkpoint_job(request)
 

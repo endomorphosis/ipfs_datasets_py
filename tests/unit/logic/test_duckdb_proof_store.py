@@ -603,12 +603,21 @@ def test_verification_projection_refuses_a_new_owner_during_production():
     assert store.get(lifted, now=101.0) is None
 
 
-def test_waiter_rechecks_the_requested_verification_projection(monkeypatch):
+@pytest.mark.parametrize("change", [
+    "add", "invalidate", "clear", "evict", "expire", "same", "replace", "remove", "explicit",
+])
+def test_waiter_rechecks_the_requested_verification_projection(monkeypatch, change):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
     direct, portable, lifted = _projected_proof_pair()
-    store = DuckDBProofStore()
+    store = DuckDBProofStore(
+        max_entries=1 if change == "evict" else 2,
+        positive_ttl_seconds=50.0,
+        negative_ttl_seconds=50.0,
+    )
+    selector = lifted if change == "explicit" else portable.key
+    now = 151.0 if change == "expire" else 101.0
     started, finish, waiting, resume = Event(), Event(), Event(), Event()
 
     def produce():
@@ -631,19 +640,48 @@ def test_waiter_rechecks_the_requested_verification_projection(monkeypatch):
 
             monkeypatch.setattr(event, "wait", after_selection)
             waiter = pool.submit(
-                store.get_or_compute, portable.key, lambda: pytest.fail("unexpected production"), now=100.0
+                store.get_or_compute, selector, lambda: pytest.fail("unexpected production"), now=now
             )
             assert waiting.wait(timeout=5)
             finish.set()
             assert leader.result(timeout=5).usable
-            store.put(direct, now=101.0)
+            if change in ("invalidate", "remove", "explicit"):
+                assert store.invalidate(lifted)
+            elif change == "clear":
+                store.clear()
+            elif change == "expire":
+                assert store.lookup(lifted, now=now).reason is CacheLookupReason.EXPIRED
+            if change == "replace":
+                store.put_result(lifted, _theorem(result_id="result:updated"), now=now)
+            elif change not in ("same", "remove"):
+                store.put_result(direct.key, _theorem(), now=now)
         finally:
             finish.set()
             resume.set()
-        with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key is ambiguous"):
-            waiter.result(timeout=5)
-    assert store.get(direct.key, now=102.0).result_id == direct.result_id
-    assert store.get(lifted, now=102.0).result_id == portable.result_id
+        if change == "add":
+            with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key is ambiguous"):
+                waiter.result(timeout=5)
+            assert store.get(lifted, now=now).result_id == portable.result_id
+        elif change in ("same", "replace", "remove", "explicit"):
+            result = waiter.result(timeout=5)
+            assert result.single_flight_shared and result.key_digest == lifted.digest
+            if change == "same":
+                assert result.usable and result.entry.result_id == portable.result_id
+            elif change == "replace":
+                assert result.usable and result.entry.result_id == "result:updated"
+            else:
+                assert result.entry is None and result.reason is CacheLookupReason.MISS
+        else:
+            # The only remaining row has a different premise set. A fresh
+            # caller may select it, but it did not supply this waiter's flight.
+            with pytest.raises(DuckDBProofStoreIntegrityError, match="verification key changed"):
+                waiter.result(timeout=5)
+            assert store.access_statistics_for(direct.key).hits == 0
+            fresh = store.lookup(portable.key, now=now)
+            assert fresh.usable and fresh.key_digest == direct.key.digest
+            assert store.get(lifted, now=now) is None
+    if change not in ("same", "replace", "remove"):
+        assert store.get(direct.key, now=now).result_id == direct.result_id
 
 
 @pytest.mark.parametrize("operation", ["lookup", "get", "compute", "put_result"])

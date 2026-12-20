@@ -660,6 +660,8 @@ REVIEWED_DIGEST_OMITTED_JOB_SCHEMA = "reviewed-mixed-digest-omitted-decoder-job/
 REVIEWED_DIGEST_OMITTED_CHECKPOINT_SCHEMA = "reviewed-digest-omitted-decoder-checkpoint/v1"
 REVIEWED_DIGEST_OMITTED_WORKER_RECEIPT_SCHEMA = "reviewed-digest-omitted-decoder-worker-receipt/v1"
 REVIEWED_DIGEST_OMITTED_TARGET_CODEC = "complete-reviewed-norm-digest-omitted-json/v1"
+REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC = "complete-reviewed-norm-source-context-shared-json/v1"
+REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA = "reviewed-local-source-context-shared-decoder-recipe/v1"
 REVIEWED_DIGEST_OMITTED_CHATML_PROFILE = "qwen2-chatml-digest-omitted-legal-ir/v1"
 REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA = "reviewed-decoder-digest-omitted-generation-policy/v1"
 REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA = "reviewed-decoder-digest-omitted-terminal-generation-policy/v1"
@@ -756,10 +758,16 @@ class ReviewedDecoderTrainingJobSpec:
             raise TrainingJobValidationError("complete declared decoder backend identity required")
         for name in ("backend_id", "checkpoint_format"):
             _text(identity[name], "reviewed_decoder.backend_identity." + name)
-        if (type(identity["implementation_sha256"]) is not str or
-                re.fullmatch(r"[0-9a-f]{64}", identity["implementation_sha256"]) is None or
-                identity["target_codec"] != (REVIEWED_DIGEST_OMITTED_TARGET_CODEC if type(self) in (ReviewedDigestOmittedDecoderTrainingJobSpec, ReviewedDigestCacheEpochTrainingJobSpec) else "complete-reviewed-norm-json/v2") or identity["source_conditioned"] is not True or
-                type(identity["pretrained"]) is not bool):
+        if type(self) in (ReviewedDigestOmittedDecoderTrainingJobSpec, ReviewedDigestCacheEpochTrainingJobSpec):
+            codecs = {REVIEWED_DIGEST_OMITTED_TARGET_CODEC}
+        elif type(self) is ReviewedSourceBoundMixedDecoderTrainingJobSpec:
+            codecs = {"complete-reviewed-norm-json/v2", REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC}
+        else:
+            codecs = {"complete-reviewed-norm-json/v2"}
+        if (type(identity["implementation_sha256"]) is not str
+                or re.fullmatch(r"[0-9a-f]{64}", identity["implementation_sha256"]) is None
+                or type(identity["target_codec"]) is not str or identity["target_codec"] not in codecs
+                or identity["source_conditioned"] is not True or type(identity["pretrained"]) is not bool):
             raise TrainingJobValidationError("complete source-conditioned target backend required")
         if type(self.allow_fictional_fixture) is not bool or not identity["pretrained"] and not self.allow_fictional_fixture:
             raise TrainingJobValidationError("non-pretrained backend requires explicit fictional fixture scope")
@@ -880,6 +888,9 @@ class ReviewedSourceBoundMixedDecoderTrainingJobSpec(ReviewedMixedDecoderTrainin
     def __post_init__(self) -> None:
         _reviewed_source_bound_worker_digest(self.expected_bound_component_inputs_sha256)
         super().__post_init__()
+        if (self.backend_identity["target_codec"] == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+                and self.continuation_profile is not None):
+            raise TrainingJobValidationError("source-context shared targets require a fresh lineage or exact same-input resume")
 
 
 def _require_reviewed_physical_custody_provider(provider, expected_sha256):
@@ -1250,6 +1261,9 @@ def _prepare_reviewed_source_bound_worker_inputs(spec, registry, tokenizer, admi
     custody_options = ({} if expected_physical_custody_inputs_sha256 is None else {
         "current_physical_custody_inputs": current_physical_custody_inputs,
         "expected_physical_custody_inputs_sha256": expected_physical_custody_inputs_sha256})
+    target_codec = spec.backend_identity["target_codec"]
+    shared_target = target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    target_options = {"target_codec": target_codec} if shared_target else {}
     try:
         value = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
             registry, admission_profile=spec.admission_profile,
@@ -1263,16 +1277,22 @@ def _prepare_reviewed_source_bound_worker_inputs(spec, registry, tokenizer, admi
             split_config=_thaw(spec.split_config), expected_split_config_sha256=spec.expected_split_config_sha256,
             tokenizer=tokenizer, max_source_tokens=spec.max_source_tokens,
             max_target_tokens=spec.max_target_tokens, allow_fictional_fixture=spec.allow_fictional_fixture,
-            **({"_opening_reuse": _opening_reuse} if _opening_reuse is not None else {}), **custody_options)
+            **({"_opening_reuse": _opening_reuse} if _opening_reuse is not None else {}),
+            **custody_options, **target_options)
     except inputs.ReviewedDecoderInputValidationError as error:
         raise TrainingJobValidationError("current source-bound reviewed decoder inputs changed or unsupported") from error
     receipt = value.get("receipt", {})
-    if (value.get("schema") != inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_SCHEMA
-            or receipt.get("schema") != inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_RECEIPT_SCHEMA
-            or receipt.get("profile") != inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_PROFILE
+    if shared_target:
+        expected_profile = (inputs.REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_SCHEMA,
+            inputs.REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_RECEIPT_SCHEMA, inputs.REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_PROFILE)
+    else:
+        expected_profile = (inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_SCHEMA,
+            inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_RECEIPT_SCHEMA,
+            inputs.REVIEWED_SOURCE_BOUND_MIXED_DECODER_INPUT_PROFILE)
+    if ((value.get("schema"), receipt.get("schema"), receipt.get("profile")) != expected_profile
             or receipt.get("admission_profile") != spec.admission_profile
             or receipt.get("source_context_profile") != inputs.REVIEWED_COMPONENT_DECODER_CONTEXT_PROFILE
-            or receipt.get("target_codec") != inputs.REVIEWED_DECODER_TARGET_CODEC
+            or receipt.get("target_codec") != target_codec
             or receipt.get("source_profile") != inputs.REVIEWED_DECODER_SOURCE_PROFILE
             or receipt.get("semantic_selection_supported") is not False
             or receipt.get("staged_bound_component_inputs_sha256") != spec.expected_bound_component_inputs_sha256
@@ -3494,8 +3514,6 @@ class TorchReviewedDecoderBackend:
             raise TrainingJobValidationError("injected Torch optimizer parameter groups required")
         if model_profile is not None and (type(model_profile) is not str or model_profile != "builtin-qwen2-bfloat16/v1"):
             raise TrainingJobValidationError("explicit supported Torch decoder model profile required")
-        if type(target_codec) is not str or target_codec not in {"complete-reviewed-norm-json/v2", REVIEWED_DIGEST_OMITTED_TARGET_CODEC}:
-            raise TrainingJobValidationError("explicit supported target codec required")
         if cache_source_epoch_marker is not None:
             if target_codec != REVIEWED_DIGEST_OMITTED_TARGET_CODEC or model_profile != "builtin-qwen2-bfloat16/v1" or architecture != "causal_lm":
                 raise TrainingJobValidationError("cache marker requires the explicit same-digest Qwen profile")
@@ -3520,9 +3538,12 @@ class TorchReviewedDecoderBackend:
 
     def _assert_target_codec_profile(self):
         if (type(self.target_codec) is not str or self.target_codec not in {
-                "complete-reviewed-norm-json/v2", REVIEWED_DIGEST_OMITTED_TARGET_CODEC} or
+                "complete-reviewed-norm-json/v2", REVIEWED_DIGEST_OMITTED_TARGET_CODEC,
+                REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC} or
                 (self.training_conditioning_profile == REVIEWED_DIGEST_OMITTED_CHATML_PROFILE) !=
-                (self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC and self.model_profile == "builtin-qwen2-bfloat16/v1")):
+                (self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC and self.model_profile == "builtin-qwen2-bfloat16/v1")
+                or self.target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+                and (self.model_profile is not None or self.training_conditioning_profile is not None)):
             raise TrainingJobValidationError("target codec and training conditioning profile differ")
 
     def _torch(self):
@@ -3647,6 +3668,8 @@ class TorchReviewedDecoderBackend:
                 "buffer_schema": [{"name": name, "shape": list(value.shape), "dtype": str(value.dtype),
                                    "device": str(value.device)} for name, value in self.model.named_buffers()],
                 "optimizer_groups": groups, "torch_version": str(self._torch().__version__)}
+        if self.target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+            configuration["schema"] = "torch-source-context-shared-reviewed-decoder-configuration/v1"
         if self.cache_source_epoch_marker is not None:
             configuration["cache_source_epoch_marker"] = _thaw(self.cache_source_epoch_marker)
         rotary = dict(self.model.named_modules()).get("model.rotary_emb")
@@ -3672,9 +3695,18 @@ class TorchReviewedDecoderBackend:
 
     def identity(self):
         signature = _digest(_json_bytes(self._configuration()))
-        return {"backend_id": ("torch-digest-omitted-reviewed-decoder/v1:" if self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC else "torch-complete-reviewed-decoder/v2:") + signature,
+        if self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC:
+            prefix = "torch-digest-omitted-reviewed-decoder/v1:"
+            checkpoint_format = "torch-weights-only-digest-omitted-reviewed-state-pair/v1"
+        elif self.target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+            prefix = "torch-source-context-shared-reviewed-decoder/v1:"
+            checkpoint_format = "torch-weights-only-source-context-shared-reviewed-state-pair/v1"
+        else:
+            prefix = "torch-complete-reviewed-decoder/v2:"
+            checkpoint_format = "torch-weights-only-complete-reviewed-state-pair/v2"
+        return {"backend_id": prefix + signature,
                 "implementation_sha256": _digest(Path(__file__).read_bytes()),
-                "checkpoint_format": ("torch-weights-only-digest-omitted-reviewed-state-pair/v1" if self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC else "torch-weights-only-complete-reviewed-state-pair/v2"),
+                "checkpoint_format": checkpoint_format,
                 "target_codec": self.target_codec, "source_conditioned": True,
                 "pretrained": self.pretrained}
 
@@ -3852,6 +3884,17 @@ class TorchReviewedDecoderBackend:
                     assemble_reviewed_decoder_digest_omitted_target(row["target_json"], target_codec=self.target_codec)
                 except (ValueError, TypeError, KeyError, RecursionError) as exc:
                     raise TrainingJobValidationError("strict digest-omitted training target required") from exc
+            elif self.target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+                from ...logic.autoformal.training_cycle_inputs import assemble_reviewed_decoder_source_context_shared_target
+
+                # The V5 worker independently binds these prepared records to
+                # the live signed stage before passing any model inputs here.
+                try:
+                    assemble_reviewed_decoder_source_context_shared_target(row["target_json"],
+                        target_codec=self.target_codec, source_wire=row["source_wire"],
+                        expected_source_wire_sha256=_digest(row["source_wire"].encode("utf-8")))
+                except (ValueError, TypeError, KeyError, RecursionError) as exc:
+                    raise TrainingJobValidationError("strict source-context shared training target required") from exc
             lengths = (len(row["source_token_ids"]), len(row["target_token_ids"]))
             used = sum(lengths) if self.architecture == "causal_lm" else max(lengths)
             if config.get("training_conditioning_profile") is not None:
@@ -4344,7 +4387,7 @@ class TorchReviewedDecoderBackend:
     def generate_batch(self, records, *, max_output_tokens, execution_guard,
                        generation_profile="full-prefix/v1", conditioning_profile="raw-source-bos/v1",
                        max_generation_seconds=None, context_budget_profile=None, terminal_profile=None,
-                       _row_phase_observations=None):
+                       source_commitments=None, _row_phase_observations=None):
         """Greedy BOS-to-EOS inference on the caller-owned model.
 
         The original five-key source-only v2 remains unchanged. A separate
@@ -4395,12 +4438,18 @@ class TorchReviewedDecoderBackend:
         if type(max_output_tokens) is not int or not 2 <= max_output_tokens <= 65536:
             raise TrainingJobValidationError("finite generation budget including BOS and EOS required")
         self._assert_target_codec_profile()
+        selected_codec = self.target_codec
+        shared_target = selected_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+        if shared_target and conditioning_profile != "raw-source-bos/v1":
+            raise TrainingJobValidationError("source-context shared generation requires the original source-only conditioning")
+        if not shared_target and source_commitments is not None:
+            raise TrainingJobValidationError("source commitments are specific to source-context shared generation")
         if terminal_profile is not None and (
                 type(terminal_profile) is not str or terminal_profile != REVIEWED_DECODER_CANONICAL_TERMINAL_PROFILE
-                or self.target_codec != REVIEWED_DIGEST_OMITTED_TARGET_CODEC):
+                or selected_codec != REVIEWED_DIGEST_OMITTED_TARGET_CODEC):
             raise TrainingJobValidationError("explicit digest-omitted canonical terminal profile required")
         if (conditioning_profile == REVIEWED_DIGEST_OMITTED_CHATML_PROFILE) != (
-                self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC and self.model_profile == "builtin-qwen2-bfloat16/v1"):
+                selected_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC and self.model_profile == "builtin-qwen2-bfloat16/v1"):
             raise TrainingJobValidationError("generation codec and conditioning profile differ")
         if (type(generation_profile) is not str or generation_profile not in
                 (_LLAMA_CACHE_GENERATION_PROFILES | {"full-prefix/v1", "builtin-qwen2-dynamic-kv/v1"})):
@@ -4479,6 +4528,29 @@ class TorchReviewedDecoderBackend:
         except (ValueError, TypeError) as error:
             raise TrainingJobValidationError("bounded ordinary generation records required") from error
         owned = _parse_json(original_raw)
+        source_wire_pins = ()
+        if shared_target:
+            from ...logic.autoformal.training_cycle_inputs import _reviewed_source_context_shared_fields
+
+            if type(source_commitments) is not list or len(source_commitments) != len(owned):
+                raise TrainingJobValidationError("complete ordered generation source commitments required")
+            verified = []
+            for row, commitment in zip(owned, source_commitments, strict=True):
+                if (type(commitment) is not dict or set(commitment) != {
+                        "id", "unit_id", "source_text_sha256", "source_wire_sha256", "source_token_ids_sha256"}
+                        or commitment["id"] != row["id"] or commitment["unit_id"] != row["unit_id"]
+                        or commitment["source_token_ids_sha256"] != _digest(_json_bytes(row["source_token_ids"]))):
+                    raise TrainingJobValidationError("generation source commitment differs from the prepared row")
+                source_pin = commitment["source_wire_sha256"]
+                try:
+                    _reviewed_source_context_shared_fields(row["source_wire"], source_pin, selected_codec)
+                    text = _parse_json(row["source_wire"].encode("utf-8"))["source_text"]
+                except (ValueError, TypeError, KeyError, RecursionError) as error:
+                    raise TrainingJobValidationError("generation source commitment differs from the exact source wire") from error
+                if _digest(text.encode("utf-8")) != commitment["source_text_sha256"]:
+                    raise TrainingJobValidationError("generation source commitment differs from source text")
+                verified.append(source_pin)
+            source_wire_pins = tuple(verified)
 
         # The named budget already requires exact Qwen2 conditioning above.
         # Check detached JSON before native imports for either lossless wire;
@@ -4597,6 +4669,8 @@ class TorchReviewedDecoderBackend:
 
             def current():
                 execution_guard()
+                if self.target_codec != selected_codec:
+                    raise TrainingJobValidationError("generation target codec changed during callback")
                 if (type(self.max_sequence_tokens) is not int or
                         self.max_sequence_tokens != configuration["max_sequence_tokens"]):
                     raise TrainingJobValidationError("generation context limit changed after capacity check")
@@ -4748,7 +4822,7 @@ class TorchReviewedDecoderBackend:
             results = []
             sealed_prefix, sealed_tokens, cache_tokens = None, 0, 0
             with torch.no_grad():
-                for row, outgoing_prefix in zip(owned, outgoing_prefixes, strict=True):
+                for index, (row, outgoing_prefix) in enumerate(zip(owned, outgoing_prefixes, strict=True)):
                     source = framed_sources[row["id"]] if chatml else row["source_token_ids"]
                     generated = [bos]
                     prefill_tokens, decode_started = 0, False
@@ -4852,7 +4926,7 @@ class TorchReviewedDecoderBackend:
                             else:
                                 current()
                                 terminal_eos = _reviewed_decoder_codec_terminal_body(
-                                    terminal_text, target_codec=self.target_codec, terminal_profile=terminal_profile)
+                                    terminal_text, target_codec=selected_codec, terminal_profile=terminal_profile)
                                 current()
                         # The finite logits above belong to this actual forward.
                         # An explicit singleton EOS constraint is not its raw
@@ -4882,11 +4956,9 @@ class TorchReviewedDecoderBackend:
                                 else:
                                     current()
                                     try:
-                                        if self.target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC:
-                                            from ...logic.autoformal.training_cycle_inputs import assemble_reviewed_decoder_digest_omitted_target
-                                            value = assemble_reviewed_decoder_digest_omitted_target(text, target_codec=self.target_codec)
-                                        else:
-                                            value = _reviewed_decoder_complete_norm_output(text)
+                                        value = _reviewed_decoder_assemble_generation_output(text,
+                                            target_codec=selected_codec, source_wire=row["source_wire"],
+                                            expected_source_wire_sha256=source_wire_pins[index] if shared_target else None)
                                     except (ValueError, TypeError, UnicodeError, RecursionError):
                                         reason, outcome = "invalid_complete_norm_json", "invalid"
                                     else:
@@ -4964,6 +5036,20 @@ def _reviewed_envelope_argmax(scores, state, pieces, eos, first_byte_index=None)
         if successor is not None:
             return token, successor
     raise TrainingJobValidationError("reviewed JSON envelope has no viable model token")
+
+
+def _reviewed_decoder_assemble_generation_output(text, *, target_codec="complete-reviewed-norm-json/v2",
+                                                  source_wire=None, expected_source_wire_sha256=None):
+    if target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC:
+        from ...logic.autoformal.training_cycle_inputs import assemble_reviewed_decoder_source_context_shared_target
+
+        return assemble_reviewed_decoder_source_context_shared_target(text, target_codec=target_codec,
+            source_wire=source_wire, expected_source_wire_sha256=expected_source_wire_sha256)
+    if target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC:
+        from ...logic.autoformal.training_cycle_inputs import assemble_reviewed_decoder_digest_omitted_target
+
+        return assemble_reviewed_decoder_digest_omitted_target(text, target_codec=target_codec)
+    return _reviewed_decoder_complete_norm_output(text)
 
 
 def _reviewed_decoder_complete_norm_output(text):
@@ -5091,6 +5177,10 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
     independently pin its staged training source population as well. The
     fitted SmolLM2 profile also requires the exact V5 checkpoint job digest.
     """
+    codec_options = {}
+    if (isinstance(backend_identity, Mapping)
+            and backend_identity.get("target_codec") == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC):
+        codec_options["_target_codec"] = REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
     return _make_reviewed_decoder_source_producer(runtime, binding=binding, rows=rows,
         split_manifest=split_manifest, exposure_records=exposure_records, source_contexts=source_contexts,
         expected_source_contexts_sha256=expected_source_contexts_sha256,
@@ -5108,7 +5198,7 @@ def make_reviewed_decoder_source_producer_v3(runtime, *, binding, rows, split_ma
         expected_checkpoint_admission_inputs_sha256=expected_checkpoint_admission_inputs_sha256,
         expected_checkpoint_bound_component_inputs_sha256=expected_checkpoint_bound_component_inputs_sha256,
         expected_checkpoint_job_sha256=expected_checkpoint_job_sha256,
-        _admission_version="v3", _query_opening_reuse=_query_opening_reuse)
+        _admission_version="v3", _query_opening_reuse=_query_opening_reuse, **codec_options)
 
 
 def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_manifest,
@@ -5154,9 +5244,11 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         return _parse_json(wire(value))
 
     need(_admission_version in {"v2", "v3"}, "closed reviewed producer admission domain required")
-    need(type(_target_codec) is str and _target_codec in {"complete-reviewed-norm-json/v2", REVIEWED_DIGEST_OMITTED_TARGET_CODEC},
+    need(type(_target_codec) is str and _target_codec in {"complete-reviewed-norm-json/v2",
+         REVIEWED_DIGEST_OMITTED_TARGET_CODEC, REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC},
          "explicit supported producer codec required")
     digest_omitted = _target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC
+    shared_target = _target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
     generation_copy = None if generation_policy is None else _reviewed_decoder_generation_policy(generation_policy)
     need((generation_copy is not None and generation_copy["schema"] in {REVIEWED_DIGEST_OMITTED_GENERATION_POLICY_SCHEMA, REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA}) == digest_omitted,
          "explicit matching producer codec and generation policy required")
@@ -5227,6 +5319,11 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
              "separate checkpoint and query replay requires the runtime's current checkpoint source provider")
         need(checkpoint_anchor is None, "source-bound loaded checkpoints require their original replay providers")
     backend, tokenizer = runtime.backend, runtime.tokenizer
+    if shared_target:
+        need(_admission_version == "v3" and query_bound and checkpoint_anchor is not None
+             and allow_heldout_evaluation is True and context_profile is None
+             and context_transport == "plain_json_v1" and generation_copy is None,
+             "source-context shared generation requires exact V5 checkpoint and source-only held-out replay")
     optimizer_scope = runtime._loaded_optimizer_state_scope
     optimizer_profile = (getattr(backend, "_optimizer_state_profile", None)
                          if type(backend) is TorchReviewedDecoderBackend else None)
@@ -5757,6 +5854,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                           if digest_omitted and generation_copy["schema"] == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA
                           else "reviewed-decoder-digest-omitted-producer/v1:" if digest_omitted else "reviewed-decoder-qwen2-profiled-producer/v1:" if qwen2_generation
                           else "reviewed-decoder-fitted-llama-producer/v1:" if fitted_llama
+                          else "reviewed-decoder-source-context-shared-producer/v1:" if shared_target
                           else "reviewed-decoder-profiled-producer/v1:" if generation_copy is not None
                           else "reviewed-decoder-rich-TRAIN-producer/v1:" if context_enabled
                           else "reviewed-decoder-source-producer/v2:" if admission_profile
@@ -5812,6 +5910,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
             current()
             generation_options = ({key: generation_copy[key] for key in
                 ("generation_profile", "conditioning_profile", "max_generation_seconds")} if generation_copy is not None else {})
+            if shared_target:
+                generation_options["source_commitments"] = copy_json(call["input_receipt"]["row_commitments"])
             if qwen2_generation:
                 generation_options["context_budget_profile"] = generation_copy["context_budget_profile"]
             if generation_copy is not None and generation_copy["schema"] == REVIEWED_DIGEST_OMITTED_TERMINAL_POLICY_SCHEMA:
@@ -5998,6 +6098,7 @@ def load_local_reviewed_source_bound_decoder_runtime_v5(*, spec, registry, curre
         expected_source_sha256=_thaw(spec.expected_source_sha256),
         expected_admission_inputs_sha256=spec.expected_admission_inputs_sha256, max_model_bytes=max_model_bytes,
         _admission_version="v3", _runtime_profile=runtime_profile, _source_bound_job=spec,
+        _target_codec=spec.backend_identity["target_codec"],
         _current_bound_component_inputs_provider=current_bound_component_inputs_provider,
         _allow_source_bound_stage_transition=allow_stage_transition, **custody_options)
 
@@ -6039,13 +6140,18 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
     keeps the checkpoint's RNG; failure restores the CPU RNG seen at Torch entry.
     """
     import stat
-    if type(_target_codec) is not str or _target_codec not in {"complete-reviewed-norm-json/v2", REVIEWED_DIGEST_OMITTED_TARGET_CODEC}:
+    if type(_target_codec) is not str or _target_codec not in {"complete-reviewed-norm-json/v2",
+            REVIEWED_DIGEST_OMITTED_TARGET_CODEC, REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC}:
         raise TrainingJobValidationError("explicit local loader target codec required")
     digest_omitted = _target_codec == REVIEWED_DIGEST_OMITTED_TARGET_CODEC
+    shared_target = _target_codec == REVIEWED_SOURCE_CONTEXT_SHARED_TARGET_CODEC
     source_bound = _source_bound_job is not None
+    if shared_target and not source_bound:
+        raise TrainingJobValidationError("source-context shared decoder load requires an exact V5 job")
     if source_bound and (type(_source_bound_job) is not ReviewedSourceBoundMixedDecoderTrainingJobSpec
             or _admission_version != "v3" or digest_omitted or _source_epoch_migration is not None
             or _cache_epoch_migration_artifact is not None
+            or _source_bound_job.backend_identity["target_codec"] != _target_codec
             or not callable(_current_bound_component_inputs_provider)):
         raise TrainingJobValidationError("explicit current V5 loader binding and live source input provider required")
     if not source_bound and _current_bound_component_inputs_provider is not None:
@@ -6076,6 +6182,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
     smollm2_optimizer_profile = _runtime_profile == REVIEWED_SMOLLM2_135M_OPTIMIZER_PROFILE
     llama_profile = smollm2_optimizer_profile or _runtime_profile in {
         "builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1"}
+    if shared_target and (qwen2_profile or smollm2_optimizer_profile):
+        raise TrainingJobValidationError("source-context shared targets require an ordinary exact V5 runtime profile")
     state_limit = 2*1024**3 if qwen2_profile else MAX_REVIEWED_DECODER_STATE_BYTES
     parameter_dtype = "bfloat16" if llama_profile else "float32"
     if _admission_version not in {"v2", "v3"}:
@@ -6254,15 +6362,21 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
     # and the small recipe/config wire buffers have no remaining consumers.
     del tokenizer_data, recipe_raw, config_raw
     recipe_fields = {"schema", "architecture", "model_type", "max_sequence_tokens", "pretrained", "gradient_clip", "optimizer", "tokenizer"}
-    if digest_omitted:
+    if digest_omitted or shared_target:
         recipe_fields.add("target_codec")
     if llama_profile:
         recipe_fields.add("parameter_dtype")
     training_recipe = qwen2_profile and type(recipe) is dict and recipe.get("schema") == (REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA if digest_omitted else "reviewed-local-decoder-recipe/v3")
     if training_recipe:
         recipe_fields.add("training_conditioning_profile")
+    expected_recipe = ("reviewed-local-decoder-recipe/v3" if training_recipe else
+        "reviewed-local-decoder-recipe/v2" if llama_profile else "reviewed-local-decoder-recipe/v1")
+    if digest_omitted:
+        expected_recipe = REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA
+    elif shared_target:
+        expected_recipe = REVIEWED_SOURCE_CONTEXT_SHARED_RECIPE_SCHEMA
     if (type(recipe) is not dict or set(recipe) != recipe_fields
-            or recipe["schema"] != (REVIEWED_DIGEST_OMITTED_RECIPE_SCHEMA if digest_omitted else "reviewed-local-decoder-recipe/v3" if training_recipe else "reviewed-local-decoder-recipe/v2" if llama_profile else "reviewed-local-decoder-recipe/v1")
+            or recipe["schema"] != expected_recipe
             or type(recipe["architecture"]) is not str or type(recipe["model_type"]) is not str
             or (recipe["architecture"], recipe["model_type"]) not in ({("causal_lm", "qwen2" if qwen2_profile else "llama")} if llama_profile else {("encoder_decoder", "t5"), ("causal_lm", "gpt2")})
             or type(recipe["max_sequence_tokens"]) is not int or not 3 <= recipe["max_sequence_tokens"] <= 65536
@@ -6276,7 +6390,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                    if "attn_implementation" in key or "attention_implementation" in key or "experts_implementation" in key)
             or any(value not in (None, {}, [], "", False) for key, value in config_data.items() if "kernel" in key)) :
         raise TrainingJobValidationError("closed strict-JSON built-in local decoder recipe/configuration required")
-    if digest_omitted and recipe.get("target_codec") != _target_codec:
+    if (digest_omitted or shared_target) and recipe.get("target_codec") != _target_codec:
         raise TrainingJobValidationError("local recipe target codec differs")
     if training_recipe and (type(recipe["training_conditioning_profile"]) is not str or recipe["training_conditioning_profile"] not in ({REVIEWED_DIGEST_OMITTED_CHATML_PROFILE} if digest_omitted else _REVIEWED_QWEN2_CHATML_PROFILES)):
         raise TrainingJobValidationError("closed explicit Qwen2 training conditioning profile required")
@@ -6488,7 +6602,7 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             **({"model_profile": _runtime_profile} if qwen2_profile else {}),
             **({"_optimizer_state_profile": _runtime_profile} if smollm2_optimizer_profile else {}),
             **({"training_conditioning_profile": recipe["training_conditioning_profile"]} if training_recipe else {}),
-            **({"target_codec": _target_codec} if digest_omitted else {}),
+            **({"target_codec": _target_codec} if digest_omitted or shared_target else {}),
             **({"cache_source_epoch_marker": cache_epoch_marker} if cache_epoch_marker is not None else {}))
         if backend.identity() != identity:
             raise TrainingJobValidationError("local constructed decoder backend identity differs")

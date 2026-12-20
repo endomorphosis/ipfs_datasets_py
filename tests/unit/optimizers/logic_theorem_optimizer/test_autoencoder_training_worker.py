@@ -3309,7 +3309,7 @@ def _reviewed_local_loader_fixed_typed_schema_bpe(vocabulary):
 
 def _reviewed_local_loader_hf_fixture(tmp_path, architecture="encoder_decoder", *, admission_provider=None,
         max_sequence_tokens=2048, fixed_json_schema_subwords=False, fixed_typed_schema_subwords=False,
-        local_model_profile=None, pristine_pair=False):
+        local_model_profile=None, pristine_pair=False, target_codec=None):
     """Independent actual built-in HF checkpoint, never loaded or trained by the loader.
 
     A genuine fixture AdamW update creates nontrivial moments. Afterwards the
@@ -3402,7 +3402,8 @@ def _reviewed_local_loader_hf_fixture(tmp_path, architecture="encoder_decoder", 
                 parameter.zero_()
     backend = worker.TorchReviewedDecoderBackend(model, optimizer, tokenizer, architecture=architecture,
         max_sequence_tokens=max_sequence_tokens, pretrained=False, gradient_clip=1.0,
-        **({"model_profile": local_model_profile} if qwen2 else {}))
+        **({"model_profile": local_model_profile} if qwen2 else {}),
+        **({"target_codec": target_codec} if target_codec is not None else {}))
     if not pristine_pair:
         backend._optimizer_steps = 1  # The independent fixture performed the update above.
     torch.manual_seed(271828)
@@ -3415,6 +3416,8 @@ def _reviewed_local_loader_hf_fixture(tmp_path, architecture="encoder_decoder", 
         "pretrained": False, "gradient_clip": 1.0, "optimizer": optimizer_options, "tokenizer": token_options}
     if local_model_profile is not None:
         recipe.update(schema="reviewed-local-decoder-recipe/v2", model_type="qwen2" if qwen2 else "llama", parameter_dtype="bfloat16")
+    if target_codec is not None:
+        recipe.update(schema="reviewed-local-source-context-shared-decoder-recipe/v1", target_codec=target_codec)
     artifacts = {"recipe_artifact": artifact("recipe.json", worker._json_bytes(recipe)),
         "model_config_artifact": artifact("config.json", worker._json_bytes(model.config.to_dict())),
         "tokenizer_artifact": artifact("tokenizer.json", native.to_str().encode()),
@@ -5013,6 +5016,63 @@ def test_reviewed_source_producer_replays_signed_query_and_independent_checkpoin
         checkpoint_sources["checkpoint_job_sha256"] = job_sha
     assert retention["before_source_generation"]["checkpoint_source_commitments"] == checkpoint_sources
 
+    if fitted_llama:
+        # Replay two saved software observations. The pristine test arm keeps
+        # the same model digest to cover a BF16 step whose weights round back.
+        def memo(phase, job, *, stage="d" * 64, steps=0):
+            return {"schema": "reviewed-source-generation-checkpoint-selection/v1",
+                    "checkpoint_phase": phase, "checkpoint_job_sha256": job,
+                    "checkpoint_stage_sha256": stage, "optimizer_steps": steps}
+
+        field = "source_generation_checkpoint_selection"
+
+        def seal(phase, selection, *, change_source=False, reuse_optimizer=False):
+            wire = artifact.to_dict()
+            wire["metadata"][field] = selection
+            if phase == "pristine":
+                observed = wire["metadata"]["source_generation_observation"]
+                declared = observed["input_commitment"]
+                del declared["checkpoint_job_sha256"]
+                del declared["optimizer_state_byte_limit"]
+                if not reuse_optimizer:
+                    declared["optimizer_checkpoint"]["sha256"] = "e" * 64
+                if change_source:
+                    declared["checkpoint_bound_component_inputs_sha256"] = "f" * 64
+                digest = evaluation.stable_digest(declared)
+                observed["input_profile_id"] = "reviewed-decoder-profiled-producer/v1:" + digest
+                observed["input_commitment_sha256"] = digest
+                wire["metadata"]["source_generation_input_commitment_sha256"] = digest
+                config = wire["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
+                config["input_profile"]["profile_id"] = observed["input_profile_id"]
+            return _reseal_reviewed_retention(artifact, wire)
+
+        def compare(left, right):
+            return evaluation.compare_reviewed_source_span_retention(left, right,
+                expected_before_sha256=evaluation.stable_digest(left.to_dict()),
+                expected_after_sha256=evaluation.stable_digest(right.to_dict()))
+
+        pristine_selection = memo("pristine", "b" * 64)
+        fitted_selection = memo("fitted", job_sha, steps=1)
+        pristine = seal("pristine", pristine_selection)
+        fitted = seal("fitted", fitted_selection)
+        paired = compare(pristine, fitted)
+        assert paired["matched_checkpoint_training_stage"] == {
+            "before": pristine_selection, "after": fitted_selection}
+        assert paired["denominator"] == len(rows)
+        assert paired["loaded_checkpoint_identity_verified"] is False
+        assert "matched_checkpoint_training_stage" not in compare(artifact, fitted)
+        for left, right, diagnostic in (
+            (fitted, pristine, "ordered pristine and fitted"),
+            (seal("pristine", memo("pristine", "b" * 64, stage="e" * 64)), fitted, "same checkpoint TRAIN stage"),
+            (seal("pristine", pristine_selection, change_source=True), fitted, "same checkpoint TRAIN stage"),
+            (seal("pristine", pristine_selection, reuse_optimizer=True), fitted, "same checkpoint pair"),
+            (seal("pristine", memo("pristine", "b" * 64, steps=False)), fitted, "selection is malformed"),
+            (pristine, seal("fitted", memo("fitted", "f" * 64, steps=1)), "selection differs from its V5 job"),
+            (pristine, artifact, "frozen producer inputs"),
+        ):
+            with pytest.raises(ValueError, match=diagnostic):
+                compare(left, right)
+
     same_pair_refusal = "normal retention checkpoint source commitments differ for the same checkpoint pair"
     mutations = [
         ("producer_only", "normal retention bound source differs from observed admission"),
@@ -5565,14 +5625,14 @@ def test_reviewed_local_loader_v5_refuses_crossed_job_or_changed_source_before_m
 
 
 def _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch, *, model_limit, job_limit,
-        compact_tokenizer=False, prepare_historical_step=False):
+        compact_tokenizer=False, prepare_historical_step=False, target_codec=None, max_seconds=60):
     from types import SimpleNamespace
     from tests.unit.logic import test_autoformal_campaign_training_inputs as fixtures
 
     data = fixtures._reviewed_mixed_source_bound_cycle_fixture(tmp_path)
     local = _reviewed_local_loader_hf_fixture(tmp_path, max_sequence_tokens=model_limit,
         fixed_json_schema_subwords=compact_tokenizer, fixed_typed_schema_subwords=compact_tokenizer,
-        pristine_pair=True)
+        pristine_pair=True, target_codec=target_codec)
     assert local.backend._optimizer_steps == 0 and not local.backend.optimizer.state
     original_model = asdict(local.options["model_checkpoint"])
     seed = 1729
@@ -5655,6 +5715,7 @@ def _reviewed_local_v5_signed_fixture(tmp_path, monkeypatch, *, model_limit, job
         "split_config": data.kwargs["split_config"], "expected_split_config_sha256": data.kwargs["expected_split_config_sha256"],
         "backend_identity": options["expected_backend_identity"], "expected_source_sha256": pins,
         "max_source_tokens": job_limit, "max_target_tokens": job_limit, "batch_size": 1, "seed": seed,
+        "max_seconds": max_seconds,
         "allow_fictional_fixture": True,
     })
     original_artifacts = (stage, exposure_ref, contexts_ref, parent_ref, model, optimizer, tokenizer, license_asset,
@@ -5920,6 +5981,83 @@ def test_reviewed_local_loader_v5_restores_exact_builtin_pair_with_signed_source
             expected_checkpoint_bound_component_inputs_sha256=present_source_pin)
     assert runtime.backend.restored_checkpoint_matches(local.checkpoint["model_state"], local.checkpoint["optimizer_state"])
     _assert_reviewed_local_v5_artifacts_unchanged(fixture)
+
+
+def test_reviewed_local_v5_compact_objective_loads_and_fits_a_separate_checkpoint_pair(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+
+    codec = inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    limit = 4096
+    with monkeypatch.context() as load_only:
+        fixture = _reviewed_local_v5_signed_fixture(
+            tmp_path, load_only, model_limit=limit, job_limit=limit,
+            compact_tokenizer=True, target_codec=codec, max_seconds=1200)
+        spec = fixture.spec
+        load_options = dict(fixture.load_options)
+
+        def asset_policy(policy):
+            if policy.get("load_requested") is True:
+                fixture.load_options["asset_policy_guard"](policy)
+            else:
+                assert policy == spec.to_dict()
+
+        load_options["asset_policy_guard"] = asset_policy
+        runtime, load_receipt = worker.load_local_reviewed_source_bound_decoder_runtime_v5(**load_options)
+        assert load_receipt["training_performed"] is False
+        assert load_receipt["loaded_backend_identity"]["target_codec"] == codec
+        assert load_receipt["optimizer_steps"] == 0
+        assert fixture.replays[0] == fixture.replays[1] == fixture.replays[2]
+
+    prepared = fixture.replays[0]
+    assert prepared["schema"] == inputs.REVIEWED_SOURCE_CONTEXT_SHARED_INPUT_SCHEMA
+    assert prepared["receipt"]["target_codec"] == codec
+    assert prepared["receipt"]["fixture_only"] is True
+    assert prepared["receipt"]["training_mask"] == 0
+    for record, binding, source in zip(prepared["records"], prepared["receipt"]["row_commitments"],
+                                       fixture.data.rows, strict=True):
+        reconstructed = inputs.assemble_reviewed_decoder_source_context_shared_target(
+            record["target_json"], target_codec=codec, source_wire=record["source_wire"],
+            expected_source_wire_sha256=binding["source_wire_sha256"])
+        assert inputs._reviewed_wire(reconstructed) == inputs._reviewed_wire(source["canonical_ir"])
+
+    first = prepared["records"][0]
+    full_wire = inputs._reviewed_wire(fixture.data.rows[0]["canonical_ir"]).decode("utf-8")
+    tokenizer = runtime.backend.tokenizer
+    assert first["target_json"] != full_wire
+    wrong = dict(first, target_json=full_wire,
+                 target_token_ids=[tokenizer.bos_token_id, *tokenizer.encode(full_wire), tokenizer.eos_token_id])
+    with pytest.raises(worker.TrainingJobValidationError, match="source-context shared training target"):
+        runtime.backend.validate_training_records([wrong], max_source_tokens=limit, max_target_tokens=limit)
+
+    legacy = worker.TorchReviewedDecoderBackend(
+        runtime.backend.model, runtime.backend.optimizer, tokenizer, architecture="encoder_decoder",
+        max_sequence_tokens=limit, pretrained=False)
+    assert legacy.identity()["backend_id"] != runtime.backend.identity()["backend_id"]
+    assert legacy.identity()["checkpoint_format"] != runtime.backend.identity()["checkpoint_format"]
+    with pytest.raises(worker.TrainingJobValidationError, match="configuration or paired state schema differs"):
+        legacy.inspect_checkpoint(fixture.local.checkpoint["model_state"], fixture.local.checkpoint["optimizer_state"])
+    legacy_pair = legacy.snapshot_checkpoint()
+    with pytest.raises(worker.TrainingJobValidationError, match="configuration or paired state schema differs"):
+        runtime.backend.inspect_checkpoint(legacy_pair["model_state"], legacy_pair["optimizer_state"])
+
+    with pytest.raises(worker.TrainingJobValidationError, match="same-input"):
+        replace(spec, continuation_profile=worker.REVIEWED_SOURCE_BOUND_MIXED_DECODER_CONTINUATION_PROFILE)
+    job = tmp_path / "compact-training-job.json"
+    job_raw = worker._json_bytes(spec.to_dict())
+    job.write_bytes(job_raw)
+    result = worker.execute_training_job_file(job, hashlib.sha256(job_raw).hexdigest(), reviewed_runtime=runtime)
+    assert result["worker_progress"]["optimizer_steps"] == 1
+    assert result["backend_train_batch_calls"] == 1
+    assert result["complete_training_binding"] == prepared["receipt"]
+    assert result["model_bytes_changed"] is result["optimizer_bytes_changed"] is True
+    assert result["qualified"] is result["legal_meaning_verified"] is result["corpus_admitted"] is False
+    archive = json.loads(Path(result["candidate"]["path"]).read_bytes())
+    assert archive["backend_identity"] == runtime.backend.identity()
+    assert archive["training_binding"]["target_codec"] == codec
+    assert archive["training_binding"]["row_commitments"] == prepared["receipt"]["row_commitments"]
+    for artifact in fixture.original_artifacts:
+        raw = Path(artifact["path"]).read_bytes()
+        assert len(raw) == artifact["bytes"] and hashlib.sha256(raw).hexdigest() == artifact["sha256"]
 
 
 def test_reviewed_local_loader_v5_matches_verified_checkpoint_roles_at_every_guard(tmp_path, monkeypatch):
@@ -12181,6 +12319,53 @@ def _digest_omitted_small_generation_target():
     expression["root"] = {"node_id":"fixture:codec-generation-root", "kind":"true"}
     target["typed_expression"] = TypedExpression.from_dict(expression).to_dict()
     return inputs, codec, target
+
+
+def test_source_context_shared_generation_keeps_raw_body_and_checks_the_pinned_input(monkeypatch):
+    inputs, _, target = _digest_omitted_small_generation_target()
+    codec = inputs.REVIEWED_DECODER_SOURCE_CONTEXT_SHARED_TARGET_CODEC
+    torch, old, _ = _torch_reviewed_backend_fixture(context_limit=65536)
+    backend = worker.TorchReviewedDecoderBackend(old.model, old.optimizer, old.tokenizer,
+        architecture=old.architecture, max_sequence_tokens=65536, pretrained=False, target_codec=codec)
+    arguments = [{"id": "example", "source_text": "An agency must act.",
+                  "context": {"permitted": [], "retrieved": []}}]
+    contexts = {"profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+        "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+            "interpretation_id": target["interpretation_id"], "selection_mode": "identifier_only"},
+        "rows": [{"id": "example", "unit_id": "provision",
+                  "governing_context": target["governing_context"], "source_binding": target["source_binding"]}]}
+    selected = inputs.prepare_reviewed_decoder_generation_inputs(arguments, source_contexts=contexts,
+        expected_source_contexts_sha256=hashlib.sha256(inputs._reviewed_wire(contexts)).hexdigest(),
+        tokenizer=backend.tokenizer, max_source_tokens=8192)
+    records, commitments = selected["records"], selected["receipt"]["row_commitments"]
+    compact = inputs.encode_reviewed_decoder_source_context_shared_target(target, target_codec=codec,
+        source_wire=records[0]["source_wire"], expected_source_wire_sha256=commitments[0]["source_wire_sha256"])
+    script = [*backend.tokenizer.encode(compact), backend.tokenizer.eos_token_id]
+    calls = _reviewed_generation_script(monkeypatch, torch, backend, records, script)
+    budget = len(script) + 1
+    for damaged in (None, [dict(commitments[0], source_wire_sha256="1" * 64)],
+                    [dict(commitments[0], source_token_ids_sha256="2" * 64)],
+                    [dict(commitments[0], unit_id="fixture:other-unit")]):
+        with pytest.raises(worker.TrainingJobValidationError, match="source commitment"):
+            backend.generate_batch(records, max_output_tokens=budget, execution_guard=lambda: None,
+                                   source_commitments=damaged)
+    assert calls == []
+    entry = backend.snapshot_checkpoint()
+    with monkeypatch.context() as changed:
+        def change_codec():
+            changed.setattr(backend, "target_codec", inputs.REVIEWED_DECODER_TARGET_CODEC)
+
+        with pytest.raises(worker.TrainingJobValidationError, match="generation target codec changed"):
+            backend.generate_batch(records, max_output_tokens=budget, execution_guard=change_codec,
+                                   source_commitments=commitments)
+    assert calls == []
+    result, = backend.generate_batch(records, max_output_tokens=budget, execution_guard=lambda: None,
+                                     source_commitments=commitments)
+    assert result["outcome"] == "complete"
+    assert result["candidate"] == target
+    assert result["generated_text"] == compact
+    assert result["generated_token_ids"] == [backend.tokenizer.bos_token_id, *script]
+    assert backend.restored_checkpoint_matches(entry["model_state"], entry["optimizer_state"])
 
 
 @pytest.mark.parametrize("wire_case", ["complete", "supplied_digest", "missing_metadata", "incomplete"])
