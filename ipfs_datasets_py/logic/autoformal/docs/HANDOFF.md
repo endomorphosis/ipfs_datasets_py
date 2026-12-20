@@ -16656,3 +16656,24 @@ The pre-model guards refused a serialized query answer, a held-out unit
 used as TRAIN, and a substituted index digest. The context widths differ.
 The panel records construction only and still needs a selected tokenizer,
 checkpoint, live context-use policy and matched inference bounds.
+
+### Batch active sources during compact CUDA T5 decoding
+
+The explicit batched incremental profile groups up to four source rows.
+It masks right padding, preserves original output order, and removes a
+finished row from its encoder state and both decoder caches. All live
+checks still run on both sides of each model forward. The grouping
+threshold bounds a single eager encoder attention tensor. The existing
+allocator and resource owner still enforce the overall budget.
+A deadline crossed during the final Source observation now has the
+same typed timeout as a deadline crossed at callback entry.
+
+A CUDA control matched singleton and batched next-token choices on all
+54 sampled synthetic prefixes, with a maximum logit difference of
+1.55e-06. It retired the rows in a
+different order from their source order. The new fit matched all 109
+prior model and optimizer tensors, and 211 local cases passed.
+The managed three-row replay returned the typed work-deadline refusal and released its lease.
+The signed fictional replay used the same three rows, 1,536-token output
+limit and 580-second productive deadline. Its checkpoint and optimizer
+state were [verified after upload](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/08ac222e4b9893df6ab6ee257c3ab0ed0ddfe1ed).

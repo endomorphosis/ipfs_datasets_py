@@ -635,14 +635,17 @@ class _ReviewedParentCallbackServer:
                      "original reviewed callback local group resource bound exceeded")
         self._source_guard()
         parent = _process(self._owner_identity["pid"])
-        _require(self._creator == (os.getpid(), threading.get_ident()) and time.monotonic() < self._deadline
-                 and owner._entered is True and owner._lease is self._original_lease
+        custody_error = "original reviewed callback parent custody changed after local checks"
+        _require(self._creator == (os.getpid(), threading.get_ident()), custody_error)
+        if time.monotonic() >= self._deadline:
+            raise ReviewedParentCallbackDeadlineError("original parent callback deadline expired after local checks")
+        _require(owner._entered is True and owner._lease is self._original_lease
                  and owner.reservation_id == self._reservation_id and owner._record.get("status") == "active"
                  and owner._child == self._child_identity and owner._record.get("child") == self._child_identity
                  and not owner.cancelled and parent is not None and type(parent.get("state")) is str
                  and parent["state"] not in ("Z", "X", "x")
                  and {key: parent[key] for key in self._owner_identity} == self._owner_identity,
-                 "original reviewed callback parent custody changed after local checks")
+                 custody_error)
         self._native_binding()
 
     def _original_current(self):
