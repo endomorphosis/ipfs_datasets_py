@@ -1,5 +1,17 @@
 # Current handoff
 
+### Detect complete source after renderer layout normalization
+
+The built-in reconstruction scorer now recognizes complete source when a
+predicted atom differs only in whitespace, or uses the default renderer's
+underscore word separators. The quoted renderer retains literal underscores
+and also normalizes whitespace across its existing qualifier-list check.
+Forward IR scoring remains available for the refused renderings.
+
+Four new copied-source fixtures rendered on the published split-qualifier
+preimage. The corrected suite refused those four, preserved the quoted
+literal-underscore control, and passed all 338 owning cases.
+
 ### 2026-12-21 complete source carried across quoted qualifiers
 
 The built-in quoted LegalIR reconstruction scorer refuses rendering when consecutive atoms in one qualifier list carry the complete selected source as a literal single-space join. The single-atom refusal retains its original reason. Forward scoring retains the decoded candidate, and the exact structured prose and unrelated quoted controls still render and recompile. This check covers consecutive values in conditions, exceptions, or temporal qualifiers.

@@ -3019,3 +3019,84 @@ def test_foreign_source_row_does_not_supply_a_checkpoint_declaration(bundle):
     assert result["rows"][1]["exact_ir"] and result["counts"]["exact_ir"] == 1
     assert result["prediction_model_declaration"]["weights_sha256"] == known["weights_sha256"]
     assert result["valid_evaluation"] is False
+
+
+@pytest.mark.parametrize(("quoted", "formatting"), [
+    pytest.param(False, "whitespace", id="canonical-whitespace"),
+    pytest.param(True, "whitespace", id="quoted-whitespace"),
+    pytest.param(False, "underscore", id="canonical-atom-separator"),
+])
+def test_source_withheld_rendering_refuses_complete_source_with_layout_changes(
+        bundle, actual_roundtrip_owner, monkeypatch, quoted, formatting):
+    rows = bundle["corpus"]["rows"]
+    source_words = "The registrar must approve the notice"
+    original = "The  registrar\tmust approve the notice" if formatting == "whitespace" else source_words
+    rows[0]["source_text"] = original
+    rows[0]["source_sha256"] = hashlib.sha256(original.encode()).hexdigest()
+    rows[1]["target"]["rules"][0]["object"] = 'the label "File under seal"'
+    bundle["repin"]()
+    copied = clone(rows[0]["target"])
+    atom = source_words.replace(" ", "_") if formatting == "underscore" else source_words
+    copied["rules"][0]["object"] = '"' + atom + '"'
+    replace_candidate(bundle["report"]["rows"][0], copied)
+
+    owner = actual_roundtrip_owner
+    renderer_name = "_render_quoted_predicted_ir" if quoted else "_render_predicted_ir"
+    renderer = getattr(owner, renderer_name)
+    calls = []
+
+    def observe_rendering(predicted, request):
+        calls.append(clone(predicted))
+        return renderer(predicted, request)
+
+    monkeypatch.setattr(owner, renderer_name, observe_rendering)
+    opts = {"rendering_profile": _QUOTED_ROUNDTRIP_PROFILE, "recompile_rendered": True} if quoted else {}
+    result = _score_actual_roundtrip(owner, bundle, render_canonical=True, **opts)
+    refused, ordinary = result["rows"]
+    assert refused["outcome"] == "decoded" and refused["candidate_ir_sha256"] == digest(copied)
+    assert refused["rendering"]["status"] == "refused"
+    assert refused["rendering"]["reason"] == "complete_original_source_in_predicted_atom"
+    assert refused["rendering"]["text"] is None
+    assert calls == [rows[1]["target"]]
+    assert ordinary["rendering"]["status"] == "rendered"
+    assert "File under seal" in ordinary["rendering"]["text"]
+    assert result["counts"]["attempted"] == result["counts"]["decoded"] == 2
+    assert result["counts"]["rendering_refused"] == 1
+    if quoted:
+        assert refused["recompilation"]["status"] == "unavailable"
+        assert result["prose_recompilation"]["callback_calls"] == 1
+
+
+def test_source_withheld_quoted_profile_preserves_underscores_as_literal_atoms(bundle, actual_roundtrip_owner):
+    row = bundle["corpus"]["rows"][0]
+    row["source_text"] = "The registrar approves the notice"
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    label = row["source_text"].replace(" ", "_")
+    row["target"]["rules"][0]["object"] = label
+    bundle["repin"]()
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True)
+    row_result = result["rows"][0]
+    assert row_result["rendering"]["status"] == "rendered"
+    assert label in row_result["rendering"]["text"]
+    assert result["prose_recompilation"]["counts"]["exact_predicted_ir"] == 2
+
+
+def test_source_withheld_quoted_split_atoms_refuse_whitespace_variant(bundle, actual_roundtrip_owner):
+    row = bundle["corpus"]["rows"][0]
+    row["source_text"] = "The  registrar\tmust approve the notice."
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode()).hexdigest()
+    bundle["repin"]()
+    copied = clone(row["target"])
+    copied["rules"][0]["conditions"] = ["The registrar must", "approve the notice."]
+    replace_candidate(bundle["report"]["rows"][0], copied)
+
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True)
+
+    refused, ordinary = result["rows"]
+    assert refused["rendering"]["status"] == "refused"
+    assert refused["rendering"]["reason"] == "complete_original_source_across_predicted_qualifiers"
+    assert refused["recompilation"]["status"] == "unavailable"
+    assert ordinary["rendering"]["status"] == "rendered"
+    assert result["counts"]["decoded"] == 2

@@ -230,16 +230,25 @@ def _ir_agreement(candidate, reference):
 
 
 def _predicted_source_copy_reason(predicted_ir, original_source, *, quoted):
-    """Identify complete literal source carried by the selected built-in rendering input."""
-    source = original_source.strip()
+    """Identify complete source carried by the selected built-in rendering input."""
+    source = " ".join(original_source.split())
     if len(source.split(maxsplit=1)) < 2:
         return None
     rule = predicted_ir["rules"][0]
     qualifiers = tuple(rule[field] for field in ("conditions", "exceptions", "temporal"))
-    if (any(source in rule[field] for field in ("actor", "action", "object"))
-            or any(source in atom for atoms in qualifiers for atom in atoms)):
+
+    def carries_source(atom):
+        if source in " ".join(atom.split()):
+            return True
+        # Only the default canonical renderer reads underscores as word separators.
+        return not quoted and source in " ".join(atom.replace("_", " ").split())
+
+    if (any(carries_source(rule[field]) for field in ("actor", "action", "object"))
+            or any(carries_source(atom) for atoms in qualifiers for atom in atoms)):
         return "complete_original_source_in_predicted_atom"
-    if quoted and any(len(atoms) > 1 and source in " ".join(atoms) for atoms in qualifiers):
+    if quoted and any(
+        len(atoms) > 1 and source in " ".join(" ".join(atoms).split()) for atoms in qualifiers
+    ):
         return "complete_original_source_across_predicted_qualifiers"
     return None
 
@@ -525,10 +534,11 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     source-free behavior. Its task is reported as caller-supplied text even
     when the returned bytes match the source. The built-in renderer is deterministic and has
     no learned prose head. Built-in rendering refuses when one predicted atom
-    carries the complete original multiword source literally. The quoted renderer
-    also refuses when joining adjacent atoms in one qualifier list with single
-    spaces reconstructs the complete source. Forward scoring retains both kinds
-    of predictions. Missing/duplicate/invalid outputs receive zero credit
+    carries the complete original multiword source across whitespace changes or
+    the default renderer's underscore separators. The quoted renderer also
+    refuses when joining adjacent atoms in one qualifier list reconstructs the
+    complete source after collapsing whitespace. Forward scoring retains both
+    kinds of predictions. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
     Completed candidates must match their retained lexical tokens and have no
     producer failure reason. A reported refusal cannot contain an EOS-complete
