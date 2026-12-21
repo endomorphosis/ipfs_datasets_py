@@ -225,7 +225,13 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert latent["abstained_without_reason"] == 1
     assert report["models"]["source_ce-13"]["exact"] == 0
     assert report["models"]["source_facets-13"]["exact"] == 1
-    assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
+    paired = report["paired_comparisons"]["loss_source"][0]
+    assert paired["exact_gain"] == 1
+    assert paired["generation_disposition_transitions"] == {
+        "decoded": {"decoded": 0, "incomplete_generation": 0, "other_abstention": 0},
+        "incomplete_generation": {"decoded": 0, "incomplete_generation": 0, "other_abstention": 0},
+        "other_abstention": {"decoded": 1, "incomplete_generation": 0, "other_abstention": 1},
+    }
     observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
     assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
     assert observed["exact_fraction"] == 0.5
@@ -258,12 +264,20 @@ def test_frozen_challenge_distinguishes_incomplete_generation_from_rejected_outp
     report["metrics"] = producer.score(predictions, sources, references)
     _write(path, report)
 
-    model = comparison.summarize(saved_comparison)["models"][name]
+    result = comparison.summarize(saved_comparison)
+    model = result["models"][name]
     assert (model["count"], model["decoded"], model["abstained"], model["exact_fraction"]) == (2, 0, 2, 0.0)
     assert model["incomplete_generation_count"] == 1
     assert model["abstention_reasons"] == {"generation_length_limit": 1, "generated_ir_rejected": 1}
     assert model["abstained_without_reason"] == 0
     assert model["groups"]["family_group"]["fixture"]["incomplete_generation_count"] == 1
+    paired = result["continued_training_with_development_vs_original_source"][0]
+    assert paired["generation_disposition_transitions"] == {
+        "decoded": {"decoded": 0, "incomplete_generation": 1, "other_abstention": 0},
+        "incomplete_generation": {"decoded": 0, "incomplete_generation": 0, "other_abstention": 0},
+        "other_abstention": {"decoded": 0, "incomplete_generation": 0, "other_abstention": 1},
+    }
+    assert paired["changed_candidate_count"] == 1
 
 
 def _summary_with_panel_pins(run):

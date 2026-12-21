@@ -551,6 +551,18 @@ def paired(left, right):
     improved = [b["id"] for a, b in zip(left["rows"], right["rows"]) if not a["exact"] and b["exact"]]
     regressed = [b["id"] for a, b in zip(left["rows"], right["rows"]) if a["exact"] and not b["exact"]]
     changed = sum(a["candidate_sha256"] != b["candidate_sha256"] for a, b in zip(left["rows"], right["rows"]))
+
+    def disposition(row):
+        if row["status"] == "decoded":
+            return "decoded"
+        if row.get("reason") == "generation_length_limit":
+            return "incomplete_generation"
+        return "other_abstention"
+
+    states = ("decoded", "incomplete_generation", "other_abstention")
+    transitions = Counter(
+        (disposition(a), disposition(b)) for a, b in zip(left["rows"], right["rows"])
+    )
     groups = {}
     for grouping in ("family_group", "actor_action_group"):
         groups[grouping] = {group: {"count": stats["count"], "left_exact": stats["exact"],
@@ -561,6 +573,9 @@ def paired(left, right):
         "exact_gain": right["exact"] - left["exact"], "improved_count": len(improved),
         "regressed_count": len(regressed), "improved_ids": improved, "regressed_ids": regressed,
         "changed_candidate_count": changed,
+        "generation_disposition_transitions": {
+            a: {b: transitions[a, b] for b in states} for a in states
+        },
         "facet_gains": {field: right["facet_correct"][field] - left["facet_correct"][field] for field in FACETS},
         "groups": groups, "independent_rows_assumed": False, "significance_test_performed": False}
 
@@ -829,6 +844,7 @@ def summarize(directory, *, corpus_path=None, target_path=None, expected_summary
             "intervention_scope": "substituting a differently distributed vector at inference measures sensitivity; it does not isolate the training benefit of learned projection or parser features",
             "qualifier_error_scope": "exact string-multiset differences on decoded single rules; abstentions reported separately; no semantic equivalence inference",
             "incomplete_generation_scope": "generation length limit reasons are counted within abstentions and the full scheduled denominator",
+            "paired_generation_scope": "counts by left and right generation disposition over the complete paired challenge",
             "uncertainty_scope": "descriptive paired seed and group counts; minimal pairs and actor/action groups are correlated; no independent-row significance claim",
             "checkpoint_selection": "all predeclared branches reported; no winner promoted"},
         "training_executed": False, "admitted": False, "qualified": False,

@@ -1,5 +1,23 @@
 # Current handoff
 
+### Preserve outcomes across decoder, temporal, and retrieval comparisons
+
+Each paired decoder comparison now counts transitions among decoded outputs,
+length-limited generations, and other abstentions over the full paired
+challenge. The 161 local tests passed. Replaying the current two-row fictional
+fixture produced 17 paired tables and reproduced every earlier report field.
+An older fixture remains pending migration because its held-out report lacks
+the projected-input digest required by the current reader.
+
+The temporal adapter requires an explicit typed representation for a legacy
+TDFOL time bound or a DCEC time point. The 22 local tests cover rejection of
+those annotations, ordinary unannotated conversion, and typed interval bounds.
+
+Rich retrieval retains the verified source binding and checkpoint exposure
+observation when a bound query abstains. The 43 selected context tests
+replayed ordinary review and TRAIN-custody checks with recorded rankings.
+The bound abstention rows carried their existing reasons and empty examples.
+
 ## Preserve readings across punctuation before selecting a rule
 
 [Check both views of a passage](guides/uscode_source_coordinates.md#keep-a-passage-intact-across-punctuation)

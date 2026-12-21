@@ -459,6 +459,69 @@ def test_legacy_state_and_formula_conversion_is_explicit() -> None:
     assert formula.evaluate(trace).holds
 
 
+@pytest.mark.parametrize(("bound", "nested"), [(2, False), (0, True)])
+def test_legacy_temporal_rejects_tdfol_time_bound(bound: int, nested: bool) -> None:
+    from ipfs_datasets_py.logic.TDFOL.tdfol_core import Predicate
+    from ipfs_datasets_py.logic.TDFOL.tdfol_core import (
+        TemporalFormula as TDFOLTemporalFormula,
+    )
+    from ipfs_datasets_py.logic.TDFOL.tdfol_core import (
+        TemporalOperator as TDFOLTemporalOperator,
+    )
+
+    filed = Predicate("FiledNotice", ())
+    unbounded = TDFOLTemporalFormula(TDFOLTemporalOperator.EVENTUALLY, filed)
+    imported = TemporalFormula.from_legacy(unbounded, logic=TemporalLogic.LTLF)
+    trace = _trace(TraceKind.FINITE, (_event(0), _event(3, "FiledNotice")))
+    assert imported.evaluate(trace).holds
+
+    bounded = TDFOLTemporalFormula(
+        TDFOLTemporalOperator.EVENTUALLY, filed, time_bound=bound
+    )
+    if nested:
+        bounded = TDFOLTemporalFormula(TDFOLTemporalOperator.ALWAYS, bounded)
+    with pytest.raises(TemporalValidationError, match="legacy time annotations"):
+        TemporalFormula.from_legacy(bounded, logic=TemporalLogic.LTLF)
+
+
+def test_legacy_temporal_rejects_dcec_explicit_time_point() -> None:
+    from ipfs_datasets_py.logic.CEC.native.dcec_core import (
+        AtomicFormula,
+        Predicate,
+        Sort,
+        Variable,
+        VariableTerm,
+    )
+    from ipfs_datasets_py.logic.CEC.native.dcec_core import (
+        TemporalFormula as DCECTemporalFormula,
+    )
+    from ipfs_datasets_py.logic.CEC.native.dcec_core import (
+        TemporalOperator as DCECTemporalOperator,
+    )
+
+    filed = AtomicFormula(Predicate("filed", []), [])
+    unannotated = DCECTemporalFormula(DCECTemporalOperator.ALWAYS, filed)
+    assert TemporalFormula.from_legacy(unannotated, logic=TemporalLogic.LTLF) == always(
+        TemporalFormula.atom("filed", logic=TemporalLogic.LTLF)
+    )
+
+    filing_tick = VariableTerm(Variable("filing_tick", Sort("time")))
+    annotated = DCECTemporalFormula(DCECTemporalOperator.ALWAYS, filed, time=filing_tick)
+    with pytest.raises(TemporalValidationError, match="legacy time annotations"):
+        TemporalFormula.from_legacy(annotated, logic=TemporalLogic.LTLF)
+
+
+def test_legacy_temporal_conversion_preserves_an_explicit_typed_interval() -> None:
+    filed = TemporalFormula.atom("filed", logic=TemporalLogic.MTL)
+    bounded = eventually(filed, interval=TimeInterval.closed(0, 2, TimeUnit.LOGICAL_TICK))
+    trace = _trace(TraceKind.FINITE, (_event(0), _event(3, "filed")))
+
+    imported = TemporalFormula.from_legacy(bounded, logic=TemporalLogic.MTL)
+    assert imported is bounded
+    assert imported.interval == TimeInterval.closed(0, 2, TimeUnit.LOGICAL_TICK)
+    assert not imported.evaluate(trace).holds
+
+
 def test_schema_round_trips_reject_unknown_fields_and_stale_ids() -> None:
     formula = eventually(TemporalFormula.atom("done", logic=TemporalLogic.LTLF))
     malformed = formula.to_dict()

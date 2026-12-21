@@ -539,6 +539,7 @@ class TemporalFormula:
         Supported legacy objects expose ``operator``, ``formula``, and
         optionally ``formula2``.  Atomic values require either ``atom_adapter``
         or an unambiguous zero-argument ``to_string()`` representation.
+        Legacy time annotations require an explicit typed temporal representation.
         """
 
         if isinstance(value, cls):
@@ -588,6 +589,10 @@ class TemporalFormula:
             raise TemporalValidationError(
                 f"unsupported legacy temporal operator {token!r}"
             ) from error
+        if getattr(value, "time_bound", None) is not None or getattr(value, "time", None) is not None:
+            raise TemporalValidationError(
+                "legacy time annotations require an explicit typed temporal representation"
+            )
         first = cls.from_legacy(
             getattr(value, "formula", None),
             logic=logic,

@@ -454,6 +454,10 @@ def test_rich_context_excludes_shared_family_and_dependency_lineage(query_family
 
 @pytest.fixture(scope="module")
 def rich_fixture_owners():
+    return _load_rich_fixture_owners()
+
+
+def _load_rich_fixture_owners():
     """Reuse the existing reviewed-pair and current-index fictional fixtures."""
     import importlib.util
     from pathlib import Path
@@ -750,6 +754,96 @@ def test_rich_candidate_complete_final_wire_bound_is_independent_of_precopy_acco
     monkeypatch.setattr(structured, "RICH_MAX_BYTES", len(structured.joint._raw(baseline)) - 1)
     with pytest.raises(ValueError, match="candidate byte budget exceeded"):
         structured.build_reviewed_rich_context_candidates(*args, **inputs)
+
+
+@pytest.mark.parametrize("evidence", ("bound-overlap", "bound-history-unavailable", "source-unbound", "selected"))
+def test_rich_candidate_retains_observed_source_and_exposure_for_abstention(monkeypatch, evidence):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    # The query fixture imports the numerical test module at load time.
+    # This data-only test uses no tensor or model operations.
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(autocast=lambda **_: nullcontext()))
+    owner, query_owner = _load_rich_fixture_owners()
+    original = owner.fixtures.reviewed_pair_fixture_v2()
+    _enroll_unindexed_governing_definitions(owner, original, "v2")
+    case, query, lane, expected = query_owner._reviewed_structural_query_fixture(owner, original)
+    manifest = case["preparation_inputs"]["split_manifest"]
+    enrolled = next(row for row in manifest["examples"] if row["sample_id"] == query["split_sample_id"])
+    current = owner.reviewed_mask_compile_v2(case)
+    assert current["reviewed_objective_mask_ready"] is True
+
+    source_hash = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
+    history = {}
+    overlap = evidence in {"bound-overlap", "selected"}
+    selected = evidence == "selected"
+    if overlap:
+        history = {"source_row_count": 1, "source_endpoints": [
+            {"source_sha256": source_hash, "exposure_group": enrolled["lineage_group_id"]},
+        ]}
+    joint = structured.joint
+    # Replay the shape of a completed source-bound shortage or an early refusal.
+    # Only the numerical producer boundary is replaced. Current review and
+    # TRAIN custody still replay through the normal public candidate entry.
+    retriever = object.__new__(joint.ReviewedLegalJointRetriever)
+    retriever._checkpoint = {"schema": joint.REVIEWED_SCHEMA, "training_handoff": history}
+    args, kwargs = _rich_call_arguments((owner, case, query, lane, expected, retriever))
+    top_k = kwargs["retrieval_inputs"]["top_k"] = 1 if selected else 16
+    eligible = len(current["formal_endpoints"])
+    assert 0 < eligible < 16
+    identity = {
+        "source_sha256": source_hash, "source_split": manifest["assignments"][enrolled["sample_id"]],
+        "split_sample_id": enrolled["sample_id"], "source_exposure_group": enrolled["lineage_group_id"],
+        "query_input_sha256": lane["rows"][0]["input_sha256"],
+        "query_vector_sha256": lane["rows"][0]["vector_sha256"],
+    }
+    reason = ("representation_profile_incompatible" if evidence == "source-unbound"
+              else "insufficient_permitted_training_examples")
+    returned_row = {
+        "id": query["id"], "status": "abstained", "retrieved_ids": [],
+        "context": None, "abstention_reasons": [reason],
+    }
+    if evidence != "source-unbound":
+        returned_row.update(identity, eligible_rows=eligible, excluded_examples=[])
+    if selected:
+        endpoint = current["formal_endpoints"][0]
+        vector = current["formal_vectors"][0]
+        returned_row.update(status="retrieved", retrieved_ids=[endpoint["id"]],
+            context=vector, context_sha256=joint.checkpoint_digest(vector), context_dimension=len(vector),
+            retrieved_endpoint_refs=[endpoint], weights=[1.0], scores=[1.0], abstention_reasons=[])
+    ranking = {
+        "current_index_handoff_sha256": joint.checkpoint_digest(current),
+        "checkpoint_sha256": joint.checkpoint_digest(retriever.checkpoint),
+        "status": ("abstained_representation_profile_incompatible" if evidence == "source-unbound"
+                   else "retrieval_completed"),
+        "rows": [returned_row],
+        "model_forward_executed": False,
+    }
+
+    def recorded_result(self, queries, *review_inputs, **ranking_inputs):
+        assert self is retriever and queries == [query] and ranking_inputs["top_k"] == top_k
+        return copy.deepcopy(ranking)
+
+    monkeypatch.setattr(type(retriever), "retrieve", recorded_result)
+    result = structured.build_reviewed_rich_context_candidates(*args, **kwargs)
+    row, = result["rows"]
+    assert result["candidate_count"] == int(selected) and result["abstention_count"] == int(not selected)
+    assert result["model_forward_executed"] is result["decoder_context_admitted"] is False
+    assert row["id"] == query["id"] and row["status"] == ("candidate_only" if selected else "abstained")
+    assert row["abstention_reasons"] == ([] if selected else [reason])
+    assert len(row["examples"]) == int(selected)
+    if evidence == "source-unbound":
+        assert set(row) == {"id", "status", "examples", "abstention_reasons", "query_target_access"}
+        return
+
+    # The rich view exposes the same provenance subset as a retrieved query.
+    for key in ("source_sha256", "split_sample_id", "source_exposure_group", "query_input_sha256"):
+        assert row[key] == identity[key]
+    exposure = row["historical_training_exposure"]
+    assert exposure["history_available"] is overlap
+    assert exposure["known_overlap"] is (True if overlap else None)
+    assert exposure["unseen_query_proven"] is False
 
 
 def test_rich_candidate_reports_checkpoint_declared_historical_training_exposure(

@@ -1204,7 +1204,9 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
     explicit exposure declaration. Current-index ranking, query exclusions and
     current legal reviews are replayed. Optional profile hashes are commitments
     only. Only indexed, exposure-bound selected examples are forwarded. No query target,
-    full source document, unselected sibling norm or supplemental definition/proof body is forwarded. The dense v1 context contract is unchanged.
+    full source document, unselected sibling norm or supplemental definition/proof body is forwarded.
+    Source-bound abstentions keep the observed query binding and historical
+    exposure diagnostic. The dense v1 context contract is unchanged.
     Caller-owned model/resource admission remains necessary for ranking.
     """
     _require(type(retriever) is joint.ReviewedLegalJointRetriever,
@@ -1357,26 +1359,29 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
     history = None
     budget = [len(joint._raw(common)) + 1024]  # Top-level completion fields and delimiters.
     _require(budget[0] <= RICH_MAX_BYTES, "complete rich candidate byte budget exceeded")
+    query_fields = ("source_sha256", "split_sample_id", "source_exposure_group", "query_input_sha256")
     for row in retrieval["rows"]:
+        query_binding = {}
+        # Early retriever refusals can precede source binding. Only completed
+        # source observations carry the provenance used by the diagnostic.
+        if row["status"] == "retrieved" or all(field in row for field in query_fields):
+            query_binding = {field: row[field] for field in query_fields}
+            if history is None:
+                checkpoint = retriever.checkpoint
+                _require(joint.checkpoint_digest(checkpoint) == retrieval["checkpoint_sha256"],
+                         "historical diagnostic checkpoint differs from completed ranking")
+                history = checkpoint["training_handoff"]
+            query_binding["historical_training_exposure"] = _historical_training_exposure(
+                history, row["source_sha256"], row["source_exposure_group"])
         if row["status"] != "retrieved":
-            abstention = {"id": row["id"], "status": "abstained", "examples": [],
+            abstention = {"id": row["id"], "status": "abstained", **query_binding, "examples": [],
                 "abstention_reasons": row.get("abstention_reasons", []), "query_target_access": False}
             _rich_charge_candidate(budget, abstention, overhead=2)
             result_rows.append(abstention)
             continue
-        if history is None:
-            checkpoint = retriever.checkpoint
-            _require(joint.checkpoint_digest(checkpoint) == retrieval["checkpoint_sha256"],
-                     "historical diagnostic checkpoint differs from completed ranking")
-            history = checkpoint["training_handoff"]
-        historical_exposure = _historical_training_exposure(
-            history, row["source_sha256"], row["source_exposure_group"])
         examples, groups = [], {}
-        row_identity = {"id": row["id"], "status": "candidate_only", "source_sha256": row["source_sha256"],
-            "split_sample_id": row["split_sample_id"], "source_exposure_group": row["source_exposure_group"],
-            "historical_training_exposure": historical_exposure,
-            "query_input_sha256": row["query_input_sha256"], "examples": [],
-            "abstention_reasons": [], "query_target_access": False}
+        row_identity = {"id": row["id"], "status": "candidate_only", **query_binding,
+            "examples": [], "abstention_reasons": [], "query_target_access": False}
         _rich_charge_candidate(budget, row_identity, overhead=128)
         _require(len(row["retrieved_endpoint_refs"]) == len(row["retrieved_ids"]) == len(row["weights"]),
                  "complete ordered selected endpoint identities and weights required")
