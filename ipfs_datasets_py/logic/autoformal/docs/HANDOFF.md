@@ -1,5 +1,25 @@
 # Current handoff
 
+## Replay reference proofs before applying a length penalty
+
+[Checked reference plans](guides/uscode_source_coordinates.md#train-on-a-checked-reference-in-a-fictional-directory)
+now distinguish a correct reading from a coincidentally correct
+destination. Twelve Lean 4.34.1 projects checked 96 fictional training
+examples. All 864 declaration reports were empty. A new process
+matched the generated projects and the two proof bodies in each
+exercise against the saved evidence. All 26 refusal controls passed,
+including mismatched rows, incorrect split and changed proofs.
+
+Only the fictional training menu was priced. Its 384 alternatives
+include 192 deliberately altered answers. Each changed answer still
+round-trips to some text. None earns credit against the original.
+The existing local training objective reproduced all four Lean scores
+per case at float32 precision. This is evidence for the training
+inputs. Evaluate free generation separately on disjoint headings and
+section numbers before making a model claim. Keep same-title
+assumptions visible. No statutory review or legal effect follows.
+
+
 ## Require reviewed counterexample replay at auxiliary training
 
 Saved rows that claim the reviewed relational obligation, evidence type or verifier require the independently selected replay inputs at auxiliary training. The producer rebuilds the complete record with the selected review, model, split, versions and partition. The batch rechecks the replay inputs after the live target lookups. The record IDs and archived wire bytes stay stable. Context-free metrics, frozen legacy trainers and primary ablation donor selection exclude the reserved labels. The baseline applied three unsupported labels. The reconciled source passed 783 local tests, including nine new controls and one separate frozen-lineage check. The successful replay used fictional signed inputs. Independent statutory review remains pending.
