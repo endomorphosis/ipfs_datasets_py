@@ -163,3 +163,9 @@ import IPFSLogic.USCode.TrailingCondition
 import IPFSLogic.USCode.ConditionMeaning
 import IPFSLogic.USCode.ConditionScope
 import IPFSLogic.USCode.ConditionIndex
+import IPFSLogic.FirstOrder
+import IPFSLogic.CEC
+import IPFSLogic.ProvisionFragments
+import IPFSLogic.USCode.ChainFragments
+import IPFSLogic.Constitution.FragmentBook
+import IPFSLogic.USCode.OperatorChain

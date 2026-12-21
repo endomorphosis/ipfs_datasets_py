@@ -34,9 +34,9 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _SPECS = (
     ("weighted", "logic/formalization/autoencoder/legal_compact_content_weighted_training_v1.py",
-     "b30258d92ca34ce6c54f4b84face8cb2ac15d076b2f8effd3c1012b54075f3f7"),
+     "a49f2d4faa76013b13e9c37a421f33fafd0c05aae4767f7a8053180982ab4f8f"),
     ("prepared", "logic/formalization/autoencoder/legal_compact_content_prepared_runtime_v3.py",
-     "e8e283c8c5957b9a7e1488f025ac785f3e11c1a09bb3d451015375034a187789"),
+     "b8365e3b8764040064b9dc2c1fd68315fa4499b54cc6959c53ab2f5505c2f586"),
 )
 _LIMITATIONS = (
     "The complete weighted checkpoint contains exposed training references; its validator reads and recomputes their grammar inventories.",

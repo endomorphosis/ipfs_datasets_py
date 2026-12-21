@@ -23,8 +23,8 @@ AUTHORITY = dict.fromkeys(("accepted", "admitted", "source_encoder_authenticated
     "statutory_accuracy", "graph_admission", "Lean_admission", "native_admission"), False)
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
-_WARMSTART_SHA = "b10b3642954030b795fa0d347e13a91d04fba499e9c4b59ae5a82d64844b675f"
-_PREPARED_SHA = "e8e283c8c5957b9a7e1488f025ac785f3e11c1a09bb3d451015375034a187789"
+_WARMSTART_SHA = "70f26ff3e9d0b3b99f5ac0733819b31c5a6569e2ba9da1b5edaa6be47d74e5ab"
+_PREPARED_SHA = "b8365e3b8764040064b9dc2c1fd68315fa4499b54cc6959c53ab2f5505c2f586"
 _PACKAGE = "ipfs_datasets_py.logic.formalization.autoencoder."
 _LIMITATIONS = (
     "Only the two exposed, intact checkpoint training rows are accepted; row selection is independent of the unchanged progress cursor.",

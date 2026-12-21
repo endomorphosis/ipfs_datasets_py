@@ -29,17 +29,17 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ("source", "ipfs_datasets_py.logic.autoformal.legal_compact_source_context_v1",
      "logic/autoformal/legal_compact_source_context_v1.py",
-     "96c37bf4d0bb35d5e6d649417f169b2910e332c8ef726759abbc38f72232c42d"),
+     "fbbf4e74eeeaaec37a21c69a4e441cc49d382a3dbd1ac5446d820d2385eb5bc2"),
     ("generation", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_generation_v1",
      "logic/formalization/autoencoder/legal_compact_content_generation_v1.py",
-     "4d6db6022f9a8642dcdb389f4bf24e77f4afb00e49938b81be2c695b15355bfe"),
+     "d05e4440213f15d83e243cce6aeeebf5b9ab6a271a02c7cc6fc6674ac443700c"),
     ("tokens", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1",
      "logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "9f72ca0b6d3ff9f50a672f39bd3e199f794b6493359f344c328666935b57d2b8"),
+     "7bf210a0b092a571596290700ff820df20ec28d540a645517e1adde59c624500"),
     (None, None, "logic/autoformal/legal_relational_batch_evaluation_v1.py",
-     "e6651830b1a8bc6b336300b42aa0c1eb714ed2f98f4aeab31218cd4df95b0676"),
+     "a39b0c605ac63917138d7649fd6651d18e158e0a7a48a9024058a1ffed2291f4"),
     (None, None, "logic/autoformal/legal_relational_content_context_evaluation_v1.py",
-     "cbbdb20faea38b579e52aac5a27fb502f41cdb0f15052c2a06699b8380d3c18c"),
+     "c41d41ba815af954cfb8b70e12a980ec6b133e06ae0fee6de08d296804f523e5"),
 )
 _AUTHORITY = dict.fromkeys((
     "source_semantics_verified", "source_encoder_authenticated", "conditioning_producer_verified",

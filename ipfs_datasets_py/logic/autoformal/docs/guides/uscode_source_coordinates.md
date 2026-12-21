@@ -1,5 +1,29 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Use the native first-order fragments
+
+IPFSLogic 0.14 uses the same typed variables, sorts and satisfaction relation for four first-order languages. Use Lean 4.34.1 in the library directory. Start with `lake build`, then run `lake env lean Tests/FirstOrder.lean` and `lake env lean Tests/CEC.lean`. Check the declaration roster with `lake env lean Tests/Axioms.lean`.
+
+### Decide which representation preserves a claim
+
+* `IPFSLogic.FirstOrder` identifies first-order logic (FOL) as the intersection of temporal first-order logic (TFOL) and deontic first-order logic (DFOL) inside TDFOL. For example, a quantified applicability condition can belong to both fragments. A requirement at a date can still range over ideal alternatives. The date must remain a parameter when the surrounding law changes over time. The `instant`, `history` and `point` theorems give the model hypotheses for these reductions. Counterexamples in the tests show why removing an operator would change the claim.
+* `IPFSLogic.CEC` interprets cognitive event calculus formulas without supplying a normative relation. A belief about an occurrence can be a CEC formula. A belief about an obligation needs the deontic extension. The invariant proof explains why the arbitrary ideal edges used to embed a CEC model cannot affect the restricted formulas.
+* `USCode.ChainFragments` gives separate terms for the person subject to a rule, the event, the normative demand and a recorded transition. `Tests/ChainFragments.lean` includes examples with an obligation and no occurrence. Its frame and rule bridges need their own grounding hypotheses. In particular a matching frame or a Datalog fact cannot create an observed transition in a temporal logic of actions history.
+
+### Inspect the Constitution readings
+
+The current [transcription and boundary cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/a374cc392d986f2077078af86f6acca251de3851/experiments/20261221-ipfs-uscode-byte-partition-v1) distinguishes paragraphs, editorial text and source bytes. For this transcription the register has 410 candidate readings. The `FragmentBook` classifier attaches a first-order premise and a pointwise DFOL representation to each. Among these readings 245 global formulas are eligible for TFOL and 116 agent-relative formulas are eligible for CEC. These sets overlap. A global description of a position can use a single predicate while a personal reading explicitly models the position. `FragmentBook.asymmetric` proves that distinction for the supplied constructors.
+
+`Tools/InspectFragments.lean` takes a binary file of ordered paragraph digest and text pairs, a lowercase 64-character edition digest and an output filename. Separate the UTF-8 fields with single NUL bytes and omit a final separator. Verify the edition and the digest of every paragraph independently before supplying these arguments. Output records begin with `FB1` and retain the location, alternative and review flag. The example register supplies no substantive approvals. See `Tests/FragmentBook.lean` for the checks against truncation and unearned authority.
+
+### Keep ambiguity through a training round trip
+
+`USCode.OperatorChain` elaborates each modal cue in an MC1 candidate to an MF1 profile. In `+P-FN:0:0`, P is permission. F and N are two candidate interpretations of the corresponding negative cue, prohibition and absence of permission. The first number distinguishes spellings with the same options and the second preserves a comma. An empty side of a profile means the grammar leaves that sign unresolved. `Tests/OperatorChain.lean` rejects a changed spelling, omitted alternative and unrecognized operator. Other words currently pass through literally.
+
+Use the [pinned ipfs_uscode release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) with its original component assignment and edition. Keep the older comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` with the old modal experiment. Only the selected singleton MC1 cases are eligible for this training task. `ScoreEdits.lean` still accepts the original three arguments. With `mf1 lessons.bin - targets.bin` it emits the profiles and their costs. With `mf1 lessons.bin proposals.bin replies.tsv` it checks each proposed term and the independently reconstructed prose against the registered pair. Exact reconstruction in both directions is mandatory for any credit. Compare a valid cache entry with an empty one and one from a different edition. The latter two require a fresh derivation. Duplicate proof or clause material incurs additional cost even if the proposition survives. Omitting part of the reading earns zero.
+
+This measures faithful grammar transformation on selected passages. Source interpretation, cross-references, amended wording, applicability, evidentiary facts and substantive legal review each remain independent questions.
+
 ## Check editions and clause boundaries
 
 Use Lean 4.34.1 in the package directory. Run `lake build` and `lake env lean Tests/Axioms.lean`. For short checks with examples run Lean on `Tests/SourcePartition.lean`, `Tests/ChainAgenda.lean`, `Tests/ChainEdits.lean` and `Tests/ItemCompiler.lean`.

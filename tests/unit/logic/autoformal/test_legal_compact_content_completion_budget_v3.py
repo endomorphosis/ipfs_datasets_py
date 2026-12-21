@@ -11,7 +11,7 @@ from . import test_legal_compact_content_completion_budget_v1 as authored
 from ipfs_datasets_py.logic.formalization.autoencoder import legal_compact_content_completion_budget_v3 as subject
 
 
-HELPER_SHA = "f54bd92beb64758aed736cdaf657f699216bf1f618fa2f30fdd31b31226ffcbd"
+HELPER_SHA = "dd0f57f1246ea6891a15f9582d38fa166d8bf249ddf3d6a5434f135c11f7803d"
 codec = authored.codec
 
 

@@ -43,10 +43,10 @@ _BASE = "ipfs_datasets_py."
 _SOURCE_SPECS = (
     ("lexical", "logic.autoformal.legal_compact_source_context_v1",
      "logic/autoformal/legal_compact_source_context_v1.py",
-     "96c37bf4d0bb35d5e6d649417f169b2910e332c8ef726759abbc38f72232c42d"),
+     "fbbf4e74eeeaaec37a21c69a4e441cc49d382a3dbd1ac5446d820d2385eb5bc2"),
     ("compact", "logic.autoformal.legal_compact_content_v1",
      "logic/autoformal/legal_compact_content_v1.py",
-     "5e538e0a3465889a3ad9dacb4dc459dc2143775dbd2937f1f7a58f8d5c47dc67"),
+     "e3e766760fd3654a4589020a1ca6438ca78d6e4f566a1d437f50a715a8023ae6"),
     ("codec", "optimizers.logic_theorem_optimizer.autoencoder_embedding_production",
      "optimizers/logic_theorem_optimizer/autoencoder_embedding_production.py",
      "1c6d972f09c3d1da5b46b6866f06a72881084fafb725a2de40f79da65a19fffa"),

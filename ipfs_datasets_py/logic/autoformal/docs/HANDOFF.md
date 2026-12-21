@@ -1,5 +1,11 @@
 # Current handoff
 
+### Check the logic of each proposed rule
+
+See [Use the native first-order fragments](guides/uscode_source_coordinates.md#use-the-native-first-order-fragments) for IPFSLogic 0.14. Keep the selected edition, byte coordinates, applicability, date, bearer and event separate. The example about a duty without an occurrence illustrates why an ideal-world requirement cannot fill an observation in a history.
+
+For the Constitution, `Tools/InspectFragments.lean` preserves the source order and competing readings. For statutory modal chains, use `Tools/ScoreEdits.lean` in `mf1` mode to keep ordered alternatives for both signs. An empty set for one sign requires review. Recheck both directions and the proof cache key before awarding cost credit. Preserve unresolved cases and the original import order for the earlier MC1 protocol.
+
 ## Keep GTE encoder integrity checks on CUDA
 
 The resident GTE-small encoder now checks shape, dtype and device before

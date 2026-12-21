@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3895 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 4009 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4422,7 +4422,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3895
+    assert len(verified) == len(set(verified)) >= 4009
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4855,7 +4855,7 @@ def test_lean_logic_library_checks_boundaries_and_all_readings():
     clients = {
         "InspectPartition": "SourcePartition",
         "InspectItems": "USCode.ItemCompiler",
-        "ScoreEdits": "USCode.ChainEdits",
+        "ScoreEdits": "USCode.OperatorChain",
     }
     for client, module in clients.items():
         tool = (root / "Tools" / (client + ".lean")).read_text(encoding="utf-8")
@@ -4897,3 +4897,59 @@ def test_lean_logic_library_checks_trailing_conditions_and_scope():
         assert client.count("\ndef main (") == 1
         assert all(f'"{keyword}"' in client for keyword in modes)
         assert not re.search(r"^\s*(axiom|sorry|admit|native_decide)\b", client, re.MULTILINE)
+
+
+def test_lean_logic_library_checks_fragments_and_operator_tapes():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    assert tuple(map(int, tomllib.loads(files["lakefile.toml"])["version"].split("."))) >= (0, 14, 0)
+    root = Path(gate.__file__).parent / "lean"
+    imports = files["IPFSLogic.lean"].splitlines()
+    audit = files["Tests/Axioms.lean"]
+    names = [line.split()[-1] for line in audit.splitlines() if line.startswith("#print axioms ")]
+    assert len(names) == len(set(names))
+    assert [n for _, page in _library_audit_parts(audit) for n in page] == names
+    cases = {
+        "FirstOrder": (("intersection", "point", "instant", "history"),
+                       ("cannot_freeze_next", "cannot_collapse_permission", "both_axes")),
+        "CEC": (("invariant", "projection", "notice_effect"),
+                ("no_nested_ban", "knowledge_allowed", "distinguishes_histories")),
+        "ProvisionFragments": (("plain_gate", "by_date", "factual_history"),
+                               ("snapshot_insufficient", "denial_retained", "no_frozen_policy")),
+        "Constitution.FragmentBook": (("asymmetric", "classified", "indexed"),
+                                      ("power_flags", "election_flags", "no_authority", "no_truncation")),
+        "USCode.ChainFragments": (("modal_required", "never_observed", "event_meaning", "reviewed_frame"),
+                                  ("principal_duty", "permission_without_occurrence", "obligation_without_occurrence")),
+        "USCode.OperatorChain": (("open_scope", "inverse_checked", "no_stale", "no_shortening"),
+                                 ("wrong_punctuation", "unknown_operator", "original_labels_cannot_pay", "shorter")),
+    }
+    for module, (goals, controls) in cases.items():
+        fully_qualified = "IPFSLogic." + module
+        assert imports.count("import " + fully_qualified) == 1
+        body = files[fully_qualified.replace(".", "/") + ".lean"]
+        for goal in goals:
+            assert re.search(rf"^theorem {goal}\b", body, re.MULTILINE)
+            assert names.count(f"{fully_qualified}.{goal}") == 1
+        stem = module.split(".")[-1]
+        test = (root / "Tests" / (stem + ".lean")).read_text(encoding="utf-8")
+        assert test.startswith("import " + fully_qualified + "\n")
+        for name in controls:
+            assert re.search(rf"^theorem {name}\b", test, re.MULTILINE)
+            assert test.splitlines().count(f"#print axioms IPFSLogic.Tests.{stem}.{name}") == 1
+    clients = {
+        "InspectFragments": "Constitution.FragmentBook",
+        "ScoreEdits": "USCode.OperatorChain",
+    }
+    for client, module in clients.items():
+        tool = (root / "Tools" / (client + ".lean")).read_text(encoding="utf-8")
+        assert tool.startswith(f"import IPFSLogic.{module}\n")
+        assert tool.count("\ndef main (") == 1
+        assert not re.search(r"^\s*(axiom|sorry|admit|native_decide)\b", tool, re.MULTILINE)
+        if client == "ScoreEdits":
+            dependency = files["IPFSLogic/USCode/OperatorChain.lean"]
+            assert dependency.splitlines().count("import IPFSLogic.USCode.ChainEdits") == 1
+            assert tool.count("let output ← inspectAnswers es predictions") == 1
+            assert tool.count('["mf1",src,query,dest]') == 1
+            assert tool.count('if query == "-" then projections es else inspectOperators es query') == 1

@@ -34,9 +34,9 @@ _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _SELF_PATH = Path(__file__).absolute()
 _SCORER_MODULE = "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_trained_scoring_v1"
 _SOURCE_SPECS = (
-    ("logic/formalization/autoencoder/legal_compact_catalog_trained_scoring_v1.py", "75f5e4424c8d410043ae9e2d8d944a719d73ac8d1f4b953d745c9fbe5a29a3b6"),
-    ("logic/autoformal/legal_relational_batch_core_v1.py", "4d4af60afb1d4766088b219bf48259b4f210d74690d30e3a54517928e4a51ff1"),
-    ("logic/autoformal/legal_relational_catalog_batch_evaluation_v1.py", "dcb571688fee7d35a54848a0920adcc88032ffeb09f566378f7429570142f3bf"),
+    ("logic/formalization/autoencoder/legal_compact_catalog_trained_scoring_v1.py", "32d4cae32ca322b8c09e99a0cf433f7338eeaedcc158ac6eca204ce4eeffefc7"),
+    ("logic/autoformal/legal_relational_batch_core_v1.py", "caf2a0fdbb643fad58bf6e255977f163f109c77057a03986f7fa70bf977318a0"),
+    ("logic/autoformal/legal_relational_catalog_batch_evaluation_v1.py", "c8aaccd5899124395fa6acc96ee24024aa7e96593a953439fbf95e905f086a30"),
 )
 _AUTHORITY = dict.fromkeys(("catalog_training_verified", "training_history_authenticated",
     "source_semantics_verified", "source_bound", "source_encoder_authenticated", "conditioning_producer_verified",

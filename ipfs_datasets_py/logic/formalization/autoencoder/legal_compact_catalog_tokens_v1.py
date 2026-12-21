@@ -38,14 +38,14 @@ _TOKEN_NAME = "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_co
 _CONTENT_NAME = "ipfs_datasets_py.logic.autoformal.legal_compact_content_v1"
 _SOURCE_SPECS = (
     ("logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "9f72ca0b6d3ff9f50a672f39bd3e199f794b6493359f344c328666935b57d2b8"),
+     "7bf210a0b092a571596290700ff820df20ec28d540a645517e1adde59c624500"),
     ("logic/autoformal/legal_compact_content_v1.py",
-     "5e538e0a3465889a3ad9dacb4dc459dc2143775dbd2937f1f7a58f8d5c47dc67"),
+     "e3e766760fd3654a4589020a1ca6438ca78d6e4f566a1d437f50a715a8023ae6"),
     ("logic/autoformal/legal_relational_norm_v1.py",
      "252514e50112de51858fbfe09d0f1d16faace8e6dd7ae15442d4c7ac1c23968a"),
     ("logic/syntax_core/ast.py", "ebb07747287f03f88e0dbaef689e4f2610e7f012637e2ef2c266a471b23a0cd9"),
     ("logic/syntax_core/signatures.py", "49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf"),
-    ("logic/TDFOL/tdfol_core.py", "491f3ba0116468725879e1b6654127d66708ce4febd6a2a279672ae1c0fb4aaa"),
+    ("logic/TDFOL/tdfol_core.py", "72805854fd138f6ebd7e5d28d0a1f6775871ca1899d1efa6bb6b03a6563b0225"),
 )
 _AUTHORITY = dict.fromkeys(("source_semantics_verified", "source_bound", "legal_roles_verified",
     "applicability_verified", "governing_use_verified", "accepted", "admitted", "training_qualified",

@@ -361,6 +361,6 @@ def test_input_and_returned_observations_are_detached(codec):
 
 def test_current_policy_and_generation_runtime_bytes_are_exact():
     source = Path(legacy.__file__).absolute()
-    assert hashlib.sha256(source.read_bytes()).hexdigest() == "662ae6ef4b4aa691d6369a0086dd7e26ed1ab758f9da2124741e5f40733df4c8"
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == "725466dc8286a2e0e04f0dcc4b6d40699ec6fddc750b7a7003f2eb1c7541360e"
     runtime = source.with_name("legal_compact_content_persistent_runtime_v1.py")
-    assert hashlib.sha256(runtime.read_bytes()).hexdigest() == "13c7396aa1e24dbbd6fe537acd5a97a1e249de9b8194f729446e97582e0367a4"
+    assert hashlib.sha256(runtime.read_bytes()).hexdigest() == "a76c141f6e0468cd270fa46f29c00496e59e34f93b2954db50613f89c5f4cb37"

@@ -20,15 +20,15 @@ _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ("inventory", "logic/formalization/autoencoder/legal_compact_receipt_source_inventory_v1.py",
-     "b25ad3de105ad9f118e450411722c6516fb2dfe4863e01e722227313bbbb3a9d"),
+     "1088b3e30a0a2735f885354b9c22c1d4349083e70cc780619077461508b2fb58"),
     ("custody", "logic/formalization/autoencoder/legal_compact_receipt_bound_source_generation_v1.py",
-     "78dafa13f42d708ea3f52d575677a6451b69d7d844c46fa339e2c53f93e2cc2e"),
+     "4a46a29a48c6a200b1c0f0cf0a844defde3aec8549fd9e2344ca18234ae031d1"),
     ("generation", "logic/formalization/autoencoder/legal_compact_catalog_trained_generation_v1.py",
-     "c376185fcb5302326fa75fa9a791e1f0c01b000202c06902a25661326bb227d8"),
+     "f93eed00bb6060649ba3d07a4afda5c7883228063e2cf9c685859550f9ada70b"),
     ("catalog", "logic/formalization/autoencoder/legal_compact_catalog_tokens_v1.py",
-     "29f75fd7e53011bdcdb6332520cf8fc6151be054c7ddbaa4e08755073d67239b"),
+     "2ce39b43a7db776e2846de8378bc6aa248892d01513482647708cd54bc195725"),
     ("batch", "logic/autoformal/legal_relational_catalog_batch_evaluation_v1.py",
-     "dcb571688fee7d35a54848a0920adcc88032ffeb09f566378f7429570142f3bf"),
+     "c8aaccd5899124395fa6acc96ee24024aa7e96593a953439fbf95e905f086a30"),
 )
 _AUTHORITY = {**custody._AUTHORITY, "catalog_training_verified": False,
               "source_encoder_authenticated": False, "generation_comparison_qualified": False}

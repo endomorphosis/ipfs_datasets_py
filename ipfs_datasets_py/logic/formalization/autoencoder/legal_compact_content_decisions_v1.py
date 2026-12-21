@@ -31,12 +31,12 @@ _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _SPECS = (
     ("helper", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_selection_v1",
      "logic/formalization/autoencoder/legal_compact_content_selection_v1.py",
-     "daf562d5e69ee2468e027a7b6a2c3d0182d76608ae2f89faa73aa0444516975b"),
+     "319c911f87b0ecd51977163f41ed01d5a6a05905941b0cabd2ebf34232774a6f"),
     ("tokens", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_tokens_v1",
      "logic/formalization/autoencoder/legal_compact_content_tokens_v1.py",
-     "9f72ca0b6d3ff9f50a672f39bd3e199f794b6493359f344c328666935b57d2b8"),
+     "7bf210a0b092a571596290700ff820df20ec28d540a645517e1adde59c624500"),
     (None, None, "logic/autoformal/legal_compact_content_v1.py",
-     "5e538e0a3465889a3ad9dacb4dc459dc2143775dbd2937f1f7a58f8d5c47dc67"),
+     "e3e766760fd3654a4589020a1ca6438ca78d6e4f566a1d437f50a715a8023ae6"),
 )
 _AUTHORITY = dict.fromkeys((
     "source_semantics_verified", "source_encoder_authenticated", "legal_roles_verified",

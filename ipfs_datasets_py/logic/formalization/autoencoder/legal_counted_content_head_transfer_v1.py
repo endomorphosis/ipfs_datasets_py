@@ -15,7 +15,7 @@ from pathlib import Path
 SCHEMA = "legal-transferred-counted-content-head-checkpoint/v1"
 PROFILE = "validated537-to-counted28-content-head-384/v1"
 _HOST_NAME = "ipfs_datasets_py.logic.formalization.autoencoder.legal_counted_content_head_v1"
-_HOST_SHA = "47db69ccfc30765511e7e44fa05e0f48562b243602fc44128593906ae6af79e8"
+_HOST_SHA = "b06fbfba5bfa420800f14a906577caf91de6075cc38ad40d58e4d072bdb70d9e"
 _SELF_PATH = Path(__file__).absolute()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _DONOR_CONDITIONING = "caller_supplied_unverified384"

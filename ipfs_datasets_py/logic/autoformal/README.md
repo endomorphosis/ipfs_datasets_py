@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Use the native first-order fragments](docs/guides/uscode_source_coordinates.md#use-the-native-first-order-fragments). IPFSLogic 0.14 checks which temporal and deontic operators a reading uses. It keeps alternative interpretations, preserves wording in both directions and separates a duty from evidence of performance.
+
 [Check editions and clause boundaries](docs/guides/uscode_source_coordinates.md#check-editions-and-clause-boundaries). IPFSLogic 0.12 checks byte coverage, preserves alternative list readings and keeps each modal cue tied to its position. It also checks both translation directions before awarding proof credit.
 
 [Check passage readings](docs/guides/uscode_source_coordinates.md#check-passage-readings). IPFSLogic 0.11 preserves alternative readings and the source behind each one. It checks proof feedback, binds selected readings to exact versions and tests the scope of list items.

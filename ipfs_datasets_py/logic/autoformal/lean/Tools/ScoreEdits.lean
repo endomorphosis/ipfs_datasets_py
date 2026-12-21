@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.ChainEdits
+import IPFSLogic.USCode.OperatorChain
 
 /- The training owner sends predictions as inert UTF-8 bytes in both
    directions. The input framing agrees with ScoreRoutes. Every row is
@@ -109,10 +109,97 @@ private def inspectAnswers (es : Array Lesson) (predictions : String) : IO Strin
     out := out.push (String.intercalate "\t" row)
   return String.intercalate "\n" out.toList ++ "\n"
 
+/- MF1. The arguments of each interpretation remain parameters. These
+   keys distinguish formal slots for syntax checks only. In particular
+   no material following a cue is identified as a real-world action. -/
+private def projections (es : Array Lesson) : IO String := do
+  let mut out := #[]
+  for e in es do
+    let [.mk .modalChain t] := e.ref.forms | throw (IO.userError "single chain required")
+    let some p := OperatorChain.translate e.ref.text | throw (IO.userError "unsupported chain")
+    let c := OperatorChain.emit p
+    let some body := String.fromUTF8? ⟨(c.map Nat.toUInt8).toArray⟩ | throw (IO.userError "typed term")
+    checkRoute (ModalChain.encode p == t && OperatorChain.reconstruct c == some e.ref.text &&
+      OperatorChain.parseWire c == some p) "dual"
+    let h : ChainAgenda.Header := ⟨e.ref.location,p⟩
+    let positions := ChainAgenda.slots h
+    let hypotheses := ChainAgenda.agenda positions
+    let a : IPFSLogic.TDFOL.Term Status.language [.agent,.event] .agent := .var .here
+    let x : IPFSLogic.TDFOL.Term Status.language [.agent,.event] .event := .var (.there .here)
+    let mut negative := 0
+    let mut opened := 0
+    for slot in positions do
+      let profile := OperatorChain.profile slot.segment.mark
+      checkRoute (OperatorChain.choices profile == ChainAgenda.alternatives slot.segment.mark &&
+        !profile.positive.isEmpty) "alternatives"
+      if profile.negative.isEmpty then opened := opened + 1
+    for b in hypotheses do
+      let n : ChainAgenda.Names := ⟨w e.ref.location.edition,p.header,b.source.segment.material⟩
+      let sense := b.reading.force
+      let form := ChainAgenda.statement n sense
+      checkRoute (IPFSLogic.FirstOrder.timeless form && !IPFSLogic.FirstOrder.nondeontic form &&
+        !IPFSLogic.CEC.factual (ChainFragments.eventRule a x sense)) "normative syntax"
+      if b.reading.negative then negative := negative + 1
+    let proposal : OperatorChain.Answer := ⟨e.ref.location,c,e.ref.text⟩
+    let actual := OperatorChain.legacy proposal p
+    checkRoute ((OperatorChain.credit e proposal (some e.ref) .reuse).isSome &&
+      (OperatorChain.credit e proposal (some (staleCache e)) .reuse).isNone) "cache binding"
+    let row := [body,toString positions.length,toString hypotheses.length,toString negative,
+      toString opened,prices e actual none,prices e actual (some e.ref),prices e actual (some (staleCache e))]
+    out := out.push (String.intercalate "\x00" row)
+  return String.intercalate "\x00" out.toList ++ "\x00"
+
+private def inspectOperators (es : Array Lesson) (predictions : String) : IO String := do
+  let xs ← fields predictions
+  checkRoute (xs.size % 3 == 0 && xs.size ≤ 24000) "proposal count"
+  let mut out := #[]
+  for j in [:xs.size/3] do
+    let i ← number (← field xs (3*j)) es.size
+    let some e := es[i]? | throw (IO.userError "row")
+    let [.mk .modalChain t] := e.ref.forms | throw (IO.userError "modal chain required")
+    let left ← field xs (3*j+1)
+    let right ← field xs (3*j+2)
+    checkRoute (left.utf8ByteSize ≤ 65536 && right.utf8ByteSize ≤ 65536) "prediction size"
+    let p : OperatorChain.Answer := ⟨e.ref.location,w left,w right⟩
+    let decoded := OperatorChain.parseWire p.proposed
+    let forwardMatch := decoded.any (fun m => ModalChain.encode m == t)
+    let inverseMatch := p.prose == e.ref.text
+    -- Read once per candidate, then share exactly the continuation
+    -- of OperatorChain.credit across the eighteen price queries.
+    let bill (memo : Option ProofRouter.Reference) :=
+      String.intercalate "," (styles.map fun style =>
+        code (decoded.bind fun m => ChainEdits.credit e (OperatorChain.legacy p m) memo style))
+    let cold := bill none
+    let warm := bill (some e.ref)
+    let stale := bill (some (staleCache e))
+    checkRoute (cold == stale) "stale edition"
+    let mut slots := 0
+    let mut alternatives := 0
+    if forwardMatch && inverseMatch then
+      let some m := decoded | throw (IO.userError "read back")
+      let sites := ChainAgenda.slots ⟨e.ref.location,m⟩
+      slots := sites.length
+      alternatives := (ChainAgenda.agenda sites).length
+      checkRoute (slots ≥ 2 && OperatorChain.reconstruct p.proposed == some p.prose &&
+        OperatorChain.translate p.prose == some m && (OperatorChain.credit e p none .expand).isSome)
+        "typed inverse"
+    else
+      checkRoute (warm == "0,0,0,0,0,0" && cold == warm) "unearned credit"
+    out := out.push (String.intercalate "\t" [toString j,toString i,if forwardMatch then "1" else "0",
+      if inverseMatch then "1" else "0",toString slots,toString alternatives,cold,warm,stale])
+  return String.intercalate "\n" out.toList ++ "\n"
+
 def main (args : List String) : IO Unit := do
-  let [src,predictions,dest] := args | throw (IO.userError "paths")
-  let es ← entries src
-  let result ← inspectAnswers es predictions
+  let (result,dest) ← match args with
+    | [src,predictions,dest] => do
+      let es ← entries src
+      let output ← inspectAnswers es predictions
+      pure (output,dest)
+    | ["mf1",src,query,dest] => do
+      let es ← entries src
+      let output ← if query == "-" then projections es else inspectOperators es query
+      pure (output,dest)
+    | _ => throw (IO.userError "paths")
   checkRoute (result.utf8ByteSize ≤ 16777216) "results"
   IO.FS.withFile dest .writeNew fun h => do
     h.write result.toUTF8
