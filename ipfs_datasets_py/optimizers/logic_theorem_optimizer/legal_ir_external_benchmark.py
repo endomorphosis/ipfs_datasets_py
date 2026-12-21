@@ -39,6 +39,7 @@ from .legal_ir_semantic_metrics import (
     COUNTEREXAMPLE_EQUIVALENCE,
     LEGACY_REPORTED_SURFACE_PROFILE,
     PROOF_OBLIGATION_DELTA,
+    PROOF_OBLIGATION_DELTA_SCORE,
     SEMANTIC_EQUIVALENCE_METRICS,
     _proof_declaration_items,
     evaluate_legal_ir_semantic_equivalence,
@@ -1667,7 +1668,8 @@ def _generation_dispositions(
 
 
 def _measured_validity(
-    rows: Sequence[Mapping[str, Any]], missing_predictions: frozenset[str],
+    rows: Sequence[Mapping[str, Any]], missing_predictions: frozenset[str], *,
+    require_proof_witnesses: bool = True,
 ) -> dict[str, Any]:
     """Measure complete IR pairs and reconcile accepted packets independently of legacy credit."""
     outcomes = dict.fromkeys((
@@ -1697,6 +1699,9 @@ def _measured_validity(
             if any(type(value) not in (int, float) or value != score for value in reported):
                 raise LegalIRExternalBenchmarkError("complete semantic pair scores disagree with the measured facet minimum")
             _require_counterexample_score_matches_sizes(semantic, facets[COUNTEREXAMPLE_EQUIVALENCE])
+            _require_proof_score_matches_witnesses(
+                semantic, facets[PROOF_OBLIGATION_DELTA_SCORE], require_witnesses=require_proof_witnesses,
+            )
             outcomes["complete_measurement"] += 1
             semantic_scores.append(score)
             accepted += int(external_benchmark_acceptance_consistent(row))
@@ -1739,6 +1744,39 @@ def _require_counterexample_score_matches_sizes(semantic: Mapping[str, Any], sco
         raise LegalIRExternalBenchmarkError("counterexample similarity contradicts the reported set sizes")
 
 
+def _require_proof_score_matches_witnesses(
+    semantic: Mapping[str, Any], score: float, *, require_witnesses: bool,
+) -> None:
+    """Replay the two reported proof similarities used by the live pair scorer."""
+    detail = _mapping(semantic.get("detail"))
+    if not require_witnesses and "reported_rule_proof_bindings" not in detail:
+        return
+
+    counts = _mapping(detail.get("proof_obligation_counts"))
+    reference, candidate, difference = (counts.get(name) for name in (
+        "reference", "candidate", "symmetric_difference",
+    ))
+    raw_delta = _mapping(semantic.get("raw_deltas")).get(PROOF_OBLIGATION_DELTA)
+    if (any(type(count) is not int or count < 0 for count in (reference, candidate, difference))
+            or not abs(reference - candidate) <= difference <= reference + candidate
+            or (reference + candidate - difference) % 2
+            or type(raw_delta) not in (int, float) or raw_delta != difference):
+        raise LegalIRExternalBenchmarkError("proof obligation difference contradicts its reported counts or raw delta")
+
+    bindings = _mapping(detail.get("reported_rule_proof_bindings"))
+    left, right, matched = (bindings.get(name) for name in ("reference", "candidate", "matched"))
+    if (any(type(count) is not int or count < 0 for count in (left, right, matched))
+            or matched > min(left, right)):
+        raise LegalIRExternalBenchmarkError("proof binding overlap contradicts its reported counts")
+
+    union = (reference + candidate + difference) // 2
+    binding_union = left + right - matched
+    difference_score = round(1.0 - difference / union, 12) if union else 1.0
+    binding_score = round(matched / binding_union, 12) if binding_union else 1.0
+    if score != min(difference_score, binding_score):
+        raise LegalIRExternalBenchmarkError("proof obligation score contradicts its reported witnesses")
+
+
 def _has_reported_counterexample_cases(semantic: Mapping[str, Any]) -> bool:
     detail = _mapping(semantic.get("detail"))
     reported = _mapping(detail.get("counterexample_collections_reported"))
@@ -1776,6 +1814,10 @@ def _semantic_facet_coverage(
                 if (schema_version == _SEMANTIC_FACET_COVERAGE_SCHEMA
                         and not _has_reported_counterexample_cases(semantic)):
                     continue
+            if name == PROOF_OBLIGATION_DELTA_SCORE:
+                _require_proof_score_matches_witnesses(
+                    semantic, score, require_witnesses=schema_version == _SEMANTIC_FACET_COVERAGE_SCHEMA,
+                )
             measured[name] += 1
             exact[name] += int(score == 1)
 
@@ -1823,18 +1865,21 @@ def replay_external_benchmark_measurements(
     mismatches = []
     verified_facet_schema = None
     complete_commitments = all("prediction_digest" in row for row in rows)
+    facet_schema = _mapping(report.get("semantic_facet_coverage")).get("schema_version")
     # Historical rows do not distinguish an omitted prediction from an
     # explicitly supplied empty prediction. Keep their existing read path.
     if any("prediction_digest" in row for row in rows):
         missing = frozenset(row["packet_id"] for row in rows if row.get("prediction_digest") is None)
         for name, summarize in (
-            ("measured_validity", _measured_validity),
-            ("generation_dispositions", _generation_dispositions),
+            ("measured_validity", lambda: _measured_validity(
+                rows, missing, require_proof_witnesses=facet_schema == _SEMANTIC_FACET_COVERAGE_SCHEMA,
+            )),
+            ("generation_dispositions", lambda: _generation_dispositions(rows, missing)),
         ):
             if complete_commitments:
                 try:
                     observed = _snapshot_prediction(report[name], persisted=True)
-                    if _same_measurement_summary(observed, summarize(rows, missing)):
+                    if _same_measurement_summary(observed, summarize()):
                         continue
                 except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
                     pass

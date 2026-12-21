@@ -139,6 +139,91 @@ def test_paired_device_auto_prefers_cuda_and_does_not_rewrite_old_runs():
         resolve("typo", True)
 
 
+@pytest.mark.parametrize(("device", "available", "expected"), [
+    ("auto", True, "cuda"),
+    ("cuda", True, "cuda"),
+    ("cpu", True, "cpu"),
+    ("auto", False, "cpu"),
+    ("cuda", False, "unavailable"),
+    ("auto", True, "denied"),
+])
+def test_finite_development_cli_routes_scoring_through_device_admission(
+    tmp_path, monkeypatch, capsys, device, available, expected,
+):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    calls = []
+    cpu_model = object()
+    cuda_model = object()
+    development_rows = [{"id": "finite-development-fixture"}]
+    counts = {"rows": 1, "both": 1}
+    losses = {"encode": {"nats_per_token": 0.2}, "decode": {"nats_per_token": 0.3}}
+    budget = SimpleNamespace(budget_bytes=2048 << 20, pressure=[], check=lambda: calls.append("headroom"))
+    cuda = SimpleNamespace(
+        is_available=lambda: available, synchronize=lambda: calls.append("synchronize"),
+        max_memory_allocated=lambda: 12, max_memory_reserved=lambda: 24,
+    )
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda, set_num_threads=lambda _: None))
+
+    def admit(stack, directory, torch, *, memory_mb):
+        assert directory == tmp_path and torch.cuda is cuda and memory_mb == 2048
+        calls.append("admit")
+        stack.callback(calls.append, "release")
+        if expected == "denied":
+            raise ValueError("modeled admission denied")
+        return SimpleNamespace(cancelled=False), budget, {"device": "cuda:0"}
+
+    def resident(model, *, budget):
+        assert model is cpu_model and budget.budget_bytes == 2048 << 20
+        calls.append("resident")
+        return cuda_model
+
+    def forecast(model, rows, **options):
+        assert rows is development_rows
+        assert options == {"size": 1, "citations": False, "finite": True, "tiled": True}
+        assert model is (cuda_model if expected == "cuda" else cpu_model)
+        calls.append("score")
+        return {"weights": "fixture-weights", "counts": counts, "teacher_forced": losses}
+
+    monkeypatch.setattr(p, "_paired_cuda", admit)
+    monkeypatch.setattr(search, "cuda_inference", resident)
+    monkeypatch.setattr(p, "_finite_stage", lambda *_: "balancedRemaining")
+    monkeypatch.setattr(p, "_finite_release", lambda *_: [{"batch_size": 1, "counts": counts}])
+    monkeypatch.setattr(p, "load_finite_checkpoint", lambda *_, **__: cpu_model)
+    monkeypatch.setattr(p, "finite_training_data", lambda _: ([], development_rows))
+    monkeypatch.setattr(p, "_scope_forecasts", forecast)
+    monkeypatch.setattr(p, "_scope_matches", lambda *_, **__: calls.append("check"))
+
+    argv = ["--model-dir", str(tmp_path), "--profile", "finite", "--device", device,
+            "--cuda-lock-dir", str(tmp_path), "development"]
+    if expected in ("unavailable", "denied"):
+        with pytest.raises(SystemExit) as refusal:
+            p._paired_cli(argv)
+        assert refusal.value.code == 2
+        diagnostics = capsys.readouterr()
+        assert not diagnostics.out
+        if expected == "unavailable":
+            assert "explicit CUDA request needs a CUDA-enabled PyTorch and device" in diagnostics.err
+            assert calls == []
+        else:
+            assert "modeled admission denied" in diagnostics.err
+            assert calls == ["admit", "release"]
+        return
+
+    assert p._paired_cli(argv) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["all_matched"] is True and report["teacher_forced"] == losses
+    if expected == "cuda":
+        assert calls == ["admit", "resident", "score", "check", "synchronize", "headroom", "release"]
+        assert report["execution"]["device"] == "cuda:0" and report["execution"]["gpu_lease"] is True
+    else:
+        assert calls == ["score", "check"] and "execution" not in report
+
+
 def test_cuda_score_counts_attempted_cycles_and_scalar_checks(monkeypatch):
     state = {"cuda_inference": {"device": "cuda:0"}, "descriptor": {"sha256": "a"*64}}
     def result(value, checked=False, changed=False):
