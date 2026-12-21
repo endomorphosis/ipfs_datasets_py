@@ -212,7 +212,7 @@ def author(owner, data, decisions=None, ordinal=0, **options):
     )
 
 
-def sign_group(owner, data, body, ordinal=0):
+def sign_group(owner, data, body, ordinal=0, *, issued_at_utc=AUTHORITY_ISSUED, expires_at_utc=None):
     request, subject, _, _, variants = unit(data, ordinal)
     identity = f"fixture:adjudication-body:{ordinal}"
     raw = canonical_dag_json_bytes(body)
@@ -244,8 +244,8 @@ def sign_group(owner, data, body, ordinal=0):
                 "role": role,
                 "registry_sha256": sha(canonical(data["adjudication_registry"])),
                 "policy_sha256": sha(canonical(data["adjudication_policy"])),
-                "issued_at_utc": AUTHORITY_ISSUED,
-                "expires_at_utc": source_fixture.EXPIRES,
+                "issued_at_utc": issued_at_utc,
+                "expires_at_utc": source_fixture.EXPIRES if expires_at_utc is None else expires_at_utc,
                 "subject": deepcopy(subject),
                 "interpretation": {
                     "decision": "support",
@@ -2014,8 +2014,38 @@ def retained_official_adjudication_source(official_typed_adjudication_data, tmp_
     return original, raw, envelope
 
 
+def test_later_source_reviewers_cannot_refresh_a_different_selected_variant(owner):
+    rows = [contracts.seal_record({
+        "schema": "fixture:original-typed-response",
+        "review_id": f"fixture:review:{index}",
+        "review_sha256": str(index) * 64,
+        "role": role,
+        "principal_id": f"fixture:reviewer:{index}",
+        "authenticated_typed_content": True,
+    }) for index, role in enumerate(("legal_review", "legal_review", "formal_review"), start=1)]
+    current = {
+        "reviews": [{"review_id": row["review_id"], "review_sha256": row["review_sha256"],
+                     "status": "authenticated"} for row in rows[1:]],
+        "blockers": [],
+        "evidence_artifact_sha256s": {},
+    }
+    selected = {"record_cid": "fixture:variant", "respondents": [{"response_result_ref": ref(rows[0])}]}
+    declaration = {"decisions": [{"decision": "select_existing_variant",
+                                 "selected_variant_ref": {"record_cid": selected["record_cid"]}}]}
+    dependencies = {"artifacts": []}
+    assert owner._later_source_blockers(rows, [selected], declaration, current, dependencies) == [
+        "selected_answer_variant_has_no_current_original_respondent",
+    ]
+    selected["respondents"].append({"response_result_ref": ref(rows[1])})
+    assert owner._later_source_blockers(rows, [selected], declaration, current, dependencies) == []
+
+
 @pytest.mark.parametrize(("case", "diagnostic"), [
     ("exact", None),
+    ("later-adjudication", None),
+    ("expired-source-at-adjudication", None),
+    ("adjudication-before-source-cutoff", "adjudication cutoff predates source assessment"),
+    ("null-adjudication-cutoff", "explicit UTC seconds required"),
     ("rejected-signature", None),
     ("changed-source-bytes", "source_replay record bytes differ from expected SHA256"),
     ("wrong-schema", "official source adjudication replay schema required"),
@@ -2033,6 +2063,18 @@ def test_assess_official_source_adjudications_from_pinned_returns(
     original, source_raw, envelope = retained_official_adjudication_source
     source_inputs = envelope["source_inputs"]
     data = signed_case(owner, original, source_inputs["typed_response_report"], mode="external_pinned_trust")
+    cutoff = None
+    if case == "later-adjudication":
+        body = author(owner, data, declared_at_utc="2026-10-14T10:00:00Z")
+        data["adjudication_groups"][0] = sign_group(owner, data, body, issued_at_utc="2026-10-14T10:15:00Z")
+        cutoff = "2026-10-14T10:30:00Z"
+    elif case == "expired-source-at-adjudication":
+        body = author(owner, data, declared_at_utc="2026-10-15T07:40:00Z")
+        data["adjudication_groups"][0] = sign_group(owner, data, body,
+            issued_at_utc="2026-10-15T07:45:00Z", expires_at_utc="2026-10-16T08:00:00Z")
+        cutoff = "2026-10-15T08:00:00Z"
+    elif case == "adjudication-before-source-cutoff":
+        cutoff = "2026-10-14T08:59:59Z"
     if case == "rejected-signature":
         data["adjudication_groups"][0]["reviews"][0]["signature"] = "A" * 86
     if case == "missing-group":
@@ -2050,6 +2092,8 @@ def test_assess_official_source_adjudications_from_pinned_returns(
         "expected_typed_response_manifest_sha256": source_inputs["expected_typed_response_manifest_sha256"],
         "at_time_utc": source_inputs["at_time_utc"],
     }
+    if cutoff is not None or case == "null-adjudication-cutoff":
+        selection["adjudication_at_time_utc"] = cutoff
     if case == "wrong-schema":
         source_raw = wire.encode_parent_replay_value_v1(dict(envelope, schema="unrelated/v1"))
     elif case == "injected-limit":
@@ -2086,12 +2130,17 @@ def test_assess_official_source_adjudications_from_pinned_returns(
     assert summary["assessment_sha256"] == sha(raw)
     assert summary["source_replay_sha256"] == sha(source_raw)
     report = json.loads(raw)
-    assert report == owner.assess_source_adjudications(**source_inputs, **authority_inputs, **authority_pins)
+    assert report == owner.assess_source_adjudications(
+        **source_inputs, **authority_inputs, **authority_pins, adjudication_at_time_utc=cutoff)
+    assert report["manifest"]["evaluation_time_utc"] == (cutoff or source_inputs["at_time_utc"])
+    assert report["manifest"]["typed_response_manifest_ref"] == ref(source_inputs["typed_response_report"]["manifest"])
+    assert report["records"][0]["typed_response_group_record"] == source_inputs["typed_response_report"]["records"][0]
     assert [record["request_cid"] for record in report["records"]] == [
         request["record_cid"] for request in source_inputs["preparation"]["requests"]
     ]
     assert summary["counts"]["authenticated_authority_claims"] == (1 if case == "rejected-signature" else 2)
-    assert report["records"][0]["authority_prerequisites_satisfied_under_selected_trust"] is (case == "exact")
+    assert report["records"][0]["authority_prerequisites_satisfied_under_selected_trust"] is (
+        case in ("exact", "later-adjudication"))
     assert_no_application(owner, report)
 
 

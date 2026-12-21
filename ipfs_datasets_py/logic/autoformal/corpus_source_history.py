@@ -99,6 +99,19 @@ def _pins(*, official=False):
     return result
 
 
+def _output_pins(pins, profile, *, predecessor=False):
+    if predecessor:
+        # The exact single-cutoff producers. Other identities must match the
+        # running implementation even when reopening an archived history.
+        historical = {
+            str(Path(adjudication.__file__).resolve()): adjudication._SINGLE_CUTOFF_PRODUCER_SHA256,
+            str(Path(application.__file__).resolve()): application._SINGLE_CUTOFF_PRODUCER_SHA256,
+            str(Path(__file__).resolve()): "0920c6044891b73a97752553011f047819e865ffa865a57ac08e6edf685891ae",
+        }
+        pins = {path: historical.get(path, digest) for path, digest in pins.items()}
+    return base._scope_producer_pins(pins, profile, owner_file=__file__)
+
+
 def _limits(value):
     if value is not None and type(value) is not dict:
         _fail('closed lower-only source history limits required')
@@ -288,16 +301,32 @@ def _preflight_epoch(inputs, groups, pins, own_bounds):
     return sum(_signed_charge(values) for values in (replay['source_review_groups'],replay['adjudication_groups'],groups))
 
 
+def _epoch_cutoff(inputs, field):
+    replay = inputs['adjudication_replay_inputs']
+    return next((value for value in (inputs.get(field), replay.get('adjudication_at_time_utc'))
+                 if value is not None), replay['at_time_utc'])
+
+
+def _check_predecessor_epoch(inputs, field, retained, pins, profile):
+    replay = inputs['adjudication_replay_inputs']
+    source_time = replay['at_time_utc']
+    if (replay.get('adjudication_at_time_utc') not in (None, source_time)
+            or _epoch_cutoff(inputs, field) != source_time
+            or retained['manifest']['producer_pins'] != _output_pins(pins, profile, predecessor=True)):
+        _fail('archived history requires the exact single-cutoff upstream epoch')
+
+
 def _step_pin(step):
-    replay = step['adjudication_replay_inputs']
     return {'epoch_id':step['epoch_id'], 'descriptor_sha256':_digest(step['descriptor']),
         'adjudication_manifest_sha256':step['expected_adjudication_manifest_sha256'],
         'registry_sha256':step['expected_revision_registry_sha256'], 'policy_sha256':step['expected_revision_policy_sha256'],
-        'group_pins_sha256':_digest(step['expected_revision_group_pins']), 'evaluation_time_utc':replay['at_time_utc']}
+        'group_pins_sha256':_digest(step['expected_revision_group_pins']),
+        'evaluation_time_utc':_epoch_cutoff(step, 'revision_at_time_utc')}
 
 
 def _preflight_all(genesis_report, genesis_inputs, steps, pins, bounds):
-    if type(genesis_inputs) is not dict or not GENESIS_REQUIRED <= set(genesis_inputs) or set(genesis_inputs)-GENESIS_REQUIRED-{'limits'}:
+    if (type(genesis_inputs) is not dict or not GENESIS_REQUIRED <= set(genesis_inputs)
+            or set(genesis_inputs) - GENESIS_REQUIRED - {'limits', 'application_at_time_utc'}):
         _fail('closed complete genesis replay inputs required')
     if type(steps) is not list or len(steps)+1 > bounds['max_epochs'] or type(pins) is not list or len(pins) != len(steps):
         _fail('complete bounded topological revision population and pins required')
@@ -308,7 +337,8 @@ def _preflight_all(genesis_report, genesis_inputs, steps, pins, bounds):
     projected = []
     population = len(genesis_inputs['adjudication_replay_inputs']['preparation']['requests'])
     for step,pin in zip(steps,pins,strict=True):
-        if type(step) is not dict or not STEP_REQUIRED <= set(step) or set(step)-STEP_REQUIRED-{'limits'}:
+        if (type(step) is not dict or not STEP_REQUIRED <= set(step)
+                or set(step) - STEP_REQUIRED - {'limits', 'revision_at_time_utc'}):
             _fail('closed complete revision epoch replay inputs required')
         contracts.require_keys(pin, STEP_PIN_FIELDS, 'independent complete revision epoch pins')
         groups,group_pins = _project(step['revision_groups'],step['expected_revision_group_pins'])
@@ -332,7 +362,7 @@ def _epoch_metadata(genesis_inputs, steps, genesis_id, current_id, current_time)
     preparation_sha = genesis_inputs['adjudication_replay_inputs']['expected_preparation_manifest_sha256']
     contracts.require_sha256(preparation_sha,'fixed complete history preparation SHA256')
     ids = {genesis_id}
-    evaluations = {genesis_id:auth._time(genesis_inputs['adjudication_replay_inputs']['at_time_utc'])}
+    evaluations = {genesis_id:auth._time(_epoch_cutoff(genesis_inputs, 'application_at_time_utc'))}
     for step in steps:
         epoch_id = step['epoch_id']
         auth._id(epoch_id,'explicit revision epoch ID')
@@ -349,7 +379,7 @@ def _epoch_metadata(genesis_inputs, steps, genesis_id, current_id, current_time)
         replay = step['adjudication_replay_inputs']
         if replay['expected_preparation_manifest_sha256'] != preparation_sha:
             _fail('source preparation migration rejected before historical replay')
-        evaluations[epoch_id] = auth._time(replay['at_time_utc'])
+        evaluations[epoch_id] = auth._time(_epoch_cutoff(step, 'revision_at_time_utc'))
     if current_id not in ids or evaluations[current_id] != current_time or any(value > current_time for value in evaluations.values()):
         _fail('all historical/current epoch selections must have compatible explicit times before replay')
     if current_id == genesis_id and steps:
@@ -438,13 +468,13 @@ def _pages(entries, bounds, schema, fields):
     return pages,refs
 
 
-def _assess_revision(step, parent_report, projected, original_actors):
+def _assess_revision(step, parent_report, projected, original_actors, *, predecessor=False):
     bounds = application._limits(step.get('limits'))
     parent = parent_report['manifest']
     descriptor = _descriptor(step['descriptor'],parent)
     from . import legal_graph_review as auth
     auth._id(step['epoch_id'],'revision epoch ID')
-    evaluation_time = step['adjudication_replay_inputs']['at_time_utc']
+    evaluation_time = _epoch_cutoff(step, 'revision_at_time_utc')
     evaluation = auth._time(evaluation_time)
     parent_time = auth._time(parent['evaluation_time_utc'])
     if evaluation < parent_time:
@@ -463,10 +493,14 @@ def _assess_revision(step, parent_report, projected, original_actors):
     official = preparation['manifest']['schema'] == source.OFFICIAL_MANIFEST_SCHEMA
     original_pins = _pins(official=True) if official else _pins()
     checked = adjudication.validate_source_adjudications(offered,**replay)
+    current_adjudication = application._current_adjudication_records(checked, replay, evaluation_time, stage='revision')
     profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
     if profile != base._producer_pin_profile(parent['producer_pins']):
         _fail('source revision producer pin profile differs from its predecessor')
-    producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
+    if predecessor:
+        _check_predecessor_epoch(step, 'revision_at_time_utc', checked,
+                                 adjudication._pins(official=official), profile)
+    producer_pins = _output_pins(original_pins, profile, predecessor=predecessor)
     principals,dids,public = original_actors
     keys = {row['key_id']:row for row in registry['keys']}
     subject_schema = source.OFFICIAL_SUBJECT_SCHEMA if official else source.SUBJECT_SCHEMA
@@ -484,7 +518,8 @@ def _assess_revision(step, parent_report, projected, original_actors):
             expected_manifest_sha256=dependency['manifest_sha256'],at_time_utc=evaluation_time,
             observed_artifact_sha256s=group['observed_artifact_sha256s'],observed_pins=group['observed_pins'],evidence_artifacts=group['evidence_artifacts'])
         blockers = []
-        if not upstream['authority_prerequisites_satisfied_under_selected_trust']:
+        if (not upstream['authority_prerequisites_satisfied_under_selected_trust']
+                or not current_adjudication[ordinal]['authority_prerequisites_satisfied_under_selected_trust']):
             blockers.append('current_original_and_adjudication_authority_prerequisites_unavailable')
         if adjudication._dependency_evidence_differs(dependency, assessment['evidence_artifact_sha256s']):
             blockers.append('revision_dependency_evidence_differs')
@@ -541,6 +576,13 @@ def _assess_revision(step, parent_report, projected, original_actors):
 def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, genesis_epoch_id, current_epoch_id,
         at_time_utc, expected_genesis_manifest_sha256, expected_revision_step_pins, limits=None):
     """Regenerate each supplied epoch once; qualify current use separately."""
+    return _assess_source_history(genesis_report, genesis_inputs, revision_steps, genesis_epoch_id=genesis_epoch_id,
+        current_epoch_id=current_epoch_id, at_time_utc=at_time_utc, expected_genesis_manifest_sha256=expected_genesis_manifest_sha256,
+        expected_revision_step_pins=expected_revision_step_pins, limits=limits)
+
+
+def _assess_source_history(genesis_report, genesis_inputs, revision_steps, *, genesis_epoch_id, current_epoch_id,
+        at_time_utc, expected_genesis_manifest_sha256, expected_revision_step_pins, limits=None, offered_producer_pins=None):
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
     _check_resource_operation_deadline()
@@ -562,7 +604,13 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
     checked_genesis = application.validate_source_applications(offered,**genesis_inputs)
     _check_resource_operation_deadline()
     profile = base._producer_pin_profile(checked_genesis['manifest']['producer_pins'])
-    producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
+    # Rebuild each old epoch at its predecessor ID so signed child
+    # references still bind the exact regenerated ancestor.
+    predecessor = offered_producer_pins == _output_pins(original_pins, profile, predecessor=True)
+    if predecessor:
+        _check_predecessor_epoch(genesis_inputs, 'application_at_time_utc', checked_genesis,
+                                 application._pins(official=official), profile)
+    producer_pins = _output_pins(original_pins, profile, predecessor=predecessor)
     epochs = [(genesis_epoch_id,'genesis',None,checked_genesis)]
     by_id = {genesis_epoch_id:checked_genesis}
     by_ref = {_digest(checked_genesis['manifest']):genesis_epoch_id}
@@ -582,7 +630,7 @@ def assess_source_history(genesis_report, genesis_inputs, revision_steps, *, gen
         if parent_id is None or _ref(by_id[parent_id]['manifest']) != previous:
             _fail('exact predecessor must be an earlier supplied regenerated epoch')
         lineage = [*lineage_inputs[parent_id],step]
-        report = _assess_revision(step,by_id[parent_id],projection,_original_actors(lineage))
+        report = _assess_revision(step,by_id[parent_id],projection,_original_actors(lineage),predecessor=predecessor)
         _check_resource_operation_deadline()
         digest = _digest(report['manifest'])
         if digest in by_ref:
@@ -696,14 +744,16 @@ def _detach(report, bounds):
 
 def validate_source_history(report, genesis_report, genesis_inputs, revision_steps, **kwargs):
     checked = _detach(report,_limits(kwargs.get('limits')))
-    expected = assess_source_history(genesis_report,genesis_inputs,revision_steps,**kwargs)
+    expected = _assess_source_history(genesis_report,genesis_inputs,revision_steps,
+        **kwargs,offered_producer_pins=checked['manifest']['producer_pins'])
     official = application._replay_profile(genesis_inputs['adjudication_replay_inputs'])
     original_pins = _pins(official=True) if official else _pins()
     source._equal_components(checked,expected)
     expected_pins = expected['manifest']['producer_pins']
     profile = base._producer_pin_profile(expected_pins)
     if ((_pins(official=True) if official else _pins()) != original_pins
-            or base._scope_producer_pins(original_pins, profile, owner_file=__file__) != expected_pins):
+            or expected_pins not in (_output_pins(original_pins, profile),
+                                     _output_pins(original_pins, profile, predecessor=True))):
         _fail('history producers changed during final comparison')
     return checked
 

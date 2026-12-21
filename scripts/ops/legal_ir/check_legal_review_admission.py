@@ -72,6 +72,8 @@ _ADJUDICATION_AUTHORITY_PINS = {
     "expected_adjudication_group_pins",
 }
 _ADJUDICATION_SOURCE_SELECTION = {"expected_typed_response_manifest_sha256", "at_time_utc"}
+_ADJUDICATION_CUTOFF = "adjudication_at_time_utc"
+_APPLICATION_CUTOFF = "application_at_time_utc"
 _ADJUDICATION_SOURCE_FIELDS = _OFFICIAL_SOURCE_FIELDS | _OFFICIAL_SELECTION_FIELDS | {
     "preparation", "source_registry", "source_policy", "source_review_groups", "response_bindings",
     "source_review_limits", "typed_response_report", "expected_typed_response_manifest_sha256",
@@ -656,12 +658,15 @@ def _read_official_source_adjudication_replay(args, selection):
     """Recover the exact official replay from the same pinned files for both stages."""
     from ipfs_datasets_py.logic.autoformal import (
         corpus_contracts as contracts, corpus_source_adjudication as adjudication,
-        legal_corpus_definition_use_lake_v2 as wire,
+        legal_corpus_definition_use_lake_v2 as wire, legal_graph_review as auth,
     )
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import (
         SOURCE_ADJUDICATION_REPLAY_SCHEMA,
     )
 
+    for cutoff in (_ADJUDICATION_CUTOFF, _APPLICATION_CUTOFF):
+        if cutoff in selection:
+            auth._time(selection[cutoff])
     raw = _read_pinned_file(args, "source_replay", wire.MAX_PARENT_REPLAY_BYTES)
     envelope = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.source_replay_sha256)
     del raw
@@ -681,6 +686,8 @@ def _read_official_source_adjudication_replay(args, selection):
     del raw
     contracts.require_keys(authority_inputs, _ADJUDICATION_AUTHORITY_FIELDS, "official source adjudication authority inputs")
     authority_pins = {key: selection[key] for key in _ADJUDICATION_AUTHORITY_PINS}
+    if _ADJUDICATION_CUTOFF in selection:
+        authority_pins[_ADJUDICATION_CUTOFF] = selection[_ADJUDICATION_CUTOFF]
     return {**source_inputs, **authority_inputs, **authority_pins}
 
 
@@ -693,7 +700,8 @@ def _assess_official_source_adjudications(argv):
             "Encode " + ", ".join(sorted(_ADJUDICATION_AUTHORITY_FIELDS))
             + " with encode_parent_replay_value_v1. Supply independently selected JSON fields "
             + ", ".join(sorted(_ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION))
-            + ". Keep all original request groups in order. The report preserves pending decisions "
+            + ". The optional adjudication_at_time_utc rechecks the original authority at a later UTC cutoff "
+            "without changing the pinned source assessment. Keep all original request groups in order. The report preserves pending decisions "
             "and exit 1 flags refused inputs, rejected declarations or unauthenticated authority claims."
         ),
         allow_abbrev=False,
@@ -715,7 +723,8 @@ def _assess_official_source_adjudications(argv):
     try:
         selection_raw = _read_pinned_file(args, "selection", contracts.MAX_RECORD_BYTES)
         selection = contracts.load_record_bytes(selection_raw, expected_sha256=args.selection_sha256)
-        contracts.require_keys(selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION,
+        optional = {_ADJUDICATION_CUTOFF} if _ADJUDICATION_CUTOFF in selection else set()
+        contracts.require_keys(selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | optional,
                                "official source adjudication selection")
         replay = _read_official_source_adjudication_replay(args, selection)
         report = adjudication.assess_source_adjudications(**replay)
@@ -742,7 +751,9 @@ def _assess_official_source_applications(argv):
             "assess-official-source-adjudications. Encode " + ", ".join(sorted(_APPLICATION_INPUT_FIELDS))
             + " with encode_parent_replay_value_v1. The independent selection retains the source and adjudication "
             "pins and adds " + ", ".join(sorted(_APPLICATION_PINS))
-            + ". Keep all original request groups in order. This assessment records candidate answer references "
+            + ". Retain adjudication_at_time_utc if it was selected for the original adjudication. "
+            "The optional application_at_time_utc rechecks upstream authority at a later UTC cutoff. "
+            "Keep all original request groups in order. This assessment records candidate answer references "
             "and pending groups without applying governing source or meaning decisions."
         ),
         allow_abbrev=False,
@@ -770,7 +781,8 @@ def _assess_official_source_applications(argv):
     try:
         selection_raw = _read_pinned_file(args, "selection", contracts.MAX_RECORD_BYTES)
         selection = contracts.load_record_bytes(selection_raw, expected_sha256=args.selection_sha256)
-        contracts.require_keys(selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | _APPLICATION_PINS,
+        optional = {_ADJUDICATION_CUTOFF, _APPLICATION_CUTOFF}.intersection(selection)
+        contracts.require_keys(selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | _APPLICATION_PINS | optional,
                                "official source application selection")
         maximum = adjudication.DEFAULT_LIMITS["max_collection_bytes"]
         adjudicated = base._load(_read_pinned_file(args, "adjudication_report", maximum), maximum)
@@ -780,6 +792,8 @@ def _assess_official_source_applications(argv):
         del raw
         contracts.require_keys(application_inputs, _APPLICATION_INPUT_FIELDS, "official source application inputs")
         pins = {key: selection[key] for key in _APPLICATION_PINS}
+        if _APPLICATION_CUTOFF in selection:
+            pins[_APPLICATION_CUTOFF] = selection[_APPLICATION_CUTOFF]
         report = application.assess_source_applications(
             adjudicated, **application_inputs, adjudication_replay_inputs=replay, **pins,
         )

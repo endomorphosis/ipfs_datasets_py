@@ -155,6 +155,8 @@ def author(owner, data, ordinal=0, *, descriptor=None, **options):
 
 
 def replay_inputs(data, **options):
+    if "adjudication_at_time_utc" in data:
+        options.setdefault("adjudication_at_time_utc", data["adjudication_at_time_utc"])
     return {
         "preparation": data["preparation"],
         "source_registry": data["registry"],
@@ -187,7 +189,7 @@ def authority(owner, data, *, mode="external_pinned_trust"):
     return registry, policy, data["adjudication_signers"][:]
 
 
-def sign_group(owner, data, body, ordinal=0):
+def sign_group(owner, data, body, ordinal=0, *, issued_at_utc=ISSUED, expires_at_utc=None):
     request, subject, adjudication = unit(data, ordinal)
     identity = f"fixture:application-body:{ordinal}"
     raw = canonical_dag_json_bytes(body)
@@ -205,6 +207,8 @@ def sign_group(owner, data, body, ordinal=0):
     ]
     assert len(declaration["decisions"]) == len(obligations) == 9
     source_helper = helper().helper().helper()
+    if expires_at_utc is None:
+        expires_at_utc = source_helper.EXPIRES
     reviews = [
         signer.sign(
             {
@@ -217,8 +221,8 @@ def sign_group(owner, data, body, ordinal=0):
                 "role": role,
                 "registry_sha256": sha(canonical(data["application_registry"])),
                 "policy_sha256": sha(canonical(data["application_policy"])),
-                "issued_at_utc": ISSUED,
-                "expires_at_utc": source_helper.EXPIRES,
+                "issued_at_utc": issued_at_utc,
+                "expires_at_utc": expires_at_utc,
                 "subject": deepcopy(subject),
                 "interpretation": {
                     "decision": "support",
@@ -253,7 +257,10 @@ def sign_group(owner, data, body, ordinal=0):
     }
 
 
-def signed_case(owner, original, *, mode="external_pinned_trust"):
+def signed_case(
+    owner, original, *, mode="external_pinned_trust", declared_at_utc=DECLARED,
+    issued_at_utc=ISSUED, expires_at_utc=None,
+):
     data = clone_case(original)
     data["descriptor"] = deepcopy(DESCRIPTOR)
     data["application_registry"], data["application_policy"], data["application_signers"] = (
@@ -263,7 +270,10 @@ def signed_case(owner, original, *, mode="external_pinned_trust"):
     for ordinal, request in enumerate(data["preparation"]["requests"]):
         if ordinal == 0:
             data["application_groups"].append(
-                sign_group(owner, data, author(owner, data, ordinal), ordinal)
+                sign_group(
+                    owner, data, author(owner, data, ordinal, declared_at_utc=declared_at_utc),
+                    ordinal, issued_at_utc=issued_at_utc, expires_at_utc=expires_at_utc,
+                )
             )
         else:
             data["application_groups"].append(
@@ -2111,8 +2121,7 @@ def test_official_application_preserves_each_replayed_context_status(owner):
     assert validate(owner, report, data) == report
 
 
-@pytest.fixture(scope="module")
-def retained_official_application_adjudication(tmp_path_factory):
+def _retained_official_application_adjudication(tmp_path_factory, *, later_adjudication=False):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
 
     fixture = helper()
@@ -2122,6 +2131,15 @@ def retained_official_application_adjudication(tmp_path_factory):
     data = fixture.signed_case(
         adjudication_owner, original, source_inputs["typed_response_report"], mode="external_pinned_trust"
     )
+    if later_adjudication:
+        body = fixture.author(
+            adjudication_owner, data, fixture.choices(data, 0, select=True),
+            declared_at_utc="2026-10-14T10:00:00Z",
+        )
+        data["adjudication_groups"][0] = fixture.sign_group(
+            adjudication_owner, data, body, issued_at_utc="2026-10-14T10:15:00Z",
+        )
+        data["adjudication_at_time_utc"] = "2026-10-14T10:30:00Z"
     authority = {key: data[key] for key in (
         "adjudication_registry", "adjudication_policy", "adjudication_groups",
     )}
@@ -2132,6 +2150,8 @@ def retained_official_application_adjudication(tmp_path_factory):
         "expected_typed_response_manifest_sha256": source_inputs["expected_typed_response_manifest_sha256"],
         "at_time_utc": source_inputs["at_time_utc"],
     }
+    if later_adjudication:
+        selection["adjudication_at_time_utc"] = data["adjudication_at_time_utc"]
     directory = tmp_path_factory.mktemp("official-application-adjudication")
     output = directory / "adjudication-report"
     repo = Path(__file__).resolve().parents[4]
@@ -2151,20 +2171,118 @@ def retained_official_application_adjudication(tmp_path_factory):
     return data, dict(inputs, **{"adjudication-report": adjudication_raw}), selection
 
 
+@pytest.fixture(scope="module")
+def retained_official_application_adjudication(tmp_path_factory):
+    return _retained_official_application_adjudication(tmp_path_factory)
+
+
+@pytest.fixture(scope="module")
+def retained_later_official_application_adjudication(tmp_path_factory):
+    return _retained_official_application_adjudication(tmp_path_factory, later_adjudication=True)
+
+
+def test_application_reopens_the_exact_single_cutoff_adjudication_and_application(
+    owner, retained_official_application_adjudication,
+):
+    original, _, _ = retained_official_application_adjudication
+    data = clone_case(original)
+    adjudicated = data["adjudication_report"]
+    pins = adjudicated["manifest"]["producer_pins"]
+    adjudicator = next(path for path in pins if path.endswith("/corpus_source_adjudication.py"))
+    prior_adjudicator = "b0aa2189f06031ff035a2371e53197ca5bf86f1efb4a51d5fe2e05ff00bd6463"
+    adjudicated["manifest"] = reseal({
+        **adjudicated["manifest"], "producer_pins": {**pins, adjudicator: prior_adjudicator},
+    })
+    data = signed_case(owner, data)
+    report = assess(owner, data)
+    assert report["manifest"]["adjudication_manifest_ref"] == ref(adjudicated["manifest"])
+    assert report["manifest"]["counts"]["activated_candidate_answer_snapshots"] == 1
+    pins = report["manifest"]["producer_pins"]
+    app = next(path for path in pins if path.endswith("/corpus_source_application.py"))
+    report["manifest"] = reseal({
+        **report["manifest"], "producer_pins": {**pins, adjudicator: prior_adjudicator,
+            app: "c9bcdc4665cd3b7acbd5b0d3e0d1ebb53747aa04e7c067abc0355bcdac1892a3"},
+    })
+    assert validate(owner, report, data) == report
+    report["manifest"] = reseal({
+        **report["manifest"], "producer_pins": {**report["manifest"]["producer_pins"], app: "0" * 64},
+    })
+    with pytest.raises(contracts.CorpusContractError, match="complete independent regeneration"):
+        validate(owner, report, data)
+
+
 @pytest.mark.parametrize(("case", "diagnostic"), [
     ("exact", None),
     ("pending", None),
+    ("later-cutoff", None),
+    ("earlier-cutoff", "predates"),
+    ("null-application-cutoff", "explicit UTC seconds required"),
+    ("null-historical-adjudication-cutoff", "explicit UTC seconds required"),
+    ("expired-upstream", None),
+    ("sequential-cutoffs", None),
+    ("between-source-and-adjudication", "predates"),
     ("different-adjudication-root", "independent complete adjudication root differs"),
     ("different-application-registry", "independently selected trust differs"),
     ("incomplete-application-groups", "complete ordered application and adjudication input groups required"),
 ])
 def test_assess_official_source_applications_from_retained_adjudication(
-    owner, retained_official_application_adjudication, tmp_path, case, diagnostic,
+    owner, request, tmp_path, case, diagnostic,
 ):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
 
-    original, inputs, selected = retained_official_application_adjudication
-    data = signed_case(owner, original)
+    sequential = case in {"sequential-cutoffs", "between-source-and-adjudication"}
+    original, inputs, selected = request.getfixturevalue(
+        "retained_later_official_application_adjudication" if sequential
+        else "retained_official_application_adjudication"
+    )
+    historical_cutoff = selected["at_time_utc"]
+    application_cutoff = {}
+    chronology = {}
+    if case == "later-cutoff":
+        chronology = {
+            "declared_at_utc": "2026-10-14T09:10:00Z",
+            "issued_at_utc": "2026-10-14T09:20:00Z",
+        }
+        application_cutoff["application_at_time_utc"] = "2026-10-14T09:30:00Z"
+    elif case == "earlier-cutoff":
+        application_cutoff["application_at_time_utc"] = "2026-10-14T08:59:00Z"
+    elif case == "expired-upstream":
+        chronology = {
+            "declared_at_utc": "2026-10-15T07:40:00Z",
+            "issued_at_utc": "2026-10-15T07:45:00Z",
+            "expires_at_utc": "2026-10-16T08:00:00Z",
+        }
+        application_cutoff["application_at_time_utc"] = "2026-10-15T08:00:00Z"
+    elif case == "sequential-cutoffs":
+        chronology = {
+            "declared_at_utc": "2026-10-14T11:00:00Z",
+            "issued_at_utc": "2026-10-14T11:15:00Z",
+        }
+        application_cutoff["application_at_time_utc"] = "2026-10-14T11:30:00Z"
+    elif case == "between-source-and-adjudication":
+        chronology = {
+            "declared_at_utc": "2026-10-14T10:20:00Z",
+            "issued_at_utc": "2026-10-14T10:22:00Z",
+        }
+        application_cutoff["application_at_time_utc"] = "2026-10-14T10:25:00Z"
+    data = signed_case(owner, original, **chronology)
+    if chronology:
+        assert historical_cutoff < chronology["declared_at_utc"] < chronology["issued_at_utc"]
+        assert chronology["issued_at_utc"] < application_cutoff["application_at_time_utc"]
+    if sequential:
+        adjudication_cutoff = selected["adjudication_at_time_utc"]
+        assert original["adjudication_report"]["manifest"]["evaluation_time_utc"] == adjudication_cutoff
+        assert historical_cutoff < adjudication_cutoff
+        if case == "between-source-and-adjudication":
+            assert historical_cutoff < application_cutoff["application_at_time_utc"] < adjudication_cutoff
+        else:
+            assert adjudication_cutoff < chronology["declared_at_utc"]
+    if case == "expired-upstream":
+        application_time = application_cutoff["application_at_time_utc"]
+        assert all(claim["expires_at_utc"] == application_time
+                   for claim in original["adjudication_groups"][0]["reviews"])
+        assert all(application_time < claim["expires_at_utc"]
+                   for claim in data["application_groups"][0]["reviews"])
     if case == "pending":
         first = data["application_groups"][0]
         first.update(reviews=[], app_artifact_id=None, evidence_artifacts={})
@@ -2174,11 +2292,15 @@ def test_assess_official_source_applications_from_retained_adjudication(
         "application_registry", "application_policy", "application_groups", "descriptor",
     )}
     selection = {**selected, **{key: value for key, value in assessment_arguments(data).items()
-                               if key != "adjudication_replay_inputs"}}
+                               if key != "adjudication_replay_inputs"}, **application_cutoff}
     if case == "different-adjudication-root":
         selection["expected_adjudication_manifest_sha256"] = "0" * 64
     if case == "different-application-registry":
         selection["expected_application_registry_sha256"] = "0" * 64
+    if case == "null-application-cutoff":
+        selection["application_at_time_utc"] = None
+    if case == "null-historical-adjudication-cutoff":
+        selection["adjudication_at_time_utc"] = None
 
     repo = Path(__file__).resolve().parents[4]
     output = tmp_path / "application-report"
@@ -2194,20 +2316,39 @@ def test_assess_official_source_applications_from_retained_adjudication(
     if diagnostic is not None:
         assert result.returncode == 1 and diagnostic in result.stderr, result.stderr
         assert not output.exists()
+        if case in {"earlier-cutoff", "between-source-and-adjudication"}:
+            with pytest.raises(contracts.CorpusContractError, match=diagnostic):
+                assess(owner, data, **application_cutoff)
         return
 
     assert result.returncode == 0, result.stderr
     raw = output.read_bytes()
     report = json.loads(raw)
-    assert report == assess(owner, data)
-    assert validate(owner, report, data) == report
+    assert report == assess(owner, data, **application_cutoff)
+    assert validate(owner, report, data, **application_cutoff) == report
     summary = json.loads(result.stdout)
     assert summary["assessment_sha256"] == sha(raw)
     assert summary["adjudication_report_sha256"] == sha(inputs["adjudication-report"])
     assert summary["counts"] == report["manifest"]["counts"]
-    assert summary["counts"]["activated_candidate_answer_snapshots"] == int(case == "exact")
-    assert summary["counts"]["activated_answer_slots"] == (9 if case == "exact" else 0)
+    activates = case in {"exact", "later-cutoff", "sequential-cutoffs"}
+    assert summary["counts"]["activated_candidate_answer_snapshots"] == int(activates)
+    assert summary["counts"]["activated_answer_slots"] == (9 if activates else 0)
     assert [row["request_cid"] for row in report["records"]] == [
         row["request_cid"] for row in data["adjudication_report"]["records"]
     ]
+    if application_cutoff:
+        assert report["manifest"]["evaluation_time_utc"] == application_cutoff["application_at_time_utc"]
+        assert report["manifest"]["adjudication_manifest_ref"] == ref(original["adjudication_report"]["manifest"])
+        assert [row["original_adjudication_group_record"] for row in report["records"]] == (
+            original["adjudication_report"]["records"]
+        )
+        for role, original_bytes in inputs.items():
+            assert (tmp_path / role).read_bytes() == original_bytes
+        first = report["records"][0]
+        assert first["application_content_status"] == "valid_declared_content"
+        assert first["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+        assert first["original_adjudication_group_record"]["authority_prerequisites_satisfied_under_selected_trust"] is True
+        assert first["activated_answer_variant_refs"] == (
+            first["application_declaration_record"]["selected_answer_variant_refs"] if activates else []
+        )
     assert_narrow_effect(owner, report)

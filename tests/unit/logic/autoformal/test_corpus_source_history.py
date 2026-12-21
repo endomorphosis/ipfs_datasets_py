@@ -392,7 +392,7 @@ def step_pins(steps):
             "registry_sha256": step["expected_revision_registry_sha256"],
             "policy_sha256": step["expected_revision_policy_sha256"],
             "group_pins_sha256": sha(canonical(step["expected_revision_group_pins"])),
-            "evaluation_time_utc": step["adjudication_replay_inputs"]["at_time_utc"],
+            "evaluation_time_utc": step.get("revision_at_time_utc", step["adjudication_replay_inputs"]["at_time_utc"]),
         }
         for step in steps
     ]
@@ -637,6 +637,70 @@ def test_official_portable_history_qualifies_only_the_current_revision(owner, tm
     }
     with pytest.raises(contracts.CorpusContractError, match="complete independent regeneration"):
         validate(owner, wrong_profile, data, [step])
+
+
+def test_official_history_keeps_genesis_and_revision_at_their_selected_later_cutoffs(
+    owner, official_history_case,
+):
+    data = clone_case(official_history_case)
+    genesis_time = "2026-10-14T09:30:00Z"
+    revision_time = "2026-10-14T10:30:00Z"
+    data["genesis_report"] = helper().assess(genesis_owner, data, application_at_time_utc=genesis_time)
+    step = revision_step(
+        owner, data, declared="2026-10-14T10:00:00Z", issued="2026-10-14T10:15:00Z")
+    step["revision_at_time_utc"] = revision_time
+    selected = assessment_arguments(data, [step], at_time_utc=revision_time)
+    inputs = genesis_inputs(data, application_at_time_utc=genesis_time)
+    report = owner.assess_source_history(data["genesis_report"], inputs, [step], **selected)
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    revision = epoch_report(report, REVISION_ID)
+    assert revision["manifest"]["evaluation_time_utc"] == revision_time
+    assert revision["manifest"]["adjudication_manifest_ref"] == ref(data["adjudication_report"]["manifest"])
+    assert revision["records"][0]["original_adjudication_group_record"] == data["adjudication_report"]["records"][0]
+    assert report["manifest"]["counts"]["current_eligible_answer_slots"] == 9
+    assert_narrow_history(owner, report)
+    assert owner.validate_source_history(report, data["genesis_report"], inputs, [step], **selected) == report
+
+
+@pytest.mark.parametrize("epoch", ["genesis", "revision"])
+def test_official_history_refuses_null_source_cutoff(owner, official_history_case, epoch):
+    data = official_history_case
+    at_time = data["at_time_utc"]
+    inputs = genesis_inputs(data)
+    step = revision_step(owner, data, declared=at_time, issued=at_time)
+    selected_epoch = inputs if epoch == "genesis" else step
+    selected_epoch["adjudication_replay_inputs"]["at_time_utc"] = None
+    with pytest.raises(ValueError, match="explicit UTC seconds required"):
+        owner.assess_source_history(data["genesis_report"], inputs, [step], **assessment_arguments(data, [step]))
+
+
+def test_official_history_reopens_single_cutoff_predecessor_lineage(owner, monkeypatch):
+    predecessors = {
+        adjudication_owner: "b0aa2189f06031ff035a2371e53197ca5bf86f1efb4a51d5fe2e05ff00bd6463",
+        genesis_owner: "c9bcdc4665cd3b7acbd5b0d3e0d1ebb53747aa04e7c067abc0355bcdac1892a3",
+        owner: "0920c6044891b73a97752553011f047819e865ffa865a57ac08e6edf685891ae",
+    }
+    def predecessor_pins(module, historical_digest):
+        current = module._pins
+        path = str(Path(module.__file__).resolve())
+        return lambda **options: {**current(**options), path: historical_digest}
+
+    with monkeypatch.context() as old:
+        for module, digest in predecessors.items():
+            old.setattr(module, "_pins", predecessor_pins(module, digest))
+        data = official_history_case.__wrapped__()
+        at_time = data["at_time_utc"]
+        second = revision_step(owner, data, declared=at_time, issued=at_time)
+        parent = epoch_report(assess(owner, data, [second]), REVISION_ID)
+        third = revision_step(owner, data, epoch_id="fixture:history-predecessor:3",
+                              previous_report=parent, generation=3, declared=at_time, issued=at_time)
+        report = assess(owner, data, [second, third])
+    assert report["manifest"]["counts"]["current_eligible_answer_slots"] == 9
+    assert validate(owner, report, data, [second, third]) == report
+    corrupt = deepcopy(report)
+    corrupt["manifest"] = reseal({**report["manifest"], "snapshot_id": "fixture:unrelated-snapshot"})
+    with pytest.raises(contracts.CorpusContractError, match="complete independent regeneration"):
+        validate(owner, corrupt, data, [second, third])
 
 
 def test_signed_official_history_replays_without_parent_alignment(owner, official_history_case):

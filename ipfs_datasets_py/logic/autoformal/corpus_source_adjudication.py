@@ -27,6 +27,7 @@ ASSESSMENT_SCHEMA = "legal-corpus-source-adjudication-authority-assessment/v1"
 GROUP_SCHEMA = "legal-corpus-source-adjudication-group/v1"
 MANIFEST_SCHEMA = "legal-corpus-source-adjudication-manifest/v1"
 PAGE_SCHEMA = "legal-corpus-source-adjudication-page/v1"
+_SINGLE_CUTOFF_PRODUCER_SHA256 = "b0aa2189f06031ff035a2371e53197ca5bf86f1efb4a51d5fe2e05ff00bd6463"
 COMPONENTS = ('manifest', 'pages', 'records')
 DEFAULT_LIMITS = {'max_groups': 8192, 'max_declaration_bytes': contracts.MAX_RECORD_BYTES,
     'max_group_bytes': 8 * 1024**2, 'max_batch_bytes': 64 * 1024**2,
@@ -369,10 +370,43 @@ def _pages(entries, bounds):
     return pages, refs
 
 
+def _recheck_source_authority(preparation, registry, policy, groups, inputs, at_time_utc, *, official):
+    # Typed responses and their answer references were already replayed at the
+    # retained cutoff. Recheck the same original claims under the later clock.
+    replay = {key: value for key, value in inputs.items()
+              if key not in {'response_bindings', 'expected_response_bindings_sha256', 'source_review_limits'}}
+    replay['at_time_utc'] = at_time_utc
+    assess = source.assess_official_source_review_groups_v2 if official else source.assess_source_review_groups
+    return assess(preparation, registry, policy, groups, limits=inputs.get('source_review_limits'), **replay)['records']
+
+
+def _later_source_blockers(original_results, variants, declaration, current, dependency):
+    authenticated = {(row['review_id'], row['review_sha256']) for row in current['reviews']
+                     if row['status'] == 'authenticated'}
+    retained = [row for row in original_results if row['authenticated_typed_content'] is True
+                and (row['review_id'], row['review_sha256']) in authenticated]
+    blockers = []
+    if not any(left['role'] == 'legal_review' and right['role'] == 'formal_review'
+               and left['principal_id'] != right['principal_id'] for left in retained for right in retained):
+        blockers.append('original_authenticated_distinct_source_roles_not_current_at_adjudication')
+    if ('required_dependency_closure_not_current' in current['blockers']
+            or _dependency_evidence_differs(dependency, current['evidence_artifact_sha256s'])):
+        blockers.append('original_source_review_dependency_closure_not_current_at_adjudication')
+    if declaration is not None:
+        selected = {choice['selected_variant_ref']['record_cid'] for choice in declaration['decisions']
+                    if choice['decision'] == 'select_existing_variant'}
+        available = {_ref(row)['record_cid'] for row in retained}
+        if any(variant['record_cid'] in selected
+               and not any(row['response_result_ref']['record_cid'] in available for row in variant['respondents'])
+               for variant in variants):
+            blockers.append('selected_answer_variant_has_no_current_original_respondent')
+    return blockers
+
+
 def assess_source_adjudications(preparation, source_registry, source_policy, source_review_groups, typed_response_report,
         adjudication_registry, adjudication_policy, adjudication_groups, *, expected_typed_response_manifest_sha256,
         expected_adjudication_registry_sha256, expected_adjudication_policy_sha256, expected_adjudication_group_pins,
-        typed_response_limits=None, limits=None, **typed_response_inputs):
+        typed_response_limits=None, limits=None, adjudication_at_time_utc=None, **typed_response_inputs):
     """Regenerate typed sources once, then authenticate a fixed adjudication domain."""
     official = _uses_official_preparation(preparation)
     required = {'response_bindings', 'expected_response_bindings_sha256', 'expected_preparation_manifest_sha256',
@@ -423,11 +457,20 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
     adjudication_registry, adjudication_policy = selected
     auth._trust(adjudication_registry, adjudication_policy, expected_adjudication_registry_sha256,
         expected_adjudication_policy_sha256, action=ACTION, audience=AUDIENCE)
-    evaluation_time = typed_response_inputs['at_time_utc']
+    source_time = typed_response_inputs['at_time_utc']
+    evaluation_time = source_time if adjudication_at_time_utc is None else adjudication_at_time_utc
     evaluation = auth._time(evaluation_time)
+    if evaluation < auth._time(source_time):
+        _fail('adjudication cutoff predates source assessment')
     original_pins = _pins(official=True) if official else _pins()
     checked = responses.validate_source_review_responses(offered, detached, source_registry, source_policy, original_groups,
         **typed_response_inputs, limits=typed_response_limits)
+    current_source = None
+    if evaluation_time != source_time:
+        current_source = _recheck_source_authority(detached, source_registry, source_policy, original_groups,
+                                                   typed_response_inputs, evaluation_time, official=official)
+        if [row['review_request_cid'] for row in current_source] != [row['request_cid'] for row in checked['records']]:
+            _fail('current source review population differs from the retained assessment')
     profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
     producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     responses_by_cid = {row['record_cid']: row for row in checked['response_results']}
@@ -482,6 +525,9 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
         if not any(a['role'] == 'legal_review' and b['role'] == 'formal_review' and a['principal_id'] != b['principal_id']
                    for a in source_rows for b in source_rows):
             extra.append('original_authenticated_distinct_source_roles_missing')
+        if current_source is not None:
+            extra.extend(_later_source_blockers(typed_results, variants, record,
+                                                current_source[ordinal]['assessment'], dependency_manifest))
         prerequisites = (record is not None and not content_blockers and not extra
             and assessment['review_prerequisites_satisfied_under_selected_trust'])
         identity = group['declaration_artifact_id']
@@ -544,12 +590,32 @@ def _detach(report, bounds):
     return result
 
 
+def _compare_single_cutoff_collection(detached, expected, predecessor_pins):
+    manifest = expected['manifest']
+    pins = manifest['producer_pins']
+    profile = base._producer_pin_profile(pins)
+    predecessors = base._scope_producer_pins(predecessor_pins, profile, owner_file=__file__)
+    historical = {**pins, **predecessors}
+    if predecessors.keys() <= pins.keys() and detached['manifest']['producer_pins'] == historical:
+        # These exact predecessors only used a common cutoff. Compare all
+        # regenerated groups and pages, retaining the original manifest CID.
+        fields = {key: value for key, value in manifest.items() if key not in {'record_cid', 'cid_scope'}}
+        fields['producer_pins'] = historical
+        expected = {**expected, 'manifest': contracts.seal_record(fields)}
+    source._equal_components(detached, expected)
+
+
 def validate_source_adjudications(report, *args, **kwargs):
     detached = _detach(report, _limits(kwargs.get('limits')))
     expected = assess_source_adjudications(*args, **kwargs)
     official = _uses_official_preparation(args[0] if args else kwargs.get('preparation'))
     original_pins = _pins(official=True) if official else _pins()
-    source._equal_components(detached, expected)
+    if kwargs.get('adjudication_at_time_utc') in (None, kwargs['at_time_utc']):
+        _compare_single_cutoff_collection(detached, expected, {
+            str(Path(__file__).resolve()): _SINGLE_CUTOFF_PRODUCER_SHA256,
+        })
+    else:
+        source._equal_components(detached, expected)
     current_pins = _pins(official=True) if official else _pins()
     expected_pins = expected['manifest']['producer_pins']
     profile = base._producer_pin_profile(expected_pins)

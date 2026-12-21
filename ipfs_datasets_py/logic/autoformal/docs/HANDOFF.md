@@ -1,5 +1,25 @@
 # Current handoff
 
+## Replay source review at the time of each later decision
+
+Official source adjudication and application now accept independent UTC
+cutoffs in their pinned CLI selections. Keep the original typed source
+assessment time and answer references. Supply the same adjudication cutoff
+when replaying its report for application. A later application or revision
+rechecks the original upstream authority and its dependency evidence. An
+expired respondent cannot support a selected answer merely because other
+reviewers remain current. Explicit null cutoffs are rejected by the CLI.
+
+History can regenerate the exact preceding single-cutoff producer profile at
+each original epoch ID. A portable engineering fixture with genesis and two
+independently signed revisions replayed all 425,913 bytes of its old history.
+New history assessments use the current producer identities. The local suites
+cover adjudication, application, history and downstream source bindings.
+
+The [source review response guide](guides/corpus_source_review_responses.md)
+lists the inputs for each cutoff. The Title 10 pilot still requires the
+governing-edition decision and independently signed statutory review.
+
 ### CUDA selection for pinned Legal384 inference
 
 Use `prefer_cuda=True` on the normal LegalIR checkpoint loader or on the
