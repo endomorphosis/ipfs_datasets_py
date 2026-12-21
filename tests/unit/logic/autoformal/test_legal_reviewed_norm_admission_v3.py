@@ -3776,6 +3776,9 @@ def test_direct_official_multiple_governing_parents_realize_all_six_occurrences(
     "heldout-definition", "wrong-span", "earlier-clock", "changed-current-dependency", "feedback-holdout",
     "resealed-witness", "resealed-versions", "resealed-partition", "missing-replay",
     "revoked-before-fit", "late-trust-change",
+    "mixed-profile-definition", "mixed-false-definition", "mixed-role-disagreement",
+    "mixed-missing-time-action",
+    "nested-definition", "nested-false-in-other-world", "unlinked-definition-parent",
 ])
 def test_reviewed_finite_counterexample_replays_source_definition_and_direction(sibling, mixed_base, scenario, tmp_path):
     from dataclasses import replace
@@ -3785,12 +3788,26 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import AdaptiveModalAutoencoder
 
-    case = mixed_base
+    mixed = scenario.startswith("mixed-")
+    nested = scenario in {"nested-definition", "nested-false-in-other-world", "unlinked-definition-parent"}
+    case = cloned(mixed_base) if nested else mixed_base
+    if nested:
+        linked = scenario != "unlinked-definition-parent"
+        first, second = _reviewed_two_definition_fixture(
+            case, recursive=False, identity="same" if linked else "different-role",
+        )
+        if not linked:
+            first["parent_unit_ids"] = [second["unit_id"]]
+            fixture.reviewed_refresh_manifest_v2(case)
+        case["preparation"] = prepare(sibling, case)
+        refresh_signed_reviews(case, sibling)
     review_args, review_inputs = fixture.reviewed_assessment_arguments_v2(sibling, case)
     checked = sibling.assess_reviewed_norm_admission_v3(*review_args, **review_inputs)
     assert checked["semantic_use_eligible"] and checked["fixture_only"]
     declaration = case["declaration"]
-    reference = declaration["units"][1]
+    profile = relational.MIXED_PROFILE if mixed else relational.PROFILE
+    reference, = (unit for unit in declaration["units"]
+                  if unit["kind"] == "norm" and unit["relational_profile"] == profile)
     unit_id = reference["unit_id"]
     occurrence = reference["occurrence"]
     sample = build_us_code_sample(title="5", section="551-fictional", text=occurrence["span_text"])
@@ -3804,6 +3821,24 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
         [("CoveredOfficer", ("officer",)), ("Excused", ("officer",)), (action, ("officer",))],
         [("officer", "forall")],
     )
+    if mixed:
+        candidate = json.loads(case["relational_inputs"][unit_id]["request_raw"])
+        root = ast.TypedExpression.from_dict(candidate["expression"])
+        # Rebuild the authored candidate's one modal extension, retaining its
+        # typed binders, predicate signature, roles, and scope.
+        def prohibit(node):
+            if node.extension is None:
+                return replace(node, arguments=tuple(prohibit(child) for child in node.arguments))
+            assert node.extension.payload["letter"] == "P"
+            extension = replace(
+                node.extension, features=("legacy.forbidden", "legacy.classic_letter"),
+                payload=dict(node.extension.payload, kind="forbidden", letter="F"),
+            )
+            return replace(node, extension=extension)
+        candidate["expression"] = replace(root, root=prohibit(root.root), content_digest="").to_dict()
+        if scenario == "mixed-role-disagreement":
+            role, = (row for row in candidate["argument_roles"] if row["symbol"] == "CoveredOfficer")
+            role["roles"] = ["clerk"]
     candidate_raw = fixture.wire(candidate)
     target = feedback.ProofFeedbackTrainingTarget(
         sample_id=sample.sample_id, sample_sha256=feedback.proof_feedback_sample_digest(sample),
@@ -3825,6 +3860,15 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
                   "Excused": [], "FilesReport": [[0, 0]]},
         "modal": {"O": [2], "F": [1]},
     }
+    if mixed:
+        model.update(
+            domains={"Object": 2, "EventFrame": 1, "TimeFrame": 3},
+            atoms={"CoveredOfficer": [[0, 1]], "AppointedByBoard": [[0, 1]],
+                   "InspectsRegisterAt": [[0, 1, 1, 0, t] for t in range(3)]},
+            modal={"P": [2], "F": [1]},
+        )
+    elif nested:
+        model["atoms"]["QualifiedForAppointment"] = [[0, 0]]
     current_registry, current_policy = deepcopy(case["registry"]), deepcopy(case["policy"])
     current_registry["generation"] += 1
     if scenario == "current-review-revoked":
@@ -3878,6 +3922,22 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
         model["atoms"]["CoveredOfficer"].append([1, 0])
         model["modal"] = {"O": [2, 2], "F": [1, 1]}
         error = "governing definition is false"
+    elif scenario == "mixed-false-definition":
+        model["atoms"]["AppointedByBoard"] = []
+        error = "governing definition is false"
+    elif scenario == "mixed-role-disagreement":
+        error = "argument role disagreement"
+    elif scenario == "mixed-missing-time-action":
+        model["atoms"]["InspectsRegisterAt"].pop()
+        error = "does not refute the selected direction"
+    elif scenario == "nested-false-in-other-world":
+        model["worlds"] = 2
+        model["atoms"]["CoveredOfficer"].append([1, 0])
+        model["atoms"]["AppointedByBoard"].append([1, 0])
+        model["modal"] = {"O": [2, 2], "F": [1, 1]}
+        error = "governing definition is false"
+    elif scenario == "unlinked-definition-parent":
+        error = "governing dependencies outside the finite replay profile"
     elif scenario == "inactive":
         model["atoms"]["CoveredOfficer"] = model["atoms"]["AppointedByBoard"] = []
         error = "both readings active"
@@ -3911,7 +3971,8 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
                   partition_policy=feedback.ProofFeedbackPartitionPolicy(
                       holdout_fraction=float(scenario == "feedback-holdout")))
     if error is not None:
-        with pytest.raises(feedback.ProofFeedbackTrustError, match=error):
+        error_type = ValueError if scenario == "mixed-role-disagreement" else feedback.ProofFeedbackTrustError
+        with pytest.raises(error_type, match=error):
             feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
         return
 
@@ -3936,6 +3997,7 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
     assert not detached.matches(record)
     assert not replace(detached, current_sample=None).matches(record)
 
+    successful_replay = scenario in {"verified", "mixed-profile-definition", "nested-definition"}
     if scenario == "missing-replay":
         selected = detached
     elif scenario.startswith("resealed-"):
@@ -3972,16 +4034,16 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
 
         targets = Targets(targets)
     else:
-        assert selected.matches(record) is (scenario == "verified")
+        assert selected.matches(record) is successful_replay
 
     auxiliary = AdaptiveModalAutoencoder(compute_device="python")
     before = auxiliary.state.to_dict()
     update = auxiliary.train_proof_auxiliary_heads(
         [record], current_proof_targets=targets, expected_versions=record.versions,
     )
-    assert update["eligible_count"] == update["applied_count"] == int(scenario == "verified")
-    assert update["skipped_current_target_count"] == int(scenario != "verified")
-    if scenario == "verified":
+    assert update["eligible_count"] == update["applied_count"] == int(successful_replay)
+    assert update["skipped_current_target_count"] == int(not successful_replay)
+    if successful_replay:
         assert auxiliary.state.applied_proof_feedback_ids == [record.record_id]
     else:
         assert auxiliary.state.to_dict() == before

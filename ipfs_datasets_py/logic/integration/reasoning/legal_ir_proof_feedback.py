@@ -22,7 +22,7 @@ import math
 import os
 import re
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Iterable, Iterator, Mapping, Optional, Sequence
@@ -1500,6 +1500,70 @@ def _reviewed_usc_sample_location_matches(sample: LegalSample, provision_id: str
         return False
 
 
+def _reviewed_governing_definitions(
+    declaration: dict[str, Any], current: dict[str, Any], unit_id: str,
+) -> list[str]:
+    """Follow only outgoing governing edges in the replayed reviewed IR."""
+    declared = {row["unit_id"]: row for row in declaration["units"]}
+    replayed = {row["unit_id"]: row for row in current["units"]}
+    opaque = {item["from_unit_id"] for item in declaration["cross_references"]}
+    pending = [unit_id]
+    visited = set()
+    predicates = {}
+    refusal = "counterexample has governing dependencies outside the finite replay profile"
+    while pending:
+        key = pending.pop()
+        if key in visited:
+            continue
+        visited.add(key)
+        if key in opaque or len(visited) > 7:
+            raise ProofFeedbackTrustError(refusal)
+        outgoing = set()
+        for link in replayed[key]["canonical_ir"]["definition_uses"]:
+            if link["use_unit_id"] != key:
+                continue
+            definition = link["definition_unit_id"]
+            if (definition == unit_id or replayed[definition]["kind"] != "definition"
+                    or predicates.setdefault(link["defined_predicate"], definition) != definition):
+                raise ProofFeedbackTrustError(refusal)
+            outgoing.add(definition)
+        if not set(declared[key]["parent_unit_ids"]).issubset(outgoing):
+            raise ProofFeedbackTrustError(refusal)
+        pending.extend(outgoing - visited)
+    definitions = sorted(visited - {unit_id})
+    if not definitions:
+        raise ProofFeedbackTrustError(refusal)
+    return definitions
+
+
+def _reviewed_definition_finite_request(
+    evidence: dict[str, Any], definition: dict[str, Any], reference_profile: str,
+) -> tuple[bytes, str]:
+    """Use the same Object formula in the mixed carrier with unused new sorts."""
+    from ...autoformal import legal_relational_norm_v1 as relational
+    from ...syntax_core.ast import TypedExpression
+    from ...syntax_core.signatures import LogicSort
+
+    if reference_profile != relational.MIXED_PROFILE or definition["relational_profile"] != relational.PROFILE:
+        return evidence["request_raw"], definition["relational_request_sha256"]
+
+    report = evidence["report"]
+    expression = TypedExpression.from_dict(report["typed_expression"])
+    signature = replace(expression.signature, sorts=(
+        *expression.signature.sorts, LogicSort("EventFrame"), LogicSort("TimeFrame"),
+    ))
+    lifted = replace(expression, signature=signature, content_digest="")
+    request = relational._wire({
+        "schema": relational.MIXED_REQUEST_SCHEMA,
+        "profile": relational.MIXED_PROFILE,
+        "interpretation_status": "authored_unreviewed_declaration",
+        "expression": lifted.to_dict(),
+        "argument_roles": report["argument_roles"],
+        "source_binding": None,
+    }, relational.MAX_REQUEST_BYTES)
+    return request, hashlib.sha256(request).hexdigest()
+
+
 def build_reviewed_relational_counterexample_feedback(
     target: ProofFeedbackTrainingTarget, *, unit_id: str, candidate_request_raw: bytes,
     model: dict[str, Any], expected_model_sha256: str, review_args: Sequence[Any],
@@ -1604,22 +1668,17 @@ def build_reviewed_relational_counterexample_feedback(
         reference_request_sha256=reference_sha256, candidate_request_sha256=candidate_sha256,
     ), "candidate or directional relational obligation differs from the selected target")
 
-    # Check governing definitions as premises on the same finite world set.
-    # Other legal dependencies need a typed replay before this route can use them.
-    definitions = sorted({item["definition_unit_id"] for item in declaration["definition_uses"]
-                          if item["use_unit_id"] == unit_id})
+    definitions = _reviewed_governing_definitions(declaration, current, unit_id)
     scope = {unit_id, *definitions}
-    require(1 <= len(definitions) <= 6
-            and set(reference["parent_unit_ids"]).issubset(definitions)
-            and all(not units[key]["parent_unit_ids"] for key in definitions)
-            and not any(item["from_unit_id"] in scope for item in declaration["cross_references"]),
-            "counterexample has governing dependencies outside the finite replay profile")
     replay = selected["review_inputs"]["preparation_inputs"]["relational_inputs"]
     requests = {"reference": (replay[unit_id]["request_raw"], reference_sha256),
                 "candidate": (candidate_request_raw, candidate_sha256)}
-    requests.update({f"definition-{index}": (replay[key]["request_raw"],
-                                            units[key]["relational_request_sha256"])
-                     for index, key in enumerate(definitions)})
+    requests.update({
+        f"definition-{index}": _reviewed_definition_finite_request(
+            replay[key], units[key], reference["relational_profile"],
+        )
+        for index, key in enumerate(definitions)
+    })
 
     retained_model = selected["model"]
     require(type(retained_model) is dict

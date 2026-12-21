@@ -1,5 +1,9 @@
 # Current handoff
 
+## Replay mixed-sort counterexamples through governing definitions
+
+Finite reviewed counterexamples follow the governing-definition links in freshly replayed canonical IR, including the selected definition of a predicate used by another definition. Eligible Object-only premises use the same typed formula in the mixed carrier, and every governing definition must hold in every finite world. Unmatched parents, unresolved cross-references and competing definitions fail closed. The signed fictional controls exercise a mixed norm with different carrier sizes, a nested Object definition, and a false nested premise in an unselected world. A matched replay against the published producer yields the original archived single-profile bytes and record ID. All 692 selected local cases passed, including seven new scenario controls. The statutory pilot still requires independent legal review.
+
 ## Require reviewed counterexample replay at auxiliary training
 
 Saved rows that claim the reviewed relational obligation, evidence type or verifier require the independently selected replay inputs at auxiliary training. The producer rebuilds the complete record with the selected review, model, split, versions and partition. The batch rechecks the replay inputs after the live target lookups. The record IDs and archived wire bytes stay stable. Context-free metrics, frozen legacy trainers and primary ablation donor selection exclude the reserved labels. The baseline applied three unsupported labels. The reconciled source passed 783 local tests, including nine new controls and one separate frozen-lineage check. The successful replay used fictional signed inputs. Independent statutory review remains pending.
