@@ -1,5 +1,16 @@
 # Current handoff
 
+## Preserve independent count scopes in the flat LegalIR profile
+
+The shared forward and source-withheld inverse guard now recognizes a new
+count introduced after a conjunction or list comma. A phrase such as
+“exactly three officers and two employees” requires independently scoped
+counts and is refused by the flat profile. Single direct counts, uncounted
+nominal conjunctions, quoted titles, coordinated years and “no longer”
+modifiers remain separate cases. The local compiler and decompiler suite
+covers both existing inverse profiles. The unsupported count fixtures
+return neither canonical IR nor an inverse receipt.
+
 ### Quantified party scope and decoder comparison coverage — 2026-12-21
 
 DCEC substitution renames a conflicting quantified binder before substituting a free party. The replacement retains its free status, the original binder keeps its sort, and nested binder and predicate-argument order are preserved.

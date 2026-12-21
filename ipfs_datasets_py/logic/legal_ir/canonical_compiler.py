@@ -165,18 +165,24 @@ _CARDINAL_COMPARATOR: Final = (
     r"(?:at least|at most|exactly|(?:(?:no|not) )?(?:more|less|fewer) than|"
     r"(?:a )?(?:minimum|maximum) of)"
 )
+_CARDINAL_ONES: Final = r"(?:one|two|three|four|five|six|seven|eight|nine)"
+_CARDINAL_TENS: Final = r"(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
 _CARDINAL_WORD: Final = (
-    r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
-    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
-    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+    rf"(?:zero|{_CARDINAL_ONES}|ten|"
+    rf"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|{_CARDINAL_TENS})"
 )
 _CARDINAL_VALUE: Final = rf"(?:[0-9]+|{_CARDINAL_WORD})"
-_CARDINAL_OBJECT_START_RE: Final = re.compile(
-    rf"\A(?:the )?(?:[0-9]+\b|{_CARDINAL_WORD}(?= |$)|no(?= |$)|(?:both|several|multiple)\b)"
+_CARDINAL_OBJECT_START: Final = (
+    rf"(?:the )?(?:[0-9]+\b|{_CARDINAL_WORD}(?= |$)|no(?= |$)|(?:both|several|multiple)\b)"
 )
+_CARDINAL_OBJECT_START_RE: Final = re.compile(rf"\A{_CARDINAL_OBJECT_START}")
 _DECIMAL_OBJECT_START_RE: Final = re.compile(r"\A(?:the )?[0-9]+\.[0-9]+\b")
 _CARDINAL_CUE_RE: Final = re.compile(
     rf"\b(?:{_CARDINAL_COMPARATOR}|(?:between|up to|only) (?={_CARDINAL_VALUE}\b))\b"
+    # A new count may omit its comparator. Bare coordinated numerals (for
+    # example, years) and "no longer" do not start a second counted object.
+    r"|(?:(?<![0-9] )\b(?:and|or|nor)\b|(?<![0-9]),) +(?!(?:the )?no longer\b)"
+    rf"(?:{_CARDINAL_OBJECT_START}|(?:the )?{_CARDINAL_TENS}-{_CARDINAL_ONES})(?= +[^\W\d_])"
 )
 _DIRECT_COUNTED_OBJECT_RE: Final = re.compile(
     rf"(?:the )?(?:(?:{_CARDINAL_COMPARATOR} )?{_CARDINAL_VALUE}|no) "
@@ -864,7 +870,7 @@ def _has_cardinality(predicate: str, object_surface: str, *, allow_literal_decim
         allow_literal_decimal and _DECIMAL_OBJECT_START_RE.match(object_key)
     ):
         return True
-    predicate = _readable_atom_key(predicate)
+    predicate = _readable_atom_key(predicate) or object_key
     cues = tuple(_CARDINAL_CUE_RE.finditer(predicate))
     if not cues:
         return False
