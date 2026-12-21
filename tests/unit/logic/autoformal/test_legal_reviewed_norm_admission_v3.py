@@ -1269,6 +1269,45 @@ def _replay_official_mixed_binding_cli(inputs, source_custody, directory):
     return report
 
 
+def _prepare_mixed_bound_component_cli(inputs, directory):
+    """Pass the binding CLI output to the mixed-sort component handoff without re-encoding it."""
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
+    )
+
+    report_path = directory / "binding-report"
+    report_sha256 = fixture.sha(report_path.read_bytes())
+    options = {name: value for name, value in inputs.items() if name != "binding_report"}
+    options_raw = wire.encode_parent_replay_value_v1(options)
+    options_path = directory / "bound-component-preparation-inputs"
+    options_path.write_bytes(options_raw)
+    output = directory / "bound-component-inputs"
+    command = [sys.executable, str(ROOT / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+               "prepare-bound-norm-component", "--binding-report", str(report_path),
+               "--binding-report-sha256", report_sha256, "--component-inputs", str(options_path),
+               "--component-inputs-sha256", fixture.sha(options_raw), "--output", str(output)]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=120,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    raw = output.read_bytes()
+    summary = json.loads(result.stdout)
+    assert summary["output"] == str(output.resolve())
+    assert summary["output_sha256"] == fixture.sha(raw)
+    handoff = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=summary["output_sha256"])
+    assert set(handoff) == {"report", "expected_report_sha256", "preparation_inputs"}
+    assert handoff["preparation_inputs"] == inputs
+    assert handoff["expected_report_sha256"] == summary["bound_component_report_sha256"] == (
+        norm.norm_review_sha256(handoff["report"]))
+    assert summary["bound_component_inputs_sha256"] == bindings.bound_norm_component_inputs_sha256(handoff)
+    assert summary["binding_manifest_sha256"] == inputs["expected_binding_manifest_sha256"]
+    assert summary["unit_count"] == len(inputs["unit_bindings"]) == 3
+    assert fixture.sha(report_path.read_bytes()) == report_sha256
+    assert handoff["report"]["original_binding_report_unchanged"] is True
+    assert handoff["report"]["semantic_use_eligible"] is handoff["report"]["corpus_admitted"] is False
+    (directory / "bound-component-cli-summary.json").write_bytes(result.stdout)
+    return handoff, summary["bound_component_inputs_sha256"]
+
+
 @pytest.mark.parametrize("purpose", ["governing definition", "definition"])
 def test_signed_governing_definition_context_must_match_selected_definition(sibling, mixed_base, purpose):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
@@ -1444,7 +1483,7 @@ def test_direct_official_bound_norm_refuses_admission_before_source_observation(
     identity, commitment = admit(source_time)
     assert identity["bound_component_report_sha256"] == report_sha and commitment == handoff_sha
     assert admit(source_time + timedelta(seconds=1)) == (identity, handoff_sha)
-    with pytest.raises(ValueError, match="source.*(observation|snapshot|history|not current)|rollback"):
+    with pytest.raises(ValueError, match="admission assessment predates selected source binding evaluation"):
         admit(one_second_earlier)
     assert norm.norm_review_sha256(report) == report_sha
     assert bindings.bound_norm_component_inputs_sha256(handoff) == handoff_sha
@@ -1486,15 +1525,13 @@ def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservat
         sibling, mixed_base, custody_bound_mixed_case, tmp_path
 ):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
-    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
 
     inputs, source_custody = custody_bound_mixed_case
     report = _replay_official_mixed_binding_cli(inputs, source_custody, tmp_path)
     inputs = dict(inputs, binding_report=report)
-    prepared = bindings.prepare_bound_norm_component_v2(**inputs)
-    handoff = {"report": prepared, "expected_report_sha256": norm.norm_review_sha256(prepared),
-               "preparation_inputs": inputs}
+    handoff, commitment = _prepare_mixed_bound_component_cli(inputs, tmp_path)
+    prepared = handoff["report"]
     args, options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_base)
     reviewed = sibling.assess_reviewed_norm_admission_v3(*args, **options)
     assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
@@ -1502,7 +1539,7 @@ def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservat
     assert_signatures_valid(mixed_base)
     options.update(expected_admission_sha256=norm.norm_review_sha256(reviewed),
                    bound_component_inputs=handoff,
-                   expected_bound_component_inputs_sha256=bindings.bound_norm_component_inputs_sha256(handoff))
+                   expected_bound_component_inputs_sha256=commitment)
     graph = graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **options)
     assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
     definition, duty, permission = mixed_base["declaration"]["units"]

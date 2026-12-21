@@ -8,6 +8,7 @@ Use assess-official-source-adjudications for the retained typed source replay an
 Use assess-official-source-applications to replay the adjudication and assess candidate answer snapshots.
 Use assess-official-source-history to replay that snapshot and independently selected signed revisions.
 Use assess-official-source-bindings to assess explicit signed source tuples against the retained history.
+Use prepare-bound-norm-component to write the pinned component inputs for reviewed graph replay.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ _ASSESS_ADJUDICATIONS_COMMAND = "assess-official-source-adjudications"
 _ASSESS_APPLICATIONS_COMMAND = "assess-official-source-applications"
 _ASSESS_HISTORY_COMMAND = "assess-official-source-history"
 _ASSESS_BINDINGS_COMMAND = "assess-official-source-bindings"
+_PREPARE_BOUND_COMPONENT_COMMAND = "prepare-bound-norm-component"
 _RECORD_OFFICIAL_COMMAND = "record-official-source-response"
 _PREPARE_RETURN_COMMAND = "prepare-official-source-review-return"
 _PREPARE_CLAIM_COMMAND = "prepare-official-source-review-claim"
@@ -981,6 +983,70 @@ def _assess_official_source_bindings(argv):
     return 0
 
 
+def _prepare_bound_norm_component(argv):
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} {_PREPARE_BOUND_COMPONENT_COMMAND}",
+        description="Replay exact signed source bindings and prepare a mixed-sort norm component.",
+        epilog=("Encode the complete binding_replay_inputs, expected_binding_manifest_sha256, "
+                "unit_bindings, expected_unit_bindings_sha256, norm_preparation_inputs and "
+                "expected_norm_preparation_inputs_sha256 with encode_parent_replay_value_v1. "
+                "An optional producer_pin_profile selects package-relative preparation. "
+                "Supply the binding report and both file SHA-256 values independently. "
+                "Keep the output private until it is reviewed for disclosure."),
+        allow_abbrev=False,
+    )
+    for role, description in (
+        ("binding-report", "exact retained source binding assessment"),
+        ("component-inputs", "typed binding replay, ordered unit bindings and norm preparation inputs"),
+    ):
+        parser.add_argument(f"--{role}", required=True, type=Path, help=description)
+        parser.add_argument(f"--{role}-sha256", required=True, help=f"SHA-256 of exact {role} bytes")
+    parser.add_argument("--output", required=True, type=Path, help="new typed bound component handoff file")
+    args = parser.parse_args(argv)
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
+        legal_norm_content_adjudication_v1 as norm,
+    )
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
+
+    try:
+        maximum = bindings.DEFAULT_LIMITS["max_collection_bytes"]
+        binding_report = base._load(_read_pinned_file(args, "binding_report", maximum), maximum)
+        options = wire.decode_parent_replay_value_v1(
+            _read_pinned_file(args, "component_inputs", wire.MAX_PARENT_REPLAY_BYTES),
+            expected_payload_sha256=args.component_inputs_sha256)
+        if type(options) is not dict:
+            raise contracts.CorpusContractError("bound component inputs must be a mapping")
+        profile = options.pop("producer_pin_profile", None)
+        contracts.require_keys(options, {
+            "binding_replay_inputs", "expected_binding_manifest_sha256",
+            "unit_bindings", "expected_unit_bindings_sha256",
+            "norm_preparation_inputs", "expected_norm_preparation_inputs_sha256",
+        }, "bound component inputs")
+        preparation_inputs = {"binding_report": binding_report, **options}
+        prepared = bindings.prepare_bound_norm_component_v2(**preparation_inputs, producer_pin_profile=profile)
+        report_sha256 = norm.norm_content_adjudication_sha256(prepared)
+        handoff = {"report": prepared, "expected_report_sha256": report_sha256,
+                   "preparation_inputs": preparation_inputs}
+        commitment = bindings.bound_norm_component_inputs_sha256(handoff)
+        encoded = wire.encode_parent_replay_value_v1(handoff)
+        summary = {
+            "output": str(args.output.resolve()),
+            "output_sha256": sha256(encoded).hexdigest(),
+            "bound_component_inputs_sha256": commitment,
+            "bound_component_report_sha256": report_sha256,
+            "binding_manifest_sha256": prepared["binding_manifest_sha256"],
+            "unit_count": len(prepared["context_bindings"]),
+        }
+        _write_new_handoff(args.output, encoded, maximum_bytes=wire.MAX_PARENT_REPLAY_BYTES)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError) as error:
+        parser.exit(1, f"bound component preparation failed: {error}\n")
+    print(json.dumps(summary))
+    return 0
+
+
 def main() -> int:
     if sys.argv[1:2] == [_PREPARE_RETURN_COMMAND]:
         return _prepare_official_source_review_return(sys.argv[2:])
@@ -1000,6 +1066,8 @@ def main() -> int:
         return _assess_official_source_history(sys.argv[2:])
     if sys.argv[1:2] == [_ASSESS_BINDINGS_COMMAND]:
         return _assess_official_source_bindings(sys.argv[2:])
+    if sys.argv[1:2] == [_PREPARE_BOUND_COMPONENT_COMMAND]:
+        return _prepare_bound_norm_component(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", required=True, type=Path)
     parser.add_argument("--submission", action="append", default=[], type=Path)

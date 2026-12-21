@@ -1,5 +1,27 @@
 # Current handoff
 
+## Prepare a source-bound component from retained review files
+
+Use `check_legal_review_admission.py prepare-bound-norm-component` with
+the exact binding report and typed component inputs. Give both files
+independent SHA-256 pins and use a fresh output path. Encode the binding
+replay, ordered unit bindings, mixed-sort norm preparation, and their
+three existing commitments with `encode_parent_replay_value_v1`. The
+optional `producer_pin_profile` selects package-relative preparation
+when the source and meaning reports already use that profile.
+
+The output contains the existing bound-component report, its commitment,
+and the complete replay inputs. Pass the output and stdout transport
+and input-commitment digests to the existing V4 replay. The preparation
+stops at preparation. Keep the typed handoff with
+the custodian because it embeds the original review inputs.
+
+Local qualification covered 67 distinct cases. The signed fictional
+replay used CLI-written binding and component bytes to retain one
+definition and two distinct uses through graph and Lean preparation.
+Independent Title 10 reviewer returns and their governing-edition
+selection remain pending.
+
 ### Preserve outcomes across decoder, temporal, and retrieval comparisons
 
 Each paired decoder comparison now counts transitions among decoded outputs,

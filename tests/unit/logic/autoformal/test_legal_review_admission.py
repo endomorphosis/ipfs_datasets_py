@@ -335,3 +335,81 @@ def test_two_adjudications_for_one_observation_do_not_silently_combine(fixture, 
     assert report["counts"]["structurally_valid"] == 1
     assert report["counts"]["rejected_structurally"] == 1
     assert "multiple submissions" in report["submissions"][1]["result"]["reason"]
+
+
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("binding-report-pin", "binding_report record bytes differ"),
+    ("component-inputs-pin", "component_inputs record bytes differ"),
+    ("duplicate-report-key", "duplicate original report JSON key"),
+    ("untyped-component-inputs", "parent replay"),
+    ("nested-report-substitution", "closed"),
+    ("missing-component-pin", "closed"),
+    ("output-exists", "overwrite refused"),
+])
+def test_bound_norm_component_cli_refuses_invalid_transport(
+        monkeypatch, tmp_path, capsys, case, diagnostic):
+    from hashlib import sha256
+    import sys
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as binding
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    from scripts.ops.legal_ir import check_legal_review_admission as cli
+
+    report = tmp_path / "binding-report.json"
+    report_raw = (
+        b'{"scope":"fixture","scope":"duplicate"}'
+        if case == "duplicate-report-key" else b'{"scope":"fixture"}'
+    )
+    report.write_bytes(report_raw)
+    inputs = {
+        "binding_replay_inputs": {},
+        "expected_binding_manifest_sha256": "1" * 64,
+        "unit_bindings": [],
+        "expected_unit_bindings_sha256": "2" * 64,
+        "norm_preparation_inputs": {},
+        "expected_norm_preparation_inputs_sha256": "3" * 64,
+    }
+    if case == "nested-report-substitution":
+        inputs["binding_report"] = {"scope": "different fixture"}
+    if case == "missing-component-pin":
+        del inputs["expected_norm_preparation_inputs_sha256"]
+    typed = tmp_path / "component-inputs.json"
+    typed_raw = b"{}" if case == "untyped-component-inputs" else wire.encode_parent_replay_value_v1(inputs)
+    typed.write_bytes(typed_raw)
+    output = tmp_path / "bound-component-inputs.json"
+    prior = b"already retained bytes\n"
+    if case == "output-exists":
+        output.write_bytes(prior)
+
+    def prepare(binding_report, *, producer_pin_profile=None, **kwargs):
+        assert case == "output-exists", "invalid transport reached the component producer"
+        assert binding_report == {"scope": "fixture"}
+        assert producer_pin_profile is None
+        assert kwargs == inputs
+        return {"binding_manifest_sha256": inputs["expected_binding_manifest_sha256"], "context_bindings": []}
+
+    monkeypatch.setattr(binding, "prepare_bound_norm_component_v2", prepare)
+    monkeypatch.setattr(sys, "argv", [
+        str(ROOT / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+        "prepare-bound-norm-component",
+        "--binding-report", str(report),
+        "--binding-report-sha256", "0" * 64 if case == "binding-report-pin" else sha256(report_raw).hexdigest(),
+        "--component-inputs", str(typed),
+        "--component-inputs-sha256", "0" * 64 if case == "component-inputs-pin" else sha256(typed_raw).hexdigest(),
+        "--output", str(output),
+    ])
+    with pytest.raises(SystemExit) as refused:
+        cli.main()
+    captured = capsys.readouterr()
+    assert refused.value.code == 1
+    assert diagnostic in captured.err
+    assert captured.out == ""
+    if case == "output-exists":
+        assert output.read_bytes() == prior
+    else:
+        assert not output.exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(
+        [report.name, typed.name] + ([output.name] if case == "output-exists" else [])
+    )
