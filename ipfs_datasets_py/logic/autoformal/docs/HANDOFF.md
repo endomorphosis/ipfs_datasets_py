@@ -1,5 +1,13 @@
 # Current handoff
 
+### Recheck upstream revision at downstream admission — 2026-12-21
+
+A bound-component caller can set `require_current_source_revision` when the retained upstream revision must remain current at the downstream assessment time. The source owner reuses the existing revision eligibility check under the original pinned review inputs. The returned component identity and bound input digest commit to the strict selection. The current source-binding trust check continues to apply when selected. Existing callers keep their separate review cutoffs.
+
+The authored controls exercised both sides of the same clock boundary. A strict request passed while the retained revision was current and refused after expiry. The default staged use continued to exercise the independent current binding. The compatibility replay reopened the exact prior producer and compared the other original fields against current regeneration.
+
+The composed local admission suite covered 11 cases. A separate public validator control verified the strict identity and commitment. A cross-preparation lineage still requires its own reviewed mapping and invalidation rules. Independent Title 10 review remains pending.
+
 ## Keep common proof-cache entries scoped to their query
 
 The common proof cache now reserves legacy formula-and-prover results for unscoped lookups. Lookups with assumptions or prover configuration use the exact CID. Invalidation accepts both public call styles, removes the selected entry from memory and eligible JSON storage, and forwards the same identity to the bound shadow. A stale peer's unrelated write preserves the deletion and leaves neighboring entries intact.

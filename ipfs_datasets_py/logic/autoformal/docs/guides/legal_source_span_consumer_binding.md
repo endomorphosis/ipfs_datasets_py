@@ -221,6 +221,15 @@ commitment. A consumer prepared with it requires the same committed input
 before dispatch and on exit. Supply a fresh preparation to change the
 selection.
 
+Set `require_current_source_revision` to the boolean `true` in
+`bound_component_inputs` when a downstream use requires the retained
+source revision to pass at the downstream assessment time. The source
+owner replays the selected revision with its original pinned review
+inputs. The strict selection is part of the bound input digest and
+the returned component identity. The current source-binding trust check
+can also apply. Omit the field to keep the existing separate review
+clocks. Use a fresh bound input selection when changing this requirement.
+
 The V5 source-bound stage and decoder preserve the selected trust package
 through transport. A continuing component or a linked replacement must
 carry a comparable source registry from the preceding positive stage.

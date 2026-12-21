@@ -31,6 +31,7 @@ from . import corpus_source_review_responses as responses
 _SELF_PATH = Path(__file__).resolve()
 _SELF_PIN = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _HISTORY_CUTOFF_BINDING_PRODUCER_SHA256 = "9d93c553273e66e8e511f91cc699eacc6744fa080aabd783ee9cde3eea611095"
+_PREVIOUS_BINDING_PRODUCER_SHA256 = "dfc9d3591cf06bc56faa694e564a66b46c9689c531abd3d6aa07be0b8c1fb4c7"
 
 PROFILE = 'signed-candidate-structured-source-binding-declarations/v1'
 OFFICIAL_PROFILE = 'signed-candidate-direct-official-source-binding-declarations/v1'
@@ -107,6 +108,12 @@ def _pins(*, official=False):
     result = history._pins(official=True) if official else history._pins()
     result[str(_SELF_PATH)] = _SELF_PIN
     return result
+
+
+def _previous_binding_pins(current_pins, profile):
+    return {**current_pins, **base._scope_producer_pins({
+        str(_SELF_PATH): _PREVIOUS_BINDING_PRODUCER_SHA256,
+    }, profile, owner_file=__file__)}
 
 
 def _limits(value):
@@ -694,15 +701,16 @@ def validate_source_bindings(report, *args, **kwargs):
         **original_pins, str(_SELF_PATH): _HISTORY_CUTOFF_BINDING_PRODUCER_SHA256,
     }, profile, owner_file=__file__)
     replay = args[1] if len(args) > 1 else kwargs['history_replay_inputs']
-    if (checked['manifest']['producer_pins'] == cutoff_pins
+    offered_pins = checked['manifest']['producer_pins']
+    single_cutoff_predecessor = (offered_pins == cutoff_pins
             and kwargs.get('binding_at_time_utc') in (None, replay['at_time_utc'])
             and 'application_at_time_utc' not in replay['genesis_inputs']
-            and all('revision_at_time_utc' not in step for step in replay['revision_steps'])):
-        # The preceding implementation evaluated binding at history time.
-        # Its producer pin changes only the binding manifest, not its groups
-        # or the replayed history. Compare every component before returning it.
+            and all('revision_at_time_utc' not in step for step in replay['revision_steps']))
+    if single_cutoff_predecessor or offered_pins == _previous_binding_pins(expected_pins, profile):
+        # These exact prior producers differ only in the binding manifest
+        # after applying their clock constraints. Compare every component.
         fields = {key: value for key, value in expected['manifest'].items() if key not in {'record_cid', 'cid_scope'}}
-        expected['manifest'] = contracts.seal_record({**fields, 'producer_pins': cutoff_pins})
+        expected['manifest'] = contracts.seal_record({**fields, 'producer_pins': offered_pins})
     for key in COMPONENTS:
         left = [checked[key]] if key.endswith('manifest') else checked[key]
         right = [expected[key]] if key.endswith('manifest') else expected[key]
@@ -1184,12 +1192,18 @@ def _validate_bound_norm_component(prepare, report, *args, expected_report_sha25
         if kwargs.setdefault('producer_pin_profile', profile) != profile:
             _fail('selected bound component producer pin profile differs from report')
     expected = prepare(*args, **kwargs)
+    expected_pins = expected['producer_pins']
+    expected_profile = base._producer_pin_profile(expected_pins, label='bound component producer')
+    if (type(report) is dict
+            and report.get('producer_pins') == _previous_binding_pins(expected_pins, expected_profile)):
+        expected['producer_pins'] = report['producer_pins']
     if not norm._same(report, expected):
         _fail('bound component preparation differs from complete current regeneration')
     return expected
 
 
-def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *, trust_observations):
+def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *, trust_observations,
+        require_current_source_revision=False):
     from . import legal_graph_review as auth
 
     replay = preparation_inputs['binding_replay_inputs']
@@ -1204,7 +1218,7 @@ def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *
         return
 
     # The exact retained history was checked at binding. Later admissions
-    # reassess the binding claims used by this component.
+    # reassess the binding claims and any explicit source-revision requirement.
     current = _current_inputs(history_replay)['adjudication_replay_inputs']['preparation']
     ordinals = {row['request_cid']: row['queue_ordinal'] for row in binding['records']}
     claims = []
@@ -1228,16 +1242,24 @@ def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *
             action=ACTION, audience=AUDIENCE, allow_original_registry=False)
         if observation['blockers']:
             _fail('current source binding trust veto: ' + ', '.join(observation['blockers']))
+    if require_current_source_revision and not same_time:
+        retained_history = {name: binding[target] for name, target in HISTORY_COMPONENTS.items()}
+        current_eligible = _retained_revision_eligibility(retained_history, history_replay, at_time_utc)
+        if any(item['request_cid'] not in current_eligible for item in checked['context_bindings']):
+            _fail('selected source revision is not current at downstream admission time')
 
 
 def _bound_component_trust_selection(value):
     fields = {'report', 'expected_report_sha256', 'preparation_inputs'}
     selection = 'current_source_binding_trust'
+    require_revision = 'require_current_source_revision'
     if (type(value) is not dict or not fields <= set(value)
-            or set(value) - fields - {selection}):
+            or set(value) - fields - {selection, require_revision}):
         _fail('complete bound component replay requires exact closed fields')
     if selection in value and type(value[selection]) is not dict:
         _fail('explicit current source binding trust mapping required')
+    if require_revision in value and type(value[require_revision]) is not bool:
+        _fail('current source revision requirement must be boolean')
     return value.get(selection)
 
 
@@ -1853,6 +1875,8 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     The admission clock must reach the independently selected history observation.
     A trust selection carried by the replay inputs is part of their commitment.
     A separate current release observation can impose an additional veto.
+    An explicit require_current_source_revision checks the retained revision
+    under its original review inputs at the same downstream assessment time.
     When every history epoch embeds its official source bytes, the detached
     inputs allow one complete source replay. A file descriptor alone cannot
     pin live content. Recheck file-backed history after downstream review.
@@ -1905,6 +1929,7 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
 
     preparation, preparation_commitment = snapshot(preparation_subject())
     current_trust, trust_commitment = snapshot(current_source_binding_trust)
+    require_revision = detached.get('require_current_source_revision', False)
     trust_observations = tuple(trust for trust in
         (_bound_component_trust_selection(detached), current_trust) if trust is not None)
     if admission_version == 'v2':
@@ -2014,8 +2039,9 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     if checked['norm_preparation_inputs_sha256'] != fingerprint(preparation['preparation_inputs']):
         _fail('bound component original norm preparation inputs differ from admission replay')
     _check_resource_operation_deadline()
+    revision_options = {'require_current_source_revision': True} if require_revision else {}
     _require_current_binding_reviews(checked, detached['preparation_inputs'], preparation['at_time_utc'],
-        trust_observations=trust_observations)
+        trust_observations=trust_observations, **revision_options)
     _check_resource_operation_deadline()
     final_opening_verified = False
     if not embedded:
@@ -2041,7 +2067,8 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
             or fingerprint(current_trust) != trust_commitment):
         _fail('current source binding trust changed during validation')
     profile = base._producer_pin_profile(checked['producer_pins'], label='bound component producer')
-    if (checked['producer_pins'] != base._scope_producer_pins(pins, profile, owner_file=__file__)
+    current_pins = base._scope_producer_pins(pins, profile, owner_file=__file__)
+    if (checked['producer_pins'] not in (current_pins, _previous_binding_pins(current_pins, profile))
             or _bound_norm_source_pins(official) != pins):
         _fail('source binding producers changed during bound component validation')
 
@@ -2049,6 +2076,8 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
         'source_history_manifest_ref', 'current_epoch_id', 'unit_bindings_sha256',
         'norm_preparation_inputs_sha256', 'norm_preparation_sha256', 'producer_pins')}
     identity['bound_component_report_sha256'] = report_sha
+    if require_revision:
+        identity['require_current_source_revision'] = True
     if reused_opening is not None:
         reused_opening.check_content()
     elif opening_projection is not None and final_opening_verified:

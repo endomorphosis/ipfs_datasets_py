@@ -1963,6 +1963,38 @@ def _lir02_prepare(owner, arguments):
     return api(**arguments)
 
 
+def test_bound_admission_reopens_previous_binding_producer(owner, lir02_complete_handoff_case):
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    owner_path = str(Path(owner.__file__).resolve())
+    previous = "dfc9d3591cf06bc56faa694e564a66b46c9689c531abd3d6aa07be0b8c1fb4c7"
+    original = arguments["binding_report"]["manifest"]
+    retained = reseal({**original, "producer_pins": {**original["producer_pins"], owner_path: previous}})
+    arguments["binding_report"]["manifest"] = retained
+    arguments["expected_binding_manifest_sha256"] = ref(retained)["sha256"]
+    report = _lir02_prepare(owner, arguments)
+    report["producer_pins"][owner_path] = previous
+
+    _, _, _, replay, _, _, handoff = _lir02_consumer_inputs(case, arguments, report)
+    identity, _ = owner.validate_bound_norm_component_for_admission_v1(
+        handoff, replay, admission_version="v2",
+    )
+    assert identity["bound_component_report_sha256"] == handoff["expected_report_sha256"]
+    assert identity["producer_pins"][owner_path] == previous
+
+
+def test_consumer_can_require_current_upstream_source_revision(owner, lir02_complete_handoff_case):
+    case = lir02_complete_handoff_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, _, _, _, options, handoff = _lir02_consumer_inputs(case, arguments, report)
+    assert consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options).receipt()["status"] == "ready"
+
+    handoff["require_current_source_revision"] = True
+    with pytest.raises(consumer.SourceSpanConsumerBindingError, match="selected source revision is not current"):
+        consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+
+
 def _lir02_consumer_inputs(case, arguments, report):
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
@@ -3545,6 +3577,43 @@ def test_downstream_admission_cannot_predate_the_retained_binding_cutoff(owner, 
     owner._require_current_binding_reviews(
         selection, retained, "2026-10-14T11:30:01Z", trust_observations=(),
     )
+
+
+def test_downstream_admission_rechecks_selected_revision_at_current_cutoff(owner, staggered_official_application):
+    cutoff = "2026-10-14T11:30:00Z"
+    data, _, history, replay, _ = staggered_official_binding_case(
+        owner, staggered_official_application, declared="2026-10-14T10:40:00Z",
+        issued="2026-10-14T10:45:00Z", revision_expiry="2026-10-14T11:00:00Z",
+    )
+    kwargs = {
+        "history_report": history,
+        "history_replay_inputs": replay,
+        "binding_registry": data["binding_registry"],
+        "binding_policy": data["binding_policy"],
+        "binding_groups": data["binding_groups"],
+        **assess_arguments(data, history),
+        "binding_at_time_utc": "2026-10-14T10:50:00Z",
+    }
+    retained = owner.assess_source_bindings(**kwargs)
+    assert owner.validate_source_bindings(retained, **kwargs) == retained
+    assert retained["manifest"]["counts"]["declared_active_answer_slots"] == 9
+    latest = owner.assess_source_bindings(**{**kwargs, "binding_at_time_utc": cutoff})
+    assert latest["history_manifest"] == retained["history_manifest"]
+    assert latest["records"][0]["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"]
+    assert latest["records"][0]["binding_blockers"] == ["selected_current_history_authority_not_current_at_binding"]
+    assert latest["manifest"]["counts"]["declared_active_answer_slots"] == 0
+
+    component = {"context_bindings": [{"request_cid": retained["records"][0]["request_cid"]}]}
+    retained_inputs = {"binding_replay_inputs": kwargs, "binding_report": retained}
+    owner._require_current_binding_reviews(component, retained_inputs, cutoff, trust_observations=())
+    owner._require_current_binding_reviews(
+        component, retained_inputs, "2026-10-14T10:55:00Z", trust_observations=(),
+        require_current_source_revision=True,
+    )
+    with pytest.raises(contracts.CorpusContractError, match="selected source revision is not current"):
+        owner._require_current_binding_reviews(
+            component, retained_inputs, cutoff, trust_observations=(), require_current_source_revision=True,
+        )
 
 
 def test_official_binding_reopens_exact_immediate_predecessor_same_clock_report(
