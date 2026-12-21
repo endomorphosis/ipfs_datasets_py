@@ -54,6 +54,25 @@ _POSTPOSED_EXCLUSIVE_SCOPE_CUE = re.compile(
 )
 _NECESSITY_TAIL = r"\b(?:(?:and|but)\s+)?(?:not\s+)?only\s+then\b"
 _PROVISO_SEPARATOR = r"(?:\s*,\s*|\s+)"
+_CIVIL_MONTH = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+)
+_CIVIL_DAY_YEAR = r"[0-9]{1,2}(?:,\s*|\s+)[0-9]{4}"
+_CIVIL_DATE = rf"(?:[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}|{_CIVIL_MONTH}\.?\s+{_CIVIL_DAY_YEAR})"
+_NOMINAL_EVENT_OF = (
+    r"(?:the\s+)?(?:receipt|approval|delivery|filing|issuance|publication|completion|expiration)\s+of"
+)
+_EFFECTIVE_ONSET = rf"(?=\s+(?:{_CIVIL_DATE}|{_NOMINAL_EVENT_OF}|(?:the\s+)?effective\s+date)\b)"
+_EFFECTIVE_SCOPE_HEAD = (
+    rf"(?:effective\s+(?:as\s+of|from|through|on{_EFFECTIVE_ONSET})"
+    rf"|with\s+effect\s+(?:as\s+of|from|(?:on|upon){_EFFECTIVE_ONSET}))"
+)
+_DOTTED_EFFECTIVE_MONTH = re.compile(
+    rf"\b(?:{_EFFECTIVE_SCOPE_HEAD}|effective)\s+(?:the\s+date\s+of\s+)?"
+    rf"{_CIVIL_MONTH}\.(?=\s+{_CIVIL_DAY_YEAR}(?!\w))",
+    re.IGNORECASE,
+)
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:{_EXCLUSIVE_OPERATOR}\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
     rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
@@ -264,6 +283,11 @@ def _opaque_quoted_view(source: str) -> str:
         return source
     quoted = _quoted_mask(source, include_unclosed=False)
     return "".join("\ufffc" if inside else char for char, inside in zip(source, quoted))
+
+
+def has_effective_scope(source: str) -> bool:
+    """Detect an explicit unquoted applicability cue in the rendered rule."""
+    return re.search(rf"\b{_EFFECTIVE_SCOPE_HEAD}\b(?=\s+\S)", _opaque_quoted_view(source), re.I) is not None
 
 
 def punctuated_exception_head_spans(source: str) -> tuple[tuple[int, int], ...]:
@@ -1124,13 +1148,9 @@ def fronted_case_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
     return tuple(scopes)
 
 
-_NOMINAL_EVENT_OF = (
-    r"(?:the\s+)?(?:receipt|approval|delivery|filing|issuance|publication|completion|expiration)\s+of"
-)
-
 _TEMPORAL_PERIOD_HEAD = (
     r"(?:during|while|pending|at\s+the\s+time\s+of|"
-    rf"(?:on|upon|following)\s+{_NOMINAL_EVENT_OF}|"
+    rf"(?:on|upon|following)\s+{_NOMINAL_EVENT_OF}|{_EFFECTIVE_SCOPE_HEAD}|"
     r"(?:immediately\s+)?(?:after|before)|until|as\s+soon\s+as|once)\b"
 )
 FRONTED_TEMPORAL_PERIOD_UNREPRESENTED = "unrepresented_fronted_temporal_period"
@@ -1167,15 +1187,14 @@ def fronted_temporal_duty(
 
 
 _DATE_COMMENCEMENT = r"(?:beginning|commencing|starting)(?:\s+(?:on|from))?"
-_CIVIL_DATE = (
-    r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|"
-    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
-    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"
-    r"[0-9]{1,2}(?:,\s*|\s+)[0-9]{4})"
-)
+def effective_date_boundary_view(source: str) -> str:
+    """Keep a dotted effective date attached without changing source offsets."""
+    return _DOTTED_EFFECTIVE_MONTH.sub(lambda match: match.group()[:-1] + " ", source)
+
+
 _FRONTED_CIVIL_DATE = re.compile(
     r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*(?:(?:and|but)[^\S\r\n]+)?"
-    rf"(?P<cue>(?P<effective>effective(?:\s+(?:as\s+of|from|through|on|{_DATE_COMMENCEMENT}))?)|"
+    rf"(?P<cue>(?P<effective>{_EFFECTIVE_SCOPE_HEAD}|effective(?:\s+{_DATE_COMMENCEMENT})?)|"
     rf"{_DATE_COMMENCEMENT}|(?:on\s+or\s+)?(?:before|after)|as\s+of|from(?:\s+and\s+after)?|on|through|until)\s+"
     r"(?:the\s+date\s+of\s+)?"
     rf"(?P<date_scope>{_CIVIL_DATE}(?:\s+(?:through|until|to)\s+{_CIVIL_DATE})?"
@@ -1189,10 +1208,10 @@ def unresolved_fronted_temporal_modal_spans(
 ) -> tuple[tuple[int, int], ...] | None:
     """Locate fronted temporal claims the selected flat projection cannot preserve."""
     period_cue = re.search(rf"\b{_TEMPORAL_PERIOD_HEAD}", source, re.I)
-    if periods_only and not period_cue:
-        return ()
     dates = tuple(_FRONTED_CIVIL_DATE.finditer(source))
     if not (dates or period_cue):
+        return ()
+    if periods_only and not period_cue and not any(cue["effective"] is not None for cue in dates):
         return ()
 
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
@@ -1234,7 +1253,9 @@ def unresolved_fronted_temporal_modal_spans(
             if (operative is not None and operative.start("modal") in top_level
                     and raw[operative.end():end].strip()):
                 dated_starts.add(start)
-                if periods_only:
+                # An effective date governs the rule's applicability. It
+                # cannot be justified by a correctly represented act deadline.
+                if periods_only and cue["effective"] is None:
                     continue
                 scope = (sentence_start + start, sentence_start + end)
                 if (cue["effective"] is None and preserves_civil_date is not None
@@ -1285,6 +1306,7 @@ def unresolved_fronted_temporal_modal_spans(
 _POSTPOSED_TEMPORAL_PERIOD = re.compile(
     r"\b(?:(?:as\s+soon\s+as|during|until|while)\b(?=\s+\S)"
     r"|once\b(?=\s+\w|\s*(?:[,;.!?]|\Z))"
+    rf"|{_EFFECTIVE_SCOPE_HEAD}\b(?=\s+\S)"
     rf"|(?P<event>(?:before|after)\s+(?:{_NOMINAL_EVENT_OF}"
     r"|filing|signing|receiving|issuing|publishing)"
     rf"|(?:upon|following)\s+{_NOMINAL_EVENT_OF}"

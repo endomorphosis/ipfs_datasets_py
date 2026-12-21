@@ -26,6 +26,7 @@ from ipfs_datasets_py.logic.deontic.ir import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DEADLINE_QUANTITY_PATTERN,
     FRONTED_CASE_SCOPE_UNREPRESENTED,
+    effective_date_boundary_view,
     fronted_case_duty_start,
     fronted_temporal_duty,
     DURATION_UNIT as _DURATION_UNIT,
@@ -1560,7 +1561,7 @@ def _legal_sentence_spans(text: str) -> List[tuple[str, int, int]]:
     view, boundaries = _normalized_legal_source_view(text)
     sentences = []
     start = 0
-    syntax = subject_exception_boundary_view(_opaque_quoted_view(view))
+    syntax = effective_date_boundary_view(subject_exception_boundary_view(_opaque_quoted_view(view)))
     stops = [match.span() for match in _SENTENCE_SPLIT_RE.finditer(syntax)]
     stops.append((len(view), len(view)))
     for end, next_start in stops:

@@ -502,7 +502,10 @@ class EvaluationObservation:
         if status == METRIC_STATUS_MEASURED:
             if denominator < 1 or self.value is None or reason:
                 raise IREvaluationSuiteError("measured observation requires only value and denominator")
-            object.__setattr__(self, "value", _finite(self.value, "value"))
+            value = _finite(self.value, "value")
+            if IR_EVALUATION_METRIC_CATALOG[self.metric_id].unit == "rate" and not 0 <= value <= 1:
+                raise IREvaluationSuiteError(f"{self.metric_id} rate must be between 0 and 1")
+            object.__setattr__(self, "value", value)
         elif self.value is not None or not reason:
             raise IREvaluationSuiteError("unsupported observation requires an explicit reason")
         object.__setattr__(self, "status", status)

@@ -2682,6 +2682,122 @@ def test_complete_fronted_effective_dates_cannot_become_unconditional_permission
         assert source[issue.start:issue.end] == restricted
 
 
+@pytest.mark.parametrize(("lead", "placement"), [
+    ("with effect from 2030-01-01", "front"),
+    ("with effect as of June 1, 2030", "front"),
+    ("with effect on 2030-01-01", "front"),
+    ("with effect from 2030-01-01", "tail"),
+    ("with effect on 2030-01-01", "tail"),
+    ("effective from 2030-01-01", "tail"),
+])
+def test_commencement_scope_does_not_supply_an_unconditional_permission(lead, placement):
+    restricted = (
+        f"{lead.capitalize()}, the agency may issue permit" if placement == "front"
+        else f"The agency may issue permit {lead}"
+    )
+    independent = "The clerk must retain record"
+    source = f"Résumé. {restricted}. {independent}."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("issue", "retain"),
+        objects=("permit", f"permit {lead}", "record"), qualifiers=(),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {independent}
+    assert any(
+        issue.code in {
+            "source.unrepresented_fronted_temporal_modal_scope",
+            "typed_deontic.unrepresented_postposed_temporal_period",
+        }
+        and source[issue.start:issue.end] == restricted
+        for issue in partial.unsupported_semantics
+    )
+
+
+@pytest.mark.parametrize(("lead", "placement"), [
+    ("With effect from 2030-01-01", "front"),
+    ("Effective as of Jan. 1, 2030", "front"),
+    ("With effect upon publication of the order", "front"),
+    ("With effect on publication of the order", "front"),
+    ("with effect from 2030-01-01", "tail"),
+    ("effective from 2030-01-01", "tail"),
+])
+@pytest.mark.parametrize("saved", [False, True], ids=["fresh", "saved"])
+def test_commencement_scope_blocks_proof_readiness(lead, placement, saved):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = (
+        f"{lead}, the agency must file notice." if placement == "front"
+        else f"The agency must file notice {lead}."
+    )
+    element, = extract_normative_elements(source)
+    assert element["text"] == source.removesuffix(".")
+    marker = (
+        "unrepresented_fronted_temporal_period" if placement == "front"
+        else "unrepresented_postposed_temporal_period"
+    )
+    if saved:
+        element.update(parser_warnings=[], promotable_to_theorem=True)
+    else:
+        assert marker in element["parser_warnings"]
+        assert not element["promotable_to_theorem"]
+    norm = LegalNormIR.from_parser_element(element)
+    assert not norm.proof_ready
+    record = build_deontic_formula_record_from_ir(norm)
+    assert not record["proof_ready"] and marker in record["blockers"]
+
+
+@pytest.mark.parametrize("clause", [
+    "with effect from 2030-01-01",
+    "with effect upon publication of the order",
+    "effective from 2030-01-01",
+])
+def test_source_withheld_renderer_cannot_hide_commencement_in_an_object(clause):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    decompiler = SourceWithheldCanonicalDecompiler()
+    for object_atom, status in (
+        (f"notice {clause}", OperationStatus.ABSTAINED),
+        (f'notice titled "{clause}"', OperationStatus.SUCCESS),
+    ):
+        rule = CanonicalRule("P", "agency", "issue", object_atom)
+        result = decompiler.decompile(DecompilerRequest(
+            CanonicalRoundTripIR((rule,)), request_id="opaque-commencement",
+        ))
+        assert result.status is status
+        if status is OperationStatus.SUCCESS:
+            assert f'"{clause}"' in result.text
+        else:
+            assert result.text is None
+
+
+def test_impact_on_legal_rights_is_not_a_commencement_clause():
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    object_atom = "decisions with effect on legal rights"
+    source = f"The agency must document {object_atom}."
+    rule = CanonicalRule("O", "the_agency", "document", object_atom)
+    vocabulary = _vocabulary(actors=("the_agency",), actions=("document",), objects=(object_atom,))
+    compiled = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert compiled.status is OperationStatus.SUCCESS
+    assert compiled.canonical_ir.rules == (rule,)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(
+        CanonicalRoundTripIR((rule,)), request_id="legal-impact",
+    ))
+    assert rendered.status is OperationStatus.SUCCESS and rendered.text == source
+    element, = extract_normative_elements(source)
+    assert LegalNormIR.from_parser_element(element).proof_ready
+
+
 @pytest.mark.parametrize("lead, separator", [
     ("In the case of an emergency", ". "),
     ("In a case in which records are sealed", ". "),

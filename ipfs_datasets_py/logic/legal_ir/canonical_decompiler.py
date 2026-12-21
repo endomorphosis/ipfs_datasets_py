@@ -54,6 +54,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     _opaque_quoted_view,
     _quoted_mask,
     _unrepresented_actor_coordination,
+    has_effective_scope,
     punctuated_exception_head_spans,
     unresolved_duration_spans,
     unresolved_modal_disjunction_spans,
@@ -544,6 +545,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     sentence = " ".join(surface for _, surface in parts)
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
+    if has_effective_scope(sentence):
+        raise _UnsupportedQualifierSurface(
+            "temporal", "effective_scope",
+            message="The flat canonical rule cannot preserve an effective-date scope.",
+        )
     modifiers = unresolved_duration_spans(sentence, typed_temporal_text=temporal_surface)
     if modifiers:
         reason = modifiers[0][2]

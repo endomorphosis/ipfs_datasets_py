@@ -1906,8 +1906,14 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
 
 
 @pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
-@pytest.mark.parametrize("source_form", ("structured", "legacy_interval"))
-@pytest.mark.parametrize("selection", ("exact", "different_version", "different_interval"))
+@pytest.mark.parametrize(("source_form", "selection"), [
+    *((form, selection) for form in ("structured", "legacy_interval")
+      for selection in ("exact", "different_version", "different_interval")),
+    ("legacy_interval", "reversed"),
+    ("legacy_interval", "empty"),
+    ("legacy_interval", "nonnumeric"),
+    ("legacy_interval", "empty_label"),
+])
 def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, source_form, selection):
     from dataclasses import replace
 
@@ -1929,10 +1935,21 @@ def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, sou
     encoded_version = CID.decode(version).encode("base58btc")
     assert encoded_version != version and CID.decode(encoded_version) == CID.decode(version)
 
-    identity = splits.LegalIRSourceSpanIdentity(encoded_version, start, end)
+    legacy_suffixes = {
+        "reversed": f"{end}:{start}",
+        "empty": f"{start}:{start}",
+        "nonnumeric": f"unlocated:{end}",
+        "empty_label": "",
+    }
+    if selection in legacy_suffixes:
+        key = f"{encoded_version}:{legacy_suffixes[selection]}"
+        identity = None
+    else:
+        identity = splits.LegalIRSourceSpanIdentity(encoded_version, start, end)
+        key = identity.legacy_key
     original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
     offered = replace(original, examples=tuple(
-        replace(example, source_span_key=identity.legacy_key,
+        replace(example, source_span_key=key,
                 source_span_identity=identity if source_form == "structured" else None)
         if example.sample_id == row["id"] else example
         for example in original.examples

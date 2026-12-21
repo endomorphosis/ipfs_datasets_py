@@ -11,6 +11,8 @@ from benchmarks.semantic_roundtrip.ir_evaluation_suite import (
     METRIC_STATUS_UNSUPPORTED,
     N1_TOKEN_CROSS_ENTROPY,
     N2_LATENT_SEPARATION,
+    N3_RETRIEVAL_RECALL,
+    N4_STRUCTURAL_EQUIVALENCE,
     N5_SEMANTIC_EQUIVALENCE,
     N6_PROOF_REPLAY_RATE,
     N7_READABILITY_SCORE,
@@ -313,6 +315,44 @@ def test_complete_proof_receipts_do_not_clear_source_exception_regression(keeps_
     assert gate.block_reasons == (() if keeps_exception else (
         "compiler:semantic_equivalence:semantic_noninferiority_failed",
     ))
+
+
+@pytest.mark.parametrize("metric", [
+    N3_RETRIEVAL_RECALL,
+    N4_STRUCTURAL_EQUIVALENCE,
+    N5_SEMANTIC_EQUIVALENCE,
+    N6_PROOF_REPLAY_RATE,
+    N8_OOD_ACCEPTANCE,
+])
+@pytest.mark.parametrize("invalid", [-0.01, 1.25], ids=("negative", "over-one"))
+def test_impossible_saved_rate_does_not_reach_paired_evaluation(metric, invalid) -> None:
+    rows = _paired(metric, 1.0, 1.0)
+    rows[-1] = {
+        "candidate_id": "candidate",
+        "sample_id": "case-4",
+        "surface": COMPILER_SURFACE,
+        "metric_id": metric,
+        "value": invalid,
+        "denominator": 5,
+    }
+    with pytest.raises(IREvaluationSuiteError, match="rate must be between 0 and 1"):
+        IREvaluationSuite(config=_config(metric)).evaluate(
+            rows, baseline_id="baseline", candidate_ids=("candidate",),
+        )
+
+
+def test_saved_rate_endpoints_and_larger_cross_entropy_keep_their_units() -> None:
+    tokenizer = TokenizerIdentity("canonical", "1", "vocab", "norm", "special")
+    rows = _paired(N5_SEMANTIC_EQUIVALENCE, 0.0, 1.0)
+    rows.extend(_paired(N1_TOKEN_CROSS_ENTROPY, 2.5, 1.8, tokenizer=(tokenizer, tokenizer)))
+    report = IREvaluationSuite(config=_config(N5_SEMANTIC_EQUIVALENCE, N1_TOKEN_CROSS_ENTROPY)).evaluate(
+        rows, baseline_id="baseline", candidate_ids=("candidate",),
+    )
+    semantic = report.comparison("candidate", COMPILER_SURFACE, N5_SEMANTIC_EQUIVALENCE)
+    cross_entropy = report.comparison("candidate", COMPILER_SURFACE, N1_TOKEN_CROSS_ENTROPY)
+    assert semantic.candidate_minus_baseline == 1.0
+    assert cross_entropy.candidate_minus_baseline == pytest.approx(-0.7)
+    assert report.promotion_gates["candidate"].accepted is True
 
 
 def test_duplicate_case_metric_evidence_is_rejected_before_bootstrap() -> None:

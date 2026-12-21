@@ -186,39 +186,45 @@ def _check_split_example_source(example, source_text, metadata, *, reviewed=Fals
     _require(example.content_hash == content_hash, mismatch + " from split manifest example")
 
 
-def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
-    """Bind explicit source versions without inferring coordinates from a span label."""
-    identity = example.source_span_identity
-    if identity is not None:
-        version = identity.document_id
-        interval = identity.interval
-        if version in admitted_versions:
-            return version == occurrence[0] and (interval is None or interval == occurrence)
-    else:
-        version, separator, suffix = example.source_span_key.partition(":")
-        if version in admitted_versions:
-            if version != occurrence[0]:
-                return False
-            if separator and (not suffix or ":" in suffix):
-                return splits._source_interval(example.source_span_key) == occurrence
-            return True
-        interval = splits._source_interval(example.source_span_key)
-        if interval is not None:
-            version = interval[0]
-        elif ":" in suffix:
-            return True
+def _reviewed_split_source_version(document_id):
     from multiformats import CID
 
     from ipfs_datasets_py.logic.autoformal import corpus_contracts
 
     try:
-        # A source-version CID can have another multibase spelling. Compare
-        # the canonical identity without changing the retained split record.
-        canonical = CID.decode(version).encode("base32")
+        canonical = CID.decode(document_id).encode("base32")
         corpus_contracts.require_cid(canonical, "split source version", codecs=("dag-json",))
     except (ValueError, KeyError, IndexError):
-        return True
-    return canonical == occurrence[0] and (interval is None or interval[1:] == occurrence[1:])
+        return None
+    return canonical
+
+
+def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
+    """Bind explicit source versions without inferring coordinates from a span label."""
+    identity = example.source_span_identity
+    if identity is None:
+        version, separator, suffix = example.source_span_key.partition(":")
+    else:
+        version = identity.document_id
+    canonical = version if version in admitted_versions else _reviewed_split_source_version(version)
+    if identity is not None:
+        interval = identity.interval
+    else:
+        if canonical in admitted_versions:
+            # An alternate spelling of a known source version has the same
+            # legacy range rules as its canonical spelling.
+            if canonical != occurrence[0]:
+                return False
+            if separator and (not suffix or ":" in suffix):
+                return splits._source_interval(example.source_span_key) == (version, *occurrence[1:])
+            return True
+        interval = splits._source_interval(example.source_span_key)
+        if interval is not None and interval[0] != version:
+            canonical = _reviewed_split_source_version(interval[0])
+        elif interval is None and ":" in suffix:
+            return True
+    return canonical is None or (canonical == occurrence[0]
+                                  and (interval is None or interval[1:] == occurrence[1:]))
 
 
 @dataclass(frozen=True, slots=True, init=False)

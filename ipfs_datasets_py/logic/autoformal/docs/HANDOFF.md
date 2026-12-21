@@ -1,5 +1,17 @@
 # Current handoff
 
+### Effective-date scope and benchmark rate validity
+
+The flat compiler and proof-readiness checks keep explicit effective-date and commencement clauses attached to the governed norm. Both fresh extraction and saved-record reconstruction withhold proof readiness when the flat predicate cannot express applicability. Dotted months in effective dates keep their full source span. The source-withheld renderer refuses to hide commencement in an opaque object. Quoted literals and ordinary impact wording such as “with effect on legal rights” retain their meaning. Independent rules survive explicit partial compilation with their own source ranges.
+
+Benchmark observations declared as rates must be between zero and one before aggregation or promotion. The prior evaluator accepted a saved semantic-equivalence rate of 1.25. Unknown observations, zero and one, and non-rate measures such as cross-entropy retain their behavior.
+
+Twenty-one targeted regressions reproduced on the proof and source baseline. The full local codec checks passed 2,158 cases, the local parser and proof preparation checks passed 347, and the independently staged bridge case passed. All 25 benchmark cases passed. These are local software controls on fictional inputs.
+
+### Canonical source-version identity in reviewed range checks
+
+Legacy split labels that name the same admitted source version now receive the same range validation regardless of supported CID spelling. The signed fictional baseline accepted reversed, empty, and malformed ranges for the alternate encoding on both TRAIN and held-out routes. These ranges now fail before dispatch. Structured named spans and unrelated opaque grouping keys retain their behavior. All 62 selected local checks passed.
+
 ### Recover a constitutional or conditional reading from its first-order formula
 
 See [the first-order bridge and inverse checks](guides/uscode_source_coordinates.md#move-between-a-rule-and-its-first-order-representation). The conditional compiler used to lower a prohibition and a duty to refrain to the same term. Their truth agrees under the given ideal-history semantics, yet a reverse translator could only guess which construction the editor selected. The two forms now have separate derivations. The new inverse recovers the reading after both the source words and object arguments have been removed. The TC1 inverse checks the actual words separately.
