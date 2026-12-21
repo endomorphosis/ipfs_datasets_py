@@ -120,18 +120,40 @@ private def visible (piece : Text) : Option Text := do
         "strong","/strong","em","/em"] then none
   else (fields.drop 1).head?
 
-private def entity (x : Text) : Option Text :=
-  if (w "nbsp;").isPrefixOf x then some ([32] ++ x.drop 5) else none
+private def entity (space x : Text) : Option Text :=
+  if (w "nbsp;").isPrefixOf x then some (space ++ x.drop 5) else none
 
-def project (raw : Text) : Option Text := do
+private def inlineText (space raw : Text) : Option Text := do
   if raw.length > 4096 || raw.head? != some 60 then none else
     let portions ← ((raw.splitOn 60).drop 1).mapM visible
     let runs := portions.flatten.splitOn 38
     let first ← runs.head?
-    let rest ← (runs.drop 1).mapM entity
-    let text := words (((first ++ rest.flatten).splitOn 32).filter (!·.isEmpty))
-    if text.isEmpty || !text.all (fun c => 32 ≤ c && c < 256 && c != 127) then none
-    else some text
+    let rest ← (runs.drop 1).mapM (entity space)
+    return first ++ rest.flatten
+
+def project (raw : Text) : Option Text := do
+  let parts ← inlineText [32] raw
+  let text := words ((parts.splitOn 32).filter (!·.isEmpty))
+  if text.isEmpty || !text.all (fun c => 32 ≤ c && c < 256 && c != 127) then none
+  else some text
+
+/-- Recover the rendition used for byte offsets in the proposal register.
+    Preserve spaces at both ends and the two-byte nonbreaking space.
+    This profile covers the pinned paragraph lines only. -/
+def rendered (raw : Text) : Option Text := do
+  let _ ← project raw
+  inlineText [194,160] raw
+
+theorem rendered_requires_projection {raw text : Text} (h : rendered raw = some text) :
+    ∃ s, project raw = some s := by
+  cases eq : project raw with
+  | none => unfold rendered at h; rw [eq] at h; cases h
+  | some s => exact ⟨s,rfl⟩
+
+#guard rendered (w "<p>  some <em>words</em>&nbsp;here  </p>") ==
+  some (w "  some words" ++ [194,160] ++ w "here  ")
+#guard (rendered (w "<p>   </p>")).isNone
+#guard (rendered (w "<p>bad &amp; text</p>")).isNone
 
 def Slot.accept (slot : Slot) (raw t : Text) : Bool :=
   let h2 := (w "<h2").isPrefixOf raw && (w "</h2>").isSuffixOf raw

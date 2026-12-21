@@ -104,4 +104,71 @@ theorem keeps_bearer_relative {R : Type} (src : R) (r : Rule) :
   rw [retains_rule]
   rfl
 
+/- These are the four logical fields of a CR1 record. The transcript
+   reader and the independent controlled prose reader share this wire. -/
+/-- The wire uses ASCII identifiers and reserved separators. Work on
+    UTF-8 octets so non-ASCII code points cannot be treated as letters. -/
+def octets (s : String) : List Nat := s.toUTF8.data.toList.map UInt8.toNat
+
+def tokenOK (k : String) : Bool :=
+  let b := octets k
+  !b.isEmpty && b.all (fun n => n ≤ 127 && (Char.ofNat n).isAlphanum)
+
+def joinFields (sep : Char) (xs : List String) : String :=
+  String.ofList ((List.intercalate [sep.toNat] (xs.map octets)).map Char.ofNat)
+
+def splitFields (s : String) : List String :=
+  ((octets s).splitOn 32).map fun word => String.ofList (word.map Char.ofNat)
+
+def number (s : String) : Option Nat := do
+  let digits := octets s
+  guard (!digits.isEmpty && digits.all (fun n => 48 ≤ n && n ≤ 57))
+  return digits.foldl (fun acc n => acc * 10 + (n - 48)) 0
+
+private def mode : Conditions.Bound → String
+  | .below => "lt"
+  | .atMost => "le"
+  | .exactly => "eq"
+  | .atLeast => "ge"
+  | .above => "gt"
+
+private def tag : DCEC.Position → String
+  | .right => "right"
+  | .liberty => "liberty"
+  | .power => "power"
+  | .immunity => "immunity"
+  | .supererogation => "supererogation"
+
+def forceWord : Provision.Force → String
+  | .constitutive => "status"
+  | .purpose => "purpose"
+  | .construction => "construction"
+  | .norm .obligation => "duty"
+  | .norm .forbidden => "bar"
+  | .norm .permission => "permit"
+  | .position p => tag p
+  | .lacks p => joinFields ':' ["no",tag p]
+
+private def opString : Op → String
+  | .top => "1"
+  | .item (.fact k) => joinFields ':' ["p",k]
+  | .item (.quantity k b n) => joinFields ':' ["q",k,mode b,toString n]
+  | .item (.share x y b n d) => joinFields ':' ["s",x,y,mode b,toString n,toString d]
+  | .conjoin => "&"
+  | .choose => "|"
+  | .deny => "!"
+
+private def validOp : Op → Bool
+  | .item (.fact k) => tokenOK k
+  | .item (.quantity k _ _) => tokenOK k
+  | .item (.share x y _ n d) => tokenOK x && tokenOK y && x != y && 0 < d && n ≤ d
+  | .top | .conjoin | .choose | .deny => true
+
+def ruleFields (r : Rule) : Option (List String) := do
+  let t := encode r
+  guard (decode t == some r && tokenOK t.bearer && t.condition.all validOp && t.body.all validOp)
+  guard (t.body != [.top])
+  return [t.bearer,joinFields ' ' (t.condition.map opString),
+    forceWord t.modality,joinFields ' ' (t.body.map opString)]
+
 end IPFSLogic.ProvisionTape
