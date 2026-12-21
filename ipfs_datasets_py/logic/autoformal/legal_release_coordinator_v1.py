@@ -539,6 +539,11 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                     selected = (row["legal_id"] in selected_ids
                                 or (type(payload_id) is str and payload_id in selected_ids))
                     published = reviewed_version == 4 and not publication_fields.isdisjoint(body)
+                    # A compact legacy row can omit the pin. Any explicit pin
+                    # still has to match the release advertised by this package.
+                    if selected or published or "release_point" in body:
+                        _need(body.get("release_point") == manifest["release_point"],
+                              error + ": release point differs from the selected manifest")
                     if not (selected or published):
                         continue
                     try:
@@ -558,8 +563,6 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                         if reviewed_source_packages is not None and body.get("package_id") is not None:
                             _need(body["package_id"] == reviewed_source_packages[key],
                                   error + ": published row source package ID differs from the reviewed source")
-                    _need(body.get("release_point") == manifest["release_point"],
-                          error + ": release point differs from the selected manifest")
                     # Validate provenance even for full legacy rows without a
                     # schema tag. Statutory matches require the versioned form.
                     if published or statutory_v4:

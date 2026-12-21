@@ -1286,7 +1286,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
         corpus_rows.append(dict(corpus_rows[0], entry_cid=cid("duplicate-fictional-viewer-entry")))
     elif packaged_corpus_variant in (
         "unselected-addition", "unselected-admitted", "unselected-quarantined",
-        "unselected-duplicate-entry-cid",
+        "unselected-duplicate-entry-cid", "unselected-legacy-foreign-release",
+        "unselected-legacy-omitted-release",
     ) or (
         packaged_corpus_variant is not None and packaged_corpus_variant.startswith("unselected-published-")
     ):
@@ -1303,6 +1304,10 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 row["admission_status"] = "admitted"
         elif packaged_corpus_variant == "unselected-quarantined":
             corpus_rows[-1]["admission_status"] = "quarantined"
+        elif packaged_corpus_variant == "unselected-legacy-foreign-release":
+            corpus_rows[-1]["release_point"] = "us/pl/117/263"
+        elif packaged_corpus_variant == "unselected-legacy-omitted-release":
+            del corpus_rows[-1]["release_point"]
         elif packaged_corpus_variant.startswith("unselected-published-"):
             from ipfs_datasets_py.processors.legal_data.uscode_release_schema import SCHEMA_VERSION
 
@@ -7415,6 +7420,27 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
     context = control["preparation"].to_dict()["physical_context"]
     assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 3
     assert context["native_execution_performed"] is context["release_ready"] is False
+
+
+@pytest.mark.parametrize(("variant", "accepted"), [
+    ("unselected-addition", True),
+    ("unselected-legacy-omitted-release", True),
+    ("unselected-legacy-foreign-release", False),
+])
+def test_physical_v4_binds_explicit_unselected_legacy_release_point(
+    physical_closure_material_v3, variant, accepted,
+):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = reviewed_physical_whole_norm_control_v2(
+        physical_closure_material_v3, packaged_corpus_variant=variant, derive_realization=False)
+    raw, pin = packet["physical_request_raw"], packet["physical_request_sha256"]
+    if accepted:
+        assert_release_v3_byte_authority_only(
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin))
+    else:
+        with pytest.raises(release.ReleaseCoordinatorError, match="release point differs from the selected manifest"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
 
 
 @pytest.mark.parametrize(("variant", "message"), [

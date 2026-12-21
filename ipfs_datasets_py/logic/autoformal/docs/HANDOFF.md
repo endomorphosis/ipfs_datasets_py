@@ -1,5 +1,19 @@
 # Current handoff
 
+### Validate explicit viewer release points across the package
+
+The physical release validator now checks the release point on every viewer
+corpus row that supplies one, including compact legacy rows outside the
+selected source set. Compact legacy rows may still omit the release point.
+The existing requirements for selected and published rows continue to apply.
+
+An authored V4 package with a conflicting explicit row passed on the previous
+revision. It now fails at the release-point check. Twelve direct-owner
+local cases passed, including compact omission, matching release points,
+unselected published rows, and ambiguous entry identifiers. The broader
+CLI selection encountered missing script imports in the restricted test
+harness. The qualified fixtures checked physical package consistency.
+
 ### Keep benchmark references, decoder controls, and native test reporting aligned
 
 External benchmark packets now resolve a populated reference alias when its
