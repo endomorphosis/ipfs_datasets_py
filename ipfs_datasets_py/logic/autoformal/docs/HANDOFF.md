@@ -1,5 +1,19 @@
 # Current handoff
 
+## Replay provision evidence in Lean
+
+[Evaluate conditions with incomplete evidence](guides/uscode_source_coordinates.md#evaluate-conditions-with-incomplete-evidence)
+reuses the paired reader. Positive Datalog and the direct interpreter
+agreed on 4,920 guard and content evaluations over six fictional records.
+The TLA specification allows idle steps. Its progress assumption and
+the F-logic role and effective-rule premises remain explicit. Independent
+interpretation and evidence review are pending.
+
+The installed test now requests the source files in pages when the full
+roster exceeds the per-request file limit. Each run includes the changed
+input. Check the union of the observed source files against the roster
+and retain only one result per declaration.
+
 ## Check Constitution proposals in both directions
 
 [Reconstruct a provision from two formulas](guides/uscode_source_coordinates.md#reconstruct-a-provision-from-two-formulas)
