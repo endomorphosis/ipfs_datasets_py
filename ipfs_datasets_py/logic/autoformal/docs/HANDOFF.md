@@ -1,5 +1,11 @@
 # Current handoff
 
+## Recheck proof-feedback custody at the update boundary
+
+The auxiliary trainer rechecks selected samples, proof integrity, reviewed replay commitments and target identity after caller lookups. It stops the prepared batch if the current version pin changed. The primary trainer verifies the target and evidence inside the existing transaction before committing either head update or recording applied IDs. Supported controls keep unchanged targets and content-equivalent training samples eligible. These checks cover synchronous mutations observed through lookup and mapping materialization.
+
+All 855 selected local CPU tests passed. The archived broad proof-head suite failed five older expectations on both the published baseline and the initial successor. The updated fixtures preserve ambiguous reconstruction-failure records and require zero training updates from them. This cohort covers CPU software fixtures. CUDA numerical, Native proof and statutory qualification remain separate.
+
 ## Preserve held-out families, governing carriers, and citation ranges
 
 Proof-feedback ablations compare source copying and symbolic validity in the same family and repeat. A missing observation, changed sample count or regression beyond the existing tolerance blocks approval even when the aggregate is unchanged. The update gate also checks archived report observations without rewriting their original forms.

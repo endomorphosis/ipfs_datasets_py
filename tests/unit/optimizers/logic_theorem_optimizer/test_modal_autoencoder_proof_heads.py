@@ -239,18 +239,20 @@ def test_trusted_version_matched_feedback_trains_every_head_and_reports_family_m
     )
 
     assert report["status"] == "applied"
-    assert report["applied_count"] == 3
+    assert report["applied_count"] == 2
+    assert report["skipped_untrusted_count"] == 1
+    assert set(autoencoder.state.applied_proof_feedback_ids) == {positive.record_id, contract_failure.record_id}
     assert report["proof_feedback_version_fingerprint"] == versions.fingerprint
     assert set(report["head_update_counts"]) == set(PROOF_AUXILIARY_HEAD_NAMES)
-    assert all(value == 3 for value in report["head_update_counts"].values())
-    assert report["record_count"] == 3
+    assert all(value == 2 for value in report["head_update_counts"].values())
+    assert report["record_count"] == 2
     assert report["loss"] >= 0.0
     assert report["calibration_error"] >= 0.0
     assert report["coverage"] == pytest.approx(1.0)
     assert report["abstention_rate"] == pytest.approx(0.0)
     assert set(report["by_legal_ir_family"]) == {"deontic"}
     family = report["by_legal_ir_family"]["deontic"]
-    assert family["record_count"] == 3
+    assert family["record_count"] == 2
     assert set(family["heads"]) == set(PROOF_AUXILIARY_HEAD_NAMES)
     assert report["per_family_loss"]["deontic"] == family["loss"]
     assert report["calibration_by_family"]["deontic"] == family["calibration_error"]
@@ -267,7 +269,6 @@ def test_trusted_version_matched_feedback_trains_every_head_and_reports_family_m
     )
     assert set(prediction["heads"]["reconstruction_success"]["probabilities"]) == {
         "success",
-        "failure",
         "not_attempted",
     }
 
@@ -502,10 +503,14 @@ def test_negative_proof_feedback_uses_selected_sample_partition(current_proof_sa
         [record], current_proof_targets={target.obligation_id: target},
         expected_versions=_versions(), learning_rate=0.25,
     )
-    should_apply = selection == "matched-train"
+    # An unclassified reconstruction failure lacks evidence of a false
+    # reading. Keep the historical row and reject it before training selection.
+    diagnostic_only = failure_kind == "reconstruction"
+    should_apply = selection == "matched-train" and not diagnostic_only
     assert report["applied_count"] == int(should_apply)
-    assert report["skipped_current_target_count"] == int(selection.startswith("foreign"))
-    assert report["skipped_holdout_count"] == int(selection == "matched-holdout")
+    assert report["skipped_untrusted_count"] == int(diagnostic_only)
+    assert report["skipped_current_target_count"] == int(selection.startswith("foreign") and not diagnostic_only)
+    assert report["skipped_holdout_count"] == int(selection == "matched-holdout" and not diagnostic_only)
     assert target.matches(record) is (not selection.startswith("foreign"))
     if should_apply:
         assert report["update_norms_by_head"]["proof_auxiliary_head_logits"] > 0.0

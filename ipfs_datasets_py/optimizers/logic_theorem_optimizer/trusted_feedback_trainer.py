@@ -843,18 +843,34 @@ def _proof_selection_block_reason(
     current_targets: Mapping[str, ProofFeedbackTrainingTarget],
     current_samples: Mapping[str, Any],
 ) -> str:
-    if record.positive and not target.selected_sample_is_current():
+    obligation_id = record.obligation_id
+    # Look up the provider's current selection before checking the evidence.
+    # A lookup may update the sample, proof or selection while returning.
+    if current_targets.get(obligation_id) is not target:
         return "proof_feedback_current_target_mismatch"
-    if not _live_training_sample_matches(target, current_samples):
-        return "proof_feedback_current_sample_mismatch"
-    if record.positive and not target.selected_proof_is_current():
+
+    def check_evidence():
+        if record.positive and not target.selected_sample_is_current():
+            return "proof_feedback_current_target_mismatch"
+        if not _live_training_sample_matches(target, current_samples):
+            return "proof_feedback_current_sample_mismatch"
+        if record.positive and not target.selected_proof_is_current():
+            return "proof_feedback_current_target_mismatch"
+        # Proof replay may change the live training sample.
+        if not _live_training_sample_matches(target, current_samples):
+            return "proof_feedback_current_sample_mismatch"
+        return ""
+
+    blocked = check_evidence()
+    if blocked:
+        return blocked
+    # Evidence reads may retire the selected target. Inspect the entries
+    # without invoking the provider's lookup again.
+    selection = current_targets if isinstance(current_targets, dict) else dict(current_targets)
+    if dict.get(selection, obligation_id) is not target:
         return "proof_feedback_current_target_mismatch"
-    # Proof replay may have changed the live sample or its parsed view.
-    if not _live_training_sample_matches(target, current_samples):
-        return "proof_feedback_current_sample_mismatch"
-    if current_targets.get(record.obligation_id) is not target:
-        return "proof_feedback_current_target_mismatch"
-    return ""
+    # Materializing an arbitrary Mapping can itself invoke caller code.
+    return "" if selection is current_targets else check_evidence()
 
 
 def _live_training_sample_matches(

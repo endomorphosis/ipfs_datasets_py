@@ -5684,29 +5684,36 @@ class AdaptiveModalAutoencoder:
             target = targets.get(record.obligation_id)
             if type(target) is ProofFeedbackTrainingTarget and target.matches(record):
                 matched.append((record, target))
-        # A later target can change an earlier sample or proof. Complete all
-        # sample reads before rechecking proof integrity. Read the current
-        # selection last so neither read can leave a retired target eligible.
-        # Historical negative targets can carry a detached sample digest.
-        sampled = [
-            (record, target) for record, target in matched
-            if (not record.positive and target.current_sample is None)
-            or target.selected_sample_is_current()
-        ]
-        verified = [
-            (record, target) for record, target in sampled
-            if not record.positive or target.selected_proof_is_current()
-        ]
+        def recheck_evidence(pairs):
+            # Complete the sample reads before checking any proofs. A sample
+            # read can invalidate a proof already selected by another row.
+            # Historical negative targets may carry a detached sample digest.
+            sampled = [
+                (record, target) for record, target in pairs
+                if (not record.positive and target.current_sample is None)
+                or target.selected_sample_is_current()
+            ]
+            return [
+                (record, target) for record, target in sampled
+                if not record.positive or target.selected_proof_is_current()
+            ]
+
         selected = [
-            (record, target) for record, target in verified
+            (record, target) for record, target in recheck_evidence(matched)
             if live_targets.get(record.obligation_id) is target
         ]
-        # Recheck the reviewed packets after all live-target lookups. This
-        # catches a later selection that edits an earlier replay input.
+        # A caller's lookup can edit another row's evidence or retire its
+        # selection. Finish these callbacks before validating the batch again.
+        backing_targets = live_targets
+        if selected and type(live_targets) is not dict:
+            if not isinstance(live_targets, dict):
+                backing_targets = dict(live_targets)
+            selected = recheck_evidence(selected)
         current_records = [
             record for record, target in selected
-            if not record.requires_reviewed_counterexample_replay
-            or target.selected_reviewed_counterexample_is_current()
+            if (not record.requires_reviewed_counterexample_replay
+                or target.selected_reviewed_counterexample_is_current())
+            and dict.get(backing_targets, record.obligation_id) is target
         ]
         skipped_target_count = len(records) - len(current_records)
         records = current_records
@@ -5719,7 +5726,8 @@ class AdaptiveModalAutoencoder:
                 len(current_records) - len(records)
             )
 
-        configuration_mismatch = bool(
+        live_fingerprint = self.state.proof_feedback_version_fingerprint
+        configuration_mismatch = live_fingerprint != pinned_fingerprint or bool(
             requested_fingerprint
             and pinned_fingerprint
             and requested_fingerprint != pinned_fingerprint
@@ -5727,7 +5735,7 @@ class AdaptiveModalAutoencoder:
         if configuration_mismatch:
             filtering["skipped_version_mismatch_count"] += len(records)
             records = []
-            expected_fingerprint = pinned_fingerprint
+            expected_fingerprint = live_fingerprint
 
         applied_ids = set(self.state.applied_proof_feedback_ids)
         duplicate_count = 0

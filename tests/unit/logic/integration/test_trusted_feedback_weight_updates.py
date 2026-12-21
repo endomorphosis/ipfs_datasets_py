@@ -4016,3 +4016,172 @@ def test_saved_reviewed_counterexample_cannot_update_from_its_claim_alone(sample
 
     with pytest.raises(ValueError, match="reviewed counterexamples cannot donate primary ablation targets"):
         ablation._typed_view_control(model, [saved], {saved.obligation_id: selected})
+
+
+@pytest.mark.parametrize("storage", ["dict", "mapping"])
+@pytest.mark.parametrize("change", ["unchanged", "sample-ir", "obligation", "assumptions", "retired", "version-pin"])
+def test_auxiliary_rechecks_the_first_target_after_the_last_live_lookup(samples, change, storage):
+    from collections.abc import Mapping
+    from copy import deepcopy
+
+    versions = _versions()
+    pairs = sorted(
+        [_current_feedback_fixture(deepcopy(samples[0]), versions, obligation_id=name)
+         for name in ("first-obligation", "second-obligation")],
+        key=lambda pair: pair[0].record_id,
+    )
+    (first_record, first), (second_record, second) = pairs
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    model.state.proof_feedback_version_fingerprint = versions.fingerprint
+    before = model.state.to_dict()
+    next_version = _versions("revised-compiler").fingerprint
+    read, check = _proof_read_hook(first, change)
+    calls = []
+
+    def observe(key):
+        calls.append(key)
+        if key == second.obligation_id:
+            if change == "retired":
+                del entries[first.obligation_id]
+            elif change == "version-pin":
+                model.state.proof_feedback_version_fingerprint = next_version
+            else:
+                read()
+
+    class Targets(dict):
+        def get(self, key, default=None):
+            observe(key)
+            return super().get(key, default)
+
+    entries = Targets({first.obligation_id: first, second.obligation_id: second})
+
+    class TargetView(Mapping):
+        def __len__(self):
+            return len(entries)
+
+        def __iter__(self):
+            return iter(entries)
+
+        def __getitem__(self, key):
+            return entries[key]
+
+        def get(self, key, default=None):
+            return entries.get(key, default)
+
+    update = model.train_proof_auxiliary_heads(
+        [second_record, first_record], current_proof_targets=entries if storage == "dict" else TargetView(),
+        expected_versions=versions,
+    )
+    assert calls == [first.obligation_id, second.obligation_id]
+    if change == "version-pin":
+        assert update["status"] == "version_mismatch"
+        assert update["eligible_count"] == update["applied_count"] == 0
+        assert update["skipped_current_target_count"] == 0
+        assert update["skipped_version_mismatch_count"] == 2
+        assert model.state.to_dict() == dict(before, proof_feedback_version_fingerprint=next_version)
+        return
+    if change != "retired":
+        check()
+    expected = [first_record, second_record] if change == "unchanged" else [second_record]
+    assert update["eligible_count"] == update["applied_count"] == len(expected)
+    assert update["skipped_current_target_count"] == 2 - len(expected)
+    assert model.state.applied_proof_feedback_ids == [record.record_id for record in expected]
+
+
+@pytest.mark.parametrize("target_mapping", ["dict", "mapping"])
+@pytest.mark.parametrize("change", [
+    "unchanged", "proof", "selected-sample", "training-sample", "equivalent-copy", "retired",
+])
+def test_primary_feedback_rechecks_custody_after_final_target_lookup(samples, target_mapping, change):
+    from collections import UserDict
+    from copy import deepcopy
+
+    train, holdout = samples
+    live_samples = {train.sample_id: deepcopy(train)}
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(train), versions)
+    assert target.matches(record)
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    lookups = []
+    backing = dict if target_mapping == "dict" else UserDict
+
+    class Targets(backing):
+        def get(self, key, default=None):
+            selected = super().get(key, default)
+            lookups.append(key)
+            if len(lookups) == 2:
+                assert tuple(model.state.applied_leanstral_guidance_ids) == (record.record_id,)
+                assert tuple(model.state.applied_proof_feedback_ids) == (record.record_id,)
+                if change == "proof":
+                    target.legal_proof_record.theorem_receipts[0]["assumption_ids"].append("late-assumption")
+                elif change == "selected-sample":
+                    target.current_sample.modal_ir.metadata["interpretation"] = "late-selected-view"
+                elif change == "training-sample":
+                    live_samples[train.sample_id].modal_ir.metadata["interpretation"] = "late-training-view"
+                elif change == "equivalent-copy":
+                    live_samples[train.sample_id] = deepcopy(train)
+                elif change == "retired":
+                    del self[key]
+            return selected
+
+    targets = Targets({target.obligation_id: target})
+    report = apply_trusted_feedback_weight_updates(
+        model, [record], live_samples, expected_versions=versions, current_proof_targets=targets,
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert lookups == [target.obligation_id, target.obligation_id]
+    if change in ("unchanged", "equivalent-copy"):
+        assert report.applied_count == 1
+        assert report.block_reasons == {}
+        assert model.state.applied_leanstral_guidance_ids == [record.record_id]
+        assert model.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        reason = "proof_feedback_current_sample_mismatch" if change == "training-sample" else (
+            "proof_feedback_current_target_mismatch"
+        )
+        assert report.applied_count == 0
+        assert report.block_reasons == {reason: 1}
+        assert model.state.to_dict() == before
+
+
+@pytest.mark.parametrize("change", ["proof", "training-sample"])
+def test_primary_feedback_rechecks_after_reading_generic_target_entries(samples, change):
+    from collections import UserDict
+    from copy import deepcopy
+
+    train, holdout = samples
+    live_samples = {train.sample_id: deepcopy(train)}
+    versions = _versions()
+    record, target = _current_feedback_fixture(deepcopy(train), versions)
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    snapshots = []
+    lookups = []
+
+    class Targets(UserDict):
+        def get(self, key, default=None):
+            lookups.append(key)
+            return self.data.get(key, default)
+
+        def __getitem__(self, key):
+            if len(lookups) == 2:
+                assert model.state.applied_proof_feedback_ids == [record.record_id]
+                snapshots.append(key)
+                if change == "proof":
+                    target.legal_proof_record.theorem_receipts[0]["assumption_ids"].append("changed-while-reading")
+                else:
+                    live_samples[train.sample_id].modal_ir.metadata["interpretation"] = "changed-while-reading"
+            return super().__getitem__(key)
+
+    report = apply_trusted_feedback_weight_updates(
+        model, [record], live_samples, expected_versions=versions,
+        current_proof_targets=Targets({target.obligation_id: target}),
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert lookups == [target.obligation_id, target.obligation_id]
+    assert snapshots == [target.obligation_id]
+    assert report.applied_count == 0
+    reason = "proof_feedback_current_target_mismatch" if change == "proof" else "proof_feedback_current_sample_mismatch"
+    assert report.block_reasons == {reason: 1}
+    assert model.state.to_dict() == before

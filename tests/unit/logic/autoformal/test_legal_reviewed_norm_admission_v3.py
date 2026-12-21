@@ -3889,7 +3889,7 @@ def _mixed_definition_for_object_norm(owner, base, *, timed):
     "fixture-refused", "current-review-revoked", "fresh-predicate", "holdout",
     "heldout-definition", "wrong-span", "earlier-clock", "changed-current-dependency", "feedback-holdout",
     "resealed-witness", "resealed-versions", "resealed-partition", "missing-replay",
-    "revoked-before-fit", "late-trust-change",
+    "revoked-before-fit", "late-trust-change", "late-reviewed-sample-change",
     "mixed-profile-definition", "mixed-false-definition", "mixed-role-disagreement",
     "mixed-missing-time-action",
     "nested-definition", "nested-false-in-other-world", "unlinked-definition-parent",
@@ -4154,13 +4154,17 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
 
     targets = {record.obligation_id: selected}
     late_reads = []
-    if scenario == "late-trust-change":
+    late_lookup = scenario in {"late-trust-change", "late-reviewed-sample-change"}
+    if late_lookup:
         assert selected.matches(record)
 
         class Targets(dict):
             def get(self, key, default=None):
                 late_reads.append(key)
-                trust["registry"]["keys"][0]["revoked_at_utc"] = observations["at_time_utc"]
+                if scenario == "late-trust-change":
+                    trust["registry"]["keys"][0]["revoked_at_utc"] = observations["at_time_utc"]
+                else:
+                    selected.current_sample.modal_ir.metadata["interpretation"] = "retired-after-match"
                 return super().get(key, default)
 
         targets = Targets(targets)
@@ -4178,7 +4182,10 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
         assert auxiliary.state.applied_proof_feedback_ids == [record.record_id]
     else:
         assert auxiliary.state.to_dict() == before
-    assert late_reads == ([record.obligation_id] if scenario == "late-trust-change" else [])
+    assert late_reads == ([record.obligation_id] if late_lookup else [])
+    if scenario == "late-reviewed-sample-change":
+        assert selected.selected_reviewed_counterexample_is_current()
+        assert not selected.selected_sample_is_current()
 
 
 
