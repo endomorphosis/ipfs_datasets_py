@@ -1039,6 +1039,63 @@ def unresolved_modal_disjunction_spans(
     return tuple(scopes)
 
 
+FRONTED_CASE_SCOPE_UNREPRESENTED = "unrepresented_fronted_case_scope"
+_FRONTED_CASE_HEAD = re.compile(r"\bin\s+(?:the\s+case\s+of|a\s+case\s+in\s+which)\s+", re.I)
+_CASE_SCOPE_START = re.compile(r"\s*(?:(?:and|but)\s+)?", re.I)
+
+
+def fronted_case_duty_start(
+    source: str, start: int, end: int, top_level: set[int],
+) -> int | None:
+    """Locate the operative tail of an explicit fronted case qualifier."""
+    cue = _FRONTED_CASE_HEAD.match(source, start, end)
+    if cue is None or start not in top_level:
+        return None
+    comma = next((index for index in range(cue.end(), end)
+                  if source[index] == "," and index in top_level), None)
+    if comma is None or not source[cue.end():comma].strip():
+        return None
+    tail = comma + 1
+    while tail < end and source[tail].isspace():
+        tail += 1
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _EXPLICIT_MODAL_HEAD_RE
+
+    operative = _EXPLICIT_MODAL_HEAD_RE.match(source, tail, end)
+    if (operative is not None and operative.start("modal") in top_level
+            and source[operative.end():end].strip()):
+        return tail
+    return None
+
+
+def fronted_case_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
+    """Locate source duties whose case applicability needs a scoped representation."""
+    if not _FRONTED_CASE_HEAD.search(source):
+        return ()
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _duty_top_level_offsets, _legal_sentence_spans,
+    )
+
+    scopes: list[tuple[int, int]] = []
+    for _, sentence_start, sentence_end in _legal_sentence_spans(source):
+        raw = source[sentence_start:sentence_end]
+        if not _FRONTED_CASE_HEAD.search(raw):
+            continue
+        top_level = _duty_top_level_offsets(raw)
+        boundaries = [-1, *(index for index, char in enumerate(raw)
+                            if char == ";" and index in top_level), len(raw)]
+        for preceding, end in zip(boundaries, boundaries[1:]):
+            start = _CASE_SCOPE_START.match(raw, preceding + 1, end).end()
+            if fronted_case_duty_start(raw, start, end, top_level) is None:
+                continue
+            if len(scopes) == MAX_DIAGNOSTICS:
+                return None
+            finish = end
+            while finish > start and raw[finish - 1].isspace():
+                finish -= 1
+            scopes.append((sentence_start + start, sentence_start + finish))
+    return tuple(scopes)
+
+
 _FRONTED_TEMPORAL_ANCHOR = re.compile(
     r"(?:\A|(?<=;))\s*(?:and\s+)?(?P<cue>(?:immediately\s+)?(?:after|before))\s+",
     re.IGNORECASE,

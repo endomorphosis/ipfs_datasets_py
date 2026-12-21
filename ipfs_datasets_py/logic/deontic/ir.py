@@ -11,9 +11,11 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     DEADLINE_ATTACHMENT_UNREPRESENTED,
     DURATION_REASONS,
+    FRONTED_CASE_SCOPE_UNREPRESENTED,
     FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
     NESTED_MODAL_PREDICATE_UNREPRESENTED,
     _local_span,
+    fronted_case_modal_spans,
     unresolved_duration_spans,
     unresolved_fronted_temporal_modal_spans,
     within_event_spans,
@@ -277,6 +279,21 @@ def verified_day_count_duty_scope(
     if head is None or head.end("modal") != modal[1]:
         return None
     return (start, end) if (start, end) in _explicit_duty_scope_ranges(source) else None
+
+
+def fronted_case_scope_is_unrepresented(
+    source: object, support_span: object, field_spans: object,
+) -> bool:
+    """Recheck case applicability even for an older unqualified ready norm."""
+    if not isinstance(source, str):
+        return False
+    scopes = fronted_case_modal_spans(source)
+    if scopes is None:
+        return True
+    if not scopes:
+        return False
+    start, end = verified_day_count_duty_scope(source, support_span, field_spans) or (0, len(source))
+    return any(begin < end and start < finish for begin, finish in scopes)
 
 
 def duration_blockers(
@@ -3693,6 +3710,18 @@ class LegalNormIR:
         )
 
     @property
+    def has_unresolved_fronted_case_scope(self) -> bool:
+        return (
+            FRONTED_CASE_SCOPE_UNREPRESENTED in self.quality.parser_warnings
+            or (
+                self.canonical_modality in {"O", "P", "F"}
+                and fronted_case_scope_is_unrepresented(
+                    self.source_text, self.support_span.to_list(), self.field_spans,
+                )
+            )
+        )
+
+    @property
     def has_unresolved_purpose(self) -> bool:
         """An opaque action atom cannot establish a separate purpose relation."""
         return (
@@ -3717,6 +3746,7 @@ class LegalNormIR:
             and not self.has_unresolved_typed_modality
             and not self.has_unresolved_inverted_modal
             and not self.has_unresolved_subject_exception
+            and not self.has_unresolved_fronted_case_scope
             and not self.unresolved_duration_blockers
         )
 
@@ -3736,6 +3766,8 @@ class LegalNormIR:
             result.append(INVERTED_MODAL_UNRESOLVED)
         if self.has_unresolved_subject_exception and SUBJECT_EXCEPTION_UNREPRESENTED not in result:
             result.append(SUBJECT_EXCEPTION_UNREPRESENTED)
+        if self.has_unresolved_fronted_case_scope and FRONTED_CASE_SCOPE_UNREPRESENTED not in result:
+            result.append(FRONTED_CASE_SCOPE_UNREPRESENTED)
         result.extend(reason for reason in self.unresolved_duration_blockers if reason not in result)
         return result
 
@@ -3751,6 +3783,7 @@ class LegalNormIR:
             or self.has_unresolved_typed_modality
             or self.has_unresolved_inverted_modal
             or self.has_unresolved_subject_exception
+            or self.has_unresolved_fronted_case_scope
             or bool(self.unresolved_duration_blockers)
             or parser_warnings_require_decoder_validation(self.quality.parser_warnings)
         )

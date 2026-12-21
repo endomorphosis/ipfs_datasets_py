@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v55"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v56"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -1020,10 +1020,12 @@ def _project_legal_norms(
         approval_requirement_span,
         declared_modality_operator,
         duration_blockers,
+        fronted_case_scope_is_unrepresented,
         inverted_modal_unresolved,
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
+        FRONTED_CASE_SCOPE_UNREPRESENTED,
         FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
         MODAL_PREDICATE_BLOCKER_MESSAGES,
         SUBJECT_EXCEPTION_UNREPRESENTED,
@@ -1068,6 +1070,15 @@ def _project_legal_norms(
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{INVERTED_MODAL_UNRESOLVED}",
                     message="An inverted negative requires its own actor, predicate and prohibition.",
+                    norm=norm, norm_index=norm_index,
+                ))
+                continue
+            if FRONTED_CASE_SCOPE_UNREPRESENTED in retained or fronted_case_scope_is_unrepresented(
+                source_text, data.get("support_span"), field_spans,
+            ):
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{FRONTED_CASE_SCOPE_UNREPRESENTED}",
+                    message="This duty requires a represented case condition before it can supply a rule.",
                     norm=norm, norm_index=norm_index,
                 ))
                 continue
@@ -1596,6 +1607,7 @@ def _project_source_legal_norms(
         unresolved_duration_spans,
         _local_span,
         _quoted_mask,
+        fronted_case_modal_spans,
         subject_exception_spans,
         unresolved_fronted_temporal_modal_spans,
         unrepresented_deontic_operator_spans,
@@ -1620,6 +1632,14 @@ def _project_source_legal_norms(
             norm=None, norm_index=None, source_span=(0, len(source)),
         ),)
     disjunction_ends = [end for _, end in disjunctions]
+    case_scopes = fronted_case_modal_spans(source)
+    if case_scopes is None:
+        return (), (_UnsupportedProjection(
+            code="source.fronted_case_modal_scope_overflow",
+            message="Fronted case modal scopes exceed the source diagnostic bound.",
+            norm=None, norm_index=None, source_span=(0, len(source)),
+        ),)
+    case_ends = [end for _, end in case_scopes]
     modifier_spans = unresolved_duration_spans(source)
     if len(modifier_spans) > MAX_DIAGNOSTICS:
         return (), (_UnsupportedProjection(
@@ -1631,6 +1651,7 @@ def _project_source_legal_norms(
     modified_norms: set[int] = set()
     disjunctive_norms: set[int] = set()
     norm_spans: list[tuple[int, int]] = []
+    case_norm_spans: dict[int, tuple[int, int]] = {}
     literal_offsets: dict[int, Sequence[int]] = {}
     # A wrapped name can start a new parser segment after its exclusion
     # cue. Bind through the original operator, never the surname alone.
@@ -1668,13 +1689,16 @@ def _project_source_legal_norms(
         if any(quoted[offsets[0]:offsets[-1]]):
             literal_offsets[index] = offsets
         field_spans = data.get("field_spans")
-        if index in modified_norms:
+        if index in modified_norms or case_scopes:
             scope = verified_day_count_duty_scope(local_source, data.get("support_span"), field_spans)
             if scope is not None:
                 local_start, local_end = offsets[scope[0]], offsets[scope[1]]
-                first = bisect_right(modifier_ends, local_start)
-                if first == len(modifier_spans) or modifier_spans[first][0] >= local_end:
-                    modified_norms.remove(index)
+                if case_scopes:
+                    case_norm_spans[index] = (local_start, local_end)
+                if index in modified_norms:
+                    first = bisect_right(modifier_ends, local_start)
+                    if first == len(modifier_spans) or modifier_spans[first][0] >= local_end:
+                        modified_norms.remove(index)
         modal = _local_span(field_spans.get("modal"), len(local_source)) if isinstance(field_spans, Mapping) else None
         if modal is not None:
             start, end = offsets[modal[0]], offsets[modal[1]]
@@ -1734,6 +1758,14 @@ def _project_source_legal_norms(
             first = bisect_right(fronted_temporal_ends, begin)
             if first < len(fronted_temporal_scopes) and fronted_temporal_scopes[first][0] < finish:
                 fronted_temporal_norms.add(index)
+    case_norms: set[int] = set()
+    if case_scopes:
+        owned.extend(case_scopes)
+        for index, span in enumerate(norm_spans):
+            begin, finish = case_norm_spans.get(index, span)
+            first = bisect_right(case_ends, begin)
+            if first < len(case_scopes) and case_scopes[first][0] < finish:
+                case_norms.add(index)
     observations = [
         _UnsupportedProjection(
             code="source.quoted_deontic_operator",
@@ -1757,6 +1789,14 @@ def _project_source_legal_norms(
             norm=None, norm_index=None, source_span=span,
         )
         for span in disjunctions
+    )
+    observations.extend(
+        _UnsupportedProjection(
+            code="source.unrepresented_fronted_case_modal_scope",
+            message="The flat IR cannot preserve this case condition and its operative rule.",
+            norm=None, norm_index=None, source_span=span,
+        )
+        for span in case_scopes
     )
     observations.extend(
         _UnsupportedProjection(
@@ -1790,7 +1830,9 @@ def _project_source_legal_norms(
             )
             for span in unrepresented
         )
-    withheld = disjunctive_norms.union(fronted_temporal_norms, quoted_norms, modified_norms, wrapped_scope_norms)
+    withheld = disjunctive_norms.union(
+        case_norms, fronted_temporal_norms, quoted_norms, modified_norms, wrapped_scope_norms,
+    )
     literal_withheld = set()
     diagnosed_core = {record.norm_index for record in existing if record.code in (
         "typed_deontic.unrepresented_actor_surface", "typed_deontic.unrepresented_predicate_surface",

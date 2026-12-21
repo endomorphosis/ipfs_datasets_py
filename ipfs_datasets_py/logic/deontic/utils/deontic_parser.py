@@ -21,9 +21,12 @@ from ipfs_datasets_py.logic.deontic.ir import (
     action_upper_bound_is_unrepresented,
     approval_requirement_span,
     duration_blockers,
+    fronted_case_scope_is_unrepresented,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DEADLINE_QUANTITY_PATTERN,
+    FRONTED_CASE_SCOPE_UNREPRESENTED,
+    fronted_case_duty_start,
     DURATION_UNIT as _DURATION_UNIT,
     WITHIN_EVENT_PATTERN,
     unresolved_duration_details,
@@ -1957,6 +1960,8 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
         if start >= end or re.match(r"(?:or|nor|but|and)\b", sentence[start:end], re.IGNORECASE):
             return []
         operative = _leading_modal_qualifier_end(sentence, start, end, top_level)
+        if operative is None:
+            operative = fronted_case_duty_start(sentence, start, end, top_level)
         if operative is not None:
             # A fronted qualifier on the first duty can govern the whole
             # coordination. After a semicolon it has an explicit local scope.
@@ -6739,6 +6744,10 @@ def score_scaffold_quality(element: Dict[str, Any]) -> Dict[str, Any]:
     if norm_type in {"obligation", "permission", "prohibition"} and subject_exception_spans(element.get("text")):
         warnings.append(SUBJECT_EXCEPTION_UNREPRESENTED)
     if norm_type in {"obligation", "permission", "prohibition"}:
+        if fronted_case_scope_is_unrepresented(
+            element.get("text"), element.get("support_span"), element.get("field_spans"),
+        ):
+            warnings.append(FRONTED_CASE_SCOPE_UNREPRESENTED)
         warnings.extend(modal_predicate_blockers(
             element.get("text"), field_spans=element.get("field_spans"), action=element.get("action"),
             support_span=element.get("support_span"),

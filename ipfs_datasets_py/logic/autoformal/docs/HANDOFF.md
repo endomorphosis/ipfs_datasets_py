@@ -18819,3 +18819,9 @@ Bound components replay the exact character data of retained OLRC XML fragments 
 Saved retention comparisons require one checkpoint selection and one model and optimizer byte identity per V2 manifest. The same bytes can be stored at different paths, and existing V1 receipts retain their original format.
 
 The release qualifies 567 distinct local software cases. A separate replay regenerated all six blank Title 10 templates byte-for-byte and refused blank returns, wrong preparation hashes and packets from the other cohort. Title 10 still awaits independently authenticated legal review and a governing-edition decision.
+
+### Preserve fronted case applicability in flat compilation and proof readiness
+
+Comma-delimited clauses beginning with `In the case of` or `In a case in which` retain their source extent and require a scoped interpretation. Strict flat compilation abstains. Partial compilation keeps disjoint duties. Fresh and reloaded Deontic records recheck the retained qualifier before granting proof readiness. Quoted phrases remain available as literal text.
+
+The release qualifies 2,049 distinct local software cases. Referential case clauses and case qualifiers without a separating comma still require dedicated source-scope handling.
