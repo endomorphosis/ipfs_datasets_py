@@ -665,6 +665,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     quoted_start = re.compile(r'"\s*[\[{\\]')
     quoted_escape = re.compile(r'["\\\x00-\x1f]')
     digest_literal = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+    cid_literal = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{32,1024}(?![A-Za-z0-9])")
     # Include the base58btc prefix when revisiting a shared prose quote.
     reference_initials = set("0123456789abcdefABCDEFSsz")
     reference_initials.update(identity[0] for identity in identities if identity)
@@ -788,6 +789,15 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(item) is str:
             reject_reference(item)
             screen_text(item, depth)
+            # Prose can expose a source or occurrence locator without quotes,
+            # including an alphanumeric CID in an IPFS URL.
+            for literal in cid_literal.finditer(item):
+                length = literal.end() - literal.start()
+                if length == len(item):
+                    continue
+                remaining -= length
+                _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
+                reject_reference(literal.group())
             # A source annotation may name an answer by digest outside JSON.
             if len(item) >= 64:
                 for literal in digest_literal.finditer(item):

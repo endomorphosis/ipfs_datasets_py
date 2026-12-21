@@ -1,5 +1,26 @@
 # Current handoff
 
+### Require independent process evidence and screen complete held-out locators
+
+Complete reviewed V2 and V3 admission now treats a prior signed claim as
+a record of an earlier review. The current review may carry that claim as
+supplemental context. It still needs independent process evidence for each
+requested use, including definition use. Eight signed fictional controls
+reproduced the previous acceptance. All 458 selected admission checks passed.
+
+Rich TRAIN context screening now recognizes protected source and occurrence
+CIDs embedded in ordinary prose and IPFS URIs. The existing identity parser
+checks alternate spellings. The same scan budget also covers these tokens.
+The signed fixture refuses the protected references before the callback and
+keeps the unrelated-reference control.
+
+The held-out evaluator's older authored fixture supplies the source coordinates
+the current consumer obtains from preparation. Its exact source ID and full
+fictional text range now agree with the declared unit. In the focused cohort,
+36 cases that failed during fixture setup now reach their previous behavioral
+assertions, and all 45 selected controls passed with the admission change
+present. Independent statutory review remains pending.
+
 ### Honor explicit empty Hammer proof selections
 
 An explicit empty obligation sequence now schedules zero proofs. Omitting the

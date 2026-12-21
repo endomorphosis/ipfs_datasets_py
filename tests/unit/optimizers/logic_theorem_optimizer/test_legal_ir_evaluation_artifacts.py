@@ -660,7 +660,14 @@ def _producer_reviewed_case(monkeypatch, *, count=1, change=None, context_partit
     fake = SimpleNamespace(norm=admission.norm, assess_reviewed_norm_admission_v2=assess,
         norm_content_adjudication_sha256=admission.norm_content_adjudication_sha256)
     monkeypatch.setattr(_producer_consumer, "_reviewed_admission_owner", lambda: fake)
-    replay = {"expected_preparation_sha256": "e" * 64,
+    # The consumer reads the reviewed occurrence from preparation, alongside
+    # the returned assessment. Each fictional row covers its entire source.
+    declared_units = [{
+        "unit_id": row["unit_id"],
+        "source_version": {"record_cid": row["canonical_ir"]["source_binding"]["source_version_cid"]},
+        "occurrence": {"start_char": 0, "end_char": len(row["source_text"])},
+    } for row in rows]
+    replay = {"preparation": {"declaration": {"units": declared_units}}, "expected_preparation_sha256": "e" * 64,
         "expected_registry_sha256": "b" * 64, "expected_policy_sha256": "c" * 64,
         "source_inputs": [{"raw_bytes": b"fictional exact UTF8 source\x00"}],
         "relational_inputs": [{"request_raw": b'{"complete":"typed"}'}],

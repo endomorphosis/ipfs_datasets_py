@@ -632,6 +632,9 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-reviewed-mixed-sort-norm-subject/v3",
     "legal-reviewed-norm-preparation/v2",
     "legal-reviewed-mixed-sort-norm-preparation/v3",
+    # A retained claim records a prior review decision and points to its evidence.
+    REVIEWED_CLAIM_SCHEMA,
+    "legal-reviewed-mixed-sort-norm-signed-claim/v3",
     # A prior machine assessment does not describe the independent review process.
     "legal-reviewed-norm-admission-assessment/v2",
     "legal-reviewed-norm-authority-assessment/v2",

@@ -2429,18 +2429,21 @@ def test_review_preparation_does_not_substitute_for_independent_process_evidence
 
 @pytest.fixture(scope="module")
 def previously_assessed_review_documents(sibling, v2_saved, mixed_base):
-    reports = {
-        "v2": fixture.assess_reviewed_fixture_v2(legacy, v2_saved[0]),
-        "v3": assess(sibling, mixed_base),
-    }
-    for report in reports.values():
+    documents = {}
+    for domain, case, report in (
+        ("v2", v2_saved[0], fixture.assess_reviewed_fixture_v2(legacy, v2_saved[0])),
+        ("v3", mixed_base, assess(sibling, mixed_base)),
+    ):
         assert report["semantic_use_eligible"] is report["fixture_only"] is True
         assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
-    return reports
+        assert_signatures_valid(case)
+        documents[domain] = {"admission": report, "authority": report["review_authority"]}
+        documents[f"prior-{domain}-claim"] = case["reviews"][0]
+    return documents
 
 
 @pytest.mark.parametrize("domain", ("v2", "v3"))
-@pytest.mark.parametrize("document", ("admission", "authority"))
+@pytest.mark.parametrize("document", ("admission", "authority", "prior-v2-claim", "prior-v3-claim"))
 @pytest.mark.parametrize(("placement", "blocker"), [
     (
         "sole-review-attachment",
@@ -2453,8 +2456,9 @@ def test_prior_admission_records_require_separate_review_evidence(
         sibling, v2_saved, mixed_case, previously_assessed_review_documents,
         domain, document, placement, blocker):
     case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
-    report = previously_assessed_review_documents[domain]
-    raw = norm._wire(report if document == "admission" else report["review_authority"])
+    documents = previously_assessed_review_documents
+    record = documents[document] if document.startswith("prior-") else documents[domain][document]
+    raw = norm._wire(record)
     _assess_review_attachment(sibling, case, domain, document, raw, placement, blocker)
 
 

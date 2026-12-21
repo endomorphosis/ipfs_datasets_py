@@ -2609,6 +2609,10 @@ def _check_reviewed_producer_train_annotation(
     ("alternate-heldout", "source_version_cid"),
     ("alternate-heldout", "occurrence_cid"),
     ("alternate-after-prose-quote", "source_version_cid"),
+    ("bare-canonical-heldout", "source_version_cid"),
+    ("bare-alternate-heldout", "occurrence_cid"),
+    ("ipfs-uri-alternate-heldout", "source_version_cid"),
+    ("bare-unrelated", "source_version_cid"),
     ("unrelated", "source_version_cid"),
 ])
 def test_reviewed_producer_screens_alternate_heldout_content_address(monkeypatch, locator, field):
@@ -2620,16 +2624,23 @@ def test_reviewed_producer_screens_alternate_heldout_content_address(monkeypatch
     _, original, _, _, components = evaluation._rich_v3_heldout_case()
     group = original["binding"].receipt()["heldout_evaluation"]["dependency_group"]
     target = group["source_units"][-1][field]
-    unrelated = locator == "unrelated"
+    unrelated = locator.endswith("unrelated")
     selected = (components["train"]["declaration"]["units"][-1]["source_version"]["record_cid"]
                 if unrelated else target)
-    offered = selected if locator == "canonical-heldout" else CID.decode(selected).encode("base58btc")
+    canonical = locator in ("canonical-heldout", "bare-canonical-heldout")
+    offered = selected if canonical else CID.decode(selected).encode("base58btc")
     assert (CID.decode(offered) == CID.decode(target)) is not unrelated
-    assert (offered == target) is (locator == "canonical-heldout")
+    assert (offered == target) is canonical
     note = ("Clerk wrote \"unfinished " if locator == "alternate-after-prose-quote"
             else "See the archive at ")
+    if locator.startswith("ipfs-uri-"):
+        reference = "ipfs://" + offered + "/record.json"
+    elif locator.startswith("bare-"):
+        reference = offered
+    else:
+        reference = json.dumps(offered)
     _check_reviewed_producer_train_annotation(
-        monkeypatch, note + json.dumps(offered) + " ends.", unrelated=unrelated,
+        monkeypatch, note + reference + " ends.", unrelated=unrelated,
         expected_error="heldout reference identity in rich producer context",
     )
 
