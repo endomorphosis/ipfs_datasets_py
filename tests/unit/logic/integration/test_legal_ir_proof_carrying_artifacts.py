@@ -1428,3 +1428,68 @@ def test_nonnative_policy_requires_trust_on_the_evidence_that_proved_the_obligat
     assert result["valid"] is coherent
     if not coherent:
         assert {item["code"] for item in result["diagnostics"]} == {"proof_not_trusted"}
+
+
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize("declared_obligation", [True, False], ids=["declared", "linked"])
+@pytest.mark.parametrize("statement", ["exact", "changed", "empty-digest", "historical"])
+def test_translation_goal_commitment_matches_the_selected_obligation(
+    consumer, declared_obligation, statement,
+):
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import (
+        HammerGoal, HammerLogicTranslator, HammerResult, HammerStatus, PremiseSelection,
+    )
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
+        translation_records_from_hammer_result,
+    )
+
+    baseline = _artifact()
+    original, = baseline.proof_obligations
+    goal = HammerGoal(statement=original.statement, name=original.obligation_id)
+    problem = HammerLogicTranslator().translate(goal, [], target_format="smt-lib")
+    assert problem.success
+    fictional_result = HammerResult(
+        status=HammerStatus.UNPROVED, goal=goal,
+        premise_selection=PremiseSelection([], {}, 0, 0),
+        translations={"smt-lib": problem}, backend_results=[],
+    )
+    translation, = translation_records_from_hammer_result(
+        fictional_result, obligation_id=original.obligation_id, input_formula_id=original.formula_id,
+    )
+    digest = hashlib.sha256(original.statement.encode("utf-8")).hexdigest()
+    assert translation.metadata["goal_statement_sha256"] == digest
+    if not declared_obligation:
+        translation = replace(translation, obligation_id="")
+    if statement == "historical":
+        translation = replace(translation, metadata={"goal_name": goal.name})
+    elif statement == "empty-digest":
+        translation = replace(translation, metadata={**translation.metadata, "goal_statement_sha256": ""})
+    obligation = (
+        replace(original, statement="retention_obligation(formula_disclose)")
+        if statement == "changed" else original
+    )
+    assert obligation.obligation_id == original.obligation_id and obligation.formula_id == original.formula_id
+    # The receipt is authored fixture evidence. Keep the real translator's
+    # output and goal commitment unchanged when selecting the other statement.
+    translations = (translation,) if declared_obligation else (_translation(), translation)
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=baseline.legal_ir_outputs,
+        proof_obligations=(obligation,),
+        hammer_guidance_artifacts=(_guidance(obligation=obligation),),
+        translation_records=translations,
+        reconstruction_receipts=(dict(_receipt(), translation_record_ids=[translation.translation_id]),),
+        route_results=baseline.route_results,
+        source_map=baseline.source_map,
+        build_manifest=baseline.build_manifest,
+        verification_policy=baseline.verification_policy,
+    )
+    if consumer == "proof-export":
+        result = export_legal_ir_interchange(
+            artifact.canonical_json(), "proof",
+        ).payload["evidence"]["validation"]
+    else:
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    valid = statement in {"exact", "historical"}
+    assert result["valid"] is valid
+    if not valid:
+        assert {row["code"] for row in result["diagnostics"]} == {"translation_statement_mismatch"}

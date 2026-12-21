@@ -1,5 +1,18 @@
 # Current handoff
 
+### Check the translated goal statement during proof reuse
+
+Proof-carrying LegalIR verifies a supplied translation goal digest
+against the exact obligation statement. The same check applies
+when a receipt links to an earlier translation without its own
+obligation ID. Older records with no goal digest retain their
+existing handling.
+
+Direct validation and proof export accepted eight contradictory
+fictional translation bindings before the change. All sixteen
+regression cases and all 357 local proof, translation, compiler API,
+and interchange tests passed after the correction.
+
 ## Reopen the proposed definitions for 1 USC 1
 
 [Examine the opening definitions of Title 1](guides/uscode_source_coordinates.md#examine-the-opening-definitions-of-title-1)

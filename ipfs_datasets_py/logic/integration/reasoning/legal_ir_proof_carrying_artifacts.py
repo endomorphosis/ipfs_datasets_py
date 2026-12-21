@@ -1193,6 +1193,17 @@ def _validate_cross_references(
     diagnostics: list[LegalIRProofArtifactDiagnostic] = []
     obligations = {item.obligation_id: item for item in value.proof_obligations}
     obligation_ids = set(obligations)
+    statement_digests = {
+        key: hashlib.sha256(item.statement.encode("utf-8")).hexdigest()
+        for key, item in obligations.items()
+    }
+
+    def mismatched_translation_statement(record: HammerTranslationRecord, obligation_id: str) -> bool:
+        field = "goal_statement_sha256"
+        # Historical projections can omit the commitment. An offered digest
+        # must agree with the same statement that the guidance producer binds.
+        return field in record.metadata and record.metadata[field] != statement_digests[obligation_id]
+
     translations: dict[str, HammerTranslationRecord] = {}
     ambiguous_translation_ids: set[str] = set()
     guidance_ids = {artifact.guidance_id for artifact in value.hammer_guidance_artifacts}
@@ -1222,6 +1233,14 @@ def _validate_cross_references(
                     evidence_id=record.translation_id,
                 )
             )
+        if obligation is not None and mismatched_translation_statement(record, obligation.obligation_id):
+            diagnostics.append(_diagnostic(
+                "translation_statement_mismatch",
+                "Hammer translation does not bind the exact proof obligation statement.",
+                f"translation_records.{index}.metadata.goal_statement_sha256",
+                obligation_id=obligation.obligation_id,
+                evidence_id=record.translation_id,
+            ))
         if (
             obligation is not None
             and obligation.formula_id
@@ -1300,6 +1319,10 @@ def _validate_cross_references(
             elif formula_id and record.input_formula_id and record.input_formula_id != formula_id:
                 code = "receipt_translation_formula_mismatch"
                 message = "Receipt references a Hammer translation for a different input formula."
+            elif (obligation is not None and not record.obligation_id
+                  and mismatched_translation_statement(record, obligation.obligation_id)):
+                code = "translation_statement_mismatch"
+                message = "Receipt references a Hammer translation for a different proof obligation statement."
             else:
                 continue
             diagnostics.append(
@@ -1330,9 +1353,8 @@ def _validate_cross_references(
         if not artifact.proved:
             continue
         for obligation_id in sorted(referenced & obligation_ids):
-            statement = obligations[obligation_id].statement
             # The guidance producer hashes the raw Hammer goal statement.
-            if artifact.goal_statement_hash == hashlib.sha256(statement.encode("utf-8")).hexdigest():
+            if artifact.goal_statement_hash == statement_digests[obligation_id]:
                 continue
             diagnostics.append(
                 _diagnostic(
