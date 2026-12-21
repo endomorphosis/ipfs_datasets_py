@@ -2071,6 +2071,48 @@ and 50 and 51 out of 100. All 4,920 verdicts agreed. With no evidence,
 164 antecedents held, 246 were unknown and all content was unknown.
 These checks supply no finding about an actual vote or legal duty.
 
+## Examine the opening definitions of Title 1
+
+The source for this example is section 1 of Title 1 in
+[House release 119-102](https://uscode.house.gov/download/119-102.html).
+Check the XML, section identifier and body blocks before handing the
+normalized body to the reader. It expects the opening scope and the ten
+following paragraphs on separate UTF-8 lines with no final newline.
+
+```sh
+lake env lean --run Tools/ReadSectionOne.lean blocks.txt term.txt
+```
+
+The candidate takes each paragraph as one or more one-way inclusions.
+For example, it does not turn a reference to an officer into a
+biconditional. The proposed officer rule requires the separate authority
+to perform the duties. Signature and subscription carry distinct intent
+tests. The old terms in the source are transcription labels in this
+vocabulary and are never used here to classify an individual.
+
+In `IPFSLogic.USCode.Dictionary` the interpreted object represents a
+use with its referent and context. The `application` theorem describes
+what must hold in any supplied scene. A use must lie in an Act, the
+rule must be active and contrary context must be absent. The applicable
+basis and any restriction must hold as well. A missing observation of
+contrary context cannot supply the required negative observation.
+The cognitive embedding returns the same inclusion on projection.
+
+`SectionOne.restore` accepts the ordered groups of temporal first-order
+formulas. It reads back their restrictions and their direction, then
+looks up the wording for the exact group. The ten groups contain 41
+inclusions. An independent build of the generated term reproduced
+1,083 UTF-8 bytes. The second build included the fixed section lexicon.
+This result measures the losslessness of that bounded representation.
+It gives no measure of generation on an unseen section. An intentional
+edit to the clause order, scope or restricted inclusion should be held
+for review even if the vocabulary is familiar.
+
+Check the evidence against the selected edition before using any
+reading. The division into inclusions, the meaning of membership,
+priority, applicability to other sections and any binding to a
+particular case require independent decisions.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
