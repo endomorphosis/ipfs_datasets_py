@@ -70,8 +70,9 @@ def _digest(value):
     return _sha(base._plain(value, contracts.MAX_RECORD_BYTES))
 
 
-def _ref(value):
-    return {"record_cid": value['record_cid'], "sha256": _digest(value), "schema": value['schema']}
+def _ref(value, *, raw=None):
+    return {"record_cid": value['record_cid'],
+            "sha256": _digest(value) if raw is None else _sha(raw), "schema": value['schema']}
 
 
 def _seal(schema, **values):
@@ -311,9 +312,9 @@ def _pages(entries, bounds):
         if len(pages) >= bounds['max_pages']:
             _fail("complete typed assessment page population exceeds bound")
         page = seal(pending)
-        base._plain(page, bounds['max_page_bytes'])
+        raw = base._plain(page, bounds['max_page_bytes'])
         pages.append(page)
-        refs.append({**_ref(page), 'page_ordinal': len(pages) - 1, 'first_group_ordinal': start, 'entry_count': len(pending)})
+        refs.append({**_ref(page, raw=raw), 'page_ordinal': len(pages) - 1, 'first_group_ordinal': start, 'entry_count': len(pending)})
     size, retained = len(canonical_dag_json_bytes(seal([]))), 0
     for entry in entries:
         next_size = len(canonical_dag_json_bytes(entry))
@@ -384,6 +385,7 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
         raw = base._plain(record, min(contracts.MAX_RECORD_BYTES, bounds['max_collection_bytes'] - retained))
         retained += len(raw) + 1
         result[group].append(record)
+        return _ref(record, raw=raw)
     for ordinal, (request, subject, group, binding, raw_group) in enumerate(zip(detached['requests'], detached['subjects'],
             groups, bindings, raw_assessment['records'], strict=True)):
         responses, admitted_answers = [], []
@@ -392,29 +394,30 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
                 request, subject, preparation_sha, group['evidence_artifacts'], bounds)
             authenticated = raw_row['status'] == 'authenticated' and not blockers
             exposure = 'unknown' if record is None or any(value is None for value in record['exposure_declaration'].values()) else 'declared'
+            response_record_ref = None if record is None else _ref(record)
             row = _seal(RESULT_SCHEMA, queue_ordinal=ordinal, request_cid=request['record_cid'], review_id=review['review_id'],
                 review_sha256=raw_row['review_sha256'], response_artifact_ref={'artifact_id': entry['artifact_id'], 'sha256': entry['raw_sha256']},
-                response_record_ref=None if record is None else _ref(record), principal_id=review['principal_id'], role=review['role'],
+                response_record_ref=response_record_ref, principal_id=review['principal_id'], role=review['role'],
                 signature_authentication_status=raw_row['status'], content_status='valid_declared_content' if not blockers else 'rejected',
                 content_blockers=blockers, authenticated_typed_content=authenticated,
                 typed_answer_declarations_complete=complete, exposure_status=exposure)
-            retain('response_results', row)
-            responses.append(_ref(row))
+            result_ref = retain('response_results', row)
+            responses.append(result_ref)
             counters['responses'] += 1
             counters['authenticated_typed_responses'] += int(authenticated)
             counters['rejected_content_responses'] += int(bool(blockers))
             counters['incomplete_typed_responses'] += int(not complete)
             if authenticated:
-                admitted_answers.append((record, row))
+                respondent = {'response_result_ref': result_ref, 'response_record_ref': response_record_ref,
+                    'review_id': row['review_id'], 'principal_id': row['principal_id'], 'role': row['role']}
+                admitted_answers.append((record['answers'], respondent))
         adjudications = []
         active = [q for q in request['review_questions'] if q['assessment_scope'] == 'source_context_evidence_declaration']
         for position, question in enumerate(active):
             buckets = {}
-            for response, row in admitted_answers:
-                answer = response['answers'][position]
+            for answers, respondent in admitted_answers:
+                answer = answers[position]
                 digest = _digest(answer)
-                respondent = {'response_result_ref': _ref(row), 'response_record_ref': _ref(response),
-                    'review_id': row['review_id'], 'principal_id': row['principal_id'], 'role': row['role']}
                 if digest not in buckets:
                     buckets[digest] = {'answer': answer, 'respondents': []}
                 buckets[digest]['respondents'].append(respondent)
@@ -422,8 +425,7 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
             for digest, bucket in buckets.items():
                 variant = _seal(VARIANT_SCHEMA, queue_ordinal=ordinal, request_cid=request['record_cid'],
                     slot_id=question['slot_id'], answer=bucket['answer'], answer_sha256=digest, respondents=bucket['respondents'])
-                retain('answer_variants', variant)
-                variants.append(_ref(variant))
+                variants.append(retain('answer_variants', variant))
                 respondents.extend(bucket['respondents'])
             issues = []
             if not respondents:
@@ -444,16 +446,15 @@ def assess_source_review_responses(preparation, registry, policy, review_groups,
                 authenticated_respondents=respondents, issues=issues, exact_answer_comparison=comparison,
                 adjudicator_declaration={'principal_id': None, 'role': None, 'issued_at_utc': None},
                 decision=None, rationale=None, evidence_refs=[], status='pending_adjudication_not_a_decision')
-            retain('adjudication_requests', adjudication)
-            adjudications.append(_ref(adjudication))
+            adjudications.append(retain('adjudication_requests', adjudication))
             counters['different_answer_slots'] += int(len(buckets) > 1)
             counters['unresolved_answer_slots'] += int('unresolved_typed_answer' in issues)
             counters['missing_authenticated_answer_slots'] += int(not respondents)
         record = _seal(GROUP_SCHEMA, queue_ordinal=ordinal, request_cid=request['record_cid'],
             raw_source_assessment_record=raw_group, response_result_refs=responses, adjudication_refs=adjudications,
             deferred_review_slot_ids=request['deferred_review_slot_ids'], deferred_questions_remain_pending=True)
-        retain('records', record)
-        inventory.append({'ordinal': ordinal, 'request_cid': request['record_cid'], 'group_record_ref': _ref(record)})
+        inventory.append({'ordinal': ordinal, 'request_cid': request['record_cid'],
+                          'group_record_ref': retain('records', record)})
     result['pages'], page_refs = _pages(inventory, bounds)
     result['manifest'] = _seal(MANIFEST_SCHEMA, profile=PROFILE, limits=bounds, source_review_limits=source_bounds,
         preparation_manifest_sha256=preparation_sha, raw_source_assessment_ref=_ref(raw_assessment['manifest']),

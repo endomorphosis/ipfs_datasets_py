@@ -442,6 +442,31 @@ def baseline_report(baseline_data):
     return assess(corpus_source_adjudication, baseline_data)
 
 
+def test_adjudication_reuses_serialized_group_and_page_refs(owner, baseline_data, monkeypatch):
+    original = owner.base._plain
+    encodings = {}
+
+    def observe(value, maximum):
+        raw = original(value, maximum)
+        if (type(value) is dict and value.get("schema") in {owner.GROUP_SCHEMA, owner.PAGE_SCHEMA}
+                and "record_cid" in value):
+            cid = value["record_cid"]
+            encodings[cid] = encodings.get(cid, 0) + 1
+        return raw
+
+    monkeypatch.setattr(owner.base, "_plain", observe)
+    report = assess(owner, baseline_data)
+    groups = {row["record_cid"]: row for row in report["records"]}
+    assert report["pages"] and groups
+    for page, reference in zip(report["pages"], report["manifest"]["page_refs"], strict=True):
+        assert {key: reference[key] for key in ref(page)} == ref(page)
+        assert encodings[page["record_cid"]] == 1
+        for entry in page["entries"]:
+            group = groups[entry["group_record_ref"]["record_cid"]]
+            assert entry["group_record_ref"] == ref(group)
+            assert encodings[group["record_cid"]] == 1
+
+
 def test_shared_body_authenticates_two_new_roles_and_preserves_every_original_group(
     owner, baseline_data, baseline_report
 ):

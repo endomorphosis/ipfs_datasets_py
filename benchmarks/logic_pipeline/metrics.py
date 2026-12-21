@@ -1324,8 +1324,13 @@ def analyze_delegation_efficiency(
     observations: Iterable[EfficiencyObservation],
     *,
     allow_empty: bool = False,
+    legacy_measured_cost_only: bool = False,
 ) -> dict[str, object]:
-    """Recompute paired delegation value and the safety-gated cost frontier."""
+    """Recompute paired delegation value and the safety-gated cost frontier.
+
+    Total cost covers every metered case. Use the legacy scope only when
+    replaying version-one reports that counted semantically measured cases.
+    """
 
     steps = _validate_escalations(escalations)
     records = tuple(observations)
@@ -1534,7 +1539,8 @@ def analyze_delegation_efficiency(
                 None if not measured_current else verified / len(measured_current)
             ),
         }
-        total_cost = _sum_component_costs(measured_current, components_by_variant[step.variant_id])
+        total_cost_observations = measured_current if legacy_measured_cost_only else current.values()
+        total_cost = _sum_component_costs(total_cost_observations, components_by_variant[step.variant_id])
         safety_count = sum(
             item.invalid_control and item.case_result.terminal_kernel_accepted
             for item in current.values()

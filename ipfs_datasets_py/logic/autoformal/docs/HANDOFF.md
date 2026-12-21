@@ -1,5 +1,28 @@
 # Current handoff
 
+### Reuse checked source records and account for failed-case spend
+
+Typed review and adjudication reuse the bounded canonical bytes of freshly
+assembled records when constructing references. One authenticated response
+reference is shared across its answer slots. Physical alignment reuses a
+validated parent within one build when the complete version, extracted text
+and both expected digests match. Each fresh occurrence and the original
+physical replay and final producer checks still run. The Unicode control
+reduced full parent validation calls from 50 to 6 and duplicate context
+checks from 50 to 0. Its emitted records and pages matched byte for byte.
+
+Delegation-efficiency report v2 includes metered costs from failed cases.
+Matched comparison populations and eligibility still follow the existing
+rules. The original v1 reporting rule remains available when validating
+saved v1 reports.
+
+The combined source-side checks passed locally, including the physical
+source-only replay and the bound-source mutation controls. The earlier
+installed Lean attempt compiled ten modules and produced thirty empty axiom
+reports before the enclosing source-history replay hit its deadline. That
+compiler evidence remains separate from completion of the full replay and
+from statutory review.
+
 ### Keep the full clause and its alternatives
 
 Start with [Reconstruct a clause in Lean](guides/uscode_source_coordinates.md#reconstruct-a-clause-in-lean) for IPFSLogic 0.16. `ClauseTape` preserves the spelling of a marked passage. `ClauseDeck` lists its possible readings and checks controls in source order. A blank output records an abstention. Keep the original bytes, edition and range even for a blank.

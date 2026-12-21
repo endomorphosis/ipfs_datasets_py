@@ -344,6 +344,7 @@ def build_parent_alignment_corpus(*, base_corpus_bytes, expected_base_corpus_pin
     new_parent_anchor_geometry, reused_parent_anchor_geometry = set(), set()
     anchor_baseline_counts = Counter()
     new_geometry_by_origin = Counter()
+    validated_parents = {}
 
     def occurrence(origin, index, selector):
         version = versions[(origin, index)]
@@ -355,15 +356,30 @@ def build_parent_alignment_corpus(*, base_corpus_bytes, expected_base_corpus_pin
             _fail("original selector differs from exact declared origin text")
         key = (version["record_cid"], lo, hi, left, right)
         if key not in geometry:
-            item = put("source_occurrence", source.build_source_occurrence(version,
-                expected_raw_sha256=raw_hashes[version["record_cid"]], extracted_text=text,
-                expected_extracted_sha256=version["extracted_view"]["sha256"],
-                start_char=lo, end_char=hi, start_utf8=left, end_utf8=right, historical_aliases=[]))
+            # Only identical inputs within this build share a verified parent.
+            # The full text and independent expectations are part of the binding.
+            raw_sha256 = raw_hashes[version["record_cid"]]
+            view_sha256 = version["extracted_view"]["sha256"]
+            version_bytes = canonical_dag_json_bytes(version)
+            binding = (version_bytes, text, raw_sha256, view_sha256)
+            origin_key = (origin, index)
+            retained_parent = validated_parents.get(origin_key)
+            if retained_parent is None or retained_parent[0] != binding:
+                checked_parent = source.validate_source_version(version,
+                    expected_raw_sha256=raw_sha256, extracted_text=text,
+                    expected_extracted_sha256=view_sha256)
+                if canonical_dag_json_bytes(checked_parent) != version_bytes:
+                    _fail("validated parent differs from exact alignment source version")
+                retained_parent = (binding, json.loads(version_bytes))
+                validated_parents[origin_key] = retained_parent
+            item = put("source_occurrence", source._build_occurrence_for_validated_parent(retained_parent[1],
+                extracted_text=text, start_char=lo, end_char=hi,
+                start_utf8=left, end_utf8=right, historical_aliases=[]))
             geometry[key] = item
             new_geometry_by_origin[origin] += 1
             parent_origin = origin == "parent"
-            contexts[item["record_cid"]] = put("context", source.build_context_declaration(item,
-                expected_occurrence_cid=item["record_cid"], availability="required_unavailable",
+            contexts[item["record_cid"]] = put("context", source._build_context_for_validated_occurrence(item,
+                availability="required_unavailable",
                 reason=("Exact physical literal-field geometry supplies no qualified governing context." if parent_origin
                         else "Exact comparison-view geometry supplies no qualified governing context."),
                 context_references=[{"record_cid": version["record_cid"], "record_kind": "source_version",

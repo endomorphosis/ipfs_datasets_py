@@ -108,8 +108,11 @@ from benchmarks.logic_pipeline.variants import (
 PROOF_REPORT_SCHEMA: Final = "ipfs-datasets.logic-pipeline-benchmark.proof-overlap-report.v1"
 PROOF_OBSERVATION_SCHEMA: Final = "ipfs-datasets.logic-pipeline-benchmark.proof-observation.v1"
 PROOF_ANALYSIS_SCHEMA: Final = "ipfs-datasets.logic-pipeline-benchmark.proof-overlap-analysis.v1"
-EFFICIENCY_REPORT_SCHEMA: Final = (
+_LEGACY_EFFICIENCY_REPORT_SCHEMA: Final = (
     "ipfs-datasets.logic-pipeline-benchmark.delegation-efficiency-report.v1"
+)
+EFFICIENCY_REPORT_SCHEMA: Final = (
+    "ipfs-datasets.logic-pipeline-benchmark.delegation-efficiency-report.v2"
 )
 DEFAULT_PROOF_REPORT_PATH: Final = Path(
     "workspace/benchmarks/hammer-symai-spacy-leanstral/results/proof-overlap-ordering-v1.json"
@@ -3141,7 +3144,8 @@ def validate_efficiency_report(value: object) -> dict[str, object]:
     }
     try:
         _exact(data, fields, "efficiency_report")
-        if data["schema"] != EFFICIENCY_REPORT_SCHEMA:
+        schema = data["schema"]
+        if schema not in (EFFICIENCY_REPORT_SCHEMA, _LEGACY_EFFICIENCY_REPORT_SCHEMA):
             raise EfficiencyReportError("unsupported efficiency report schema")
         if data["evidence"] != HSSLEV0615B24():
             raise EfficiencyReportError("efficiency evidence marker changed")
@@ -3186,6 +3190,7 @@ def validate_efficiency_report(value: object) -> dict[str, object]:
             steps,
             observations,
             allow_empty=execution_mode == "capability_preflight",
+            legacy_measured_cost_only=schema == _LEGACY_EFFICIENCY_REPORT_SCHEMA,
         )
     except (MetricsContractError, ProofReportError, KeyError) as exc:
         if isinstance(exc, EfficiencyReportError):

@@ -581,6 +581,94 @@ def test_all_new_core_origins_have_exact_source_bytes_and_half_open_geometry(own
         assert bundle["manifest"]["producer_pins"][str(path)] == sha(path.read_bytes())
 
 
+def test_new_unicode_occurrences_reuse_verified_origins_without_changing_records(
+        owner, tmp_path, monkeypatch, record_property):
+    data = case(
+        tmp_path,
+        docs=[document(1, "é"), document(2, "aaaa")],
+        source_text="é",
+        parent_texts=["雪 é e\u0301 é aaaaa. ", "雪 é e\u0301 é aaaaa. "],
+    )
+    original_validate = corpus_source.validate_source_version
+    original_context = corpus_source.build_context_declaration
+    version_checks, repeated_context_checks = Counter(), []
+
+    def during_alignment_occurrence():
+        frame = sys._getframe(1)
+        while frame is not None:
+            if (frame.f_code.co_name == "occurrence" and frame.f_back is not None
+                    and frame.f_back.f_code is owner.build_parent_alignment_corpus.__code__):
+                return True
+            frame = frame.f_back
+        return False
+
+    def observe_version(version, **inputs):
+        checked = original_validate(version, **inputs)
+        if during_alignment_occurrence():
+            version_checks[checked["record_cid"]] += 1
+        return checked
+
+    def observe_context(occurrence, **inputs):
+        if during_alignment_occurrence():
+            repeated_context_checks.append(occurrence["record_cid"])
+        return original_context(occurrence, **inputs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(corpus_source, "validate_source_version", observe_version)
+        scoped.setattr(corpus_source, "build_context_declaration", observe_context)
+        bundle = build(owner, data)
+
+    # The only publication-dependent envelope field is the alignment owner's
+    # producer pin. Bind a test-run digest of the complete stable projection.
+    semantic_manifest = {key: value for key, value in bundle["manifest"].items()
+                         if key not in {"record_cid", "producer_pins"}}
+    semantic_manifest["producer_pins"] = {
+        path: digest for path, digest in bundle["manifest"]["producer_pins"].items()
+        if path != str(Path(owner.__file__).resolve())
+    }
+    record_property("stable_projection_sha256", sha(canonical(dict(bundle, manifest=semantic_manifest))))
+    record_property("full_parent_validations", sum(version_checks.values()))
+    record_property("repeated_context_validations", len(repeated_context_checks))
+
+    sources = {}
+    base_records = {item["record_cid"]: item for item in data["base"]["records"]}
+    for parent_cid, view in zip(data["base"]["manifest"]["populations"]["parents"],
+                                data["alignment"]["parent_text_views_report"]["views"], strict=True):
+        version = base_records[base_records[parent_cid]["source_version_cid"]]
+        sources[version["record_cid"]] = (version, view["text_view"]["text"], view["text_view"]["text_sha256"])
+    versions = {item["record_cid"]: item for item in records_of_kind(bundle, "source_version")}
+    for record in records_of_kind(bundle, "document"):
+        index = record["document_index"]
+        document_data = data["alignment"]["official_documents"][index]
+        raw_hash = data["arguments"]["document_inputs"][index]["expected_raw_sha256"]
+        for role, text in (
+            ("normalized_source_version_cid", document_data["view_report"]["document"]["document_text"]),
+            ("rendered_source_version_cid", document_data["rendered_field_view"]["text"]),
+        ):
+            cid = record["related_records"][role]
+            sources[cid] = (versions[cid], text, raw_hash)
+
+    contexts = {record["source_occurrence_cid"]: record for record in records_of_kind(bundle, "context")}
+    occurrences = records_of_kind(bundle, "source_occurrence")
+    assert len(occurrences) > len({record["source_version_cid"] for record in occurrences})
+    assert any(record["start_utf8"] != record["start_char"] for record in occurrences)
+    for item in occurrences:
+        version, text, raw_hash = sources[item["source_version_cid"]]
+        expected = corpus_source.build_source_occurrence(version, expected_raw_sha256=raw_hash,
+            extracted_text=text, expected_extracted_sha256=version["extracted_view"]["sha256"],
+            start_char=item["start_char"], end_char=item["end_char"],
+            start_utf8=item["start_utf8"], end_utf8=item["end_utf8"], historical_aliases=[])
+        assert canonical(expected) == canonical(item)
+        context = contexts[item["record_cid"]]
+        expected_context = original_context(expected, expected_occurrence_cid=expected["record_cid"],
+            availability="required_unavailable", reason=context["reason"],
+            context_references=context["context_references"], missing_requirements=list(base_owner.MISSING_CONTEXT))
+        assert canonical(expected_context) == canonical(context)
+    assert validate(owner, bundle, data) == bundle
+    assert version_checks == Counter({item["source_version_cid"]: 1 for item in occurrences})
+    assert repeated_context_checks == []
+
+
 def test_anchor_reuse_classification_binds_original_base_before_new_ranges_exist(owner, tmp_path):
     data = case(tmp_path, docs=[document(1, "aaaa"), document(2, "aa")])
     bundle = build(owner, data)

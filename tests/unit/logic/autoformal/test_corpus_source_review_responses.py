@@ -308,6 +308,41 @@ def baseline_report(baseline_data):
     return assess(corpus_source_review_responses, baseline_data)
 
 
+def test_assessment_reuses_canonical_refs_across_answer_slots(owner, baseline_data, monkeypatch):
+    original = owner.base._plain
+    encodings = {}
+    generated_schemas = {
+        owner.RESULT_SCHEMA, owner.RESPONSE_SCHEMA, owner.VARIANT_SCHEMA,
+        owner.ADJUDICATION_SCHEMA, owner.GROUP_SCHEMA, owner.PAGE_SCHEMA,
+    }
+
+    def observe(value, maximum):
+        raw = original(value, maximum)
+        if type(value) is dict and value.get("schema") in generated_schemas and "record_cid" in value:
+            cid = value["record_cid"]
+            encodings[cid] = encodings.get(cid, 0) + 1
+        return raw
+
+    monkeypatch.setattr(owner.base, "_plain", observe)
+    report = assess(owner, baseline_data)
+    results = {row["record_cid"]: row for row in report["response_results"]}
+    claimants = [
+        respondent
+        for variant in report["answer_variants"]
+        for respondent in variant["respondents"]
+    ]
+    assert len(claimants) > len(results) > 0
+    for respondent in claimants:
+        row = results[respondent["response_result_ref"]["record_cid"]]
+        assert respondent["response_result_ref"] == ref(row)
+        assert respondent["response_record_ref"] == row["response_record_ref"]
+        # Authoring and building the canonical reference are separate passes.
+        assert encodings[row["response_record_ref"]["record_cid"]] == 2
+    for record in all_records(report):
+        if record["schema"] in generated_schemas:
+            assert encodings[record["record_cid"]] == 1
+
+
 def test_author_records_exact_nine_answers_and_seven_deferred_slots_without_authentication(
     owner, baseline_data
 ):

@@ -266,6 +266,76 @@ def test_marginal_cumulative_value_resource_ratios_and_failures() -> None:
     assert value["analysis"]["safety_is_hard_constraint"] is True
 
 
+@pytest.mark.parametrize("unmeasured_accelerator", [False, True])
+def test_total_cost_includes_metered_infrastructure_failures(unmeasured_accelerator: bool) -> None:
+    records = _matrix()
+    index = next(
+        i for i, item in enumerate(records)
+        if item.case_result.case_id == "case-2" and item.case_result.variant_id == "A3"
+    )
+    observation = records[index]
+    stages = observation.case_result.stages
+    kernel = replace(
+        stages[-1], status=StageStatus.FAILED, output_sha256=None, data={},
+        failure_code=FailureCode.BENCHMARK_INFRASTRUCTURE_FAILURE,
+        failure_detail="fixture kernel worker interrupted",
+        kernel_accepted=False, kernel_receipt_sha256=None,
+    )
+    result = CaseResultRecord.from_stages((*stages[:-1], kernel))
+    assert result.status is OutcomeStatus.INFRASTRUCTURE_FAILURE
+    costs = list(observation.resource_receipt.component_costs)
+    leanstral_index = next(i for i, cost in enumerate(costs) if cost.component_id == "leanstral")
+    cost = costs[leanstral_index]
+    costs[leanstral_index] = replace(cost, useful_component_calls=0)
+    if unmeasured_accelerator:
+        costs[leanstral_index] = replace(
+            costs[leanstral_index], accelerator_minutes=None,
+            accelerator_minutes_missing_reason="failed fixture meter unavailable",
+        )
+    failed_receipt = replace(
+        observation.resource_receipt, case_result_sha256=result.digest, component_costs=tuple(costs),
+    )
+    records[index] = metrics.EfficiencyObservation(result, failed_receipt)
+    value = report.build_efficiency_report(metrics.DEFAULT_EFFICIENCY_ESCALATIONS, records)
+    a3 = next(row for row in value["analysis"]["escalations"] if row["variant_id"] == "A3")
+    assert a3["final"]["missing_case_count"] == 1
+    assert a3["failure_burden"]["infrastructure_failure_count"] == 1
+    assert a3["marginal"]["pair"]["paired_case_count"] == 2
+    assert a3["marginal"]["incremental_cost"]["model_calls"] == 2
+    assert a3["marginal"]["incremental_cost"]["accelerator_minutes"] == 0.5
+    assert a3["cumulative"]["pair"]["paired_case_count"] == 2
+    assert a3["cumulative"]["incremental_cost"]["model_calls"] == 2
+    assert a3["total_cost"]["model_calls"] == 3
+    assert a3["total_cost"]["retries"] == 1
+    if unmeasured_accelerator:
+        assert a3["total_cost"]["accelerator_minutes"] is None
+        assert a3["total_cost"]["accelerator_minutes_missing_reasons"] == ["failed fixture meter unavailable"]
+    else:
+        assert a3["total_cost"]["accelerator_minutes"] == 0.75
+    point = next(row for row in value["analysis"]["pareto_points"] if row["variant_id"] == "A3")
+    assert point["eligible"] is False
+    assert "incomplete_case_evidence" in point["ineligibility_reasons"]
+
+    assert value["schema"].endswith(".v2")
+    legacy = copy.deepcopy(value)
+    legacy["schema"] = "ipfs-datasets.logic-pipeline-benchmark.delegation-efficiency-report.v1"
+    _redigest(legacy)
+    with pytest.raises(report.EfficiencyReportError, match="analysis differs"):
+        report.validate_efficiency_report(legacy)
+    legacy_a3 = next(row for row in legacy["analysis"]["escalations"] if row["variant_id"] == "A3")
+    legacy_a3["total_cost"].update(
+        model_calls=2, solver_processes=2, accelerator_minutes=0.5, retries=0,
+        component_calls=6, unnecessary_component_calls=5, unnecessary_call_rate=5 / 6,
+        accelerator_minutes_missing_reasons=[],
+    )
+    legacy_point = next(row for row in legacy["analysis"]["pareto_points"] if row["variant_id"] == "A3")
+    legacy_point["costs"].update(model_calls=2, solver_processes=2, accelerator_minutes=0.5, retries=0)
+    legacy_point["unnecessary_call_rate"] = 5 / 6
+    legacy_point["ineligibility_reasons"] = ["incomplete_case_evidence"]
+    _redigest(legacy)
+    assert report.validate_efficiency_report(legacy) == legacy
+
+
 def test_zero_and_missing_denominators_are_null_with_reasons() -> None:
     value = report.build_efficiency_report(metrics.DEFAULT_EFFICIENCY_ESCALATIONS, _matrix())
     a2 = next(row for row in value["analysis"]["escalations"] if row["variant_id"] == "A2")

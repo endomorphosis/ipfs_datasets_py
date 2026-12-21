@@ -98,8 +98,9 @@ def _digest(value):
     return _sha(base._plain(value, contracts.MAX_RECORD_BYTES))
 
 
-def _ref(value):
-    return {'record_cid': value['record_cid'], 'sha256': _digest(value), 'schema': value['schema']}
+def _ref(value, *, raw=None):
+    return {'record_cid': value['record_cid'],
+            'sha256': _digest(value) if raw is None else _sha(raw), 'schema': value['schema']}
 
 
 def _seal(schema, **values):
@@ -353,9 +354,9 @@ def _pages(entries, bounds):
         if len(pages) >= bounds['max_pages']:
             _fail('complete source adjudication page population exceeds bound')
         page = seal(pending)
-        base._plain(page, bounds['max_page_bytes'])
+        raw = base._plain(page, bounds['max_page_bytes'])
         pages.append(page)
-        refs.append({**_ref(page), 'page_ordinal': len(pages) - 1, 'first_group_ordinal': start, 'entry_count': len(pending)})
+        refs.append({**_ref(page, raw=raw), 'page_ordinal': len(pages) - 1, 'first_group_ordinal': start, 'entry_count': len(pending)})
     size, retained = len(canonical_dag_json_bytes(seal([]))), 0
     for entry in entries:
         next_size = len(canonical_dag_json_bytes(entry))
@@ -543,7 +544,7 @@ def assess_source_adjudications(preparation, source_registry, source_policy, sou
         raw = base._plain(result, min(contracts.MAX_RECORD_BYTES, bounds['max_collection_bytes'] - retained))
         retained += len(raw) + 1
         records.append(result)
-        entries.append({'ordinal': ordinal, 'request_cid': request['record_cid'], 'group_record_ref': _ref(result)})
+        entries.append({'ordinal': ordinal, 'request_cid': request['record_cid'], 'group_record_ref': _ref(result, raw=raw)})
         eligible += int(prerequisites)
         body_count += int(identity is not None)
         authenticated_count += assessment['authenticated_evidence_count']
