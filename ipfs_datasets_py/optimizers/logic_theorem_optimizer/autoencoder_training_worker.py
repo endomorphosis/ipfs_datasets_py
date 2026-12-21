@@ -3956,11 +3956,25 @@ class TorchReviewedDecoderBackend:
                 # Basic narrow views retain strides (including zero strides),
                 # conjugation and every logical value without a flatten copy.
                 # Other layouts keep their existing native validation behavior.
+                batch_cuda_checks = (
+                    item.layout == torch.strided and item.numel() > 65536 and item.device.type == "cuda"
+                )
+                finite_checks = []
                 pending = [item]
                 while pending:
                     chunk = pending.pop()
                     if chunk.layout != torch.strided or chunk.numel() <= 65536:
-                        if not bool(torch.isfinite(chunk).all()):
+                        finite = torch.isfinite(chunk).all()
+                        if batch_cuda_checks:
+                            # Each scalar stays on the same device as its tensor.
+                            # Read back once per batch, including the final partial batch.
+                            finite_checks.append(finite)
+                            if pending and len(finite_checks) < 32:
+                                continue
+                            if len(finite_checks) > 1:
+                                finite = torch.stack(finite_checks).all()
+                            finite_checks.clear()
+                        if not bool(finite):
                             raise TrainingJobValidationError("nonfinite or oversized Torch checkpoint tensors")
                     else:
                         axis = max(range(chunk.ndim), key=lambda dimension: chunk.shape[dimension])

@@ -1,5 +1,9 @@
 # Current handoff
 
+## CUDA decoder checkpoint validation
+
+The reviewed Torch decoder now batches up to 32 CUDA finiteness flags per tensor before reading a scalar back to the host. This keeps the existing 65,536-element temporary bound and rejects nonfinite model and optimizer values before checkpoint acceptance. CUDA checks on the GB10 cover finite strided tensors and NaN/Inf at the first and last chunks. Managed requests still require the approved validation binding and the current worker source identity.
+
 ## Check the scope of imprisonment limits
 
 [Check a disposition with two alternatives](guides/uscode_source_coordinates.md#check-a-disposition-with-two-alternatives)

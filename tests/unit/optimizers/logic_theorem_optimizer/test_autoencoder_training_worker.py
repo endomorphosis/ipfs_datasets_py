@@ -8082,6 +8082,44 @@ def test_reviewed_local_loader_finite_state_preserves_aggregate_byte_bound_befor
     assert calls == [3]
 
 
+@pytest.mark.skipif(os.environ.get("IPFS_DATASETS_TEST_ADMITTED_CUDA") != "1",
+                    reason="requires a separately admitted CUDA test process")
+@pytest.mark.parametrize("nonfinite_at", [None, 0, -1], ids=["finite", "first", "last"])
+def test_reviewed_cuda_finite_state_batches_host_readbacks(monkeypatch, nonfinite_at):
+    import torch
+
+    assert torch.cuda.is_initialized(), "initialize CUDA under the existing test lease first"
+    state = torch.zeros((32 * 65536 + 1, 2), dtype=torch.bfloat16, device="cuda:0")[:, 0]
+    if nonfinite_at is not None:
+        state[nonfinite_at] = float("nan") if nonfinite_at == 0 else float("inf")
+
+    original_isfinite, original_bool = torch.isfinite, torch.Tensor.__bool__
+    chunk_sizes, readbacks = [], []
+
+    def observe_chunk(chunk):
+        assert chunk.is_cuda and chunk.numel() <= 65536
+        chunk_sizes.append(chunk.numel())
+        return original_isfinite(chunk)
+
+    def observe_readback(scalar):
+        if scalar.is_cuda:
+            assert scalar.shape == torch.Size([])
+            readbacks.append(len(chunk_sizes))
+        return original_bool(scalar)
+
+    monkeypatch.setattr(torch, "isfinite", observe_chunk)
+    monkeypatch.setattr(torch.Tensor, "__bool__", observe_readback)
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    backend.model_profile = None
+    if nonfinite_at is None:
+        backend._finite_state({"state": [state]})
+        assert sum(chunk_sizes) == state.numel()
+    else:
+        with pytest.raises(worker.TrainingJobValidationError, match="nonfinite or oversized"):
+            backend._finite_state({"state": [state]})
+    assert readbacks == ([32] if nonfinite_at == 0 else [32, 33])
+
+
 
 def _reviewed_chatml_llama_fixture(*, model_profile="builtin-llama-bfloat16/v1", context_tokens=2048):
     assert model_profile in ("builtin-llama-bfloat16/v1", "builtin-qwen2-bfloat16/v1")
