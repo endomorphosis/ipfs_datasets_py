@@ -1,5 +1,25 @@
 # Current handoff
 
+### Keep typed evaluation inputs in daemon cache identity
+
+The result cache distinguishes typed samples with different modal formulas,
+formula order, ranked frames or frame selection. It preserves the runtime
+roster order alongside the sample's original text and embedding. Changed
+samples trigger fresh evaluation, while exact prior after-evaluations
+still supply a matching before-training baseline. Historical records
+retain their stored keys.
+
+### Verify decoder device claims and report sampled Lean memory
+
+SmolLM2 V15 and V16 requests and saved comparisons share the native NVIDIA
+BF16 capability floor of major version eight. Current device and resource
+admission checks remain required before execution.
+
+Lean reports the maximum validated RSS sample across the cold version
+probe and compilation. A warm request uses its own observations, and an
+unsampled request retains the existing zero sentinel. The local tests
+exercise modeled runner observations.
+
 ## Recover trailing conditions from Lean
 
 `ConditionRecovery` extracts the actor, action and condition from the

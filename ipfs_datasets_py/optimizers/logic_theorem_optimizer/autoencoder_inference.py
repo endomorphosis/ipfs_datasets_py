@@ -1069,6 +1069,7 @@ def _smollm2_checkpoint_phase(request):
 def _check_cuda_evaluation_selection(request):
     import re
     from .autoencoder_training_worker import _reviewed_cuda_device_uuid
+    from .legal_ir_evaluation_artifacts import _valid_smollm2_nvidia_bf16_capability
 
     budget, device = request["cuda_device_budget"], request["cuda_device"]
     if (request["cuda_checkpoint_phase"] not in ("pristine", "fitted")
@@ -1079,8 +1080,7 @@ def _check_cuda_evaluation_selection(request):
             or budget["budget_bytes"] % 2**20
             or type(device) is not dict or set(device) != {"uuid", "compute_capability", "runtime_version"}
             or device["uuid"] != budget["uuid"]
-            or type(device["compute_capability"]) is not list or len(device["compute_capability"]) != 2
-            or any(type(value) is not int or not 0 <= value < 2**31 for value in device["compute_capability"])
+            or not _valid_smollm2_nvidia_bf16_capability(device["compute_capability"])
             or type(device["runtime_version"]) is not str
             or re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?", device["runtime_version"]) is None):
         scope = request["schema"].rsplit("/", 1)[-1]

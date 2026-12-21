@@ -1884,6 +1884,13 @@ def _usage_from_process(process: ToolRunResult) -> ResourceUsage:
     )
 
 
+def _sampled_peak_memory_bytes(process: ToolRunResult) -> int:
+    """Read sampled RSS after validating the process's resource observation."""
+    observed = process.resource_observation
+    return (observed.rss_peak_sampled_bytes if observed is not None
+            and observed.rss_peak_sampled_bytes is not None else 0)
+
+
 def _result_id(backend_id: str, request: BackendRequest) -> str:
     return f"result:{backend_id}:{request.digest[:24]}"
 
@@ -2101,6 +2108,8 @@ class LeanKernelBackend:
                     raise LeanKernelError("native executable changed across its version probe")
                 identity = LeanNativeIdentity(path, digest, size, before, after, version,
                     banner, result.stderr, tuple(result.command), result.returncode)
+                if observation_usage is not None:
+                    observation_usage["peak_memory_bytes"] = _sampled_peak_memory_bytes(result)
                 self._native_identity_cache = identity
         if _unambiguous_lean_version(identity.version_stdout) != identity.actual_version:
             raise LeanKernelError("native identity requires one unambiguous Lean version observation")
@@ -2380,6 +2389,7 @@ class LeanKernelBackend:
             )
 
         usage = ResourceUsage(elapsed_ms=max(0, round((time.monotonic() - execution_started) * 1000)),
+            peak_memory_bytes=native_observation_usage.get("peak_memory_bytes", 0),
             output_bytes=native_observation_usage.get("output_bytes", 0))
         axiom_report: LeanAxiomReport | None = None
         diagnostics: list[str] = list(incomplete)
@@ -2582,6 +2592,8 @@ class LeanKernelBackend:
         receipt_bindings["native_identity_checked_after_compile"] = identity_unchanged
         request_deadline_expired = time.monotonic() >= request_deadline
         usage = replace(usage, elapsed_ms=max(0, round((time.monotonic() - execution_started) * 1000)),
+            peak_memory_bytes=max(native_observation_usage.get("peak_memory_bytes", 0),
+                                  _sampled_peak_memory_bytes(process) if accepted else 0),
             output_bytes=usage.output_bytes + native_observation_usage.get("output_bytes", 0))
         aggregate_output_exhausted = usage.output_bytes > request.bounds.max_output_bytes
         if aggregate_output_exhausted:

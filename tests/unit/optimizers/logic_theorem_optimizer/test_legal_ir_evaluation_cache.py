@@ -426,3 +426,102 @@ def test_cache_recomputes_checksum_valid_unrepresentable_timings(tmp_path, timin
     assert cache.get(key) == original
     assert cache.summary()["computations"] == 1
     assert cache.summary()["saved_wall_time_seconds"] == pytest.approx(original.computation_seconds)
+
+
+@pytest.mark.parametrize("changed_field,metric", [
+    ("selected_frame", "frame_ranking_loss"),
+    ("modal_ir", "symbolic_validity_penalty"),
+])
+def test_daemon_before_evaluation_reuses_only_the_same_typed_sample(changed_field, metric):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import uscode_modal_daemon_runner as runner
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+        LegalIREvaluationResultCache,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import ModalAutoencoderBaseline
+
+    original = build_us_code_sample(title="5", section="fictional",
+                                   text="The agency shall file a notice.")
+    assert original.selected_frame is not None and original.modal_ir.formulas
+    if changed_field == "selected_frame":
+        changed = replace(original, selected_frame=None)
+    else:
+        changed = replace(original, modal_ir=replace(original.modal_ir, formulas=[]))
+    changed.validate()
+    assert changed.sample_id == original.sample_id
+    assert changed.text == original.text and changed.embedding_vector == original.embedding_vector
+
+    evaluator = ModalAutoencoderBaseline()
+    before = evaluator.evaluate([original])
+    expected = evaluator.evaluate([changed])
+    assert getattr(before, metric) == 0.0
+    assert getattr(expected, metric) == 1.0
+
+    arguments = dict(
+        state_hash="same-state", compiler_commit="same-compiler", legal_ir_bridge_names=(),
+        legal_ir_evaluate_provers=False, legal_ir_parallel_workers=1,
+        max_bridge_sample_text_chars=4096, use_sample_memory=False,
+    )
+    cache = LegalIREvaluationResultCache()
+    cache.put_after(runner.autoencoder_evaluation_lineage([original], **arguments), before,
+                    role="after_train", cycle=1)
+    recomputed = []
+
+    def evaluate(sample):
+        recomputed.append(sample.sample_id)
+        return evaluator.evaluate([sample])
+
+    def evaluate_before(sample):
+        return runner.evaluate_autoencoder_before_train_with_cadence(
+            cycle=2, mode="every_cycle", every_n_cycles=1,
+            lineage=runner.autoencoder_evaluation_lineage([sample], **arguments),
+            result_cache=cache, full_family_evaluator=lambda: evaluate(sample),
+            core_evaluator=lambda: pytest.fail("full evaluation is due"),
+        )
+
+    reused, identical = evaluate_before(replace(original))
+    assert identical["reused"] and getattr(reused, metric) == 0.0
+    result, different = evaluate_before(changed)
+    assert not different["reused"]
+    assert getattr(result, metric) == getattr(expected, metric)
+    assert recomputed == [changed.sample_id]
+
+
+def test_evaluation_sample_identity_preserves_the_runtime_formula_order():
+    from dataclasses import replace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import sample_content_hash
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    first = build_us_code_sample(
+        title="5", section="fictional-order",
+        text="The agency shall publish notice. The officer may inspect the record.",
+    )
+    assert len(first.modal_ir.formulas) >= 2
+    second = replace(first, modal_ir=replace(first.modal_ir, formulas=list(reversed(first.modal_ir.formulas))))
+    # The archive's canonical wire is order independent, while evaluation
+    # features can consume only the first few runtime formulas.
+    assert first.to_dict() == second.to_dict()
+    assert sample_content_hash(first) != sample_content_hash(second)
+
+
+def test_typed_sample_does_not_reuse_an_artifact_from_its_old_partial_key(tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    sample = build_us_code_sample(title="5", section="fictional-cache", text="The agency shall file a notice.")
+    config = dict(compiler_commit="compiler", state_hash="state", metric_schema="metric", configuration={})
+    old_fields = {field: getattr(sample, field) for field in (
+        "sample_id", "text", "normalized_text", "citation", "source", "title",
+        "section", "embedding_model", "embedding_vector",
+    )}
+    old_key = LegalIREvaluationCacheKey.for_sample(old_fields, **config)
+    cache = LegalIREvaluationCache(tmp_path, memory_entries=0)
+    artifact = _artifact(old_key)
+    cache.put(artifact)
+
+    requested = LegalIREvaluationCacheKey.for_sample(sample, **config)
+    assert requested != old_key
+    assert cache.get(requested) is None
+    assert cache.get(old_key).to_dict() == artifact.to_dict()

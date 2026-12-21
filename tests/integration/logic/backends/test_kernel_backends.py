@@ -4145,7 +4145,7 @@ def test_lean_owned_native_requires_complete_output_observation(tmp_path, monkey
                     reason="owned native lifecycle observations are Linux-specific")
 @pytest.mark.parametrize("command", ["version", "compile"])
 @pytest.mark.parametrize("case", [
-    "clean", "ambient", "inherited-file-limit", "sample-at-cap",
+    "clean", "ambient", "inherited-file-limit", "sample-at-cap", "both-sampled",
     "no-dispatch", "not-boolean", "unknown-cause", "signal", "trigger", "stage", "malformed",
     "over-cap", "inverted-peak", "partial-sample", "boolean-sample",
     "foreign-request", "extra-limit", "changed-output", "extended-wall", "wrong-cpu",
@@ -4159,7 +4159,7 @@ def test_lean_managed_success_checks_resource_observation(tmp_path, monkeypatch,
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
 
     def observe(stage, request, result):
-        active = case if command == stage else "clean"
+        active = case if command == stage or case == "both-sampled" else "clean"
         if active in ("missing-observation", "injected-missing-observation"):
             return replace(result, resource_observation=None)
         limits = request.limits
@@ -4181,11 +4181,13 @@ def test_lean_managed_success_checks_resource_observation(tmp_path, monkeypatch,
             return replace(result, resource_observation=process._tool_resource_observation(
                 limits, dispatched=True, returncode=0))
         envelope = dict(observed.effective_limits)
+        peak = cap if command == stage else cap // 2
         updates = {
             "clean": {}, "ambient": {},
             "inherited-file-limit": {"effective_limits": process._tool_resource_limit_envelope(
                 effective, file_size_limit=1024)},
             "sample-at-cap": {"rss_current_bytes": cap, "rss_peak_sampled_bytes": cap},
+            "both-sampled": {"rss_current_bytes": peak, "rss_peak_sampled_bytes": peak},
             "no-dispatch": {"dispatched": False},
             "not-boolean": {"dispatched": 1},
             "unknown-cause": {"cause_known": False},
@@ -4221,11 +4223,18 @@ def test_lean_managed_success_checks_resource_observation(tmp_path, monkeypatch,
     backend, stages, outcome = _run_modeled_lean_commands(
         tmp_path, monkeypatch, observe, injected=case.startswith("injected-"),
     )
-    accepted = case in ("clean", "ambient", "inherited-file-limit", "sample-at-cap")
+    sampled = case in ("sample-at-cap", "both-sampled")
+    accepted = sampled or case in ("clean", "ambient", "inherited-file-limit")
     assert outcome.receipt.accepted is outcome.receipt.expected_proposition_checked is accepted
     if accepted:
         assert stages == ["version", "compile"]
         assert outcome.result.status is ResultStatus.PROVED
+        cap = outcome.request.bounds.max_memory_bytes
+        assert outcome.result.usage.peak_memory_bytes == (cap if sampled else 0)
+        if case == "both-sampled":
+            warm = backend.run(outcome.request)
+            assert warm.receipt.accepted and stages == ["version", "compile", "compile"]
+            assert warm.result.usage.peak_memory_bytes == (cap if command == "compile" else cap // 2)
     elif command == "version":
         assert stages == ["version"]
         assert outcome.result.status is ResultStatus.UNAVAILABLE

@@ -4768,6 +4768,41 @@ def test_reviewed_saved_cuda_retention_rejects_matching_unadmittable_device_valu
         _compare_reviewed_retention(*panels)
 
 
+@pytest.mark.parametrize("boundary", ("v15", "v16", "saved"))
+@pytest.mark.parametrize(("capability", "supported"), [
+    pytest.param([7, 5], False, id="pre-ampere"),
+    pytest.param([8, 0], True, id="minimum-native-bf16"),
+    pytest.param([12, 1], True, id="retained-device"),
+])
+def test_reviewed_cuda_native_bf16_compute_capability(
+        reviewed_cuda_context_replay_panels, boundary, capability, supported):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_inference import (
+        _check_cuda_evaluation_selection,
+    )
+
+    artifact = reviewed_cuda_context_replay_panels.pair[0]
+    if boundary == "saved":
+        panels = []
+        for phase in ("pristine", "fitted"):
+            offered, commitment, _, _ = _cuda_saved_retention_wire(artifact, phase)
+            commitment["cuda_device"]["compute_capability"] = capability
+            panels.append(_recommit_profiled_retention(artifact, offered, prefix=_CUDA_SAVED_PRODUCER_PREFIX))
+        check, arguments = _compare_reviewed_retention, panels
+        error, message = InvalidEvaluationArtifactError, "CUDA retention device or budget is malformed"
+    else:
+        _, commitment, _, _ = _cuda_saved_retention_wire(artifact, "pristine")
+        commitment["cuda_device"]["compute_capability"] = capability
+        request = {**commitment, "schema": f"reviewed-source-evaluation-request/{boundary}"}
+        check, arguments = _check_cuda_evaluation_selection, (request,)
+        error, message = ValueError, "exact CUDA checkpoint phase, device and allocator budget"
+
+    if supported:
+        check(*arguments)
+    else:
+        with pytest.raises(error, match=message):
+            check(*arguments)
+
+
 @pytest.mark.parametrize(("damage", "message"), [
     ("v1", "CUDA retention requires an exact v2 checkpoint selection"),
     ("no_marker", "CUDA retention requires an exact v2 checkpoint selection"),

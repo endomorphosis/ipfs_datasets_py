@@ -101,24 +101,34 @@ def sample_content_hash(sample: Any) -> str:
         raw = sample.encode("utf-8") if isinstance(sample, str) else bytes(sample)
         return hashlib.sha256(raw).hexdigest()
     if isinstance(sample, Mapping):
-        payload = dict(sample)
-    else:
-        payload = {
-            name: getattr(sample, name, None)
-            for name in (
-                "sample_id",
-                "text",
-                "normalized_text",
-                "citation",
-                "source",
-                "title",
-                "section",
-                "embedding_model",
-                "embedding_vector",
-            )
-            if hasattr(sample, name)
-        }
-    return stable_digest(payload)
+        return stable_digest(dict(sample))
+
+    from .legal_samples import LegalSample
+
+    if isinstance(sample, LegalSample):
+        payload = sample.to_dict()
+        # Archive serialization sorts these rosters. Evaluation features can
+        # consume prefixes of the original lists, so retain their runtime order.
+        modal = payload["modal_ir"]
+        modal["formulas"] = [formula.to_dict() for formula in sample.modal_ir.formulas]
+        modal["frame_candidates"] = [frame.to_dict() for frame in sample.modal_ir.frame_candidates]
+        return stable_digest(payload)
+
+    return stable_digest({
+        name: getattr(sample, name, None)
+        for name in (
+            "sample_id",
+            "text",
+            "normalized_text",
+            "citation",
+            "source",
+            "title",
+            "section",
+            "embedding_model",
+            "embedding_vector",
+        )
+        if hasattr(sample, name)
+    })
 
 
 def configuration_digest(configuration: Any) -> str:

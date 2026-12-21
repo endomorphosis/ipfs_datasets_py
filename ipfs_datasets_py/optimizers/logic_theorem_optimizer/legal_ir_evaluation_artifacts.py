@@ -2695,8 +2695,15 @@ _SOURCE_CONDITIONING_COMPARISONS = {
 }
 
 
+def _valid_smollm2_nvidia_bf16_capability(capability):
+    """Check the device metadata required by the NVIDIA native BF16 path."""
+    return (type(capability) is list and len(capability) == 2
+            and all(type(part) is int and 0 <= part < 2**31 for part in capability)
+            and capability[0] >= 8)
+
+
 def _check_observed_cuda_retention_scope(commitment):
-    """Enforce the V15 request bounds on saved GPU metadata without loading CUDA."""
+    """Enforce the V15/V16 request bounds on saved GPU metadata without loading CUDA."""
     budget = commitment["cuda_device_budget"]
     device = commitment["cuda_device"]
     if (commitment["runtime_profile"] != "builtin-smollm2-135m-bfloat16-adamw-cuda/v1"
@@ -2708,9 +2715,7 @@ def _check_observed_cuda_retention_scope(commitment):
             or budget["budget_bytes"] % 2**20
             or type(device) is not dict or set(device) != {"uuid", "compute_capability", "runtime_version"}
             or device["uuid"] != budget["uuid"]
-            or type(device["compute_capability"]) is not list or len(device["compute_capability"]) != 2
-            or any(type(value) is not int or not 0 <= value < 2**31 for value in device["compute_capability"])
-            or device["compute_capability"][0] == 0
+            or not _valid_smollm2_nvidia_bf16_capability(device["compute_capability"])
             or type(device["runtime_version"]) is not str
             or re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}(?:\.[0-9]{1,3})?", device["runtime_version"]) is None):
         raise InvalidEvaluationArtifactError("CUDA retention device or budget is malformed")
