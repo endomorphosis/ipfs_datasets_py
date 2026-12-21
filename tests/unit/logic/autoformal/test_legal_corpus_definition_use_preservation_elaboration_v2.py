@@ -2774,6 +2774,28 @@ def retained_modal_kernel_replay_inputs():
     return case, (projection, *args), dict(options, expected_kernel_request_sha256=request.digest)
 
 
+def test_retained_modal_body_replay_preserves_typed_kernel_failures(retained_modal_kernel_replay_inputs):
+    _, args, selected = retained_modal_kernel_replay_inputs
+    preparation = owner.prepare_retained_source_bound_modal_kernel_replay_v2(*args, **selected)
+    source = dict(preparation.files)[preparation.to_dict()["probe_module"] + ".lean"]
+    before, _, checked = source.partition("  let hb₀ ← IO.getNumHeartbeats\n")
+    dispatch, _, after = checked.partition("  let some (.thmInfo replayed) := checked.find? selected\n")
+    assert before and after
+    assert dispatch.splitlines() == [
+        "  let checked ←",
+        "    match kernel.addDeclCore maxSteps 1024 decl none with",
+        "    | .ok checked => pure checked",
+        '    | .error (.deterministicTimeout) => throwError "kernel theorem body recheck exceeded its heartbeat limit"',
+        '    | .error (.deepRecursion) => throwError "kernel theorem body recheck exceeded its recursion limit"',
+        '    | .error (.excessiveMemory) => throwError "kernel theorem body recheck reported excessive memory use"',
+        '    | .error (.interrupted) => throwError "kernel theorem body recheck was interrupted"',
+        '    | .error _ => throwError "the kernel refused the original theorem body"',
+    ]
+    assert "Expr.equal replayed.type current.type && Expr.equal replayed.value current.value" in after
+    assert "replayed.levelParams == current.levelParams" in after
+    assert "let hb₁ ← IO.getNumHeartbeats" in after
+
+
 @pytest.mark.parametrize(("damage", "reason"), [
     (None, None),
     ("crlf", None),

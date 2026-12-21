@@ -1,5 +1,13 @@
 # Current handoff
 
+### 2026-12-21 closure-attached modal body recheck and kernel refusal diagnostics
+
+The retained fictional modal corpus validated from its original physical source paths. Replaying the same signed legacy parent-occurrence corpus at a relocated path failed complete independent regeneration. The successful original-source replay bound the saved modal type to the exact norm and governing definition and produced the closure attachment `575af8753816f3838a457766232c192177008f029512a4d5090c2544ec64ff47` and body request `e300336b16f3d5690fe558b0db533f3d259ae2f678d7fd84b94d5bb2091dd007`. This replay used the historical signed source paths and the fixture review selection. It retains both quantified premises and has no statutory admission.
+
+The emitted Lean body checker distinguishes heartbeat exhaustion, recursion exhaustion, excessive memory use, and interruption. The exact private kernel declaration check, bounds, expression checks, and generic refusal remain in force. The new regression failed on the original and all 140 corrected local cases passed. Software qualification `63d58523ede0ff60b04398f0bb75f386cee1533a8e23bec71743540e6164e4c7`.
+
+The actual closure-attached bounded Lake run reached the theorem body. Its kernel reported heartbeat exhaustion at the selected 100,000 raw allocation heartbeats. The compiler tree and leases closed cleanly. The exact diagnostic digest is `2ccd214f901e62027f4ad8ba00ffe2f0bb82d8b5f5611266754bbd70d11609ab`. The earlier checked type remains retained, and body replay, proof authority, and corpus admission remain pending.
+
 ### Detect complete source after renderer layout normalization
 
 The built-in reconstruction scorer now recognizes complete source when a

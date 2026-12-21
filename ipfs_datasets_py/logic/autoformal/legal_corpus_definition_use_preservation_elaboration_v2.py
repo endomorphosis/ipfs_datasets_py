@@ -487,8 +487,14 @@ def _kernel_body_replay_source(max_steps, *, type_check):
   let updated : TheoremVal := {{ current with name := selected, all := [selected] }}
   let decl : Declaration := .thmDecl updated
   let hb₀ ← IO.getNumHeartbeats
-  let .ok checked := kernel.addDeclCore {max_steps} 1024 decl none
-    | throwError "the kernel refused the original theorem body"
+  let checked ←
+    match kernel.addDeclCore {max_steps} 1024 decl none with
+    | .ok checked => pure checked
+    | .error (.deterministicTimeout) => throwError "kernel theorem body recheck exceeded its heartbeat limit"
+    | .error (.deepRecursion) => throwError "kernel theorem body recheck exceeded its recursion limit"
+    | .error (.excessiveMemory) => throwError "kernel theorem body recheck reported excessive memory use"
+    | .error (.interrupted) => throwError "kernel theorem body recheck was interrupted"
+    | .error _ => throwError "the kernel refused the original theorem body"
   let some (.thmInfo replayed) := checked.find? selected
     | throwError "missing rechecked theorem"
   let hb₁ ← IO.getNumHeartbeats
