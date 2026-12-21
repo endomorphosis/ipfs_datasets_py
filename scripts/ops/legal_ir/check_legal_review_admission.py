@@ -7,6 +7,7 @@ assess-official-source-response-files or assess-official-source-responses for co
 Use assess-official-source-adjudications for the retained typed source replay and signed adjudication inputs.
 Use assess-official-source-applications to replay the adjudication and assess candidate answer snapshots.
 Use assess-official-source-history to replay that snapshot and independently selected signed revisions.
+Use assess-official-source-bindings to assess explicit signed source tuples against the retained history.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ _ASSESS_FILES_COMMAND = "assess-official-source-response-files"
 _ASSESS_ADJUDICATIONS_COMMAND = "assess-official-source-adjudications"
 _ASSESS_APPLICATIONS_COMMAND = "assess-official-source-applications"
 _ASSESS_HISTORY_COMMAND = "assess-official-source-history"
+_ASSESS_BINDINGS_COMMAND = "assess-official-source-bindings"
 _RECORD_OFFICIAL_COMMAND = "record-official-source-response"
 _PREPARE_RETURN_COMMAND = "prepare-official-source-review-return"
 _PREPARE_CLAIM_COMMAND = "prepare-official-source-review-claim"
@@ -96,6 +98,17 @@ _HISTORY_SELECTION = {
     "genesis_epoch_id", "current_epoch_id", "history_at_time_utc",
     "expected_genesis_manifest_sha256", "expected_revision_step_pins",
 }
+_HISTORY_REPLAY_ROLES = (
+    *_APPLICATION_REPLAY_ROLES,
+    ("application-report", "exact retained official source application assessment"),
+    ("revision-steps", "typed signed revision population in predecessor order"),
+)
+_BINDING_INPUT_FIELDS = {"binding_registry", "binding_policy", "binding_groups"}
+_BINDING_PINS = {
+    "expected_history_manifest_sha256", "expected_binding_registry_sha256",
+    "expected_binding_policy_sha256", "expected_binding_group_pins",
+}
+_BINDING_CUTOFF = "binding_at_time_utc"
 
 
 def _read_pinned_file(args, role, maximum):
@@ -824,6 +837,39 @@ def _assess_official_source_applications(argv):
     ))
 
 
+def _read_official_source_history_selection(args, *, binding=False):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+
+    raw = _read_pinned_file(args, "selection", contracts.MAX_RECORD_BYTES)
+    selection = contracts.load_record_bytes(raw, expected_sha256=args.selection_sha256)
+    optional = {_ADJUDICATION_CUTOFF, _APPLICATION_CUTOFF}
+    required = _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | _APPLICATION_PINS | _HISTORY_SELECTION
+    label = "official source history selection"
+    if binding:
+        required |= _BINDING_PINS
+        optional.add(_BINDING_CUTOFF)
+        label = "official source binding selection"
+    contracts.require_keys(selection, required | optional.intersection(selection), label)
+    return selection
+
+
+def _read_official_source_history_replay(args, selection):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_application as application, legal_corpus_definition_use_lake_v2 as wire,
+    )
+
+    maximum = application.DEFAULT_LIMITS["max_collection_bytes"]
+    genesis = base._load(_read_pinned_file(args, "application_report", maximum), maximum)
+    raw = _read_pinned_file(args, "revision_steps", wire.MAX_PARENT_REPLAY_BYTES)
+    revisions = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.revision_steps_sha256)
+    del raw
+    contracts.require_keys(revisions, {"revision_steps"}, "official source history revisions")
+    pins = {key: selection[key] for key in _HISTORY_SELECTION if key != "history_at_time_utc"}
+    return dict(genesis_report=genesis, genesis_inputs=_read_official_source_application_inputs(args, selection),
+                revision_steps=revisions["revision_steps"], at_time_utc=selection["history_at_time_utc"], **pins)
+
+
 def _assess_official_source_history(argv):
     parser = argparse.ArgumentParser(
         prog=f"{Path(sys.argv[0]).name} {_ASSESS_HISTORY_COMMAND}",
@@ -839,9 +885,7 @@ def _assess_official_source_history(argv):
         allow_abbrev=False,
     )
     for role, description in (
-        *_APPLICATION_REPLAY_ROLES,
-        ("application-report", "exact retained official source application assessment"),
-        ("revision-steps", "typed signed revision population in predecessor order"),
+        *_HISTORY_REPLAY_ROLES,
         ("selection", "independent application and history selection pins in JSON"),
     ):
         parser.add_argument(f"--{role}", required=True, type=Path, help=description)
@@ -849,33 +893,13 @@ def _assess_official_source_history(argv):
     parser.add_argument("--output", required=True, type=Path, help="new candidate history assessment file")
     args = parser.parse_args(argv)
 
-    from ipfs_datasets_py.logic.autoformal import (
-        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
-        corpus_source_application as application, corpus_source_history as history,
-        legal_corpus_definition_use_lake_v2 as wire,
-    )
+    from ipfs_datasets_py.logic.autoformal import corpus_source_history as history
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
     from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
 
     try:
-        selection_raw = _read_pinned_file(args, "selection", contracts.MAX_RECORD_BYTES)
-        selection = contracts.load_record_bytes(selection_raw, expected_sha256=args.selection_sha256)
-        optional = {_ADJUDICATION_CUTOFF, _APPLICATION_CUTOFF}.intersection(selection)
-        contracts.require_keys(
-            selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | _APPLICATION_PINS
-            | _HISTORY_SELECTION | optional, "official source history selection",
-        )
-        history_pins = {key: selection[key] for key in _HISTORY_SELECTION if key != "history_at_time_utc"}
-        maximum = application.DEFAULT_LIMITS["max_collection_bytes"]
-        genesis = base._load(_read_pinned_file(args, "application_report", maximum), maximum)
-        raw = _read_pinned_file(args, "revision_steps", wire.MAX_PARENT_REPLAY_BYTES)
-        revisions = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.revision_steps_sha256)
-        del raw
-        contracts.require_keys(revisions, {"revision_steps"}, "official source history revisions")
-        report = history.assess_source_history(
-            genesis, _read_official_source_application_inputs(args, selection), revisions["revision_steps"],
-            at_time_utc=selection["history_at_time_utc"], **history_pins,
-        )
+        selection = _read_official_source_history_selection(args)
+        report = history.assess_source_history(**_read_official_source_history_replay(args, selection))
         encoded = canonical_dag_json_bytes(report)
         _write_new_handoff(args.output, encoded, maximum_bytes=history.DEFAULT_LIMITS["max_collection_bytes"])
     except (OSError, ValueError, TypeError, KeyError) as error:
@@ -887,6 +911,71 @@ def _assess_official_source_history(argv):
         snapshot = record["snapshot_group_record"]
         authority = snapshot["authority_assessment"]
         if (snapshot["application_content_status"] == "rejected"
+                or authority["authenticated_evidence_count"] != len(authority["reviews"])):
+            return 1
+    return 0
+
+
+def _assess_official_source_bindings(argv):
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} {_ASSESS_BINDINGS_COMMAND}",
+        description="Replay retained official source history and assess independently signed source bindings.",
+        epilog=(
+            "Reuse the original history replay files and the exact history report. Encode "
+            + ", ".join(sorted(_BINDING_INPUT_FIELDS)) + " with encode_parent_replay_value_v1. "
+            "Supply the original history selection plus " + ", ".join(sorted(_BINDING_PINS))
+            + ". The optional binding_at_time_utc selects a later binding assessment time without "
+            "changing the pinned history. Preserve all current request groups in order, including pending groups. "
+            "Rejected declarations and unauthenticated claims exit 1. The report records candidate tuples only."
+        ),
+        allow_abbrev=False,
+    )
+    for role, description in (
+        *_HISTORY_REPLAY_ROLES,
+        ("history-report", "exact retained official source history assessment"),
+        ("binding-inputs", "typed binding registry, policy and complete signed group population"),
+        ("selection", "independent history, binding trust and group pins in JSON"),
+    ):
+        parser.add_argument(f"--{role}", required=True, type=Path, help=description)
+        parser.add_argument(f"--{role}-sha256", required=True, help=f"SHA-256 of exact {role} bytes")
+    parser.add_argument("--output", required=True, type=Path, help="new candidate binding assessment file")
+    args = parser.parse_args(argv)
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_bindings as binding, corpus_source_history as history,
+        legal_corpus_definition_use_lake_v2 as wire, legal_graph_review as auth,
+    )
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
+
+    try:
+        selection = _read_official_source_history_selection(args, binding=True)
+        pins = {key: selection[key] for key in _BINDING_PINS}
+        if _BINDING_CUTOFF in selection:
+            auth._time(selection[_BINDING_CUTOFF])
+            pins[_BINDING_CUTOFF] = selection[_BINDING_CUTOFF]
+        maximum = history.DEFAULT_LIMITS["max_collection_bytes"]
+        offered = base._load(_read_pinned_file(args, "history_report", maximum), maximum)
+        raw = _read_pinned_file(args, "binding_inputs", wire.MAX_PARENT_REPLAY_BYTES)
+        inputs = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.binding_inputs_sha256)
+        del raw
+        contracts.require_keys(inputs, _BINDING_INPUT_FIELDS, "official source binding inputs")
+        replay = _read_official_source_history_replay(args, selection)
+        report = binding.assess_source_bindings(offered, replay, **inputs, **pins)
+        encoded = canonical_dag_json_bytes(report)
+        _write_new_handoff(args.output, encoded, maximum_bytes=binding.DEFAULT_LIMITS["max_collection_bytes"])
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.exit(1, f"official source binding assessment failed: {error}\n")
+    print(json.dumps({
+        "output": str(args.output.resolve()), "counts": report["manifest"]["counts"],
+        "assessment_sha256": sha256(encoded).hexdigest(),
+        "binding_manifest_sha256": sha256(canonical_dag_json_bytes(report["manifest"])).hexdigest(),
+        "history_report_sha256": args.history_report_sha256,
+    }))
+    for record in report["records"]:
+        authority = record["authority_assessment"]
+        if (record["binding_content_status"] == "rejected"
                 or authority["authenticated_evidence_count"] != len(authority["reviews"])):
             return 1
     return 0
@@ -909,6 +998,8 @@ def main() -> int:
         return _assess_official_source_applications(sys.argv[2:])
     if sys.argv[1:2] == [_ASSESS_HISTORY_COMMAND]:
         return _assess_official_source_history(sys.argv[2:])
+    if sys.argv[1:2] == [_ASSESS_BINDINGS_COMMAND]:
+        return _assess_official_source_bindings(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", required=True, type=Path)
     parser.add_argument("--submission", action="append", default=[], type=Path)

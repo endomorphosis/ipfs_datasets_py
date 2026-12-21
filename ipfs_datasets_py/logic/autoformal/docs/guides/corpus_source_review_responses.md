@@ -292,6 +292,34 @@ eligible current answers. Rejected declaration content or unauthenticated
 claims produce exit status 1 and retain the report. A mismatched independent
 pin or malformed revision wire is rejected before a report is written.
 
+### Assess signed source bindings from the saved history report
+
+Use `assess-official-source-bindings` with the original history replay files
+and the exact `--history-report` plus its file SHA-256. Encode a mapping
+containing `binding_registry`, `binding_policy`, and the complete ordered
+`binding_groups` using `encode_parent_replay_value_v1`. Pass it as
+`--binding-inputs` with its file SHA-256. Keep a group for every current
+request, including requests that lack a signed binding.
+
+Extend the history selection with `expected_history_manifest_sha256`,
+`expected_binding_registry_sha256`, `expected_binding_policy_sha256`, and
+`expected_binding_group_pins`. The history manifest hash selects its complete
+canonical record and is separate from the history report file hash.
+
+For signatures made after history was generated, select `binding_at_time_utc`
+at or after the retained history cutoff. The owner rechecks the selected
+revision and upstream authority at this later time while preserving the
+original history, records, and answer references. Expired upstream authority
+can block a binding even when its own reviewers authenticate. If the binding
+cutoff is omitted, the owner uses the retained history cutoff.
+
+Use a new output path. The command emits both the report file hash and its
+canonical binding manifest hash. It retains rejected declarations or
+unauthenticated claims and exits 1. Pending requests can exit 0 with zero
+declared bindings. A successful declaration records a candidate structured
+source tuple. The existing bound norm component still requires independently
+retained replay inputs and a separate reviewed meaning declaration.
+
 ## Bounds and regeneration
 
 The common record/page envelope stays 1 MiB. This profile has a separate 64 MiB
