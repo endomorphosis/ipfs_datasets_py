@@ -2460,6 +2460,52 @@ def _score_actual_roundtrip(owner, bundle, **options):
         bundle["pin"], bundle["inputs"], bundle["report"], **options)
 
 
+@pytest.mark.parametrize("quoted", (False, True), ids=("canonical", "quoted"))
+@pytest.mark.parametrize("facet", ("object", "conditions"))
+def test_source_withheld_rendering_refuses_complete_source_inside_atom(
+        bundle, actual_roundtrip_owner, monkeypatch, quoted, facet):
+    rows = bundle["corpus"]["rows"]
+    # A genuine quoted value remains a semantic atom and can be rendered.
+    rows[1]["target"]["rules"][0]["object"] = 'the label "File under seal"'
+    bundle["repin"]()
+    copied = clone(rows[0]["target"])
+    atom = '"' + rows[0]["source_text"] + '"'
+    copied["rules"][0][facet] = [atom] if facet == "conditions" else atom
+    replace_candidate(bundle["report"]["rows"][0], copied)
+
+    owner = actual_roundtrip_owner
+    renderer_name = "_render_quoted_predicted_ir" if quoted else "_render_predicted_ir"
+    render = getattr(owner, renderer_name)
+    calls = []
+
+    def observe_rendering(predicted, request):
+        calls.append(clone(predicted))
+        return render(predicted, request)
+
+    monkeypatch.setattr(owner, renderer_name, observe_rendering)
+    forward = _score_actual_roundtrip(owner, bundle)
+    assert forward["rows"][0]["outcome"] == "decoded" and not calls
+    options = ({"rendering_profile": _QUOTED_ROUNDTRIP_PROFILE, "recompile_rendered": True} if quoted else {})
+    result = _score_actual_roundtrip(owner, bundle, render_canonical=True, **options)
+    copied_row, valid_row = result["rows"]
+    assert copied_row["outcome"] == "decoded"
+    assert copied_row["candidate_ir_sha256"] == forward["rows"][0]["candidate_ir_sha256"] == digest(copied)
+    assert copied_row["rendering"]["status"] == "refused"
+    assert copied_row["rendering"]["reason"] == "complete_original_source_in_predicted_atom"
+    assert copied_row["rendering"]["text"] is None
+    assert calls == [rows[1]["target"]]
+    assert valid_row["rendering"]["status"] == "rendered"
+    assert "File under seal" in valid_row["rendering"]["text"]
+    assert result["counts"]["attempted"] == result["counts"]["decoded"] == 2
+    assert result["counts"]["rendering_refused"] == 1
+    assert result["valid_evaluation"] and not result["operational_complete"]
+    if quoted:
+        assert copied_row["recompilation"]["status"] == "unavailable"
+        cycle = result["prose_recompilation"]
+        assert cycle["callback_calls"] == cycle["counts"]["exact_predicted_ir"] == 1
+        assert not cycle["hidden_source_or_target_copying_ruled_out"]
+
+
 def test_rendering_collision_and_quoted_prose_preserve_complete_literal_slots(bundle, actual_roundtrip_owner):
     rows = bundle["corpus"]["rows"]
     for row, (action, object_) in zip(rows, (("file_notice", "with_board"), ("file", "notice_with_board")), strict=True):

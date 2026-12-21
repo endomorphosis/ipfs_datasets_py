@@ -1,5 +1,11 @@
 # Current handoff
 
+### 2026-12-21 source-withheld LegalIR reconstruction check
+
+The built-in LegalIR-to-prose scorer now refuses to render a predicted atom that literally contains the complete original multiword source row. It retains the forward IR, lexical replay and selected-row denominators. An unrelated quoted semantic value still renders, and caller-provided rendering remains a separately attributed path. This check covers an exact whole-source string in one atom. Shorter copying, encoded copying and caller behavior remain outside its result.
+
+Four fictional controls reproduced source carriage in the default and quoted built-in renderers on Datasets `3ab69dc535f03bdabfc9412ef11521ba0cdc2655`. The corrected owning suite passed 329 distinct local cases. The ordinary quoted control still renders, and the quoted text inverse never receives the refused row. The qualification digest is `76e6b9d7c107a7713c53f1edb7c398180759f05e79bdec5a2f8803e778e2eaa3`. This is software evidence for the reconstruction path. It grants no statutory, proof, evaluation-gold or training authority.
+
 ### Keep the exact occurrence when matching time periods
 
 [Trace a written duration into a proposed rule](guides/uscode_source_coordinates.md#trace-a-written-duration-into-a-proposed-rule) explains IPFSLogic 0.18. Start from the Archives paragraph address, verify the source bytes, and retain the position of the specific occurrence and the rule branch. The measured subset has 27 time expressions in 19 paragraphs. They link to 29 proposed rule locations. The six links to names need further interpretation. Counts include historical wording.

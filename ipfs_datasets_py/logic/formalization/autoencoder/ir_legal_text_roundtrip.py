@@ -229,6 +229,19 @@ def _ir_agreement(candidate, reference):
     }
 
 
+def _predicted_atom_contains_complete_source(predicted_ir, original_source):
+    """Check for literal carriage of the complete, multiword source row."""
+    source = original_source.strip()
+    if len(source.split(maxsplit=1)) < 2:
+        return False
+    rule = predicted_ir["rules"][0]
+    return (
+        any(source in rule[field] for field in ("actor", "action", "object"))
+        or any(source in atom for field in ("conditions", "exceptions", "temporal")
+               for atom in rule[field])
+    )
+
+
 def _training_vocabulary(training_rows):
     from ...legal_ir.canonical_contracts import CanonicalAtomVocabulary
 
@@ -509,7 +522,9 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     A supplied renderer is a caller-owned boundary, not authenticated model or
     source-free behavior. Its task is reported as caller-supplied text even
     when the returned bytes match the source. The built-in renderer is deterministic and has
-    no learned prose head. Missing/duplicate/invalid outputs receive zero credit
+    no learned prose head. If one predicted atom carries the complete original
+    multiword source literally, built-in rendering refuses and forward scoring
+    retains the prediction. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
     Completed candidates must match their retained lexical tokens and have no
     producer failure reason. A reported refusal cannot contain an EOS-complete
@@ -673,7 +688,10 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                 predicted = _copy(actual["candidate_ir"])
                 result.update(outcome="decoded", candidate_ir_sha256=_digest(predicted),
                               **_ir_agreement(predicted, expected["target"]))
-                if render_canonical:
+                if (render_canonical and renderer is None
+                        and _predicted_atom_contains_complete_source(predicted, expected["source_text"])):
+                    result["rendering"].update(status="refused", reason="complete_original_source_in_predicted_atom")
+                elif render_canonical:
                     try:
                         rendered = _copy(render(_copy(predicted), "legal-original-text-roundtrip"))
                         _require(type(rendered) is dict and set(rendered) == {"status", "text", "reason"}
