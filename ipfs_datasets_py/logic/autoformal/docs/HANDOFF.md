@@ -1,5 +1,24 @@
 # Current handoff
 
+### Keep compiler, bridge, and retrieval observations grounded
+
+The daemon's family report converts reconstruction loss and symbolic
+validity penalties to success rates only when the reported value is finite
+and numeric. The report preserves prior measured compiler values when the
+bridge has no valid observation for that metric. All 18 owning tests passed
+with the production Python reporter and the pinned accelerator submodule.
+
+The optional saved ranking comparison uses donor orders from distinct
+source exposure groups inside the same split and eligible candidate set.
+The tie bounds weight each recipient by its eligible donor count. On replay
+of the retained three-query fictional GTE panel, all queries shared one
+exposure group, so the cross-group comparison was unavailable. The ordinary
+ranking scores matched exactly. All 82 selected retrieval tests passed.
+
+The full TDFOL parser and core suites passed 145 tests. Coverage includes
+strict consumption of trailing tokens, preservation of digit-leading
+references, and typed binder round trips.
+
 ## Restore CUDA inference for pinned GTE-small
 
 Legal384's resident encoder now widens the pinned float16 GTE-small

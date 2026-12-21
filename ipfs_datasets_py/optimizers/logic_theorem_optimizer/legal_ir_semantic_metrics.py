@@ -3773,7 +3773,14 @@ def _query_ranking_tie_difference(rows, cutoff, grid, donors):
         fixed = ids[:start] if crossing else ids[:cutoff]
         tied = ids[start:end] if crossing else ()
         slots = cutoff - start if crossing else 0
-        remaining_work -= math.comb(len(tied), slots) * max(slots, 1)
+        # Each recipient averages its own eligible donors. Cross-group
+        # recipients can have different denominators, even within one split.
+        recipient_masks = {}
+        for index, query in enumerate(others, start=1):
+            count = len(donors[query])
+            recipient_masks[count] = recipient_masks.get(count, 0) | (1 << index)
+        work_per_choice = max(slots, 1) + len(recipient_masks) - 1
+        remaining_work -= math.comb(len(tied), slots) * work_per_choice
         if remaining_work < 0:
             return {"rate_difference_bounds": None, "unavailable_reason": "tie_work_limit"}
 
@@ -3785,23 +3792,26 @@ def _query_ranking_tie_difference(rows, cutoff, grid, donors):
                 if grid[query][cid]["predicate_pattern_exact"])
             for cid in tied
         ]
-        low, high = len(others), -len(others)
+        low, high = 1, -len(others)
         for choice in combinations(tied_hits, slots):
             hit_mask = fixed_hits
             for hits in choice:
                 hit_mask |= hits
             # A candidate subset is shared by the donor's own query and all
             # recipients. Multiple hits for one query contribute only once.
-            value = len(others) * (hit_mask & 1) - (hit_mask >> 1).bit_count()
+            value = (hit_mask & 1) - sum(
+                Fraction((hit_mask & mask).bit_count(), count)
+                for count, mask in recipient_masks.items()
+            )
             low = min(low, value)
             high = max(high, value)
-        lower += Fraction(low, len(others))
-        upper += Fraction(high, len(others))
+        lower += low
+        upper += high
     return {"rate_difference_bounds": [float(lower / len(donors)), float(upper / len(donors))]}
 
 
 def _query_ranking_control(methods, cutoffs, grid, bindings, eligible, score_rankings=None):
-    """Score each reference against other recorded orders under the same exclusions."""
+    """Score other exposure groups' recorded orders under the same exclusions."""
     from fractions import Fraction
 
     if len({row["source_sha256"] for row in bindings.values()}) != len(bindings):
@@ -3812,8 +3822,13 @@ def _query_ranking_control(methods, cutoffs, grid, bindings, eligible, score_ran
             raise ValueError("query ranking control requires a protected sample and exposure group")
         key = row["source_split"], frozenset(eligible[qid])
         groups.setdefault(key, []).append(qid)
-    donors = {qid: [other for other in group if other != qid]
-              for group in groups.values() if len(group) > 1 for qid in group}
+    donors = {}
+    for group in groups.values():
+        for qid in group:
+            exposure = bindings[qid]["source_exposure_group"]
+            others = [other for other in group if bindings[other]["source_exposure_group"] != exposure]
+            if others:
+                donors[qid] = others
     count = len(donors)
     scores = {}
     for name, method in methods.items():
@@ -3921,9 +3936,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     definition use and cross-reference identity remain separate diagnostics.
     A matching pattern need not be useful, applicable or equivalent.
     Set compare_query_rankings=True with this profile to compare each
-    query's hits with those from using other saved orders in its protected
-    split and eligible candidate set. Every source exposure group must stay
-    within one protected split. This measures the association between
+    query's hits with those from using saved orders from other source exposure
+    groups in its protected split and eligible candidate set. Every source
+    exposure group must stay within one protected split. Queries without a
+    cross-group donor stay unpaired. This measures the association between
     references and rankings, without rerunning inference or establishing
     that a change to the input text caused a ranking to change.
     Set query_ranking_tie_bounds=True with compare_query_rankings to also

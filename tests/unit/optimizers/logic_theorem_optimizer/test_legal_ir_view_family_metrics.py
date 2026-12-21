@@ -193,6 +193,53 @@ def test_runner_attributes_bridge_adapter_metrics_to_canonical_families() -> Non
         }.issubset(metrics["observed_metrics"])
 
 
+@pytest.mark.parametrize(
+    "unmeasured", [None, "unmeasured", float("nan"), float("inf"), -float("inf"), 10**500],
+    ids=["null", "non-numeric", "nan", "infinite", "negative-infinite", "overflow"],
+)
+@pytest.mark.parametrize("explicit_observations", [False, True], ids=["legacy-row", "observed-row"])
+def test_runner_retains_only_measured_bridge_success_rates(unmeasured, explicit_observations) -> None:
+    compiler_row = {
+        "reconstruction_success_rate": 0.4,
+        "symbolic_validity_success_rate": 0.5,
+        "sample_count": 2,
+    }
+    if explicit_observations:
+        compiler_row["observed_metrics"] = [
+            "reconstruction_success_rate", "symbolic_validity_success_rate",
+        ]
+    compiler_validation = {"view_family_metrics": {"deontic": compiler_row}}
+    bridge_validation = {"adapters": {
+        family: {
+            "target_component": FAMILY_VIEWS[family],
+            "evaluated_count": 2,
+            "reconstruction_loss": unmeasured,
+            "symbolic_validity_penalty": unmeasured,
+            "cross_entropy_loss": 0.2,
+        }
+        for family in ("deontic", "cec")
+    }}
+    bridge_validation["adapters"]["tdfol"] = {
+        "target_component": FAMILY_VIEWS["tdfol"],
+        "evaluated_count": 2,
+        "reconstruction_loss": 0.0,
+        "symbolic_validity_penalty": 1.0,
+    }
+
+    rows = runner.legal_ir_validation_view_family_metric_block(
+        compiler_ir_validation=compiler_validation, logic_bridge_validation=bridge_validation,
+    )["view_family_metrics"]
+
+    assert rows["deontic"]["reconstruction_success_rate"] == 0.4
+    assert rows["deontic"]["symbolic_validity_success_rate"] == 0.5
+    assert rows["cec"]["observed_metrics"] == ["ir_cross_entropy_loss"]
+    assert rows["tdfol"]["observed_metrics"] == [
+        "reconstruction_success_rate", "symbolic_validity_success_rate",
+    ]
+    assert rows["tdfol"]["reconstruction_success_rate"] == 1.0
+    assert rows["tdfol"]["symbolic_validity_success_rate"] == 0.0
+
+
 def test_family_guardrail_regression_increases_training_objective() -> None:
     artifacts = [_artifact(family, 0) for family in LEGAL_IR_VIEW_FAMILIES]
     before = legal_ir_view_family_metric_block(

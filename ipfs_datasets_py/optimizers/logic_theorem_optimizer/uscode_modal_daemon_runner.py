@@ -2744,17 +2744,27 @@ def _compiler_ir_validation_with_bridge_family_metrics(
             )
         except (TypeError, ValueError):
             row["sample_count"] = evaluated_count
-        observed = {str(name) for name in list(row.get("observed_metrics") or ()) if str(name)}
+        declared_observed = row.get("observed_metrics")
+        observed = (
+            {str(name) for name in declared_observed if str(name)}
+            if isinstance(declared_observed, Sequence)
+            and not isinstance(declared_observed, (bytes, bytearray, str))
+            else None
+        )
 
-        def observe_bridge_metric(name: str, value: Any) -> None:
+        def observe_bridge_metric(name: str, value: Any, *, as_success_rate: bool = False) -> None:
             try:
                 numeric = float(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return
             if not math.isfinite(numeric):
                 return
-            row[name] = round(max(0.0, numeric), 12)
-            observed.add(name)
+            numeric = max(0.0, numeric)
+            if as_success_rate:
+                numeric = 1.0 - min(1.0, numeric)
+            row[name] = round(numeric, 12)
+            if observed is not None:
+                observed.add(name)
 
         observe_bridge_metric(
             "ir_cross_entropy_loss",
@@ -2764,30 +2774,22 @@ def _compiler_ir_validation_with_bridge_family_metrics(
             "ir_cosine_similarity",
             adapter_metrics.get("cosine_similarity"),
         )
-        if "reconstruction_loss" in adapter_metrics:
-            observe_bridge_metric(
-                "reconstruction_success_rate",
-                1.0
-                - min(
-                    1.0,
-                    max(0.0, _float_or_zero(adapter_metrics["reconstruction_loss"])),
-                ),
-            )
-        if "source_copy_reward_hack_penalty" in adapter_metrics:
-            observe_bridge_metric(
-                "source_copy_penalty",
-                adapter_metrics["source_copy_reward_hack_penalty"],
-            )
-        if "symbolic_validity_penalty" in adapter_metrics:
-            observe_bridge_metric(
-                "symbolic_validity_success_rate",
-                1.0
-                - min(
-                    1.0,
-                    max(0.0, _float_or_zero(adapter_metrics["symbolic_validity_penalty"])),
-                ),
-            )
-        row["observed_metrics"] = sorted(observed)
+        observe_bridge_metric(
+            "reconstruction_success_rate",
+            adapter_metrics.get("reconstruction_loss"),
+            as_success_rate=True,
+        )
+        observe_bridge_metric(
+            "source_copy_penalty",
+            adapter_metrics.get("source_copy_reward_hack_penalty"),
+        )
+        observe_bridge_metric(
+            "symbolic_validity_success_rate",
+            adapter_metrics.get("symbolic_validity_penalty"),
+            as_success_rate=True,
+        )
+        if observed is not None:
+            row["observed_metrics"] = sorted(observed)
         family_metrics[family] = row
 
     payload["view_family_metrics"] = family_metrics

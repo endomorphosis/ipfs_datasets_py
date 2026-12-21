@@ -4005,7 +4005,7 @@ def test_query_ranking_control_constant_order_can_reproduce_a_hit():
     args = _pattern_queries()
     for producer in args[1].values():
         first, second = producer["rows"]
-        for key in ("retrieved_ids", "retrieved_endpoint_refs", "source_exposure_group"):
+        for key in ("retrieved_ids", "retrieved_endpoint_refs"):
             second[key] = deepcopy(first[key])
     control = _compare_pattern_queries(args)["query_ranking_control"]
     for method in control["methods"].values():
@@ -4069,6 +4069,59 @@ def test_query_ranking_control_weights_queries_equally_and_reports_singletons():
     assert control["methods"]["joint"]["1"] == dict(
         original_hits=5, other_hits=6, original_rate=1, mean_other_rate=3 / 5,
         rate_difference=2 / 5, different_prefix_pairs=2)
+
+
+def test_query_ranking_control_has_no_donor_inside_one_exposure_group():
+    args = _pattern_queries()
+    for producer in args[1].values():
+        first, second = producer["rows"]
+        assert first["source_sha256"] != second["source_sha256"]
+        second["source_exposure_group"] = first["source_exposure_group"]
+    result = _compare_pattern_queries(args)
+    control = result["query_ranking_control"]
+    assert control["ordered_pair_count"] == control["comparable_query_count"] == 0
+    assert control["unpaired_query_ids"] == ["q1", "q2"]
+    for name, method in control["methods"].items():
+        assert method["1"]["mean_other_rate"] is None
+        assert result["methods"][name]["cutoffs"]["1"]["denominator"] == 2
+    bound = _compare_pattern_query_ties(args)["tie_breaking"]["methods"]["joint"]["1"]
+    assert bound == {"rate_difference_bounds": None, "unavailable_reason": "no_comparable_queries"}
+
+
+@pytest.mark.parametrize("tie", [False, True], ids=["distinct-scores", "cutoff-ties"])
+def test_query_ranking_control_weights_cross_group_recipients_with_different_donor_counts(tie):
+    args = _pattern_queries()
+    _, rankings, refs, _, _ = args
+    refs.append({**deepcopy(refs[0]), "id": "q3"})
+    for producer in rankings.values():
+        first, second = producer["rows"]
+        third = deepcopy(first)
+        third.update(id="q3", split_sample_id="q3", source_sha256="3" * 64,
+                     query_input_sha256=f"{3:064x}", source_exposure_group="independent-source")
+        second["source_exposure_group"] = first["source_exposure_group"]
+        producer["rows"].append(third)
+
+        for row, order in zip(producer["rows"], (
+                ["a", "alias-a", "b"], ["a", "b", "alias-a"], ["b", "a", "alias-a"]), strict=True):
+            links = dict(zip(row["retrieved_ids"], row["retrieved_endpoint_refs"], strict=True))
+            row.update(retrieved_ids=order, retrieved_endpoint_refs=[links[cid] for cid in order])
+
+    _bind_pattern_query_scores(args, (3.0, 2.0, 1.0))
+    if tie:
+        for producer in rankings.values():
+            for row in producer["rows"][:2]:
+                row["scores"] = [3.0, 3.0, 1.0]
+
+    result = _compare_pattern_query_ties(args)
+    assert result["comparable_query_count"] == 3
+    assert result["ordered_pair_count"] == 4
+    assert result["unpaired_query_ids"] == []
+    joint = result["methods"]["joint"]["1"]
+    assert joint["original_rate"] == pytest.approx(1 / 3)
+    assert joint["mean_other_rate"] == pytest.approx(2 / 3)
+    assert joint["rate_difference"] == pytest.approx(-1 / 3)
+    bounds = result["tie_breaking"]["methods"]["joint"]["1"]
+    assert bounds["rate_difference_bounds"] == pytest.approx([-1 / 3, 1 / 6 if tie else -1 / 3])
 
 
 def test_query_ranking_control_refuses_a_source_exposure_group_split_across_cohorts():

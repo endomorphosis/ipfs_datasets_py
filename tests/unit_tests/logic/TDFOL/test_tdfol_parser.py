@@ -1085,16 +1085,19 @@ class TestParserErrorHandling:
         with pytest.raises(ValueError):
             parse_tdfol(formula_str)
 
-    def test_parse_missing_opening_paren(self):
-        """Test parsing with extra closing parenthesis."""
-        # GIVEN a formula with extra closing parenthesis
-        formula_str = "Qa & Qb)"
+    @pytest.mark.parametrize(("formula_str", "token", "position"), [
+        ("Qa & Qb)", TokenType.RPAREN, 7),
+        ("(Qa & Qb) Extra", TokenType.IDENTIFIER, 10),
+    ], ids=["unmatched-closing-paren", "trailing-identifier"])
+    def test_parse_rejects_unconsumed_tokens(self, formula_str, token, position):
+        with pytest.raises(ValueError, match=rf"^Unexpected trailing token {token} at position {position}$"):
+            parse_tdfol(formula_str)
+        assert parse_tdfol_safe(formula_str) is None
 
-        # WHEN parsing
-        # THEN parser ignores extra closing paren and parses successfully
-        result = parse_tdfol(formula_str)
-        assert isinstance(result, BinaryFormula)
-        assert result.operator == LogicOperator.AND
+    def test_parse_consumes_balanced_formula_with_trailing_whitespace(self):
+        assert parse_tdfol("(Qa & Qb) \n ") == BinaryFormula(
+            LogicOperator.AND, Predicate("Qa", ()), Predicate("Qb", ())
+        )
 
     def test_parse_missing_quantifier_dot(self):
         """Test parsing quantifier without dot."""
@@ -1405,17 +1408,29 @@ class TestLexerClass:
         # THEN should read entire identifier
         assert identifier == "hello123_world"
 
-    def test_lexer_read_number(self):
-        """Test lexer read_number method."""
-        # GIVEN a lexer positioned at number
-        lexer = TDFOLLexer("42abc")
+    @pytest.mark.parametrize("literal", ["42", "42abc", "105a-2"])
+    def test_read_number_preserves_digit_leading_terms(self, literal):
+        text = literal + ",next"
+        lexer = TDFOLLexer(text)
+        assert lexer.read_number() == literal
+        assert lexer.current_char() == ","
+        tokens = TDFOLLexer(text).tokenize()[:2]
+        assert [(token.type, token.value, token.position) for token in tokens] == [
+            (TokenType.NUMBER, literal, 0),
+            (TokenType.COMMA, ",", len(literal)),
+        ]
 
-        # WHEN reading number
-        number = lexer.read_number()
 
-        # THEN should read only digits
-        assert number == "42"
-        assert lexer.current_char() == "a"
+def test_digit_leading_reference_terms_round_trip_as_ordered_constants():
+    names = ("42abc", "105a-2", "section:42abc", "2026-03-20", "42")
+    formula = parse_tdfol("Cites(" + ", ".join(names) + ")")
+    assert formula == Predicate("Cites", tuple(Constant(name) for name in names))
+    assert parse_tdfol(formula.to_string()) == formula
+
+
+def test_digit_leading_term_does_not_join_tokens_across_whitespace():
+    with pytest.raises(ValueError, match="Expected RPAREN but got IDENTIFIER"):
+        parse_tdfol("Cites(42 abc)")
 
 
 class TestParserClass:
