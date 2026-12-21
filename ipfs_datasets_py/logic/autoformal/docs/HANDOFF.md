@@ -18869,3 +18869,9 @@ After a sequence of valid cache hits exceeds the numeric range for elapsed time,
 The modal decompiler restores bounded source excerpts and catchlines, grounded role and target-view descriptors, and operator transition slots. A source cue with `shall not` yields a negative target cue. Selected frame term counts keep source coordinates in their separate provenance fields.
 
 These slots support guided reconstruction and retain their source coordinates or typed input binding. Legal interpretation and kernel verification remain separate. Existing source-guidance selection governs whether source-derived conditions can appear in reconstruction prose. All 111 modal parser and decompiler cases passed locally, including the 13 reproduced decompiler failures.
+
+### Bind versioned contrastive split rows to the reviewed source
+
+A split document identifier in the canonical source-version CID format must match the reviewed endpoint, including any declared character interval. It receives the same check when the named version lies outside the selected endpoint roster. Opaque legacy locators retain the exact-content, exposure and jurisdiction checks.
+
+The 119 local mask, declaration and retrieval-readiness cases passed. The reproduced wrong-edition fixtures are refused before they can contribute negative pairs. Previously pinned checkpoint evidence stays under its original source snapshot.

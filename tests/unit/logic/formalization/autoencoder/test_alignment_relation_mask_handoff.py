@@ -1110,17 +1110,21 @@ def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
 @pytest.mark.parametrize("mode", [
     "exact", "shifted", "different_version", "reversed_range", "empty_range", "nondecimal_range",
     "document", "named", "opaque", "opaque_range",
-    "structured_exact", "structured_shifted", "structured_named_numeric",
+    "structured_exact", "structured_shifted", "structured_named_numeric", "structured_opaque",
+    "raw_cid", "structured_raw_cid",
+    "external_version", "structured_external_version",
 ])
 def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pair_case_v4, mode):
     from dataclasses import replace
+    from ipfs_datasets_py.logic.autoformal import corpus_source as sources
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
     case = reviewed_pair_clone_v2(reviewed_pair_case_v4)
     inputs = case["preparation_inputs"]
     body = inputs["body"]
     endpoint = body["source_endpoints"][0]
-    declaration = inputs["endpoint_admissions"][endpoint["admission_id"]]["kwargs"]["preparation_inputs"]["declaration"]
+    prepared = inputs["endpoint_admissions"][endpoint["admission_id"]]["kwargs"]["preparation_inputs"]
+    declaration = prepared["declaration"]
     units = declaration["units"]
     unit = next(row for row in units if row["unit_id"] == endpoint["unit_id"])
     version = unit["source_version"]["record_cid"]
@@ -1132,8 +1136,27 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
         version = next(row["source_version"]["record_cid"] for entry in inputs["endpoint_admissions"].values()
                        for row in entry["kwargs"]["preparation_inputs"]["declaration"]["units"]
                        if row["source_version"]["record_cid"] != version)
-    elif mode == "opaque":
+    elif mode in ("external_version", "structured_external_version"):
+        original_version = unit["source_version"]
+        source_input = prepared["source_inputs"][unit["unit_id"]]
+        view = original_version["extracted_view"]
+        raw = original_version["raw_artifact"]
+        later_version = sources.build_source_version(source_id=original_version["source_id"],
+            release_id=original_version["release_id"], edition="fictional-other-edition",
+            provision_id=original_version["provision_id"], **source_input,
+            expected_raw_sha256=raw["sha256"], expected_extracted_sha256=view["sha256"],
+            extraction_profile=view["extraction_profile"], normalization_profile=view["normalization_profile"],
+            media_type=raw["media_type"])
+        version = later_version["record_cid"]
+        assert version not in {row["source_version"]["record_cid"]
+            for entry in inputs["endpoint_admissions"].values()
+            for row in entry["kwargs"]["preparation_inputs"]["declaration"]["units"]}
+        assert later_version["raw_artifact"] == raw and later_version["extracted_view"] == view
+    elif mode in ("opaque", "structured_opaque"):
         version = "fixture:external-source-coordinate-id"
+    elif mode in ("raw_cid", "structured_raw_cid"):
+        # The original byte artifact CID is not a source-version record CID.
+        version = unit["source_version"]["raw_artifact"]["cid"]
     key = f"{version}:{first}:{last}"
     if mode == "document":
         key = version
@@ -1149,7 +1172,8 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
         key = "fixture:external-source-coordinate-id:20:10"
 
     identity = None
-    if mode in ("structured_exact", "structured_shifted"):
+    if mode in ("structured_exact", "structured_shifted", "structured_external_version",
+                "structured_opaque", "structured_raw_cid"):
         identity = splits.LegalIRSourceSpanIdentity(version, first, last)
     elif mode == "structured_named_numeric":
         identity = splits.LegalIRSourceSpanIdentity(version, span_id=f"{first + 1}:{last + 1}")
@@ -1170,7 +1194,8 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     next(row for row in inputs["dependency_manifest"]["artifacts"]
          if row["artifact_id"] == split_id)["artifact_sha256"] = split_pin
     case["observed_artifacts"][split_id] = split_pin
-    if mode in ("shifted", "structured_shifted", "different_version", "reversed_range", "empty_range", "nondecimal_range"):
+    if mode in ("shifted", "structured_shifted", "different_version", "external_version",
+                "structured_external_version", "reversed_range", "empty_range", "nondecimal_range"):
         try:
             _refresh_reviewed_pair_ledger(case, "v4")
         except ValueError as exc:

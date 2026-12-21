@@ -295,6 +295,17 @@ def _reviewed_context_set_sha256(context_set, endpoint_results):
     return admission.norm_content_adjudication_sha256(context_set)
 
 
+def _reviewed_split_names_source_version(document_id):
+    from ....utils.cid_utils import validate_cid
+
+    try:
+        validate_cid(document_id, codecs=("dag-json",))
+    except ValueError:
+        # Older split rows can still use opaque external document locators.
+        return False
+    return True
+
+
 def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoint_admissions,
         source_lane, formal_lane, expected_source_lane_bindings, expected_formal_lane_bindings,
         split_manifest, expected_split_manifest_sha256, dependency_manifest, expected_manifest_sha256,
@@ -343,7 +354,6 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
     _require(type(copied["endpoint_admissions"]) is dict and 1 <= len(copied["endpoint_admissions"]) <= MAX_TRAIN_ROWS,
              "bounded complete endpoint admission mapping required")
     validated, authors, clocks, artifact_pins = {}, list(value["author_actors"]), set(), {}
-    verified_source_versions = set()
     _require(type(value["author_actors"]) is list and 1 <= len(value["author_actors"]) <= 32,
              "explicit pair declaration author inventory required")
     for actor in value["author_actors"]:
@@ -364,7 +374,6 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
                  "all endpoints need current explicit semantic training permission")
         _require(result["provenance_kind"] == value["provenance_kind"], "endpoint and pair provenance differ")
         declaration = entry["kwargs"]["preparation_inputs"]["declaration"]
-        verified_source_versions.update(unit["source_version"]["record_cid"] for unit in declaration["units"])
         authors.extend(declaration["source_actors"])
         clock = entry["kwargs"]["at_time_utc"]
         _require(declared >= review._time(clock), "pair declaration predates endpoint admission snapshot")
@@ -445,7 +454,9 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
             else:
                 split_version = span_identity.document_id
                 declares_range = span_identity.interval is not None
-            if split_version in verified_source_versions:
+            # A version reference must bind the endpoint even when the other
+            # version was never present in this selected admission roster.
+            if _reviewed_split_names_source_version(split_version):
                 declared_unit = next(row for row in declaration["units"] if row["unit_id"] == unit["unit_id"])
                 version = declared_unit["source_version"]["record_cid"]
                 occurrence = declared_unit["occurrence"]
