@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.Modal
+import IPFSLogic.USCode.TrailingCondition
 
 /- Consume a NUL-delimited UTF-8 file. Return one record in the same position.
    The inverse receives only term bytes. An open reason is diagnostic and
@@ -25,12 +26,24 @@ private def runOne (mode : String) (s : Text) : Text :=
     match Modal.forward s with
     | none => w (gap s)
     | some p => Modal.encode p
+  else if mode == "condition" then
+    match TrailingCondition.forward s with
+    | some c => TrailingCondition.encode c
+    | none =>
+      if (Modal.forward s).isSome then w "open/condition" else w (gap s)
+  else if mode == "restore-condition" then
+    (TrailingCondition.inverse s).getD (w "open/invalidCondition")
+  else if mode == "merge-condition" then
+    match TrailingCondition.readTerm s with
+    | some c => Modal.encode c.original
+    | none => w "open/invalidCondition"
   else
     (Modal.inverse s).getD (w "open/invalidTerm")
 
 def main (args : List String) : IO Unit := do
-  let [mode, path, dest] := args | throw (IO.userError "parse|invert input output")
-  unless ["parse", "invert"].contains mode do throw (IO.userError "unknown direction")
+  let [mode, path, dest] := args | throw (IO.userError "parse|invert|condition|restore-condition|merge-condition input output")
+  unless ["parse", "invert", "condition", "restore-condition", "merge-condition"].contains mode do
+    throw (IO.userError "unknown direction")
   let content ← IO.FS.readBinFile path
   let some data := String.fromUTF8? content | throw (IO.userError "expected UTF-8")
   let mut out := ByteArray.empty

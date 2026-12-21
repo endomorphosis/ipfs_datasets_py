@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.RuleWitness
+import IPFSLogic.USCode.ConditionIndex
 
 /- Synthetic controls. A scope judgment is still needed for all inputs. -/
 set_option autoImplicit false
@@ -77,3 +78,103 @@ end IPFSLogic.Tests.ModalCases
 
 #print axioms IPFSLogic.Tests.ModalCases.conditionRetained
 #print axioms IPFSLogic.Tests.ModalCases.observedIsNotIdeal
+
+namespace IPFSLogic.Tests.ConditionCases
+open USCode USCode.Surface USCode.TrailingCondition
+
+def sample := w "Each worker may file if service ends."
+def rule : Clause := ⟨⟨[],[],.each true,w "worker",.may,false,false,w "file"⟩,
+  false,.ifTrue,w "service ends"⟩
+def only : Clause := {rule with cue := .onlyIf}
+def exceptWhen : Clause := {rule with cue := .unless, comma := true}
+def linked : Clause := {rule with cue := .provided, test := w "the board concurs"}
+def both := w "When active, each worker may file if service ends."
+
+#guard forward sample == some rule
+#guard forward (w "Each worker may file only if service ends.") == some only
+#guard forward (w "Each worker may file, unless service ends.") == some exceptWhen
+#guard forward (w "Each worker may file provided that the board concurs.") == some linked
+#guard (forward both).map (fun c => Modal.context c.stem) == some (w "When active, ")
+#guard (forward both).map (fun c => c.test) == some rule.test
+#guard (forward both).map render == some both
+#guard readTerm (encode rule) == some rule
+#guard encode rule == w "TC1\tif\t0\tservice ends\tM2\tmay\t0\t0\tEach\t\t\tworker\tfile"
+#guard inverse (encode only) != some sample
+#guard inverse (encode {rule with comma := true}) != some sample
+#guard inverse (encode {rule with test := w "service begins"}) != some sample
+#guard inverse (encode {rule with stem := {rule.stem with actor := w "agency"}}) != some sample
+#guard Modal.inverse (Modal.encode rule.original) == some sample
+#guard readings rule == [.rule .permission, .act .permission]
+#guard readings only == [.rule .permission, .prerequisite]
+#guard (forward (w "The board may not file if service ends.")).map readings ==
+  some [.rule .prohibition, .rule .noPermission, .rule .permitOmission,
+        .act .prohibition, .act .noPermission, .act .permitOmission]
+#guard (forward (w "No more workers shall file if service ends.")).map readings == some []
+#guard readTerm (w "TC0" ++ (encode rule).drop 3) == none
+#guard readTerm (encode rule ++ [9]) == none
+#guard readTerm (w "TC1\tif\t2" ++ (encode rule).drop 8) == none
+#guard readTerm (encode {rule with test := []}) == none
+#guard readTerm (encode {rule with test := w "service ends unless extended"}) == none
+#guard forward (w "Each worker may file even if service ends.") == none
+#guard forward (w "Each worker may file as if service ends.") == none
+#guard forward (w "Each worker may file only if qualified.") == none
+#guard forward (w "Each worker may file unless service ends if eligible.") == none
+#guard forward (w "Each worker may file, if any.") == none
+#guard forward (w "Each worker may file if service ends; then leave.") == none
+#guard forward (w "Each worker may file except if service ends.") == none
+#guard forward (w "Each worker may file, if service ends, after notice.") == none
+#guard forward (w "Each worker may file if the board must act.") == none
+#guard (forward (w "The Secretary shall apply to the court if notice lapses.")).map readings ==
+  some [.rule .obligation, .act .obligation]
+#guard (forward (w "This section shall be applicable in any year if notice lapses.")).map readings ==
+  some [.applicability]
+#guard (forward (w "The provisions of this section shall apply with respect to appeals if notice lapses.")).map
+  readings == some [.applicability]
+#guard (forward (w "This section shall apply only if notice lapses.")).map readings == some [.applicability]
+
+def projected : StatuteIndex.Source := ⟨"edition A","fixture",w "A " ++ sample ++ w " Z"⟩
+def site : Passage.Place := ⟨"edition A","fixture",2,2 + sample.length⟩
+def ledger := book projected site sample
+def outer : Item := ⟨site,⟨rule,.rule .permission⟩⟩
+def inner : Item := ⟨site,⟨rule,.act .permission⟩⟩
+
+#guard ledger == [outer,inner]
+#guard book projected {site with edition := "edition B"} sample == []
+#guard book projected {site with source := "peer"} sample == []
+#guard book projected {site with firstByte := 1} sample == []
+#guard book projected {site with stopByte := 3 + sample.length} sample == []
+#guard book projected site (w "Each worker may file if service ends!") == []
+#guard ReadingIndex.select ledger [outer] outer
+#guard ReadingIndex.select ledger [inner] inner
+#guard !(ReadingIndex.select ledger [outer] inner)
+#guard !(ReadingIndex.select ledger [] outer)
+#guard !(ReadingIndex.select ledger [{outer with source := {site with edition := "edition B"}}] outer)
+#guard !(ReadingIndex.select ledger [⟨site,⟨exceptWhen,.rule .permission⟩⟩] outer)
+
+theorem no_shift : ReadingIndex.select ledger [inner] outer ≠ true :=
+  refusal (by decide +kernel)
+
+theorem precondition : ¬ Fires (fun (_ : Unit) _ => True) () 0 .onlyIf :=
+  insufficient
+
+theorem opening : forward sample = some rule := by decide +kernel
+
+theorem lossless : inverse (encode rule) = some sample := (fromText opening).2.2
+
+end IPFSLogic.Tests.ConditionCases
+
+#print axioms IPFSLogic.Tests.ConditionCases.sample
+#print axioms IPFSLogic.Tests.ConditionCases.rule
+#print axioms IPFSLogic.Tests.ConditionCases.only
+#print axioms IPFSLogic.Tests.ConditionCases.exceptWhen
+#print axioms IPFSLogic.Tests.ConditionCases.linked
+#print axioms IPFSLogic.Tests.ConditionCases.both
+#print axioms IPFSLogic.Tests.ConditionCases.projected
+#print axioms IPFSLogic.Tests.ConditionCases.site
+#print axioms IPFSLogic.Tests.ConditionCases.ledger
+#print axioms IPFSLogic.Tests.ConditionCases.outer
+#print axioms IPFSLogic.Tests.ConditionCases.inner
+#print axioms IPFSLogic.Tests.ConditionCases.no_shift
+#print axioms IPFSLogic.Tests.ConditionCases.precondition
+#print axioms IPFSLogic.Tests.ConditionCases.opening
+#print axioms IPFSLogic.Tests.ConditionCases.lossless

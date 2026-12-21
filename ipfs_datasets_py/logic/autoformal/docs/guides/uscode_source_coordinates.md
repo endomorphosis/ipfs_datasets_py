@@ -297,6 +297,45 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Read a condition after a modal
+
+Consider “Each worker may file only if service ends.” The worker, act of filing, and end of service play different roles. A permission can require prior satisfaction of a condition. The end of service alone does not grant permission. In this example the available readings constrain permission at the point of evaluation or require the implication from filing to the condition in every ideal history. Neither asserts that filing happened.
+
+Start with `USCode/TrailingCondition.lean` under `lean/IPFSLogic/`. The reader keeps one of four literal cues, an optional comma before it, the test, and a canonical M2 record with the action alone. The resulting TC1 term is tab-separated. A line, condition or exception preceding the modal stays in its original field. `unless` negates the test. `if` and `provided that` use a positive test. Leading context, coordination and each opaque predicate still require interpretation. In particular the parser can miss an embedded qualification.
+
+In the Lean project after building the library, use a fresh output directory. Each input holds nonempty UTF-8 records separated by one zero byte, with no trailing separator. Ranks are distinct decimal natural numbers, one per line, kept with their original source coordinates separately.
+
+```bash
+work=$(mktemp -d)
+printf '%s' 'Each worker may file only if service ends.' > "$work/text"
+printf '0\n' > "$work/ranks"
+lake env lean --run Tools/InspectModal.lean condition "$work/text" "$work/term"
+lake env lean --run Tools/InspectModal.lean restore-condition "$work/term" "$work/back"
+cmp "$work/text" "$work/back"
+lake env lean --run Tools/InspectModal.lean merge-condition "$work/term" "$work/parent"
+lake env lean --run Tools/InspectModal.lean parse "$work/text" "$work/flat"
+cmp "$work/parent" "$work/flat"
+lake env lean --run Tools/EmitModal.lean conditions "$work/text" "$work/term" "$work/ranks" "$work/Conditions.lean"
+lake env lean "$work/Conditions.lean"
+```
+
+Keep any `open/` rows in the input inventory. Only pass successful, paired records to the emitter. Check each output declaration with its printed axiom report. The executable guards run both readers. The kernel checks the wording and term equations, available readings, the conditional inverse and either a semantic equivalence for each offered choice or an explicit empty list. The inverse theorem assumes success of the term reader. Exact wording can coexist with several interpretations.
+
+`ConditionMeaning.lean` distinguishes a condition on the rule from a condition on conduct in an ideal history. `ConditionScope.lean` supplies separating models. A simple provision subject followed by “shall not apply” can produce a coverage predicate instead of a prohibition against a person. Review the intended target and its governing version. `ConditionIndex.lean` joins the source occurrence and the exact choice through Datalog and frames, checks withdrawal on a TLA trace, and connects a selected rule to event reasoning under explicit interpretation and alignment hypotheses.
+
+### What the historical pass covered
+
+The historical House 119-102 projection contains 692,662 body blocks. The scan retained 20,673 bounded candidates with a single modal, a later cue and a final period. The restricted reader recovered 1,314 occurrences across 50 XML members. Starting from TC1 alone recovered all 322,601 projected bytes and the full corresponding M2 records. There were 1,252 distinct wordings. The remaining 19,359 inputs stayed open. The scan excludes other sentence layouts and the inverse does not recover XML.
+
+| Cue | Occurrences |
+| --- | ---: |
+| if | 782 |
+| unless | 407 |
+| only if | 120 |
+| provided that | 5 |
+
+Across 42 generated Lean modules, 1,281 occurrences offered 3,539 readings in total. The other 33 retained their text and deferred interpretation. Among the offers were 140 coverage readings and 57 necessary conditions on allowed conduct. The runs produced 13,140 declaration reports with no axiom dependencies. These include definitions and conditional theorems. Legal review, independent tests of interpretation, and selection at the applicable date remain open.
+
 ## Check a modal reading across five logics
 
 The Lean library in `lean/` contains the syntax, alternative interpretations and proofs. Start with `IPFSLogic/USCode/RuleWitness.lean`. The example “Each worker must file the record.” uses two histories. The worker files the record in the ideal history. In the observed history the worker never files it. The example proves a duty, a possible transition, and the absence of an actual filing. Its interpretations and facts are part of the example. They provide no evidence about a particular statute.

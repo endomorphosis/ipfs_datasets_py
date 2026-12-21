@@ -1,5 +1,11 @@
 # Current handoff
 
+## Conditional statutory passages in Lean
+
+The [condition reader](guides/uscode_source_coordinates.md#read-a-condition-after-a-modal) preserves the action, test, cue and punctuation and recovers the parent M2 term. In the pinned House 119-102 projection it recovered 1,314 of 20,673 candidate occurrences. All 42 generated modules compiled. There are 3,539 proposed readings over 1,281 occurrences, including coverage instructions, and 33 without an offered reading. No legal decisions were supplied.
+
+The local audit recorded 3,941 distinct empty-dependency observations on the combined library and examples. Seven mutation controls refused damaged semantics, provenance or reconstruction. The 13,140 generated observations are a separate scope. One build series stopped before a child started. Independent replay verified each finished group and resumed at the first missing row. Keep these cases outside proof rewards and supervised targets until the source, interpretation and review prerequisites hold.
+
 ### Typed instantiation, storage census identity and case provenance — 2026-12-21
 
 TDFOL universal instantiation now requires an explicit same-sort term for a typed binder. Four prior acceptance cases now refuse, and untyped defaults remain available. The authored obligation check verifies the ordered terms and modal agent. The existing sorted Lean renderer still requires distinct binder names.

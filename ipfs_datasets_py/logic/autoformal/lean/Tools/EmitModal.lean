@@ -1,4 +1,6 @@
 import IPFSLogic.USCode.RuleBridge
+import IPFSLogic.USCode.ConditionScope
+import IPFSLogic.ReadingIndex
 
 /- This generator emits equations for actual lexical records and conditional
    bridges for every listed alternative. It does not emit a choice or assert
@@ -105,13 +107,116 @@ private def one (id : String) (s t : Text) : IO (String × List String) := do
     "    RuleBridge.event d k w t := RuleBridge.position justified who a\n"
   return (decl, [src,term,modes,law,passage])
 
+
+private def conditionNS := "IPFSLogic.USCode.ConditionCases"
+
+private def conditionHeader := "import IPFSLogic.USCode.ConditionScope\nimport IPFSLogic.ReadingIndex\n\n" ++
+  "set_option autoImplicit false\nset_option maxRecDepth 8192\n" ++
+  "set_option maxHeartbeats 800000\nnamespace " ++ conditionNS ++ "\n" ++
+  "open Surface TrailingCondition\n"
+
+private def cueName : TrailingCondition.Cue → String
+  | .ifTrue => ".ifTrue"
+  | .onlyIf => ".onlyIf"
+  | .unless => ".unless"
+  | .provided => ".provided"
+
+private def senseName : Sense → String
+  | .obligation => ".obligation"
+  | .permission => ".permission"
+  | .prohibition => ".prohibition"
+  | .requiredOmission => ".requiredOmission"
+  | .noDuty => ".noDuty"
+  | .noPermission => ".noPermission"
+  | .permitOmission => ".permitOmission"
+
+private def viewName : TrailingCondition.View → String
+  | .act k => ".act " ++ senseName k
+  | .rule k => ".rule " ++ senseName k
+  | .prerequisite => ".prerequisite"
+  | .applicability => ".applicability"
+
+/-- Reproduce the caller's two byte streams as vectors of source spans.
+    The kernel can compare the same long quoted spans structurally. -/
+private def layout (c : TrailingCondition.Clause) (s t : Text) : IO (String × String) := do
+  let r := c.stem
+  let front := [r.preceding,r.condition,r.binder.cue,r.actor,[32],r.predicate,
+    if r.interrupted then [44] else [],[32]]
+  let tail := [r.payload,if c.comma then [44] else [],[32],c.cue.label,[32],c.test]
+  let mut left := s
+  for expected in front ++ tail ++ [[46]] do
+    unless left.take expected.length == expected do throw (IO.userError "condition span")
+    left := left.drop expected.length
+  unless left.isEmpty do throw (IO.userError "condition remainder")
+  let spell := String.intercalate " ++ " (← front.mapM quoted) ++ " ++ (" ++
+    String.intercalate " ++ " (← tail.mapM quoted) ++ ") ++ w \".\""
+  let fields := t.splitOn 9
+  unless fields.length == 13 && List.intercalate [9] fields == t do
+    throw (IO.userError "condition fields")
+  let labels ← fields.mapM quoted
+  let term := "List.intercalate [9] [" ++ String.intercalate ", " (labels.take 4) ++
+    ", List.intercalate [9] [" ++ String.intercalate ", " (labels.drop 4) ++ "]]"
+  return (spell,term)
+
+/-- Recompute both parser directions here and in the generated Lean file.
+    The kernel certifies the layout, options, two-way parser equivalence
+    and consequences of parsing. The flat byte and parse checks use #guard. -/
+private def conditional (id : String) (s t : Text) : IO (String × List String) := do
+  let some c := TrailingCondition.readTerm t | throw (IO.userError "condition term")
+  unless TrailingCondition.forward s == some c && TrailingCondition.inverse t == some s do
+    throw (IO.userError "condition pair")
+  let rows := TrailingCondition.readings c
+  let rhs := "[" ++ String.intercalate ", " (rows.map viewName) ++ "]"
+  let data := "⟨" ++ (← packet c.stem) ++ ", " ++ toString c.comma ++ ", " ++
+    cueName c.cue ++ ", " ++ (← quoted c.test) ++ "⟩"
+  let src := "source_" ++ id
+  let raw := "input_" ++ id
+  let wire := "wire_" ++ id
+  let modes := "readings_" ++ id
+  let back := "restore_" ++ id
+  let forms := "formulas_" ++ id
+  let law := (if rows.isEmpty then "unresolved_" else "semantics_") ++ id
+  let code := "term_" ++ id
+  let matchTerm := "paired_" ++ id
+  let (spell,term) ← layout c s t
+  let decl := "\ndef " ++ id ++ " : Clause := " ++ data ++ "\n" ++
+    "def " ++ raw ++ " : Text := " ++ spell ++ "\n" ++
+    "def " ++ code ++ " : Text := " ++ term ++ "\n" ++
+    "#guard " ++ raw ++ " == " ++ (← quoted s) ++ "\n" ++
+    "#guard " ++ code ++ " == " ++ (← quoted t) ++ "\n" ++
+    "#guard forward " ++ raw ++ " == some " ++ id ++ "\n" ++
+    "#guard readTerm " ++ code ++ " == some " ++ id ++ "\n" ++
+    "theorem " ++ src ++ " : render " ++ id ++ " = " ++ raw ++ " := rfl\n" ++
+    "theorem " ++ wire ++ " : encode " ++ id ++ " = " ++ code ++ " := rfl\n" ++
+    "theorem " ++ modes ++ " : readings " ++ id ++ " = " ++ rhs ++ " := by decide +kernel\n" ++
+    "theorem " ++ matchTerm ++ " : forward " ++ raw ++ " = some " ++ id ++
+    " ↔ readTerm " ++ code ++ " = some " ++ id ++ " :=\n" ++
+    "  ⟨fun h => (fromText h).2.1, fun h => (fromTerm h).1⟩\n" ++
+    "theorem " ++ back ++ " (h : readTerm " ++ code ++ " = some " ++ id ++
+    ") : inverse " ++ code ++ " = some " ++ raw ++
+      " := (fromText (" ++ matchTerm ++ ".mpr h)).2.2\n" ++
+    "def " ++ forms ++ " : List (TDFOL.Sentence language) := (readings " ++ id ++
+      ").map (statement " ++ id ++ ")\n" ++
+    (if rows.isEmpty then
+      "theorem " ++ law ++ " : " ++ forms ++ " = [] :=\n" ++
+      "  congrArg (List.map (statement " ++ id ++ ")) " ++ modes ++ "\n"
+    else
+      "theorem " ++ law ++ " {W : Type} (e : Interpretation W) (v : View)\n" ++
+    "    (h : v ∈ readings " ++ id ++ ") (u : W) (n : Nat) :\n" ++
+    "    statement " ++ id ++ " v ∈ " ++ forms ++ " ∧\n" ++
+    "    (DCEC.denotes (TDFOL.extensionForProof (model e)) TDFOL.empty\n" ++
+    "      (DCEC.embed (statement " ++ id ++ " v)) u n ↔ meaning e " ++ id ++ " v u n) :=\n" ++
+    "  ⟨ReadingIndex.map_image.mpr ⟨v,h,rfl⟩, (DCEC.semantics _ _ _ u n).trans (toSorted e " ++ id ++ " v u n)⟩\n")
+  return (decl, [id,raw,code,src,wire,modes,matchTerm,back,forms,law])
+
 private def readRows (path : String) : IO (List Text) := do
   let some data := String.fromUTF8? (← IO.FS.readBinFile path) |
     throw (IO.userError "invalid UTF-8")
   return (data.splitOn "\x00").map w
 
 def main (args : List String) : IO Unit := do
-  let [src, terms, order, dest] := args |
+  let guards := args.length == 5 && args.head? == some "conditions"
+  let [src, terms, order, dest] := (if guards then args.drop 1 else args) |
     throw (IO.userError "sentences terms ranks output")
   let sentences ← readRows src
   let codes ← readRows terms
@@ -119,15 +224,16 @@ def main (args : List String) : IO Unit := do
   unless !keys.isEmpty && keys.length == sentences.length && keys.length == codes.length do
     throw (IO.userError "count")
   let mut seen : List Nat := []
-  let mut blocks := #[header]
-  let mut audit := #["\nend " ++ ns ++ "\n\n"]
+  let prefixName := if guards then conditionNS else ns
+  let mut blocks := #[if guards then conditionHeader else header]
+  let mut audit := #["\nend " ++ prefixName ++ "\n\n"]
   for k in keys, s in sentences, t in codes do
     let some n := k.toNat? | throw (IO.userError "rank")
     if k != toString n || seen.contains n then throw (IO.userError "duplicate or invalid rank")
     seen := n :: seen
-    let (decl,names) ← one ("m" ++ k) s t
+    let (decl,names) ← if guards then conditional ("c" ++ k) s t else one ("m" ++ k) s t
     blocks := blocks.push decl
     for name in names do
-      audit := audit.push ("#print axioms " ++ ns ++ "." ++ name ++ "\n")
+      audit := audit.push ("#print axioms " ++ prefixName ++ "." ++ name ++ "\n")
   IO.FS.writeFile dest (String.join blocks.toList ++ String.join audit.toList)
   IO.println "complete"

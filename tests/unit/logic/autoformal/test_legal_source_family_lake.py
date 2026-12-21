@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3796 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 3895 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4134,6 +4134,13 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/TrailingCondition", "if c.original = p ∧ Modal.forward (Modal.render c.stem) = some c.stem then some c else none", "if True ∧ Modal.forward (Modal.render c.stem) = some c.stem then some c else none"),
+    ("USCode/ConditionMeaning", "| .onlyIf => impl r g", "| .onlyIf => impl g r"),
+    ("USCode/ConditionMeaning", "| .permission => diamond rel (conj g a)", "| .permission => diamond rel (impl g a)"),
+    ("USCode/ConditionMeaning", "if tag == .unless then neg g else g", "if tag == .unless then g else neg g"),
+    ("USCode/ConditionScope", "| exceptionAbsent : (¬ g w t) → Fires g w t .unless", "| exceptionAbsent : g w t → Fires g w t .unless"),
+    ("USCode/ConditionIndex", "if Contains d p s then proposals p s else []", "if True then proposals p s else []"),
+    ("USCode/ConditionIndex", "Fires (e.condition c actor) v n c.cue ∧ events.history.happens events.action v n", "Fires (e.condition c actor) world n c.cue ∧ events.history.happens events.action v n"),
     ("USCode/PassageWindow", "| a :: xs => a.before ++ (a.body ++ material xs)", "| a :: xs => a.body ++ (a.before ++ material xs)"),
     ("USCode/PassageWindow", "| a :: xs => .intact a xs", "| a :: xs => .intact a []"),
     ("USCode/PassageWindow", "| .intact a _ => Passage.read a", "| .intact _ _ => some []"),
@@ -4415,7 +4422,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3796
+    assert len(verified) == len(set(verified)) >= 3895
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4855,3 +4862,38 @@ def test_lean_logic_library_checks_boundaries_and_all_readings():
         assert tool.startswith(f"import IPFSLogic.{module}\n")
         assert tool.count("\ndef main (") == 1
         assert not re.search(r"^\s*(axiom|sorry|admit)\b", tool, re.MULTILINE)
+
+
+def test_lean_logic_library_checks_trailing_conditions_and_scope():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    assert tuple(map(int, tomllib.loads(files["lakefile.toml"])["version"].split("."))) >= (0, 13, 0)
+    imports = files["IPFSLogic.lean"].splitlines()
+    audit = files["Tests/Axioms.lean"].splitlines()
+    root = Path(gate.__file__).parent / "lean"
+    scope = "IPFSLogic.USCode.TrailingCondition"
+    for module, goals in {
+        "TrailingCondition": ("origin", "backToModal", "same_qualification"),
+        "ConditionMeaning": ("toSorted", "source_reading", "form_exact"),
+        "ConditionScope": ("rigid_permission", "duty_changes", "exception_does_not_grant", "excluded"),
+        "ConditionIndex": ("refusal", "parent_route", "withdrawn", "visible_inside", "duty_result"),
+    }.items():
+        assert imports.count(f"import IPFSLogic.USCode.{module}") == 1
+        body = files[f"IPFSLogic/USCode/{module}.lean"]
+        assert f"namespace {scope}" in body.splitlines()
+        for name in goals:
+            assert re.search(rf"^theorem {name}\b", body, re.MULTILINE)
+            assert audit.count(f"#print axioms {scope}.{name}") == 1
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    for example in ("opening", "no_shift", "precondition", "lossless"):
+        assert f"#print axioms IPFSLogic.Tests.ConditionCases.{example}" in controls.splitlines()
+    for tool, modes in {
+        "InspectModal": ("parse", "invert", "condition", "merge-condition", "restore-condition"),
+        "EmitModal": ("conditions",),
+    }.items():
+        client = (root / f"Tools/{tool}.lean").read_text(encoding="utf-8")
+        assert client.count("\ndef main (") == 1
+        assert all(f'"{keyword}"' in client for keyword in modes)
+        assert not re.search(r"^\s*(axiom|sorry|admit|native_decide)\b", client, re.MULTILINE)
