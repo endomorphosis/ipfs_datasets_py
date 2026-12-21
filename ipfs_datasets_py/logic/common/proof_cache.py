@@ -1083,10 +1083,13 @@ class ProofCache:
         with self.lock:
             if cid in self.cache:
                 cached = self.cache[cid]
-                if hasattr(cached, 'hit_count'):
-                    cached.hit_count += 1
-                self.stats['hits'] += 1
-                return cached.result if hasattr(cached, 'result') else cached
+                if isinstance(cached, CachedProofResult) and self._entry_expired(cached):
+                    del self.cache[cid]
+                else:
+                    if hasattr(cached, 'hit_count'):
+                        cached.hit_count += 1
+                    self.stats['hits'] += 1
+                    return cached.result if hasattr(cached, 'result') else cached
 
         # Check IPFS backend if enabled
         if self.ipfs_cache is not None:

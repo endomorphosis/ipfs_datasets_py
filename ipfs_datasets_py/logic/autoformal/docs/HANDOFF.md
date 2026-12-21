@@ -1,5 +1,16 @@
 # Current handoff
 
+## Preserve cached proof expiry across reloads
+
+The compatibility CID lookup now checks a persisted proof's original
+deadline before returning it. Previously a reload could give the in-memory
+entry another lifetime. An expired entry falls through to the configured
+remote lookup without counting as a local hit.
+
+Both regressions reproduced on the published cache. All 30 focused
+persistence and cache tests passed with the fix. The remote fallback
+checks use a fixture backend.
+
 ### Keep contingent permissions and proof observations explicit
 
 The flat compiler now withholds a rule when a contingency, condition or

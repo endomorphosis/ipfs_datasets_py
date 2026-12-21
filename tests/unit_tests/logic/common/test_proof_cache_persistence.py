@@ -2,6 +2,9 @@
 
 import json
 import time
+from types import SimpleNamespace
+
+import pytest
 
 from ipfs_datasets_py.logic.common.proof_cache import ProofCache
 
@@ -60,6 +63,54 @@ def test_persistent_cache_drops_expired_entries(tmp_path) -> None:
 
     assert second.get("registry-1", prover_name="lean") is None
     assert second.get_stats()["persistence_loads"] == 0
+
+
+@pytest.mark.parametrize("lookup_name", ["get", "compat_get"])
+@pytest.mark.parametrize("remote_enabled", [False, True], ids=["local", "remote-fallback"])
+def test_reloaded_cid_preserves_original_expiry(
+    tmp_path, monkeypatch, lookup_name, remote_enabled,
+) -> None:
+    now = 100.0
+    monkeypatch.setattr(
+        "ipfs_datasets_py.logic.common.proof_cache.time",
+        SimpleNamespace(time=lambda: now),
+    )
+    options = {
+        "ttl": 60,
+        "enable_persistence": True,
+        "persistence_path": str(tmp_path / "proofs.json"),
+    }
+    original = {"proof": "persisted"}
+    formula, prover = "registry-1", "lean"
+    cid = ProofCache(**options).set(formula, original, prover_name=prover)
+
+    now = 150.0
+    cache = ProofCache(**options)
+    lookup = getattr(cache, lookup_name)
+    assert cache.get_stats()["persistence_loads"] == 1
+    assert lookup(formula, prover) == original
+
+    remote_calls = []
+    remote_result = {"proof": "remote"}
+
+    def remote_get(key):
+        remote_calls.append(key)
+        return remote_result
+
+    if remote_enabled:
+        cache.ipfs_cache = SimpleNamespace(get=remote_get)
+
+    now = 160.0
+    assert lookup(formula, prover) == (remote_result if remote_enabled else None)
+    assert remote_calls == ([cid] if remote_enabled else [])
+    if not remote_enabled:
+        assert cache.get_info(cid) is None
+
+    stats = cache.get_stats()
+    assert stats["hits"] == (2 if remote_enabled else 1)
+    assert stats["misses"] == (0 if remote_enabled else 1)
+    assert stats["ipfs_hits"] == int(remote_enabled)
+    assert cache.get_statistics()["hits"] == 0
 
 
 def test_persistent_cache_skips_non_json_result_without_losing_memory_entry(tmp_path) -> None:
