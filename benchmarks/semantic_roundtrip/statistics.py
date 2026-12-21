@@ -844,7 +844,11 @@ class RoundTripPairedStatistics:
             raise ContractError("cache namespaces must be unique across scheduled coordinates")
 
         by_arm: dict[str, list[RoundTripObservation]] = {}
+        case_identities: dict[str, str] = {}
         for row in rows:
+            case_cid = row.coordinate.case_cid
+            if case_identities.setdefault(row.case_id, case_cid) != case_cid:
+                raise ContractError("each case id must bind one frozen case identity across arms and repeats")
             by_arm.setdefault(row.arm_id, []).append(row)
         _identifier(baseline_arm_id, "baseline_arm_id")
         if baseline_arm_id not in by_arm:

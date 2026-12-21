@@ -472,3 +472,48 @@ def test_paired_analysis_rejects_unpaired_case_sets_and_duplicate_rows() -> None
             ],
             baseline_arm_id=baseline,
         )
+
+
+@pytest.mark.parametrize("drift", ["source", "gold", "vocabulary"])
+@pytest.mark.parametrize("across_arms", [False, True], ids=["repeats", "arms"])
+def test_paired_analysis_rejects_reused_case_id_for_different_cases(drift, across_arms) -> None:
+    from benchmarks.semantic_roundtrip.matrix import SemanticRoundTripMatrix
+    from tests.unit.benchmarks.semantic_roundtrip.test_matrix_runner import F_IR, _case, _components
+
+    case = _case()
+    if drift == "source":
+        changed = replace(case, source_text=case.source_text + " Notice is public.")
+    elif drift == "gold":
+        changed = replace(case, gold_ir=F_IR)
+    else:
+        vocabulary = replace(
+            case.allowed_atom_vocabulary,
+            qualifiers=(*case.allowed_atom_vocabulary.qualifiers, "anywhere"),
+        )
+        changed = replace(case, allowed_atom_vocabulary=vocabulary)
+    assert changed.case_id == case.case_id
+    assert changed.case_cid != case.case_cid
+
+    matrix = SemanticRoundTripMatrix(*_components(), validators={})
+    baseline, candidate, *_ = matrix.run_case(case).coordinates
+    changed_baseline, changed_candidate, *_ = matrix.run_case(changed).coordinates
+    coordinate = changed_candidate if across_arms else changed_baseline
+    repeat = 0 if across_arms else 1
+    assert baseline.case_cid == case.case_cid and coordinate.case_cid == changed.case_cid
+
+    rows = [
+        RoundTripObservation(baseline, 0, "uncached", "first", CostMetrics(estimated_cost=0.20)),
+        RoundTripObservation(coordinate, repeat, "uncached", "second", CostMetrics(estimated_cost=0.70)),
+    ]
+    with pytest.raises(ContractError, match="one frozen case identity"):
+        RoundTripPairedStatistics(bootstrap_samples=10).analyze(rows, baseline_arm_id=baseline.cell_id)
+
+    unchanged = candidate if across_arms else baseline
+    rows[1] = replace(rows[1], coordinate=unchanged)
+    report = RoundTripPairedStatistics(bootstrap_samples=10).analyze(rows, baseline_arm_id=baseline.cell_id)
+    if across_arms:
+        comparison = report.paired_comparisons[f"{candidate.cell_id}__vs__{baseline.cell_id}"]
+        assert comparison["metrics"]["cost"]["estimated_cost"]["candidate_minus_baseline"] == 0.50
+    else:
+        cost = report.arm_summaries[baseline.cell_id]["cost_totals"]["estimated_cost"]
+        assert cost["total"] == 0.90 and cost["measured_coordinate_count"] == 2

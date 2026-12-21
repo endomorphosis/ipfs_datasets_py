@@ -1,5 +1,11 @@
 # Current handoff
 
+### Bind paired round-trip costs and quality to the frozen case
+
+Paired and repeated observations now require one frozen case identity per label before aggregation. The source bytes, allowed vocabulary and reviewed gold input therefore agree across the cases contributing to each comparison. The report format and valid cost totals retain their existing definitions.
+
+Six fictional matrix cases reproduced the mismatch across arms and repeats. All 34 selected local statistics, matrix and hybrid-caller checks passed.
+
 ## Use the selected Python for CUDA discovery and execution
 
 When no autoencoder device is specified, the restart launcher probes the
