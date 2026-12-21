@@ -199,6 +199,28 @@ def test_saved_native_bridge_artifact_is_bound_and_transport_gaps_are_explicit(c
     assert projection["domain_logic_slice"]["disposition"] == "explicit_partial"
 
 
+def test_saved_native_bridge_is_bound_to_the_same_l1_producer(construction):
+    sibling = subject.construct_source(SOURCE, vocabulary(), request_id="sibling-transport")
+    assert construction["canonical_ir"] == sibling["canonical_ir"] == target()
+    assert construction["source_sha256"] == sibling["source_sha256"]
+    original_projection = construction["native_projection"]
+    sibling_projection = sibling["native_projection"]
+    assert original_projection["status"] == sibling_projection["status"] == "executed"
+    original_metadata = original_projection["artifact"]["metadata"]
+    sibling_metadata = sibling_projection["artifact"]["metadata"]
+    assert original_metadata["request_cid"] != sibling_metadata["request_cid"]
+    assert original_metadata["compiler_result_cid"] != sibling_metadata["compiler_result_cid"]
+    assert subject.score_authored_reference(construction, target())["exact_ir"]
+    assert subject.score_authored_reference(sibling, target())["exact_ir"]
+
+    value = deepcopy(construction)
+    value["native_projection"] = sibling_projection
+    reseal(value)
+    with pytest.raises(ValueError, match="native bridge differs from selected L1 compiler result"):
+        score = subject.score_authored_reference(value, target())
+        pytest.fail(f"sibling transport scored exact_ir={score['exact_ir']}")
+
+
 def test_native_projection_failure_remains_unavailable_without_invalidating_actual_source_compile(monkeypatch):
     from ipfs_datasets_py.logic.bridge import canonical
 
@@ -245,6 +267,7 @@ def test_reference_scoring_refuses_resealed_reparse_for_another_request(construc
     from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
     from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CompilerRequest
     from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTripResult
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
     value = deepcopy(construction)
     original = CompilerRequest.from_dict(value["request"])
@@ -263,11 +286,17 @@ def test_reference_scoring_refuses_resealed_reparse_for_another_request(construc
         offered = replace(result.l2_result, provenance=offered.provenance)
     elif change == "foreign_trace":
         offered = replace(result.l2_result, component_trace=offered.component_trace)
-    value["roundtrip"]["native_result"] = replace(result, l2_result=offered).to_dict()
+    # Exercise saved-record readback even when the live result constructor
+    # would already reject the inconsistent stage evidence.
+    body = result.identity_payload()
+    body["stage_results"]["l2"] = offered.to_dict()
+    value["roundtrip"]["native_result"] = {
+        **result.to_dict(), **body, "result_cid": cid_for_dag_json(body),
+    }
     reseal(value)
 
     assert subject.score_authored_reference(construction, target())["exact_ir"]
-    with pytest.raises(ValueError, match="L2 result is not bound to the selected compiler request"):
+    with pytest.raises(ValueError, match="L2 result is not bound to the (selected|saved) compiler request"):
         subject.score_authored_reference(value, target())
 
 

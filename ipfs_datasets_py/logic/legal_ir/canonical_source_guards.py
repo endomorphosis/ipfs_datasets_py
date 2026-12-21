@@ -1124,6 +1124,7 @@ _TEMPORAL_PERIOD_HEAD = (
     r"(?:immediately\s+)?(?:after|before)|until|as\s+soon\s+as|once)\b"
 )
 FRONTED_TEMPORAL_PERIOD_UNREPRESENTED = "unrepresented_fronted_temporal_period"
+POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED = "unrepresented_postposed_temporal_period"
 _TEMPORAL_PERIOD_CUE = rf"(?P<cue>(?P<exclusive>only[^\S\r\n]+during)\b|{_TEMPORAL_PERIOD_HEAD})\s+"
 _TEMPORAL_PERIOD_CUE_RE = re.compile(_TEMPORAL_PERIOD_CUE, re.IGNORECASE)
 _FRONTED_TEMPORAL_PERIOD = re.compile(
@@ -1185,7 +1186,7 @@ def unresolved_fronted_temporal_modal_spans(
         return ()
 
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
-        _duty_top_level_offsets, _EXPLICIT_MODAL_HEAD_RE, _legal_sentence_spans,
+        _duty_top_level_offsets, _EXPLICIT_MODAL_HEAD_RE, _legal_sentence_spans, _OPERATIVE_MODAL_RE,
         extract_temporal_constraint_details,
     )
 
@@ -1234,23 +1235,30 @@ def unresolved_fronted_temporal_modal_spans(
                 scopes.append(scope)
         for cue in cues:
             start = cue.start("cue")
-            if start in dated_starts:
+            if start in dated_starts or start not in top_level:
                 continue
             end = boundaries[bisect_right(boundaries, start)]
             duty = fronted_temporal_duty(raw, start, end, top_level)
-            if duty is None:
+            if duty is None and not any(
+                head.start("modal") in top_level and raw[head.end():end].strip()
+                for head in _OPERATIVE_MODAL_RE.finditer(raw, cue.end(), end)
+            ):
                 continue
-            comma, _ = duty
             if cue["cue"].casefold() in {"before", "after"}:
-                # Yearless calendar dates already have a dedicated typed route.
-                qualifier = raw[start:comma].rstrip()
+                # Preserve the exact typed date route without guessing where
+                # an unpunctuated event or period ends.
+                boundary = duty[0] if duty is not None else end
+                qualifier = raw[start:boundary].rstrip()
                 if any(
                     item["temporal_kind"] in {"before_date", "after_date"}
-                    and item["span"] == [0, len(qualifier)]
+                    and item["span"][0] == 0
+                    and (item["span"][1] == len(qualifier) if duty is not None else
+                         _EXPLICIT_MODAL_HEAD_RE.match(qualifier[item["span"][1]:].lstrip()))
                     for item in extract_temporal_constraint_details(qualifier)
                 ):
                     continue
-            if not periods_only:
+            if duty is not None and not periods_only:
+                comma = duty[0]
                 terminal_only = _POSTPOSED_EXCLUSIVE_ONLY_PATTERN.search(raw, cue.end(), comma)
                 if cue["exclusive"] is not None or (cue["cue"].lower() == "during"
                         and terminal_only is not None and terminal_only.start() in top_level):
@@ -1262,6 +1270,73 @@ def unresolved_fronted_temporal_modal_spans(
                 return None
             scopes.append((sentence_start + start, sentence_start + end))
     return tuple(sorted(scopes))
+
+
+_POSTPOSED_TEMPORAL_PERIOD = re.compile(
+    r"\b(?:(?:as\s+soon\s+as|during|until|while)\b(?=\s+\S)"
+    r"|once\b(?=\s+\w|\s*(?:[,;.!?]|\Z))"
+    r"|(?P<event>(?:before|after)\s+(?:(?:the\s+)?"
+    r"(?:receipt|approval|delivery|filing|issuance|publication|completion|expiration)\s+of"
+    r"|filing|signing|receiving|issuing|publishing)"
+    r"|(?:upon|on|following)\s+(?:the\s+)?receipt\s+of)\b(?=\s+\S))",
+    re.IGNORECASE,
+)
+
+
+def unresolved_postposed_temporal_period_spans(
+    source: object, temporal: object,
+) -> tuple[tuple[int, int], ...] | None:
+    """Locate operative timing words that would otherwise become predicate prose."""
+    if not isinstance(source, str) or not _POSTPOSED_TEMPORAL_PERIOD.search(source):
+        return ()
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
+        _duty_top_level_offsets, _legal_sentence_spans, _OPERATIVE_MODAL_RE,
+        extract_temporal_constraint_details,
+    )
+
+    # A receipt phrase inside a measured deadline is already explained when
+    # the retained detail agrees with the exact source observation.
+    retained_deadlines: dict[tuple[int, int], list[Mapping]] = {}
+    for item in temporal if isinstance(temporal, (list, tuple)) else ():
+        if isinstance(item, Mapping) and item.get("type") == "deadline":
+            span = _local_span(item.get("span"), len(source))
+            if span is not None:
+                retained_deadlines.setdefault(span, []).append(item)
+    deadline_spans = []
+    if retained_deadlines:
+        for detail in extract_temporal_constraint_details(source):
+            span = tuple(detail["span"])
+            copies = retained_deadlines.get(span)
+            if (copies and detail["type"] == "deadline"
+                    and not detail["temporal_kind"].startswith("unsupported_")
+                    and all(type(copy.get(key)) is type(value) and copy[key] == value
+                            for copy in copies for key, value in detail.items())):
+                deadline_spans.append(span)
+    scopes: list[tuple[int, int]] = []
+    for _, origin, finish in _legal_sentence_spans(source):
+        raw = source[origin:finish]
+        if not _POSTPOSED_TEMPORAL_PERIOD.search(raw):
+            continue
+        top_level = _duty_top_level_offsets(raw)
+        boundaries = [-1, *(offset for offset, char in enumerate(raw)
+                            if char == ";" and offset in top_level), len(raw)]
+        for previous, end in zip(boundaries, boundaries[1:]):
+            head = next((match for match in _OPERATIVE_MODAL_RE.finditer(raw, previous + 1, end)
+                         if match.start("modal") in top_level), None)
+            if head is None:
+                continue
+            for cue in _POSTPOSED_TEMPORAL_PERIOD.finditer(raw, head.end(), end):
+                if cue.start() not in top_level or not raw[head.end():cue.start()].strip():
+                    continue
+                start, stop = origin + cue.start(), origin + cue.end()
+                if cue["event"] is not None and any(
+                    left <= start and stop <= right for left, right in deadline_spans
+                ):
+                    continue
+                if len(scopes) == MAX_DIAGNOSTICS:
+                    return None
+                scopes.append((start, stop))
+    return tuple(scopes)
 
 
 def analyze_canonical_source(source_text: str) -> dict:

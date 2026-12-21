@@ -18925,3 +18925,11 @@ The proof cache now checks the authority of the row it actually returns. A candi
 A direct statutory binding must replay the supported extraction for the declared source media. HTML and United States Legislative Markup material therefore retain their operative-region checks even if a caller supplies an unrecognized extraction profile. Both the aligned-source and worksheet routes refuse substituted editorial or notes material. Exact literal plain-text bindings still use the existing raw-to-view identity check.
 
 The current baseline reproduced two proof-cache false acceptances and four documentary bypasses. All 1,006 distinct local proof-cache, verifier-loader and operative-source tests passed. These software cases establish neither a new native Lean qualification nor substantive review of the Title 10 pilot.
+
+### Preserve attached timing and bind richer evaluation to the selected run
+
+A modal preceded by an unpunctuated timing clause requires an explicit mapping before it becomes proof-ready. Unsupported trailing event, time and recurrence cues also prevent proof readiness even if a caller's vocabulary can absorb the complete phrase as an actor or object atom. The guard preserves exact typed date and deadline observations, recognizes quoted literals, and keeps proof-ready duties outside an independently scoped temporal clause. The same source check applies to retained parser records.
+
+Richer evaluation now checks that the native transport identifies the selected L1 request, result and source-map receipt. A projection from a sibling run with the same source and IR cannot stand in for the selected run.
+
+The exact baseline reproduced 35 timing failures and one wrong-run evaluation acceptance. The release qualification records the composed local compiler, round-trip, modal and evaluation results. Native Lean execution, substantive statutory admission and model training were outside these runs.

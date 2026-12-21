@@ -2921,6 +2921,133 @@ def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     assert not record["proof_ready"] and marker in record["blockers"]
 
 
+@pytest.mark.parametrize(("lead", "placement"), [
+    ("Once the report is approved", "front"),
+    ("As soon as the clerk signs the report", "front"),
+    ("Before the permit expires", "front"),
+    ("After receipt of the report", "front"),
+    ("During the emergency", "front"),
+    ("once the report is approved", "tail"),
+    ("as soon as the clerk signs the report", "tail"),
+    ("until the permit expires", "tail"),
+    ("during the emergency", "tail"),
+    ("before filing the report", "tail"),
+    ("after receipt of the report", "tail"),
+    ("once", "tail"),
+])
+@pytest.mark.parametrize("saved", [False, True], ids=["fresh", "saved"])
+def test_temporal_attachment_requires_evidence_before_proof(lead, placement, saved):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = (f"{lead} the agency must file notice." if placement == "front"
+              else f"The agency must file notice {lead}.")
+    element, = extract_normative_elements(source)
+    marker = (
+        "unrepresented_fronted_temporal_period" if placement == "front"
+        else "unrepresented_postposed_temporal_period"
+    )
+    if saved:
+        element.update(parser_warnings=[], promotable_to_theorem=True)
+    else:
+        assert not element["promotable_to_theorem"]
+        assert marker in element["parser_warnings"]
+    norm = LegalNormIR.from_parser_element(element)
+    assert not norm.proof_ready
+    record = build_deontic_formula_record_from_ir(norm)
+    assert not record["proof_ready"]
+    assert marker in record["blockers"]
+
+
+@pytest.mark.parametrize("trigger", [
+    "once the report is approved", "as soon as practicable",
+    "until the permit expires", "during the emergency",
+    "before filing the report", "after receipt of the report", "once",
+])
+def test_opaque_object_cannot_hide_a_postposed_temporal_trigger(trigger):
+    source = f"The clerk may retain record. The agency must file notice {trigger}. The director must send form."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk", "director"), actions=("file", "retain", "send"),
+        objects=(f"notice {trigger}", "record", "form"), qualifiers=(trigger,),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "director", "send", "form"),
+        CanonicalRule("P", "clerk", "retain", "record"),
+    )
+    marker = "typed_deontic.unrepresented_postposed_temporal_period"
+    issue, = [issue for issue in result.unsupported_semantics if issue.code == marker]
+    assert trigger in source[issue.start:issue.end]
+
+
+@pytest.mark.parametrize("lead", ["Once the report is approved", "Before the permit expires"])
+def test_unpunctuated_temporal_lead_is_diagnosed_at_the_original_span(lead):
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_fronted_temporal_modal_spans
+
+    governed = f"{lead} the agency must file notice"
+    source = f"The clerk may retain record; and {governed}; the director must send form."
+    span, = unresolved_fronted_temporal_modal_spans(source)
+    assert source[span[0]:span[1]] == governed
+
+
+def test_postposed_trigger_withholds_only_its_semicolon_delimited_duty():
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = ("The clerk may retain record; the agency must file notice once the report is approved; "
+              "the director must send form.")
+    norms = [LegalNormIR.from_parser_element(element) for element in extract_normative_elements(source)]
+    assert [norm.proof_ready for norm in norms] == [True, False, True]
+    assert norms[1].unresolved_duration_blockers == ("unrepresented_postposed_temporal_period",)
+
+
+@pytest.mark.parametrize("source", [
+    'The clerk must retain "Once the report is approved".',
+    "The agency must appear before the court.",
+    "The agency must look after the permit records.",
+])
+def test_temporal_attachment_leaves_literal_and_ordinary_predicates(source):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    element, = extract_normative_elements(source)
+    norm = LegalNormIR.from_parser_element(element)
+    assert norm.proof_ready and not norm.unresolved_duration_blockers
+
+
+def test_temporal_attachment_leaves_exact_typed_deadlines_outside_the_review_guard():
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    for source in (
+        "After May 5 the agency must file notice.",
+        "Before July 1, 2030 the agency must file notice.",
+        "The agency must file notice within 30 days after receipt of notice.",
+        "The agency must file notice no later than 30 calendar days after receipt of notice.",
+        "The agency must file notice not more than 30 days after receipt of notice.",
+    ):
+        element, = extract_normative_elements(source)
+        norm = LegalNormIR.from_parser_element(element)
+        assert norm.temporal_constraints
+        assert not norm.unresolved_duration_blockers
+
+
+def test_temporal_attachment_does_not_credit_a_changed_deadline_copy():
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = "The agency must file notice within 30 days after receipt of notice."
+    element, = extract_normative_elements(source)
+    detail, = element["temporal_constraint_details"]
+    element["temporal_constraint_details"] = [detail, {**detail, "quantity": 31}]
+    norm = LegalNormIR.from_parser_element(element)
+    assert "unrepresented_postposed_temporal_period" in norm.unresolved_duration_blockers
+    assert not norm.proof_ready
+
+
 @pytest.mark.parametrize("period", ["after receipt of notice", "until the permit expires",
                                     "once the permit expires"])
 def test_fronted_event_period_preserves_separate_proof_ready_duties(period):

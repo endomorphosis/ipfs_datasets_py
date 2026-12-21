@@ -13,11 +13,13 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DURATION_REASONS,
     FRONTED_CASE_SCOPE_UNREPRESENTED,
     FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
+    POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
     NESTED_MODAL_PREDICATE_UNREPRESENTED,
     _local_span,
     fronted_case_modal_spans,
     unresolved_duration_spans,
     unresolved_fronted_temporal_modal_spans,
+    unresolved_postposed_temporal_period_spans,
     within_event_spans,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     subject_exception_spans,
@@ -301,7 +303,11 @@ def duration_blockers(
     warnings: object = (),
 ) -> tuple[str, ...]:
     """Recheck bound duration evidence, including pre-attachment saved norms."""
-    ordered_reasons = (*DURATION_REASONS.values(), FRONTED_TEMPORAL_PERIOD_UNREPRESENTED)
+    ordered_reasons = (
+        *DURATION_REASONS.values(),
+        FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
+        POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
+    )
     reasons = {r for r in ordered_reasons
                if isinstance(warnings, (list, tuple)) and r in warnings}
     entries = [t for t in temporal if isinstance(t, Mapping)] if isinstance(temporal, (list, tuple)) else []
@@ -314,8 +320,13 @@ def duration_blockers(
     periods = unresolved_fronted_temporal_modal_spans(source, periods_only=True) if isinstance(source, str) else ()
     if periods is None:
         reasons.add(FRONTED_TEMPORAL_PERIOD_UNREPRESENTED)
-    if isinstance(source, str) and (modifiers or events or periods):
+    postposed = unresolved_postposed_temporal_period_spans(source, entries)
+    if postposed is None:
+        reasons.add(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED)
+    if isinstance(source, str) and (modifiers or events or periods or postposed):
         scope = verified_day_count_duty_scope(source, support_span, field_spans) or (0, len(source))
+        if postposed and any(start < scope[1] and scope[0] < end for start, end in postposed):
+            reasons.add(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED)
         reasons.update(reason for start, end, reason in modifiers
                        if start < scope[1] and scope[0] < end)
         if periods and any(start < scope[1] and scope[0] < end for start, end in periods):

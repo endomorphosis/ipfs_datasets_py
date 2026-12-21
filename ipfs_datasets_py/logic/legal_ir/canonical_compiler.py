@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v59"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v60"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -1027,6 +1027,7 @@ def _project_legal_norms(
     from .canonical_source_guards import (
         FRONTED_CASE_SCOPE_UNREPRESENTED,
         FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
+        POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
         MODAL_PREDICATE_BLOCKER_MESSAGES,
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
@@ -1086,8 +1087,8 @@ def _project_legal_norms(
                 source_text, data.get("support_span"), field_spans, data.get("temporal_constraints"), retained,
             )
             for reason in temporal_reasons:
-                if reason == FRONTED_TEMPORAL_PERIOD_UNREPRESENTED:
-                    continue  # Prefer the specific condition diagnostic below.
+                if reason in (FRONTED_TEMPORAL_PERIOD_UNREPRESENTED, POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED):
+                    continue  # Prefer a diagnosed condition, exception or core role loss.
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{reason}",
                     message=_duration_diagnostic(reason),
@@ -1435,10 +1436,11 @@ def _project_legal_norms(
         unsupported[facet_issue_index:facet_issue_index] = _unrepresented_semantic_facets(
             data, norm, norm_index, rule
         )
-        for field in _source_core_surface_issues(
+        core_issues = _source_core_surface_issues(
             data, rule, source_action, source_object_text,
             [item for item, atom in temporal_matches if atom],
-        ):
+        )
+        for field in core_issues:
             if field == "predicate" and source_object_text and not object_atom:
                 # The unmapped-object diagnostic already reports this loss.
                 continue
@@ -1448,6 +1450,14 @@ def _project_legal_norms(
                 norm=norm,
                 norm_index=norm_index,
             ))
+        if POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED in temporal_reasons and not core_issues:
+            unsupported.append(_UnsupportedProjection(
+                code=f"typed_deontic.{POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED}",
+                message=_duration_diagnostic(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED),
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
         projected.append(
             _ProjectedRule(
                 rule=rule,
@@ -1527,8 +1537,12 @@ def _span_for_norm(norm: object, source_text: str) -> tuple[int, int]:
 
 
 def _duration_diagnostic(reason: str) -> str:
-    from .canonical_source_guards import DAY_COUNT_MODIFIER_UNREPRESENTED
+    from .canonical_source_guards import (
+        DAY_COUNT_MODIFIER_UNREPRESENTED, POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
+    )
 
+    if reason == POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED:
+        return "The rule requires a represented timing, recurrence or event qualification."
     if reason == DAY_COUNT_MODIFIER_UNREPRESENTED:
         return "This day count needs an explicit calendar interpretation."
     return "The deadline and its attached qualification require independent scope resolution."
