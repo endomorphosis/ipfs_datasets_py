@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 import pytest
 
@@ -327,3 +328,49 @@ def test_registry_shape_is_frozen(
             realizers,
             validators={},
         )
+
+
+@pytest.mark.parametrize("stage", ["L1", "L2"])
+@pytest.mark.parametrize("field, value", [("actor", "delegate"), ("temporal", ("after_renewal",))])
+def test_out_of_vocabulary_constructor_output_is_a_terminal_case_failure(stage, field, value):
+    case = _case()
+    invalid_ir = CanonicalRuleIR((replace(O_IR.rules[0], **{field: value}),))
+
+    class VocabularyDriftConstructor(RecordingConstructor):
+        def construct(self, request: ConstructorRequest) -> ConstructorResult:
+            result = super().construct(request)
+            is_l1 = request.source_text == case.source_text
+            return ConstructorResult(ComponentStatus.SUCCESS, canonical_ir=invalid_ir) if (
+                is_l1 == (stage == "L1")
+            ) else result
+
+    calls = []
+
+    def validate(left: CanonicalRuleIR, right: CanonicalRuleIR, request_id: str):
+        calls.append((left, right, request_id))
+        return {"status": "success"}
+
+    realizer = RecordingRealizer("deterministic@1", "The agency shall file notice under policy.")
+    matrix = SemanticRoundTripMatrix(
+        {"changed": VocabularyDriftConstructor("changed@1"), "control": RecordingConstructor("control@1")},
+        {"deterministic": realizer}, validators={"fixture": validate}, require_eight_cells=False,
+    )
+    report = matrix.run((case,))
+    invalid, control = report.cases[0].coordinates
+
+    assert invalid.status is ComponentStatus.FAILED
+    assert invalid.result.failure_reason is FailureReason.INVALID_OUTPUT
+    assert field in invalid.result.failure_detail
+    assert invalid.result.l2 is None and invalid.l2_cid is None
+    assert invalid.result.primary_loss == 1.0
+    assert invalid.result.l1 == (O_IR if stage == "L2" else None)
+    assert invalid.result.reconstruction == (realizer.text if stage == "L2" else None)
+    assert invalid.diagnostics["gates"]["selection_eligible"] is False
+    assert invalid.validation["status"] == "not_applicable"
+    assert report.summaries[invalid.cell_id]["scheduled_case_count"] == 1
+    assert report.summaries[invalid.cell_id]["failure_count"] == 1
+
+    assert control.status is ComponentStatus.SUCCESS and control.result.l2 == O_IR
+    assert control.diagnostics["gates"]["selection_eligible"] is True
+    assert len(calls) == 1 and calls[0][:2] == (O_IR, O_IR)
+    assert len(realizer.requests) == (1 if stage == "L1" else 2)

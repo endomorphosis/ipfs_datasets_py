@@ -1,5 +1,9 @@
 # Current handoff
 
+### Check the round-trip vocabulary before scoring
+
+The semantic matrix checks L1 and L2 constructor output against the request vocabulary before scoring or validation. Out-of-vocabulary actors and temporal qualifiers now yield typed failed coordinates, preserving the known completed stages and denominator. Four cases reproduced the old behavior. All 38 selected local matrix, statistics and hybrid checks passed.
+
 ### Verify decoder length-limit reports against the saved token trace
 
 Current comparison receipts require a length-limit trace that exhausts the

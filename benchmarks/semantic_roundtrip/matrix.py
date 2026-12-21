@@ -437,6 +437,15 @@ def _safe_construct(
             failure_reason=FailureReason.INVALID_OUTPUT,
             failure_detail="constructor returned a non-ConstructorResult",
         )
+    if result.canonical_ir is not None:
+        try:
+            result.canonical_ir.validate_vocabulary(request.allowed_atom_vocabulary)
+        except ContractError as exc:
+            return ConstructorResult(
+                status=ComponentStatus.FAILED,
+                failure_reason=FailureReason.INVALID_OUTPUT,
+                failure_detail=str(exc)[:1000],
+            )
     return result
 
 
