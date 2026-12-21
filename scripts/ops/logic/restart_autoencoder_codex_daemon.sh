@@ -89,8 +89,13 @@ fi
 
 export CODEX_MODEL="${CODEX_MODEL:-${IPFS_DATASETS_PY_CODEX_MODEL:-gpt-5.5}}"
 if [[ -z "${AUTOENCODER_DEVICE:-}" ]]; then
-  if [[ -x "${ROOT_DIR}/.venv-cuda/bin/python" ]] && \
-    "${ROOT_DIR}/.venv-cuda/bin/python" -c \
+  # Use the pipeline's interpreter selection for both the probe and the launch.
+  PYTHON_BIN="${PYTHON_BIN:-${ROOT_DIR}/.venv-cuda/bin/python}"
+  if [[ ! -x "${PYTHON_BIN}" ]]; then
+    PYTHON_BIN="$(command -v python3 || command -v python)"
+  fi
+  export PYTHON_BIN
+  if "${PYTHON_BIN}" -c \
       'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)' \
       >/dev/null 2>&1; then
     export AUTOENCODER_DEVICE="cuda"

@@ -1,5 +1,20 @@
 # Current handoff
 
+## Use the selected Python for CUDA discovery and execution
+
+When no autoencoder device is specified, the restart launcher probes the
+same Python it passes to the pipeline. An executable operator-supplied
+`PYTHON_BIN`, the checkout CUDA venv and the existing PATH fallback keep
+their precedence. Explicit device requests bypass restart auto-detection.
+The pipeline still runs its CUDA preflight for explicit CUDA requests.
+
+On the NVIDIA GB10, the local checks passed five packed projection cases
+and three reviewed-retriever fixture updates with portable checkpoint
+readback. The compact decoder's batched trace matched all 54 single-row
+token choices on fixed prefixes. Both GPU leases closed with zero live
+allocations. These checks cover fictional fixtures. Pretrained decoder
+training uses its existing admitted job and resource binding.
+
 ### Keep held-out addresses out of rich retrieval context
 
 Rich-context screening compares source-version and occurrence content addresses across supported spellings. The local fictional cases reject an alternate spelling of a held-out address, including when it follows an unmatched prose quote. Unrelated addresses and permitted training examples still reach the producer. All 53 selected local cases passed.
