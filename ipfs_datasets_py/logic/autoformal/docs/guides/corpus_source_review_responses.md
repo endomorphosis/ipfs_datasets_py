@@ -264,6 +264,29 @@ profile by regenerating the complete signed lineage, including predecessor IDs.
 New assessments emit current producer pins. Calls from a different checkout
 still require a retained package-relative pin profile.
 
+### Assess signed official source history
+
+After `assess-official-source-applications`, save its exact application report
+and reuse its original four replay files with their file hashes. Pass the
+application report as `--application-report` with its file SHA-256. Pass
+`--revision-steps` with a separately hashed `encode_parent_replay_value_v1`
+mapping whose only field is `revision_steps`. Include all signed revision
+groups and their predecessor references in order.
+
+Extend the original application selection with `genesis_epoch_id`,
+`current_epoch_id`, `history_at_time_utc`,
+`expected_genesis_manifest_sha256` and `expected_revision_step_pins`.
+The genesis digest selects its complete canonical manifest. The revision pins
+select each epoch, predecessor-bound descriptor, adjudication digest,
+authority policy and registry, complete group pins and evaluation time.
+Use a new output path. The command emits the report byte hash and canonical
+history manifest hash for the next source-binding step.
+
+An empty revision list or a pending selected revision can replay with zero
+eligible current answers. Rejected declaration content or unauthenticated
+claims produce exit status 1 and retain the report. A mismatched independent
+pin or malformed revision wire is rejected before a report is written.
+
 ## Bounds and regeneration
 
 The common record/page envelope stays 1 MiB. This profile has a separate 64 MiB

@@ -2021,3 +2021,138 @@ print('inert source history import verified')
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip() == "inert source history import verified"
+
+
+@pytest.fixture(scope="module")
+def official_history_cli_files(official_history_case, tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_history as history
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import (
+        SOURCE_ADJUDICATION_REPLAY_SCHEMA,
+    )
+
+    data = clone_case(official_history_case)
+    genesis_time = "2026-10-14T09:30:00Z"
+    data["genesis_report"] = helper().assess(genesis_owner, data, application_at_time_utc=genesis_time)
+    step = revision_step(history, data, declared="2026-10-14T10:00:00Z", issued="2026-10-14T10:15:00Z")
+    step["revision_at_time_utc"] = "2026-10-14T10:30:00Z"
+    directory = tmp_path_factory.mktemp("official-history-cli")
+    repo = Path(__file__).resolve().parents[4]
+    cli = repo / "scripts/ops/legal_ir/check_legal_review_admission.py"
+    genesis = genesis_inputs(data, application_at_time_utc=genesis_time)
+    replay = dict(genesis["adjudication_replay_inputs"])
+    replay["source_review_limits"] = replay["preparation"]["manifest"]["limits"]
+    authority = {key: replay.pop(key) for key in (
+        "adjudication_registry", "adjudication_policy", "adjudication_groups",
+    )}
+    selection = {key: replay.pop(key) for key in (
+        "expected_adjudication_registry_sha256", "expected_adjudication_policy_sha256",
+        "expected_adjudication_group_pins",
+    )}
+    selection.update({key: replay[key] for key in ("at_time_utc", "expected_typed_response_manifest_sha256")})
+    selection["application_at_time_utc"] = genesis_time
+    selection.update({key: genesis[key] for key in (
+        "expected_adjudication_manifest_sha256", "expected_application_registry_sha256",
+        "expected_application_policy_sha256", "expected_application_group_pins",
+    )})
+    application = {key: genesis[key] for key in (
+        "application_registry", "application_policy", "application_groups", "descriptor",
+    )}
+    files = {
+        "source-replay": wire.encode_parent_replay_value_v1({
+            "schema": SOURCE_ADJUDICATION_REPLAY_SCHEMA, "source_inputs": replay,
+        }),
+        "adjudication-inputs": wire.encode_parent_replay_value_v1(authority),
+        "adjudication-report": canonical_dag_json_bytes(genesis["adjudication_report"]),
+        "application-inputs": wire.encode_parent_replay_value_v1(application),
+    }
+    arguments = []
+    for role, raw in files.items():
+        path = directory / role
+        path.write_bytes(raw)
+        arguments.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+    selection_path = directory / "application-selection"
+    selection_path.write_bytes(canonical(selection))
+    genesis_path = directory / "application-report"
+    env = dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1", CUDA_VISIBLE_DEVICES="")
+    result = subprocess.run([
+        sys.executable, str(cli), "assess-official-source-applications", *arguments,
+        "--selection", str(selection_path), "--selection-sha256", sha(selection_path.read_bytes()),
+        "--output", str(genesis_path),
+    ], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert genesis_path.read_bytes() == canonical_dag_json_bytes(data["genesis_report"])
+    arguments.extend(("--application-report", str(genesis_path), "--application-report-sha256",
+                      sha(genesis_path.read_bytes())))
+    return repo, cli, env, arguments, selection, data, step
+
+
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("signed-leaf", None),
+    ("genesis-only", None),
+    ("pending-revision", None),
+    ("invalid-signature", None),
+    ("changed-step-pin", "revision epoch pins differ"),
+    ("wrong-genesis-root", "genesis snapshot root differs"),
+    ("malformed-steps", "unsupported parent replay tag"),
+])
+def test_official_source_history_cli_replays_the_application_output(
+        owner, official_history_cli_files, tmp_path, case, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    repo, cli, env, arguments, original_selection, data, step = official_history_cli_files
+    step = deepcopy(step)
+    if case == "invalid-signature":
+        step["revision_groups"][0]["reviews"][0]["signature"] = "A" * 86
+    elif case == "pending-revision":
+        step["revision_groups"][0].update(reviews=[], revision_artifact_id=None, evidence_artifacts={})
+    step["expected_revision_group_pins"] = group_pins(step["revision_groups"])
+    steps = [] if case == "genesis-only" else [step]
+    genesis_time = original_selection["application_at_time_utc"]
+    history_time = step["revision_at_time_utc"] if steps else genesis_time
+    selected = assessment_arguments(data, steps, at_time_utc=history_time)
+    selected["history_at_time_utc"] = selected.pop("at_time_utc")
+    if case == "changed-step-pin":
+        selected["expected_revision_step_pins"][0]["group_pins_sha256"] = "0" * 64
+    if case == "wrong-genesis-root":
+        selected["expected_genesis_manifest_sha256"] = "0" * 64
+    selection_path = tmp_path / "history-selection"
+    selection_path.write_bytes(canonical({**original_selection, **selected}))
+    steps_path = tmp_path / "revision-steps"
+    steps_raw = wire.encode_parent_replay_value_v1({"revision_steps": steps})
+    steps_path.write_bytes(steps_raw if case != "malformed-steps" else canonical({"revision_steps": []}))
+    output = tmp_path / "history-report"
+    result = subprocess.run([
+        sys.executable, str(cli), "assess-official-source-history", *arguments,
+        "--selection", str(selection_path), "--selection-sha256", sha(selection_path.read_bytes()),
+        "--revision-steps", str(steps_path), "--revision-steps-sha256", sha(steps_path.read_bytes()),
+        "--output", str(output),
+    ], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+    if diagnostic is not None:
+        assert result.returncode == 1 and diagnostic in result.stderr, result.stderr
+        assert not output.exists()
+        return
+    assert result.returncode == int(case == "invalid-signature"), result.stderr
+    report = json.loads(output.read_bytes())
+    expected = owner.assess_source_history(
+        data["genesis_report"], genesis_inputs(data, application_at_time_utc=genesis_time), steps,
+        **assessment_arguments(data, steps, at_time_utc=history_time),
+    )
+    assert report == expected
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    assert report["manifest"]["evaluation_time_utc"] == history_time
+    summary = json.loads(result.stdout)
+    assert summary["assessment_sha256"] == sha(output.read_bytes())
+    assert summary["history_manifest_sha256"] == sha(canonical_dag_json_bytes(report["manifest"]))
+    assert summary["counts"] == report["manifest"]["counts"]
+    assert summary["counts"]["current_eligible_groups"] == int(case == "signed-leaf")
+    assert summary["counts"]["current_eligible_answer_slots"] == (9 if case == "signed-leaf" else 0)
+    if case == "invalid-signature":
+        revision = epoch_report(report, REVISION_ID)["records"][0]
+        assert revision["authority_assessment"]["authenticated_evidence_count"] == 1
+        assert revision["activated_answer_variant_refs"] == []
+        assert all(not row["current_active_answer_variant_refs"] for row in report["records"])
+    if not steps:
+        assert all("fresh_revision_authorization_required_for_current_history_use" in
+                   row["current_eligibility_blockers"] for row in report["records"])
+    assert_narrow_history(owner, report)

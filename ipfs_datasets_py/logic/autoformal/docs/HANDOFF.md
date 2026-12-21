@@ -1,5 +1,20 @@
 # Current handoff
 
+## Assess a signed source revision from the saved application report
+
+The official review CLI now accepts the exact application report and original
+pinned replay files with an independently selected signed revision history.
+A fictional revision signed after application qualified nine candidate answer
+references. Genesis-only and pending revisions qualified zero. An invalid
+signature retained the evaluation, returned exit status 1 and exposed zero
+current eligible references. The existing source-binding owner consumes the
+history report and manifest digest.
+
+Follow the [source review response guide](guides/corpus_source_review_responses.md)
+for the revision wire and selection pins. This operation assesses candidate
+history. The Title 10 governing-edition decision and signed independent
+statutory reviews remain pending.
+
 ## Replay source review at the time of each later decision
 
 Official source adjudication and application now accept independent UTC

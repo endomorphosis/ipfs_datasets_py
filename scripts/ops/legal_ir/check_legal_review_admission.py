@@ -6,6 +6,7 @@ record-official-source-response, prepare-official-source-review-claim,
 assess-official-source-response-files or assess-official-source-responses for completed returns.
 Use assess-official-source-adjudications for the retained typed source replay and signed adjudication inputs.
 Use assess-official-source-applications to replay the adjudication and assess candidate answer snapshots.
+Use assess-official-source-history to replay that snapshot and independently selected signed revisions.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ _OFFICIAL_COMMAND = "assess-official-source-responses"
 _ASSESS_FILES_COMMAND = "assess-official-source-response-files"
 _ASSESS_ADJUDICATIONS_COMMAND = "assess-official-source-adjudications"
 _ASSESS_APPLICATIONS_COMMAND = "assess-official-source-applications"
+_ASSESS_HISTORY_COMMAND = "assess-official-source-history"
 _RECORD_OFFICIAL_COMMAND = "record-official-source-response"
 _PREPARE_RETURN_COMMAND = "prepare-official-source-review-return"
 _PREPARE_CLAIM_COMMAND = "prepare-official-source-review-claim"
@@ -83,6 +85,16 @@ _APPLICATION_INPUT_FIELDS = {"application_registry", "application_policy", "appl
 _APPLICATION_PINS = {
     "expected_adjudication_manifest_sha256", "expected_application_registry_sha256",
     "expected_application_policy_sha256", "expected_application_group_pins",
+}
+_APPLICATION_REPLAY_ROLES = (
+    ("source-replay", "retained adjudication-source-inputs export"),
+    ("adjudication-inputs", "original typed adjudication authority inputs"),
+    ("adjudication-report", "retained official source adjudication assessment"),
+    ("application-inputs", "typed application descriptor and authority inputs"),
+)
+_HISTORY_SELECTION = {
+    "genesis_epoch_id", "current_epoch_id", "history_at_time_utc",
+    "expected_genesis_manifest_sha256", "expected_revision_step_pins",
 }
 
 
@@ -742,6 +754,24 @@ def _assess_official_source_adjudications(argv):
     ))
 
 
+def _read_official_source_application_inputs(args, selection):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_adjudication as adjudication, legal_corpus_definition_use_lake_v2 as wire,
+    )
+
+    maximum = adjudication.DEFAULT_LIMITS["max_collection_bytes"]
+    adjudicated = base._load(_read_pinned_file(args, "adjudication_report", maximum), maximum)
+    replay = _read_official_source_adjudication_replay(args, selection)
+    raw = _read_pinned_file(args, "application_inputs", wire.MAX_PARENT_REPLAY_BYTES)
+    inputs = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.application_inputs_sha256)
+    contracts.require_keys(inputs, _APPLICATION_INPUT_FIELDS, "official source application inputs")
+    pins = {key: selection[key] for key in _APPLICATION_PINS}
+    if _APPLICATION_CUTOFF in selection:
+        pins[_APPLICATION_CUTOFF] = selection[_APPLICATION_CUTOFF]
+    return dict(adjudication_report=adjudicated, adjudication_replay_inputs=replay, **inputs, **pins)
+
+
 def _assess_official_source_applications(argv):
     parser = argparse.ArgumentParser(
         prog=f"{Path(sys.argv[0]).name} {_ASSESS_APPLICATIONS_COMMAND}",
@@ -759,10 +789,7 @@ def _assess_official_source_applications(argv):
         allow_abbrev=False,
     )
     for role, description in (
-        ("source-replay", "retained adjudication-source-inputs export"),
-        ("adjudication-inputs", "original typed adjudication authority inputs"),
-        ("adjudication-report", "retained official source adjudication assessment"),
-        ("application-inputs", "typed application descriptor and authority inputs"),
+        *_APPLICATION_REPLAY_ROLES,
         ("selection", "independently selected source, adjudication and application pins in JSON"),
     ):
         parser.add_argument(f"--{role}", required=True, type=Path, help=description)
@@ -770,11 +797,7 @@ def _assess_official_source_applications(argv):
     parser.add_argument("--output", required=True, type=Path, help="new candidate snapshot assessment file")
     args = parser.parse_args(argv)
 
-    from ipfs_datasets_py.logic.autoformal import (
-        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
-        corpus_source_application as application, corpus_source_adjudication as adjudication,
-        legal_corpus_definition_use_lake_v2 as wire,
-    )
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts, corpus_source_application as application
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
     from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
 
@@ -784,19 +807,7 @@ def _assess_official_source_applications(argv):
         optional = {_ADJUDICATION_CUTOFF, _APPLICATION_CUTOFF}.intersection(selection)
         contracts.require_keys(selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | _APPLICATION_PINS | optional,
                                "official source application selection")
-        maximum = adjudication.DEFAULT_LIMITS["max_collection_bytes"]
-        adjudicated = base._load(_read_pinned_file(args, "adjudication_report", maximum), maximum)
-        replay = _read_official_source_adjudication_replay(args, selection)
-        raw = _read_pinned_file(args, "application_inputs", wire.MAX_PARENT_REPLAY_BYTES)
-        application_inputs = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.application_inputs_sha256)
-        del raw
-        contracts.require_keys(application_inputs, _APPLICATION_INPUT_FIELDS, "official source application inputs")
-        pins = {key: selection[key] for key in _APPLICATION_PINS}
-        if _APPLICATION_CUTOFF in selection:
-            pins[_APPLICATION_CUTOFF] = selection[_APPLICATION_CUTOFF]
-        report = application.assess_source_applications(
-            adjudicated, **application_inputs, adjudication_replay_inputs=replay, **pins,
-        )
+        report = application.assess_source_applications(**_read_official_source_application_inputs(args, selection))
         encoded = canonical_dag_json_bytes(report)
         _write_new_handoff(args.output, encoded, maximum_bytes=application.DEFAULT_LIMITS["max_collection_bytes"])
     except (OSError, ValueError, TypeError, KeyError) as error:
@@ -809,6 +820,74 @@ def _assess_official_source_applications(argv):
     return int(counts["authenticated_application_claims"] != claims or any(
         record["application_content_status"] == "rejected" for record in report["records"]
     ))
+
+
+def _assess_official_source_history(argv):
+    parser = argparse.ArgumentParser(
+        prog=f"{Path(sys.argv[0]).name} {_ASSESS_HISTORY_COMMAND}",
+        description="Replay an official application and explicitly selected signed revisions.",
+        epilog=(
+            "Reuse the original application replay files and the exact application report. "
+            "Encode a closed mapping with the single revision_steps field using encode_parent_replay_value_v1. "
+            "Supply the original application selection plus " + ", ".join(sorted(_HISTORY_SELECTION))
+            + ". An empty revision list retains genesis evidence without eligible current answers. "
+            "The report retains pending groups, rejected declarations and unauthenticated claims. "
+            "Rejected declarations and unauthenticated claims exit 1."
+        ),
+        allow_abbrev=False,
+    )
+    for role, description in (
+        *_APPLICATION_REPLAY_ROLES,
+        ("application-report", "exact retained official source application assessment"),
+        ("revision-steps", "typed signed revision population in predecessor order"),
+        ("selection", "independent application and history selection pins in JSON"),
+    ):
+        parser.add_argument(f"--{role}", required=True, type=Path, help=description)
+        parser.add_argument(f"--{role}-sha256", required=True, help=f"SHA-256 of exact {role} bytes")
+    parser.add_argument("--output", required=True, type=Path, help="new candidate history assessment file")
+    args = parser.parse_args(argv)
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, corpus_parent_occurrence_adapter as base,
+        corpus_source_application as application, corpus_source_history as history,
+        legal_corpus_definition_use_lake_v2 as wire,
+    )
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from scripts.ops.legal_ir.validate_uscode_corpus_release import _write_new_handoff
+
+    try:
+        selection_raw = _read_pinned_file(args, "selection", contracts.MAX_RECORD_BYTES)
+        selection = contracts.load_record_bytes(selection_raw, expected_sha256=args.selection_sha256)
+        optional = {_ADJUDICATION_CUTOFF, _APPLICATION_CUTOFF}.intersection(selection)
+        contracts.require_keys(
+            selection, _ADJUDICATION_AUTHORITY_PINS | _ADJUDICATION_SOURCE_SELECTION | _APPLICATION_PINS
+            | _HISTORY_SELECTION | optional, "official source history selection",
+        )
+        history_pins = {key: selection[key] for key in _HISTORY_SELECTION if key != "history_at_time_utc"}
+        maximum = application.DEFAULT_LIMITS["max_collection_bytes"]
+        genesis = base._load(_read_pinned_file(args, "application_report", maximum), maximum)
+        raw = _read_pinned_file(args, "revision_steps", wire.MAX_PARENT_REPLAY_BYTES)
+        revisions = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=args.revision_steps_sha256)
+        del raw
+        contracts.require_keys(revisions, {"revision_steps"}, "official source history revisions")
+        report = history.assess_source_history(
+            genesis, _read_official_source_application_inputs(args, selection), revisions["revision_steps"],
+            at_time_utc=selection["history_at_time_utc"], **history_pins,
+        )
+        encoded = canonical_dag_json_bytes(report)
+        _write_new_handoff(args.output, encoded, maximum_bytes=history.DEFAULT_LIMITS["max_collection_bytes"])
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        parser.exit(1, f"official source history assessment failed: {error}\n")
+    print(json.dumps({"output": str(args.output.resolve()), "counts": report["manifest"]["counts"],
+                      "assessment_sha256": sha256(encoded).hexdigest(),
+                      "history_manifest_sha256": sha256(canonical_dag_json_bytes(report["manifest"])).hexdigest()}))
+    for record in report["records"]:
+        snapshot = record["snapshot_group_record"]
+        authority = snapshot["authority_assessment"]
+        if (snapshot["application_content_status"] == "rejected"
+                or authority["authenticated_evidence_count"] != len(authority["reviews"])):
+            return 1
+    return 0
 
 
 def main() -> int:
@@ -826,6 +905,8 @@ def main() -> int:
         return _assess_official_source_adjudications(sys.argv[2:])
     if sys.argv[1:2] == [_ASSESS_APPLICATIONS_COMMAND]:
         return _assess_official_source_applications(sys.argv[2:])
+    if sys.argv[1:2] == [_ASSESS_HISTORY_COMMAND]:
+        return _assess_official_source_history(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--packet", required=True, type=Path)
     parser.add_argument("--submission", action="append", default=[], type=Path)
