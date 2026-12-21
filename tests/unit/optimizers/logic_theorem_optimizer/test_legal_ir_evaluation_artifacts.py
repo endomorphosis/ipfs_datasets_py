@@ -213,6 +213,30 @@ def test_graph_store_rounds_total_computation_time_after_aggregation(
     assert summary["saved_wall_time_seconds"] == pytest.approx(duration_us / 1_000_000)
 
 
+@pytest.mark.parametrize(("memory_entries", "hit_kind"), [(1, "memory_hits"), (0, "cache_hits")])
+def test_graph_store_reports_unavailable_saved_time_after_hit_sum_overflow(
+    tmp_path, memory_entries, hit_kind,
+) -> None:
+    counters: dict[str, int] = {}
+    plan = dataclasses.replace(_counted_plan(counters), known_compilation_seconds=1e308)
+    cache = LegalIREvaluationCache(tmp_path / "cache")
+    store = LegalIRArtifactGraphStore(cache, memory_entries=memory_entries)
+    key = _key()
+    first = store.get_or_materialize(key, plan)
+    assert first.materialization_seconds == 1e308
+    assert store.summary()["saved_wall_time_seconds"] == 0.0
+
+    for hits, saved_time in enumerate((1e308, None, None), start=1):
+        assert store.get_or_materialize(key, plan).graph_digest == first.graph_digest
+        summary = store.summary()
+        assert summary["saved_wall_time_seconds"] == saved_time
+        assert summary["hits"] == summary[hit_kind] == summary["avoided_graph_materializations"] == hits
+        assert summary["avoided_node_materializations"] == hits * first.node_count
+        assert summary["lookups"] == hits + 1
+        assert summary["computations"] == counters["compile"] == 1
+        json.dumps(summary, allow_nan=False)
+
+
 def test_graph_store_does_not_reuse_a_graph_refused_by_cache_capacity(tmp_path) -> None:
     cache = LegalIREvaluationCache(tmp_path / "cache", max_entry_bytes=1024)
     store = LegalIRArtifactGraphStore(cache)

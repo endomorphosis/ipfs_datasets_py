@@ -655,7 +655,7 @@ class LegalIRArtifactGraphStore:
         self._consumer_requests: Counter[str] = Counter()
         self._consumer_hits: Counter[str] = Counter()
         self._computed_wall_time_seconds = 0.0
-        self._saved_wall_time_seconds = 0.0
+        self._saved_wall_time_seconds: float | None = 0.0
 
     def _record_request(self, role: str, consumers: Sequence[str]) -> None:
         normalized_role = _consumer_role(role)
@@ -685,7 +685,9 @@ class LegalIRArtifactGraphStore:
             self._stats[f"{kind}_hits"] += 1
             self._stats["avoided_graph_materializations"] += 1
             self._stats["avoided_node_materializations"] += bundle.node_count
-            self._saved_wall_time_seconds += bundle.materialization_seconds
+            if self._saved_wall_time_seconds is not None:
+                total = self._saved_wall_time_seconds + bundle.materialization_seconds
+                self._saved_wall_time_seconds = total if math.isfinite(total) else None
             self._role_hits[normalized_role] += 1
             for consumer in normalized_consumers:
                 self._consumer_hits[consumer] += 1
@@ -805,10 +807,12 @@ class LegalIRArtifactGraphStore:
                 self._flights.pop(digest, None)
 
     def summary(self) -> dict[str, Any]:
+        """Report graph reuse with an unavailable saved-time total after overflow."""
         with self._lock:
             stats = dict(self._stats)
             lookups = int(stats.get("lookups", 0))
             hits = int(stats.get("hits", 0))
+            saved_seconds = self._saved_wall_time_seconds
             return {
                 "schema_version": LEGAL_IR_ARTIFACT_GRAPH_SCHEMA_VERSION,
                 "lookups": lookups,
@@ -828,7 +832,7 @@ class LegalIRArtifactGraphStore:
                 "avoided_node_materializations": int(stats.get("avoided_node_materializations", 0)),
                 "provenance_rejections": int(stats.get("provenance_rejections", 0)),
                 "memory_evictions": int(stats.get("memory_evictions", 0)),
-                "saved_wall_time_seconds": round(self._saved_wall_time_seconds, 9),
+                "saved_wall_time_seconds": round(saved_seconds, 9) if saved_seconds is not None else None,
                 "computed_wall_time_seconds": round(self._computed_wall_time_seconds, 3),
                 "role_requests": dict(sorted(self._role_requests.items())),
                 "role_hits": dict(sorted(self._role_hits.items())),

@@ -18849,3 +18849,7 @@ Saved evaluation graphs require finite aggregate materialization time. If indivi
 GovInfo transport serialization can change a physical source digest without changing the selected legal release. Duplicate use checks group the verified package and granule with the selected edition and provision. Each physical source version still carries its exact bytes and digest.
 
 The release qualifies 2,143 distinct local software cases. Title 10 still awaits authenticated independent reviews and a governing-edition decision. Cost per correctly accepted formalization remains unmeasured.
+
+### Keep cumulative graph-cache timing measurable
+
+After a sequence of valid cache hits exceeds the numeric range for elapsed time, the summary marks the cumulative saved-time field unavailable. Hit and avoided-computation counters keep counting, and normal finite durations retain their numeric representation. All 33 selected cache and graph tests passed, including memory and disk reuse.
