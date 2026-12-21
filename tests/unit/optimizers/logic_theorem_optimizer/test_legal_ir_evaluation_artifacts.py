@@ -8825,6 +8825,7 @@ def test_reviewed_cuda_context_comparison_uses_the_same_checkpoint_and_full_TRAI
 @pytest.mark.parametrize(("damage", "diagnostic"), (
     ("checkpoint-manifest", "same checkpoint selection"),
     ("cuda-device", "matched source preparation"),
+    ("encoder-checkpoint", "same encoder checkpoint declaration"),
     ("source-position-budget", "complete ChatML and output position budget"),
 ))
 def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
@@ -8835,6 +8836,9 @@ def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
     source_wire, rich_wire = _saved_cuda_context_wires(panels, "pristine")
     if damage == "checkpoint-manifest":
         rich_wire["metadata"]["source_generation_checkpoint_selection"]["checkpoint_manifest_sha256"] = "a7" * 32
+    elif damage == "encoder-checkpoint":
+        config = rich_wire["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
+        config["checkpoint_declarations"]["encoder"] = {"id": "fictional:other-encoder", "sha256": "a8" * 32}
     elif damage == "cuda-device":
         commitment = rich_wire["metadata"]["source_generation_observation"]["input_commitment"]
         for field in ("cuda_device", "cuda_device_budget"):

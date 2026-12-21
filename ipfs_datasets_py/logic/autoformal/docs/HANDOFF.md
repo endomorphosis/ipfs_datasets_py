@@ -1,5 +1,36 @@
 # Current handoff
 
+### Carry revision freshness through the source handoff
+
+The review CLI accepts the optional boolean `require_current_source_revision`
+inside the pinned typed component inputs. It puts the same value in the
+bound handoff and commits that value in the output digest. The source owner
+applies the check at downstream admission. The signed fictional fixture
+accepts the selected current revision and refuses the same selection after
+expiry. Omission preserves the existing handoff fields. All 11 selected
+local checks passed.
+
+Saved matched decoder evaluation requires the same declared encoder
+checkpoint in the source-only and rich-context arms before scoring.
+The 53 local replay checks passed with the updated admission fixture. The
+comparison uses saved fictional evidence and does not establish model use
+or training quality.
+
+### Check the sorted inclusive-next case with installed Lean
+
+On the source inventory matched to `00528568`, the existing admitted local
+runner completed one authored sorted temporal case in 5.73 seconds. Lean
+4.34.1 and offline Lake completed three commands. The four compiled modules
+and seven executed inputs matched their receipts. Lean reported empty
+axiom dependency lists for `native_value_exact`, `native_ast_closed` and
+`denotation_matches_native`. Source and parent resource leases closed.
+
+The 12 published files include the generated Lean sources, compiled modules,
+and their verification record. Every file matched on anonymous readback.
+[Publicus fixture](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/6a43db7201f6af2ec488eca582eae751a44893b9/experiments/20261221-legalir-native-next-inclusive-00528568-v1)
+
+Independent statutory review and the matched managed CUDA runs remain pending.
+
 ## Confine retained Lean declaration evidence to the checked fields
 
 The checked-corpus reader now reconstructs the exact declaration and axiom

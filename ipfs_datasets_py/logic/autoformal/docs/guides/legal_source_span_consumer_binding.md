@@ -230,6 +230,11 @@ the returned component identity. The current source-binding trust check
 can also apply. Omit the field to keep the existing separate review
 clocks. Use a fresh bound input selection when changing this requirement.
 
+When running `prepare-bound-norm-component` through the review CLI, put the
+optional boolean in the pinned typed `--component-inputs`. The command carries the value into the output handoff
+and prints its resulting input commitment. The downstream admission
+consumer applies the currentness check at its selected assessment time.
+
 The V5 source-bound stage and decoder preserve the selected trust package
 through transport. A continuing component or a linked replacement must
 carry a comparable source registry from the preceding positive stage.

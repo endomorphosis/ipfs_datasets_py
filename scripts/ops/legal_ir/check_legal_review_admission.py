@@ -991,6 +991,8 @@ def _prepare_bound_norm_component(argv):
                 "unit_bindings, expected_unit_bindings_sha256, norm_preparation_inputs and "
                 "expected_norm_preparation_inputs_sha256 with encode_parent_replay_value_v1. "
                 "An optional producer_pin_profile selects package-relative preparation. "
+                "An optional require_current_source_revision boolean is included in the handoff "
+                "for downstream admission. "
                 "Supply the binding report and both file SHA-256 values independently. "
                 "Keep the output private until it is reviewed for disclosure."),
         allow_abbrev=False,
@@ -1020,6 +1022,12 @@ def _prepare_bound_norm_component(argv):
         if type(options) is not dict:
             raise contracts.CorpusContractError("bound component inputs must be a mapping")
         profile = options.pop("producer_pin_profile", None)
+        revision_option = {}
+        if "require_current_source_revision" in options:
+            require_revision = options.pop("require_current_source_revision")
+            if type(require_revision) is not bool:
+                raise contracts.CorpusContractError("current source revision requirement must be boolean")
+            revision_option["require_current_source_revision"] = require_revision
         contracts.require_keys(options, {
             "binding_replay_inputs", "expected_binding_manifest_sha256",
             "unit_bindings", "expected_unit_bindings_sha256",
@@ -1029,7 +1037,7 @@ def _prepare_bound_norm_component(argv):
         prepared = bindings.prepare_bound_norm_component_v2(**preparation_inputs, producer_pin_profile=profile)
         report_sha256 = norm.norm_content_adjudication_sha256(prepared)
         handoff = {"report": prepared, "expected_report_sha256": report_sha256,
-                   "preparation_inputs": preparation_inputs}
+                   "preparation_inputs": preparation_inputs, **revision_option}
         commitment = bindings.bound_norm_component_inputs_sha256(handoff)
         encoded = wire.encode_parent_replay_value_v1(handoff)
         summary = {

@@ -1315,6 +1315,74 @@ def _prepare_mixed_bound_component_cli(inputs, directory):
     return handoff, summary["bound_component_inputs_sha256"]
 
 
+@pytest.mark.parametrize("require_revision", [None, True, False, 1],
+                         ids=["omitted", "current", "explicit-false", "invalid-integer"])
+def test_bound_component_cli_commits_revision_requirement(
+    official_bound_mixed_case, tmp_path, capsys, require_revision,
+):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
+    )
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from scripts.ops.legal_ir import check_legal_review_admission as cli
+
+    inputs = official_bound_mixed_case
+    recorded = canonical_dag_json_bytes(inputs["binding_report"])
+    binding_path = tmp_path / "binding.json"
+    binding_path.write_bytes(recorded)
+    options = {key: value for key, value in inputs.items() if key != "binding_report"}
+    flag = "require_current_source_revision"
+    if require_revision is not None:
+        options[flag] = require_revision
+    encoded = wire.encode_parent_replay_value_v1(options)
+    options_path = tmp_path / "options.json"
+    options_path.write_bytes(encoded)
+    output = tmp_path / "handoff.json"
+    command = ["--binding-report", str(binding_path), "--binding-report-sha256", fixture.sha(recorded),
+               "--component-inputs", str(options_path), "--component-inputs-sha256", fixture.sha(encoded),
+               "--output", str(output)]
+    if type(require_revision) is int:
+        with pytest.raises(SystemExit) as error:
+            cli._prepare_bound_norm_component(command)
+        assert error.value.code == 1
+        assert "current source revision requirement must be boolean" in capsys.readouterr().err
+        assert not output.exists()
+        return
+
+    assert cli._prepare_bound_norm_component(command) == 0
+    summary = json.loads(capsys.readouterr().out)
+    handoff = wire.decode_parent_replay_value_v1(
+        output.read_bytes(), expected_payload_sha256=summary["output_sha256"])
+    expected = {"report", "expected_report_sha256", "preparation_inputs"}
+    assert set(handoff) == (expected if require_revision is None else expected | {flag})
+    assert handoff["preparation_inputs"] == inputs
+    if require_revision is not None:
+        assert handoff[flag] is require_revision
+        assert bindings.bound_norm_component_inputs_sha256(
+            {key: handoff[key] for key in expected}
+        ) != summary["bound_component_inputs_sha256"]
+    assert bindings.bound_norm_component_inputs_sha256(handoff) == summary["bound_component_inputs_sha256"]
+    assert handoff["report"]["original_binding_report_unchanged"] is True
+    assert handoff["report"]["semantic_use_eligible"] is handoff["report"]["corpus_admitted"] is False
+
+    report = handoff["report"]
+    binding_time = inputs["binding_report"]["manifest"]["evaluation_time_utc"]
+    admission_inputs = dict(preparation=report["norm_preparation"],
+        expected_preparation_sha256=report["norm_preparation_sha256"],
+        preparation_inputs=inputs["norm_preparation_inputs"],
+        at_time_utc=binding_time if require_revision is True else fixture.EVALUATED)
+    identity, actual = bindings.validate_bound_norm_component_for_admission_v1(
+        handoff, admission_inputs, admission_version="v3")
+    assert actual == summary["bound_component_inputs_sha256"]
+    assert (flag in identity) is (require_revision is True)
+    if require_revision is True:
+        assert identity[flag] is True
+        with pytest.raises(ValueError, match="selected source revision is not current"):
+            bindings.validate_bound_norm_component_for_admission_v1(
+                handoff, dict(admission_inputs, at_time_utc=fixture.EVALUATED), admission_version="v3")
+    assert binding_path.read_bytes() == recorded
+
+
 @pytest.mark.parametrize("purpose", ["governing definition", "definition"])
 def test_signed_governing_definition_context_must_match_selected_definition(sibling, mixed_base, purpose):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings

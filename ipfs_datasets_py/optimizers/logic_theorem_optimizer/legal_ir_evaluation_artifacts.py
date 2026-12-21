@@ -3098,6 +3098,8 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
             or prior.get("checkpoint_source_commitments") != current.get("checkpoint_source_commitments")
             or source_only["checkpoint_declarations"]["decoder"] != rich["checkpoint_declarations"]["decoder"]):
         raise InvalidEvaluationArtifactError(scope + " requires the same checkpoint pair, source and decoder declaration")
+    if source_only["checkpoint_declarations"]["encoder"] != rich["checkpoint_declarations"]["encoder"]:
+        raise InvalidEvaluationArtifactError(scope + " requires the same encoder checkpoint declaration")
 
     def same_except(left, right, fields):
         return stable_digest({key: value for key, value in left.items() if key not in fields}) == stable_digest(
