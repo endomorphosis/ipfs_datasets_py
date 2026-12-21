@@ -1141,6 +1141,8 @@ class LegalProofCache:
     _profile_index: dict[str, str] = field(
         default_factory=dict, init=False, repr=False
     )
+    # Read-time inference does not establish an explicit profile selection.
+    _inferred_profiles: set[str] = field(default_factory=set, init=False, repr=False)
     # source_digest -> profile -> content_cid
     _source_index: dict[str, dict[str, str]] = field(
         default_factory=dict, init=False, repr=False
@@ -1371,10 +1373,14 @@ class LegalProofCache:
             return None
         return records_dir / _record_filename(content_cid)
 
-    def _index_record(self, record: LegalProofRecord) -> None:
+    def _index_record(self, record: LegalProofRecord, *, select_profile: bool) -> None:
         self._records[record.content_cid] = record
         self._unlisted_cids.discard(record.content_cid)
-        self._profile_index[record.profile] = record.content_cid
+        if select_profile:
+            self._profile_index[record.profile] = record.content_cid
+        elif record.profile in self._inferred_profiles:
+            self._profile_index.pop(record.profile)
+        self._inferred_profiles.discard(record.profile)
         by_source = self._source_index.setdefault(record.source_digest, {})
         by_source[record.profile] = record.content_cid
         if record.source_digest in self._unresolved_profiles:
@@ -1443,54 +1449,90 @@ class LegalProofCache:
                     proof_bindings=proof_bindings,
                 )
 
-            legacy_index = self._legacy_index_allowed()
-            with self._disk_cache_lock(exclusive=True):
-                prior_indexes = None
-                if self._disk_selectors_are_stale(legacy_index):
-                    # Load the current committed selection before the new record exists.
-                    prior_indexes = (
-                        self._records, self._profile_index, self._source_index,
-                        self._unresolved_profiles, self._unlisted_cids,
-                    )
-                    self._reload_disk_cache(automatic=True)
-                created_record = None
-                try:
-                    record_path = self._record_path(record.content_cid)
-                    if record_path is not None:
-                        if legacy_index and self._disk_index_stamp is None:
-                            # Preserve legacy selections in an explicit generation
-                            # before a new record can appear in the directory scan.
-                            # This also anchors an empty cache's first transaction.
-                            _sync_directory(record_path.parent)
-                            anchor = self._persist_index(None)
-                            self._disk_index_stamp = self._published_index_stamp(anchor)
-                            if self._disk_index_stamp is None:
-                                raise LegalProofIntegrityError("proof index changed during initialization")
-                        _sync_directory(record_path.parent.parent)
-                    created_record = self._persist_record(record)
-                    if record_path is not None:
-                        # Cold exact-CID replay also needs this file after index cutover.
+            self._publish_records((record,))
+        self._shadow_write(record)
+        return record
+
+    def _publish_records(
+        self, records: Sequence[LegalProofRecord], *, preserve_profile: bool = False,
+    ) -> None:
+        """Commit verified records for one profile while the instance lock is held."""
+        legacy_index = self._legacy_index_allowed()
+        with self._disk_cache_lock(exclusive=True):
+            if preserve_profile and self.root is not None and not legacy_index and (
+                self._disk_index_stamp is None or self._current_disk_index_stamp() != self._disk_index_stamp
+            ):
+                # A promoted repository forbids a legacy index write. Without
+                # an existing verified index a partial import can be mistaken
+                # for a complete population during indexless recovery.
+                raise LegalProofIntegrityError(
+                    "ambiguous fixture profile requires a durable index after proof-cache cutover"
+                )
+            prior_indexes = None
+            if self._disk_selectors_are_stale(legacy_index):
+                # Load the current committed selection before the new record exists.
+                prior_indexes = (
+                    self._records, self._profile_index, self._inferred_profiles,
+                    self._source_index, self._unresolved_profiles, self._unlisted_cids,
+                )
+                self._reload_disk_cache(automatic=True)
+            profile = records[0].profile
+            selected = self._records.get(self._profile_index.get(profile, ""))
+            if not preserve_profile:
+                profile_choice = records[0]
+            elif selected is not None and profile not in self._inferred_profiles:
+                profile_choice = next(
+                    (record for record in records if record.source_digest == selected.source_digest), None
+                )
+            else:
+                profile_choice = None
+            created_records = []
+            try:
+                records_dir = self._records_dir()
+                if records_dir is not None:
+                    if legacy_index and self._disk_index_stamp is None:
+                        # Preserve legacy selections in an explicit generation
+                        # before a new record can appear in the directory scan.
+                        # This also anchors an empty cache's first transaction.
+                        _sync_directory(records_dir)
+                        anchor = self._persist_index(None)
+                        self._disk_index_stamp = self._published_index_stamp(anchor)
+                        if self._disk_index_stamp is None:
+                            raise LegalProofIntegrityError("proof index changed during initialization")
+                    _sync_directory(records_dir.parent)
+                for record in records:
+                    created = self._persist_record(record)
+                    if created is not None:
+                        created_records.append(created)
+                    if records_dir is not None:
+                        # Cold exact-CID replay needs each file after index cutover.
+                        record_path = records_dir / _record_filename(record.content_cid)
                         published = self._verified_record_generations[record_path]
-                        _sync_directory(record_path.parent)
+                        _sync_directory(records_dir)
                         if _record_generation(record_path) != published:
                             raise LegalProofIntegrityError("proof record changed during directory sync")
-                    # Nested dictionaries can still change during I/O, including
-                    # on in-memory puts that retain the supplied record.
+                # Nested dictionaries can still change during I/O.
+                for record in records:
                     record._checked_envelope()
-                    # DQK-067 leaves mutable JSON untouched after cutover.
-                    if legacy_index:
-                        written_index = self._persist_index(record)
-                except BaseException as error:
-                    if prior_indexes is not None:
-                        (
-                            self._records, self._profile_index, self._source_index,
-                            self._unresolved_profiles, self._unlisted_cids,
-                        ) = prior_indexes
-                        self._disk_selectors_need_reload = True
-                    if created_record is not None and isinstance(error, Exception):
-                        # Never remove an independently restored file, or a proof
-                        # a possibly committed index could already be selecting.
-                        path, generation = created_record
+                # DQK-067 leaves mutable JSON untouched after cutover.
+                if legacy_index:
+                    if preserve_profile:
+                        written_index = self._persist_index(
+                            None, pending_records=records, profile_choice=profile_choice
+                        )
+                    else:
+                        written_index = self._persist_index(records[0])
+            except BaseException as error:
+                if prior_indexes is not None:
+                    (
+                        self._records, self._profile_index, self._inferred_profiles,
+                        self._source_index, self._unresolved_profiles, self._unlisted_cids,
+                    ) = prior_indexes
+                    self._disk_selectors_need_reload = True
+                if isinstance(error, Exception):
+                    # Never remove an independently restored file, or a proof
+                    # a possibly committed index could already be selecting.
+                    for path, generation in created_records:
                         try:
                             index_unchanged = (
                                 not legacy_index or self._current_disk_index_stamp() == self._disk_index_stamp
@@ -1501,32 +1543,32 @@ class LegalProofCache:
                         except OSError:
                             # Uncertain ownership. Keep the original write failure.
                             self._disk_selectors_need_reload = True
-                    raise
-                if record_path is not None and legacy_index:
-                    # The index already refers to the record. A sync failure
-                    # leaves durability uncertain and must preserve the payload.
-                    self._disk_selectors_need_reload = True
-                    _sync_directory(record_path.parent.parent)
-                    try:
-                        stamp = self._published_index_stamp(written_index)
-                    except OSError:
-                        stamp = None
-                    # The index is already committed. Keep its verified file
-                    # and force a reload if the pending object changed.
+                raise
+            if records_dir is not None and legacy_index:
+                # The index already refers to these records. A sync failure
+                # leaves durability uncertain and must preserve the payloads.
+                self._disk_selectors_need_reload = True
+                _sync_directory(records_dir.parent)
+                try:
+                    stamp = self._published_index_stamp(written_index)
+                except OSError:
+                    stamp = None
+                # The index is already committed. Keep its verified file
+                # and force a reload if the pending object changed.
+                for record in records:
                     record._checked_envelope()
-                    if stamp is not None:
-                        # A proof file can be restored independently of the
-                        # index while the parent directory is being synced.
-                        self._check_index_records(self._verified_record_generations)
-                    self._disk_index_stamp = stamp
-                    self._disk_selectors_need_reload = stamp is None
-                elif record_path is not None:
-                    # The local selection can change without a legacy index write.
-                    # A later return to legacy authority must reload that index.
-                    self._disk_selectors_need_reload = True
-                self._index_record(record)
-        self._shadow_write(record)
-        return record
+                if stamp is not None:
+                    # A proof file can be restored independently of the
+                    # index while the parent directory is being synced.
+                    self._check_index_records(self._verified_record_generations)
+                self._disk_index_stamp = stamp
+                self._disk_selectors_need_reload = stamp is None
+            elif records_dir is not None:
+                # The local selection can change without a legacy index write.
+                # A later return to legacy authority must reload that index.
+                self._disk_selectors_need_reload = True
+            for record in records:
+                self._index_record(record, select_profile=record is profile_choice)
 
     @classmethod
     def read_exact(cls, root: Path | str, content_cid: str) -> LegalProofRecord:
@@ -1910,9 +1952,11 @@ class LegalProofCache:
                 if profile in candidates:
                     ambiguous_profiles.add(profile)
                 candidates[profile] = cid
+        inferred_profiles = set()
         for profile, cid in candidates.items():
-            if profile not in ambiguous_profiles:
-                profile_index.setdefault(profile, cid)
+            if profile not in ambiguous_profiles and profile not in profile_index:
+                profile_index[profile] = cid
+                inferred_profiles.add(profile)
 
         # A legacy refresh can span a promotion. Only an explicit reload
         # may import a compatibility index after that transition.
@@ -1928,6 +1972,7 @@ class LegalProofCache:
             raise LegalProofIntegrityError("proof index generation changed during reload")
         self._records = loaded
         self._profile_index = profile_index
+        self._inferred_profiles = inferred_profiles
         self._source_index = source_index
         self._unresolved_profiles = unresolved
         self._unlisted_cids = loaded.keys() - inventory
@@ -1942,6 +1987,7 @@ class LegalProofCache:
         with self._lock:
             self._records.clear()
             self._profile_index.clear()
+            self._inferred_profiles.clear()
             self._source_index.clear()
             self._unresolved_profiles.clear()
             self._unlisted_cids.clear()
@@ -2005,7 +2051,10 @@ class LegalProofCache:
         if self._current_disk_index_stamp() != expected:
             raise LegalProofIntegrityError("proof index changed during publication")
 
-    def _persist_index(self, record: LegalProofRecord | None) -> bytes | None:
+    def _persist_index(
+        self, record: LegalProofRecord | None, *, pending_records: Sequence[LegalProofRecord] = (),
+        profile_choice: LegalProofRecord | None = None,
+    ) -> bytes | None:
         path = self._index_path()
         if path is None:
             return None
@@ -2023,7 +2072,10 @@ class LegalProofCache:
         # The repository can switch to export-only while the writer waits.
         require_index_write()
         expected = self._disk_index_stamp
-        payload = self._index_snapshot(pending=record)
+        if pending_records:
+            payload = self._index_snapshot(pending_records=pending_records, profile_choice=profile_choice)
+        else:
+            payload = self._index_snapshot(pending=record)
         generations = self._index_record_generations(path.parent, payload, reuse_verified=True)
 
         def check_snapshot() -> None:
@@ -2038,15 +2090,22 @@ class LegalProofCache:
         self._verified_record_generations = generations
         return written
 
-    def _index_snapshot(self, *, pending: LegalProofRecord | None = None) -> dict[str, Any]:
-        cids = self._records.keys() - self._unlisted_cids
+    def _index_snapshot(
+        self, *, pending: LegalProofRecord | None = None,
+        pending_records: Sequence[LegalProofRecord] = (), profile_choice: LegalProofRecord | None = None,
+    ) -> dict[str, Any]:
+        if pending is not None:
+            pending_records = (pending,)
+            profile_choice = pending
+        cids = (self._records.keys() - self._unlisted_cids) | {record.content_cid for record in pending_records}
         snapshot = {
             "interface": LEGAL_PROOF_CACHE_INTERFACE,
             "profiles": {
                 profile: cid
                 for profile, cid in sorted(self._profile_index.items())
+                if profile not in self._inferred_profiles
             },
-            "record_cids": sorted(cids if pending is None else cids | {pending.content_cid}),
+            "record_cids": sorted(cids),
             "schema_version": LEGAL_PROOF_INDEX_SCHEMA_VERSION,
             "source_digests": {
                 digest: {
@@ -2056,9 +2115,10 @@ class LegalProofCache:
                 for digest, profiles in sorted(self._source_index.items())
             },
         }
-        if pending is not None:
-            snapshot["profiles"][pending.profile] = pending.content_cid
-            snapshot["source_digests"].setdefault(pending.source_digest, {})[pending.profile] = pending.content_cid
+        if profile_choice is not None:
+            snapshot["profiles"][profile_choice.profile] = profile_choice.content_cid
+        for record in pending_records:
+            snapshot["source_digests"].setdefault(record.source_digest, {})[record.profile] = record.content_cid
         return snapshot
 
     def export_index_json_compat(self, path: Path | str | None = None) -> dict[str, Any]:
@@ -2233,6 +2293,8 @@ def rebuild_offline_from_fixture_dir(
     references.  Each sample record is put into a new
     :class:`LegalProofCache` with integrity rehash on load and store.
     The manifest must identify one record for each source and profile pair.
+    Profiles shared by several fixture sources preserve a prior explicit
+    source selection. Manifest member order cannot choose one.
     """
 
     fixture_dir = Path(fixture_dir)
@@ -2261,8 +2323,8 @@ def rebuild_offline_from_fixture_dir(
         raise LegalProofCacheError("fixture manifest samples must be a mapping")
     # Earlier manifests can have only a path. Every identity that is present
     # must match the verified record before we publish any part of the batch.
-    records = []
     source_selections: dict[tuple[str, str], str] = {}
+    profiles: dict[str, dict[str, LegalProofRecord]] = {}
     for name, sample in samples.items():
         if not isinstance(sample, Mapping):
             raise LegalProofCacheError("fixture sample entry must be a mapping")
@@ -2285,11 +2347,20 @@ def rebuild_offline_from_fixture_dir(
         key = (record.source_digest, record.profile)
         if source_selections.setdefault(key, record.content_cid) != record.content_cid:
             raise LegalProofIntegrityError("competing fixture records for the same source and profile")
-        records.append(record)
+        profiles.setdefault(record.profile, {})[record.source_digest] = record
 
     cache = LegalProofCache(root=Path(root) if root is not None else None)
-    for record in records:
-        cache.put(record)
+    for sources in profiles.values():
+        records = tuple(sources.values())
+        if len(records) == 1:
+            cache.put(records[0])
+        else:
+            # Keep the whole ambiguous profile in one index generation. A
+            # partial durable population could otherwise look unambiguous.
+            with cache._lock:
+                cache._publish_records(records, preserve_profile=True)
+            for record in records:
+                cache._shadow_write(record)
     return cache
 
 

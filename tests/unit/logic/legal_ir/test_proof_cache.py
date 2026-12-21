@@ -4859,6 +4859,203 @@ def test_offline_rebuild_cannot_select_between_revisions_by_manifest_order(tmp_p
     ) == (prior_receipt,)
 
 
+@pytest.mark.parametrize("reverse", (False, True), ids=("forward", "reverse"))
+@pytest.mark.parametrize("layout", ("memory", "disk", "explicit", "interrupted"))
+def test_offline_rebuild_does_not_infer_profile_across_distinct_sources(tmp_path, reverse, layout):
+    records = []
+    for label, text in (
+        ("first", "Agency shall publish the first notice."),
+        ("second", "Court shall publish the second notice."),
+    ):
+        sample = _reviewed_fixture(
+            sample_id=f"fictional-{label}-source", text=text,
+            citation=f"FICTIONAL {label} Test Act 1",
+        )
+        artifact, receipt, binding, context = _bound_fixture(sample=sample)
+        record = LegalProofRecord.build(
+            artifact, profile="fictional-bound", jurisdiction="fictional",
+            theorem_receipts=(receipt,), proof_bindings=(binding,),
+        )
+        records.append((label, record, receipt, context))
+    _, first, _, _ = records[0]
+    _, second, _, _ = records[1]
+    assert first.source_digest != second.source_digest
+
+    directory = tmp_path / "fixtures"
+    directory.mkdir()
+    samples = {}
+    for label, record, _, _ in reversed(records) if reverse else records:
+        path = directory / f"{label}.json"
+        path.write_text(json.dumps(record.to_dict()), encoding="utf-8")
+        samples[label] = {
+            "record_path": path.name, "content_cid": record.content_cid,
+            "source_digest": record.source_digest, "profile": record.profile,
+        }
+    manifest = {"interface": LEGAL_PROOF_CACHE_INTERFACE, "samples": samples}
+    (directory / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    root = None if layout == "memory" else tmp_path / "cache"
+    if layout == "explicit":
+        previous = LegalProofRecord.build(
+            first.formalization_artifact(), profile=first.profile, jurisdiction=first.jurisdiction,
+        )
+        existing = LegalProofCache(root=root)
+        existing.put(previous)
+        assert existing.get_by_profile(first.profile) == previous
+    if layout == "interrupted":
+        existing = LegalProofCache(root=root)
+        existing.put(first)
+        index_path = root / "index.json"
+        earlier_index = _load_json(index_path)
+        del earlier_index["profiles"][first.profile]
+        index_path.write_text(json.dumps(earlier_index), encoding="utf-8")
+        # A partial restore may infer the sole current source without selecting
+        # it explicitly for a later, more complete fixture population.
+        assert LegalProofCache(root=root).get_by_profile(first.profile) == first
+
+    rebuilt = rebuild_offline_from_fixture_dir(directory, root=root)
+    readers = [rebuilt] if root is None else [rebuilt, LegalProofCache(root=root)]
+    for reader in readers:
+        for _, record, receipt, context in records:
+            assert reader.get(record.content_cid) == record
+            selected = reader.get_by_source_digest(record.source_digest, profile=record.profile)
+            assert selected == record
+            assert selected.theorem_receipt_results(expected_context=context) == (receipt,)
+        if layout == "explicit":
+            assert reader.get_by_profile(first.profile) == first
+        else:
+            with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+                reader.get_by_profile(first.profile)
+
+    exported = tmp_path / "compat-index.json"
+    rebuilt.export_index_json_compat(exported)
+    assert _load_json(exported)["profiles"] == (
+        {first.profile: first.content_cid} if layout == "explicit" else {}
+    )
+    assert _load_json(exported)["source_digests"] == {
+        first.source_digest: {first.profile: first.content_cid},
+        second.source_digest: {first.profile: second.content_cid},
+    }
+    if root is not None:
+        assert _load_json(root / "index.json")["profiles"] == _load_json(exported)["profiles"]
+
+
+
+def _ambiguous_profile_fixture(tmp_path):
+    directory = tmp_path / "fixtures"
+    directory.mkdir()
+    samples = {}
+    records = []
+    for label, text in (
+        ("first", "Agency shall publish the first notice."),
+        ("second", "Court shall publish the second notice."),
+    ):
+        record = LegalProofRecord.build(
+            _legal_artifact(_reviewed_fixture(sample_id=f"fictional-{label}-source", text=text)),
+            profile="shared-profile",
+        )
+        records.append(record)
+        path = directory / f"{label}.json"
+        path.write_text(json.dumps(record.to_dict()), encoding="utf-8")
+        samples[label] = {"record_path": path.name, "content_cid": record.content_cid}
+    (directory / "manifest.json").write_text(
+        json.dumps({"interface": LEGAL_PROOF_CACHE_INTERFACE, "samples": samples}), encoding="utf-8"
+    )
+    return directory, records
+
+
+@pytest.mark.parametrize("failure", (OSError, SystemExit))
+def test_offline_rebuild_publishes_ambiguous_profile_as_one_index_generation(tmp_path, monkeypatch, failure):
+    root = tmp_path / "cache"
+    directory, records = _ambiguous_profile_fixture(tmp_path)
+
+    persist = LegalProofCache._persist_record
+    previous = []
+
+    def stop_before_second(cache, record):
+        if record == records[1]:
+            previous.append(_load_json(root / "index.json"))
+            raise failure("interrupted fixture import")
+        return persist(cache, record)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(LegalProofCache, "_persist_record", stop_before_second)
+        with pytest.raises(failure, match="interrupted fixture import"):
+            rebuild_offline_from_fixture_dir(directory, root=root)
+
+    snapshot, = previous
+    assert snapshot["profiles"] == snapshot["source_digests"] == {}
+    assert snapshot["record_cids"] == []
+    assert _load_json(root / "index.json") == snapshot
+    interrupted = LegalProofCache(root=root)
+    with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+        interrupted.get_by_profile(records[0].profile)
+    for record in records:
+        with pytest.raises(LegalProofCacheError, match="no proof record"):
+            interrupted.get_by_source_digest(record.source_digest, profile=record.profile)
+
+    rebuilt = rebuild_offline_from_fixture_dir(directory, root=root)
+    with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+        rebuilt.get_by_profile(records[0].profile)
+    assert rebuilt.cids() == tuple(sorted(record.content_cid for record in records))
+
+
+
+@pytest.mark.parametrize("cutover", ("unanchored", "anchored", "mid-batch"))
+def test_offline_ambiguous_fixture_import_obeys_index_cutover(tmp_path, monkeypatch, cutover):
+    from ipfs_datasets_py.logic.common import proof_cache as common
+
+    root = tmp_path / "cache"
+    directory, records = _ambiguous_profile_fixture(tmp_path)
+    prior_index = None
+    if cutover == "anchored":
+        anchored = LegalProofCache(root=root)
+        anchored.put(_legal_artifact(), profile="existing-profile")
+        prior_index = (root / "index.json").read_bytes()
+
+    repository = _ShadowObservation()
+    repository.mode = "dual" if cutover == "mid-batch" else "export-only"
+    monkeypatch.setattr(common, "get_shadow_repository", lambda *, create: repository)
+    persist = LegalProofCache._persist_record
+    observed = []
+
+    def stage(cache, record):
+        observed.append(record.content_cid)
+        if cutover == "unanchored" and record == records[1]:
+            raise SystemExit("interrupted fixture import")
+        result = persist(cache, record)
+        if cutover == "mid-batch" and record == records[0]:
+            repository.mode = "export-only"
+        return result
+
+    monkeypatch.setattr(LegalProofCache, "_persist_record", stage)
+    index = root / "index.json"
+    if cutover == "unanchored":
+        with pytest.raises(LegalProofCacheError, match="ambiguous fixture profile requires a durable index"):
+            rebuild_offline_from_fixture_dir(directory, root=root)
+        assert not observed and not index.exists()
+    elif cutover == "anchored":
+        rebuilt = rebuild_offline_from_fixture_dir(directory, root=root)
+        assert index.read_bytes() == prior_index
+        with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+            rebuilt.get_by_profile(records[0].profile)
+        for record in records:
+            assert rebuilt.get_by_source_digest(record.source_digest, profile=record.profile) == record
+            assert LegalProofCache.read_exact(root, record.content_cid) == record
+        return
+    else:
+        with pytest.raises(common.ProofAuthorityJSONRewriteError):
+            rebuild_offline_from_fixture_dir(directory, root=root)
+        assert repository.mode == "export-only"
+        assert _load_json(index)["record_cids"] == []
+
+    assert not repository.writes
+    assert not any((root / "records").glob("*.json"))
+    with pytest.raises(LegalProofCacheError, match="no proof record indexed"):
+        LegalProofCache(root=root).get_by_profile(records[0].profile)
+
+
+
 @pytest.mark.parametrize("pin", [
     "content_cid", "content_digest", "source_id", "source_digest",
     "artifact_cid", "artifact_digest", "profile", "jurisdiction",

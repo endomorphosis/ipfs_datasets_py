@@ -1,5 +1,9 @@
 # Current handoff
 
+## Offline proof-cache fixture selection
+
+Offline fixture import preserves an independently selected source when several valid records share a profile. It publishes ambiguous groups in one index update and keeps exact source/profile and CID lookup available. After cutover, a group without an authenticated persisted index is refused before payload effects. Local qualification covered 980 owning cases, four pinned fixture-loader cases, and one managed native Lean round trip with three reaped subprocesses. The native post-run file-list omission was reconciled against the full Git tree. This evidence uses controlled proof fixtures.
+
 ### 2026-12-21 fresh portable modal source fixture
 
 The fictional modal fixture can now select `package_relative/v1` when generating and signing a fresh source epoch. The legacy path remains the default and passed its owning regression. The new fixture prepared two modal premises, 30 obligations and ten expected modules. After removing the disposable physical input directory, the V4 source replay recovered the three paired-cache tables. A separate CLI run replayed those same retained inputs from a second byte-identical producer checkout and verified three occurrences and two distinct definition uses. The signed fixture source history remained available in both runs. The proof qualification remains pending and the training and evaluation masks remain zero.
