@@ -1,5 +1,29 @@
 # Current handoff
 
+## Check the byte position before using a printed reference
+
+The existing Lean topic reader now offers `label-locate` and `label-at`.
+See “Locate references in a full block” in the US Code source
+coordinates guide. `label-check` still handles supplied spans. In the
+119-102 comparison, 181 apparently unique links from supplied labels
+failed the new location requirement. Keep these out of any split or
+evidence set that requires an independently located reference.
+
+Lean located 93,312 spans from 692,662 plain blocks. Reversing the
+terms reproduced every selected excerpt. Of 95,434 saved marks,
+90,193 matched exactly and 88,532 of these had one physical destination.
+All 4,175 swaps of identical labels at different positions, 1,150
+one-byte shifts and 618 disagreements over the cut were held. Treat
+unmarked proposals and every disagreement as unresolved.
+
+Lean 4.34.1 checked 5,296 declarations with empty axiom lists. Two
+deliberate compiler mutations failed in the intended module. The
+225-object capture needed two return batches after the library grew.
+An earlier reader used nonempty axiom dependencies. The revised byte
+scan and its proofs avoid them. No statutory review or training took
+place. Next, recompute the reference components from position-checked
+links before drawing any conclusions about split overlap.
+
 ### 2026-12-21 replay signed source history from retained bytes
 
 The existing physical V4 closure CLI can now capture the exact file-backed history witnesses with `--retain-source-history-archive`. Detached replay supplies the resulting archive and independent SHA256 with `--source-history-archive` and `--source-history-archive-sha256`. It checks the full signed history descriptor population, sizes, and digests across the bound epochs. The original path spellings continue to identify the signed sources. The archive is available only in the explicit source-only replay, and the receipt records retained-byte replay with original physical custody false.

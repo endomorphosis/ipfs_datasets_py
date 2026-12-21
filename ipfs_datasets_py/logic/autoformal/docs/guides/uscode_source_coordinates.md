@@ -424,6 +424,71 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Locate references in a full block
+
+Use `ReferenceLabel.locate` when a block has no supplied reference
+boundaries. It scans UTF-8 bytes for the forms supported by the printed
+reference reader. The result is an ordered list of nonoverlapping,
+nonempty spans up to 160 bytes long. The inverse of each term must
+reproduce the exact bytes at those offsets. Matching an address alone
+cannot distinguish two identical labels at different positions.
+
+### Reproduce a location
+
+In the built package, use fresh output files. In this fictional example
+the first two characters occupy three bytes. The citation covers bytes
+`[3,36)` and characters `[2,35)`.
+
+```sh
+printf 'é section 52(d)(3)(A) of this title.' > paragraph
+lake env lean --run Tools/InspectTopics.lean label-locate paragraph position
+cut -f3- position | tr -d '\n' > located-term
+lake env lean --run Tools/InspectTopics.lean label-invert located-term excerpt
+printf 'section 52(d)(3)(A) of this title' | cmp - excerpt
+key=/us/usc/t4/s52/d/3/A
+{
+  cut -f1,2 position | tr -d '\n'
+  printf '\tA\t1\t25\t2\t35\t4\t'
+  cat paragraph
+  printf '\t%s\t1\tA\t%s\t4\t9\t' "$key" "$key"
+  cat located-term
+} > located-mark
+lake env lean --run Tools/InspectTopics.lean label-at located-mark matched
+printf 'single\t4\t9' | cmp - matched
+```
+
+* `label-locate` reads whole blocks with one NUL between blocks. It
+  permits empty blocks in a nonempty input file. Supply up to 40,000
+  blocks and 4 MiB per call. One output row per block contains either
+  `-` or spans separated by byte 31. Each span has a zero-based start,
+  an exclusive stop and a `Ref1` term. Split at the first two tabs.
+* `label-at` prepends those two byte offsets to a `label-check` record.
+  Its source field holds the full block. Character offsets come from
+  the separate markup. The reader checks both positions, the term,
+  the address and its directory bucket. A swapped occurrence, a shifted
+  boundary or a partial word yields `hold`. A malformed record may fail
+  the entire call. The examples use one line with no tabs or NULs in
+  the source field.
+* `label-check` remains available for a caller that already selected a
+  mark. An address from this mode does not establish a block location.
+
+### Interpret the comparison
+
+The frozen 119-102 body projection has 692,662 blocks. Given only
+the text, Lean located 93,312 candidates in 75,548 blocks. All 93,312
+printed labels were recovered byte for byte from their terms.
+Comparing against 95,434 independently retained markup spans yielded
+90,193 exact matches. Of those, 88,532 had a unique destination,
+1,616 had none, 42 had several and three lacked a title context.
+
+There were 3,119 unmatched proposals, including 279 wider than the
+marked text. Keep those separate from the 339 supported marked labels
+without an exact location and the 4,902 other marked labels outside
+the grammar. For instance, a mark starting at “section” inside
+“subsection” can parse in isolation. The locator requires a left
+boundary. Markup is a comparison source. This experiment supplies
+neither a legal judgment nor an independent generalization estimate.
+
 ## Read a printed reference without its target
 
 Use `IPFSLogic/USCode/ReferenceLabel.lean` for an already located

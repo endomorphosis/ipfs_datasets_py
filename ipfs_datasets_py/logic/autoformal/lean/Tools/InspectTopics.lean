@@ -224,7 +224,7 @@ def invert (row : String) : IO String := do
 /-- Compare the predicted term against a mark at the given character
     range of a source block. The printed label is read from this block.
     A directory observation is never a proof of applicability. -/
-def compareMark (row : String) : IO String := do
+private def compareAt (span : Option (Nat × Nat)) (row : String) : IO String := do
   let edition :: book :: serial :: lo :: hi :: title :: source :: href :: n :: rest :=
     row.splitOn "\t" | throw (IO.userError "reference fields")
   let c ← context title
@@ -238,7 +238,10 @@ def compareMark (row : String) : IO String := do
   let mark : ReferenceTape.Mark :=
     ⟨i,⟨edition,⟨← natural book,← natural serial⟩,some href,none⟩,
      (source.toList.drop i).take (j-i)⟩
-  let outcome := ReferenceLabel.inspect (Topic.directory rows) c mark (w term)
+  let db := Topic.directory rows
+  let outcome := match span with
+    | none => ReferenceLabel.inspect db c mark (w term)
+    | some (a,b) => ReferenceLabel.checkSpan db c source.toList mark ⟨a,b,w term⟩
   let status := match outcome with
     | .unsupported => "hold"
     | .absent => "absent"
@@ -246,6 +249,22 @@ def compareMark (row : String) : IO String := do
     | .multiple .. => "multiple"
   return String.intercalate "\t" (status :: outcome.destinations.flatMap
     (fun v => [toString v.member,toString v.ordinal]))
+
+def findSpans (s : String) : IO String := do
+  let mut rows := #[]
+  for x in ReferenceLabel.locate s do
+    rows := rows.push (toString x.start ++ "\t" ++ toString x.stop ++ "\t" ++
+      (← stringOf x.term))
+  if rows.isEmpty then return "-"
+  return String.intercalate "\x1f" rows.toList
+
+def compareMark (row : String) : IO String := compareAt none row
+
+/-- Require the committed UTF-8 range as well as the independent
+    character offsets from the markup. -/
+def compareSpan (row : String) : IO String := do
+  let i :: j :: rest := row.splitOn "\t" | throw (IO.userError "span fields")
+  compareAt (some (← natural i,← natural j)) (String.intercalate "\t" rest)
 
 end Printed
 
@@ -263,9 +282,11 @@ def main (args : List String) : IO Unit := do
   unless 0 < data.size && data.size ≤ 4 * 1024 * 1024 do throw (IO.userError "size")
   let some input := String.fromUTF8? data | throw (IO.userError "encoding")
   let rows := input.splitOn "\x00"
-  unless rows.length ≤ 40000 && rows.all (fun s => !s.isEmpty) do
+  unless rows.length ≤ 40000 && (mode == "label-locate" || rows.all (fun s => !s.isEmpty)) do
     throw (IO.userError "rows")
   let result ← match mode with
+    | "label-locate" => links Printed.findSpans rows
+    | "label-at" => links Printed.compareSpan rows
     | "label" => links Printed.forward rows
     | "label-invert" => links Printed.invert rows
     | "label-check" => links Printed.compareMark rows

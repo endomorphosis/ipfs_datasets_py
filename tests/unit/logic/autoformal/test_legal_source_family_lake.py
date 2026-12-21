@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5287 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5296 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4359,6 +4359,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ReferenceLabel", "if AtMark s x m then inspect index title m x.term else .unsupported", "inspect index title m x.term"),
+    ("USCode/ReferenceLabel", "if ValidSpan b first x then inOrder b x.stop xs else false", "inOrder b x.stop xs"),
     ("USCode/ReferenceLabel", "if Matches title m t then resolve db m.ref else .unsupported", "resolve db m.ref"),
     ("USCode/Topic", "ext.take 3 == w \"–\" && extensionNumber", "ext.take 3 == w \"–\" && numbered"),
     ("USCode/SanctionAddress", "(fun p => w p.label = bytes)", "(fun _ => True)"),
@@ -4688,7 +4690,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5287
+    assert len(verified) == len(set(verified)) >= 5296
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5641,3 +5643,27 @@ def test_lean_logic_library_preserves_nested_clause_markers_and_window_scope():
     assert tool.count("def main ") == 1
     for mode in ("encode", "decode", "index"):
         assert f'action == "{mode}"' in tool
+
+
+def test_lean_logic_library_locates_citations_before_comparing_markup():
+    files = gate.lean_logic_sources()
+    ns = "IPFSLogic.USCode.ReferenceLabel"
+    checks = files["Tests/Axioms.lean"].splitlines()
+    for name in ("ordered", "head_tail", "inside", "disjoint", "printed", "one_per_start",
+                 "checked_span", "reject_shift", "same_word"):
+        assert checks.count(f"#print axioms {ns}.{name}") == 1
+    code = files["IPFSLogic/USCode/ReferenceLabel.lean"]
+    assert "if AtMark s x m then inspect index title m x.term else .unsupported" in code
+    assert "if ValidSpan b first x then inOrder b x.stop xs else false" in code
+    assert "x.start = (String.ofList (s.take m.offset)).utf8ByteSize" in code
+    lean = Path(gate.__file__).parent / "lean"
+    client = (lean / "Tools/InspectTopics.lean").read_text(encoding="utf-8")
+    assert client.count('| "label-locate" => links Printed.findSpans rows') == 1
+    assert client.count('| "label-at" => links Printed.compareSpan rows') == 1
+    assert 'mode == "label-locate" || rows.all (fun s => !s.isEmpty)' in client
+    assert "ReferenceLabel.checkSpan db c source.toList mark" in client
+    controls = (lean / "Tests/Reference.lean").read_text(encoding="utf-8")
+    assert "locate repeated == [early,late]" in controls
+    assert "verifyAt late == .unsupported" in controls
+    assert "verifyAt late {mention with offset := 45} == .single item.place" in controls
+    assert 'locate "42 U.S.C. 4(1)(2"' in controls

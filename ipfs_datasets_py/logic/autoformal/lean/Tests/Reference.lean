@@ -120,6 +120,38 @@ def claims (rows : List Topic.Row) (m := mention) (s := term) :=
 #guard inspect (Topic.directory [item]) none mention term == .unsupported
 #guard inspect (Topic.directory [item]) (some (w "7")) mention term == .unsupported
 
+
+-- A repeated label after a two-byte initial character. Character
+-- offsets are 7 and 45. Byte offsets are 8 and 46.
+def repeated := "é See: section 52(d)(3)(A) of this title and section 52(d)(3)(A) of this title."
+def early : Span := ⟨8,41,term⟩
+def late : Span := ⟨46,79,term⟩
+def verifyAt (x : Span) (m := mention) :=
+  checkSpan (Topic.directory [item]) title repeated.toList m x
+
+#guard locate repeated == [early,late]
+#guard locate "" == []
+#guard verifyAt early == .single item.place
+#guard verifyAt late == .unsupported
+#guard verifyAt late {mention with offset := 45} == .single item.place
+#guard verifyAt early {mention with offset := 45} == .unsupported
+#guard verifyAt {early with start := 7} == .unsupported
+#guard verifyAt {early with stop := 40} == .unsupported
+#guard verifyAt {early with term := w "Ref1\t52\tsection\tcurrent\td\tA\t3"} == .unsupported
+#guard verifyAt early {mention with ref := {mention.ref with edition := "B"}} == .absent
+#guard ((locate "See (4 U.S.C. 2(d)), then Section 3 of Title 18.").map
+    (fun x => inverse x.term)) == [some (w "4 U.S.C. 2(d)"), some (w "Section 3 of Title 18")]
+#guard (locate "“Section 81 of this title”").length == 1
+#guard (locate "42 U.S.C. 290aa–0b").length == 1
+#guard (locate "subsection 43 of title 4").isEmpty
+#guard (locate "section 5 of title 20x").isEmpty
+#guard (locate "section 8 of this titleholder").isEmpty
+#guard (locate "42 U.S.C. 4(1)(2").isEmpty
+#guard (locate "42 U.S.C. 4-12").isEmpty
+#guard (locate "123 U.S.C. 8(a)").isEmpty
+#guard (locate "42 U.S.C. 4.3").isEmpty
+#guard (locate "42 U.S.C. 1(a)(b)(c)(d)(e)(f)(g)(h)(i)").isEmpty
+
 theorem words {db : USCode.Reference.Index} {o : Option Text} {m : ReferenceTape.Mark}
     {s : Text} {d : USCode.Reference.Place} (h : inspect db o m s = .single d) :
     inverse s = some (w (String.ofList m.label)) :=

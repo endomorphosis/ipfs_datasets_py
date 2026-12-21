@@ -5388,3 +5388,12 @@ end ReaderChecks
 #print axioms IPFSLogic.USCode.TimedCredit.Valid
 #print axioms IPFSLogic.USCode.TimedCredit.base
 #print axioms IPFSLogic.USCode.TimedCredit.award
+#print axioms IPFSLogic.USCode.ReferenceLabel.ordered
+#print axioms IPFSLogic.USCode.ReferenceLabel.head_tail
+#print axioms IPFSLogic.USCode.ReferenceLabel.inside
+#print axioms IPFSLogic.USCode.ReferenceLabel.disjoint
+#print axioms IPFSLogic.USCode.ReferenceLabel.printed
+#print axioms IPFSLogic.USCode.ReferenceLabel.one_per_start
+#print axioms IPFSLogic.USCode.ReferenceLabel.checked_span
+#print axioms IPFSLogic.USCode.ReferenceLabel.reject_shift
+#print axioms IPFSLogic.USCode.ReferenceLabel.same_word
