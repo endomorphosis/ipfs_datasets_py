@@ -1,5 +1,13 @@
 # Current handoff
 
+### Preserve the checked corpus across separate managed stages
+
+The installed Lean 4.34.1 fixture at Datasets `414d0db80f0f` compiled 10 modules, reported empty axiom dependencies for 30 named declarations, and verified three checked corpus occurrences against the original live packet. The combined test reached its 525-second work deadline during the archive command. The compiler and its validation parent closed cleanly.
+
+A separately admitted source-only archive command matched the three saved occurrences in 25.99 seconds. Another admitted CPU check verified the training and held-out handoffs in 194.24 seconds. The fictional held-out producer returned all three exact complete payloads. Both corpus masks remain zero. Actual Title 10 admission still requires independent statutory review and governing-edition decisions.
+
+The compiler archive and independent consumer summary were verified by anonymous readback. [Publicus evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/11451c96c0faa9678055a9df72ce2abc7c1d396a/experiments/20261221-legalir-checked-occurrences-414d0db8-v1).
+
 ### Keep typed evaluation inputs in daemon cache identity
 
 The result cache distinguishes typed samples with different modal formulas,
