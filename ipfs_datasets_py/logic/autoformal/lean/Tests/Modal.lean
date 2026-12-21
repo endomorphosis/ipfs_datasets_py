@@ -1,5 +1,6 @@
 import IPFSLogic.USCode.RuleWitness
 import IPFSLogic.USCode.ConditionIndex
+import IPFSLogic.USCode.ConditionInverse
 
 /- Synthetic controls. A scope judgment is still needed for all inputs. -/
 set_option autoImplicit false
@@ -161,6 +162,39 @@ theorem opening : forward sample = some rule := by decide +kernel
 
 theorem lossless : inverse (encode rule) = some sample := (fromText opening).2.2
 
+def ban : Clause :=
+  {rule with stem := {rule.stem with op := .shall, negative := true}}
+
+#guard forward (w "Each worker shall not file if service ends.") == some ban
+#guard (readings ban).map (fun v => readView (forgetWords (sortRule ban v))) ==
+  [some (.rule .prohibition),some (.rule .requiredOmission),
+   some (.act .prohibition),some (.act .requiredOmission)]
+#guard readView (forgetWords (sortRule only .prerequisite)) == some .prerequisite
+#guard readView (forgetWords (sortRule exceptWhen (.act .permission))) == some (.act .permission)
+#guard readView (forgetWords (sortRule linked (.rule .permission))) == some (.rule .permission)
+#guard readView (.imp .applies (.witness (.meet .edge .action))) == none
+#guard readView (.imp .applies (.imp .test (.witness (.meet .action .edge)))) == none
+#guard readView (.imp .applies (.each (.imp .test (.witness (.meet .edge .action))))) == none
+#guard (forward (w "This section shall not apply if service ends.")).map
+  (fun c => (readings c).map (fun v =>
+    (readView (forgetWords (sortRule c v)),Fragments.accepts .fol (DCEC.embed (statement c v))))) ==
+    some [(some .applicability,true)]
+
+theorem disjoint_actions :
+    sortRule ban (.act .prohibition) ≠ sortRule ban (.act .requiredOmission) := by
+  intro same
+  cases distinct_views same
+
+theorem disjoint_readings :
+    sortRule ban (.rule .prohibition) ≠ sortRule ban (.rule .requiredOmission) := by
+  intro same
+  cases distinct_views same
+
+theorem disjoint_scope :
+    sortRule rule (.rule .permission) ≠ sortRule rule (.act .permission) := by
+  intro same
+  cases distinct_views same
+
 end IPFSLogic.Tests.ConditionCases
 
 #print axioms IPFSLogic.Tests.ConditionCases.sample
@@ -178,3 +212,7 @@ end IPFSLogic.Tests.ConditionCases
 #print axioms IPFSLogic.Tests.ConditionCases.precondition
 #print axioms IPFSLogic.Tests.ConditionCases.opening
 #print axioms IPFSLogic.Tests.ConditionCases.lossless
+#print axioms IPFSLogic.Tests.ConditionCases.ban
+#print axioms IPFSLogic.Tests.ConditionCases.disjoint_actions
+#print axioms IPFSLogic.Tests.ConditionCases.disjoint_readings
+#print axioms IPFSLogic.Tests.ConditionCases.disjoint_scope

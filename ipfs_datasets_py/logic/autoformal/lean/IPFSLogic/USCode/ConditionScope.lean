@@ -41,8 +41,8 @@ theorem rigid_duty (stable : RigidAt r g w t) :
 
 theorem rigid_exception (stable : RigidAt r g w t) :
     limitRule .unless g (box r (neg a)) w t ↔ inside r (neg g) a .prohibition w t :=
-  ⟨fun h v hv absent => h (fun here => absent ((stable v hv).mpr here)) v hv,
-   fun h absent v hv => h v hv (fun there => absent ((stable v hv).mp there))⟩
+  ⟨fun h v hv pair => h (fun here => pair.1 ((stable v hv).mpr here)) v hv pair.2,
+   fun h absent v hv act => h v hv ⟨fun there => absent ((stable v hv).mp there),act⟩⟩
 
 theorem rigid_prerequisite (stable : RigidAt r g w t) :
     limitRule .onlyIf g (diamond r a) w t ↔ box r (impl a g) w t := by
@@ -141,8 +141,8 @@ theorem ban_changes :
     inside other (neg ideal) surely .prohibition false 0 ∧
     ¬ limitRule .unless ideal (box other (neg surely)) false 0 :=
   ⟨fun absent => False.elim (absent rfl),
-    fun h => h true rfl (fun y => nomatch y) True.intro,
-    fun _ hv absent => False.elim (absent hv),
+    fun h => h true rfl ⟨(fun y => nomatch y),True.intro⟩,
+    fun _ hv pair => pair.1 hv,
     fun h => h (fun y => nomatch y) true rfl True.intro⟩
 
 theorem prerequisite_changes :

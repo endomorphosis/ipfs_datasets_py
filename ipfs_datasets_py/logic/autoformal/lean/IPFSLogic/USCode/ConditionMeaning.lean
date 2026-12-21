@@ -108,8 +108,8 @@ def operator (a : Formula language Γ) : Sense → Formula language Γ
 def nested (g a : Formula language Γ) : Sense → Formula language Γ
   | .obligation => .unary .obligatory (.binary .implies g a)
   | .permission => .unary .permissible (.binary .both g a)
-  | .prohibition | .requiredOmission =>
-      .unary .obligatory (.binary .implies g (.unary .negate a))
+  | .prohibition => .unary .forbidden (.binary .both g a)
+  | .requiredOmission => .unary .obligatory (.binary .implies g (.unary .negate a))
   | .noDuty => .unary .negate (.unary .obligatory (.binary .implies g a))
   | .noPermission => .unary .negate (.unary .permissible (.binary .both g a))
   | .permitOmission => .unary .permissible (.binary .both g (.unary .negate a))
@@ -154,10 +154,17 @@ def limitRule (tag : Cue) (g r : Claim W) : Claim W :=
 def inside (rel : Access W) (g a : Claim W) : Sense → Claim W
   | .obligation => box rel (impl g a)
   | .permission => diamond rel (conj g a)
-  | .prohibition | .requiredOmission => box rel (impl g (neg a))
+  | .prohibition => box rel (neg (conj g a))
+  | .requiredOmission => box rel (impl g (neg a))
   | .noDuty => neg (box rel (impl g a))
   | .noPermission => neg (diamond rel (conj g a))
   | .permitOmission => diamond rel (conj g (neg a))
+
+/-- Equivalent in our relational semantics, distinct in the source and
+    in the formulas that a reviewer can inspect. -/
+theorem inside_omission (r : Access W) (g a : Claim W) (w : W) (n : Nat) :
+    inside r g a .prohibition w n ↔ inside r g a .requiredOmission w n :=
+  ⟨fun h v hv hg ha => h v hv ⟨hg,ha⟩,fun h v hv both => h v hv both.1 both.2⟩
 
 def applyView (e : Status.Reading W) (x : e.domain .object)
     (action : Text) (tag : Cue) (g covered : Claim W) (negative : Bool) : View → Claim W

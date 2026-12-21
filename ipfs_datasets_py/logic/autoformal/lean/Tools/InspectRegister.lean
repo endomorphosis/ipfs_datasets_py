@@ -1,4 +1,5 @@
 import IPFSLogic.Constitution.Matched
+import IPFSLogic.Constitution.Relational
 import IPFSLogic.ProvisionProse
 
 /- Verify source-bound proposals against the independent transcript.
@@ -65,16 +66,25 @@ private def label : Issue → String
   | .measurement => "measurement"
   | .evidence => "evidence"
 
-private def emitRecord (s : String) (p : Proposed) : Option (String × String) := do
+private def emitRecord (revision s : String) (p : Proposed) : Option (String × String) := do
   let f := logical p
   let d := cognitive p
-  let (x,r) ← Provision.Inverse.joint f d
-  guard (x == p.location && r == p.rule && p.concerns.eraseDups == p.concerns)
-  let words ← Provision.Prose.report f d
+  -- The revision here is the complete ordered digest table from the
+  -- transport. It is not a judgment about legal applicability.
+  let item := Constitution.CharterIndex.one revision p
+  let term := Constitution.CharterIndex.sentence item
+  let restored ← Constitution.CharterIndex.recover term
+  guard (restored == item)
+  let q := Constitution.CharterIndex.erase restored
+  let x := q.location
+  let r := q.rule
+  guard (Provision.Inverse.joint f d == some (x,r) && q.concerns.eraseDups == q.concerns)
+  let words ← Constitution.CharterIndex.english term
+  guard (Provision.Prose.report f d == some words)
   guard (Provision.Prose.parse words == some r)
   let fields ← ruleFields r
   let keys := ["CR1",registryKey x.ref,x.digest,toString x.start,toString x.stop,toString x.ordinal,
-    String.intercalate "," (p.concerns.map label)]
+    String.intercalate "," (q.concerns.map label)]
   return (String.intercalate "\t" (keys ++ fields ++ [s]),words)
 
 private def addSource (r : Aligned) : Option (Ref × Text) :=
@@ -85,9 +95,9 @@ private def fuse (r : Ref × Text) (line : String) : Option Source := do
   guard (id == registryKey r.1 && digest.length == 64)
   return ⟨r.1,digest,r.2⟩
 
-private def output (i : Interval) (p : Paragraph) : Option (List (String × String)) := do
+private def output (revision : String) (i : Interval) (p : Paragraph) : Option (List (String × String)) := do
   let a ← stringOf i.words
-  let rows ← (proposals p i).mapM (emitRecord a)
+  let rows ← (proposals p i).mapM (emitRecord revision a)
   guard (rows.length == i.slice.rules.length && !rows.isEmpty)
   return rows
 
@@ -161,7 +171,7 @@ def main (args : List String) : IO Unit := do
   let mut out := #[]
   for x in xs do
     for i in x.parts do
-      let some lines := output i x.paragraph | throw (IO.userError "rule codec")
+      let some lines := output text i x.paragraph | throw (IO.userError "rule codec")
       out := out ++ lines.toArray
   unless out.size == rules.length do throw (IO.userError "missing rule")
   IO.FS.writeBinFile result (String.intercalate "\x00" (out.toList.map Prod.fst)).toUTF8

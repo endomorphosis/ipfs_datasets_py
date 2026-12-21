@@ -1,5 +1,6 @@
 import IPFSLogic.USCode.ConditionScope
 import IPFSLogic.USCode.PassageWindow
+import IPFSLogic.USCode.ConditionFragment
 
 /- Index a refinement at the very same place as the intact modal.
    A reading includes the test, its force and its scope. The independent
@@ -143,6 +144,14 @@ theorem current_reading (run : TLA.spec (system (book d p s)) trace start)
   obtain ⟨valid,relevant⟩ := reviews a seen
   rw [eq]
   exact ⟨source,(intact inBook).1,(DCEC.semantics _ _ _ _ _).mp valid,relevant⟩
+
+theorem active_truth (e : Interpretation W) (w : W) (t : Nat)
+    (run : TLA.spec (system (book d p s)) trace start) (later : start ≤ now)
+    (active : a ∈ (trace now).active) (reviews : Sound (trace now) e w t) :
+    Contains d a.source s ∧ inverse (encode a.reading.clause) = some s ∧
+      trueAt e (sortRule a.reading.clause a.reading.view) w t := by
+  obtain ⟨origin,back,yes,_⟩ := current_reading run later active reviews
+  exact ⟨origin,back,(sort_exact _ _ _ _ _).mpr ((toSorted _ _ _ _ _).mp yes)⟩
 
 variable {events : Correspondence.EventReading W Agent Event Fluent}
   {c : Clause} {k : Modality.Sense}

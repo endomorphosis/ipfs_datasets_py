@@ -1,5 +1,6 @@
 import IPFSLogic.USCode.RuleBridge
 import IPFSLogic.USCode.ConditionScope
+import IPFSLogic.USCode.ConditionInverse
 import IPFSLogic.ReadingIndex
 
 /- This generator emits equations for actual lexical records and conditional
@@ -110,7 +111,7 @@ private def one (id : String) (s t : Text) : IO (String × List String) := do
 
 private def conditionNS := "IPFSLogic.USCode.ConditionCases"
 
-private def conditionHeader := "import IPFSLogic.USCode.ConditionScope\nimport IPFSLogic.ReadingIndex\n\n" ++
+private def conditionHeader := "import IPFSLogic.USCode.ConditionScope\nimport IPFSLogic.USCode.ConditionInverse\nimport IPFSLogic.ReadingIndex\n\n" ++
   "set_option autoImplicit false\nset_option maxRecDepth 8192\n" ++
   "set_option maxHeartbeats 800000\nnamespace " ++ conditionNS ++ "\n" ++
   "open Surface TrailingCondition\n"
@@ -177,6 +178,8 @@ private def conditional (id : String) (s t : Text) : IO (String × List String) 
   let forms := "formulas_" ++ id
   let law := (if rows.isEmpty then "unresolved_" else "semantics_") ++ id
   let code := "term_" ++ id
+  let relational := "relations_" ++ id
+  let decode := "recoveries_" ++ id
   let matchTerm := "paired_" ++ id
   let (spell,term) ← layout c s t
   let decl := "\ndef " ++ id ++ " : Clause := " ++ data ++ "\n" ++
@@ -197,6 +200,15 @@ private def conditional (id : String) (s t : Text) : IO (String × List String) 
       " := (fromText (" ++ matchTerm ++ ".mpr h)).2.2\n" ++
     "def " ++ forms ++ " : List (TDFOL.Sentence language) := (readings " ++ id ++
       ").map (statement " ++ id ++ ")\n" ++
+    "def " ++ relational ++ " : List Relational := (readings " ++ id ++
+      ").map (sortRule " ++ id ++ ")\n" ++
+    "#guard (" ++ relational ++ ".map (readView ∘ forgetWords)) == (readings " ++ id ++ ").map some\n" ++
+    "theorem " ++ decode ++ " {W : Type} (e : Interpretation W) (v : View)\n" ++
+    "    (h : v ∈ readings " ++ id ++ ") (u : W) (n : Nat) :\n" ++
+    "    sortRule " ++ id ++ " v ∈ " ++ relational ++ " ∧\n" ++
+    "    readView (forgetWords (sortRule " ++ id ++ " v)) = some v ∧\n" ++
+    "    (trueAt e (sortRule " ++ id ++ " v) u n ↔ meaning e " ++ id ++ " v u n) :=\n" ++
+    "  ⟨ReadingIndex.map_image.mpr ⟨v,h,rfl⟩, read_view _ _, sort_exact _ _ _ _ _⟩\n" ++
     (if rows.isEmpty then
       "theorem " ++ law ++ " : " ++ forms ++ " = [] :=\n" ++
       "  congrArg (List.map (statement " ++ id ++ ")) " ++ modes ++ "\n"
@@ -207,7 +219,7 @@ private def conditional (id : String) (s t : Text) : IO (String × List String) 
     "    (DCEC.denotes (TDFOL.extensionForProof (model e)) TDFOL.empty\n" ++
     "      (DCEC.embed (statement " ++ id ++ " v)) u n ↔ meaning e " ++ id ++ " v u n) :=\n" ++
     "  ⟨ReadingIndex.map_image.mpr ⟨v,h,rfl⟩, (DCEC.semantics _ _ _ u n).trans (toSorted e " ++ id ++ " v u n)⟩\n")
-  return (decl, [id,raw,code,src,wire,modes,matchTerm,back,forms,law])
+  return (decl, [id,raw,code,src,wire,modes,matchTerm,back,forms,relational,decode,law])
 
 private def readRows (path : String) : IO (List Text) := do
   let some data := String.fromUTF8? (← IO.FS.readBinFile path) |

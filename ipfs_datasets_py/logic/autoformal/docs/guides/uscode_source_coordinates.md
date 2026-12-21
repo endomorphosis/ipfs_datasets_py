@@ -321,6 +321,33 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Move between a rule and its first-order representation
+
+Take “Each worker shall not file if service ends.” The words can support a question about the scope of the prohibition or a question about a duty to refrain. Even when these readings hold in exactly the same histories, an editor needs to recover which reading a formula expressed. A system that merges the two could get full credit for preserving truth while changing its reverse translation.
+
+### Which first-order language to use
+
+* `IPFSLogic.FirstOrder` classifies the original many-sorted expression. Its FOL fragment allows neither temporal nor normative operators. DFOL permits normative operators, and TFOL permits temporal ones. A predicate can depend on time without using a temporal operator.
+* `IPFSLogic.RelationalFO` gives time and histories their own bound variables. A sentence has no free object variables and is evaluated at one history and one instant. The target uses first-order relations for accessibility, succession, ordering, cognitive alternatives and event history. It keeps sorted object terms. The interpretation supplies these relations and the clock. It does not assert that any event happened.
+* `Fragments.deontic`, `temporal` and `first_order` prove agreement with the earlier classifiers on every embedded TDFOL formula. `Fragments.factual` checks agreement with CEC on the whole DCEC syntax. `factual_target` gives a translation and preservation result for every CEC formula. A DCEC position taking an arbitrary proposition as its argument falls outside the general translation, even under negation.
+* `RelationalFO.sentence_exact` relates every TDFOL sentence to its translation in the same interpretation. `ModelAlignment.lean` makes the assumptions for comparing two interpretations explicit. For example, to compare obligations, matching facts at one point is insufficient. Each relevant ideal alternative must have a match in both directions.
+
+### Reverse checks
+
+For the conduct reading above, write G for the condition and A for filing. The prohibition excludes an accessible history satisfying both G and A. The duty to refrain requires that G imply the absence of A in every accessible history. `inside_omission` proves their equivalence in this semantics. The translations preserve their different constructions. `USCode/ConditionInverse.lean` recovers one of 16 alternatives even after removing the words and object terms from the formula. This test cannot recover names, deadlines or source language. Use the exact TC1 inverse as a separate check.
+
+For the constitutional register, `Provision.recover_formula` takes the translated agent formula alone and recovers the location and the rule, including its bearer, antecedent, force and content. The controlled English output omits the location. A standing claim has a dedicated predicate. Interpreting that predicate as a legal position requires `PositionLaw`. Matching an agent's ideal histories to the global reading additionally requires the relevant link. The checks compare proposed readings under these hypotheses. They supply no review decision, applicability date or governing interpretation.
+
+In a development workspace with the pinned toolchain and room for a full Lake build, these are the underlying commands for the tracked examples. Use the existing native runner for a bounded audit.
+
+```sh
+lake build IPFSLogic
+lake env lean Tests/Provision.lean
+lake env lean Tests/Modal.lean
+```
+
+The bounded native test uses `Tests/Objects.lean` with the installed Lean binary in a fresh workspace. It checks the umbrella and every dependency, keeping object files and skipping the C and editor outputs. A change intended to break a proof must fail at the altered module in an independent Lake build. The source readback, report pages, 60-second deadline, 128 MiB workspace and 2 GiB memory ceiling still apply per build.
+
 ## Read a condition after a modal
 
 Consider “Each worker may file only if service ends.” The worker, act of filing, and end of service play different roles. A permission can require prior satisfaction of a condition. The end of service alone does not grant permission. In this example the available readings constrain permission at the point of evaluation or require the implication from filing to the condition in every ideal history. Neither asserts that filing happened.

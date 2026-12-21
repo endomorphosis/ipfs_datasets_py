@@ -1,5 +1,17 @@
 # Current handoff
 
+### Recover a constitutional or conditional reading from its first-order formula
+
+See [the first-order bridge and inverse checks](guides/uscode_source_coordinates.md#move-between-a-rule-and-its-first-order-representation). The conditional compiler used to lower a prohibition and a duty to refrain to the same term. Their truth agrees under the given ideal-history semantics, yet a reverse translator could only guess which construction the editor selected. The two forms now have separate derivations. The new inverse recovers the reading after both the source words and object arguments have been removed. The TC1 inverse checks the actual words separately.
+
+The Lean library now also translates sorted TDFOL to first-order relations over histories, times and objects. The fragment checks agree with the existing FO, DFOL, TFOL and CEC classifiers. The DCEC translation excludes arbitrary higher-order positions. Check the position and accessibility hypotheses before using the bridge for a legal rule.
+
+* The constitutional client recovered 410 authored readings from 251 intervals of 139 paragraphs. Distinct controlled sentences numbered 399. Seven invalid client inputs were refused. This verifies the proposed formulas against their register, without deciding legal meaning or applicability.
+* The emitter regenerated the same ordered conditional corpus of 1,314 occurrences, with 3,539 alternatives and 33 deferrals. Each generated case now includes a check of the reading recovered from a stripped formula. On the preceding development library, 41 compilation units gave 15,768 empty axiom reports. An interrupted compilation resumed at the first incomplete unit. This count includes definitions.
+* On the combined Lean sources, 4,201 library declarations passed the dependency audit, and all ten deliberate proof changes failed in the intended module. The two example suites checked 28 provision and 21 conditional declarations. The initial full Lake build exceeded the workspace limit. The object-only runner stayed within that limit. One timed attempt failed before the three audit pages passed under the same limits. The local software suite passed 22 selected cases.
+
+The next source check is an independently adjudicated pair of competing scope readings. Keep unresolved alternatives out of training rewards. No legal review or production admission is implied by these checks.
+
 ## Keep source excerpts in the same evaluation split
 
 The grouped split builder reconciles the two explicit source document ID
