@@ -422,6 +422,7 @@ _PREDECESSOR_CPU_OBJECTIVE_SHA256 = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66
 _CUDA_CAPABLE_OBJECTIVE_SHA256 = "578b20f24a29a6656bff44485be50f93162e0068ec90d832d8d89c86720255ce"
 _PRE_QUERY_CENSUS_OWNER_SHA256 = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f"
 _PRE_BACKEND_PRECISION_OWNER_SHA256 = "815ca294935145c09b4bb3b79423fd7b216a756199222277e20a3d36b55e5b2d"
+_PRE_BATCHED_CUDA_READBACK_OWNER_SHA256 = "5baba0f639e58d5e49f23c042099dc981f04a9f5813e2fecc4c18bb6e0ba88d0"
 _COMPATIBLE_REVIEWED_READER_AST_SHA256 = "093cec5039e273a22beebb1a83f2ed939a9b268e522901b9bb7168980c04853f"
 
 
@@ -499,10 +500,11 @@ def _reviewed_implementation_compatible(checkpoint, current):
     if type(config) is not dict or set(current) != {"legacy_numerical_owner", "reviewed_owners"}:
         return False
     legacy_owner = current["legacy_numerical_owner"]
-    # Both predecessors use the same CPU reader. Only the exact retrieval
+    # These predecessors use the same CPU reader. Only the exact retrieval
     # owner pin may differ from the current implementation.
     if any(offered == {**current, "legacy_numerical_owner": _legacy_owner_with_retrieval_pin(legacy_owner, pin)}
-           for pin in (_PRE_QUERY_CENSUS_OWNER_SHA256, _PRE_BACKEND_PRECISION_OWNER_SHA256)):
+           for pin in (_PRE_QUERY_CENSUS_OWNER_SHA256, _PRE_BACKEND_PRECISION_OWNER_SHA256,
+                       _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256)):
         return _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     if "fit_execution_profile" in config:
         return False
@@ -809,6 +811,11 @@ def _admit_reviewed_v4_cuda_fit(torch, budget, uuid, owner_guard):
     return guard, record
 
 
+def _reviewed_cuda_tensors_finite(torch, tensors):
+    return (all(tensor is not None for tensor in tensors)
+            and bool(torch.stack([torch.isfinite(tensor).all() for tensor in tensors]).all()))
+
+
 def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
         expected_preparation_sha256, preparation_inputs, expected_registry_sha256,
         expected_policy_sha256, expected_reviews_sha256, at_time_utc,
@@ -893,17 +900,28 @@ def _train_reviewed_retriever(preparation, registry, policy, reviews, *,
             # The canonical objective is already symmetric. Call it once.
             loss = loss_function(projected_source, projected_formal,
                 positive_mask=fit_positive, permitted_negative_mask=fit_negative, temperature=temperature)
-            _require(bool(torch.isfinite(loss)), "nonfinite reviewed retrieval loss")
+            # The CUDA loss is read back once for both validation and reporting.
+            loss_value = float(loss.detach()) if cuda_guard is not None else None
+            _require(math.isfinite(loss_value) if cuda_guard is not None else bool(torch.isfinite(loss)),
+                     "nonfinite reviewed retrieval loss")
             loss.backward()
-            _require(all(parameter.grad is not None and bool(torch.isfinite(parameter.grad).all())
-                         for parameter in model.parameters()), "nonfinite or missing reviewed retrieval gradients")
+            if cuda_guard is not None:
+                gradients_finite = _reviewed_cuda_tensors_finite(
+                    torch, [parameter.grad for parameter in model.parameters()])
+            else:
+                gradients_finite = all(parameter.grad is not None and bool(torch.isfinite(parameter.grad).all())
+                                       for parameter in model.parameters())
+            _require(gradients_finite, "nonfinite or missing reviewed retrieval gradients")
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5, error_if_nonfinite=True)
             if cuda_guard is not None:
                 cuda_guard()
             optimizer.step()
-            _require(all(bool(torch.isfinite(parameter).all()) for parameter in model.parameters()),
-                     "nonfinite reviewed retrieval parameters")
-            losses.append(float(loss.detach()))
+            if cuda_guard is not None:
+                parameters_finite = _reviewed_cuda_tensors_finite(torch, list(model.parameters()))
+            else:
+                parameters_finite = all(bool(torch.isfinite(parameter).all()) for parameter in model.parameters())
+            _require(parameters_finite, "nonfinite reviewed retrieval parameters")
+            losses.append(loss_value if cuda_guard is not None else float(loss.detach()))
             if cuda_guard is not None:
                 cuda_guard()
         if cuda_guard is not None:
@@ -1074,7 +1092,7 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
     if source_profile is None:
         accepted = tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
             _PREDECESSOR_CPU_OWNER_SHA256, _PRE_QUERY_CENSUS_OWNER_SHA256,
-            _PRE_BACKEND_PRECISION_OWNER_SHA256))
+            _PRE_BACKEND_PRECISION_OWNER_SHA256, _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256))
         return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)

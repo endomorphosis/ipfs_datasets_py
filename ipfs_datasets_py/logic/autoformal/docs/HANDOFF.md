@@ -1,5 +1,20 @@
 # Current handoff
 
+## Reduce CUDA readbacks in reviewed V4 retrieval training
+
+The admitted V4 fit reads the CUDA loss once per update and checks
+the gradient and parameter tensors together at their existing
+validation points. An authored fixture on the NVIDIA GB10 measured
+15 CUDA scalar readbacks per update instead of 22. Matched one-step
+and three-step runs retained identical losses and fitted weights.
+A nonfinite gradient still blocks the optimizer step, and a nonfinite
+parameter blocks the saved result.
+
+The retained checkpoint reader and exact CPU ranking replay keep their
+existing numerical profiles. CUDA validation used a bounded scheduler
+lease that closed after the run. Managed decoder dispatch still needs
+its independently selected validation binding.
+
 ## Measure both sanction limits and each inverse
 
 [The Lean comparison](guides/uscode_source_coordinates.md#compare-proof-and-clause-lengths-on-two-independent-limits)

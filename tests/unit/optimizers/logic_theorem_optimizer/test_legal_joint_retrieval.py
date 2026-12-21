@@ -3633,7 +3633,8 @@ def test_reviewed_v4_live_retrieval_counts_each_protected_sample_once(monkeypatc
 @pytest.mark.parametrize("owner_at_previous_public_revision", [
     "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f",
     "815ca294935145c09b4bb3b79423fd7b216a756199222277e20a3d36b55e5b2d",
-], ids=["pre-query-census", "pre-backend-precision"])
+    "5baba0f639e58d5e49f23c042099dc981f04a9f5813e2fecc4c18bb6e0ba88d0",
+], ids=["pre-query-census", "pre-backend-precision", "pre-batched-fit-readback"])
 def test_reviewed_v4_query_census_preserves_prior_source_pins_without_checkpoint_restore(
         owner_at_previous_public_revision):
     current = retrieval._reviewed_implementation("v4")
