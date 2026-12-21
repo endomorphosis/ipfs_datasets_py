@@ -2591,8 +2591,12 @@ def test_compiler_selects_exact_raw_quoted_object_from_the_normalized_view(space
 @pytest.mark.parametrize(("action", "object_atom", "expected_facet"), [
     ("file", "notice_at_the_time_of_inspection", "object"),
     ("file_notice_at_the", "time_of_inspection", "action"),
+    ("file", "notice_as_of_april_1,_2030", "object"),
+    ("file_notice_as", "of_2030-04-01", "action"),
+    ("file", "notice_as_of_apr._1,_2030", "object"),
     ("retain", 'notice_titled_"at_the_time_of_inspection"', None),
-], ids=("object", "across-predicate-boundary", "quoted-title"))
+], ids=("object", "across-predicate-boundary", "as-of-date", "as-of-across-predicate",
+        "as-of-dotted-date", "quoted-title"))
 def test_opaque_event_time_scope_stays_distinct_from_a_quoted_title(
     calendar_profile, action, object_atom, expected_facet,
 ):

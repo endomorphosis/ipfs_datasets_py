@@ -1,5 +1,42 @@
 # Current handoff
 
+### Keep source revisions, civil dates and measured evidence bound
+
+Direct official review now treats the GovInfo package and granule as the
+packaged revision, and verifies its embedded acquisition digest. Reacquiring
+the same paragraph does not create another use. A changed extracted coordinate
+view requires alignment. Three fictional regressions reproduced before the fix.
+All 180 source-review checks and 70 admission controls passed.
+
+A postposed civil date such as “as of April 1, 2030” requires a typed time
+constraint when it qualifies a duty. The compiler withholds that duty when the
+date is unresolved, including when the clause also triggers a core span
+diagnostic. Other independent duties remain available in partial mode. The
+source-withheld route rejects the same timing embedded in an opaque predicate.
+Fifteen fixture regressions reproduced, and 1,998 owning checks passed.
+
+Saved producer replay refuses proof, authenticity, exposure, and generalization
+claims outside its selected evidence. Formal-check status must agree with the
+audits that were selected. Forty relevant cases passed, including the combined
+source-epoch checks. The broader run still encounters separately reproduced
+legacy test-fixture setup failures.
+
+The offline physical CI collector verifies the checked corpus record seal and
+matches the graph, review and checked-project CIDs to the original test's
+observations before exporting it. It still checks each occurrence and compiled
+artifact against the original receipt. Six inconsistent outputs reproduced,
+and all 33 collector fixtures passed locally. Hosted CI was not invoked.
+
+The portable component fixture also passed on installed Lean 4.34.1 at
+`5fc42e03`. All 191 observed and configuration roles had identical bytes
+at `beeb8575`. The managed local run checked one fictional definition and
+two distinct source uses across ten modules and thirty named declarations with
+empty axiom reports. The native process and resource parent closed. Both
+exposure masks are zero and the proof dimension remains pending.
+[Verification and compiled archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/91b0d02dec98bf367e99e195e237ac5cf6f74d18/experiments/20261221-legalir-portable-paired-source-lean-5fc42e03-v1)
+were verified by anonymous readback. This archived component observation
+predates the source identity and CI changes above.
+
 ## Check incremental compiler completion and ablation evidence
 
 The incremental corpus builder retains compiled modules only when the

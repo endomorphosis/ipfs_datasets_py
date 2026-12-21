@@ -1507,6 +1507,15 @@ __all__ = [
 ]
 
 
+_REVIEWED_PRODUCER_UNVERIFIED_FIELDS = (
+    "producer_authenticity_verified", "loaded_checkpoint_identity_verified",
+    "actual_toolchain_identity_verified", "native_proof_verified",
+    "source_fidelity_proved", "semantic_equivalence_proved", "corpus_admitted",
+    "external_training_exposure_verified", "model_pretraining_exposure_verified",
+    "heldout_generalization_established", "token_budget_enforced",
+)
+
+
 def _reviewed_producer_measurement_scope():
     return dict(accepted_semantic_count=None,
         compute_and_cost=dict(status="callback_and_comparison_wall_clock_only",
@@ -2185,17 +2194,13 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         admission_after=after, comparison=report, producer_callback_count=1,
         producer_exception_type=output_holder.get("exception_type"),
         producer_callback_seconds=output_holder["producer_seconds"], comparison_seconds=metric_seconds,
-        producer_authenticity_verified=False, loaded_checkpoint_identity_verified=False,
-        declared_compiler_identity=compiler_commit, actual_toolchain_identity_verified=False,
-        native_proof_verified=False, formal_checks_status="not_performed",
-        source_fidelity_proved=False, semantic_equivalence_proved=False, corpus_admitted=False,
+        declared_compiler_identity=compiler_commit, formal_checks_status="not_performed",
+        **dict.fromkeys(_REVIEWED_PRODUCER_UNVERIFIED_FIELDS, False),
         **_reviewed_producer_measurement_scope(),
         artifact_observation_scope="historical_at_callback_time",
         cache_retrieval_replays_admission=False, current_review_replay_required_for_later_eligibility=True,
         heldout_evaluation=heldout, empty_context_enforced_at_argument_boundary=allow_heldout_evaluation and not rich_heldout,
-        external_training_exposure_verified=False, model_pretraining_exposure_verified=False,
-        heldout_generalization_established=False,
-        token_budget_enforced=False, context_authority_scope=("replayed_reviewed_TRAIN_examples_with_caller_context_policy"
+        context_authority_scope=("replayed_reviewed_TRAIN_examples_with_caller_context_policy"
             if rich_heldout else "empty_supplied_context_at_callback_argument_boundary"
             if allow_heldout_evaluation else "training_split_eligibility_declaration_only"),
         context_screen_scope="exact_target_ID_and_subtree_only_not_encoded_leaks_or_process_sandbox",
@@ -3416,7 +3421,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             fields.add("physical_corpus_handoff")
         typed_audit = "typed_structure_profile" in config
         candidate_audit = "candidate_syntax_profile" in config
-        formal_status = None
+        formal_status = "not_performed"
         if typed_audit:
             require(not llama_cache_profiles and config["typed_structure_profile"] == CANONICAL_TYPED_STRUCTURE_PROFILE,
                     "supported canonical typed-structure retention profile required")
@@ -3449,9 +3454,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             require("candidate_syntax_comparison" not in payload and "candidate_syntax_known_inputs" not in payload
                     and "complete_candidate_syntax" not in offered["metrics"],
                     "saved candidate-syntax audit requires its explicit profile")
-        if formal_status is not None:
-            require(payload.get("formal_checks_status") == formal_status and payload.get("native_proof_verified") is False,
-                    "saved typed-structure or candidate-syntax audit scope differs")
+        require(payload.get("formal_checks_status") == formal_status
+                and all(payload.get(field) is False for field in _REVIEWED_PRODUCER_UNVERIFIED_FIELDS),
+                "saved producer evidence scope differs from the recorded evaluation")
         require(set(config) == fields,
                 "closed rich TRAIN retention configuration required" if rich_profile
                 else "closed source-only retention configuration required")

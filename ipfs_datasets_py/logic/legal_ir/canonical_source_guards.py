@@ -79,7 +79,7 @@ _EFFECTIVE_SCOPE_HEAD = (
     rf"|with\s+effect\s+(?:as\s+of|from|(?:on|upon){_EFFECTIVE_ONSET}))"
 )
 _DOTTED_EFFECTIVE_MONTH = re.compile(
-    rf"\b(?:{_EFFECTIVE_SCOPE_HEAD}|effective)\s+(?:the\s+date\s+of\s+)?"
+    rf"\b(?:{_EFFECTIVE_SCOPE_HEAD}|effective|as\s+of)\s+(?:the\s+date\s+of\s+)?"
     rf"{_CIVIL_MONTH}\.(?=\s+{_CIVIL_DAY_YEAR}(?!\w))",
     re.IGNORECASE,
 )
@@ -1352,6 +1352,7 @@ _POSTPOSED_TEMPORAL_PERIOD = re.compile(
     r"\b(?:(?:as\s+soon\s+as|during|until|while)\b(?=\s+\S)"
     r"|once\b(?=\s+\w|\s*(?:[,;.!?]|\Z))"
     rf"|{_EFFECTIVE_SCOPE_HEAD}\b(?=\s+\S)"
+    rf"|as\s+of\s+(?:the\s+date\s+of\s+)?{_CIVIL_DATE}\b"
     rf"|(?P<event>at\s+the\s+time\s+of|(?:before|after)\s+(?:{_NOMINAL_EVENT_OF}"
     r"|filing|signing|receiving|issuing|publishing)"
     rf"|(?:upon|following)\s+{_NOMINAL_EVENT_OF}"

@@ -6599,7 +6599,12 @@ def test_reviewed_source_bound_physical_installed_lean_binds_original_packet(
     _check_retained_corpus_archive(result, packet, options, receipt_options["current_review"],
                                    graph, tmp_path, capsys, admission_operands=operands[3:])
     record_physical_build(sha(raw))
-    request.node.user_properties.append(("physical_checked_corpus_sha256", sha(corpus_raw)))
+    request.node.user_properties.extend((
+        ("physical_checked_corpus_sha256", sha(corpus_raw)),
+        ("physical_checked_graph_cid", graph["record_cid"]),
+        ("physical_checked_review_cid", result["current_review_observation"]["record_cid"]),
+        ("physical_checked_project_cid", checked["record_cid"]),
+    ))
 
 
 def _retained_archive_changed_metadata(archive, field):
@@ -7279,12 +7284,16 @@ def _check_reviewed_physical_native_plan_and_live_handle(
         "none", "missing-corpus-pin", "duplicate-corpus-pin", "changed-corpus", "symlink-corpus",
         "wrong-request", "wrong-occurrence", "wrong-artifact", "wrong-compiled-module",
         "duplicate-declaration", "swapped-companion-declarations", "wrong-assumptions",
+        "wrong-graph-cid", "wrong-review-cid", "wrong-project-cid", "stale-corpus-cid",
+        "extra-corpus-authority", "missing-graph-pin",
     )],
 ])
 def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, shard, change):
     """Exercise only the workflow's offline collector with fictional bytes."""
     import textwrap
     import xml.etree.ElementTree as ET
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
     checkout = Path(__file__).resolve().parents[4]
     workflow = checkout / ".github/workflows/legal-v2-reasoner-ci.yml"
@@ -7296,6 +7305,10 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     )
     cases = list(directories)
     custody_raw = b"fictional selected source custody transport"
+    checked_corpus_ids = {
+        field: cid_for_dag_json({"fictional_fixture_role": field})
+        for field in ("graph_cid", "current_review_observation_cid", "checked_whole_project_observation_cid")
+    }
     payloads = {}
     packets = {}
     for label, directory in directories.items():
@@ -7393,6 +7406,7 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                 })
             corpus = {
                 "schema": "legal-source-bound-checked-corpus-occurrences/v1",
+                **checked_corpus_ids,
                 **receipt["physical_context"], "rows": rows, "fixture_only": True,
                 "source_definition_premise_required": True, "checked_under_explicit_hypotheses": True,
                 "formal_assumptions": [],
@@ -7415,6 +7429,19 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                 left[-1], right[-1] = right[-1], left[-1]
             elif change == "wrong-assumptions":
                 corpus["formal_assumptions"] = [{"id": "unrelated-fictional-premise"}]
+            elif change == "wrong-graph-cid":
+                corpus["graph_cid"] = cid_for_dag_json({"fictional_fixture_role": "different graph"})
+            elif change == "wrong-review-cid":
+                corpus["current_review_observation_cid"] = cid_for_dag_json(
+                    {"fictional_fixture_role": "different current review"})
+            elif change == "wrong-project-cid":
+                corpus["checked_whole_project_observation_cid"] = cid_for_dag_json(
+                    {"fictional_fixture_role": "different checked project"})
+            elif change == "extra-corpus-authority":
+                corpus["semantic_use_eligible"] = True
+            corpus = contracts.seal_record(corpus)
+            if change == "stale-corpus-cid":
+                corpus["record_cid"] = cid_for_dag_json({"fictional_fixture_role": "old corpus record"})
             corpus_raw = canonical(corpus)
             corpus_path = output.parent / "checked-corpus-occurrences.json"
             if change == "symlink-corpus":
@@ -7459,6 +7486,14 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
             if change == "duplicate-corpus-pin":
                 ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
+        if label == "whole":
+            for field, property_name in (
+                ("graph_cid", "physical_checked_graph_cid"),
+                ("current_review_observation_cid", "physical_checked_review_cid"),
+                ("checked_whole_project_observation_cid", "physical_checked_project_cid"),
+            ):
+                if field != "graph_cid" or change != "missing-graph-pin":
+                    ET.SubElement(props, "property", name=property_name, value=checked_corpus_ids[field])
     ET.ElementTree(xml).write(tmp_path / "physical-native-replay-junit.xml", encoding="utf-8")
     environment = {"PHYSICAL_REPLAY_SHARD": shard}
     python_options = ["-I", "-S", "-B"]

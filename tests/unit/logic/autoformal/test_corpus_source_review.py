@@ -1041,15 +1041,23 @@ def repin_official_inputs(arguments):
         expected_pending_interpretations_sha256=sha(canonical(arguments["pending_interpretations"])))
 
 
-@pytest.mark.parametrize(("alternate_provision", "alternate_edition", "second_start", "duplicate"), [
-    ("usc:us:99:10001(a)(1)", "authored", 0, True),
-    ("usc:us:99:10001(a);subsection=1", "authored", 0, True),
-    ("usc:us:99:10001(a);subsection=2", "authored", 0, False),
-    ("usc:us:99:10001(a);subsection=1", "second-authored-edition", 0, False),
-    ("usc:us:99:10001(a);subsection=1", "authored", 10, False),
+@pytest.mark.parametrize(("alternate_provision", "alternate_edition", "second_start", "acquisition", "failure"), [
+    ("usc:us:99:10001(a)(1)", "authored", 0, None, "logical official occurrence"),
+    ("usc:us:99:10001(a);subsection=1", "authored", 0, None, "logical official occurrence"),
+    ("usc:us:99:10001(a);subsection=2", "authored", 0, None, None),
+    ("usc:us:99:10001(a);subsection=1", "second-authored-edition", 0, None, None),
+    ("usc:us:99:10001(a);subsection=1", "authored", 10, None, None),
+    pytest.param("usc:us:99:10001(a);subsection=1", "authored", 0, "same_granule",
+        "logical official occurrence", id="reacquired-same-paragraph"),
+    pytest.param("usc:us:99:10001(a);subsection=1", "authored", 10, "same_granule",
+        None, id="reacquired-distinct-paragraphs"),
+    pytest.param("usc:us:99:10001(a);subsection=1", "authored", 0, "different_package",
+        None, id="separately-declared-package"),
+    pytest.param("usc:us:99:10001(a);subsection=1", "authored", 10, "wrong_digest",
+        "GovInfo acquisition release digest differs from raw source", id="stale-acquisition-digest"),
 ])
 def test_official_review_keeps_distinct_logical_occurrences_across_repackaging(
-        owner, alternate_provision, alternate_edition, second_start, duplicate):
+        owner, alternate_provision, alternate_edition, second_start, acquisition, failure):
     from ipfs_datasets_py.logic.autoformal import corpus_source
 
     arguments = official_occurrence_case()
@@ -1062,8 +1070,14 @@ def test_official_review_keeps_distinct_logical_occurrences_across_repackaging(
             (alternate_provision, alternate_edition, second_start))):
         raw = f"<p>{text}</p>".encode() + b"\n" * index
         raw_sha = sha(raw)
+        release = "fixture:unselected-edition"
+        if acquisition:
+            year = 2023 if index and acquisition == "different_package" else 2024
+            package = f"USCODE-{year}-title99"
+            digest = "0" * 64 if index and acquisition == "wrong_digest" else raw_sha
+            release = f"govinfo:{package};granule={package}-sec10001;raw-sha256={digest}"
         version = corpus_source.build_source_version(
-            source_id=f"fixture:review-transport:{index}", release_id="fixture:unselected-edition",
+            source_id=f"fixture:review-transport:{index}", release_id=release,
             edition=edition, provision_id=provision, raw_bytes=raw, expected_raw_sha256=raw_sha,
             extracted_text=text, expected_extracted_sha256=extracted_sha,
             extraction_profile="authored-fixture-view/v1", normalization_profile="authored-fixture-UTF8/v1",
@@ -1084,8 +1098,8 @@ def test_official_review_keeps_distinct_logical_occurrences_across_repackaging(
     assert occurrences[-2]["source_occurrence"]["record_cid"] != occurrences[-1]["source_occurrence"]["record_cid"]
     arguments.update(document_inputs=documents, occurrence_inputs=occurrences)
     repin_official_inputs(arguments)
-    if duplicate:
-        with pytest.raises(contracts.CorpusContractError, match="logical official occurrence"):
+    if failure:
+        with pytest.raises(contracts.CorpusContractError, match=failure):
             owner.prepare_official_source_review_requests_v2(**arguments)
     else:
         preparation = owner.prepare_official_source_review_requests_v2(**arguments)
@@ -1109,6 +1123,8 @@ def test_official_review_keeps_distinct_logical_occurrences_across_repackaging(
                  id="separate-release"),
     pytest.param("雪.\n", "", "authored", "release-one", "usc:us:99:10002(a);subsection=2", False,
                  id="separate-provision"),
+    pytest.param("雪.\n", "", "authored", "govinfo", "usc:us:99:10002(a);subsection=1", True,
+                 id="reacquired-shifted-coordinates"),
 ])
 def test_official_review_requires_alignment_between_views_of_one_provision(
         owner, prefix, suffix, edition, release, provision, requires_alignment):
@@ -1117,10 +1133,12 @@ def test_official_review_requires_alignment_between_views_of_one_provision(
     selected_text = "The fictional clerk shall file notice."
     documents, occurrences = [], []
     for index, (before, after, ed, release_id, provision_id) in enumerate((
-            ("", "", "authored", "release-one", "usc:us:99:10002(a)(1)"),
+            ("", "", "authored", "govinfo" if release == "govinfo" else "release-one", "usc:us:99:10002(a)(1)"),
             (prefix, suffix, edition, release, provision))):
         text = before + selected_text + after
         raw = f"<html><body>{text}</body></html>".encode()
+        if release_id == "govinfo":
+            release_id = f"govinfo:USCODE-2024-title99;granule=USCODE-2024-title99-sec10002;raw-sha256={sha(raw)}"
         version = corpus_source.build_source_version(
             source_id=f"fixture:reserialized-official:{index}", release_id=release_id,
             edition=ed, provision_id=provision_id, raw_bytes=raw, expected_raw_sha256=sha(raw),

@@ -1508,7 +1508,7 @@ def _project_legal_norms(
                 norm=norm,
                 norm_index=norm_index,
             ))
-        if POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED in temporal_reasons and not core_issues:
+        if POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED in temporal_reasons:
             unsupported.append(_UnsupportedProjection(
                 code=f"typed_deontic.{POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED}",
                 message=_duration_diagnostic(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED),

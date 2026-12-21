@@ -2483,7 +2483,6 @@ def test_complete_whether_or_not_reporting_object_remains_literal():
     ("Every agency must file notice.", _vocabulary(), "actor"),
     ("The agency must file a final notice.", _vocabulary(objects=("draft_notice",)), "predicate"),
     ("The agency must file notice in Oregon.", _vocabulary(), "predicate"),
-    ("The agency must file notice only once.", _vocabulary(), "predicate"),
     ("The agency must file notice in triplicate.", _vocabulary(), "predicate"),
     ("The agency must file notice in writing.", _vocabulary(), "predicate"),
     ("The agency must send notice.", _vocabulary(actions=("file_notice",)), "predicate"),
@@ -2507,6 +2506,28 @@ def test_core_role_loss_requires_an_explicit_partial_disposition(source, vocabul
     item = explicit.unsupported_semantics[0]
     assert explicit.source_map[0].source_cid == item.source_cid
     assert source[item.start:item.end].rstrip(".") == source.rstrip(".")
+
+
+def test_postposed_time_scope_stays_unresolved_when_the_predicate_is_inexact():
+    restricted = "The agency must file notice only once"
+    source = f"{restricted}. The clerk must retain record."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    for result in (strict, partial):
+        assert [item.code for item in result.unsupported_semantics] == [
+            "typed_deontic.unrepresented_postposed_temporal_period",
+            "typed_deontic.unrepresented_predicate_surface",
+        ]
+        assert all(source[item.start:item.end].rstrip(".") == restricted
+                   for item in result.unsupported_semantics)
 
 
 @pytest.mark.parametrize(("source", "vocabulary", "actor", "action", "object_atom"), [
@@ -3212,6 +3233,9 @@ def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     pytest.param("following expiration of the permit", "tail", id="following-expiration-tail"),
     pytest.param("on issuance of the order", "tail-comma", id="on-issuance-delimited-tail"),
     pytest.param("at the time of inspection", "tail", id="at-the-time-of-tail"),
+    pytest.param("as of April 1, 2030", "tail", id="as-of-civil-date-tail"),
+    pytest.param("as of Apr. 1, 2030", "tail", id="as-of-dotted-date-tail"),
+    pytest.param("as of 2030-04-01", "tail", id="as-of-iso-date-tail"),
 ])
 @pytest.mark.parametrize("saved", [False, True], ids=["fresh", "saved"])
 def test_temporal_attachment_requires_evidence_before_proof(lead, placement, saved):
@@ -3247,6 +3271,9 @@ def test_temporal_attachment_requires_evidence_before_proof(lead, placement, sav
     "before filing the report", "after receipt of the report", "once",
     pytest.param("following expiration of the permit", id="following-expiration-tail"),
     pytest.param("at the time of inspection", id="at-the-time-of-tail"),
+    pytest.param("as of April 1, 2030", id="as-of-civil-date-tail"),
+    pytest.param("as of Apr. 1, 2030", id="as-of-dotted-date-tail"),
+    pytest.param("as of 2030-04-01", id="as-of-iso-date-tail"),
 ])
 def test_opaque_object_cannot_hide_a_postposed_temporal_trigger(trigger):
     source = f"The clerk may retain record. The agency must file notice {trigger}. The director must send form."
@@ -3294,6 +3321,8 @@ def test_postposed_trigger_withholds_only_its_semicolon_delimited_duty():
     pytest.param('The clerk must retain "Upon Approval of the Permit".', id="quoted-approval"),
     pytest.param('The clerk must retain "Following Expiration of the Permit".', id="quoted-expiration"),
     pytest.param('The clerk must retain "At the Time of Inspection".', id="quoted-event-time"),
+    pytest.param('The clerk must retain "As Of Apr. 1, 2030".', id="quoted-as-of-date"),
+    pytest.param("The board may appeal as of right.", id="nondated-as-of-right"),
     pytest.param("The report must include a section on approval of the permit.", id="topical-on-approval"),
     pytest.param("The board must vote on approval of the permit.", id="complement-on-approval"),
 ])

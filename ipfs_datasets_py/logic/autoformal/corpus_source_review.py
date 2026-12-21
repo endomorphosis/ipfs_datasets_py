@@ -787,7 +787,7 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
     # Bound and detach every non-byte input before validation or retention.
     documents, bindings, by_version, total = [], [], {}, 0
     extracted_by_raw: dict[str, str] = {}
-    extracted_by_revision: dict[tuple[str, str, str], str] = {}
+    extracted_by_revision: dict[tuple[str | tuple[str, str], str, str], str] = {}
     logical_revisions = {}
     fields = {"source_version", "raw_bytes", "extracted_text", "expected_raw_sha256", "expected_extracted_sha256"}
     for original in document_inputs:
@@ -814,9 +814,10 @@ def _official_inputs(document_inputs, occurrence_inputs, pending_interpretations
         by_version[version["record_cid"]] = item
         try:
             provision = uscode_identity.logical_occurrence_provision_id(version["provision_id"])
+            release = uscode_identity.logical_occurrence_release_id(version["release_id"], raw_sha256=raw_sha)
         except ValueError as error:
             raise contracts.CorpusContractError(str(error)) from error
-        revision = (version["release_id"], version["edition"], provision)
+        revision = (release, version["edition"], provision)
         # Repackaged raw bytes can still describe the same legal provision.
         # Its distinct occurrences need one comparable coordinate view.
         if extracted_by_revision.setdefault(revision, extracted_sha) != extracted_sha:

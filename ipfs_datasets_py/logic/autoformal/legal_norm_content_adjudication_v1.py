@@ -838,13 +838,6 @@ def _reviewed_subject(subject, manifest):
           and subject["required_dependency_ids"] == reachable, "complete reviewed dependency closure differs")
 
 
-_GOVINFO_ACQUISITION_RELEASE = re.compile(
-    r"govinfo:(?P<package>USCODE-[0-9]{4}-title[0-9]+);"
-    r"granule=(?P<granule>(?P=package)(?:-[A-Za-z0-9]+)*-sec[0-9]+[A-Za-z]*(?:-[0-9]+)?);"
-    r"raw-sha256=(?P<digest>[0-9a-f]{64})"
-)
-
-
 class _ReviewedSourceUseTracker:
     """Keep physical custody and declared logical-use identities independent.
 
@@ -885,13 +878,7 @@ class _ReviewedSourceUseTracker:
                 for parent, begin, finish in self.physical_norm_intervals),
                 "overlapping interpretations are not two distinct normative uses")
         provision_id = uscode_identity.logical_occurrence_provision_id(version["provision_id"])
-        release_id = version["release_id"]
-        acquisition = _GOVINFO_ACQUISITION_RELEASE.fullmatch(release_id)
-        if acquisition is not None:
-            # The alignment producer includes the raw body in its release label
-            # for custody. Logical use identity follows its package and granule.
-            _need(acquisition["digest"] == raw_sha, "GovInfo acquisition release digest differs from raw source")
-            release_id = (acquisition["package"], acquisition["granule"])
+        release_id = uscode_identity.logical_occurrence_release_id(version["release_id"], raw_sha256=raw_sha)
         legal_revision = (release_id, version["edition"], provision_id)
         _need(raw_sha not in self.raw_views or self.raw_views[raw_sha] == view_sha,
               "same raw source across different extracted views requires unsupported source-view alignment")

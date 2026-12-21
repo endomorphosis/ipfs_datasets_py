@@ -614,6 +614,27 @@ def split_section_path(section: str) -> Optional[tuple[str, str]]:
     return match.groups() if match else None
 
 
+_GOVINFO_ACQUISITION_RELEASE = re.compile(
+    r"govinfo:(?P<package>USCODE-[0-9]{4}-title[0-9]+);"
+    r"granule=(?P<granule>(?P=package)(?:-[A-Za-z0-9]+)*-sec[0-9]+[A-Za-z]*(?:-[0-9]+)?);"
+    r"raw-sha256=(?P<digest>[0-9a-f]{64})"
+)
+
+
+def logical_occurrence_release_id(release_id: str, *, raw_sha256: str) -> str | tuple[str, str]:
+    """Compare a GovInfo acquisition by package and granule after binding its raw digest.
+
+    Other release labels remain opaque. This does not change a source record
+    or authenticate the publisher, acquisition or legal edition.
+    """
+    acquisition = _GOVINFO_ACQUISITION_RELEASE.fullmatch(release_id)
+    if acquisition is None:
+        return release_id
+    if acquisition["digest"] != raw_sha256:
+        raise IdentityParseError("GovInfo acquisition release digest differs from raw source")
+    return acquisition["package"], acquisition["granule"]
+
+
 def logical_occurrence_provision_id(provision_id):
     """Compare source occurrences while retaining the original signed identity."""
     if not provision_id.lower().startswith("usc:"):

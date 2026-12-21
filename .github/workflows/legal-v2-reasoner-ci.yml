@@ -1506,6 +1506,7 @@ jobs:
                 raise SystemExit(f"cannot retain the selected fixture packet: {error}") from error
 
         def read_checked_corpus(case, directory, receipt, packet):
+            from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
             from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
                 _checked_corpus_occurrence_rows,
             )
@@ -1513,11 +1514,27 @@ jobs:
             pins = case.findall("./properties/property[@name='physical_checked_corpus_sha256']")
             try:
                 raw = read_selected_file(directory.parent / "checked-corpus-occurrences.json", 1024**2)
-                if len(pins) != 1 or pins[0].get("value") != hashlib.sha256(raw).hexdigest():
-                    raise ValueError("bytes differ from the selected case pin")
-                corpus = json.loads(raw)
-                if (corpus["schema"] != "legal-source-bound-checked-corpus-occurrences/v1"
-                        or any(corpus[key] != receipt["physical_context"][key]
+                if len(pins) != 1:
+                    raise ValueError("exactly one selected case byte pin required")
+                corpus = contracts.validate_record(
+                    contracts.load_record_bytes(raw, expected_sha256=pins[0].get("value")),
+                    schema="legal-source-bound-checked-corpus-occurrences/v1",
+                    fields=("graph_sha256", "graph_cid", "physical_request_sha256",
+                            "current_review_observation_cid", "checked_whole_project_observation_cid",
+                            "checked_under_explicit_hypotheses", "formal_assumptions",
+                            "source_definition_premise_required", "fixture_only", "proof_authority",
+                            "admitted", "release_ready", "training_mask", "evaluation_gold_mask", "rows"),
+                )
+                for key, property_name in (
+                    ("graph_cid", "physical_checked_graph_cid"),
+                    ("current_review_observation_cid", "physical_checked_review_cid"),
+                    ("checked_whole_project_observation_cid", "physical_checked_project_cid"),
+                ):
+                    observed = case.findall(f"./properties/property[@name='{property_name}']")
+                    contracts.require_cid(corpus[key], key, codecs=("dag-json",))
+                    if len(observed) != 1 or observed[0].get("value") != corpus[key]:
+                        raise ValueError(f"{key} differs from the original case observation")
+                if (any(corpus[key] != receipt["physical_context"][key]
                                for key in ("graph_sha256", "physical_request_sha256"))
                         or any(corpus[key] is not True for key in ("fixture_only",
                                "source_definition_premise_required", "checked_under_explicit_hypotheses"))

@@ -3074,7 +3074,14 @@ def test_reviewed_retention_proof_feedback_cannot_relabel_wrong_interpretation(s
     payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
     payload["native_proof_verified"] = signal == "kernel_or_deterministic_trusted"
     payload["proof_feedback"] = {"training_label": signal}
-    report = _compare_reviewed_retention(before, _reseal_reviewed_retention(after, offered))
+    labelled = _reseal_reviewed_retention(after, offered)
+    if signal == "kernel_or_deterministic_trusted":
+        with pytest.raises(ValueError, match="saved producer evidence scope differs"):
+            _compare_reviewed_retention(before, labelled)
+        # The original wrong interpretation retains its score without the
+        # unobserved native-proof claim.
+        labelled = after
+    report = _compare_reviewed_retention(before, labelled)
     assert report["denominator"] == report["counts"]["lost"] == 3
     assert report["after_exact"] == 0 and report["proof_authority"] is False
     assert report["after_complete_norm_scores"]["legal_admission_or_proof_authority"] is False
@@ -9625,6 +9632,37 @@ def test_reviewed_source_only_retention_refuses_claimed_exception_with_successfu
     assert _producer_payload(changed)["producer_outputs"] == _producer_payload(after)["producer_outputs"]
 
     with pytest.raises(ValueError, match="producer exception"):
+        _compare_reviewed_retention(before, changed)
+
+
+@pytest.mark.parametrize(("field", "claim"), [
+    ("producer_authenticity_verified", True),
+    ("loaded_checkpoint_identity_verified", True),
+    ("actual_toolchain_identity_verified", True),
+    ("native_proof_verified", True),
+    ("source_fidelity_proved", True),
+    ("semantic_equivalence_proved", True),
+    ("corpus_admitted", True),
+    ("external_training_exposure_verified", True),
+    ("model_pretraining_exposure_verified", True),
+    ("heldout_generalization_established", True),
+    ("token_budget_enforced", True),
+    ("native_proof_verified", 0),
+    ("formal_checks_status", "canonical_typed_structure_only_no_native_proof"),
+])
+def test_reviewed_retention_refuses_unsupported_saved_producer_claims(
+        reviewed_retention_artifacts, monkeypatch, field, claim):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after, _ = reviewed_retention_artifacts
+    offered = after.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    payload[field] = claim
+    changed = _reseal_reviewed_retention(after, offered)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("unsupported saved producer claim reached scoring"))
+    with pytest.raises(ValueError, match="saved producer evidence scope differs"):
         _compare_reviewed_retention(before, changed)
 
 
