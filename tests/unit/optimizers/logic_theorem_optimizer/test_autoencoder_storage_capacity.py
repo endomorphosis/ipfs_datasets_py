@@ -4,6 +4,7 @@ All schedulers, ledgers, retained rows and files are test-authored below
 tmp_path. No workload is launched or acquired. The actual selected backend
 must already declare 250 GB: these tests never monkeypatch a capacity/policy cap.
 """
+from contextlib import contextmanager
 import copy
 import hashlib
 import importlib
@@ -647,6 +648,91 @@ def test_second_actual_census_detects_growth_before_replacement(case, monkeypatc
     with pytest.raises(capacity.StorageCapacityExpansionError, match="target_insufficient"):
         call(case, apply=True, backup_path=case["backup"])
     assert len(calls) == 2 and case["ledger"].read_bytes() == before
+    assert case["backup"].read_bytes() == before
+
+
+def _storage_work_clock(monkeypatch):
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(native, "time", SimpleNamespace(
+        monotonic=lambda: clock.now, time=native.time.time, sleep=native.time.sleep,
+    ))
+    return clock
+
+
+def test_expired_first_census_never_creates_backup(case, monkeypatch):
+    clock = _storage_work_clock(monkeypatch)
+    free = resources.shutil.disk_usage
+
+    def disk_usage(path):
+        observation = free(path)
+        clock.now = 110.0
+        return observation
+
+    monkeypatch.setattr(resources.shutil, "disk_usage", disk_usage)
+    before = case["ledger"].read_bytes()
+    with native.resource_admission_deadline(work_deadline_monotonic=110, native_deadline_monotonic=120):
+        with pytest.raises(native.ResourceAdmissionDeadlineError):
+            call(case, apply=True, backup_path=case["backup"])
+    assert case["ledger"].read_bytes() == before
+    assert not case["backup"].exists()
+    assert case["scheduler"].state_path.read_bytes() == case["scheduler_bytes"]
+
+
+def test_expired_staging_fsync_never_replaces_ledger(case, monkeypatch):
+    clock = _storage_work_clock(monkeypatch)
+    sync = os.fsync
+    observations = []
+
+    def fsync(fd):
+        result = sync(fd)
+        if Path(os.readlink(f"/proc/self/fd/{fd}")).name.startswith(".storage-capacity-"):
+            observations.append("staged-ledger")
+            clock.now = 110.0
+        return result
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    before = case["ledger"].read_bytes()
+    with native.resource_admission_deadline(work_deadline_monotonic=110, native_deadline_monotonic=120):
+        with pytest.raises(native.ResourceAdmissionDeadlineError):
+            call(case, apply=True, backup_path=case["backup"])
+    assert observations == ["staged-ledger"]
+    assert case["ledger"].read_bytes() == case["backup"].read_bytes() == before
+    assert not list(case["root"].glob(".storage-capacity-*.tmp"))
+
+
+def test_expired_lock_close_never_returns_ready_plan(case, monkeypatch):
+    clock = _storage_work_clock(monkeypatch)
+    disk_lock = capacity._disk_lock
+
+    @contextmanager
+    def closing_lock(path):
+        with disk_lock(path):
+            yield
+        clock.now = 110.0
+
+    monkeypatch.setattr(capacity, "_disk_lock", closing_lock)
+    before = case["ledger"].read_bytes()
+    with native.resource_admission_deadline(work_deadline_monotonic=110, native_deadline_monotonic=120):
+        with pytest.raises(native.ResourceAdmissionDeadlineError):
+            call(case)
+    assert case["ledger"].read_bytes() == before
+    assert not case["backup"].exists()
+
+
+def test_replacement_crossing_work_deadline_still_reads_back(case, monkeypatch):
+    clock = _storage_work_clock(monkeypatch)
+    replace = os.replace
+
+    def crossing_replace(*args, **kwargs):
+        replace(*args, **kwargs)
+        clock.now = 110.0
+
+    monkeypatch.setattr(os, "replace", crossing_replace)
+    before = case["ledger"].read_bytes()
+    with native.resource_admission_deadline(work_deadline_monotonic=110, native_deadline_monotonic=120):
+        result = call(case, apply=True, backup_path=case["backup"])
+    assert result["applied"] is True
+    assert pin(case["ledger"])["sha256"] == result["successor_ledger_sha256"]
     assert case["backup"].read_bytes() == before
 
 

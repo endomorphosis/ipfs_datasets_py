@@ -31053,6 +31053,7 @@ def legal_ir_view_family_metric_block(
             "autoencoder_cosine_similarity": "autoencoder_cosine_similarity",
             "cosine_similarity": "autoencoder_cosine_similarity",
             "symbolic_validity_success_rate": "symbolic_validity_success_rate",
+            "reconstruction_success_rate": "reconstruction_success_rate",
             "source_copy_penalty": "source_copy_penalty",
         },
         count_key="sample_count",

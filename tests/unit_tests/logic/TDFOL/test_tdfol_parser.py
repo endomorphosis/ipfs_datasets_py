@@ -36,6 +36,7 @@ from ipfs_datasets_py.logic.TDFOL.tdfol_core import (
     Predicate,
     Quantifier,
     QuantifiedFormula,
+    Sort,
     TemporalFormula,
     TemporalOperator,
     UnaryFormula,
@@ -580,6 +581,29 @@ def test_hyphenated_names_remain_bound_inside_modal_predicates(keyword, quantifi
         Variable("filing-officer"), Variable("reviewing-officer"),
     )
     assert parse_tdfol(formula.to_string()) == formula
+
+
+@pytest.mark.parametrize("pretty", [False, True], ids=["default", "pretty"])
+@pytest.mark.parametrize(("source", "prefix", "sorts"), [
+    ("forall clerk:Agent. O((Registered(clerk) U Verified(clerk)))", "∀clerk:Agent.", [Sort.AGENT]),
+    (
+        "exists first:Time, second:Object. (Recorded(first,second) S Verified(second,first))",
+        "∃first:Time.∃second:Object.",
+        [Sort.TIME, Sort.OBJECT],
+    ),
+    ("forall clerk. O(Registered(clerk))", "∀clerk.", [None]),
+], ids=["modal-agent", "ordered-time-object", "untyped"])
+def test_quantifier_rendering_preserves_explicit_carriers(source, prefix, sorts, pretty):
+    formula = parse_tdfol(source)
+    binder = formula
+    for sort in sorts:
+        assert isinstance(binder, QuantifiedFormula)
+        assert binder.variable.sort is sort
+        binder = binder.formula
+
+    rendered = formula.to_string(pretty=pretty)
+    assert rendered.startswith(prefix)
+    assert parse_tdfol(rendered) == formula
 
 
 def test_hyphenated_binders_do_not_escape_their_lexical_scope():

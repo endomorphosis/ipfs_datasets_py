@@ -255,6 +255,45 @@ def test_empty_intake_is_pending_not_a_review(fixture):
     assert report["gold_targets_created"] == 0 and report["reviewers_contacted"] is False
 
 
+@pytest.mark.parametrize("over_budget", [False, True], ids=["exact-budget", "one-byte-over"])
+def test_intake_charges_context_files_before_reading_the_next(fixture, tmp_path, monkeypatch, over_budget):
+    _, packet_receipt, _, [(context, first_receipt)] = fixture
+    _, second_receipt = write(tmp_path / "second-context.json", {
+        **context,
+        "source_span_id": "synthetic-span-B",
+        "source_locator": "synthetic://fixture/section-1/second-observation",
+    })
+    packet_path = Path(packet_receipt["path"])
+    context_paths = [Path(item["path"]) for item in (first_receipt, second_receipt)]
+    budget = packet_receipt["bytes"] + first_receipt["bytes"] + second_receipt["bytes"] - int(over_budget)
+    read_json = admission.read_json
+    monkeypatch.setattr(admission, "MAX_BYTES", budget)
+
+    def read_with_test_budget(path, *, max_bytes=budget):
+        return read_json(path, max_bytes=max_bytes)
+
+    monkeypatch.setattr(admission, "read_json", read_with_test_budget)
+    opened_contexts = []
+    open_path = Path.open
+
+    def observe_open(path, mode="r", *args, **kwargs):
+        if mode == "rb" and path in context_paths:
+            opened_contexts.append(path)
+        return open_path(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", observe_open)
+    if over_budget:
+        with pytest.raises(admission.ReviewAdmissionError, match="byte budget"):
+            admission.intake_report(packet_path, context_paths=context_paths)
+        assert opened_contexts == context_paths[:1]
+    else:
+        report = admission.intake_report(packet_path, context_paths=context_paths)
+        assert report["context_artifacts"] == [first_receipt, second_receipt]
+        assert report["status"] == "pending_external_review"
+        assert report["submissions"] == [] and report["admitted"] is False
+        assert opened_contexts == context_paths * 2
+
+
 def test_intake_reports_invalid_submission_without_promoting_valid_one(fixture, tmp_path):
     good = tmp_path / "synthetic-submission-good.json"; bad = tmp_path / "synthetic-submission-bad.json"
     write(good, fixture[2])

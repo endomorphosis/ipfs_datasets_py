@@ -1,5 +1,34 @@
 # Current handoff
 
+### Honor the clock through storage reconciliation
+
+Storage reconciliation now checks the existing productive deadline after
+capacity observations, before committing a ledger replacement, and before
+returning a read-only plan after the lock closes. An atomic replacement
+already begun still receives its required readback. In local tests, the
+prior implementation could create a backup, replace the ledger, or return a
+ready plan after the relevant deadline had expired. The 324 storage and
+reservation tests passed with the correction.
+
+At the separate 2026-12-21 observation, the protected local ledger held
+77,223,087,296 bytes in outstanding reservations. Free space was
+5,284,707,520 bytes below those reservations, before any new request.
+
+Structural review intake passes the remaining aggregate byte budget to
+its existing bounded reader before each context body. The 57 local owning
+tests include a one-byte-over refusal and an exact-fit pending control.
+The exact-fit fixture retained both context receipts.
+
+TDFOL renders explicit quantifier sorts in both output modes. The local
+round trips preserve Agent, Time and Object binders and ordered temporal
+operands. The focused parser suite passed 137 tests. Two pre-existing
+parser failures reproduced in both full runs.
+
+Proof-feedback evaluation keeps measured reconstruction rates in the
+family evidence. Replay checks each retained family and repeat for missing
+observations, smaller samples, and regressions beyond the accepted
+tolerance. All 25 selected saved-evidence tests passed.
+
 ## Exercise the binding CLI with two distinct reviewed uses
 
 The official embedded engineering fixture now passes the exact CLI-written

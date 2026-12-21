@@ -80,6 +80,7 @@ _FAMILY_COMPILER_LOSS: Final = "ir_cross_entropy_loss"
 _COMPILER_FAMILY_SUPPORT_MISMATCH: Final = "compiler_ir_family_support_mismatch"
 _SOURCE_COPY_FAMILY_SUPPORT_MISMATCH: Final = "source_copy_family_support_mismatch"
 _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH: Final = "symbolic_validity_family_support_mismatch"
+_RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH: Final = "reconstruction_family_support_mismatch"
 
 _PRIMARY_METRIC_CANDIDATES: Final = (
     "legal_ir_view_cross_entropy_loss",
@@ -694,7 +695,11 @@ def _summarize_trial(
             and _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH not in reasons
         ),
         metric_guardrails_passed=not (
-            {"heldout_metric_regression", _COMPILER_FAMILY_SUPPORT_MISMATCH}.intersection(reasons)
+            {
+                "heldout_metric_regression",
+                _COMPILER_FAMILY_SUPPORT_MISMATCH,
+                _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH,
+            }.intersection(reasons)
         ),
         arm_results=tuple(all_results),
         per_family_deltas=per_family_deltas,
@@ -1129,11 +1134,13 @@ def _matching_family_sample_counts(before: Mapping[str, Any], after: Mapping[str
 def _retained_safety_family_guard_reasons(
     results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
 ) -> tuple[str, ...]:
-    """Require comparable source-copy and symbolic validity in each retained family."""
+    """Require comparable source-copy, validity and reconstruction in retained families."""
     checks = (
         ("source_copy_penalty", _SOURCE_COPY_FAMILY_SUPPORT_MISMATCH, "source_copy_guardrail_regression"),
         ("symbolic_validity_success_rate", _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH,
          "symbolic_validity_guardrail_regression"),
+        ("reconstruction_success_rate", _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH,
+         "heldout_metric_regression"),
     )
 
     def measured(row, metric):

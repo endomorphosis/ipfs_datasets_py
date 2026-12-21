@@ -527,6 +527,120 @@ def test_saved_ablation_requires_retained_symbolic_validity_family_observations(
         assert permits_replay(historical) is not missing_family
 
 
+def test_ablation_preserves_measured_reconstruction_in_autoencoder_family_metrics():
+    metric = "reconstruction_success_rate"
+    def observe(model, rows, arm, repeat):
+        payload = _evaluator(model, rows, arm, repeat)
+        payload["view_family_metrics"] = {
+            "deontic": {metric: 0.0, "sample_count": 1},
+            "decompiler": {metric: 0.8, "sample_count": 1, "observed_metrics": []},
+        }
+        return payload
+
+    metrics, families, _ = _evaluate_holdout(
+        None, (), arm=NO_FEEDBACK_ARM, repeat_index=0,
+        config=ProofFeedbackAblationConfig(), evaluator=observe,
+    )
+
+    assert metric in families["deontic"]["observed_metrics"]
+    assert families["deontic"][metric] == metrics[metric] == 0.0
+    assert families["deontic"]["sample_count"] == 1
+    assert metric not in families["decompiler"]["observed_metrics"]
+
+
+@pytest.mark.parametrize("change,reason", [
+    ("matched", None),
+    ("within-tolerance", None),
+    ("offset-by-another-family", "heldout_metric_regression"),
+    ("missing-family", "reconstruction_family_support_mismatch"),
+    ("smaller-family", "reconstruction_family_support_mismatch"),
+])
+def test_saved_ablation_preserves_observed_reconstruction_in_every_repeat(change, reason):
+    metric = "reconstruction_success_rate"
+    train = {"sample_id": "training", "source_text": "The agency must file notice."}
+    holdout = (
+        {"sample_id": "heldout", "source_text": "The clerk may keep the record."},
+        {"sample_id": "heldout-other", "source_text": "The officer must provide a copy."},
+    )
+    cfg = ProofFeedbackAblationConfig(holdout_id="reconstruction-panel", repeat_count=2,
+                                      metric_tolerance=0.01, minimum_improvement=0.02)
+    versions = _versions()
+    items = [_hammer("training", versions), _leanstral("training", versions)]
+    trial = {
+        "training_inputs": _bound_cohort(_cohort_source_identity((train,)), _cohort_input_digests((train,))),
+        "holdout_inputs": _bound_cohort(_cohort_source_identity(holdout), _cohort_input_digests(holdout)),
+        "hammer_count": 1, "verified_count": 2,
+        "feedback_sha256": proof_feedback_content_digest(items),
+        "version_fingerprint": versions.fingerprint,
+        "repeat_count": cfg.repeat_count, "learning_rate": cfg.learning_rate,
+        "minimum_improvement": cfg.minimum_improvement, "metric_tolerance": cfg.metric_tolerance,
+    }
+
+    def family_observations(arm, repeat):
+        first = {metric: 0.70, "sample_count": 2, "observed_metrics": [metric]}
+        second = {metric: 0.80, "sample_count": 2, "observed_metrics": [metric]}
+        if arm == VERIFIED_LEANSTRAL_HAMMER_ARM and repeat == 1:
+            if change in {"within-tolerance", "offset-by-another-family"}:
+                decrease = 0.005 if change == "within-tolerance" else 0.10
+                first[metric] -= decrease
+                second[metric] += decrease
+            elif change == "missing-family":
+                first["observed_metrics"] = []
+            elif change == "smaller-family":
+                first["sample_count"] = 1
+        return {"deontic": first, "decompiler": second}
+
+    train_ids = ("training",)
+    holdout_ids = ("heldout", "heldout-other")
+    observations = []
+    for repeat in range(cfg.repeat_count):
+        for arm, count in zip(PROOF_FEEDBACK_ABLATION_ARMS, (0, 1, 2, 2), strict=True):
+            families = family_observations(arm, repeat)
+            measured = [row[metric] for row in families.values() if metric in row["observed_metrics"]]
+            metrics = {
+                "legal_ir_view_cross_entropy_loss": _evaluator(None, holdout, arm, repeat)[
+                    "legal_ir_view_cross_entropy_loss"
+                ],
+                "source_copy_penalty": 0.0, "source_copy_guard_evidence_present": 1.0,
+                "symbolic_validity_success_rate": 1.0, "symbolic_validity_guard_evidence_present": 1.0,
+                metric: sum(measured) / len(measured),
+            }
+            applied = {} if not count else {
+                "candidate_count": count, "accounted_count": count, "applied_count": count,
+                "applied_feedback_ids": [f"fictional-{index}" for index in range(count)],
+                "write_to_autoencoder_weights": True,
+            }
+            observations.append(ProofFeedbackAblationArmResult(
+                arm, repeat, train_ids, holdout_ids, metrics, families, applied,
+            ))
+
+    def summary(**kwargs):
+        return _summarize_trial(
+            observations, cfg, cfg.holdout_id, train_ids, holdout_ids, "a" * 64, trial,
+            fixed_sample_set=True, holdout_overlap=False, **kwargs,
+        )
+
+    def permits_replay(report):
+        return _replay_for_update(
+            json.loads(json.dumps(report.to_dict())), items, {"training": train},
+            learning_rate=cfg.learning_rate, version_fingerprint=versions.fingerprint,
+        )
+
+    current = summary()
+    assert current.heldout_improvement > cfg.minimum_improvement
+    baseline, _, candidate, _ = current.arm_results[4:]
+    assert baseline.holdout_metrics[metric] == pytest.approx(0.75)
+    assert candidate.holdout_metrics[metric] == pytest.approx(0.80 if change == "missing-family" else 0.75)
+    allowed = reason is None
+    assert current.block_reasons == (() if allowed else (reason,))
+    assert current.metric_guardrails_passed is current.production_writes_allowed is permits_replay(current) is allowed
+
+    for schema in ("legal-ir-proof-feedback-causal-ablation-v2", "legal-ir-proof-feedback-causal-ablation-v3"):
+        historical = summary(report_schema_version=schema)
+        assert historical.production_writes_allowed
+        assert permits_replay(historical) is allowed
+
+
 def test_ablation_runs_all_matched_arms_without_authorizing_legacy_writes() -> None:
     train, holdout = _samples()
     versions = _versions()

@@ -356,8 +356,8 @@ class QuantifiedFormula(Formula):
     formula: Formula
 
     def to_string(self, pretty: bool = False) -> str:
-        """Return ``Qx.formula`` where *Q* is ∀ or ∃ and *x* is the bound variable."""
-        var_str = self.variable.to_string(pretty)
+        """Render the quantifier and its declared sort with either body notation."""
+        var_str = self.variable.to_string(pretty=True)
         return f"{self.quantifier.value}{var_str}.{self.formula.to_string(pretty)}"
 
     def get_free_variables(self) -> Set[str]:

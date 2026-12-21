@@ -300,8 +300,11 @@ def _retired(ledger):
                 key = (child["pid"], child["birth"])
                 groups[key] = {"pid": child["pid"], "birth": child["birth"]}
     for owner in sorted(owners):
+        native._check_resource_operation_deadline()
         _need(resources._process(owner) is None, "storage_capacity_original_owner_present")
+    native._check_resource_operation_deadline()
     observations = resources._group_usages(groups[key] for key in sorted(groups))
+    native._check_resource_operation_deadline()
     for usage in observations.values():
         _need(usage.get("available") is True and usage["live_processes"] == 0,
               "storage_capacity_original_group_present")
@@ -312,7 +315,12 @@ def _census(paths, ledger, new_limit, *, require_capacity=True):
     observed = _integer(inventory["apparent_bytes"], "storage_capacity_inventory_bytes", minimum=0)
     outstanding = sum(row["storage_bytes"] for row in ledger["reservations"].values()
                       if row["status"] != "released")
-    free = min(resources.shutil.disk_usage(root).free for root in paths)
+    free_values = []
+    for root in paths:
+        native._check_resource_operation_deadline()
+        free_values.append(resources.shutil.disk_usage(root).free)
+    native._check_resource_operation_deadline()
+    free = min(free_values)
     _integer(free, "storage_capacity_filesystem_free", minimum=0)
     if require_capacity:
         _need(observed + outstanding <= new_limit, "storage_capacity_target_insufficient")
@@ -358,6 +366,7 @@ def _disk_lock(path):
 
 def _backup(path, raw):
     with _directory(path.parent) as parent:
+        native._check_resource_operation_deadline()
         fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=parent)
         with os.fdopen(fd, "wb") as stream:
@@ -373,6 +382,7 @@ def _backup(path, raw):
 def _replace(path, raw, outcome):
     temporary = ".storage-capacity-" + uuid.uuid4().hex + ".tmp"
     with _directory(path.parent) as parent:
+        native._check_resource_operation_deadline()
         try:
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                          0o600, dir_fd=parent)
@@ -380,6 +390,7 @@ def _replace(path, raw, outcome):
                 stream.write(raw)
                 stream.flush()
                 os.fsync(stream.fileno())
+            native._check_resource_operation_deadline()
             outcome["attempted"] = True
             os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
             os.fsync(parent)
@@ -594,7 +605,9 @@ def _reconcile_storage(ledger_path, *, roots, expected_ledger_sha256,
                 _need(_roots(paths)[1] == identities and existing._read(scheduler_path)[0] == scheduler_raw,
                       "storage_capacity_postwrite_control_changed")
                 report.update(applied=True, status="applied_requires_fresh_capacity_observation")
-            return report
+    if not apply:
+        native._check_resource_operation_deadline()
+    return report
 
 
 __all__ = ["expand_storage_capacity", "rebind_recreated_storage_root", "StorageCapacityExpansionError",

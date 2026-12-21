@@ -345,12 +345,15 @@ def intake_report(packet_path: Path, *, submission_paths: list[Path] | None = No
     require(len(submissions) <= MAX_SUBMISSIONS and len(paths) <= MAX_SUBMISSIONS,
             "input artifact count exceeds bound")
     _unique([str(path.resolve()) for path in submissions], "submission path")
-    contexts = [read_json(path) for path in paths]
-    require(receipt["bytes"] + sum(context_receipt["bytes"] for _, context_receipt in contexts) <= MAX_BYTES,
-            "total intake byte budget exceeded")
+    remaining = MAX_BYTES - receipt["bytes"]
+    contexts = []
+    for path in paths:
+        require(remaining > 0, "total intake byte budget exceeded")
+        context, context_receipt = read_json(path, max_bytes=remaining)
+        remaining -= context_receipt["bytes"]
+        contexts.append((context, context_receipt))
     _contexts(contexts, observations)
     results, coverage, seen_bytes = [], Counter(), set()
-    remaining = MAX_BYTES - receipt["bytes"] - sum(item[1]["bytes"] for item in contexts)
     for path in submissions:
         submission_receipt = None
         try:
