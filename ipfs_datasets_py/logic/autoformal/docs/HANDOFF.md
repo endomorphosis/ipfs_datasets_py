@@ -1,5 +1,23 @@
 # Current handoff
 
+### Keep contingent permissions and proof observations explicit
+
+The flat compiler now withholds a rule when a contingency, condition or
+proviso would otherwise survive only as opaque object text or disappear
+from its scope. Explicit partial output keeps independent rules and their
+source maps. The source-withheld renderer also abstains on the ambiguous
+opaque terms. Quoted titles keep their literal interpretation. The 2,068
+local checks include eight reproduced failures.
+
+The IR evaluation suite requires a sequence of receipt ID strings.
+Previously a scalar string, mapping or malformed array could produce
+invented IDs and fill a proof receipt coverage gap. All 14 owning tests
+passed, including four reproduced malformed inputs. A well-formed ID
+remains a reference, with proof verification owned by the existing resolver.
+
+These software checks do not establish statutory meaning, a new Lean
+result or any training outcome.
+
 ### Carry revision freshness through the source handoff
 
 The review CLI accepts the optional boolean `require_current_source_revision`

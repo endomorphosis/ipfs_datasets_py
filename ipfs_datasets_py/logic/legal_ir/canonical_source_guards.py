@@ -60,6 +60,8 @@ _UNREPRESENTED_CONDITION = re.compile(
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|(?:irrespective|regardless)\s+of)\b"
     r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\bas\s+a\s+condition\s+of\b"
+    r"|\b(?:(?:conditioned|contingent)\s+(?:on|upon)"
+    r"|(?:under|with)\s+the\s+(?:condition|proviso)\s+that)\b(?=\s+\S)"
     r"|\b(?P<punctuated_biconditional>(?P<biconditional_head>if|when(?:ever)?|where)"
     r"(?:\s*[,–—]\s*and\s+only\s+(?P=biconditional_head)\s*[,–—]"
     r"|-and-only-(?P=biconditional_head)\b))"

@@ -4563,7 +4563,47 @@ def test_unresolved_proviso_and_sole_condition_withhold_only_the_affected_duty(c
     assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {adjacent}
 
 
-@pytest.mark.parametrize("clause", ["provided, that the clerk consents", "solely when the clerk consents"])
+@pytest.mark.parametrize(("clause", "placement"), [
+    ("contingent on receipt of the bond", "front"),
+    ("conditioned upon receipt of the bond", "front"),
+    ("under the condition that the clerk consents", "front"),
+    ("contingent upon a valid bond", "tail"),
+    ("conditioned on written consent", "tail"),
+    ("with the proviso that the clerk consents", "tail"),
+])
+def test_unrepresented_condition_attachments_cannot_become_unconditional_permissions(clause, placement):
+    source = (
+        f"{clause.capitalize()}, the agency may issue permit."
+        if placement == "front" else f"The agency may issue permit {clause}."
+    )
+    independent = "The board must retain record."
+    source += f" {independent}"
+    vocabulary = _vocabulary(
+        actors=("agency", "board"), actions=("issue", "retain"),
+        objects=("permit", f"permit {clause}", "record"),
+        qualifiers=("receipt of the bond", "the clerk consents"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    complete = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert complete.status is OperationStatus.ABSTAINED
+    assert complete.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "board", "retain", "record"),)
+    issue, = partial.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert clause in source[issue.start:issue.end].casefold()
+    assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {
+        independent.rstrip("."),
+    }
+
+
+@pytest.mark.parametrize("clause", [
+    "provided, that the clerk consents",
+    "solely when the clerk consents",
+    "contingent on receipt of the bond",
+    "with the proviso that the clerk consents",
+])
 def test_unresolved_scope_cannot_be_realized_as_an_opaque_object(clause):
     from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
 

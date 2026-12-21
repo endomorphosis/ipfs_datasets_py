@@ -521,12 +521,12 @@ class EvaluationObservation:
         if performed is not None and not isinstance(performed, bool):
             raise IREvaluationSuiteError("false_neighbor_analysis_performed must be bool or None")
         object.__setattr__(self, "false_neighbor_analysis_performed", bool(performed or neighbors))
-        receipts = tuple(
-            _identifier(item, "proof_receipt_ids[]")
-            for item in self.proof_receipt_ids
-            if str(item or "").strip()
-        )
-        object.__setattr__(self, "proof_receipt_ids", tuple(sorted(set(receipts))))
+        receipt_ids = self.proof_receipt_ids
+        if (not isinstance(receipt_ids, Sequence) or isinstance(receipt_ids, (str, bytes, bytearray))
+                or not all(isinstance(item, str) for item in receipt_ids)):
+            raise IREvaluationSuiteError("proof_receipt_ids must be a sequence of strings")
+        receipts = {_identifier(item, "proof_receipt_ids[]") for item in receipt_ids if item.strip()}
+        object.__setattr__(self, "proof_receipt_ids", tuple(sorted(receipts)))
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "EvaluationObservation":

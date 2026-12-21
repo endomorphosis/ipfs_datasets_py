@@ -220,6 +220,32 @@ def test_required_proof_metric_needs_independent_receipts_even_when_score_is_non
 
 
 
+@pytest.mark.parametrize("receipt_value", [
+    "candidate-export",
+    {"schema": "receipt/v1", "case": "case-4"},
+    [17],
+    [{"status": "present"}],
+], ids=("scalar-string", "mapping", "numeric-item", "mapping-item"))
+def test_required_proof_receipt_identity_needs_an_array_of_id_strings(receipt_value) -> None:
+    rows = _paired(
+        N6_PROOF_REPLAY_RATE, 1.0, 1.0,
+        proof_receipts=(("baseline-export",), ("candidate-export",)),
+    )
+    rows[-1] = {
+        "candidate_id": "candidate",
+        "sample_id": "case-4",
+        "surface": COMPILER_SURFACE,
+        "metric_id": N6_PROOF_REPLAY_RATE,
+        "value": 1.0,
+        "denominator": 5,
+        "proof_receipt_ids": receipt_value,
+    }
+    with pytest.raises(IREvaluationSuiteError, match="proof_receipt_ids.*sequence of strings"):
+        IREvaluationSuite(config=_config(N6_PROOF_REPLAY_RATE)).evaluate(
+            rows, baseline_id="baseline", candidate_ids=("candidate",),
+        )
+
+
 @pytest.mark.parametrize("arm_with_missing_receipt", ["baseline", "candidate"])
 def test_required_proof_receipts_cover_each_measured_case(arm_with_missing_receipt: str) -> None:
     from dataclasses import replace
