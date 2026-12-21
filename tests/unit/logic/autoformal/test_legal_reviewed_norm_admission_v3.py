@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import pytest
 
@@ -1202,6 +1203,72 @@ def custody_bound_mixed_case(mixed_base, tmp_path_factory):
     return inputs, (directory / "adjudication-source-inputs").read_bytes()
 
 
+def _replay_official_mixed_binding_cli(inputs, source_custody, directory):
+    """Use the recorded source return and exact signed replay inputs at the CLI boundary."""
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+
+    binding = inputs["binding_replay_inputs"]
+    history = binding["history_replay_inputs"]
+    application = history["genesis_inputs"]
+    adjudication = application["adjudication_replay_inputs"]
+    encode_replay = wire.encode_parent_replay_value_v1
+    roles = {
+        "source-replay": source_custody,
+        "adjudication-inputs": encode_replay({name: adjudication[name] for name in (
+            "adjudication_registry", "adjudication_policy", "adjudication_groups")}),
+        "adjudication-report": canonical_dag_json_bytes(application["adjudication_report"]),
+        "application-inputs": encode_replay({name: application[name] for name in (
+            "application_registry", "application_policy", "application_groups", "descriptor")}),
+        "application-report": canonical_dag_json_bytes(history["genesis_report"]),
+        "revision-steps": encode_replay({"revision_steps": history["revision_steps"]}),
+        "history-report": canonical_dag_json_bytes(binding["history_report"]),
+        "binding-inputs": encode_replay({name: binding[name] for name in (
+            "binding_registry", "binding_policy", "binding_groups")}),
+    }
+    selection = {
+        **{name: adjudication[name] for name in (
+            "at_time_utc", "expected_typed_response_manifest_sha256", "expected_adjudication_registry_sha256",
+            "expected_adjudication_policy_sha256", "expected_adjudication_group_pins")},
+        **{name: application[name] for name in (
+            "expected_adjudication_manifest_sha256", "expected_application_registry_sha256",
+            "expected_application_policy_sha256", "expected_application_group_pins")},
+        **{name: history[name] for name in (
+            "genesis_epoch_id", "current_epoch_id", "expected_genesis_manifest_sha256",
+            "expected_revision_step_pins")},
+        **{name: binding[name] for name in (
+            "expected_history_manifest_sha256", "expected_binding_registry_sha256",
+            "expected_binding_policy_sha256", "expected_binding_group_pins")},
+        "history_at_time_utc": history["at_time_utc"],
+    }
+    roles["selection"] = canonical_dag_json_bytes(selection)
+    output = directory / "binding-report"
+    command = [sys.executable, str(ROOT / "scripts/ops/legal_ir/check_legal_review_admission.py"),
+               "assess-official-source-bindings", "--output", str(output)]
+    for role, raw in roles.items():
+        path = directory / role
+        path.write_bytes(raw)
+        command.extend((f"--{role}", str(path), f"--{role}-sha256", fixture.sha(raw)))
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=90,
+                            env=dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1"))
+    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
+    raw = output.read_bytes()
+    assert raw == canonical_dag_json_bytes(inputs["binding_report"])
+    report = json.loads(raw)
+    summary = json.loads(result.stdout)
+    assert summary["assessment_sha256"] == fixture.sha(raw)
+    assert summary["binding_manifest_sha256"] == inputs["expected_binding_manifest_sha256"] == fixture.sha(
+        canonical_dag_json_bytes(report["manifest"]))
+    assert summary["history_report_sha256"] == fixture.sha(roles["history-report"])
+    assert report["history_manifest"] == binding["history_report"]["manifest"]
+    assert fixture.sha(canonical_dag_json_bytes(report["history_manifest"])) == selection["expected_history_manifest_sha256"]
+    assert summary["counts"] == report["manifest"]["counts"]
+    assert summary["counts"]["declared_structured_bindings"] == len(inputs["unit_bindings"]) == 3
+    assert summary["counts"]["physical_governing_bindings_applied"] == 0
+    (directory / "binding-cli-summary.json").write_bytes(result.stdout)
+    return report
+
+
 @pytest.mark.parametrize("purpose", ["governing definition", "definition"])
 def test_signed_governing_definition_context_must_match_selected_definition(sibling, mixed_base, purpose):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
@@ -1416,13 +1483,15 @@ def test_direct_official_bound_norm_refuses_context_resolution_substitution(offi
 
 
 def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservation(
-        sibling, mixed_base, custody_bound_mixed_case
+        sibling, mixed_base, custody_bound_mixed_case, tmp_path
 ):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
 
-    inputs, _ = custody_bound_mixed_case
+    inputs, source_custody = custody_bound_mixed_case
+    report = _replay_official_mixed_binding_cli(inputs, source_custody, tmp_path)
+    inputs = dict(inputs, binding_report=report)
     prepared = bindings.prepare_bound_norm_component_v2(**inputs)
     handoff = {"report": prepared, "expected_report_sha256": norm.norm_review_sha256(prepared),
                "preparation_inputs": inputs}
@@ -1436,10 +1505,17 @@ def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservat
                    expected_bound_component_inputs_sha256=bindings.bound_norm_component_inputs_sha256(handoff))
     graph = graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **options)
     assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
-    assert graph["source_occurrences"] == [unit["occurrence"] for unit in mixed_base["declaration"]["units"]]
+    definition, duty, permission = mixed_base["declaration"]["units"]
+    assert graph["source_occurrences"] == [unit["occurrence"] for unit in (definition, duty, permission)]
+    assert {(use["use_unit_id"], use["use_occurrence_cid"], use["definition_unit_id"])
+            for use in graph["definition_use_records"]} == {
+        (unit["unit_id"], unit["occurrence"]["record_cid"], definition["unit_id"]) for unit in (duty, permission)
+    }
+    assert duty["occurrence"]["record_cid"] != permission["occurrence"]["record_cid"]
+    assert not any(graph["authority"].values()) and not graph["graph"]["admitted"]
     identity = graph["admission_record"]["bound_component_identity"]
     assert identity["source_history_manifest_ref"] == prepared["source_history_manifest_ref"]
-    assert identity["binding_manifest_sha256"] == prepared["binding_manifest_sha256"]
+    assert identity["binding_manifest_sha256"] == prepared["binding_manifest_sha256"] == inputs["expected_binding_manifest_sha256"]
     result = preservation.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
         graph, reviewed, *args, expected_graph_sha256=graphs.norm_definition_graph_sha256(graph),
         toolchain="leanprover/lean4:v4.34.1", **options).to_dict()

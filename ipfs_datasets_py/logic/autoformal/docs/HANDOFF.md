@@ -1,5 +1,14 @@
 # Current handoff
 
+## Exercise the binding CLI with two distinct reviewed uses
+
+The official embedded engineering fixture now passes the exact CLI-written
+binding report into bound-component preparation, reviewed V3 admission, and
+source-bound V4 graph construction. It checks the binding and history
+manifest pins and verifies that the duty and permission cite distinct
+source occurrences under one governing definition. Lean preservation is
+prepared only. The fixture carries no statutory or training authority.
+
 ## Carry a reviewed source history into signed candidate bindings
 
 The official review CLI now takes the retained history report, the original
