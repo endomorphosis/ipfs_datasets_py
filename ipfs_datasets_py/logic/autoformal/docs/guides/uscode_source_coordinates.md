@@ -1749,6 +1749,82 @@ earlier representation-flagged result and stays on hold. Do not
 add this diagnostic to the seven indexes, treat a round trip as
 review, or derive a proof reward from it.
 
+## Follow a printed topic reference without assigning legal effect
+
+[Topic.lean](../../lean/IPFSLogic/USCode/Topic.lean) reads one
+direction of the form `For …, see section ….` The topic stays opaque.
+A successful reading records the section number, up to eight
+ordered subdivisions and one of three scopes. The scope can be
+unstated, `of this title`, or a named title with its exact capitalization
+and optional code name. Reversing a term reconstructs the complete
+normalized sentence. The `fields_exact` theorem requires agreement
+on all four fields, even if two labels point to the same address.
+
+Try this fictional example in the Lean package root. Choose unused
+file names for the example.
+
+```sh
+lake build IPFSLogic.USCode.Topic
+printf '%s' 'For fees, see section 27(a)(1) of this title.' > notice.bin
+lake env lean --run Tools/InspectTopics.lean scan notice.bin terms.bin
+lake env lean --run Tools/InspectTopics.lean invert terms.bin recovered.bin
+cmp notice.bin recovered.bin
+printf '%b' 'demo\t2\t37\t0\t9\texplicit\tabsent\t-\t-\t-\t-\t/us/usc/t9/s27/a/1\tFor fees, see section 27(a)(1) of this title.\t1\tdemo\t/us/usc/t9/s27/a/1\t2\t103' > lookup.bin
+lake env lean --run Tools/InspectTopics.lean lookup lookup.bin result.bin
+printf '%b' 'single\t/us/usc/t9/s27/a/1\t2\t103' | cmp - result.bin
+```
+
+Separate records with NUL bytes and fields with tabs. There is no
+trailing delimiter. A scan emits a `See1` term or `-` for each record.
+Only terms can be inverted. The command accepts up to 40,000
+nonempty records in 4 MiB of UTF-8, with an output limit of 8 MiB.
+Use fresh output paths.
+
+| Lookup fields in order | Meaning |
+| --- | --- |
+| Edition, member, block, byte offset, title | Identity and position of the passage |
+| Policy | `explicit` holds bare sections. `local` assumes the source title for them. |
+| Mark, start, end, words, target | For `link`, give a half-open byte span within the passage, exact label and XML target. For `absent` or `uncertain` use four `-` fields. |
+| Proposed path, sentence, count | Full case-sensitive identifier, original normalized text, then number of rows from 0 through 64 |
+| Edition, identifier, member, node | Repeat for every supplied directory row, including duplicates. |
+
+A link must cover the whole citation label or end exactly after the
+printed title number when the code name follows. Every subdivision
+must be present in the same order. A conflicting or uncertain link
+produces `hold`. Given an accepted proposal, `absent`, `single` and
+`multiple` describe the supplied directory. An ancestor is never
+substituted. The caller must obtain the page, all overlapping marks
+and the complete bucket from the same pinned inventory. The tool
+cannot detect an omitted directory row or an invented page by itself.
+
+The `justification` theorem connects one Datalog step to the
+corresponding Frame Logic field. For the checked proposal and its
+directory, the site and topic must match and the candidate must
+occur at that exact edition and key. A unique destination establishes
+an address only. Review of the topic, governing edition and meaning
+of the target remains separate.
+
+### Check the address assumptions
+
+In the [119-102 XML](https://uscode.house.gov/download/119-102.html),
+738 lexical pieces started with `For ` and contained `, see `.
+The reader accepted 532 and a separate term-only inversion reproduced
+all 532 normalized passages. Of the 518 previously open pieces in
+this selection, 366 were read and 152 were outside the grammar.
+Another 166 readings overlapped earlier indexes.
+
+| Policy | Single destination | Absent | Held |
+| --- | ---: | ---: | ---: |
+| Explicit title only | 105 | 2 | 425 |
+| Assume the same title for bare references | 528 | 2 | 2 |
+
+Of the 105 explicit matches, 63 came from the earlier open list.
+The additional 423 local matches depend on the title assumption.
+Two uncertain overlaps remained held. Neither
+`/us/usc/t28/s2411/a` nor `/us/usc/t42/s1395u/b/3/B/ii/III`
+had an exact entry in this index. These are lookup results for this
+release. Do not use them as labels for legal correctness.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
