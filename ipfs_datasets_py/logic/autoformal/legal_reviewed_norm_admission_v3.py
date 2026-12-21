@@ -132,8 +132,8 @@ def _reviewed_units(body, source_inputs, relational_inputs):
             source._occurrence_shape(unit["occurrence"]), parent, extracted_text)
         source_uses.add(unit, version, occurrence)
         if unit["kind"] == "definition":
-            _need(parent["edition"] == body["governing_context"]["governing_edition"],
-                  "governing definition source edition differs from the declared governing edition")
+            legacy._require_reviewed_governing_definition_edition(
+                parent, body["governing_context"]["governing_edition"])
         ir_inputs = relational_inputs[identity]
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = _validate_relational(relational, unit["relational_profile"], ir_inputs,

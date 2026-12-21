@@ -192,6 +192,28 @@ def test_weighted_exact_assignment_score_matches_existing_pilot() -> None:
     assert changed["semantic_loss"] == 0.45
 
 
+def test_facet_survival_counts_the_dropped_reference_rule() -> None:
+    retained = _rule()
+    dropped = _rule(
+        modality="P", actor="court", action="review", object="order",
+        conditions=("emergency",), exceptions=(), temporal=(),
+    )
+    reference = _ir(retained, dropped)
+    comparison = compare_semantic_ir(reference, _ir(retained))
+
+    assert comparison["reference_rule_count"] == 2
+    assert comparison["matched_rule_count"] == comparison["missing_rule_count"] == 1
+    assert comparison["semantic_score"] == 0.5
+    assert comparison["facet_survival"] == dict.fromkeys(
+        ("modality", "conditions", "exceptions", "temporal"), 0.5,
+    )
+
+    complete = compare_semantic_ir(reference, reference)
+    assert complete["facet_survival"] == dict.fromkeys(comparison["facet_survival"], 1.0)
+    empty = compare_semantic_ir(reference, CanonicalRuleIR(()))
+    assert empty["facet_survival"] == dict.fromkeys(comparison["facet_survival"], 0.0)
+
+
 def test_maximum_weight_assignment_avoids_greedy_local_optimum() -> None:
     assignment = maximum_weight_assignment([[0.90, 0.80], [0.85, 0.0]])
 

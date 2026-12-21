@@ -971,6 +971,20 @@ def _reviewed_identity_blockers(body, policy, reviews, manifest):
     return []
 
 
+def _require_reviewed_governing_definition_edition(version, governing_edition):
+    _need(version["edition"] == governing_edition,
+          "governing definition source edition differs from the declared governing edition")
+    provision = version["provision_id"]
+    # Reconcile two explicit year labels. Release or comparison labels do
+    # not establish an edition equivalence and remain exactly as declared.
+    if not provision.startswith("usc:") or re.fullmatch(r"[0-9]{4}", governing_edition) is None:
+        return
+    provision_edition = uscode_identity.parse_legal_id(provision, strict_qualifiers=True).edition
+    if provision_edition is not None and re.fullmatch(r"[0-9]{4}", provision_edition):
+        _need(provision_edition == governing_edition,
+              "governing definition provision edition differs from its source edition")
+
+
 def _reviewed_units(body, source_inputs, relational_inputs):
     source, _, relational, _ = _reviewed_owners()
     units = body["units"]
@@ -1004,8 +1018,8 @@ def _reviewed_units(body, source_inputs, relational_inputs):
             expected_raw_sha256=raw_sha, extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
         source_uses.add(unit, version, occurrence)
         if unit["kind"] == "definition":
-            _need(version["edition"] == body["governing_context"]["governing_edition"],
-                  "governing definition source edition differs from the declared governing edition")
+            _require_reviewed_governing_definition_edition(
+                version, body["governing_context"]["governing_edition"])
         ir_inputs = relational_inputs[identity]
         _keys(ir_inputs, {"request_raw", "report", "expected_report_sha256"}, "complete relational replay inputs")
         report = relational.validate_relational_norm_v1(ir_inputs["report"], ir_inputs["request_raw"],

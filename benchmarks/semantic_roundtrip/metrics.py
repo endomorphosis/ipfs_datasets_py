@@ -205,7 +205,11 @@ def compare_semantic_ir(
     reference: CanonicalRuleIR | Mapping[str, object],
     candidate: CanonicalRuleIR | Mapping[str, object],
 ) -> dict[str, object]:
-    """Compare two IRs with the pilot's weighted exact-assignment score."""
+    """Compare two IRs with the pilot's weighted exact-assignment score.
+
+    Facet survival uses all reference rules. An unmatched reference rule
+    contributes no preserved facets.
+    """
 
     left = list(_coerce_ir(reference).rules)
     right = list(_coerce_ir(candidate).rules)
@@ -264,9 +268,9 @@ def compare_semantic_ir(
                         bool(item[f"{field[:-1] if field.endswith('s') else field}_preserved"])
                         for item in matches
                     )
-                    / len(matches)
+                    / len(left)
                 )
-                if matches
+                if left
                 else 0.0,
                 9,
             )

@@ -1,5 +1,13 @@
 # Current handoff
 
+### Governing definition editions and round-trip facet coverage
+
+Reviewed V2 and V3 admission now refuse a governing U.S. Code definition when its explicit provision year conflicts with the reviewed source year. The local fictional cases cover matching and conflicting years, unqualified identifiers, and opaque edition labels. The Title 10 release still requires independent review and a governing-edition decision.
+
+Round-trip facet survival uses every reference rule as its denominator. Dropped rules contribute zero preserved facets. The weighted semantic score and selection gates keep their existing definitions. Earlier saved observations retain their recorded values.
+
+Local qualification completed 69 admission cases and 48 round-trip cases.
+
 ### Keep physical custody through realization and retain exact reviewed examples
 
 Source-bound V2 realization constructs the project while the coordinator
