@@ -1,5 +1,31 @@
 # Current handoff
 
+## Check citations without choosing a reading
+
+[Cited conditions](guides/uscode_source_coordinates.md#preserve-a-citation-in-a-conditional-clause)
+carry each parenthesized reference through the action or test,
+the typed interpretation and the return to English. The Lean emitter
+keeps every offered reading. A separate check joins a complete
+section label and an explicit title to the exact annotated block.
+The frame and dependency theorems require independently supplied
+directory and graph evidence.
+
+The historical House 119-102 check added 720 whole blocks to the
+1,314 handled by TC1 in the 20,673-block selection. Of those 720,
+713 offered 2,038 readings and seven were left unanswered.
+The source-withheld decoder recovered 1,411 readings exactly from
+the argument fields and all 2,038 with a spelling code. Of 104
+explicit title references, 99 matched a unique destination in that
+edition. Keep ambiguous, unmarked and relative references visible.
+
+Lean 4.34.1 checked 4,923 declarations on the combined library.
+Removing the recovered sites or ignoring the evidence for a link
+broke the proofs. Neither a unique physical target nor a reversible
+formula establishes applicability. Keep these unreviewed alternatives
+out of legal training labels. The next step is to compare relative
+references with their recorded source ancestors and distinguish
+printed scope from an inferred local convention.
+
 ### Bind normative editions and isolate equivalent source coordinates
 
 Reviewed V2 and V3 admission now reconciles two explicit calendar-year

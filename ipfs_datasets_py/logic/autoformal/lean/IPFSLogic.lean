@@ -204,3 +204,5 @@ import IPFSLogic.USCode.Durations
 import IPFSLogic.USCode.Deadline
 import IPFSLogic.USCode.TimedNotice
 import IPFSLogic.USCode.Disapproval
+import IPFSLogic.USCode.CitedCondition
+import IPFSLogic.USCode.ConditionReferences

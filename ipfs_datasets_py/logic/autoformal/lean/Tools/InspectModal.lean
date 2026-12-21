@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.CitedCondition
 import IPFSLogic.USCode.ConditionRecovery
 import IPFSLogic.USCode.ConditionNames
 import IPFSLogic.USCode.Modal
@@ -79,31 +80,48 @@ private def offer (c : Clause) (v : View) : Option Text := do
   let row := write p
   if row.contains 31 || parse row != some p then none else some row
 
-def projectAll (s : Text) : Option Text := do
-  let c ← forward s
+private def profiles (c : Clause) : Option Text := do
   let views := readings c
   if views.isEmpty then return w "open/noReading"
   return List.intercalate [31] (← views.mapM (offer c))
+
+def projectAll (s : Text) : Option Text := forward s >>= profiles
+
+private def location (z : Cited.Site) : Text :=
+  let field := match z.side with | .action => "action" | .test => "test"
+  List.intercalate [9] ([w field, w (toString z.index), z.value.kind, z.value.stem] ++ z.value.steps)
+
+/-- The wire reserves record separators. Only source bytes validated
+    by the selected sentence parser can enter the grouping below. -/
+def cited (s : Text) : Option Text := do
+  let c ← Cited.parse s
+  let addresses := List.intercalate [31] ((Cited.sites c).map location)
+  let style := w (toString (Recovery.code (Recovery.style c)))
+  return List.intercalate [30] [Cited.write c, addresses, style, ← profiles c]
 
 def spelling (s : Text) : Option Text := do
   let c ← forward s
   if (readings c).isEmpty then return w "open/noReading"
   return w (toString (Recovery.code (Recovery.style c)))
 
-def normalize (s : Text) : Option Text := do
+def normalizeWith (parser : Text → Option Clause) (s : Text) : Option Text := do
   let p ← parse s
-  let c ← Recovery.canonical p
+  let c ← Recovery.proposeWith parser p (Recovery.preferred p)
   return render c
 
-def restore (line : String) : Option Text := do
+def normalize := normalizeWith forward
+
+def restoreWith (parser : Text → Option Clause) (line : String) : Option Text := do
   let [value,row] := line.splitOn "\x1f" | none
   guard (value.utf8ByteSize ≤ 3)
   let n ← value.toNat?
   guard (toString n == value)
   let m ← Recovery.decodeStyle n
   let p ← parse (w row)
-  let c ← Recovery.propose p m
+  let c ← Recovery.proposeWith parser p m
   return render c
+
+def restore := restoreWith forward
 
 end ConditionalProfile
 
@@ -113,7 +131,8 @@ namespace ControlledModal
 open TrailingCondition.Controlled TrailingCondition.Controlled.Terms
 open TrailingCondition.Controlled.Exercise
 
-def modes := ["condition-rule","condition-expanded","condition-inverse","condition-answer",
+def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-original",
+              "condition-rule","condition-expanded","condition-inverse","condition-answer",
               "condition-read-answer","condition-grade","condition-prices","condition-trials",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original"]
@@ -168,6 +187,10 @@ private def price (line : String) (costsOnly : Bool) : IO (Nat × Text × Text) 
 
 private def one (mode : String) (s : Text) : IO Text := do
   let value ← match mode with
+    | "cited" => pure ((TrailingCondition.Cited.parse s).map TrailingCondition.Cited.write)
+    | "cited-analysis" => pure (ConditionalProfile.cited s)
+    | "cited-inverse" => pure (TrailingCondition.Cited.inverse s)
+    | "cited-normal" => pure (ConditionalProfile.normalizeWith TrailingCondition.Cited.parse s)
     | "condition-profile" => pure (ConditionalProfile.projectAll s)
     | "condition-style" => pure (ConditionalProfile.spelling s)
     | "profile-text" => pure (ConditionalProfile.normalize s)
@@ -196,7 +219,8 @@ def batch (mode path dest : String) : IO Unit := do
   let mut previous := 0
   let mut sources : List Text := []
   let mut output := ByteArray.empty
-  let bound := if mode == "profile-original" || mode == "profile-text" then 4352 else 4096
+  let bound := if ["profile-original","profile-text","cited-normal","cited-inverse",
+    "cited-original"].contains mode then 4352 else 4096
   for line in lines do
     unless !line.isEmpty && line.utf8ByteSize ≤ bound do throw (IO.userError "record")
     let value ← if prices then do
@@ -205,6 +229,8 @@ def batch (mode path dest : String) : IO Unit := do
       previous := n
       sources := x :: sources
       pure t
+    else if mode == "cited-original" then
+      pure ((ConditionalProfile.restoreWith TrailingCondition.Cited.parse line).getD (w "open/condition"))
     else if mode == "profile-original" then
       pure ((ConditionalProfile.restore line).getD (w "open/condition"))
     else if mode == "name-check" then do

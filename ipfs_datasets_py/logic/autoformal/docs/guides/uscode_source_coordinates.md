@@ -367,6 +367,102 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Preserve a citation in a conditional clause
+
+Use `IPFSLogic/USCode/CitedCondition.lean` when a trailing condition has
+a parenthesized reference in its action or test. For example, compare these sentences.
+
+```text
+Each clerk shall act under section 9(b)(2) of this title if rain falls.
+The agent may act if section 9(b)(2) of this title applies.
+```
+
+The first occurrence starts at word 2 of the action. The second starts at
+word 0 of the test. Both addresses carry the four fields `section`, `9`,
+`b` and `2`. Moving the reference or changing a step changes the evidence.
+Keep the context and the passage locator with each occurrence.
+
+From the built library, use
+`lake env lean --run Tools/InspectModal.lean MODE INPUT OUTPUT`.
+Use new output paths and NUL separators between UTF-8 records, with no
+trailing delimiter. A sentence is limited to 4,096 bytes.
+
+| Mode | Input | Result |
+| --- | --- | --- |
+| `cited` | One sentence | A TC2 record with the [trailing condition](#recover-english-from-a-relational-reading) fields |
+| `cited-inverse` | TC2 record | Exact sentence |
+| `cited-analysis` | One sentence | TC2 record, sites, spelling code and CP1 alternatives separated by byte 30 |
+| `cited-normal` | One CP1 alternative | English with canonical spelling |
+| `cited-original` | Decimal spelling code, byte 31 and one CP1 alternative | English with the supplied spelling |
+
+Byte 31 separates sites and separates alternative profiles within the last
+field. Each site gives the action or test, zero-based word index, kind,
+section stem and ordered steps separated by tabs. A relative designation
+such as `paragraph (2)` leaves the stem empty. Bare parentheticals,
+unbalanced addresses and unlabelled continuations stay open. Keep
+`open/condition` and `open/noReading` in the counts. The old `condition`
+mode continues to use TC1.
+
+Generate a Lean file with `lake env lean --run Tools/EmitModal.lean cited-conditions
+SENTENCES TERMS RANKS Cases.lean`. Supply aligned NUL-separated sentences
+and TC2 records, and one distinct natural number per line in RANKS.
+Run `lake env lean Cases.lean` on the result. The command checks both
+directions before writing. The file repeats the parser checks, records
+every alternative as a temporal deontic sentence and a relational
+first-order formula, and checks their interpretation under the supplied
+model. The reconstruction theorem takes the selected reading, the parser
+equation and a spelling code. No theorem asserts that a cited condition
+is true or that one reading governs.
+
+### Check the printed target
+
+`lake env lean --run Tools/InspectTopics.lean conditional INPUT OUTPUT` checks one proposed
+section link per row. Use the same record separators as above and tabs
+between the fields. Provide the edition, member number, block ordinal,
+home title number, entire normalized block, `action` or `test`, word index,
+scope, destination title number, exact locator, number of annotations and
+number of directory rows. The scope field is `current` for “of this title”
+or the printed `title` or `Title` for a numbered title.
+
+Append five fields per annotation with `link`, start byte, exclusive end
+byte, complete printed label including title scope, and locator. Use
+`uncertain` and four `-` fields for an unplaced annotation. Then append
+four fields per matching directory entry with edition, locator, member
+number and node ordinal. Supply every occurrence and keep duplicate rows.
+For the first example a reference spanning bytes [27, 56) in home title 3
+requires locator `/us/usc/t3/s9/b/2`.
+
+The checker distinguishes `hold`, `absent`, `single` and `multiple`.
+It requires an exact annotation, source position and address. A scalar
+frame slot and unique destination follow under the assumption that the
+directory faithfully indexes this edition. Datalog identifies clauses to
+revisit when an indexed target changes, given the occurrence-to-graph
+mapping. Independent evidence is still needed for edition, legal effect,
+applicability and meaning.
+
+### Historical House passage check
+
+In the 20,673 selected whole blocks of House release 119-102, the
+existing 1,314 TC1 results were unchanged. TC2 added 720 occurrences
+with 873 parenthesized designations in the action or test. All 720
+returned exactly from TC2. Of these, 713 offered 2,038 readings and
+seven offered none. The counts include repeated text.
+
+| Input to the inverse | Exact returns | Blocks with any exact reading | Blocks with every reading exact |
+| --- | ---: | ---: | ---: |
+| CP1 | 1,411 / 2,038 | 606 / 720 | 492 / 720 |
+| CP1 and spelling code | 2,038 / 2,038 | 713 / 720 | 713 / 720 |
+
+The normalized returns required 3,359 edits over 520,707 reference
+characters. These measurements use literal phrases recovered from typed
+arguments. They measure the codec, with no learned decoder in this check.
+
+Only 104 designations had the explicit section and title scope for this
+lookup. Of those, 99 occurrences in 91 blocks matched 89 distinct targets.
+Four annotations were uncertain and one was missing. The remaining 718
+relative designations and 51 other section forms need more context. No
+statutory interpretation or training label follows from this result.
+
 ## Recover English from a relational reading
 
 `IPFSLogic/USCode/ConditionRecovery.lean` extracts the subject, action, test and leading context from predicate arguments in the relational first-order translation. Formula structure supplies the modality, test direction, placement and coverage polarity. A quantified subject must bind both the action and its test. A named subject must agree in the two occurrences. The decoder rejects incompatible fields.

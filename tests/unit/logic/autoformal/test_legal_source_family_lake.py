@@ -4211,7 +4211,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 4866 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 4923 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4269,6 +4269,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/CitedCondition", "return (render x,sites x,sortRule x p.view)", "return (render x,[],sortRule x p.view)"),
+    ("USCode/ConditionReferences", "if Bound a then resolve idx a.query else .unsupported", "if Aligned a.clause a.site then resolve idx a.query else .unsupported"),
     ("USCode/ConditionRecovery", "| .testAt c => [.test (argument (xs _ .here)) c.test]", "| .testAt c => [.test (argument (xs _ .here)) c.stem.actor]"),
     ("USCode/ConditionRecovery", "| .covers c => [.action (argument (xs _ .here)) c.stem.actionPhrase]", "| .covers c => [.action (argument (xs _ .here)) c.test]"),
     ("USCode/ConditionComparison", "| .exception => .unless", "| .exception => .ifTrue"),
@@ -4591,7 +4593,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == set(files) | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 4866
+    assert len(verified) == len(set(verified)) >= 4923
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5367,3 +5369,33 @@ def test_lean_logic_library_checks_reference_recovery_and_clock_policies():
         assert text.splitlines().count("import IPFSLogic.USCode." + owner) == 1
         assert "def main " in text
         assert all(f'action == "{verb}"' in text for verb in verbs)
+
+
+def test_lean_logic_library_separates_cited_conditions_and_scope():
+    files = gate.lean_logic_sources()
+    modules = files["IPFSLogic.lean"].splitlines()
+    checks = files["Tests/Axioms.lean"].splitlines()
+    space = "IPFSLogic.USCode.TrailingCondition"
+    for module in ("CitedCondition", "ConditionReferences"):
+        name = f"IPFSLogic.USCode.{module}"
+        assert modules.count(f"import {name}") == 1
+        assert f"IPFSLogic/USCode/{module}.lean" in files
+    for suffix in ("plain", "splitPayload", "Recovery.proposeExact", "Cited.printed",
+                   "Cited.complete", "Cited.same_sites", "Cited.move_or_change", "Cited.statement_at",
+                   "Cited.ReferenceUse.linked", "Cited.ReferenceUse.grounded",
+                   "Cited.ReferenceUse.dependency", "Cited.ReferenceUse.revisit"):
+        assert checks.count(f"#print axioms {space}.{suffix}") == 1
+
+    lean = Path(gate.__file__).parent / "lean"
+    client = (lean / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    for mode in ("cited", "cited-analysis", "cited-inverse", "cited-normal", "cited-original"):
+        assert client.count(f'"{mode}"') >= 2
+    refs = (lean / "Tools/InspectTopics.lean").read_text(encoding="utf-8")
+    assert 'links Conditional.onBlock' in refs and "ReferenceUse.lookup" in refs
+    emitter = (lean / "Tools/EmitModal.lean").read_text(encoding="utf-8")
+    assert 'some "cited-conditions"' in emitter and "Cited.reconstruct " in emitter
+    assert 'some "conditions"' in emitter and "TrailingCondition.readTerm" in emitter
+    controls = (lean / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert controls.count("#print axioms IPFSLogic.Tests.CitationCases.textSitesAndFormula") == 1
+    assert "answer [ref] [entry,entry] == .multiple dst dst []" in controls
+    assert "answer [ref,ref] [entry] == .unsupported" in controls

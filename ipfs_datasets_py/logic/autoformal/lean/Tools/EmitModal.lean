@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.CitedCondition
 import IPFSLogic.USCode.ConditionTraining
 import IPFSLogic.USCode.RuleBridge
 import IPFSLogic.USCode.ConditionScope
@@ -164,10 +165,12 @@ private def layout (c : TrailingCondition.Clause) (s t : Text) : IO (String × S
 /-- Recompute both parser directions here and in the generated Lean file.
     The kernel certifies the layout, options, two-way parser equivalence
     and consequences of parsing. The flat byte and parse checks use #guard. -/
-private def conditional (id : String) (s t : Text) : IO (String × List String) := do
-  let some c := TrailingCondition.readTerm t | throw (IO.userError "condition term")
-  unless TrailingCondition.forward s == some c && TrailingCondition.inverse t == some s do
-    throw (IO.userError "condition pair")
+private def conditional (id : String) (s t : Text) (cited : Bool) : IO (String × List String) := do
+  let decoded := if cited then TrailingCondition.Cited.read t else TrailingCondition.readTerm t
+  let some c := decoded | throw (IO.userError "condition term")
+  let parsed := if cited then TrailingCondition.Cited.parse s else TrailingCondition.forward s
+  let text := if cited then TrailingCondition.Cited.inverse t else TrailingCondition.inverse t
+  unless parsed == some c && text == some s do throw (IO.userError "condition pair")
   let rows := TrailingCondition.readings c
   let rhs := "[" ++ String.intercalate ", " (rows.map viewName) ++ "]"
   let data := "⟨" ++ (← packet c.stem) ++ ", " ++ toString c.comma ++ ", " ++
@@ -184,22 +187,42 @@ private def conditional (id : String) (s t : Text) : IO (String × List String) 
   let decode := "recoveries_" ++ id
   let matchTerm := "paired_" ++ id
   let (spell,term) ← layout c s t
+  let reader := if cited then "Cited.read " else "readTerm "
+  let parser := if cited then "Cited.parse " else "forward "
+  let writer := if cited then "Cited.write " else "encode "
+  let decoder := if cited then "Cited.inverse " else "inverse "
+  let conversion := if cited then
+    "  ⟨fun h => (Cited.fromSource h).2.2.1, fun h => (Cited.fromCode h).1⟩\n"
+    else "  ⟨fun h => (fromText h).2.1, fun h => (fromTerm h).1⟩\n"
+  let roundtrip := if cited then " := (Cited.fromSource (" ++ matchTerm ++ ".mpr h)).2.2.2\n"
+    else " := (fromText (" ++ matchTerm ++ ".mpr h)).2.2\n"
+  let aligns := "addresses_" ++ id
+  let exactText := "recovered_" ++ id
+  let audits := if cited then [aligns,exactText] else []
+  let cits := if !cited then "" else
+    "theorem " ++ aligns ++ " (h : Cited.read " ++ code ++ " = some " ++ id ++ ") :\n" ++
+    "    ∀ a ∈ Cited.sites " ++ id ++ ", Cited.Aligned " ++ id ++ " a :=\n" ++
+    "  fun _ m => Cited.printed (" ++ matchTerm ++ ".mpr h) m\n" ++
+    "theorem " ++ exactText ++ " (h : Cited.read " ++ code ++ " = some " ++ id ++ ")\n" ++
+    "    (v : View) (m : v ∈ readings " ++ id ++ ") :\n" ++
+    "    Cited.reconstruct (Recovery.project (sortRule " ++ id ++ " v)) " ++
+    toString (TrailingCondition.Recovery.code (TrailingCondition.Recovery.style c)) ++
+    " = some (" ++ raw ++ ", Cited.sites " ++ id ++ ", sortRule " ++ id ++ " v) :=\n" ++
+    "  (Cited.complete (" ++ matchTerm ++ ".mpr h) m).2\n"
   let decl := "\ndef " ++ id ++ " : Clause := " ++ data ++ "\n" ++
     "def " ++ raw ++ " : Text := " ++ spell ++ "\n" ++
     "def " ++ code ++ " : Text := " ++ term ++ "\n" ++
     "#guard " ++ raw ++ " == " ++ (← quoted s) ++ "\n" ++
     "#guard " ++ code ++ " == " ++ (← quoted t) ++ "\n" ++
-    "#guard forward " ++ raw ++ " == some " ++ id ++ "\n" ++
-    "#guard readTerm " ++ code ++ " == some " ++ id ++ "\n" ++
+    "#guard " ++ parser ++ raw ++ " == some " ++ id ++ "\n" ++
+    "#guard " ++ reader ++ code ++ " == some " ++ id ++ "\n" ++
     "theorem " ++ src ++ " : render " ++ id ++ " = " ++ raw ++ " := rfl\n" ++
-    "theorem " ++ wire ++ " : encode " ++ id ++ " = " ++ code ++ " := rfl\n" ++
+    "theorem " ++ wire ++ " : " ++ writer ++ id ++ " = " ++ code ++ " := rfl\n" ++
     "theorem " ++ modes ++ " : readings " ++ id ++ " = " ++ rhs ++ " := by decide +kernel\n" ++
-    "theorem " ++ matchTerm ++ " : forward " ++ raw ++ " = some " ++ id ++
-    " ↔ readTerm " ++ code ++ " = some " ++ id ++ " :=\n" ++
-    "  ⟨fun h => (fromText h).2.1, fun h => (fromTerm h).1⟩\n" ++
-    "theorem " ++ back ++ " (h : readTerm " ++ code ++ " = some " ++ id ++
-    ") : inverse " ++ code ++ " = some " ++ raw ++
-      " := (fromText (" ++ matchTerm ++ ".mpr h)).2.2\n" ++
+    "theorem " ++ matchTerm ++ " : " ++ parser ++ raw ++ " = some " ++ id ++
+    " ↔ " ++ reader ++ code ++ " = some " ++ id ++ " :=\n" ++ conversion ++
+    "theorem " ++ back ++ " (h : " ++ reader ++ code ++ " = some " ++ id ++
+    ") : " ++ decoder ++ code ++ " = some " ++ raw ++ roundtrip ++ cits ++
     "def " ++ forms ++ " : List (TDFOL.Sentence language) := (readings " ++ id ++
       ").map (statement " ++ id ++ ")\n" ++
     "def " ++ relational ++ " : List Relational := (readings " ++ id ++
@@ -221,7 +244,7 @@ private def conditional (id : String) (s t : Text) : IO (String × List String) 
     "    (DCEC.denotes (TDFOL.extensionForProof (model e)) TDFOL.empty\n" ++
     "      (DCEC.embed (statement " ++ id ++ " v)) u n ↔ meaning e " ++ id ++ " v u n) :=\n" ++
     "  ⟨ReadingIndex.map_image.mpr ⟨v,h,rfl⟩, (DCEC.semantics _ _ _ u n).trans (toSorted e " ++ id ++ " v u n)⟩\n")
-  return (decl, [id,raw,code,src,wire,modes,matchTerm,back,forms,relational,decode,law])
+  return (decl, [id,raw,code,src,wire,modes,matchTerm,back,forms,relational,decode,law] ++ audits)
 
 private def readRows (path : String) : IO (List Text) := do
   let some data := String.fromUTF8? (← IO.FS.readBinFile path) |
@@ -337,7 +360,8 @@ def main (args : List String) : IO Unit := do
   if let [kind,path,dest] := args then
     if kind == "condition-exercises" || kind == "condition-attempts" then
       return ← ConditionalExercise.build (kind == "condition-exercises") path dest
-  let guards := args.length == 5 && args.head? == some "conditions"
+  let cited := args.length == 5 && args.head? == some "cited-conditions"
+  let guards := cited || (args.length == 5 && args.head? == some "conditions")
   let [src, terms, order, dest] := (if guards then args.drop 1 else args) |
     throw (IO.userError "sentences terms ranks output")
   let sentences ← readRows src
@@ -347,13 +371,14 @@ def main (args : List String) : IO Unit := do
     throw (IO.userError "count")
   let mut seen : List Nat := []
   let prefixName := if guards then conditionNS else ns
-  let mut blocks := #[if guards then conditionHeader else header]
+  let extra := if cited then "import IPFSLogic.USCode.CitedCondition\n" else ""
+  let mut blocks := #[extra ++ (if guards then conditionHeader else header)]
   let mut audit := #["\nend " ++ prefixName ++ "\n\n"]
   for k in keys, s in sentences, t in codes do
     let some n := k.toNat? | throw (IO.userError "rank")
     if k != toString n || seen.contains n then throw (IO.userError "duplicate or invalid rank")
     seen := n :: seen
-    let (decl,names) ← if guards then conditional ("c" ++ k) s t else one ("m" ++ k) s t
+    let (decl,names) ← if guards then conditional ("c" ++ k) s t cited else one ("m" ++ k) s t
     blocks := blocks.push decl
     for name in names do
       audit := audit.push ("#print axioms " ++ prefixName ++ "." ++ name ++ "\n")

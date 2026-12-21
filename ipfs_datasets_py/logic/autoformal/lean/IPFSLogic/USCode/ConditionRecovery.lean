@@ -279,12 +279,10 @@ def wording (p : Profile) (m : Style) : Text :=
   let head : Modal.Packet := ⟨[],p.ctx,m.binder,p.who,m.op,m.negative,false,p.action⟩
   render ⟨head,m.comma,cue,p.test⟩
 
-theorem recover_text {s : Text} {c : Clause} {v : View}
-    (h : forward s = some c) (m : v ∈ readings c) :
-    wording (profile c v) (style c) = s := by
-  refine Eq.trans ?_ (fromText h).1
+theorem spells {c : Clause} {v : View}
+    (u : c.stem.interrupted = false) (m : v ∈ readings c) :
+    wording (profile c v) (style c) = render c := by
   have pc := on_list c v m
-  have u := contiguous h
   unfold wording profile style
   rw [pc]
   unfold Modal.Packet.actionPhrase
@@ -294,6 +292,11 @@ theorem recover_text {s : Text} {c : Clause} {v : View}
   rw [u]
   unfold Modal.context
   cases c.cue <;> rfl
+
+theorem recover_text {s : Text} {c : Clause} {v : View}
+    (h : forward s = some c) (m : v ∈ readings c) :
+    wording (profile c v) (style c) = s :=
+  (spells (contiguous h) m).trans (fromText h).1
 
 def offered (v : View) : List View → Bool
   | [] => false
@@ -320,19 +323,21 @@ theorem offered_iff (v : View) (xs : List View) : offered v xs = true ↔ v ∈ 
 /-- Only accept a spelling whose parse offers the requested reading.
     Compare the extracted roles and cue placement, including the kind of
     subject. This permits a second spelling of the same profile. -/
-def propose (p : Profile) (m : Style) : Option Clause := do
-  let c ← forward (wording p m)
+def proposeWith (parser : Text → Option Clause) (p : Profile) (m : Style) : Option Clause := do
+  let c ← parser (wording p m)
   if offered p.view (readings c) = true ∧ profile c p.view = p ∧ style c = m then some c else none
+
+def propose := proposeWith forward
 
 def rebuild (a : Projection) (m : Style) : Option Clause := do
   let p ← interpret a
   propose p m
 
-theorem returned {p : Profile} {m : Style} {c : Clause} (h : propose p m = some c) :
-    forward (wording p m) = some c ∧ p.view ∈ readings c ∧
+theorem returnedWith {parser : Text → Option Clause} {p : Profile} {m : Style} {c : Clause} (h : proposeWith parser p m = some c) :
+    parser (wording p m) = some c ∧ p.view ∈ readings c ∧
     profile c p.view = p ∧ style c = m := by
-  unfold propose at h
-  cases hs : forward (wording p m) with
+  unfold proposeWith at h
+  cases hs : parser (wording p m) with
   | none => rw [hs] at h; cases h
   | some b =>
     rw [hs] at h
@@ -343,15 +348,26 @@ theorem returned {p : Profile} {m : Style} {c : Clause} (h : propose p m = some 
       exact ⟨rfl,(offered_iff _ _).mp valid.1,valid.2⟩
     · cases h
 
+theorem returned {p : Profile} {m : Style} {c : Clause} (h : propose p m = some c) :
+    forward (wording p m) = some c ∧ p.view ∈ readings c ∧
+    profile c p.view = p ∧ style c = m :=
+  returnedWith h
+
+theorem proposeExact {parser : Text → Option Clause} {s : Text} {c : Clause} {v : View}
+    (h : parser s = some c) (rend : render c = s)
+    (u : c.stem.interrupted = false) (m : v ∈ readings c) :
+    proposeWith parser (profile c v) (style c) = some c := by
+  unfold proposeWith
+  rw [spells u m,rend,h]
+  exact ite_eq_left ⟨(offered_iff _ _).mpr m,rfl,rfl⟩
+
 theorem reconstruct {s : Text} {c : Clause} {v : View}
     (h : forward s = some c) (m : v ∈ readings c) :
     rebuild (project (sortRule c v)) (style c) = some c := by
   unfold rebuild
   rw [recover]
   dsimp only [Option.bind_eq_bind, Option.bind_some]
-  unfold propose
-  rw [recover_text h m,h]
-  exact ite_eq_left ⟨(offered_iff _ _).mpr m,rfl,rfl⟩
+  exact proposeExact h (fromText h).1 (contiguous h) m
 
 theorem exact_recovery {s : Text} {c : Clause} {v : View}
     (h : forward s = some c) (m : v ∈ readings c) :

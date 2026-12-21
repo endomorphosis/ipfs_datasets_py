@@ -57,7 +57,7 @@ private def start (s : Text) : Bool :=
   listed (lower s) ["if","unless","only","provided","provided,","except","until",
     "whenever","when","otherwise","while","whether","subject","notwithstanding"]
 
-private def plain (s : Text) : Bool :=
+def plain (s : Text) : Bool :=
   !s.isEmpty && s.all alnum && !start s
 
 private def headCue (xs : List Text) : Option (Cue × List Text) := do
@@ -74,8 +74,7 @@ private def headCue (xs : List Text) : Option (Cue × List Text) := do
 /-- Decline empty action or test phrases, stacked conditions, "as if", "even if" and
     continuations such as "if any". No coordination is distributed.
     The selected profile treats a trailing test as a single phrase. -/
-def separate (p : Modal.Packet) : Option Clause := do
-  need (!p.interrupted)
+def splitPayload (phrase : List Text → Bool) (p : Modal.Packet) : Option Clause := do
   let terms := p.payload.splitOn 32
   let action := terms.takeWhile (fun w => !start w)
   let (cue,guardWords) ← headCue (terms.drop action.length)
@@ -84,11 +83,15 @@ def separate (p : Modal.Packet) : Option Clause := do
   let endWord := if punct then last.dropLast else last
   let act := action.dropLast ++ [endWord]
   let first ← guardWords.head?
-  need (act.all plain && guardWords.all plain && 2 ≤ guardWords.length)
+  need (phrase act && phrase guardWords && 2 ≤ guardWords.length)
   need (!listed (lower endWord) ["as","even","and","or","but","then","except","else",
     "that","is","are","be","to","of","by","for","from","no","not","so"])
   need (!listed (lower first) ["and","or","but","nor","then"])
   return ⟨{p with payload := words act}, punct, cue, words guardWords⟩
+
+def separate (p : Modal.Packet) : Option Clause := do
+  need (!p.interrupted)
+  splitPayload (fun xs => xs.all plain) p
 
 def analyze (s : Text) : Option Clause := do
   let p ← Modal.forward s

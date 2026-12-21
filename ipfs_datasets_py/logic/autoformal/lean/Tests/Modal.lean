@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.ConditionReferences
 import IPFSLogic.USCode.ConditionComparison
 import IPFSLogic.USCode.ConditionNames
 import IPFSLogic.USCode.RuleWitness
@@ -382,3 +383,71 @@ theorem textAndFormula {s : Text} {c : Clause} {v : View} (h : forward s = some 
 end IPFSLogic.Tests.RecoveryCases
 
 #print axioms IPFSLogic.Tests.RecoveryCases.textAndFormula
+
+namespace IPFSLogic.Tests.CitationCases
+open USCode USCode.Surface USCode.TrailingCondition
+open USCode.TrailingCondition.Cited USCode.TrailingCondition.Cited.ReferenceUse
+
+private def source := w "Each clerk shall act under section 9(b)(2) of this title if rain falls."
+private def other := w "The agent may act if section 9(b)(2) of this title applies."
+private def idText := "/us/usc/t3/s9/b/2"
+private def addr : Address := ⟨w "section",w "9",[w "b",w "2"]⟩
+private def label := w "section 9(b)(2) of this title"
+private def ref : Topic.Mark := .printed 27 56 label (w idText)
+private def dst : Reference.Place := ⟨2,5⟩
+private def entry : Topic.Row := ⟨"rev",idText,dst⟩
+
+#guard (forward source).isNone
+#guard (Cited.parse source).map sites == some [⟨.action,2,addr⟩]
+#guard (Cited.parse other).map sites == some [⟨.test,0,addr⟩]
+#guard (Cited.parse source >>= fun c => Cited.inverse (write c)) == some source
+#guard (Cited.parse other >>= fun c => Cited.inverse (write c)) == some other
+#guard (Cited.parse source >>= fun c => Cited.inverse (encode c)).isNone
+#guard (Cited.parse source >>= fun c => TrailingCondition.inverse (write c)).isNone
+#guard (Cited.parse (w "The clerk must file under subsection (d) unless paragraph (2) applies.")).map
+  sites == some [⟨.action,2,⟨w "subsection",[],[w "d"]⟩⟩,⟨.test,0,⟨w "paragraph",[],[w "2"]⟩⟩]
+#guard (Cited.parse (w "The clerk shall file if eligible.")).isNone
+#guard (Cited.parse (w "The clerk shall file (later) if eligible.")).isNone
+#guard (Cited.parse (w "The clerk shall file under section (a) if eligible.")).isNone
+#guard (Cited.parse (w "The clerk shall file under section 9(a) (2) if eligible.")).isNone
+#guard (Cited.parse (w "The clerk shall file under paragraph (a) if section 9(b) or (c) applies.")).isNone
+#guard (address (w "paragraph") (w "9(a)")).isNone
+#guard (address (w "paragraph") (w "(iI)")).isNone
+#guard (address (w "paragraph") (w "()")).isNone
+#guard (address (w "paragraph") (w "(a)(")).isNone
+#guard (address (w "paragraph") (w "(1)(2)(3)(4)(5)(6)(7)(8)(9)")).isNone
+#guard (address (w "section") (w "901(b)(2)(A)(i)")).isSome
+
+private def answer (annotations : List Topic.Mark) (directory : List Topic.Row)
+    (site : Site := ⟨.action,2,addr⟩) (title : Text := w "3") (s : Text := source) :
+    Reference.Result :=
+  match Cited.parse s with
+  | none => .unsupported
+  | some c =>
+    let block : Block := ⟨"rev",⟨2,10⟩,w "3",s,annotations⟩
+    lookup (Topic.directory directory) ⟨block,c,site,.sameTitle,title,idText⟩
+
+#guard answer [ref] [entry] == .single dst
+#guard answer [ref] [] == .absent
+#guard answer [ref] [entry,entry] == .multiple dst dst []
+#guard answer [ref] [{entry with edition := "after"}] == .absent
+#guard answer [ref] [{entry with locator := "/us/usc/t3/s9/b"}] == .absent
+#guard answer [ref] [entry] (title := w "4") == .unsupported
+#guard answer [] [entry] == .unsupported
+#guard answer [ref,ref] [entry] == .unsupported
+#guard answer [.uncertain,ref] [entry] == .unsupported
+#guard answer [.printed 28 56 label (w idText)] [entry] == .unsupported
+#guard answer [ref,.printed 27 31 (w "sect") (w "other")] [entry] == .unsupported
+#guard answer [ref] [entry] ⟨.test,2,addr⟩ == .unsupported
+#guard answer [ref] [entry] ⟨.action,3,addr⟩ == .unsupported
+#guard answer [ref] [entry] ⟨.action,2,{addr with steps := [w "b", w "1"]}⟩ == .unsupported
+#guard answer [.printed 21 50 label (w idText)] [entry] ⟨.test,0,addr⟩ (s := other) == .single dst
+
+theorem textSitesAndFormula {s : Text} {c : Clause} {v : View} (h : Cited.parse s = some c)
+    (m : v ∈ readings c) :
+    reconstruct (Recovery.project (sortRule c v)) (Recovery.code (Recovery.style c)) =
+      some (s,sites c,sortRule c v) := (complete h m).2
+
+end IPFSLogic.Tests.CitationCases
+
+#print axioms IPFSLogic.Tests.CitationCases.textSitesAndFormula

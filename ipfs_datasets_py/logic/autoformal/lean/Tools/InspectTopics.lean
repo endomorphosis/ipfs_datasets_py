@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.Topic
+import IPFSLogic.USCode.ConditionReferences
 
 /- NUL separates records. Scan and inverse each take one string per
    record. For a lookup supply the page, policy, printed markup, proposed
@@ -46,18 +47,8 @@ private def checkEvidence (tag lo hi label key : String) : IO Topic.Mark := do
   if tag == "uncertain" then return .uncertain
   throw (IO.userError "evidence")
 
-private def onPage (row : String) : IO String := do
-  let version :: member :: block :: offset :: title :: basis :: tag :: lo :: hi ::
-      label :: href :: locator :: text :: count :: body := row.splitOn "\t" |
-    throw (IO.userError "page")
-  let n ← natural count
+private def parseBucket (body : List String) (n : Nat) : IO (List Topic.Row) := do
   unless n ≤ 64 && body.length == 4 * n do throw (IO.userError "roster")
-  let b ← match basis with
-    | "explicit" => pure Topic.Policy.explicit
-    | "local" => pure Topic.Policy.assumeSameTitle
-    | _ => throw (IO.userError "policy")
-  let page : Topic.Page := ⟨version,⟨← natural member,← natural block⟩,← natural offset,w title⟩
-  let port ← checkEvidence tag lo hi label href
   let mut directory := #[]
   for r in [:n] do
     let entry := (body.drop (r * 4)).take 4
@@ -65,8 +56,21 @@ private def onPage (row : String) : IO String := do
     unless !v.isEmpty && !k.isEmpty do throw (IO.userError "empty address")
     let item : Topic.Row := ⟨v,k,⟨← natural i,← natural j⟩⟩
     directory := directory.push item
+  return directory.toList
+
+private def onPage (row : String) : IO String := do
+  let version :: member :: block :: offset :: title :: basis :: tag :: lo :: hi ::
+      label :: href :: locator :: text :: count :: body := row.splitOn "\t" |
+    throw (IO.userError "page")
+  let n ← natural count
+  let b ← match basis with
+    | "explicit" => pure Topic.Policy.explicit
+    | "local" => pure Topic.Policy.assumeSameTitle
+    | _ => throw (IO.userError "policy")
+  let page : Topic.Page := ⟨version,⟨← natural member,← natural block⟩,← natural offset,w title⟩
+  let port ← checkEvidence tag lo hi label href
+  let rows ← parseBucket body n
   let some z := Topic.issue page b port locator (w text) | return "hold"
-  let rows := directory.toList
   let result := Reference.resolve (Topic.directory rows) z.query
   let program := Topic.program z rows
   let facts := Topic.facts z rows
@@ -86,9 +90,55 @@ private def onPage (row : String) : IO String := do
     | .multiple .. => "multiple"
   return String.intercalate "\t" ([status,z.locator] ++ payload.toList)
 
-private def links (xs : List String) : IO String := do
+namespace Conditional
+open TrailingCondition TrailingCondition.Cited TrailingCondition.Cited.ReferenceUse
+
+/-- Supply every annotation of the block and the complete directory
+    bucket for this edition. A relative label alone stays unresolved. -/
+def onBlock (row : String) : IO String := do
+  let version :: member :: block :: title :: text :: slot :: offset :: scope :: number ::
+    locator :: annotations :: count :: body := row.splitOn "\t" |
+    throw (IO.userError "conditional fields")
+  let n ← natural count
+  let m ← natural annotations
+  unless m ≤ 128 && n ≤ 64 && body.length == m*5+n*4 && text.utf8ByteSize ≤ 4096 do
+    throw (IO.userError "conditional bounds")
+  let side ← match slot with
+    | "action" => pure Side.action
+    | "test" => pure Side.test
+    | _ => throw (IO.userError "side")
+  let atWord ← natural offset
+  let kind ← match scope with
+    | "current" => pure Topic.Scope.sameTitle
+    | "Title" | "title" => pure (Topic.Scope.named (w number) (scope == "Title") .plain)
+    | _ => throw (IO.userError "scope")
+  let mut links := #[]
+  for r in [:m] do
+    let [tag,lo,hi,label,href] := (body.drop (5*r)).take 5 | throw (IO.userError "markup")
+    links := links.push (← checkEvidence tag lo hi label href)
+  let rows ← parseBucket (body.drop (5*m)) n
+  let src : Block := ⟨version,⟨← natural member,← natural block⟩,w title,w text,links.toList⟩
+  let some c := Cited.parse src.source | return "hold"
+  let some site := Surface.single ((sites c).filter fun s => s.side == side && s.index == atWord)
+    | return "hold"
+  let a : Use := ⟨src,c,site,kind,w number,locator⟩
+  let result := ReferenceUse.lookup (Topic.directory rows) a
+  let status := match result with
+    | .unsupported => "hold"
+    | .absent => "absent"
+    | .single _ => "single"
+    | .multiple .. => "multiple"
+  if status == "hold" then return status
+  let mut fields := #[status,toString a.start,toString a.stop,← stringOf a.label,a.href]
+  for d in result.destinations do
+    fields := (fields.push (toString d.member)).push (toString d.ordinal)
+  return String.intercalate "\t" fields.toList
+
+end Conditional
+
+private def links (run : String → IO String) (xs : List String) : IO String := do
   let mut out := #[]
-  for s in xs do out := out.push (← onPage s)
+  for s in xs do out := out.push (← run s)
   return String.intercalate "\x00" out.toList
 
 def main (args : List String) : IO Unit := do
@@ -105,7 +155,8 @@ def main (args : List String) : IO Unit := do
   let result ← match mode with
     | "scan" => handleScan rows
     | "invert" => handleInverse rows
-    | "lookup" => links rows
+    | "lookup" => links onPage rows
+    | "conditional" => links Conditional.onBlock rows
     | _ => throw (IO.userError "mode")
   unless result.utf8ByteSize ≤ 8 * 1024 * 1024 do throw (IO.userError "result limit")
   IO.FS.withFile dest .writeNew fun h => do
