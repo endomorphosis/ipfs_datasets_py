@@ -3888,6 +3888,38 @@ def test_lean_logic_library_refuses_drift(edit, tmp_path, monkeypatch):
         local.lean_logic_sources()
 
 
+_AUDIT_OUTPUT_BYTES = 262144
+
+
+def _library_audit_parts(body):
+    """Keep line numbers and guards. Print each declaration once across builds."""
+    lines = body.splitlines(keepends=True)
+    # Reserve a quarter of the existing stream limit for Lake and diagnostics.
+    budget = _AUDIT_OUTPUT_BYTES * 3 // 4
+    queries = {}
+    parts = [[]]
+    used = 0
+    for i, line in enumerate(lines):
+        if not line.startswith("#print axioms "):
+            continue
+        name = line.split()[-1]
+        record = f"info: ProofAudit.lean:{i + 1}:0: '{name}' does not depend on any axioms\n"
+        size = len(record.encode())
+        if size > budget:
+            raise ValueError("axiom report exceeds the audit page")
+        if used + size > budget:
+            parts.append([])
+            used = 0
+        queries[i] = len(parts) - 1
+        parts[-1].append(name)
+        used += size
+    if not queries:
+        raise ValueError("empty axiom audit")
+    for page, names in enumerate(parts):
+        yield "".join(line if queries.get(i, page) == page else "\n"
+                      for i, line in enumerate(lines)), names
+
+
 def _library_audit_request(executable, files):
     # Read back every input after Lake. A full library can exceed the
     # generic runner's default of 64 files. Keep the family owner's
@@ -3898,7 +3930,7 @@ def _library_audit_request(executable, files):
         argv=(str(executable), "build", "ProofAudit"), input_files=files, output_paths=tuple(files),
         owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
         limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
-            max_output_bytes=262144, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20,
+            max_output_bytes=_AUDIT_OUTPUT_BYTES, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20,
             max_output_files=len(files)))
 
 
@@ -3910,6 +3942,25 @@ def test_lean_logic_library_reads_back_every_pinned_input():
     assert tuple(files) == request.output_paths
     assert len(files) == request.limits.max_output_files <= gate.MAX_ROWS + 2
     process.BoundedToolRunner._validate_request(request)
+    original = files["ProofAudit.lean"]
+    groups = list(_library_audit_parts(original))
+    assert len(groups) >= 2
+    lines = original.splitlines(keepends=True)
+    assert [name for _, names in groups for name in names] == [
+        line.split()[-1] for line in lines if line.startswith("#print axioms ")]
+    for body, names in groups:
+        assert names == [line.split()[-1] for line in body.splitlines() if line.startswith("#print axioms ")]
+        for before, after in zip(lines, body.splitlines(keepends=True), strict=True):
+            if before != after:
+                assert before.startswith("#print axioms ") and after == "\n"
+        page = {**files, "ProofAudit.lean": body, "Tests/Axioms.lean": original}
+        request = _library_audit_request("lake", page)
+        assert tuple(page) == request.output_paths and request.limits.max_output_bytes == 262144
+        process.BoundedToolRunner._validate_request(request)
+    with pytest.raises(ValueError, match="empty axiom audit"):
+        list(_library_audit_parts("import IPFSLogic\n"))
+    with pytest.raises(ValueError, match="exceeds the audit page"):
+        list(_library_audit_parts("#print axioms " + "x" * _AUDIT_OUTPUT_BYTES))
     with pytest.raises(ValueError, match="family output path limit"):
         _library_audit_request("lake", {str(k): "" for k in range(gate.MAX_ROWS + 3)})
 
@@ -3926,20 +3977,23 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
             continue
         scope = []
         for line in body.splitlines():
-            match = re.fullmatch(r"namespace (\S+)", line)
+            # A named Lean section must close, but contributes no namespace
+            # to a theorem declared inside it.
+            match = re.fullmatch(r"(namespace|section) (\S+)", line)
             if match:
-                scope.append(match[1])
+                scope.append(match.groups())
             if line.startswith("end "):
-                assert line.split()[1] == scope.pop()
+                assert scope and line.split()[1] == scope.pop()[1]
             declared = re.match(r"theorem (\S+)", line)
             if declared:
-                symbol = ".".join([*scope, declared[1]])
+                names = [name for kind, name in scope if kind == "namespace"]
+                symbol = ".".join([*names, declared[1]])
                 assert symbol not in expected
                 expected.add(symbol)
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 2535 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 2609 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -3997,6 +4051,15 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/Topic", "w \"For \" ++ p.topic", "w \"To \" ++ p.topic"),
+    ("USCode/Topic", "w \"/s\" ++ p.root ++ p.steps.flatMap (fun x => [47] ++ x)", "w \"/s\" ++ p.root ++ p.steps.reverse.flatMap (fun x => [47] ++ x)"),
+    ("USCode/Topic", "| .explicit => none", "| .explicit => some a.title"),
+    ("USCode/Topic", "| .named n _ _ => some n", "| .named _ _ _ => some a.title"),
+    ("USCode/Topic", "x.evidence = stemMark x.text (w x.locator)", "False"),
+    ("USCode/Topic", "| .sameTitle => [w \"current\"]", "| .sameTitle => [w \"bare\"]"),
+    ("USCode/Topic", "[.note z,.address (z.atTarget d)]", "[.note z]"),
+    ("USCode/Topic", ".consult z.atPage z.text.topic d,[.note z", ".consult z.atPage z.text.root d,[.note z"),
+    ("USCode/Topic", "x.key = k)) rows", "x.key.value = k.value)) rows"),
     ("USCode/Readers", "[.status, .predication, .modal", "[.predication, .modal"),
     ("USCode/Readers", "| .modal => \"modal\"", "| .modal => \"status\""),
     ("USCode/Readers", "(fun s => f s = some t)", "(fun _ => True)"),
@@ -4148,27 +4211,38 @@ def test_lean_logic_library_native_checks(module, old, new):
         files[path] = files[path].replace(old, new)
     # A build banner for Tests.Axioms would itself look like a dependency
     # observation. Keep the exact source and give it a neutral build target.
-    files["ProofAudit.lean"] = files.pop("Tests/Axioms.lean")
+    original = files["Tests/Axioms.lean"]
+    if module:
+        # A changed dependency must fail before ProofAudit runs.
+        files.pop("Tests/Axioms.lean")
+        groups = [(original, [])]
+    else:
+        groups = _library_audit_parts(original)
     files["lakefile.toml"] += '\n[[lean_lib]]\nname = "ProofAudit"\n'
     executable, binaries, _ = gate.shared._installed_toolchain(
         Path(os.environ["LEGAL_SOURCE_FAMILY_NATIVE_LAKE"]), TOOLCHAIN, admitted_probe_memory_bytes=768 << 20)
-    result = ResourceAdmittedToolRunner().run(_library_audit_request(executable, files))
-    assert result.native_lifecycle is not None, result.error
-    assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
-    assert result.workspace_cleaned and not result.output_truncated and not result.timed_out
-    assert not result.resource_exhausted and not result.cancelled and not result.unavailable
-    assert result.output_files == {name: body.encode() for name, body in files.items()}
-    assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
-    if module:
-        assert not result.ok and result.returncode == 1
-        assert "error: " + path + ":" in result.stdout + result.stderr
-        return
-    assert result.ok, result.stdout + result.stderr
     source = "ProofAudit.lean"
-    goals = [line.split()[-1] for line in files[source].splitlines() if line.startswith("#print axioms ")]
-    observed, problems, clean = corpus._empty_axiom_observations(
-        result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
-    assert clean and not problems and len(observed) == len(goals) >= 2535, (problems, result.stdout, result.stderr)
+    verified = []
+    for body, goals in groups:
+        files[source] = body
+        result = ResourceAdmittedToolRunner().run(_library_audit_request(executable, files))
+        assert result.native_lifecycle is not None, result.error
+        assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
+        assert result.workspace_cleaned and not result.output_truncated and not result.timed_out
+        assert not result.resource_exhausted and not result.cancelled and not result.unavailable
+        assert result.output_files == {name: text.encode() for name, text in files.items()}
+        assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
+        if module:
+            assert not result.ok and result.returncode == 1
+            assert "error: " + path + ":" in result.stdout + result.stderr
+            return
+        assert result.ok, result.stdout + result.stderr
+        observed, problems, clean = corpus._empty_axiom_observations(
+            result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
+        assert clean and not problems and set(observed) == set(goals), (problems, result.stdout, result.stderr)
+        verified.extend(goals)
+    assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
+    assert len(verified) == len(set(verified)) >= 2609
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

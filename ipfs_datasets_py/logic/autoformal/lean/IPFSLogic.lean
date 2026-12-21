@@ -113,3 +113,4 @@ import IPFSLogic.USCode.Reference
 import IPFSLogic.USCode.ReferencePaths
 import IPFSLogic.USCode.ConstructionRollout
 import IPFSLogic.USCode.Readers
+import IPFSLogic.USCode.Topic

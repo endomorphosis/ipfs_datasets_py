@@ -1,5 +1,28 @@
 # Current handoff
 
+## Recheck the printed title before resolving a topic reference
+
+[The Lean topic reader](guides/uscode_source_coordinates.md#follow-a-printed-topic-reference-without-assigning-legal-effect)
+recovered all 532 accepted passages from the term alone. Of 738
+passages selected from the 119-102 snapshot, 206 remain outside the
+grammar. The 105 unique explicit destinations include 27 with
+an XML link ending just before the printed code name. One more
+link with this boundary had no exact destination. A changed title,
+incomplete subdivision list or shifted label must stay on hold.
+
+Of the 423 bare citations that resolved under a local-title
+assumption, 300 came from the previously open list. Keep these
+assumptions visible. Inspect the two missing destinations and two
+uncertain marks against the original paragraph and edition before
+adopting a policy for them. No legal approvals, model updates or
+rewards follow from directory membership.
+
+The installed library test now splits the axiom queries into two
+groups. The original run rejected a truncated output stream. Both
+groups use the existing 256 KiB stream limit, keep every guard and
+preserve the original line numbers. Require each report once and
+check the full ordered query list across both builds.
+
 ## Replay a finite counterexample before offering negative feedback
 
 The reviewed relational feedback producer checks the V3 signed normative use with separately selected current trust, dependency observations and assessment time. It binds the exact sample occurrence to the TRAIN manifest and checks the reviewed component for held-out overlap. The candidate uses reviewed predicates. Governing definitions replay in every finite world. The selected world must make both readings active with the reviewed reading true and the candidate false. The source-free feedback record carries the finite replay digest and still requires independent selection of its record ID for an auxiliary update. The current-source replay passes 121 selected cases, including 19 new controls. The signed positive fixture is fictional. The Title 10 pilot still requires actual independently reviewed inputs.
