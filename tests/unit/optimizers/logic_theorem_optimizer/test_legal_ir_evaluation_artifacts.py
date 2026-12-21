@@ -8768,12 +8768,48 @@ def _compare_saved_cuda_context(panels, source_wire, rich_wire, **options):
     )
 
 
+
+def _assert_saved_context_case_commitments(arm, wire):
+    payload = wire["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    receipt = wire["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+    assert arm["decoder"] == payload["configuration"]["checkpoint_declarations"]["decoder"]
+    expected = []
+    for reference, argument, output, row in zip(
+            payload["reference_population"], payload["producer_arguments"],
+            payload["producer_outputs"], receipt["row_commitments"], strict=True):
+        expected.append({
+            "id": reference["id"],
+            "unit_id": reference["unit_id"],
+            "source_text_sha256": _producer_text_digest(reference["source_text"]),
+            "reviewed_target_sha256": _producer_digest(reference["canonical_ir"]),
+            "producer_argument_sha256": _producer_digest(argument),
+            "source_wire_sha256": row["source_wire_sha256"],
+            "source_token_ids_sha256": row["source_token_ids_sha256"],
+            "context_sha256": row.get("context_sha256"),
+            "retrieved_examples": [
+                {"id": record["id"], "selection_role": record["content"]["selection_role"]}
+                for record in argument["context"]["retrieved"]
+            ],
+            "selected_output_sha256": _producer_digest(output),
+            "outcome": output["outcome"],
+        })
+    assert arm["case_commitments"] == expected
+
+
 @pytest.mark.parametrize("phase", ("pristine", "fitted"))
 def test_reviewed_cuda_context_comparison_uses_the_same_checkpoint_and_full_TRAIN(
         reviewed_cuda_context_replay_panels, phase):
     panels = reviewed_cuda_context_replay_panels
-    report = _compare_saved_cuda_context(panels, *_saved_cuda_context_wires(panels, phase))
+    source_wire, rich_wire = _saved_cuda_context_wires(panels, phase)
+    report = _compare_saved_cuda_context(panels, source_wire, rich_wire)
     assert report["schema"] == "reviewed-llama-context-comparison/v1"
+    arms = report["context_comparison"]
+    _assert_saved_context_case_commitments(arms["before"], source_wire)
+    _assert_saved_context_case_commitments(arms["after"], rich_wire)
+    assert all(row["context_sha256"] is None and row["retrieved_examples"] == []
+               for row in arms["before"]["case_commitments"])
+    assert all(row["context_sha256"] and row["retrieved_examples"]
+               for row in arms["after"]["case_commitments"])
     assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
     source, rich = (report[arm + "_source_generation"] for arm in ("before", "after"))
     assert source["checkpoint_selection"] == rich["checkpoint_selection"]
@@ -8846,6 +8882,14 @@ def test_reviewed_cuda_context_comparison_replays_compact_third_treatment(
     assert result["denominator"] == result["compact_context"]["complete_norm_scores"]["denominator"] == 3
     assert result["compact_context"]["source_generation"]["checkpoint_selection"] == checkpoint
     assert result["compact_context"]["source_generation"]["input_receipt"]["context_mode"] == "compact_profile"
+    _assert_saved_context_case_commitments(result["compact_context"]["context"], compact_wire)
+    compact_rows = result["compact_context"]["context"]["case_commitments"]
+    full_rows = result["context_comparison"]["after"]["case_commitments"]
+    for compact_row, full_row in zip(compact_rows, full_rows, strict=True):
+        assert compact_row["id"] == full_row["id"]
+        assert compact_row["reviewed_target_sha256"] == full_row["reviewed_target_sha256"]
+        assert compact_row["retrieved_examples"] == full_row["retrieved_examples"]
+        assert compact_row["context_sha256"] != full_row["context_sha256"]
 
 
 @pytest.mark.parametrize(("change", "diagnostic"), (

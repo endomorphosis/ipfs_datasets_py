@@ -112,6 +112,25 @@ def test_inventory_entry_limit_remains_inclusive_and_fail_closed(tmp_path, monke
     assert (root / "overflow").read_bytes() == b"retained"
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_inventory_uses_nofollow_metadata_for_root_identity(tmp_path, monkeypatch, strict):
+    root = tmp_path / "outputs"
+    directory = root / "nested"
+    directory.mkdir(parents=True)
+    (directory / "report").write_bytes(b"abc")
+    real_stat = Path.stat
+
+    def stat_without_root_follow(path, *, follow_symlinks=True):
+        if path == root:
+            assert not follow_symlinks, "root identity must come from the guarded lookup"
+        return real_stat(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat_without_root_follow)
+        assert resources._inventory([root], strict=strict) == {
+            "apparent_bytes": 3, "entry_count": 2, "symlink_count": 0, "special_file_count": 0}
+
+
 def test_declared_process_envelope_is_reserved_and_recorded(setup):
     factory, roots, ledger, scheduler = setup
     with factory(child_process_slots=3) as reservation:

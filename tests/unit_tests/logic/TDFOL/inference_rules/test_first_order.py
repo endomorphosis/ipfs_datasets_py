@@ -17,6 +17,9 @@ from ipfs_datasets_py.logic.TDFOL.tdfol_core import (
     Constant,
     QuantifiedFormula,
     Quantifier,
+    DeonticFormula,
+    DeonticOperator,
+    Sort,
 )
 from ipfs_datasets_py.logic.TDFOL.inference_rules.first_order import (
     UniversalInstantiationRule,
@@ -136,6 +139,52 @@ class TestUniversalInstantiationRule:
         assert len(result.arguments) == 2
         assert all(isinstance(arg, Constant) for arg in result.arguments)
         assert all(arg.name == "b" for arg in result.arguments)
+
+
+    @pytest.mark.parametrize(
+        "term_arguments",
+        [
+            (),
+            (Constant("unnamed_sort"),),
+            (Constant("hearing_date", Sort.TIME),),
+            (Predicate("Authorized", ()),),
+        ],
+        ids=["missing", "untyped", "wrong-sort", "formula-instead-of-term"],
+    )
+    def test_sorted_instantiation_requires_an_explicit_same_sort_term(self, term_arguments):
+        officer = Variable("officer", Sort.AGENT)
+        premise = QuantifiedFormula(
+            Quantifier.FORALL, officer, Predicate("MayFileNotice", (officer,))
+        )
+        rule = UniversalInstantiationRule()
+
+        with pytest.raises(ValueError, match="explicit term of the quantified sort"):
+            rule.apply(premise, *term_arguments)
+        assert not rule.can_apply(premise, *term_arguments)
+
+    def test_sorted_instantiation_preserves_ordered_terms_in_obligation(self):
+        officer = Variable("officer", Sort.AGENT)
+        recipient = Constant("clerk", Sort.AGENT)
+        notice = Constant("hearing_notice", Sort.OBJECT)
+        obligation = DeonticFormula(
+            DeonticOperator.OBLIGATION,
+            Predicate("Deliver", (officer, recipient, notice, officer)),
+            agent=officer,
+        )
+        premise = QuantifiedFormula(Quantifier.FORALL, officer, obligation)
+        designated = Constant("designated_officer", Sort.AGENT)
+        rule = UniversalInstantiationRule()
+
+        assert rule.can_apply(premise, designated)
+        instance = rule.apply(premise, designated)
+
+        assert instance.operator is DeonticOperator.OBLIGATION
+        assert instance.agent is designated
+        assert instance.formula.arguments == (designated, recipient, notice, designated)
+        assert tuple(term.sort for term in instance.formula.arguments) == (
+            Sort.AGENT, Sort.AGENT, Sort.OBJECT, Sort.AGENT,
+        )
+        assert premise.formula == obligation
 
 
 class TestExistentialGeneralizationRule:

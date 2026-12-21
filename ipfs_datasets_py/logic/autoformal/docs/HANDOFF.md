@@ -1,5 +1,17 @@
 # Current handoff
 
+### Typed instantiation, storage census identity and case provenance — 2026-12-21
+
+TDFOL universal instantiation now requires an explicit same-sort term for a typed binder. Four prior acceptance cases now refuse, and untyped defaults remain available. The authored obligation check verifies the ordered terms and modal agent. The existing sorted Lean renderer still requires distinct binder names.
+
+Storage inventories derive root identity from the same fresh no-follow lookup that checks the leaf. The existing ancestor checks, disappearance rules, entry bounds and deadlines still apply. Private directory-heavy timings improved from 59.6 ms to 56.4 ms at 11,288 entries. The live storage census deadline and physical headroom remain open.
+
+Saved source-only, full-context and compact-context comparisons carry ordered per-case commitments for the historical reviewed target, checkpoint declarations, prepared inputs, retrieved examples and selected output. The composed replay includes the source review fixture changes. These commitments identify the measured inputs and outputs in the saved artifacts.
+
+The existing source-history tests now exercise a fully regenerated second preparation. Even unchanged sibling occurrences receive fresh request identities. The independently reviewed fictional successor used its own history and a fresh revision. The previous history refused the cross-preparation predecessor. A reviewed mapping and downstream invalidation rules are still required to link different preparations.
+
+The four composed local suites passed 450 distinct cases. Independent Title 10 meaning and governing-edition decisions and the next managed CUDA training run remain pending.
+
 ## Bind both imported Lean theorems to independent propositions
 
 The direct signed-fictional V6 fixture now checks separately written types

@@ -1002,11 +1002,11 @@ print('inert public import verified')
     assert result.stdout.strip() == "inert public import verified"
 
 
-def official_occurrence_case():
+def official_occurrence_case(*, first_text="Scope 雪. Definition."):
     """Authored source transport only; no fictional statement is reviewed law."""
     from ipfs_datasets_py.logic.autoformal import corpus_source
     documents, occurrences = [], []
-    for index, text in enumerate(("Scope 雪. Definition.", "First distinct use.", "Second distinct use.")):
+    for index, text in enumerate((first_text, "First distinct use.", "Second distinct use.")):
         raw = ("<html><body>" + text + "</body></html>").encode()
         version = corpus_source.build_source_version(source_id=f"fixture:official:{index}",
             release_id="fixture:unselected-edition", edition="authored", provision_id=f"fixture:provision:{index}",

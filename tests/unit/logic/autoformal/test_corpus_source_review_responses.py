@@ -1671,9 +1671,11 @@ def test_unreferenced_evidence_is_retained_as_custody_without_inventing_answer_o
 
 
 
-def official_v2_pending_typed_case(producer_pin_profile=None):
+def official_v2_pending_typed_case(producer_pin_profile=None, *, source_arguments=None):
     source_fixture = helper()
-    arguments = source_fixture.official_occurrence_case()
+    arguments = (
+        source_fixture.official_occurrence_case() if source_arguments is None else source_arguments
+    )
     preparation, registry, policy, groups, options, raw = (
         source_fixture.official_pending_assessment(
             source_owner, {**arguments, "producer_pin_profile": producer_pin_profile}

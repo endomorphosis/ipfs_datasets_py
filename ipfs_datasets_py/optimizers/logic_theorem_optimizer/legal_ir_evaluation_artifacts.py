@@ -3029,14 +3029,37 @@ def _check_reviewed_context_split(offered_manifest, rich, references, *, scope, 
         raise InvalidEvaluationArtifactError(scope + " split replay refused: " + str(error)) from error
 
 
-def _context_comparison_arm(config, observation):
+def _context_comparison_arm(config, observation, payload):
+    """Project the ordered case join from the validated historical observation."""
     heldout = config["heldout_evaluation"]
     fixed = observation["fixed_commitment"]
+    case_commitments = []
+    for admitted, argument, output, prepared in zip(
+            payload["admission_before"]["rows"], payload["producer_arguments"],
+            payload["producer_outputs"], observation["input_receipt"]["row_commitments"], strict=True):
+        case_commitments.append({
+            "id": admitted["id"],
+            "unit_id": admitted["unit_id"],
+            "source_text_sha256": admitted["source_text_sha256"],
+            "reviewed_target_sha256": admitted["canonical_ir_sha256"],
+            "producer_argument_sha256": stable_digest(argument),
+            "source_wire_sha256": prepared["source_wire_sha256"],
+            "source_token_ids_sha256": prepared["source_token_ids_sha256"],
+            "context_sha256": prepared.get("context_sha256"),
+            "retrieved_examples": [
+                {"id": record["id"], "selection_role": record["content"]["selection_role"]}
+                for record in argument["context"]["retrieved"]
+            ],
+            "selected_output_sha256": stable_digest(output),
+            "outcome": output["outcome"],
+        })
     return {
         "split_manifest_sha256": heldout["split_manifest_sha256"],
         "dependency_group_sha256": heldout["dependency_group_sha256"],
         "encoder": config["checkpoint_declarations"]["encoder"],
+        "decoder": config["checkpoint_declarations"]["decoder"],
         "inference_context_profile": heldout["inference_context_profile"],
+        "case_commitments": case_commitments,
         **{key: fixed[key] for key in _CONTEXT_PROJECTION_FIELDS if key in fixed},
     }
 
@@ -3105,8 +3128,9 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
     _check_reviewed_context_split(split_manifests[1], rich, payloads[0]["reference_population"], scope=scope,
                                   source_only_input=(split_manifests[0], source_only))
     return {
-        arm: _context_comparison_arm(config, observation)
-        for arm, config, observation in zip(("before", "after"), configs, (prior, current), strict=True)
+        arm: _context_comparison_arm(config, observation, payload)
+        for arm, config, observation, payload in zip(
+            ("before", "after"), configs, (prior, current), payloads, strict=True)
     }
 
 
@@ -4563,7 +4587,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             result["generation_disposition_observations"]["compact"] = compact_dispositions
             result["compact_context"] = {
                 "artifact_sha256": compact_digest,
-                "context": _context_comparison_arm(compact_config, compact_generation),
+                "context": _context_comparison_arm(compact_config, compact_generation, compact_payload),
                 "source_generation": compact_generation,
                 "runtime_observations": compact_observation,
                 "generation_token_observation": compact_tokens,

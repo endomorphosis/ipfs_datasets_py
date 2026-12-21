@@ -127,32 +127,39 @@ def _external_charges(record, *, limit_bytes=None):
 
 def _safe_path(value, *, directory=False, missing=False):
     path = Path(os.path.abspath(os.fspath(value)))
-    return _checked_path(path, (*reversed(path.parents), path), directory=directory, missing=missing)
+    _checked_path_info(path, reversed(path.parents), directory=directory, missing=missing)
+    return path
 
 
-def _checked_path(path, components, *, directory=False, missing=False):
-    """Check fresh metadata using only precomputed lexical path objects."""
-    for part in components:
+def _checked_path_info(path, parents, *, directory=False, missing=False):
+    """Return the leaf's nofollow metadata after checking its lexical parents."""
+    for part in parents:
         try:
             info = part.lstat()
         except FileNotFoundError:
-            if part == path and missing:
-                return path
             raise DaemonResourceError(f"missing resource path: {part}") from None
         if stat.S_ISLNK(info.st_mode):
             raise DaemonResourceError(f"symlink resource path: {part}")
-        if part != path and not stat.S_ISDIR(info.st_mode):
+        if not stat.S_ISDIR(info.st_mode):
             raise DaemonResourceError(f"non-directory resource parent: {part}")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if missing:
+            return None
+        raise DaemonResourceError(f"missing resource path: {path}") from None
+    if stat.S_ISLNK(info.st_mode):
+        raise DaemonResourceError(f"symlink resource path: {path}")
     if directory and not stat.S_ISDIR(info.st_mode):
         raise DaemonResourceError(f"resource root is not a directory: {path}")
     if not directory and not stat.S_ISREG(info.st_mode):
         raise DaemonResourceError(f"resource file is not regular: {path}")
-    return path
+    return info
 
 
 def _root_identity(path):
-    path = _safe_path(path, directory=True)
-    info = path.stat()
+    path = Path(os.path.abspath(os.fspath(path)))
+    info = _checked_path_info(path, reversed(path.parents), directory=True)
     return {"path": str(path), "device": info.st_dev, "inode": info.st_ino}
 
 
@@ -166,10 +173,9 @@ def _inventory_descendant(root, directory, *, lexical_root=None, descendant_path
     """
     named, ancestry = lexical_root or (Path(root["path"]), None)
     if ancestry is None:
-        ancestry = (*reversed(named.parents), named)
-    _checked_path(named, ancestry, directory=True)
-    info = named.stat()
-    if {"path": str(named), "device": info.st_dev, "inode": info.st_ino} != root:
+        ancestry = reversed(named.parents)
+    info = _checked_path_info(named, ancestry, directory=True)
+    if (info.st_dev, info.st_ino) != (root["device"], root["inode"]):
         raise DaemonResourceError("storage root identity changed")
     if descendant_paths is None:
         directory = Path(directory)
@@ -386,7 +392,7 @@ def _inventory(roots, *, strict=False, report_owned_disappearance=False):
     # Carry lexical ancestry from scandir. Every root and ancestor is freshly lstat'ed at
     # every previous guard boundary; no identity, size or absence is reused.
     lexical_roots = {
-        root["path"]: (named, (*reversed(named.parents), named))
+        root["path"]: (named, tuple(reversed(named.parents)))
         for root in identities for named in (Path(root["path"]),)
     }
     pending = [(lexical_roots[root["path"]][0], root, ()) for root in identities]

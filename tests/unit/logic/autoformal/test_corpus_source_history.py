@@ -609,6 +609,49 @@ def official_history_case():
     return data
 
 
+def test_fresh_official_preparation_requires_its_own_history(owner, official_history_case, monkeypatch):
+    previous = official_history_case
+    application_fixture = helper()
+    adjudication_fixture = application_fixture.helper()
+    response_fixture = adjudication_fixture.helper()
+    source_arguments = response_fixture.helper().official_occurrence_case(first_text="Scope 山. Definition.")
+    pending = response_fixture.official_v2_pending_typed_case(source_arguments=source_arguments)
+    original = response_fixture.official_v2_signed_typed_data.__wrapped__(pending)
+    typed = response_fixture.signed_typed_case(response_owner, original, trust_mode="external_pinned_trust")
+    typed_report = response_fixture.assess(response_owner, typed)
+    adjudicated = adjudication_fixture.signed_case(
+        adjudication_owner, typed, typed_report, mode="external_pinned_trust"
+    )
+    adjudicated["adjudication_report"] = adjudication_fixture.assess(adjudication_owner, adjudicated)
+    successor = application_fixture.signed_case(genesis_owner, adjudicated)
+    successor["genesis_report"] = application_fixture.assess(genesis_owner, successor)
+
+    old_requests = previous["preparation"]["requests"]
+    new_requests = successor["preparation"]["requests"]
+    pairs = list(zip(old_requests, new_requests, strict=True))
+    assert len(pairs) == 4
+    assert [old["source_occurrence_cid"] == new["source_occurrence_cid"] for old, new in pairs] == [
+        False, False, True, True,
+    ]
+    # Even the unchanged occurrences get requests bound to the new full preparation.
+    assert all(old["record_cid"] != new["record_cid"] for old, new in pairs)
+
+    step = revision_step(owner, successor)
+    report = assess(owner, successor, [step])
+    assert report["manifest"]["counts"]["current_eligible_answer_slots"] == 9
+    assert report["manifest"]["source_preparation_migration_applied"] is False
+    assert epoch_report(report, GENESIS_ID) == successor["genesis_report"]
+
+    with pytest.raises(contracts.CorpusContractError, match="preparation/population migration"):
+        author(owner, successor, previous_report=previous["genesis_report"])
+    step["descriptor"] = revision_descriptor(successor, previous["genesis_report"]["manifest"])
+    monkeypatch.setattr(genesis_owner, "validate_source_applications", refuse_replay)
+    with pytest.raises(
+        contracts.CorpusContractError, match="source preparation migration rejected before historical replay"
+    ):
+        assess(owner, previous, [step])
+
+
 def portable_source_history_case(owner, tmp_path, *, official):
     data = helper().portable_source_application_case(tmp_path, official=official)
     at_time = data["at_time_utc"]
