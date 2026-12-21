@@ -1,5 +1,16 @@
 # Current handoff
 
+## Check the scope of imprisonment limits
+
+[Check a disposition with two alternatives](guides/uscode_source_coordinates.md#check-a-disposition-with-two-alternatives)
+shows the proposed content and its inverse. The bound still matters
+when a fine is also imposed. Lean rejects a competing grouping on a
+concrete interpretation. Of 755 selected Title 18 blocks, the accepted
+75 blocks and 283 final spans recovered their own text in a second
+project. Keep the surrounding conditions on hold. Even a whole block
+may depend on a preceding list or another section. There is no
+applicability decision or statutory training label.
+
 ## Reopen the proposed definitions for 1 USC 1
 
 [Examine the opening definitions of Title 1](guides/uscode_source_coordinates.md#examine-the-opening-definitions-of-title-1)
