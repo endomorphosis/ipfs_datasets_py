@@ -36,6 +36,7 @@ from .modal_autoencoder import (
     AutoencoderEvaluation,
     ModalAutoencoderTrainingState,
     LEGAL_IR_VIEW_FAMILIES,
+    _legal_ir_view_family_name,
     build_trusted_hammer_leanstral_feature_bus,
     legal_ir_view_family_metric_block,
 )
@@ -81,6 +82,9 @@ _COMPILER_FAMILY_SUPPORT_MISMATCH: Final = "compiler_ir_family_support_mismatch"
 _SOURCE_COPY_FAMILY_SUPPORT_MISMATCH: Final = "source_copy_family_support_mismatch"
 _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH: Final = "symbolic_validity_family_support_mismatch"
 _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH: Final = "reconstruction_family_support_mismatch"
+_INVALID_RECONSTRUCTION_GUARD: Final = "reconstruction_guardrail_evidence_invalid"
+_RECONSTRUCTION_RATE: Final = "reconstruction_success_rate"
+_RECONSTRUCTION_LOSS: Final = "reconstruction_loss"
 
 _PRIMARY_METRIC_CANDIDATES: Final = (
     "legal_ir_view_cross_entropy_loss",
@@ -697,6 +701,7 @@ def _summarize_trial(
         metric_guardrails_passed=not (
             {
                 "heldout_metric_regression",
+                _INVALID_RECONSTRUCTION_GUARD,
                 _COMPILER_FAMILY_SUPPORT_MISMATCH,
                 _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH,
             }.intersection(reasons)
@@ -997,7 +1002,9 @@ def _evaluate_holdout(
         ("symbolic_validity_success_rate", "symbolic_validity_success_rate"),
         ("reconstruction_success_rate", "reconstruction_success_rate"),
     ):
-        if name not in metrics:
+        if name not in metrics and (
+            name != _RECONSTRUCTION_RATE or _INVALID_RECONSTRUCTION_GUARD not in metrics
+        ):
             values = [
                 row[key] for row in family_metrics.values()
                 if key in row.get("observed_metrics", ()) and key in row
@@ -1015,10 +1022,10 @@ def _evaluate_holdout(
             "symbolic_validity_success_rate",
             1.0 - max(0.0, metrics["symbolic_validity_penalty"]),
         )
-    if "reconstruction_loss" in metrics:
+    if _RECONSTRUCTION_LOSS in metrics and _INVALID_RECONSTRUCTION_GUARD not in metrics:
         metrics.setdefault(
-            "reconstruction_success_rate",
-            1.0 / (1.0 + max(0.0, metrics["reconstruction_loss"])),
+            _RECONSTRUCTION_RATE,
+            1.0 / (1.0 + metrics[_RECONSTRUCTION_LOSS]),
         )
     if "cross_entropy_loss" in metrics:
         metrics.setdefault("autoencoder_cross_entropy_loss", metrics["cross_entropy_loss"])
@@ -1029,11 +1036,43 @@ def _evaluate_holdout(
     return metrics, family_metrics, compiler_loss_origin
 
 
+def _invalid_reconstruction_metrics(metrics: Mapping[str, Any]) -> bool:
+    for name in (_RECONSTRUCTION_RATE, _RECONSTRUCTION_LOSS):
+        value = metrics.get(name)
+        if value is None:
+            continue
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            return True
+        if name == _RECONSTRUCTION_RATE and value > 1:
+            return True
+    return False
+
+
+def _invalid_family_reconstruction_rates(families: Any) -> bool:
+    if not isinstance(families, Mapping):
+        return False
+    for family, row in families.items():
+        if _legal_ir_view_family_name(str(family)) not in LEGAL_IR_VIEW_FAMILIES or not isinstance(row, Mapping):
+            continue
+        observed = row.get("observed_metrics")
+        if isinstance(observed, Sequence) and not isinstance(observed, (str, bytes, bytearray)):
+            if _RECONSTRUCTION_RATE not in observed:
+                continue
+        if _invalid_reconstruction_metrics({_RECONSTRUCTION_RATE: row.get(_RECONSTRUCTION_RATE)}):
+            return True
+    return False
+
+
 def _flatten_metrics(payload: Mapping[str, Any]) -> dict[str, float]:
     flattened: dict[str, float] = {}
+    families = payload.get("view_family_metrics")
+    if not isinstance(families, Mapping):
+        families = payload.get("legal_ir_view_family_metrics")
+    invalid_reconstruction = _invalid_family_reconstruction_rates(families)
     for group in (payload, payload.get("legal_ir_losses"), payload.get("flat_metrics")):
         if not isinstance(group, Mapping):
             continue
+        invalid_reconstruction |= _invalid_reconstruction_metrics(group)
         for key, value in group.items():
             if type(value) not in (int, float) or not math.isfinite(value):
                 continue
@@ -1041,6 +1080,8 @@ def _flatten_metrics(payload: Mapping[str, Any]) -> dict[str, float]:
             if name in flattened and flattened[name] != value:
                 raise ValueError("conflicting ablation metric values")
             flattened[name] = float(value)
+    if invalid_reconstruction:
+        flattened[_INVALID_RECONSTRUCTION_GUARD] = 1.0
     return flattened
 
 
@@ -1228,6 +1269,13 @@ def _block_reasons(
         reasons.append("proof_only_primary_metric")
     if any("reconstruction_success_rate" not in row.holdout_metrics for row in results):
         reasons.append("reconstruction_guardrail_evidence_missing")
+    if any(
+        _invalid_reconstruction_metrics(row.holdout_metrics)
+        or _invalid_family_reconstruction_rates(row.view_family_metrics)
+        or row.holdout_metrics.get(_INVALID_RECONSTRUCTION_GUARD, 0.0) != 0.0
+        for row in results
+    ):
+        reasons.append(_INVALID_RECONSTRUCTION_GUARD)
     if conservative_improvement <= 0.0 or conservative_improvement < float(minimum_improvement):
         reasons.append("heldout_benefit_not_demonstrated")
     if any(

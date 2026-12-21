@@ -1785,3 +1785,56 @@ def test_typed_ablation_closes_all_live_lookups_before_final_evidence(monkeypatc
     if change == "repeat-lookup":
         assert events == [first, second]
     assert model.state.to_dict() == before
+
+
+@pytest.mark.parametrize("change,allowed", [
+    ("negative-loss", False),
+    ("invalid-candidate-rate", False),
+    ("invalid-baseline-rate", False),
+    ("nonfinite-rate-with-fallback", False),
+    ("invalid-family-rate", False),
+    ("zero-loss", True),
+    ("zero-rate", True),
+])
+def test_feedback_comparison_requires_valid_reconstruction_measurements(change, allowed):
+    def observe(*args):
+        metrics = _evaluator(*args)
+        arm = args[2]
+        if change in {"negative-loss", "zero-loss"}:
+            for family in metrics["view_family_metrics"].values():
+                family["observed_metrics"].remove("reconstruction_success_rate")
+            if arm == VERIFIED_LEANSTRAL_HAMMER_ARM:
+                metrics["reconstruction_loss"] = -0.25 if change == "negative-loss" else 0.0
+        elif change == "invalid-baseline-rate" and arm == NO_FEEDBACK_ARM:
+            metrics["reconstruction_success_rate"] = -0.01
+        elif change == "invalid-candidate-rate" and arm == VERIFIED_LEANSTRAL_HAMMER_ARM:
+            metrics["reconstruction_success_rate"] = 1.25
+        elif change == "nonfinite-rate-with-fallback" and arm == VERIFIED_LEANSTRAL_HAMMER_ARM:
+            metrics["reconstruction_success_rate"] = float("inf")
+        elif change == "invalid-family-rate" and arm == NO_FEEDBACK_ARM:
+            metrics["view_family_metrics"]["deontic"]["reconstruction_success_rate"] = -0.01
+        elif change == "zero-rate":
+            metrics["reconstruction_success_rate"] = 0.0
+        return metrics
+
+    _, train, items, report = _measured_feedback_trial(evaluator=observe)
+    assert report.heldout_improvement > 0.02
+    assert ("reconstruction_guardrail_evidence_invalid" in report.block_reasons) is not allowed
+    assert report.metric_guardrails_passed is allowed
+
+    versions = [report]
+    for schema in ("legal-ir-proof-feedback-causal-ablation-v2", "legal-ir-proof-feedback-causal-ablation-v3"):
+        versions.append(_summarize_trial(
+            report.arm_results,
+            ProofFeedbackAblationConfig(holdout_id=report.holdout_id, repeat_count=2, minimum_improvement=0.02),
+            report.holdout_id, report.training_sample_ids, report.heldout_sample_ids,
+            report.baseline_state_sha256, report.trial,
+            fixed_sample_set=True, holdout_overlap=False, report_schema_version=schema,
+        ))
+    for version in versions:
+        saved = json.loads(json.dumps(version.to_dict(), allow_nan=False))
+        assert version.production_writes_allowed is allowed
+        assert _replay_for_update(
+            saved, items, {train.sample_id: train}, learning_rate=0.05,
+            version_fingerprint=_versions().fingerprint,
+        ) is allowed

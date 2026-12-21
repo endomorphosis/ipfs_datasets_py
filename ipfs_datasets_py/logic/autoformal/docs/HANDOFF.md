@@ -1,5 +1,9 @@
 # Current handoff
 
+### Validate reconstruction measurements in proof feedback
+
+Proof-feedback ablation and saved-evidence replay require nonnegative reconstruction loss and measured reconstruction rates between zero and one. Invalid measured values leave the trial ineligible. All 135 owning tests passed, including zero-valued and historical controls.
+
 ### Bind paired round-trip costs and quality to the frozen case
 
 Paired and repeated observations now require one frozen case identity per label before aggregation. The source bytes, allowed vocabulary and reviewed gold input therefore agree across the cases contributing to each comparison. The report format and valid cost totals retain their existing definitions.
