@@ -1,5 +1,17 @@
 # Current handoff
 
+## Verify the CLI-bound two-use fixture through Lean
+
+The existing direct official-source Native fixture now feeds the actual
+CLI-written binding report into the reviewed graph and Lean realization
+and checks the same manifest digest in both. Installed Lean 4.34.1
+compiled 10 modules and checked 30 conditional preservation obligations
+with empty axiom dependencies, including four definition-application
+obligations across two distinct uses of one definition. This is fictional
+evidence. Proof status remains pending and checked-Lean release eligibility
+remains false. The earlier test pass and private wrapper status failure
+are retained separately from the clean current-base run.
+
 ### Keep compiler, bridge, and retrieval observations grounded
 
 The daemon's family report converts reconstruction loss and symbolic

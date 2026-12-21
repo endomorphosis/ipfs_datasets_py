@@ -9300,10 +9300,17 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     owner = official.sibling.__wrapped__(saved)
     mixed = official.mixed_base.__wrapped__(owner, saved)
     source_inputs, custody = official.custody_bound_mixed_case.__wrapped__(mixed, tmp_path_factory)
+    binding_directory = tmp_path / "official-binding-cli"
+    binding_directory.mkdir()
+    binding_report = official._replay_official_mixed_binding_cli(source_inputs, custody, binding_directory)
+    source_inputs = dict(source_inputs, binding_report=binding_report)
     args, replay = official.fixture.reviewed_assessment_arguments_v2(owner, mixed)
     case = _prepare_source_bound_realization_from_inputs(source_inputs, args, replay, nested=False)
     realization, _, graph, admission, *_ = case[0]
     manifest = realization.to_dict()
+    binding_pin = source_inputs["expected_binding_manifest_sha256"]
+    assert graph["admission_record"]["bound_component_identity"]["binding_manifest_sha256"] == binding_pin
+    assert manifest["bound_component_identity"]["binding_manifest_sha256"] == binding_pin
     assert admission["permitted_uses"] == ["formalization", "training", "heldout_evaluation", "proof_obligation"]
     assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
     assert len(manifest["expected_modules"]) == 10
