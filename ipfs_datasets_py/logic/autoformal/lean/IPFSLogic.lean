@@ -179,3 +179,7 @@ import IPFSLogic.RuleInverse
 import IPFSLogic.Constitution.Relational
 import IPFSLogic.USCode.ConditionFragment
 import IPFSLogic.USCode.ConditionInverse
+import IPFSLogic.USCode.ConditionContent
+import IPFSLogic.USCode.ConditionTerms
+import IPFSLogic.USCode.ConditionTests
+import IPFSLogic.USCode.ConditionTraining

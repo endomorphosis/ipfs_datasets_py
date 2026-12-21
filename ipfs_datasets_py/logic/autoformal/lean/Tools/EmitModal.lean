@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.ConditionTraining
 import IPFSLogic.USCode.RuleBridge
 import IPFSLogic.USCode.ConditionScope
 import IPFSLogic.USCode.ConditionInverse
@@ -6,7 +7,8 @@ import IPFSLogic.ReadingIndex
 /- This generator emits equations for actual lexical records and conditional
    bridges for every listed alternative. It does not emit a choice or assert
    that an ideal transition took place. Identifiers use canonical Nat ranks.
-   The only source-dependent program fragments are quoted UTF-8 literals. -/
+   Conditional exercises use a separate restricted term grammar.
+   Source literals are quoted and responses are regenerated before emission. -/
 set_option autoImplicit false
 open IPFSLogic.USCode IPFSLogic.USCode.Surface IPFSLogic.USCode.Modal IPFSLogic.USCode.Modality
 
@@ -226,7 +228,115 @@ private def readRows (path : String) : IO (List Text) := do
     throw (IO.userError "invalid UTF-8")
   return (data.splitOn "\x00").map w
 
+
+namespace ConditionalExercise
+open TrailingCondition TrailingCondition.Controlled
+open TrailingCondition.Controlled.Terms TrailingCondition.Controlled.Exercise
+
+private def start : String := String.intercalate "\n" [
+  "import IPFSLogic.USCode.ConditionTraining",
+  "set_option autoImplicit false",
+  "set_option maxRecDepth 8192",
+  "set_option maxHeartbeats 800000",
+  "open IPFSLogic IPFSLogic.USCode.Surface",
+  "open IPFSLogic.USCode.TrailingCondition IPFSLogic.USCode.TrailingCondition.Controlled",
+  "open IPFSLogic.USCode.TrailingCondition.Controlled.Terms",
+  "open IPFSLogic.USCode.TrailingCondition.Controlled.Exercise", ""]
+
+/-- Only emit a fresh rendering from the closed grammar. Never concatenate
+    a supplied program into the Lean source. -/
+private def expression (v : Text) : IO String := do
+  let some p := readCode v | throw (IO.userError "response syntax")
+  let t := code p
+  unless admissible p.reading && t == v && t.all (fun c =>
+      alpha c || c == 32 || c == 34 || c == 40 || c == 41) do
+    throw (IO.userError "response alphabet")
+  let some s := String.fromUTF8? ⟨(t.map Nat.toUInt8).toArray⟩ |
+    throw (IO.userError "response encoding")
+  return s
+
+private def declarations (training : Bool) (row : Example) (vs : List Text) :
+    IO (List String × List String) := do
+  let mut lines := ["def source := " ++ (← quoted row.source)]
+  let mut names := ["source"]
+  if training then
+    unless (pay row ⟨row,vs⟩).isSome do throw (IO.userError "unmatched exercise")
+  else
+    unless vs.length == 1 do throw (IO.userError "one attempt required")
+  let positive := if training then 4 else 1
+  for v in vs.take positive, idx in [:positive] do
+    let s ← expression v
+    unless inverseCode v == some row.source do throw (IO.userError "wrong source")
+    let label := "answer" ++ toString idx
+    let checked := "proof" ++ toString idx
+    lines := lines ++ ["def " ++ label ++ " := " ++ s,
+      "theorem " ++ checked ++ " : Correct source " ++ label ++ ".val := " ++ label ++ ".property"]
+    names := names ++ [label,checked]
+  lines := lines ++ [
+    "theorem inverse : text (project (sentence answer0.val)) = some source := proof0.wording",
+    "theorem preserves {W : Type} (e : Interpretation W) (i : W) (t : Nat) :",
+    "    trueAt e (sentence answer0.val) i t ↔",
+    "    meaning e (clause answer0.val) (selected answer0.val) i t := proof0.semantics e i t"]
+  names := names ++ ["inverse","preserves"]
+  if training then
+    for v in vs.drop positive, headFirst in [true,false] do
+      let _ ← expression v
+      let some p := readCode v | throw (IO.userError "distractor")
+      let some term := String.fromUTF8? ⟨((printTerm p.form p.reading).map Nat.toUInt8).toArray⟩ |
+        throw (IO.userError "term")
+      let suffix := if headFirst then "Head" else "Link"
+      let r := "changed" ++ suffix
+      let no := "veto" ++ suffix
+      let sep := "witness" ++ suffix
+      let arg := toString headFirst
+      lines := lines ++ [
+        "def " ++ r ++ " := " ++ term,
+        "theorem " ++ no ++ " : ¬ Correct source " ++ r ++ " := veto proof0 " ++ arg,
+        "theorem " ++ sep ++ " : ∃ p, Tests.witness answer0.val " ++ r ++ " = some p ∧",
+        "    Serial (Tests.realize p).law.ideal ∧ ∀ i t,",
+        "    ¬ (trueAt (Tests.realize p) (sentence answer0.val) i t ↔",
+        "       trueAt (Tests.realize p) (sentence " ++ r ++ ") i t) :=",
+        "  distinction answer0.val " ++ arg]
+      names := names ++ [r,no,sep]
+  return (lines,names)
+
+def build (training : Bool) (path dest : String) : IO Unit := do
+  let raw ← IO.FS.withFile path .read fun h => h.read (256 * 1024 + 1)
+  unless raw.size ≤ 256 * 1024 do throw (IO.userError "input limit")
+  let some data := String.fromUTF8? raw | throw (IO.userError "invalid UTF-8")
+  let rows := data.splitOn "\x00"
+  unless 0 < rows.length && rows.length ≤ (if training then 24 else 64) do
+    throw (IO.userError "batch size")
+  let mut blocks := #[start]
+  let mut last := 0
+  let mut wordsSeen : List String := []
+  for line in rows do
+    let "fictional" :: part :: rank :: s :: choices := line.splitOn "\t" |
+      throw (IO.userError "record")
+    unless part == (if training then "train" else "evaluate") && rank.utf8ByteSize ≤ 6 &&
+        s.utf8ByteSize ≤ 256 && choices.all (fun a => a.utf8ByteSize ≤ 384) do
+      throw (IO.userError "partition or size")
+    let some n := rank.toNat? | throw (IO.userError "rank")
+    unless n > last && toString n == rank && !wordsSeen.contains s do
+      throw (IO.userError "order or duplicate")
+    last := n
+    wordsSeen := s :: wordsSeen
+    let some r := reference (w s) | throw (IO.userError "unsupported source")
+    let (lines,labels) ← declarations training ⟨training,n,w s,r⟩ (choices.map w)
+    let space := (if training then "Training" else "Attempt") ++ rank
+    let audit := labels.map fun l => "#print axioms " ++ space ++ "." ++ l
+    let body := ["namespace " ++ space] ++ lines ++ ["end " ++ space] ++ audit ++ [""]
+    blocks := blocks.push (String.intercalate "\n" body)
+  IO.FS.withFile dest .writeNew fun h => do
+    h.write (String.join blocks.toList).toUTF8
+    h.flush
+  IO.println s!"checked grammar {rows.length} training={training}"
+
+end ConditionalExercise
 def main (args : List String) : IO Unit := do
+  if let [kind,path,dest] := args then
+    if kind == "condition-exercises" || kind == "condition-attempts" then
+      return ← ConditionalExercise.build (kind == "condition-exercises") path dest
   let guards := args.length == 5 && args.head? == some "conditions"
   let [src, terms, order, dest] := (if guards then args.drop 1 else args) |
     throw (IO.userError "sentences terms ranks output")

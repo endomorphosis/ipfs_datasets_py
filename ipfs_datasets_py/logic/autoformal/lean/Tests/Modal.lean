@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.ConditionTraining
 import IPFSLogic.USCode.RuleWitness
 import IPFSLogic.USCode.ConditionIndex
 import IPFSLogic.USCode.ConditionInverse
@@ -216,3 +217,82 @@ end IPFSLogic.Tests.ConditionCases
 #print axioms IPFSLogic.Tests.ConditionCases.disjoint_actions
 #print axioms IPFSLogic.Tests.ConditionCases.disjoint_readings
 #print axioms IPFSLogic.Tests.ConditionCases.disjoint_scope
+
+/- Retained House 119-102 wordings. These are controlled readings of two
+   complete text blocks, without resolution of the surrounding provisions.
+   See the source coordinate guide for the member and block numbers. -/
+namespace IPFSLogic.Tests.ControlledCases
+open USCode USCode.Surface USCode.TrailingCondition
+open USCode.TrailingCondition.Controlled USCode.TrailingCondition.Controlled.Terms
+open USCode.TrailingCondition.Controlled.Exercise
+
+def wordingA := w "Each report under this subsection may be in classified form if the Secretary of Defense determines it necessary."
+
+def proposedA := answer wordingA (leave condition " report under this subsection "
+  " be in classified form " " the Secretary of Defense determines it necessary ")
+  (certify (by decide))
+
+def wordingB := w "Each member of the council shall attend each council meeting unless excused by the chief judge of the circuit."
+
+def proposedB := answer wordingB (duty exception " member of the council "
+  " attend each council meeting " " excused by the chief judge of the circuit ")
+  (certify (by decide))
+
+theorem recoverA : text (project (sentence proposedA.val)) = some wordingA :=
+  proposedA.property.wording
+
+theorem recoverB : text (project (sentence proposedB.val)) = some wordingB :=
+  proposedB.property.wording
+
+#guard reference wordingA == some proposedA.val
+#guard reference wordingB == some proposedB.val
+#guard reverseTerm (printTerm .simple proposedB.val) == some wordingB
+#guard reverseTerm (printTerm .explicit proposedA.val) == some wordingA
+
+def obligatory := { proposedA.val with head := Head.duty }
+def otherExcuse := { proposedB.val with test := w "excused by the clerk" }
+
+theorem forceChanged :
+    ∃ p, Controlled.Tests.witness proposedA.val obligatory = some p ∧
+      Serial (Controlled.Tests.realize p).law.ideal ∧ ∀ i t,
+        ¬(trueAt (Controlled.Tests.realize p) (sentence proposedA.val) i t ↔
+          trueAt (Controlled.Tests.realize p) (sentence obligatory) i t) :=
+  refuted (by decide)
+
+theorem excuseChanged :
+    ∃ p, Controlled.Tests.witness proposedB.val otherExcuse = some p ∧
+      Serial (Controlled.Tests.realize p).law.ideal ∧ ∀ i t,
+        ¬(trueAt (Controlled.Tests.realize p) (sentence proposedB.val) i t ↔
+          trueAt (Controlled.Tests.realize p) (sentence otherExcuse) i t) :=
+  refuted (by decide)
+
+-- Even truth agreement in every scenario does not identify the source.
+def can := leave exception " pilot " " land " " the gate closes "
+def cannot := ban necessary " pilot " " land " " the gate closes "
+def exampleText := w "Each pilot may land unless the gate closes."
+
+theorem dualDoesNotRestore :
+    ¬ Correct exampleText cannot ∧ ∀ p i t,
+      trueAt (Controlled.Tests.realize p) (sentence can) i t ↔
+      trueAt (Controlled.Tests.realize p) (sentence cannot) i t :=
+  rejected (certify (by decide)) (by decide)
+
+#guard (pay ⟨false,1,wordingA,proposedA.val⟩
+    (expected ⟨false,1,wordingA,proposedA.val⟩)).isNone
+
+end IPFSLogic.Tests.ControlledCases
+
+#print axioms IPFSLogic.Tests.ControlledCases.wordingA
+#print axioms IPFSLogic.Tests.ControlledCases.proposedA
+#print axioms IPFSLogic.Tests.ControlledCases.wordingB
+#print axioms IPFSLogic.Tests.ControlledCases.proposedB
+#print axioms IPFSLogic.Tests.ControlledCases.recoverA
+#print axioms IPFSLogic.Tests.ControlledCases.recoverB
+#print axioms IPFSLogic.Tests.ControlledCases.obligatory
+#print axioms IPFSLogic.Tests.ControlledCases.otherExcuse
+#print axioms IPFSLogic.Tests.ControlledCases.forceChanged
+#print axioms IPFSLogic.Tests.ControlledCases.excuseChanged
+#print axioms IPFSLogic.Tests.ControlledCases.can
+#print axioms IPFSLogic.Tests.ControlledCases.cannot
+#print axioms IPFSLogic.Tests.ControlledCases.exampleText
+#print axioms IPFSLogic.Tests.ControlledCases.dualDoesNotRestore

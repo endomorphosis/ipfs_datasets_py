@@ -321,6 +321,36 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Check a generated answer against its own source
+
+A reverse decoder can repair a bad forward translation. For example, it might restore “the box” after the formal answer reduced “seal the box” to “seal”. Judge the formal answer against the original input before giving any credit for the return trip.
+
+The controlled profile in `USCode/ConditionContent.lean` uses “Each”, one of “shall”, “may”, “shall not”, and one trailing “if”, “unless” or “only if”. The first reading in the existing list has a condition on the rule. It takes “shall not” as prohibition. The theorem `meaning_preserved` quantifies over interpretations for that reading. Other placements and readings stay open. A field has up to 64 ASCII letters and spaces, with single spaces between words. The existing parser must also accept the entire clause.
+
+From the Lean package, after building the library, try a fictional conditional. Pass a fresh writable directory in `work`. Use LF-free records, with a single NUL between records and none at the end.
+
+```bash
+printf '%s' 'Each worker shall not file if service ends.' > "$work/text"
+lake env lean --run Tools/InspectModal.lean condition-answer "$work/text" "$work/answer"
+lake env lean --run Tools/InspectModal.lean condition-read-answer "$work/answer" "$work/recovered"
+cmp "$work/text" "$work/recovered"
+printf 'answer\t%s\t%s' "$(cat "$work/text")" "$(cat "$work/answer")" > "$work/query"
+lake env lean --run Tools/InspectModal.lean condition-grade "$work/query" "$work/judgment"
+printf 'fictional\tevaluate\t1\t%s\t%s' "$(cat "$work/text")" "$(cat "$work/answer")" > "$work/held"
+lake env lean --run Tools/EmitModal.lean condition-attempts "$work/held" "$work/Answers.lean"
+lake env lean "$work/Answers.lean"
+```
+
+The answer is a term in a restricted Lean grammar. In this example it reads `answer source ( ban condition " worker " " file " " service ends " ) ( certify ( by decide ) )`. The spaces just inside each quote are delimiters. The constant `source` is supplied by the verifier. It carries no text to the reverse decoder. The inverse reads predicate labels for class, action and test, together with the structure of the first-order formula after removing the clause and key. `ConditionTerms.lean` proves that equal readings recover one wording in this profile.
+
+The evaluator in `ConditionTests.lean` uses a single potential bearer, two ideal histories, an active law and independent predicate interpretations. Three tests vary the assignment of the actor, action and guard. Six vary the force and guard combination. `none_exact` characterizes agreement after identifying the two dual pairs. Permission unless a guard holds and prohibition only if it holds can agree in all these scenarios. They cannot be exchanged when restoring the wording. A changed actor or a missing phrase can be distinguished even when the remaining words look plausible.
+
+- `condition-grade` takes three tab-separated fields, direction (`answer` or `text`), independent original and proposal. It reports `exact`, `same-tests`, `counterexample` or `unparsed`. A counterexample includes membership, action at each history, guard and truth for each side. An uncontrolled original makes the comparison unavailable. A plain conversion returns `open/condition` outside its grammar.
+- `condition-attempts` accepts up to 64 fictional evaluation rows in increasing positive rank. The emitter parses and generates code from the closed syntax, checks the source match, and emits independent inverse and preservation obligations. It never executes an arbitrary submitted script. Check the emitted module and its axiom reports before counting a proof.
+- `condition-trials` accepts the fields `fictional`, `train`, positive rank and source. It appends the six tab-separated choices. Submit up to 24 such rows to `condition-exercises` to generate a training module. `condition-prices` requires the independently selected four fields followed by the complete trial row. Keep the original proof and process evidence separate. The grammar and the price function cannot certify who ran Lean, grant training eligibility or authenticate a partition.
+
+In the retained House 119-102 corpus, `Tests/Modal.lean` uses `usc10.xml` block 4948 and `usc28.xml` block 901 from the projected text inventory. The report permission and the council attendance duty illustrate two proposed interpretations. `forceChanged` and `excuseChanged` distinguish mutations. `dualDoesNotRestore` is an independent fictional control. No resolution of “this subsection”, legal scope or current authority follows from these checks.
+
 ## Move between a rule and its first-order representation
 
 Take “Each worker shall not file if service ends.” The words can support a question about the scope of the prohibition or a question about a duty to refrain. Even when these readings hold in exactly the same histories, an editor needs to recover which reading a formula expressed. A system that merges the two could get full credit for preserving truth while changing its reverse translation.

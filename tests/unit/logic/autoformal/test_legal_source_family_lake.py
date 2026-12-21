@@ -4102,7 +4102,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 4201 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 4336 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4160,6 +4160,10 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ConditionContent", "| .ban => .prohibition", "| .ban => .obligation"),
+    ("USCode/ConditionTerms", "else if s == w \"ban\" then some .ban", "else if s == w \"ban\" then some .duty"),
+    ("USCode/ConditionTests", "| .necessary => !r || g", "| .necessary => !g || r"),
+    ("USCode/ConditionTraining", "if x.train = true ∧ 0 < x.number ∧ expected x = observed ∧", "if True ∧ 0 < x.number ∧ expected x = observed ∧"),
     ("StandardTranslation", ".successor (.next .top) .top", ".successor .top (.next .top)"),
     ("FirstOrderEvents", ".allWorld (.neg (.and (.atom (.idealFor agent (.next .top) .top .top))", ".allWorld (.neg (.and (.atom (.idealFor agent .top .top (.next .top)))"),
     ("Fragments", "| .cec => !(u.deontic || u.higher)", "| .cec => true"),
@@ -4458,7 +4462,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 4201
+    assert len(verified) == len(set(verified)) >= 4336
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5038,3 +5042,36 @@ def test_lean_logic_library_checks_relational_translation_and_recovery():
     assert "Provision.Inverse.joint f d" in charter
     emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
     assert "readView ∘ forgetWords" in emitter and "sort_exact" in emitter
+
+
+def test_lean_logic_library_checks_controlled_answers_before_pricing():
+    import re
+
+    files = gate.lean_logic_sources()
+    imports = files["IPFSLogic.lean"].splitlines()
+    checks = files["Tests/Axioms.lean"].splitlines()
+    required = {
+        "ConditionContent": ("meaning_preserved", "reconstruct", "projection_unique", "recover_original"),
+        "ConditionTerms": ("certify", "unique", "evidence", "reject"),
+        "ConditionTests": ("value_exact", "none_exact", "separates", "agrees", "different"),
+        "ConditionTraining": ("exactCode", "veto", "distinction", "checked", "noTransfer", "preferred",
+                              "exactRule", "rejected", "refuted", "uniqueText"),
+    }
+    for label, goals in required.items():
+        assert imports.count(f"import IPFSLogic.USCode.{label}") == 1
+        source = files[f"IPFSLogic/USCode/{label}.lean"]
+        [scope] = re.findall(r"^namespace (IPFSLogic[.\w]+)$", source, re.MULTILINE)
+        for goal in goals:
+            assert re.search(rf"^theorem {goal}\b", source, re.MULTILINE)
+            assert checks.count(f"#print axioms {scope}.{goal}") == 1
+
+    root = Path(gate.__file__).parent / "lean"
+    examples = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    for goal in ("recoverA", "recoverB", "forceChanged", "excuseChanged", "dualDoesNotRestore"):
+        assert re.search(rf"^theorem {goal}\b", examples, re.MULTILINE)
+        assert examples.splitlines().count(f"#print axioms IPFSLogic.Tests.ControlledCases.{goal}") == 1
+    inspector = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    assert "Tests.witness" in inspector and "Tests.value p x != Tests.value p z" in inspector
+    emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
+    assert "readCode v" in emitter and "inverseCode v == some row.source" in emitter
+    assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter

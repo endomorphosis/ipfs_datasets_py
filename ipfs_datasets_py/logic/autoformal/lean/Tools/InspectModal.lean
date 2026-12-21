@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.ConditionTraining
 import IPFSLogic.USCode.Modal
 import IPFSLogic.USCode.TrailingCondition
 
@@ -40,8 +41,111 @@ private def runOne (mode : String) (s : Text) : Text :=
   else
     (Modal.inverse s).getD (w "open/invalidTerm")
 
+
+/- For the controlled exercise, use closed Latin-letter terms only.
+   No executable term or proof body is read from the command line. -/
+namespace ControlledModal
+open TrailingCondition.Controlled TrailingCondition.Controlled.Terms
+open TrailingCondition.Controlled.Exercise
+
+def modes := ["condition-rule","condition-expanded","condition-inverse","condition-answer",
+              "condition-read-answer","condition-grade","condition-prices","condition-trials"]
+
+private def label : Grade → String
+  | .exactRule => "exact"
+  | .sameTests => "same-tests"
+  | .counterexample => "counterexample"
+  | .unparsed => "unparsed"
+
+private def judge (line : String) : IO Text := do
+  let [dir,original,pred] := line.splitOn "\t" | throw (IO.userError "grade fields")
+  unless original.utf8ByteSize ≤ 256 && !pred.isEmpty && pred.utf8ByteSize ≤ 1024 do
+    throw (IO.userError "response size")
+  let some x := reference (w original) | throw (IO.userError "uncontrolled input")
+  let y ← match dir with
+    | "answer" => pure (proposed (w pred))
+    | "text" => pure (reference (w pred))
+    | _ => throw (IO.userError "grade direction")
+  let result := grade x y
+  if let some z := y then
+    if let some p := Tests.witness x z then
+      unless result == .counterexample && Tests.value p x != Tests.value p z do
+        throw (IO.userError "inconsistent witness")
+      let report (r : Rule) :=
+        [p.member r.actor,p.doneAt r.action false,p.doneAt r.action true,
+         p.holds r.test,Tests.value p r].map toString
+      return w (String.intercalate "\t" (label result :: report x ++ report z))
+  unless result != .counterexample do throw (IO.userError "missing witness")
+  return w (label result)
+
+private def item (inputs : List String) : IO Example := do
+  let ["fictional","train",rank,prose] := inputs | throw (IO.userError "training row")
+  unless rank.utf8ByteSize ≤ 6 && prose.utf8ByteSize ≤ 256 do throw (IO.userError "item size")
+  let some n := rank.toNat? | throw (IO.userError "rank")
+  unless n > 0 && rank == toString n do throw (IO.userError "rank")
+  let some r := reference (w prose) | throw (IO.userError "controlled wording")
+  return ⟨true,n,w prose,r⟩
+
+private def price (line : String) (costsOnly : Bool) : IO (Nat × Text × Text) := do
+  let fields := line.splitOn "\t"
+  let x ← item (fields.take 4)
+  let rest := fields.drop 4
+  if !costsOnly then
+    unless rest.isEmpty && fits x do throw (IO.userError "exercise")
+    return (x.number,x.source,List.intercalate [9] (w line :: (expected x).responses))
+  let peer ← item (rest.take 4)
+  let seen : Row := ⟨peer,(rest.drop 4).map w⟩
+  let some rewards := pay x seen | throw (IO.userError "unmatched exercise or proof")
+  let fees := rewards.map fun r => toString r.numerator ++ "/" ++ toString r.denominator
+  return (x.number,x.source,w (String.intercalate "\t" (toString x.number :: fees)))
+
+private def one (mode : String) (s : Text) : IO Text := do
+  let value ← match mode with
+    | "condition-rule" => pure (propose .simple s)
+    | "condition-expanded" => pure (propose .explicit s)
+    | "condition-inverse" => pure (reverseTerm s)
+    | "condition-answer" => pure ((reference s).map fun x => code ⟨x,.simple,false⟩)
+    | "condition-read-answer" => pure (inverseCode s)
+    | _ => throw (IO.userError "unknown exercise")
+  return value.getD (w "open/condition")
+
+def batch (mode path dest : String) : IO Unit := do
+  let data ← IO.FS.withFile path .read fun h => do
+    let b ← h.read (4 * 1024 * 1024 + 1)
+    unless (← h.read 1).isEmpty do throw (IO.userError "extra input")
+    return b
+  unless 0 < data.size && data.size ≤ 4 * 1024 * 1024 do throw (IO.userError "size")
+  let some s := String.fromUTF8? data | throw (IO.userError "expected UTF-8")
+  let lines := s.splitOn "\x00"
+  let prices := mode == "condition-prices" || mode == "condition-trials"
+  unless lines.length ≤ (if prices then 256 else 8192) do throw (IO.userError "too many inputs")
+  let mut previous := 0
+  let mut sources : List Text := []
+  let mut output := ByteArray.empty
+  for line in lines do
+    unless !line.isEmpty && line.utf8ByteSize ≤ 4096 do throw (IO.userError "record")
+    let value ← if prices then do
+      let (n,x,t) ← price line (mode == "condition-prices")
+      unless n > previous && !sources.contains x do throw (IO.userError "order or duplicate")
+      previous := n
+      sources := x :: sources
+      pure t
+    else if mode == "condition-grade" then judge line
+    else one mode (w line)
+    unless value.all (fun n => 0 < n && n < 256) do throw (IO.userError "invalid byte")
+    if !output.isEmpty then output := output.push 0
+    output := output ++ ⟨(value.map Nat.toUInt8).toArray⟩
+    unless output.size ≤ 8 * 1024 * 1024 do throw (IO.userError "result size")
+  IO.FS.withFile dest .writeNew fun h => do
+    h.write output
+    h.flush
+  IO.println s!"{mode} {lines.length} {data.size}"
+
+end ControlledModal
+
 def main (args : List String) : IO Unit := do
   let [mode, path, dest] := args | throw (IO.userError "parse|invert|condition|restore-condition|merge-condition input output")
+  if ControlledModal.modes.contains mode then return ← ControlledModal.batch mode path dest
   unless ["parse", "invert", "condition", "restore-condition", "merge-condition"].contains mode do
     throw (IO.userError "unknown direction")
   let content ← IO.FS.readBinFile path

@@ -1,5 +1,39 @@
 # Training and experiment history
 
+## Conditioned answers and proof length
+
+A compact experiment used the controlled “Each” grammar in the source coordinate guide. This is an authored exercise about one reading per sentence. The two source blocks from the House corpus were excluded from fitting, policy feedback and model selection.
+
+Lean 4.34.1 checked 144 training exercises across 12 modules. For each sentence there were four exact programs (two argument orders and two proof spellings) and two changes, one to force and one to the condition. The latter each received a rejection proof and a separating interpretation. There were 2,448 empty axiom reports, including definitions. The training reader reopened the submitted sources, programs, module output and process evidence before computing rewards from disk. Replay required no new Lean invocation.
+
+The three 23,334-parameter recurrent copy models shared width 32, initialization seed 1729, independent shuffle and masking streams, batches of 80 pairs and 16 choices, 20% lexical masking and 576 Adam updates. Every epoch used one forward and four reverse targets per sentence. All runs retained cross-entropy, attention alignment and coverage loss. Both reward runs subtracted 0.1 times expected reward on the six complete paths through EOS, normalized within each exercise. This is an offline conditional objective. The calculation omits probability mass outside the six choices.
+
+- **Paired** used no reward gradient.
+- **Valid** assigned one to each of the four correct programs.
+- **Compact** assigned `2 / (p / p₀ + c / c₀)` to each correct program, using proof and clause byte sizes within the same task. The short proof costs 21 bytes, the alternative 30. The explicit application costs 12 additional clause bytes. The two changes always score zero.
+
+The initial model preferred the shortest choice in 39/144 exercises. Final choices were 59, 64 and 116 for Paired, Valid and Compact. This statistic ranks the closed six-item menu.
+
+### Independent generation
+
+The frozen models started at BOS with a limit of 64 tokens, no beam, grammar mask or retries. A completed nonempty result went immediately to the opposite decoder. The prose renderer removed just the space before a terminal period. No reference was available to inference. Complete identifier lists, inputs, outputs and both passes were saved before joining the independently stored references. An incomplete or unusable answer stayed in the denominator.
+
+| Test measure | Paired | Valid | Compact |
+| --- | ---: | ---: | ---: |
+| Exact forward rule out of 72 | 27 | 36 | 63 |
+| Shortest exact answer out of 72 | 13 | 14 | 26 |
+| Exact rule and exact English return out of 72 | 22 | 36 | 58 |
+| English byte match hiding a bad forward answer out of 72 | 21 | 16 | 0 |
+| Exact English from four Lean spellings out of 288 | 212 | 260 | 238 |
+| Exact English then exact rule out of 288 | 92 | 144 | 230 |
+| Both source directions correct out of 36 new role-swap pairs | 3 | 3 | 7 |
+| Uncontrolled inputs producing readable terms out of 12 | 4 | 5 | 11 |
+| Exact forward answers for the two statutory wordings | 0 | 0 | 0 |
+
+The independent test used four familiar combinations with new pairings and four groups with new vocabulary, each crossing three operators and three guards. Compact got 36/36 and 27/36 forward. Its 26 shortest exact responses all came from the former. Reverse character edit counts were 462, 418 and 1,544 respectively over 15,672 reference characters. The separate role-swap task preserves the word multiset. A readable answer to any unsupported input must be refused. No task was admitted for those inputs.
+
+Of the 216 ordinary forward test results, 74 failed to parse, 16 had separating interpretations and 126 matched. The Lean emitter independently refused the 16 wrong rules. It generated 88 distinct exact source/program pairs after deduplication, retaining every caller. All five modules compiled with 440 empty axiom reports, including definitions. These results concern the selected reading under the explicitly stated interpretation. No candidate was promoted. The next comparison should preserve multiword roles in both directions on fresh groups and retain unsupported examples as rejection controls.
+
 ## Copy a period without discarding its unit
 
 A prior prediction changed a 20-year ceiling to 25 years. It parsed

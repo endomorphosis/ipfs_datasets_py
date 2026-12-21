@@ -1,5 +1,13 @@
 # Current handoff
 
+### Check source recovery and a compact proof together
+
+Start with the controlled example in `docs/guides/uscode_source_coordinates.md`. The four Lean modules from `USCode/ConditionContent` through `USCode/ConditionTraining` support an inverse from projected first-order terms, semantic counterexamples, independent wording checks and length-sensitive prices for six alternatives. See `docs/TRAINING_HISTORY.md` for the exact denominators. The best forward result on the 72 fictional test rules was 63 correct and 58 correct with an exact English return. The model restored 238 of 288 references from Lean. Only 7 of 36 role-swap pairs had both forward rules correct.
+
+The 126 correct forward results across the three runs shared 88 distinct proofs with their sources. All 88 compiled. The scope of those proofs is the selected reading. Only 2 of 1,314 retained House condition blocks matched the controlled language, and no model matched either source rule. Two authored tests recover those wordings and detect changes in force and excusing authority. Keep the statutory examples outside the training partition. No eligibility, gold labels or governing interpretation follows from this exercise.
+
+Local checks included 23 software cases, 4,336 library declarations, four rejected mutations and a byte-identical replay of the saved predictions after integrating other changes. Next, measure source-only role preservation on fresh paired examples with multiword predicates and unseen vocabulary. Track reverse and unsupported-input errors before considering more capacity.
+
 ### Keep retained proof receipts and scope contrasts tied to their evidence
 
 The retained definition-use and parent-norm packet readers now require a
