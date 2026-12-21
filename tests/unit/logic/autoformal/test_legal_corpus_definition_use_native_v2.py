@@ -9346,7 +9346,10 @@ def _check_direct_official_concrete_denotations(installed_toolchain, manifest, t
     import re
     from time import monotonic
 
-    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_elaboration_v2 as elaboration,
+        legal_corpus_lake,
+    )
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import resource_operation_deadline
 
     executable, binary_pins = installed_toolchain
@@ -9368,9 +9371,16 @@ def _check_direct_official_concrete_denotations(installed_toolchain, manifest, t
     }
     assert all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?", alias)
                for alias in aliases.values())
-    fixture = Path(__file__).with_name("fixtures") / "direct_official_two_use_denotation.lean"
+    fixtures = Path(__file__).with_name("fixtures")
+    concrete = (fixtures / "direct_official_two_use_denotation.lean").read_text(encoding="utf-8")
+    expected = (fixtures / "direct_official_two_use_expected_types.lean").read_text(encoding="utf-8")
     needle = r"\b(" + "|".join(aliases) + r")\b"
-    script = re.sub(needle, lambda match: aliases[match[0]], fixture.read_text(encoding="utf-8")).encode("utf-8")
+    expected = re.sub(needle, lambda match: aliases[match[0]], expected)
+    imports = "import LegalReviewedDefinitionRealization\n"
+    assert concrete.startswith(imports)
+    concrete = re.sub(needle, lambda match: aliases[match[0]], concrete.removeprefix(imports))
+    source = f"import Lean\n{imports}\n{elaboration.LEAN_CHECKER}\n{concrete}\n{expected}"
+    script = source.encode("utf-8")
     module = "FictionalTwoUseConcrete"
     source_name, output_name = module + ".lean", module + ".olean"
     project = tmp_path / "actual-source-bound-realization"
@@ -9405,15 +9415,26 @@ def _check_direct_official_concrete_denotations(installed_toolchain, manifest, t
         "permission_concrete_expansion", "permission_source_positive", "permission_expanded_positive",
         "permission_source_denied", "permission_expanded_denied", "permission_swapped_roles_denied",
         "differentCoverageRefutesDefinition", "differentCoverageBreaksDutyEquivalence",
+        "expectedDutyExpansion", "expectedPermissionExpansion",
     ))
     dependencies, errors, accepted = legal_corpus_lake._empty_axiom_observations(
         result.stdout, result.stderr, claims, source_overrides=dict.fromkeys(claims, source_name))
     assert accepted and not errors, (errors, result.stdout, result.stderr)
     assert sha(lean.read_bytes()) == binary_pins[str(lean)]
+    selected = {
+        names[1]: (duty, f"{module}.expectedDutyExpansion"),
+        names[3]: (permission, f"{module}.expectedPermissionExpansion"),
+    }
+    type_capture, type_refs = _read_direct_official_type_observations(result, source_name, source, selected)
+    compiled_realization = "compiled/" + realization.replace(".", "/") + ".olean"
+    assert compiled_realization in inputs
     evidence = tmp_path / "checked-concrete-denotations"
     evidence.mkdir(mode=0o700)
-    payloads = {source_name: script, output_name: result.output_files[output_name],
-                "stdout.txt": result.stdout.encode(), "stderr.txt": result.stderr.encode()}
+    payloads = {
+        source_name: script, output_name: result.output_files[output_name],
+        "stdout.txt": result.stdout.encode(), "stderr.txt": result.stderr.encode(),
+        "expected-propositions.lean.inc": expected.encode("utf-8"), "theorem-types.json": type_capture,
+    }
     for path, raw in payloads.items():
         (evidence / path).write_bytes(raw)
     observation = canonical({
@@ -9423,12 +9444,51 @@ def _check_direct_official_concrete_denotations(installed_toolchain, manifest, t
         "artifacts": {path: sha(raw) for path, raw in payloads.items()},
         "compiler_sha256": binary_pins[str(lean)],
         "native_lifecycle": result.native_lifecycle.to_dict(),
+        "expected_proposition_checks": [
+            {**type_refs[name], "unit_id": unit["unit_id"], "source_occurrence_cid": unit["source_occurrence_cid"],
+             "compiled_path": compiled_realization, "compiled_sha256": sha(inputs[compiled_realization])}
+            for name, (unit, _) in selected.items()
+        ],
         "axiom_dependencies": dependencies, "fixture_only": True,
         "statutory_meaning_reviewed": False, "proof_receipt_issued": False,
         "corpus_admitted": False, "training_mask": 0, "evaluation_gold_mask": 0,
     })
     (evidence / "concrete-denotation-check.json").write_bytes(observation)
     return sha(observation)
+
+
+def _read_direct_official_type_observations(result, source_name, source, selected):
+    import re
+
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_elaboration_native_v2 as types
+
+    # Require one exact named capture at each independently authored check.
+    lines = source.splitlines()
+    positions = {}
+    for declaration, (_, alias) in selected.items():
+        command = f"run_elab CorpusPreservationElaboration.check `{declaration} `{alias}"
+        assert lines.count(command) == 1
+        positions[declaration] = lines.index(command) + 1
+    marker = "CORPUS_TYPE_CHECK:"
+    pattern = re.compile(
+        rf"(?:{re.escape(source_name)}:(?P<line>[1-9][0-9]*):[0-9]+: info: )?{marker}(?P<value>.+)"
+    )
+    assert marker not in result.stderr
+    captured = {}
+    for line in re.split(r"\r?\n", result.stdout):
+        if marker not in line:
+            continue
+        match = pattern.fullmatch(line)
+        assert match is not None, line
+        value = types._parse(match["value"].encode("utf-8"))
+        name = value["original_name"]
+        assert name not in captured and name in selected
+        assert value["alias_name"] == selected[name][1]
+        if match["line"] is not None:
+            assert int(match["line"]) == positions[name]
+        captured[name] = value
+    assert list(captured) == list(selected)
+    return types._type_capture_payload(captured)
 
 
 def test_portable_realization_checks_preservation_return_against_full_pin(tmp_path_factory, monkeypatch):

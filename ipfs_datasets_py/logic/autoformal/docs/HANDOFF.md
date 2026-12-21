@@ -1,5 +1,21 @@
 # Current handoff
 
+## Bind both imported Lean theorems to independent propositions
+
+The direct signed-fictional V6 fixture now checks separately written types
+for the duty and permission expansion theorems against the byte-pinned
+compiled component. Lean compares the closed elaborated expressions and
+their universe parameters and checks both constants. The retained type
+records link each declaration to its own source occurrence and the exact
+compiled artifact. The governing-definition premise remains explicit.
+
+The fixture requires the checker to reject a strengthened duty premise and
+a permission proposition offered for the duty declaration. The installed
+Lean validation retains the original 30 conditional axiom reports and the
+18 reports from the concrete interpretation and type aliases. These are
+fixture checks. Proof issuance and independent statutory review remain
+pending.
+
 ### Counted prose, state labels and proof receipt coverage — 2026-12-21
 
 The existing authored parametric counted prose validates distinct typed node identities before rendering. It recognizes the complete expansion once per realization, preserving the selected bound and ordered membership roles under the existing capacity.
