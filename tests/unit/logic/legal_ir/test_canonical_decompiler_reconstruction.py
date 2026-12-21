@@ -307,6 +307,28 @@ def test_interior_period_reordering_is_unresolved_without_guessing_sentence_boun
         "scope": "frozen_surface_heuristic"},)
 
 
+@pytest.mark.parametrize("expected_order", ("matching", "reversed"))
+def test_surface_detector_refuses_merged_legal_sentence_boundaries(expected_order):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import segment_legal_text
+
+    abbreviation = CanonicalRule("O", "agency", "file", "notice_under_Sec")
+    permission = CanonicalRule("P", "court", "reject", "notice")
+    order = (abbreviation, permission)
+    ir = CanonicalRoundTripIR(order if expected_order == "matching" else order[::-1])
+    merged = " ".join(decompile_rule(rule) for rule in order)
+    separate = " ".join(decompile_rule(rule) for rule in order[::-1])
+
+    assert len(segment_legal_text(merged)) == 1
+    assert len(segment_legal_text(separate)) == 2
+    assert detect_surface_semantic_differences(ir, separate) == ()
+    assert detect_surface_semantic_differences(ir, merged) == ({
+        "kind": "unresolved_rule_association",
+        "reason": "merged_sentences",
+        "expected_rule_count": 2,
+        "scope": "frozen_surface_heuristic",
+    },)
+
+
 def test_missing_rule_explanations_use_empty_surface_not_the_remaining_paragraph() -> None:
     first = CanonicalRule("O", "agency", "file", "notice")
     second = CanonicalRule("O", "agency", "file", "report", exceptions=("emergency",))

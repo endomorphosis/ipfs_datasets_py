@@ -42,6 +42,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import (
     SourceWithheldCanonicalDecompiler,
     _UnsupportedQualifierSurface,
+    _require_sentence_count,
     decompile_rule,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import _quoted_mask
@@ -258,6 +259,22 @@ def _unmatched_surface_explanations(
     return differences
 
 
+def _check_known_surface_boundaries(units: list[str]) -> tuple[dict[str, object], ...]:
+    """Check the matched order with canonical casing and spacing."""
+    rule_count = len(units)
+    if rule_count > 1:
+        try:
+            _require_sentence_count(" ".join(units), rule_count)
+        except _UnsupportedQualifierSurface as exc:
+            return ({
+                "kind": "unresolved_rule_association",
+                "reason": exc.delimiter,
+                "expected_rule_count": rule_count,
+                "scope": "frozen_surface_heuristic",
+            },)
+    return ()
+
+
 def detect_surface_semantic_differences(
     canonical_ir: CanonicalRoundTripIR,
     text: str,
@@ -292,7 +309,7 @@ def detect_surface_semantic_differences(
     rendered = [_normalized_surface(unit) for unit in rendered_units]
     exact_order = normalized == " ".join(rendered)
     if exact_order and _quoted_literals(text) == _quoted_literals(" ".join(rendered_units)):
-        return ()
+        return _check_known_surface_boundaries(rendered_units)
     quoted_difference = ({"kind": _CHANGED_QUOTED_LITERAL},)
     if any("." in unit[:-1] for unit in rendered):
         # Open-vocabulary atoms can contain periods. Do not guess which periods
@@ -313,9 +330,16 @@ def detect_surface_semantic_differences(
     expected, observed = Counter(rendered), Counter(sentences)
     canonical_separators = normalized == " ".join(sentences)
     if canonical_separators and expected == observed:
-        expected_literals = Counter(zip(rendered, map(_quoted_literals, rendered_units), strict=True))
-        observed_literals = Counter(zip(sentences, map(_quoted_literals, observed_units), strict=True))
-        return () if expected_literals == observed_literals else quoted_difference
+        expected_units = list(zip(rendered, map(_quoted_literals, rendered_units), strict=True))
+        observed_order = list(zip(sentences, map(_quoted_literals, observed_units), strict=True))
+        if Counter(expected_units) != Counter(observed_order):
+            return quoted_difference
+        # The legal splitter uses title casing to find a sentence head. Use
+        # the original rendering in the matched order, preserving each copy.
+        matching_units: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+        for key, unit in zip(reversed(expected_units), reversed(rendered_units), strict=True):
+            matching_units.setdefault(key, []).append(unit)
+        return _check_known_surface_boundaries([matching_units[key].pop() for key in observed_order])
 
     # Count occurrences, not rule CIDs: identical rules remain distinct entries.
     # Cancellation is linear in the input size and never recursively matches a

@@ -153,9 +153,34 @@ def test_sorted_native_next_preserves_clock_and_modal_scope(consequent, witness,
     assert validate(data, preparation) == preparation
 
 
-def test_sorted_native_next_refuses_other_temporal_operators():
-    formula = "forall officer:Agent, due:Time. O(G(File(officer, due)))"
-    with pytest.raises(ValueError, match="unannotated native sorted next"):
+_SORTED_UNBOUNDED_TEMPORAL_FORMULAS = (
+    "forall officer:Agent, due:Time. Approved(officer, due) -> O(G(File(officer, due:Time)))",
+    "forall officer:Agent, due:Time. Approved(officer, due) -> eventually(P(File(officer, due:Time)))",
+)
+
+
+@pytest.mark.parametrize(("formula", "operator", "witness", "lowering"), [
+    (_SORTED_UNBOUNDED_TEMPORAL_FORMULAS[0], "□", '(.modal "O" (.always ',
+     '(i.modal "deontic:O" [] none (alwaysTime '),
+    (_SORTED_UNBOUNDED_TEMPORAL_FORMULAS[1], "◊", '(.eventually (.modal "P" ',
+     '(eventuallyTime (i.modal "deontic:P" [] none '),
+], ids=("always-under-duty", "eventually-outside-permission"))
+def test_sorted_native_unbounded_temporal_preserves_clock_and_modal_scope(formula, operator, witness, lowering):
+    data = sorted_native_data(formula)
+    fragment = data["fragment"]
+    preparation = prepare(data)
+    report = manifest(preparation)
+    instance = dict(preparation.files)[report["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert fragment["lowering_details"]["predicate_sorts"]["File"] == ["Agent", "Time"]
+    assert lowering in fragment["lean_body"] and fragment["lean_body"] in instance
+    assert witness + _NEXT_PREDICATE in instance
+    assert operator in report["support_profile"]["operators"]
+    assert validate(data, preparation) == preparation
+
+
+def test_sorted_native_refuses_binary_temporal_operators():
+    formula = "forall officer:Agent, due:Time. O((File(officer, due) U Approved(officer, due)))"
+    with pytest.raises(ValueError, match="unsupported native sorted formula: BinaryTemporalFormula"):
         sorted_native_data(formula)
 
 
@@ -172,7 +197,7 @@ def test_sorted_native_next_refuses_resealed_temporal_change(changed):
         else:
             body["formula"] = {**tick, "formula": {**modal, "formula": tick["formula"]}}
     offered = change_ast(data, mutate)
-    with pytest.raises(ValueError, match="unannotated sorted native next|full native AST differs"):
+    with pytest.raises(ValueError, match="unannotated sorted native unary temporal|full native AST differs"):
         prepare(offered)
 
 

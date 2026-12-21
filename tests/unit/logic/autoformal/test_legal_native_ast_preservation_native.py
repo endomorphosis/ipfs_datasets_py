@@ -1027,9 +1027,11 @@ _SORTED_NEXT_FORMULAS = tuple(
 
 
 @pytest.mark.parametrize(
-    "formula", _FIXTURE.SORTED_NATIVE_FORMULAS + _SORTED_NEXT_FORMULAS,
+    "formula", _FIXTURE.SORTED_NATIVE_FORMULAS + _SORTED_NEXT_FORMULAS
+    + _FIXTURE._SORTED_UNBOUNDED_TEMPORAL_FORMULAS,
     ids=("deadline", "event-permission", "four-carriers",
-         "next-under-duty", "next-outside-duty", "next-inclusive-boundary"),
+         "next-under-duty", "next-outside-duty", "next-inclusive-boundary",
+         "always-under-duty", "eventually-outside-permission"),
 )
 def test_installed_lean_sorted_native_preservation(formula, tmp_path):
     executable, binaries = _installed_lean_campaign_binaries()
@@ -1937,10 +1939,17 @@ def _run_installed_preservation_mutation(files, instance, executable, binaries):
     return run, diagnostics
 
 
-@pytest.mark.parametrize("mutation", ["quantifier", "modality", "argument_order", "same_clock"])
+@pytest.mark.parametrize("mutation", [
+    "quantifier", "modality", "argument_order", "same_clock", "always_as_eventually", "eventually_as_always",
+])
 def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_path):
     executable, binaries = _installed_lean_campaign_binaries()
-    formula = _SORTED_NEXT_FORMULAS[0] if mutation == "same_clock" else _FIXTURE.SORTED_NATIVE_FORMULAS[0]
+    temporal_formulas = {
+        "same_clock": _SORTED_NEXT_FORMULAS[0],
+        "always_as_eventually": _FIXTURE._SORTED_UNBOUNDED_TEMPORAL_FORMULAS[0],
+        "eventually_as_always": _FIXTURE._SORTED_UNBOUNDED_TEMPORAL_FORMULAS[1],
+    }
+    formula = temporal_formulas.get(mutation, _FIXTURE.SORTED_NATIVE_FORMULAS[0])
     data = _FIXTURE.sorted_native_data(formula)
     preparation = _FIXTURE.prepare(data)
     files = dict(preparation.files)
@@ -1954,12 +1963,14 @@ def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_pat
         "modality": ('"deontic:O"', '"deontic:P"'),
         "argument_order": (approved, altered),
         "same_clock": ("nextTime ", "id "),
+        "always_as_eventually": ("alwaysTime ", "eventuallyTime "),
+        "eventually_as_always": ("eventuallyTime ", "alwaysTime "),
     }[mutation]
     assert lowering.count(before) == 1
     files[instance] = lowering.replace(before, after, 1) + boundary + witness
     run, diagnostics = _run_installed_preservation_mutation(files, instance, executable, binaries)
     assert len(diagnostics) == 1
-    if mutation == "same_clock":
+    if mutation in temporal_formulas:
         lines = files[instance].splitlines()
         theorem = next(index for index, line in enumerate(lines) if line.startswith("theorem denotation_matches_native "))
         proof = next(index for index in range(theorem + 1, len(lines)) if lines[index].strip() == "rfl")

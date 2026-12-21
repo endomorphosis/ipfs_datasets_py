@@ -1,5 +1,29 @@
 # Current handoff
 
+## Check always and eventually in many-sorted TDFOL
+
+The existing many-sorted TDFOL route now keeps unannotated always and
+eventually across the parser, sorted Lean lowering and an independent
+native-AST denotation. The four binder carriers and ordered arguments remain
+separate from the natural-number trace clock.
+
+Both forms were refused on the published baseline. All 380 ordinary
+preparation cases passed after the change. Installed Lean 4.34.1 compiled
+both new forms and the retained inclusive-next example, checking three
+axiom-free obligations each. Three lowering-only clock/operator mutations
+failed at the denotation theorem and the validation lease closed.
+
+## Preserve legal sentence boundaries in reverse comparison
+
+The reconstruction bridge now runs the production sentence-boundary check
+in the matched rule order before treating an exact or reordered surface
+match as clear. A trailing abbreviation can merge two otherwise valid
+rules. The bridge reports unresolved association for that case and retains
+the ordinary case and whitespace tolerance of its matching policy.
+
+Both boundary regressions reproduced before the fix. The same 68 tests
+passed on the published proof-cache and parser versions after the fix.
+
 ## Preserve cached proof expiry across reloads
 
 The compatibility CID lookup now checks a persisted proof's original

@@ -36,6 +36,22 @@ and [exact four-source adoption](../../../../../workspace/test-logs/federal-corp
 | Fixed-three counted IR | `prepare_counted_ast_preservation` / `validate_counted_ast_preservation`; native `validate_counted_ast_preservation` / `build_counted_ast_preservation` | Complete sorted value, closedness and denotation, plus cap-two and cap-four counterexamples. |
 | Three-carrier mixed renderer | `prepare_mixed_relational_ast_preservation` / `validate_mixed_relational_ast_preservation`; native `validate_mixed_relational_ast_preservation` / `build_mixed_relational_ast_preservation` | Five complete typed/renderer/closedness/direct-denotation/ordered-role obligations below. |
 
+### Unary clock operators in sorted native TDFOL
+
+Use the existing `sorted_carriers=True` native TDFOL route and the same
+`prepare_native_ast_preservation` and `build_native_ast_preservation` APIs.
+`G(...)` or `always(...)` denotes every natural-number instant at or after
+the current clock. `eventually(...)` or `◊(...)` denotes some instant at
+or after that clock. `X(...)` advances it by one. The parser uses
+`F(...)` for deontic prohibition. The `Time` carrier for quantified
+predicate arguments is independent of the trace clock.
+
+The witness reconstructs the exact temporal enum and evaluates it
+independently of the emitter's clock helper. The prepared fragment retains
+modal order, binder sorts and argument order. Explicit time bounds and
+binary temporal operators still require a different sorted preservation
+profile. These kernel obligations start from an authored typed formula.
+
 ### Mixed source and renderer preservation
 
 The preparation profile is
