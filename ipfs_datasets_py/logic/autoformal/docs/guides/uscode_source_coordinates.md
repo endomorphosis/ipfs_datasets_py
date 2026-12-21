@@ -1825,6 +1825,68 @@ Two uncertain overlaps remained held. Neither
 had an exact entry in this index. These are lookup results for this
 release. Do not use them as labels for legal correctness.
 
+## Train on a checked reference in a fictional directory
+
+[TopicPlan.lean](../../lean/IPFSLogic/USCode/TopicPlan.lean) separates
+a model answer from its evidence. The short answer
+`point 48 title 21 comma a 3 | transfers of red lenses` and the
+labeled answer
+`consult section 48 scope title 21 comma path a 3 | topic transfers of red lenses`
+both recover the original sentence. The text after the first standalone
+bar carries the complete topic. A changed topic, title spelling or
+subdivision fails the comparison, even when the lookup returns the same
+address.
+
+Try this in the Lean package root using unused file names.
+
+```sh
+lake build IPFSLogic.USCode.TopicPlan
+printf '%b' 'fictional\ttrain\t1\tTRAIN1\t9\texplicit\t/us/usc/t21/s48/a/3\t/us/usc/t21/s48/3\tFor transfers of red lenses, see section 48(a)(3) of title 21, United States Code.' > exercise.bin
+lake env lean --run Tools/CheckTopicPlans.lean options exercise.bin proposals.bin
+lake env lean --run Tools/CheckTopicPlans.lean project exercise.bin ExerciseProof.lean
+lake env lean ExerciseProof.lean
+printf '%s' 'point 48 title 21 comma a 3 | transfers of red lenses' > answer.bin
+lake env lean --run Tools/CheckTopicPlans.lean recover answer.bin recovered.bin
+cut -f9 exercise.bin | tr -d '\n' | cmp - recovered.bin
+```
+
+The nine tab-separated fields select fictional training, an ordinal and
+its matching identifier, a home title, a lookup policy, the requested
+key, a different nearby key and the words. Use `explicit` for a printed
+title or `of this title`. A bare citation needs the explicit choice
+`local` to assume a destination in the same title. The project supplies
+a small directory with an older matching entry and a same-edition
+neighbor. Under those assumptions the checked reference recovers the
+original and its destination. A Frame Logic slot and one Datalog step
+agree on that destination. Each group has nine axiom queries covering
+three definitions and six theorems.
+
+[CheckTopicPlans.lean](../../lean/Tools/CheckTopicPlans.lean) reads
+nonempty UTF-8 fields separated by NUL, without a trailing separator.
+It accepts at most 4 MiB and 40,000 fields. Output must fit 8 MiB and
+go to a new file. The `brief` and `labeled` modes convert a See1 term
+to each answer format. Use `wire` or `recover` for its inverse. A dash
+indicates rejection. The `score` mode takes sentence and answer pairs.
+`options` supplies eight fields per row, namely the original header,
+See1 term, four answers and both positive proof bodies. `project`
+supports up to 16 increasing training ordinals. The two negative
+answers change the scope and the ordered path respectively.
+
+For a training replay, independently select the original training
+header and check the saved project, complete compiler result, all
+axiom observations and both proof bodies against the regenerated
+menu. The demonstration above only prints the reports. A caller that
+passes its own unchecked project to the pricing routine has no proof
+evidence. Supply the independently selected header followed by the eight
+saved fields to `price` after checking that evidence. It recomputes
+the menu and pays zero for changed readings. For a supported answer,
+divide two by the sum of its proof and answer byte ratios to the
+shortest supported proof and answer in that exercise. The highest
+possible score is one. Byte counts include the exact tactic text.
+The exercise format carries no judgment about actual legal meaning
+or authority to train on statutes.
+
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

@@ -1,5 +1,25 @@
 # Current handoff
 
+## Replay reference proofs before applying a length penalty
+
+[Checked reference plans](guides/uscode_source_coordinates.md#train-on-a-checked-reference-in-a-fictional-directory)
+now distinguish a correct reading from a coincidentally correct
+destination. Twelve Lean 4.34.1 projects checked 96 fictional training
+examples. All 864 declaration reports were empty. A new process
+matched the generated projects and the two proof bodies in each
+exercise against the saved evidence. All 26 refusal controls passed,
+including mismatched rows, incorrect split and changed proofs.
+
+Only the fictional training menu was priced. Its 384 alternatives
+include 192 deliberately altered answers. Each changed answer still
+round-trips to some text. None earns credit against the original.
+The existing local training objective reproduced all four Lean scores
+per case at float32 precision. This is evidence for the training
+inputs. Evaluate free generation separately on disjoint headings and
+section numbers before making a model claim. Keep same-title
+assumptions visible. No statutory review or legal effect follows.
+
+
 ## Replay mixed-sort counterexamples through governing definitions
 
 Finite reviewed counterexamples follow the governing-definition links in freshly replayed canonical IR, including the selected definition of a predicate used by another definition. Eligible Object-only premises use the same typed formula in the mixed carrier, and every governing definition must hold in every finite world. Unmatched parents, unresolved cross-references and competing definitions fail closed. The signed fictional controls exercise a mixed norm with different carrier sizes, a nested Object definition, and a false nested premise in an unselected world. A matched replay against the published producer yields the original archived single-profile bytes and record ID. All 692 selected local cases passed, including seven new scenario controls. The statutory pilot still requires independent legal review.

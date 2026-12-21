@@ -3993,7 +3993,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 2609 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 2663 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4051,6 +4051,15 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/TopicPlan", "p.scope.fields ++ p.steps ++ [w \"|\"]", "p.scope.fields ++ p.steps.reverse ++ [w \"|\"]"),
+    ("USCode/TopicPlan", "(w \"point\") then (.compact,1,2,words after)", "(w \"point\") then (.compact,1,2,words (after.drop 1))"),
+    ("USCode/TopicPlan", "Topic.bind x.page x.policy x.evidence x.requested p", "Topic.bind x.page .assumeSameTitle x.evidence x.requested p"),
+    ("USCode/TopicPlan", "agrees x.source z = true ∧ unique x z.citation = true", "unique x z.citation = true"),
+    ("USCode/TopicPlan", "Reward.compact b c,Reward.compact b d", "Reward.compact b d,Reward.compact b c"),
+    ("USCode/TopicPlan", "(proof z.style).length,(target z).length", "(proof z.style).length,1"),
+    ("USCode/TopicPlan", "a.split = .train ∧", "a.split ≠ .diagnostic ∧"),
+    ("USCode/TopicPlan", "if verified = observed ∧ eligible observed", "if eligible observed"),
+    ("USCode/TopicPlan", "if z.citation = p then\n          match z.style", "if z.citation.root = p.root then\n          match z.style"),
     ("USCode/Topic", "w \"For \" ++ p.topic", "w \"To \" ++ p.topic"),
     ("USCode/Topic", "w \"/s\" ++ p.root ++ p.steps.flatMap (fun x => [47] ++ x)", "w \"/s\" ++ p.root ++ p.steps.reverse.flatMap (fun x => [47] ++ x)"),
     ("USCode/Topic", "| .explicit => none", "| .explicit => some a.title"),
@@ -4242,7 +4251,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         assert clean and not problems and set(observed) == set(goals), (problems, result.stdout, result.stderr)
         verified.extend(goals)
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 2609
+    assert len(verified) == len(set(verified)) >= 2663
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
