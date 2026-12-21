@@ -1614,6 +1614,7 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
         row_fields.add("checked_occurrence")
     declarations = set()
     compiled_files = {}
+    graph_records = {}
     release_fields = ("repository_id", "revision", "release_point", "manifest_sha256")
     release_identity = None
     parquet_files = {}
@@ -1665,6 +1666,10 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                      and len(checked["checked_declarations"]) >= 5)
                 for field in graph_cids:
                     contracts.require_cid(checked[field], field, codecs=("dag-json",))
+                    # Unit and AST records each carry one unit ID. An
+                    # interpretation record can apply to the whole component.
+                    graph_identity = (field, None if field == "interpretation_record_cid" else physical["unit_id"])
+                    need(graph_records.setdefault(checked[field], graph_identity) == graph_identity)
                 for obligation in checked["checked_declarations"]:
                     contracts.require_keys(obligation, {"declaration", "axiom_dependencies", "compiled_artifact"},
                                            "physical corpus checked reference declaration")
@@ -2521,6 +2526,8 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
     source-token commitments. Independently declared governing-definition
     pairs have their own counts. Saved callback and comparison wall times and
     emitted token counts cover the full observation, including unpaired cases.
+    Keep each saved terminal reason and whether EOS was observed, independently
+    of payload outcome.
     Monetary cost and independently accepted outputs remain unmeasured. This
     replays historical observations without tokenizing the inputs again or
     dispatching any producer.
@@ -2608,6 +2615,8 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
                             "right_source_token_ids_sha256": right, "recorded_source_token_ids_distinct": distinct})
     facets = replay["before_complete_norm_scores"]
     token_observations = replay["generation_token_observations"]
+    dispositions = replay["generation_disposition_observations"]["before"]
+    terminal_eos = replay["generation_terminal_eos_observations"]
     result = {
         "schema": "reviewed-source-contrast-evaluation/v1",
         "scope": "saved_source_only_observation_and_declared_typed_contrasts",
@@ -2627,6 +2636,16 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
             "generation_tokens": {
                 "scope": token_observations["scope"],
                 **token_observations["before"],
+            },
+            "generation_dispositions": {
+                "scope": "saved_generation_outcomes_terminal_reasons_and_eos",
+                "trace_row_count": dispositions["trace_row_count"],
+                "reason_counts": dispositions["reason_counts"],
+                "terminal_eos_counts": terminal_eos["arm_counts"]["before"],
+                "rows": [
+                    {**row, "eos_reached": eos_case["eos_reached"]["before"]}
+                    for row, eos_case in zip(dispositions["rows"], terminal_eos["cases"], strict=True)
+                ],
             },
         },
         "unpaired_case_ids": unpaired,

@@ -2056,7 +2056,9 @@ def _compare_reviewed_retention(before, after, **pins):
 
 @pytest.fixture(scope="module")
 def reviewed_source_contrast_controls():
-    return _saved_reviewed_source_contrast_controls()
+    return _saved_reviewed_source_contrast_controls(
+        outcomes=("complete", "incomplete", "invalid", "unexpected_bos", "abstained"),
+    )
 
 
 def _saved_reviewed_source_contrast_controls(*, current=None, edit_outputs=None,
@@ -2097,7 +2099,8 @@ def _saved_reviewed_source_contrast_controls(*, current=None, edit_outputs=None,
     def make(right_outcome):
         outputs = deepcopy(exact_outputs)
         if right_outcome != "complete":
-            outputs[1].update(outcome=right_outcome, candidate=None)
+            outcome = "invalid" if right_outcome == "unexpected_bos" else right_outcome
+            outputs[1].update(outcome=outcome, candidate=None)
         receipts = []
 
         def scripted_outputs(arguments):
@@ -2132,9 +2135,14 @@ def _saved_reviewed_source_contrast_controls(*, current=None, edit_outputs=None,
             elif output["outcome"] == "complete":
                 text, reason = _canonical_json(output["candidate"]), None
                 tokens = [bos, *tokenizer.encode(text), eos]
+            elif output["outcome"] == "abstained":
+                text, reason = None, "empty_output"
+                tokens = [bos, eos]
             else:
                 text, reason = "fictional invalid generation", "invalid_complete_norm_json"
                 tokens = [bos, *tokenizer.encode(text), eos]
+                if right_outcome == "unexpected_bos":
+                    text, reason, tokens = None, "unexpected_bos_in_output", [*tokens[:-1], bos]
             raw.append({**output, "unit_id": row["unit_id"], "generated_token_ids": tokens,
                         "generated_text": text, "reason": reason})
         offered["metadata"]["source_generation_observation"] = {
@@ -2182,6 +2190,36 @@ def test_reviewed_source_contrast_joins_the_saved_rows_and_retains_unpaired_obse
     assert contrast["rates"]["both_full_nine_payload_exact"] == (right_outcome == "complete")
     assert report["current_admission_replayed"] is report["causal_source_dependence_established"] is False
     assert report["proof_authority"] is report["generator_invoked_by_scorer"] is False
+
+
+@pytest.mark.parametrize(("variant", "outcome", "reason", "eos_reached"), [
+    ("complete", "complete", None, True),
+    ("incomplete", "incomplete", "output_limit_without_eos", False),
+    ("invalid", "invalid", "invalid_complete_norm_json", True),
+    ("unexpected_bos", "invalid", "unexpected_bos_in_output", False),
+    ("abstained", "abstained", "empty_output", True),
+])
+def test_reviewed_source_contrast_reports_terminal_observations(
+        reviewed_source_contrast_controls, variant, outcome, reason, eos_reached):
+    artifact = reviewed_source_contrast_controls[variant]
+    rows, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+
+    assert report["observation_denominator"] == 3
+    assert report["unpaired_case_ids"] == [rows[2]["id"]]
+    assert report["observation_outcome_counts"][outcome] == (3 if outcome == "complete" else 1)
+    assert report["observation_runtime"]["generation_dispositions"] == {
+        "scope": "saved_generation_outcomes_terminal_reasons_and_eos",
+        "trace_row_count": 3,
+        "reason_counts": {} if reason is None else {reason: 1},
+        "terminal_eos_counts": {"eos_reached": 2 + int(eos_reached),
+                                "eos_not_reached": int(not eos_reached), "trace_unavailable": 0},
+        "rows": [
+            {"id": rows[0]["id"], "outcome": "complete", "reason": None, "eos_reached": True},
+            {"id": rows[1]["id"], "outcome": outcome, "reason": reason, "eos_reached": eos_reached},
+            {"id": rows[2]["id"], "outcome": "complete", "reason": None, "eos_reached": True},
+        ],
+    }
 
 
 @pytest.mark.parametrize("decoded", ["own", "copied", "missing", "competing", "other-use", "other-interpretation"])
@@ -10071,7 +10109,8 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
                                   "shared_law_row", "distinct_shards", "mixed_release_point",
                                   "mixed_manifest", "mixed_repository", "mixed_revision", "shard_digest",
                                   "duplicate_entry", "duplicate_source", "shared_row_record", "shared_row_shard",
-                                  "duplicate_unchecked_entry"])
+                                  "duplicate_unchecked_entry", "reused_graph_unit", "reused_graph_ast",
+                                  "aliased_graph_roles", "shared_interpretation"])
 def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assumptions(case):
     from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_dag_json
@@ -10138,6 +10177,17 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
         elif case == "shared_row_shard":
             right.update(parquet_path="fixtures/another.parquet", parquet_sha256=digest("another shard"))
 
+    first_checked, second_checked = [row["checked_occurrence"] for row in rows]
+    if case in {"reused_graph_unit", "reused_graph_ast", "shared_interpretation"}:
+        field = {
+            "reused_graph_unit": "graph_unit_record_cid",
+            "reused_graph_ast": "graph_ast_record_cid",
+            "shared_interpretation": "interpretation_record_cid",
+        }[case]
+        second_checked[field] = first_checked[field]
+    elif case == "aliased_graph_roles":
+        first_checked["graph_ast_record_cid"] = first_checked["graph_unit_record_cid"]
+
     first, second = [row["checked_occurrence"]["checked_declarations"] for row in rows]
     if case == "distinct_paths":
         second[-1] = declaration("Fixture.Separate", "apply_2")
@@ -10182,7 +10232,8 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
     receipt = seal_record(payload)
     evidence = {"receipt": receipt, "sha256": digest(receipt)}
 
-    if case in {"agree", "distinct_paths", "canonical_prime", "shared_law_row", "distinct_shards"}:
+    if case in {"agree", "distinct_paths", "canonical_prime", "shared_law_row", "distinct_shards",
+                "shared_interpretation"}:
         _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)
     else:
         with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):

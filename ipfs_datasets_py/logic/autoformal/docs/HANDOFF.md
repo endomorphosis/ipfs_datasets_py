@@ -1,5 +1,13 @@
 # Current handoff
 
+### Saved corpus graph identity, decoder completion, and current Lean fixture
+
+Saved corpus evaluation handoffs now require each graph unit and AST record CID to identify one source unit with the expected record role. Shared interpretation records and common physical law rows remain supported. The authored negative controls reproduced the acceptance of cross-unit graph records and records reused as a different role.
+
+Saved source-contrast reports now carry the replayed terminal reason and observed EOS for every row, including unpaired rows. The report distinguishes immediate-EOS abstention, token-capped incompletion and invalid output with or without EOS. Payload scoring is unchanged.
+
+Installed Lean 4.34.1 checked the fictional signed source fixture at `12c462726a4b` after six exercised source roles changed since the earlier observation. The verified project has one definition, two distinct source occurrences, ten compiled modules, thirty empty-axiom project reports and eighteen independent concrete or named type checks. The original parent reaped the run and the source-revision proof gate refused the observation after expiry. The fixture preserves zero training and evaluation masks. [Public fixture witness and compiled artifacts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/5900b12f9a932c87612dc0a0ec49cee330fe9f92/experiments/20261221-legalir-native-two-use-expiry-12c46272-v1)
+
 ### Abbreviated calendar deadlines and distinct throughput observations
 
 The deontic parser keeps recognized deadline month abbreviations attached to their sentence. Valid dates map to full-name typed calendar boundaries while retaining the exact original source span. Strict and inclusive relations remain distinct, impossible dates stay unsupported, and quoted titles stay literal. Two parser slots for the same exact leading date now project one temporal qualifier. Older records that retain the source must reproduce the date evidence before a proof-ready flag can be reused. The checks preserve independent semicolon-delimited rules.
