@@ -2519,8 +2519,11 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
     remains visible alongside the selected pair denominator. Report payload
     facets over that full population and compare the selected pairs' saved
     source-token commitments. Independently declared governing-definition
-    pairs have their own counts. This replays historical observations without
-    tokenizing the inputs again or dispatching any producer.
+    pairs have their own counts. Saved callback and comparison wall times and
+    emitted token counts cover the full observation, including unpaired cases.
+    Monetary cost and independently accepted outputs remain unmeasured. This
+    replays historical observations without tokenizing the inputs again or
+    dispatching any producer.
     """
     from hashlib import sha256
 
@@ -2604,6 +2607,7 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
         token_pairs.append({"pair_id": pair["pair_id"], "left_source_token_ids_sha256": left,
                             "right_source_token_ids_sha256": right, "recorded_source_token_ids_distinct": distinct})
     facets = replay["before_complete_norm_scores"]
+    token_observations = replay["generation_token_observations"]
     result = {
         "schema": "reviewed-source-contrast-evaluation/v1",
         "scope": "saved_source_only_observation_and_declared_typed_contrasts",
@@ -2616,6 +2620,15 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
         "observation_outcome_counts": replay["before_outcome_counts"],
         "observation_payload_facets": {key: facets[key] for key in
                                        ("scope", "metric_numerators", "metric_denominators", "rates")},
+        "observation_runtime": {
+            "scope": "complete_saved_observation_including_unpaired_cases",
+            "denominator": replay["denominator"],
+            **replay["runtime_observations"]["before"],
+            "generation_tokens": {
+                "scope": token_observations["scope"],
+                **token_observations["before"],
+            },
+        },
         "unpaired_case_ids": unpaired,
         "contrast": contrast,
         "recorded_token_input_pairs": {

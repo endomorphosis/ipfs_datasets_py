@@ -8,7 +8,6 @@ replacing the Python 2 based DCEC_Library submodule.
 from enum import Enum
 from typing import Dict, List, Optional, Any, Set, Union
 from dataclasses import dataclass, field
-import logging
 from abc import ABC, abstractmethod
 
 from .exceptions import ValidationError
@@ -22,9 +21,6 @@ except ImportError:
 
     def beartype(func: F) -> F:
         return func
-
-
-logger = logging.getLogger(__name__)
 
 
 class DeonticOperator(Enum):
@@ -1383,7 +1379,7 @@ class QuantifiedFormula(Formula):
 
     Notes:
         - Bound variables are not free: in ∀x.P(x), x is not a free variable
-        - Substitution avoids variable capture (requires alpha-conversion in complete impl)
+        - Substitution renames a conflicting binder to avoid capture
         - Quantifier scope extends as far right as possible: ∀x.P(x) ∧ Q(x) means ∀x.(P(x) ∧ Q(x))
         - Nested quantifiers: ∀x.∃y.P(x,y) - "for all x there exists y such that P(x,y)"
         - Quantifier duality: ¬∀x.P(x) ≡ ∃x.¬P(x) and ¬∃x.P(x) ≡ ∀x.¬P(x)
@@ -1408,15 +1404,31 @@ class QuantifiedFormula(Formula):
         return result
 
     def substitute(self, var: Variable, term: Term) -> Formula:
-        if var == self.variable:
-            # Don't substitute bound variable
+        """Substitute a free variable while preserving the quantifier's lexical scope."""
+        variable = self.variable
+        if var == variable:
             return self
-        # Check for variable capture
-        if self.variable in term.get_free_variables():
-            # Would need alpha-conversion here in a complete implementation
-            logger.warning("Variable capture detected in substitution")
-        new_formula = self.formula.substitute(var, term)
-        return QuantifiedFormula(self.quantifier, self.variable, new_formula)
+
+        body = self.formula
+        replacement_variables = term.get_free_variables()
+        if variable in replacement_variables:
+            body_variables = body.get_free_variables()
+            if var not in body_variables:
+                return self
+
+            occupied_names = {item.name for item in body_variables | replacement_variables}
+            index = 1
+            name = f"{variable.name}_{index}"
+            while name in occupied_names:
+                index += 1
+                name = f"{variable.name}_{index}"
+            fresh_variable = Variable(name, variable.sort)
+            # This substitution also avoids capture under any nested binder with
+            # the fresh name. A nested binder shadowing the old name stays intact.
+            body = body.substitute(variable, VariableTerm(fresh_variable))
+            variable = fresh_variable
+
+        return QuantifiedFormula(self.quantifier, variable, body.substitute(var, term))
 
     def to_string(self) -> str:
         return f"{self.quantifier.value}{self.variable}({self.formula.to_string()})"

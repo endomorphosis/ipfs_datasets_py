@@ -376,6 +376,75 @@ class TestQuantifiedFormula:
         assert "∃" in quantified.to_string()
 
 
+    def test_substitution_keeps_designated_agent_free_in_quantified_obligation(self):
+        agent = Sort("Agent")
+        substitute_for = Variable("designated", agent)
+        clerk = Variable("clerk", agent)
+        predicate = Predicate("notify", [agent, agent])
+        duty = DeonticFormula(
+            DeonticOperator.OBLIGATION,
+            AtomicFormula(predicate, [VariableTerm(substitute_for), VariableTerm(clerk)]),
+            agent=VariableTerm(substitute_for),
+        )
+        original = QuantifiedFormula(LogicalConnective.FORALL, clerk, duty)
+
+        result = original.substitute(substitute_for, VariableTerm(clerk))
+
+        assert result.get_free_variables() == {clerk}
+        assert result.quantifier is LogicalConnective.FORALL
+        assert result.variable != clerk
+        assert result.variable.sort == clerk.sort
+        assert result.formula.operator is DeonticOperator.OBLIGATION
+        assert result.formula.agent == VariableTerm(clerk)
+        assert result.formula.formula.arguments == [VariableTerm(clerk), VariableTerm(result.variable)]
+        assert original.get_free_variables() == {substitute_for}
+        assert original.formula is duty
+
+    def test_substitution_preserves_nested_binders_and_ordered_roles(self):
+        agent = Sort("Agent")
+        substitute_for = Variable("designated", agent)
+        clerk = Variable("clerk", agent)
+        local_recipient = Variable("clerk_1", agent)
+        external_party = Variable("clerk_2", agent)
+        predicate = Predicate("authorizeNotice", [agent, agent, agent, agent])
+        body = AtomicFormula(predicate, [
+            VariableTerm(substitute_for),
+            VariableTerm(clerk),
+            VariableTerm(local_recipient),
+            VariableTerm(external_party),
+        ])
+        nested = QuantifiedFormula(LogicalConnective.EXISTS, local_recipient, body)
+        original = QuantifiedFormula(LogicalConnective.FORALL, clerk, nested)
+
+        result = original.substitute(substitute_for, VariableTerm(clerk))
+        inner = result.formula
+
+        assert result.get_free_variables() == {clerk, external_party}
+        assert result.quantifier is LogicalConnective.FORALL
+        assert inner.quantifier is LogicalConnective.EXISTS
+        assert result.variable not in {clerk, external_party, inner.variable}
+        assert inner.variable not in {clerk, external_party}
+        assert inner.formula.arguments == [
+            VariableTerm(clerk),
+            VariableTerm(result.variable),
+            VariableTerm(inner.variable),
+            VariableTerm(external_party),
+        ]
+        assert original.formula is nested
+
+    def test_substitution_leaves_shadowed_or_absent_party_unchanged(self):
+        agent = Sort("Agent")
+        clerk = Variable("clerk", agent)
+        absent = Variable("absent", agent)
+        predicate = Predicate("fileNotice", [agent])
+        original = QuantifiedFormula(
+            LogicalConnective.FORALL, clerk, AtomicFormula(predicate, [VariableTerm(clerk)])
+        )
+
+        assert original.substitute(clerk, VariableTerm(absent)) is original
+        assert original.substitute(absent, VariableTerm(clerk)) == original
+
+
 class TestDCECStatement:
     """Test suite for DCECStatement class."""
 

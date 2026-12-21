@@ -159,6 +159,14 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
     return checkpoints, codecs, plan, package_path
 
 
+def _generation_status(row):
+    status = row.get("status")
+    require(status in ("decoded", "abstained"), "unknown generation row status")
+    require(status != "abstained" or row.get("canonical_ir") is None,
+            "generation abstention carries a candidate")
+    return status
+
+
 def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension):
     """Verify saved decoder receipts and the exact ordered rows submitted for builds."""
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import INFERENCE_SCHEMAS, digest
@@ -188,6 +196,7 @@ def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimens
     for source, row, emitted in zip(source_rows, rows, produced, strict=True):
         require(type(row) is dict and digest(row) == digest(emitted),
                 "generation rows differ from saved producer reports")
+        _generation_status(row)
         if kind != "source":
             vector = source.get("raw_latent" if kind == "latent" else "latent")
             require(type(vector) is list and len(vector) == dimension
@@ -210,7 +219,7 @@ def select_candidates(source_rows, generated_rows, *, toolchain):
     require(type(source_rows) is list and type(generated_rows) is list
             and len(source_rows) == len(generated_rows) > 0, "complete ordered challenge coverage required")
     candidates, excluded, ids = [], [], set()
-    decoded = 0
+    decoded, incomplete = 0, 0
     for index, (source, generated) in enumerate(zip(source_rows, generated_rows)):
         require(type(source) is dict and type(generated) is dict, "source and prediction objects required")
         identity, text = source["id"], source["source_text"]
@@ -224,8 +233,10 @@ def select_candidates(source_rows, generated_rows, *, toolchain):
         require(generated.get("target_access") is False and generated.get("teacher_forcing") is False,
                 "free generation without target access required")
         record = {"id": identity, "row_index": index, "source_sha256": source_hash}
-        if generated.get("status") != "decoded":
-            excluded.append({**record, "reason": "decoder_abstained", "decoder_reason": generated.get("reason")})
+        if _generation_status(generated) == "abstained":
+            reason = generated.get("reason")
+            incomplete += reason == "generation_length_limit"
+            excluded.append({**record, "reason": "decoder_abstained", "decoder_reason": reason})
             continue
         decoded += 1
         ir = generated.get("canonical_ir")
@@ -242,6 +253,8 @@ def select_candidates(source_rows, generated_rows, *, toolchain):
             continue
         candidates.append(candidate)
     return {"candidates": candidates, "excluded": excluded, "decoded_count": decoded,
+            "reported_incomplete_generation_count": incomplete,
+            "other_abstention_count": len(source_rows) - decoded - incomplete,
             "source_count": len(source_rows), "supported_count": len(candidates),
             "exclusion_counts": dict(Counter(row["reason"] for row in excluded))}
 
@@ -319,7 +332,10 @@ def run(args):
                 "receipt": {"path": str(directory / "pilot-receipt.json"),
                             "sha256": sha(directory / "pilot-receipt.json")}})
         result = {"name": name, "checkpoint_sha256": checkpoint_sha256, "challenge_count": selected["source_count"],
-            "decoded_count": selected["decoded_count"], "supported_count": selected["supported_count"],
+            "decoded_count": selected["decoded_count"],
+            "reported_incomplete_generation_count": selected["reported_incomplete_generation_count"],
+            "other_abstention_count": selected["other_abstention_count"],
+            "supported_count": selected["supported_count"],
             "excluded_count": len(selected["excluded"]), "exclusion_counts": selected["exclusion_counts"],
             "built_candidate_count": passed_count,
             "all_supported_candidates_built": bool(receipts) and passed_count == selected["supported_count"],

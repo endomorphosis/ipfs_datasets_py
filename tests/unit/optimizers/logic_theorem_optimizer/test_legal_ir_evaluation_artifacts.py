@@ -10500,3 +10500,26 @@ def test_reviewed_source_contrast_reports_payload_facets_over_the_original_cohor
     assert facets["metric_numerators"] == dict.fromkeys(metrics, exact)
     assert facets["metric_denominators"] == dict.fromkeys(metrics, 3)
     assert facets["rates"] == dict.fromkeys(metrics, exact / 3)
+
+    observed = report["observation_runtime"]
+    payload = _producer_payload(artifact)
+    assert observed["scope"] == "complete_saved_observation_including_unpaired_cases"
+    assert observed["denominator"] == 3
+    assert observed["producer_callback_seconds"] == payload["producer_callback_seconds"]
+    assert observed["comparison_seconds"] == payload["comparison_seconds"]
+    assert observed["callback_and_comparison_seconds"] == artifact.metric_seconds
+    assert observed["accepted_semantic_count"] is None
+    assert observed["compute_and_cost"]["total_monetary_cost"] is None
+    assert observed["compute_and_cost"]["cost_per_correctly_accepted_formalization"] is None
+    assert observed["compute_and_cost"]["inference_tokens"] is None
+    raw = artifact.metadata["source_generation_observation"]["last_call"]["raw_generation_outputs"]
+    expected_counts = {}
+    for item in raw:
+        outcome = item["outcome"]
+        expected_counts[outcome] = expected_counts.get(outcome, 0) + len(item["generated_token_ids"]) - 1
+    assert observed["generation_tokens"] == {
+        "scope": "saved_emitted_token_ids_excluding_opening_bos",
+        "trace_row_count": 3,
+        "emitted_token_count": sum(expected_counts.values()),
+        "emitted_token_counts_by_outcome": expected_counts,
+    }

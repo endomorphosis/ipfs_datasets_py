@@ -1,5 +1,15 @@
 # Current handoff
 
+### Quantified party scope and decoder comparison coverage — 2026-12-21
+
+DCEC substitution renames a conflicting quantified binder before substituting a free party. The replacement retains its free status, the original binder keeps its sort, and nested binder and predicate-argument order are preserved.
+
+The frozen decoder-to-Lean build preflight rejects unknown generation dispositions and abstentions that carry a candidate. Build summaries retain the reported incomplete generation count and other abstentions separately, while every enrolled challenge row remains in the denominator.
+
+Saved source-contrast reports preserve observed callback time, comparison time, and emitted token counts by outcome across the full cohort once, including rows without a paired contrast. Cost per correctly accepted formalization remains unmeasured pending complete cost observations and independent acceptance of generated outputs.
+
+The three focused local suites passed 143 cases. Five further fictional source-bound training, held-out and permitted-use checks passed on the same composed roles. Genuine Title 10 meaning and governing-edition review remain pending.
+
 ## Apply the governing definition in two concrete Lean models
 
 The existing fictional two-use fixture now checks the compiled duty and

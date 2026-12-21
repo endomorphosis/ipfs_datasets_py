@@ -521,7 +521,7 @@ def test_comparison_build_refuses_other_checkpoint_predictions(tmp_path, monkeyp
     ("existing_latent", "candidate", "token trace differs"),
     ("hybrid_ce-7", "candidate", "token trace differs"),
     ("hybrid_ce-7", "missing_trace", "token trace missing"),
-    ("hybrid_ce-7", "invalid_trace", "token trace does not decode"),
+    ("hybrid_ce-7", "invalid_trace", "outside its checkpoint vocabulary"),
     ("existing_source", "checkpoint", "source checkpoint SHA-256 differs"),
     ("hybrid_ce-7", "checkpoint", "hybrid checkpoint SHA-256 differs"),
 ])
@@ -645,6 +645,8 @@ def test_comparison_build_records_selected_evaluation_output_scope(tmp_path, mon
     ("projected_vector", "generation vector"),
     ("latent_control", "generation control"),
     ("missing_producer_batches", "generation reports"),
+    ("unknown_disposition", "generation row status"),
+    ("abstention_with_candidate", "abstention carries a candidate"),
     ("drifted_frozen_heads", "frozen checkpoint manifest"),
     ("replaced_latent_package", "latent package SHA-256"),
 ])
@@ -664,6 +666,11 @@ def test_comparison_build_refuses_unbound_generation_before_preparation(tmp_path
         generation["reports"][0]["latent_ablation"] = "disabled"
     elif damage == "missing_producer_batches":
         generation["reports"] = []
+    elif damage in ("unknown_disposition", "abstention_with_candidate"):
+        row = generation["rows"][0]
+        row["status"] = "unavailable" if damage == "unknown_disposition" else "abstained"
+        row.pop("generated_token_ids")
+        generation["reports"][0]["rows"][0] = copy.deepcopy(row)
     elif damage == "drifted_frozen_heads":
         frozen_path = directory / "frozen-heads.json"
         frozen = comparison.read(frozen_path)
@@ -682,6 +689,36 @@ def test_comparison_build_refuses_unbound_generation_before_preparation(tmp_path
 
     assert prepared == builds == []
     assert not Path(args.output_directory).exists()
+
+
+def test_comparison_build_retains_the_reported_incomplete_generation_count(tmp_path, monkeypatch):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, models = build_comparison_case(tmp_path)
+    names = ("existing_source", "existing_latent")
+    reasons = ("generation_length_limit", "source_encoding_rejected")
+    for name, reason in zip(names, reasons, strict=True):
+        path = directory / name / "challenge.json"
+        payload = comparison.read(path)
+        generation = payload["generation"]
+        row = generation["rows"][0]
+        row.update(status="abstained", canonical_ir=None, reason=reason)
+        row.pop("generated_token_ids")
+        generation["reports"][0]["rows"][0] = copy.deepcopy(row)
+        path.write_text(json.dumps(payload))
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    result = checker.run(args)
+
+    by_name = {model["name"]: model for model in result["models"]}
+    for name, counts in zip(names, ((0, 1, 0), (0, 0, 1)), strict=True):
+        model = by_name[name]
+        assert model["challenge_count"] == model["excluded_count"] == 1
+        assert (model["decoded_count"], model["reported_incomplete_generation_count"],
+                model["other_abstention_count"]) == counts
+        assert model["exclusion_counts"] == {"decoder_abstained": 1}
+    assert len(prepared) == len(models) - len(names)
+    assert builds == []
 
 
 @pytest.mark.parametrize(("schema", "relocate"), [
