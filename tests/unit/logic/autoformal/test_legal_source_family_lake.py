@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3284 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 3542 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4399,7 +4399,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3284
+    assert len(verified) == len(set(verified)) >= 3542
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4728,6 +4728,68 @@ def test_lean_logic_library_checks_wording_and_constitutional_readings():
         "ScoreWording": "USCode.WordingPolicy",
         "InspectWeights": "USCode.LexicalWeights",
         "ScoreCharter": "Constitution.ClausePolicy",
+    }
+    for client, target in clients.items():
+        code = (root / "Tools" / (client + ".lean")).read_text(encoding="utf-8")
+        assert code.startswith(f"import IPFSLogic.{target}\n")
+        assert code.count("\ndef main (") == 1
+        assert not re.search(r"^\s*(axiom|sorry|admit)\b", code, re.MULTILINE)
+
+
+def test_lean_logic_library_checks_versioned_passages_and_scope():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    v = tomllib.loads(files["lakefile.toml"])["version"]
+    assert tuple(map(int, v.split("."))) >= (0, 11, 0)
+    root = Path(gate.__file__).parent / "lean"
+    imports = files["IPFSLogic.lean"].splitlines()
+    audit = files["Tests/Axioms.lean"]
+    names = [line.split()[-1] for line in audit.splitlines() if line.startswith("#print axioms ")]
+    pages = list(_library_audit_parts(audit))
+    assert [n for _, page in pages for n in page] == names
+    assert len(names) == len(set(names))
+    cases = {
+        "ReadingIndex": ("index_exact", "cannot_substitute", None),
+        "ReviewTrace": ("always_safe", "no_cross_version", "refuse_stale"),
+        "Constitution.CharterIndex": ("agreement", "refused", None),
+        "USCode.SupportGate": ("preserve_pair", "alias_risk", "collision"),
+        "USCode.Passage": ("all_readings", "no_omission", None),
+        "USCode.PassageBank": ("project_restore", "rejects_loss", "bad_term"),
+        "USCode.StatuteIndex": ("selects_iff", "without_evidence", "no_cross_source"),
+        "USCode.ProofRouter": ("paid", "no_lost_alternatives", "no_omission_bonus"),
+        "USCode.RouteFeatures": ("distinguish", "lower_bound", "outside"),
+        "USCode.SectionLabel": ("exact", "no_scalar", "no_shift"),
+        "USCode.ItemList": ("injective", "preserve_items", "duplicate"),
+        "USCode.ItemScope": ("semantic_at", "separate_not_joint", "alternative"),
+    }
+    for module, (replay, refusal, control) in cases.items():
+        package = "IPFSLogic." + module
+        assert imports.count("import " + package) == 1
+        text = files[package.replace(".", "/") + ".lean"]
+        for goal in (replay, refusal):
+            assert re.search(rf"^theorem {goal}\b", text, re.MULTILINE)
+            assert names.count(f"{package}.{goal}") == 1
+        if control is None:
+            if module == "Constitution.CharterIndex":
+                for parent in ("ReviewTrace", "Constitution.Register"):
+                    assert f"import IPFSLogic.{parent}" in text.splitlines()
+            else:
+                related = {"ReadingIndex": "ReviewTrace", "USCode.Passage": "USCode/PassageBank"}[module]
+                assert f"import {package}" in files[f"IPFSLogic/{related}.lean"].splitlines()
+            continue
+        stem = module.split(".")[-1]
+        src = (root / "Tests" / (stem + ".lean")).read_text(encoding="utf-8")
+        assert src.startswith("import " + package + "\n")
+        assert re.search(rf"^theorem {control}\b", src, re.MULTILINE)
+        assert src.splitlines().count(f"#print axioms IPFSLogic.Tests.{stem}.{control}") == 1
+        assert not re.search(r"^\s*(axiom|sorry|admit)\b", src, re.MULTILINE)
+    clients = {
+        "InspectCharterIndex": "Constitution.CharterIndex",
+        "InspectPassages": "USCode.PassageBank",
+        "ScoreRoutes": "USCode.ProofRouter",
+        "InspectRouteFeatures": "USCode.RouteFeatures",
     }
     for client, target in clients.items():
         code = (root / "Tools" / (client + ".lean")).read_text(encoding="utf-8")

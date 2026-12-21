@@ -35,8 +35,8 @@ _SELF_PATH = Path(__file__).absolute()
 _SCORER_MODULE = "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_catalog_trained_scoring_v1"
 _SOURCE_SPECS = (
     ("logic/formalization/autoencoder/legal_compact_catalog_trained_scoring_v1.py", "faa4f02c98680eccf1aa894a9eb071ab247ebcabc6e7a3f56a98a08e91cdbbd3"),
-    ("logic/autoformal/legal_relational_batch_core_v1.py", "9fbd49f4a1efa05c08019c8ef7f5d2c250aa542df0fceec8fbdd664a4f176e11"),
-    ("logic/autoformal/legal_relational_catalog_batch_evaluation_v1.py", "d8e358e90b725410eab3103beb43efc52baccb706d231d5099f2bdaf7db62d77"),
+    ("logic/autoformal/legal_relational_batch_core_v1.py", "f7a5da6f26ac1cffe1ebc311885f0e523b60562b0ec49a4dd38134cb900a187c"),
+    ("logic/autoformal/legal_relational_catalog_batch_evaluation_v1.py", "139f9b9b360d3ea3420e5ff388d49a53be1357db19c65a6accec92548711ce15"),
 )
 _AUTHORITY = dict.fromkeys(("catalog_training_verified", "training_history_authenticated",
     "source_semantics_verified", "source_bound", "source_encoder_authenticated", "conditioning_producer_verified",

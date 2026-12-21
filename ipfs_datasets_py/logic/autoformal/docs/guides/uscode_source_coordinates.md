@@ -1,5 +1,37 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check passage readings
+
+IPFSLogic 0.11 preserves proposals at their source coordinates. It has separate checks for recovering bytes, retrieving a proposed rule, recording a review and using the rule in a model. Run `lake build` from the Lean package, then `lake env lean Tests/Axioms.lean`. To explore behavior, run `lake env lean` on individual files such as `Tests/PassageBank.lean`, `Tests/StatuteIndex.lean`, `Tests/ProofRouter.lean` and `Tests/ItemScope.lean`.
+
+### Reconstruct a passage
+
+The following synthetic example uses a private output directory. Both directions run the Lean client. Each input record is UTF-8 with a final zero byte.
+
+```sh
+d=$(mktemp -d)
+printf 'A may act.  B may not file.\0  Pending text…\n\0' > "$d/prose"
+lake env lean --run Tools/InspectPassages.lean encode "$d/prose" "$d/tape"
+lake env lean --run Tools/InspectPassages.lean decode "$d/tape" "$d/back"
+cmp "$d/prose" "$d/back"
+```
+
+The AP1 packet separates layout, oversized bodies, unresolved text and candidate terms. The decoder checks terms against their language and reconstructs the candidate list. Dropping an alternative is a failure even if another alternative can recover the wording. A punctuation split can separate abbreviations, headings or fragments of one rule. Preserve the interval and neighboring context for later review. Never count a literal fallback as a successful interpretation.
+
+The [retrieval projection](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) fixes the physical records for this work. The earlier cue comparison at `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` remains a regression test. Its cases are distinct from AP1 passages. Neither a retrieval record nor a model supplies authority to select a reading of law.
+
+### Check scope and version
+
+`USCode.SectionLabel` tracks a label in its original spelling, including the dash style. `USCode.ItemList` parses one list grammar and preserves the items in order. `USCode.ItemScope` shows why the permission to do each of two acts separately need not imply permission to do both together. The examples distinguish a common obligation from separate obligations and handle disjunction explicitly. Selecting scope, actors, temporal applicability, conditions and exceptions needs evidence.
+
+`ReadingIndex` connects slot membership to both frame queries and positive Datalog derivations. `USCode.StatuteIndex` and `Constitution.CharterIndex` use source identity as well as the reading. `ReviewTrace` proves an invariant for the TLA transition system under review, withdrawal and stuttering. Its consequences for temporal deontic first-order logic and deontic cognitive event calculus assume the stated model and support premises. A review record alone cannot prove those premises.
+
+### Score a two-way prediction
+
+`USCode.ProofRouter` requires complete ordered alternatives and their inverses. A matching cache reference can shorten the trace. Missing evidence, omitted readings and stale reuse fail the gate. The price penalizes additional proof nodes and redundant encoded clause bytes relative to a complete target. This is a formal length measure. It does not decide how much legal language is necessary. `USCode.RouteFeatures` gives a feature collision and a way to distinguish the example. `USCode.SupportGate` checks which changes a fixed lexical bank can support.
+
+The [earlier trained policies](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/3793cc1055c077800dcd9051b19de381d4a52d39/experiments/20261221-ipfs-uscode-grammar-gb10-v1) are exploratory. A subsequent containment audit found cross-component or cross-partition matches in 74 of 483 earlier fitting passages and 27 of 133 internal development passages. Of the 101 matches, 96 look like section labels. Preserve the original results and exclude those assignments from the next fit. The archive does not establish held-out accuracy.
+
 ## Check wording and constitutional readings
 
 IPFSLogic 0.10 adds six Lean modules. Build the packaged library with `lake build`, then run `lake env lean Tests/Axioms.lean`. The focused cases in `Tests/Wording.lean`, `Tests/WordingPolicy.lean`, `Tests/LexicalWeights.lean`, `Tests/ClauseDecoder.lean` and `Tests/ClausePolicy.lean` cover both accepted and refused inputs. Run each with `lake env lean`. An empty axiom report applies to that Lean declaration. A faithful transcription can still carry a mistaken reading.

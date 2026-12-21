@@ -30,7 +30,7 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _SPECS = (
     ("conditioning", "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_source_binding_v1",
      "logic/formalization/autoencoder/legal_compact_content_source_binding_v1.py",
-     "b6847771baa83032431883f142977057b09c5a01766e0ba88ee4798b27eca9e0"),
+     "650a97e7fb504b1e8315d539b71c9cc5d7c7ff5158fa7b6e7befd870d6b23287"),
     ("source", "ipfs_datasets_py.logic.autoformal.legal_compact_source_context_v1",
      "logic/autoformal/legal_compact_source_context_v1.py",
      "be2e99fddaf646d13d0b42501e1ad7375665e57cca727f136cd6a0f1c9270756"),

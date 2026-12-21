@@ -1,5 +1,11 @@
 # Current handoff
 
+### Check source versions before using a proposed rule
+
+[Passage checks](guides/uscode_source_coordinates.md#check-passage-readings) cover byte recovery, competing readings, proof prices and conditions for drawing model-relative consequences. IPFSLogic 0.11 extends the earlier library while retaining its tests. A section label can recur, and a list can admit different scopes. Carry the edition, occurrence and full term through retrieval and review. A successful inverse or an empty axiom report leaves the legal interpretation open.
+
+For new experiments use disjoint connected groups and check full passage containment. The earlier internal study included 101 passages flagged under that stricter criterion. Keep its original measurements separate. The producer pin comparison covers the current syntax algebra and the decoder worker. It does not migrate a checkpoint or authorize a training run.
+
 ### CUDA selection for pinned Legal384 inference
 
 Use `prefer_cuda=True` on the normal LegalIR checkpoint loader or on the
