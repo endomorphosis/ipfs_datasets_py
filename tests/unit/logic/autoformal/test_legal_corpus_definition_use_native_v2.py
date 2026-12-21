@@ -9340,6 +9340,115 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
                           concrete_denotation_sha256=concrete_digest)
 
 
+def _direct_official_source_revision_cutoff_case(tmp_path_factory, tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings, corpus_source_history as history
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as official
+
+    current = "2026-10-14T09:59:59Z"
+    expires = "2026-10-14T10:00:00Z"
+    expired = "2026-10-14T10:00:01Z"
+    saved = official.v2_saved.__wrapped__(tmp_path_factory)
+    owner = official.sibling.__wrapped__(saved)
+    mixed = official.mixed_base.__wrapped__(owner, saved)
+    # Keep the historical source observations. Make the fictional norm review
+    # current within the narrower retained revision-claim interval.
+    mixed["declaration"]["declared_at_utc"] = "2026-10-14T09:15:00Z"
+    for claim in mixed["reviews"]:
+        claim["issued_at_utc"] = "2026-10-14T09:16:00Z"
+    mixed["preparation"] = official.prepare(owner, mixed)
+    official.refresh_signed_reviews(mixed, owner)
+    official.assert_signatures_valid(mixed)
+    source_inputs, custody = official.custody_bound_mixed_case.__wrapped__(
+        mixed, tmp_path_factory, revision_expires_at_utc=expires)
+    binding_directory = tmp_path / "official-binding-cli"
+    binding_directory.mkdir()
+    binding_report = official._replay_official_mixed_binding_cli(source_inputs, custody, binding_directory)
+    source_inputs = dict(source_inputs, binding_report=binding_report)
+    handoff, _ = official._prepare_mixed_bound_component_cli(source_inputs, binding_directory)
+    handoff = dict(handoff, require_current_source_revision=True)
+    commitment = bindings.bound_norm_component_inputs_sha256(handoff)
+    args, replay = official.fixture.reviewed_assessment_arguments_v2(owner, mixed)
+    replay = dict(replay, at_time_utc=current)
+    case = _prepare_source_bound_realization_from_inputs(source_inputs, args, replay, nested=False,
+        bound_component_inputs=handoff, expected_bound_component_inputs_sha256=commitment)
+    realization, _, graph, admission, *_ = case[0]
+    manifest = realization.to_dict()
+    identity = graph["admission_record"]["bound_component_identity"]
+    assert identity["require_current_source_revision"] is True
+    assert manifest["bound_component_identity"] == identity
+    assert manifest["bound_component_inputs_sha256"] == commitment
+    assert admission["fixture_only"] and admission["semantic_use_eligible"]
+
+    retained = source_inputs["binding_replay_inputs"]["history_replay_inputs"]
+    steps = retained["revision_steps"]
+    step, = steps
+    selected = {row["request_cid"] for row in handoff["report"]["context_bindings"]}
+    assert len(selected) == 3 and binding_report["manifest"]["evaluation_time_utc"] < current < expires < expired
+    claims = [review for group in step["revision_groups"] if group["request_cid"] in selected
+              for review in group["reviews"]]
+    assert len(claims) == 6 and {review["expires_at_utc"] for review in claims} == {expires}
+    # Independently distinguish expired revision signatures from stale upstream
+    # source/adjudication claims or a failed revision content check.
+    refreshed = history._assess_revision(
+        dict(step, revision_at_time_utc=expired), retained["genesis_report"],
+        history._project(step["revision_groups"], step["expected_revision_group_pins"]),
+        history._original_actors([retained["genesis_inputs"], *steps]))
+    rows = [row for row in refreshed["records"] if row["request_cid"] in selected]
+    assert len(rows) == len(selected)
+    for row in rows:
+        assert not row["application_blockers"] and not row["content_blockers"]
+        assert row["activated_answer_variant_refs"] == []
+        reviews = row["authority_assessment"]["reviews"]
+        assert len(reviews) == 2 and all(review["signature_status"] == "valid"
+            and review["blockers"] == ["review_not_current"] for review in reviews)
+    return case, custody, {
+        "before": current, "revision_expires_at_utc": expires, "after": expired,
+        "required": True, "bound_component_inputs_sha256": commitment,
+        "refused_revision_claims": len(claims),
+    }
+
+
+def test_direct_official_source_bound_native_installed_rejects_expired_revision(
+        bound_norm_installed_lake, tmp_path_factory, tmp_path, record_physical_build):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts, corpus_source_bindings as bindings, legal_release_coordinator_v1 as release,
+    )
+
+    case, custody, chronology = _direct_official_source_revision_cutoff_case(tmp_path_factory, tmp_path)
+    operands, options = case
+    realization, _, graph, *_ = operands
+    handoff = options["bound_component_inputs"]
+    commitment = options["expected_bound_component_inputs_sha256"]
+    identity = graph["admission_record"]["bound_component_identity"]
+
+    def observe(handle, packet, *operands, current_review, **kwargs):
+        assert current_review["at_time_utc"] == chronology["before"]
+        assert kwargs["bound_component_inputs"] is handoff
+        assert kwargs["expected_bound_component_inputs_sha256"] == commitment
+        view = release.observe_reviewed_source_bound_native_component_v1(
+            handle, packet, *operands, current_review=current_review, **kwargs)
+        with pytest.raises(corpus_contracts.CorpusContractError,
+                           match="^selected source revision is not current at downstream admission time$") as refusal:
+            release.observe_reviewed_source_bound_native_component_v1(
+                handle, packet, *operands, current_review=dict(current_review, at_time_utc=chronology["after"]), **kwargs)
+        assert bindings.bound_norm_component_inputs_sha256(handoff) == commitment
+        assert view["checked_whole_project_observation"]["bound_component_identity"] == identity
+        assert view["fixture_only"] and not view["admitted"]
+        (tmp_path / "source-revision-cutoff-observations.json").write_bytes(canonical({
+            **chronology,
+            "accepted_review_cid": view["current_review_observation"]["record_cid"],
+            "refusal": str(refusal.value),
+        }))
+        return view
+
+    digest = _assert_source_bound_component_replay(
+        bound_norm_installed_lake, case, tmp_path, observe=observe, retain_compiled_archive=True)
+    concrete_digest = _check_direct_official_concrete_denotations(
+        bound_norm_installed_lake, realization.to_dict(), tmp_path)
+    record_physical_build(digest, adjudication_custody_sha256=sha(custody),
+                          concrete_denotation_sha256=concrete_digest)
+
+
 
 def _check_direct_official_concrete_denotations(installed_toolchain, manifest, tmp_path):
     """Import the verified project into an independent fictional interpretation."""

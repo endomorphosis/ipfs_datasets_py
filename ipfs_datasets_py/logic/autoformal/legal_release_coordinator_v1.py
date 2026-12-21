@@ -3792,10 +3792,11 @@ def _read_retained_checked_corpus_occurrences(archive):
                         else native.MAX_REVIEWED_PRESERVATION_THEOREMS)
     axioms, errors, passed = native._axiom_observations(
         run.stdout, run.stderr, receipt, maximum_theorems=maximum_theorems, reviewed=True)
+    expected_obligations = [{"declaration": name, "axiom_dependencies": []}
+                            for name in receipt["conditional_theorems"]]
     _need(passed is True and errors == receipt["axiom_observation_errors"] == []
-          and len(checked["obligations"]) == len(axioms)
-          and all(row["axiom_dependencies"] == [] for row in checked["obligations"])
-          and {row["declaration"]: row["axiom_dependencies"] for row in checked["obligations"]}
+          and checked["obligations"] == expected_obligations
+          and {row["declaration"]: row["axiom_dependencies"] for row in expected_obligations}
               == receipt["theorem_axiom_dependencies"] == axioms
           and record["fixture_only"] is (receipt["provenance_kind"] == "fictional_fixture"),
           "retained checked corpus raw theorem observations differ")
@@ -5024,7 +5025,10 @@ def observe_reviewed_source_bound_native_component_v1(
 def _checked_corpus_occurrence_rows(units, corpus_rows, checked, bindings, *, application_profile=None):
     _need([unit["unit_id"] for unit in units] == checked["ordered_unit_ids"],
           "checked corpus occurrence unit order differs from the original project")
-    obligations = {row["declaration"]: row for row in checked["obligations"]}
+    checked_obligations = checked["obligations"]
+    _need(all(type(row) is dict and set(row) == {"declaration", "axiom_dependencies"} for row in checked_obligations),
+          "checked corpus obligations require exact declaration and axiom fields")
+    obligations = {row["declaration"]: row["axiom_dependencies"] for row in checked_obligations}
     artifacts = {row["path"]: row for row in checked["compiled_artifacts"]}
     definition_selection = bindings["selection"]
     multi_parent = application_profile == _SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE
@@ -5072,7 +5076,8 @@ def _checked_corpus_occurrence_rows(units, corpus_rows, checked, bindings, *, ap
             path = "compiled/" + name.rpartition(".")[0].replace(".", "/") + ".olean"
             _need(name not in assigned and name in obligations and path in artifacts,
                   "corpus occurrence requires its exact checked declaration and compiled file")
-            declarations.append({**obligations[name], "compiled_artifact": artifacts[path]})
+            declarations.append({"declaration": name, "axiom_dependencies": obligations[name],
+                                 "compiled_artifact": artifacts[path]})
             assigned.add(name)
         rows.append({
             "corpus_row": corpus_row,

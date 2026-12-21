@@ -11157,6 +11157,15 @@ def test_source_bound_physical_multi_use_projects_checked_corpus_occurrences(
     }
     rows = release._checked_corpus_occurrence_rows(units, corpus_rows, coverage, bindings)
     assert [row["corpus_row"] for row in rows] == corpus_rows
+    assert all(set(declaration) == {"declaration", "axiom_dependencies", "compiled_artifact"}
+               for row in rows for declaration in row["checked_declarations"])
+    for unexpected in ({"formal_assumptions": ["authored extra premise"]},
+                       {"checked_under_explicit_hypotheses": False}):
+        changed_coverage = {**coverage, "obligations": [
+            {**coverage["obligations"][0], **unexpected}, *coverage["obligations"][1:],
+        ]}
+        with pytest.raises(release.ReleaseCoordinatorError, match="exact declaration and axiom fields"):
+            release._checked_corpus_occurrence_rows(units, corpus_rows, changed_coverage, bindings)
     names_by_unit = [[item["declaration"] for item in row["checked_declarations"]] for row in rows]
     all_names = [name for names in names_by_unit for name in names]
     assert len(all_names) == len(set(all_names)) == len(obligations) == 38

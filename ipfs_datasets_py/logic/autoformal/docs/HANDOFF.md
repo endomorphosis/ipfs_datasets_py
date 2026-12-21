@@ -1,5 +1,23 @@
 # Current handoff
 
+## Confine retained Lean declaration evidence to the checked fields
+
+The checked-corpus reader now reconstructs the exact declaration and axiom
+rows before it accepts retained evidence. The occurrence projector returns
+only the checked declaration, its axiom dependencies and the matched compiled
+artifact. Both direct projection regressions passed on the current code.
+
+A saved compiler archive retained all 3 occurrences and 30 declarations.
+Two added per-declaration claims were reproduced and are now rejected with
+the original compiler packet and receipt held fixed. The original archive
+reader ran offline. A separate full historical replay stopped at the
+document-view producer version check.
+
+A separate installed-Lean fixture used the same signed source, evidence and
+live handle at 09:59:59 and 10:00:01 UTC. The first observation passed and
+the second refused the expired selected source revision. This exercise
+used fictional review evidence.
+
 ### Check the logic of each proposed rule
 
 See [Use the native first-order fragments](guides/uscode_source_coordinates.md#use-the-native-first-order-fragments) for IPFSLogic 0.14. Keep the selected edition, byte coordinates, applicability, date, bearer and event separate. The example about a duty without an occurrence illustrates why an ideal-world requirement cannot fill an observation in a history.

@@ -1049,7 +1049,7 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
                                     producer_pin_profile=None, definition_context_purpose="governing definition",
                                     retain_definition_background=False, include_all_definition_context=False,
                                     definition_context_already_declared=False, nested_definition_occurrence=None,
-                                    nested_governing_occurrences=()):
+                                    nested_governing_occurrences=(), revision_expires_at_utc=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -1154,7 +1154,13 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
             previous_report=data["genesis_report"], descriptor=step["descriptor"], epoch_id=step["epoch_id"],
             declared_at_utc=history_fixture.DECLARED)
         step["revision_groups"][ordinal] = history_fixture.sign_group(history_owner, auth_inputs, decision, ordinal)
-    step["expected_revision_group_pins"] = history_fixture.group_pins(step["revision_groups"])
+    if revision_expires_at_utc is not None:
+        for group in step["revision_groups"]:
+            for review in group["reviews"]:
+                review["expires_at_utc"] = revision_expires_at_utc
+        history_fixture.refresh_step(step, auth_inputs["revision_signers"])
+    else:
+        step["expected_revision_group_pins"] = history_fixture.group_pins(step["revision_groups"])
     steps = [step]
     history_time = data["at_time_utc"]
     history_report = history_fixture.assess(history_owner, genesis, steps, at_time_utc=history_time)
@@ -1197,9 +1203,10 @@ def official_bound_mixed_case(mixed_base):
 
 
 @pytest.fixture(scope="module")
-def custody_bound_mixed_case(mixed_base, tmp_path_factory):
+def custody_bound_mixed_case(mixed_base, tmp_path_factory, *, revision_expires_at_utc=None):
     directory = tmp_path_factory.mktemp("official-signed-return-custody")
-    inputs = _build_official_bound_mixed_case(mixed_base, response_directory=directory)
+    inputs = _build_official_bound_mixed_case(
+        mixed_base, response_directory=directory, revision_expires_at_utc=revision_expires_at_utc)
     return inputs, (directory / "adjudication-source-inputs").read_bytes()
 
 
