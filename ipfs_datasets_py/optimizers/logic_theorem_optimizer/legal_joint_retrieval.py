@@ -14,7 +14,7 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import stat
 import time
@@ -419,10 +419,16 @@ REVIEWED_MAX_ROWS = 128
 REVIEWED_V4_CUDA_FIT_PROFILE = "reviewed-v4-resident-cuda-fp32/v1"
 _PREDECESSOR_CPU_OWNER_SHA256 = "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5de723bf8c79e9efc36"
 _PREDECESSOR_CPU_OBJECTIVE_SHA256 = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500"
-_CUDA_CAPABLE_OBJECTIVE_SHA256 = "578b20f24a29a6656bff44485be50f93162e0068ec90d832d8d89c86720255ce"
+# These exact objective revisions differ only in training loss reduction.
+# Historical CPU checkpoint reads use the same independently checked reader.
+_CUDA_CAPABLE_OBJECTIVE_SHA256S = frozenset({
+    "578b20f24a29a6656bff44485be50f93162e0068ec90d832d8d89c86720255ce",
+    "545853fabf97ab98182e02917fc24a6b9a96428836de289b422f362497fb7c26",
+})
 _PRE_QUERY_CENSUS_OWNER_SHA256 = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd6516b930205e67e94f"
 _PRE_BACKEND_PRECISION_OWNER_SHA256 = "815ca294935145c09b4bb3b79423fd7b216a756199222277e20a3d36b55e5b2d"
 _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256 = "5baba0f639e58d5e49f23c042099dc981f04a9f5813e2fecc4c18bb6e0ba88d0"
+_PRE_REVIEWED_RELOCATION_OWNER_SHA256 = "37038dc7f5a09f0d6ea657386d600106d3fdb1f695d6ec464f40f4f2618520fe"
 _COMPATIBLE_REVIEWED_READER_AST_SHA256 = "093cec5039e273a22beebb1a83f2ed939a9b268e522901b9bb7168980c04853f"
 
 
@@ -492,30 +498,67 @@ def _reviewed_cpu_reader_ast_sha256():
     return checkpoint_digest(selected)
 
 
+def _reviewed_owner_roles(pins):
+    """Extract unique package roles without opening paths from a checkpoint."""
+    if type(pins) is not dict:
+        return None
+    roles = {}
+    roots = set()
+    for path, digest in pins.items():
+        if type(path) is not str or "\0" in path or type(digest) is not str or _SHA.fullmatch(digest) is None:
+            return None
+        location = PurePosixPath(path) if path.startswith("/") else PureWindowsPath(path)
+        if not location.is_absolute() or location.anchor == "//" or str(location) != path or ".." in location.parts:
+            return None
+        root, separator, role = location.as_posix().rpartition("/ipfs_datasets_py/")
+        if not separator or role in roles:
+            return None
+        roots.add(root)
+        roles[role] = digest
+    return roles if len(roots) == 1 else None
+
+
 def _reviewed_implementation_compatible(checkpoint, current):
     offered = checkpoint["implementation"]
     if offered == current:
         return True
+    fields = {"legacy_numerical_owner", "reviewed_owners"}
+    if type(offered) is not dict or set(offered) != fields or set(current) != fields:
+        return False
+    offered_roles, current_roles = offered["reviewed_owners"], current["reviewed_owners"]
+    if type(offered_roles) is not dict or type(current_roles) is not dict:
+        return False
+    # Same-installation receipts retain the original comparisons, including
+    # installations whose resolved modules do not share a package directory.
+    if offered_roles.keys() != current_roles.keys():
+        offered_roles = _reviewed_owner_roles(offered_roles)
+        current_roles = _reviewed_owner_roles(current_roles)
+        if offered_roles is None or current_roles is None or offered_roles.keys() != current_roles.keys():
+            return False
+        offered = {**offered, "reviewed_owners": offered_roles}
+        current = {**current, "reviewed_owners": current_roles}
+        if offered == current:
+            return True
     config = checkpoint.get("config")
-    if type(config) is not dict or set(current) != {"legacy_numerical_owner", "reviewed_owners"}:
+    if type(config) is not dict:
         return False
     legacy_owner = current["legacy_numerical_owner"]
     # These predecessors use the same CPU reader. Only the exact retrieval
     # owner pin may differ from the current implementation.
     if any(offered == {**current, "legacy_numerical_owner": _legacy_owner_with_retrieval_pin(legacy_owner, pin)}
            for pin in (_PRE_QUERY_CENSUS_OWNER_SHA256, _PRE_BACKEND_PRECISION_OWNER_SHA256,
-                       _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256)):
+                       _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256, _PRE_REVIEWED_RELOCATION_OWNER_SHA256)):
         return _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     if "fit_execution_profile" in config:
         return False
-    owners = current["reviewed_owners"]
-    objective = [path for path, digest in owners.items() if Path(path).name == "alignment_masked_contrastive.py"
-                 and digest == _CUDA_CAPABLE_OBJECTIVE_SHA256]
-    if len(objective) != 1:
+    objectives = [role for role, digest in current_roles.items()
+                  if Path(role).name == "alignment_masked_contrastive.py"
+                  and digest in _CUDA_CAPABLE_OBJECTIVE_SHA256S]
+    if len(objectives) != 1:
         return False
     predecessor = {"legacy_numerical_owner":
                        _legacy_owner_with_retrieval_pin(legacy_owner, _PREDECESSOR_CPU_OWNER_SHA256),
-                   "reviewed_owners": {**owners, objective[0]: _PREDECESSOR_CPU_OBJECTIVE_SHA256}}
+                   "reviewed_owners": {**current_roles, objectives[0]: _PREDECESSOR_CPU_OBJECTIVE_SHA256}}
     return (offered == predecessor
             and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256)
 
@@ -1092,7 +1135,8 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
     if source_profile is None:
         accepted = tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
             _PREDECESSOR_CPU_OWNER_SHA256, _PRE_QUERY_CENSUS_OWNER_SHA256,
-            _PRE_BACKEND_PRECISION_OWNER_SHA256, _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256))
+            _PRE_BACKEND_PRECISION_OWNER_SHA256, _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256,
+            _PRE_REVIEWED_RELOCATION_OWNER_SHA256))
         return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)

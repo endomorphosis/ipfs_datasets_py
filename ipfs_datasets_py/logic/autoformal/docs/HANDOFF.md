@@ -1,5 +1,35 @@
 # Current handoff
 
+## Refresh the six unsigned Title 10 reviewer returns
+
+The existing official review CLI regenerated both cohorts against Datasets
+`bcb2846`. The preparation now pins the current alignment adapter. The
+13-member kit preserves the three original HTML documents, six exact quoted
+occurrences and all original questions. The six regenerated forms contain
+54 blank answers and 42 deferred questions.
+
+The local checks refused six blank submissions, two stale preparations, two
+wrong preparation digests and two cross-cohort packets. The ZIP SHA-256 is
+`b620f97491e8256e76d998839e547c987bd394280da9948fb5ee39e7def1d42c`. Cite the packet in the same cohort folder when preparing a return.
+Independent signed returns, the governing-edition decision and both
+definition-use decisions remain pending.
+
+## Restore reviewed retriever checkpoints across worktrees
+
+V2–V4 loading compares the complete package-relative reviewed-owner role and
+digest map when a checkpoint comes from another installation. The loader
+uses the current role files for comparison and retains the whole checkpoint
+digest, original bytes and live review replay. Unknown roles, duplicates,
+path aliases, mixed capture roots and changed owner bytes are refused.
+The original matching-path route also supports existing installations with
+externally resolved module files.
+
+The historical CPU reader recognizes both exact objective source versions
+around the training-only overflow correction. The existing reader AST pin
+and historical fit-profile restrictions still apply. The isolated readback
+restored three current fictional checkpoints in a second physical source
+root, with identical model state and zero optimizer updates.
+
 ### Bind matched decoder comparisons to their prepared rows
 
 Saved comparisons now refuse a prepared-record digest attached to different ordered source wire or token commitments across treatments. The source-only fixture declares the same encoder as its context treatments and receives no retrieved examples. The existing encoder identity check still runs before scoring.

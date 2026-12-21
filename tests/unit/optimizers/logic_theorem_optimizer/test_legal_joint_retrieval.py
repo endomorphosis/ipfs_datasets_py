@@ -4,6 +4,7 @@ import hashlib
 import importlib
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -422,6 +423,100 @@ def test_reviewed_checkpoint_save_load_preserves_historical_asset_not_current_pe
     assert checkpoint["training_handoff"]["runtime_computation_proven"] is False
     with pytest.raises(ValueError, match="v1 checkpoint"):
         retrieval.LegalJointRetriever(rows(), checkpoint)
+
+
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+def test_reviewed_checkpoint_reads_exact_owner_bytes_from_another_installation(
+        reviewed_fixture_owner, version, tmp_path, monkeypatch):
+    owner = reviewed_fixture_owner
+    args, inputs = _reviewed_case_arguments(owner, getattr(owner.fixtures, f"reviewed_pair_fixture_{version}")())
+    trainer = getattr(retrieval, "train_reviewed_retriever" + ("" if version == "v2" else "_" + version))
+    checkpoint = trainer(*args, **inputs, steps=0, joint_dimension=8)["checkpoint"]
+    path = tmp_path / "original.json"
+    file_pin = retrieval.save_checkpoint(checkpoint, path)
+    content_pin = retrieval.checkpoint_digest(checkpoint)
+    assert retrieval.load_checkpoint(path, expected_sha256=file_pin) == checkpoint
+
+    historical_paths = set(map(Path, checkpoint["implementation"]["reviewed_owners"]))
+    relocated = {}
+    for module in retrieval._reviewed_owners(version):
+        original = Path(module.__file__).resolve()
+        assert original in historical_paths
+        target = tmp_path / "new-installation" / Path(*module.__name__.split(".")).with_suffix(".py")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        raw = original.read_bytes()
+        target.write_bytes(raw)
+        assert target.read_bytes() == raw
+        relocated[module] = target
+
+    read_bytes = Path.read_bytes
+
+    def read_live_file(path):
+        assert path not in historical_paths, "checkpoint paths must never be opened to validate relocation"
+        return read_bytes(path)
+
+    with monkeypatch.context() as local:
+        for module, target in relocated.items():
+            local.setattr(module, "__file__", str(target))
+        local.setattr(Path, "read_bytes", read_live_file)
+        assert retrieval.load_checkpoint(path, expected_sha256=file_pin) == checkpoint
+        reader = retrieval.ReviewedLegalJointRetriever(checkpoint, expected_checkpoint_sha256=content_pin)
+        reader._integrity()
+        assert reader.checkpoint == checkpoint
+        assert retrieval._state(reader._model) == checkpoint["model_state"]
+
+        changed_file = next(iter(relocated.values()))
+        changed_file.write_bytes(changed_file.read_bytes() + b"\n")
+        with pytest.raises(ValueError, match="reviewed retrieval source pins differ"):
+            retrieval.load_checkpoint(path, expected_sha256=file_pin)
+
+
+def test_reviewed_checkpoint_preserves_same_installation_with_resolved_external_paths():
+    current = retrieval._reviewed_implementation("v4")
+    current["reviewed_owners"] = {
+        path.replace("/ipfs_datasets_py/", "/installed-module-files/"): digest
+        for path, digest in current["reviewed_owners"].items()
+    }
+    assert all("/ipfs_datasets_py/" not in path for path in current["reviewed_owners"])
+    assert retrieval._reviewed_implementation_compatible({"implementation": current}, current)
+    before = {
+        **current,
+        "legacy_numerical_owner": retrieval._legacy_owner_with_retrieval_pin(
+            current["legacy_numerical_owner"], retrieval._PRE_QUERY_CENSUS_OWNER_SHA256),
+    }
+    assert retrieval._reviewed_implementation_compatible({"implementation": before, "config": {}}, current)
+
+
+@pytest.mark.parametrize("damage", ["unknown-role", "duplicate-role", "path-alias", "mixed-root"])
+def test_reviewed_checkpoint_rejects_noncanonical_owner_paths(reviewed_trained, damage):
+    checkpoint = copy.deepcopy(reviewed_trained["checkpoint"])
+    pins = checkpoint["implementation"]["reviewed_owners"]
+    original = next(path for path in pins if path.endswith("/alignment_masked_contrastive.py"))
+    _, separator, role = original.rpartition("/ipfs_datasets_py/")
+    digest = pins[original] if damage == "duplicate-role" else pins.pop(original)
+    if damage == "unknown-role":
+        offered = original.replace("/logic/formalization/autoencoder/", "/logic/autoformal/")
+    elif damage == "path-alias":
+        offered = original.replace("/logic/formalization/", "/logic/./formalization/")
+    else:
+        offered = "/unused-second-installation" + separator + role
+    pins[offered] = digest
+
+    with pytest.raises(ValueError, match="reviewed retrieval source pins differ"):
+        retrieval.ReviewedLegalJointRetriever(
+            checkpoint, expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+
+
+def test_reviewed_checkpoint_recognizes_canonical_windows_owner_paths(reviewed_trained):
+    checkpoint = copy.deepcopy(reviewed_trained["checkpoint"])
+    original = checkpoint["implementation"]["reviewed_owners"]
+    checkpoint["implementation"]["reviewed_owners"] = {
+        "C:\\first-installation\\ipfs_datasets_py\\" + path.rsplit("/ipfs_datasets_py/", 1)[1].replace("/", "\\"): digest
+        for path, digest in original.items()
+    }
+    reader = retrieval.ReviewedLegalJointRetriever(
+        checkpoint, expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    assert reader.checkpoint == checkpoint
 
 
 @pytest.mark.parametrize(("damage", "message"), [
@@ -1054,6 +1149,7 @@ def _forbid_reviewed_v4_torch_import(monkeypatch):
 
 
 def test_reviewed_v4_checkpoint_domain_and_restore_dispatch_are_closed_before_torch(monkeypatch):
+    implementation = retrieval._reviewed_implementation("v4")
     _forbid_reviewed_v4_torch_import(monkeypatch)
     contracts = [retrieval._reviewed_contract(version) for version in ("v2", "v3", "v4")]
     assert len({row["schema"] for row in contracts}) == 3
@@ -1076,9 +1172,8 @@ def test_reviewed_v4_checkpoint_domain_and_restore_dispatch_are_closed_before_to
         retrieval._restore(checkpoint, source_profile={})
     assert calls == [checkpoint]
     monkeypatch.setattr(retrieval, "_restore_reviewed", original_restore)
-    monkeypatch.setattr(retrieval, "_reviewed_implementation", lambda version: {})
     monkeypatch.setattr(retrieval, "_reviewed_arrays", lambda value, **kwargs: None)
-    historical = {"schema": retrieval.REVIEWED_V4_SCHEMA, "implementation": {},
+    historical = {"schema": retrieval.REVIEWED_V4_SCHEMA, "implementation": implementation,
         "training_handoff": {}, "training_handoff_sha256": retrieval.checkpoint_digest({}),
         "initial_model_state_sha256": "a" * 64, "model_state": {}, "progress": {},
         "config": {"seed": 1, "joint_dimension": 8, "learning_rate": .003, "temperature": .1,
@@ -3661,6 +3756,18 @@ def test_reviewed_v4_query_census_preserves_prior_source_pins_without_checkpoint
     altered["reviewed_owners"][objective_path] = "0" * 64
     assert not retrieval._reviewed_implementation_compatible({"implementation": altered, "config": profile}, current)
     assert not retrieval._reviewed_implementation_compatible({"implementation": altered, "config": {}}, current)
+
+
+def test_reviewed_role_relocation_preserves_immediate_source_predecessor():
+    current = retrieval._reviewed_implementation("v4")
+    prior = copy.deepcopy(current)
+    legacy = prior["legacy_numerical_owner"]
+    legacy["files"]["legal_joint_retrieval.py"] = (
+        "37038dc7f5a09f0d6ea657386d600106d3fdb1f695d6ec464f40f4f2618520fe")
+    fit = {"fit_execution_profile": retrieval.REVIEWED_V4_CUDA_FIT_PROFILE}
+    assert retrieval._reviewed_implementation_compatible({"implementation": prior, "config": {}}, current)
+    assert retrieval._reviewed_implementation_compatible({"implementation": prior, "config": fit}, current)
+    assert retrieval._legacy_implementation_compatible({"implementation": legacy}, None)
 
 
 @pytest.mark.parametrize(("cuda_precision", "cpu_precision", "mkldnn_enabled", "legacy_precision", "allowed"), [
