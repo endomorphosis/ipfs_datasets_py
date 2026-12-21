@@ -1,5 +1,33 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check wording and constitutional readings
+
+IPFSLogic 0.10 adds six Lean modules. Build the packaged library with `lake build`, then run `lake env lean Tests/Axioms.lean`. The focused cases in `Tests/Wording.lean`, `Tests/WordingPolicy.lean`, `Tests/LexicalWeights.lean`, `Tests/ClauseDecoder.lean` and `Tests/ClausePolicy.lean` cover both accepted and refused inputs. Run each with `lake env lean`. An empty axiom report applies to that Lean declaration. A faithful transcription can still carry a mistaken reading.
+
+### Replay a lexical round trip
+
+Run these commands from the Lean package after building it. Each input record must be nonempty UTF-8 and end with a zero byte. Treat the intermediate file as binary.
+
+```sh
+d=$(mktemp -d)
+printf 'A may act.\0A may not act.\0' > "$d/words"
+lake env lean --run Tools/InspectWording.lean encode "$d/words" "$d/terms"
+lake env lean --run Tools/InspectWording.lean decode "$d/terms" "$d/back"
+cmp "$d/words" "$d/back"
+```
+
+`USCode.Wording` stores the spelling of each marked word and interleaves the remaining bytes. This preserves negation, capitalization, spacing and punctuation. The [independent replay archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/c5a7a001bacdd1d376496a983fe7daea7f1b3fd3/experiments/20261221-ipfs-uscode-lexical-replay-v1) covers 62,931 records from [ipfs_uscode at 91ca1838853ac82d7a12dd4ab47d9686f47667f9](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). It records 6,696,185 marked occurrences. All 5,053 records without marks remain visible. Literal bytes can contain rules, conditions or exceptions. This replay measures transport fidelity and leaves legal interpretation open.
+
+`USCode.CheckedPolicy` requires an exact match in both directions under the chosen grammar and a checked presentation before rewarding a pair. The shortest complete presentation has priority. Adding redundant proof or clause bytes lowers that reward. `USCode.WordingPolicy` also rejects a truncated spelling and extra actions after a stop. `Tools/ScoreWording.lean` provides the corresponding teach and check calls. `USCode.LexicalWeights` proves selection and retention properties of a finite signed-bit bank. Use `lake env lean --run Tools/InspectWeights.lean "$d/weights"` to inspect it. Compare the [trained control](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/1317a113202d11ca24d4088f5754a81a1daa85ae/experiments/20261221-ipfs-uscode-words-gb10-v1) with the [programmed bank](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/f13c81e17ad330d2574cf24c26ac51a1ffac170b/experiments/20261221-ipfs-uscode-lexical-edits-gb10-v1). The bank alone sufficed on the tested rows, so that comparison gives no evidence that a larger trained model would improve the spelling task.
+
+### Keep the context of a constitutional reading
+
+`Constitution.ClauseDecoder` takes ordered rule lists from the supplied register. A reading carries a division, wording and proposed program. `recover` checks the program at the level of its typed tapes. Repeated wording can describe different rules, and different passages can have the same proposed program. Dropping context forces a deterministic decoder to miss at least one answer whenever the same key has incompatible targets. The decoder refuses conflicts even when a matching record comes first.
+
+`Constitution.ClausePolicy` checks the selected division in both directions. Use `Tools/ScoreCharter.lean teach PARAGRAPHS RECEIPTS OUT` through `lake env lean --run` to derive the lessons. Use `check PARAGRAPHS RECEIPTS OUT PROPOSALS` to evaluate a batch of proposals. Preserve the source, compare the entire ordered set of programs and the original wording, and report both failure counts. In particular, a shorter program that drops a rule cannot win by saving bytes. Replaying a choice among supplied answers measures retrieval within that register. It leaves open the ability to generate new rules.
+
+Keep the older modal comparison pinned separately. Its report digest is `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. It measures agreement with a particular classifier on 37,323 examples. The comparison cannot validate a legal conclusion.
+
 ## Check deadlines and reference paths
 
 IPFSLogic 0.9 adds seven importable modules. Run `lake env lean Tests/Axioms.lean` in the packaged Lean directory after building it. For focused examples run `lake env lean Tests/ReferencePaths.lean` or replace the filename with `Reference.lean`, `Coordination.lean`, `CoordinationMeaning.lean`, `SeparatorWeights.lean`, `Presentment.lean` or `Inability.lean`. Each checks both constructive cases and limits. A printed empty axiom list concerns a particular declaration. It cannot establish a correct reading of a statute.

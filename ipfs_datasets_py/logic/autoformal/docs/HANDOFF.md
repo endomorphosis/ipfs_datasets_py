@@ -1,5 +1,11 @@
 # Current handoff
 
+## Use IPFSLogic 0.10 to distinguish recovery, proposal and review
+
+Keep the source digest, division and offsets beside every proposal. Indexing a word, recognizing its force and deciding its legal scope are different tasks. Start with the [wording and constitutional examples](guides/uscode_source_coordinates.md#check-wording-and-constitutional-readings). Record mismatches in each direction independently. Preserve conflicting readings, and require evidence for the exact pair before using the proof or clause length to rank candidates.
+
+For a new corpus, keep the original receipt and use the current producer references in a separate run. Rebuilding a training split changes the inputs to the compact context inventory, its cache intake and the candidate crosswalk. Verify all three before using prior scores. The older checkpoints retain their historical input digests.
+
 ## Close typed ablation evidence after the final target lookup
 
 The ablation now collects every live target selection before verifying the fixed training and held-out populations and rechecking the proofs used by the measured arms. It verifies retained selection identity without invoking a second provider lookup. A revised witness, changed proof assumption or changed cohort input invalidates the report. Stable selections and repeated held-out measurements retain the existing research-only evidence scope.

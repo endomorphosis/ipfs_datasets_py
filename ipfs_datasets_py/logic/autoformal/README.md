@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check wording and constitutional readings](docs/guides/uscode_source_coordinates.md#check-wording-and-constitutional-readings). IPFSLogic 0.10 adds Lean checks for word encodings, selected weight edits and two-way reconstruction of constitutional readings. The checks preserve ambiguous readings and reject incomplete candidates.
+
 [Check deadlines and reference paths](docs/guides/uscode_source_coordinates.md#check-deadlines-and-reference-paths). IPFSLogic 0.9 adds Lean checks for two constitutional clocks, connected Code sections, alternative readings of paired clauses and a reversible boundary predictor. Each check states its assumptions.
 
 [Replay constitutional rule proposals](docs/guides/uscode_source_coordinates.md#replay-constitutional-rule-proposals). IPFSLogic 0.8 links each constitutional paragraph to proposed guards and effects. Its Lean tools also check both directions of a local U.S. Code reconstruction experiment.

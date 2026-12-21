@@ -3993,7 +3993,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 2663 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 2805 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4251,7 +4251,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         assert clean and not problems and set(observed) == set(goals), (problems, result.stdout, result.stderr)
         verified.extend(goals)
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 2663
+    assert len(verified) == len(set(verified)) >= 2805
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -4533,3 +4533,56 @@ def test_lean_logic_library_checks_reference_scope_and_timing():
         assert source.startswith(f"import IPFSLogic.{module}\n")
         assert source.count("\ndef main (") == 1
         assert not re.search(r"^\s*(axiom|sorry|admit)\b", source, re.MULTILINE)
+
+
+def test_lean_logic_library_checks_wording_and_constitutional_readings():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    v = tomllib.loads(files["lakefile.toml"])["version"]
+    assert tuple(map(int, v.split("."))) >= (0, 10, 0)
+    root = Path(gate.__file__).parent / "lean"
+    imports = files["IPFSLogic.lean"].splitlines()
+    audit = files["Tests/Axioms.lean"]
+    names = [line.split()[-1] for line in audit.splitlines() if line.startswith("#print axioms ")]
+    pages = list(_library_audit_parts(audit))
+    assert [n for _, page in pages for n in page] == names
+    assert len(names) == len(set(names))
+    cases = {
+        "USCode.Wording": ("exact_packet", "no_substitution", "cut_off"),
+        "USCode.CheckedPolicy": ("paid_trace", "unique_max", None),
+        "USCode.WordingPolicy": ("exact_pair", "no_substitution", "after_stop"),
+        "USCode.LexicalWeights": ("owns_code", "selective", "mismatch_tail"),
+        "Constitution.ClauseDecoder": ("exact_rules", "collision", "inverse_ambiguous"),
+        "Constitution.ClausePolicy": ("credited", "unabridged", "no_shortcut"),
+    }
+    for module, (replay, refusal, control) in cases.items():
+        package = "IPFSLogic." + module
+        assert imports.count("import " + package) == 1
+        text = files[package.replace(".", "/") + ".lean"]
+        for goal in (replay, refusal):
+            assert re.search(rf"^theorem {goal}\b", text, re.MULTILINE)
+            assert names.count(f"{package}.{goal}") == 1
+        if control is None:
+            # The two specializations must actually use the paired policy.
+            for child in ("USCode/WordingPolicy", "Constitution/ClausePolicy"):
+                assert f"import {package}" in files[f"IPFSLogic/{child}.lean"].splitlines()
+            continue
+        stem = module.split(".")[-1]
+        src = (root / "Tests" / (stem + ".lean")).read_text(encoding="utf-8")
+        assert src.startswith("import " + package + "\n")
+        assert re.search(rf"^theorem {control}\b", src, re.MULTILINE)
+        assert src.splitlines().count(f"#print axioms IPFSLogic.Tests.{stem}.{control}") == 1
+        assert not re.search(r"^\s*(axiom|sorry|admit)\b", src, re.MULTILINE)
+    clients = {
+        "InspectWording": "USCode.Wording",
+        "ScoreWording": "USCode.WordingPolicy",
+        "InspectWeights": "USCode.LexicalWeights",
+        "ScoreCharter": "Constitution.ClausePolicy",
+    }
+    for client, target in clients.items():
+        code = (root / "Tools" / (client + ".lean")).read_text(encoding="utf-8")
+        assert code.startswith(f"import IPFSLogic.{target}\n")
+        assert code.count("\ndef main (") == 1
+        assert not re.search(r"^\s*(axiom|sorry|admit)\b", code, re.MULTILINE)

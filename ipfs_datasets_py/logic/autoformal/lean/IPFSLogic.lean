@@ -115,3 +115,9 @@ import IPFSLogic.USCode.ConstructionRollout
 import IPFSLogic.USCode.Readers
 import IPFSLogic.USCode.Topic
 import IPFSLogic.USCode.TopicPlan
+import IPFSLogic.USCode.Wording
+import IPFSLogic.USCode.CheckedPolicy
+import IPFSLogic.USCode.WordingPolicy
+import IPFSLogic.USCode.LexicalWeights
+import IPFSLogic.Constitution.ClauseDecoder
+import IPFSLogic.Constitution.ClausePolicy
