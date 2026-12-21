@@ -31,7 +31,10 @@ from . import corpus_source_review_responses as responses
 _SELF_PATH = Path(__file__).resolve()
 _SELF_PIN = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _HISTORY_CUTOFF_BINDING_PRODUCER_SHA256 = "9d93c553273e66e8e511f91cc699eacc6744fa080aabd783ee9cde3eea611095"
-_PREVIOUS_BINDING_PRODUCER_SHA256 = "dfc9d3591cf06bc56faa694e564a66b46c9689c531abd3d6aa07be0b8c1fb4c7"
+_PREVIOUS_BINDING_PRODUCER_SHA256S = (
+    "0768c8af47d98d028b184b0131ce6693a35f2f578a2bb1162d32b5dbc09976bc",
+    "dfc9d3591cf06bc56faa694e564a66b46c9689c531abd3d6aa07be0b8c1fb4c7",
+)
 
 PROFILE = 'signed-candidate-structured-source-binding-declarations/v1'
 OFFICIAL_PROFILE = 'signed-candidate-direct-official-source-binding-declarations/v1'
@@ -111,9 +114,9 @@ def _pins(*, official=False):
 
 
 def _previous_binding_pins(current_pins, profile):
-    return {**current_pins, **base._scope_producer_pins({
-        str(_SELF_PATH): _PREVIOUS_BINDING_PRODUCER_SHA256,
-    }, profile, owner_file=__file__)}
+    return tuple({**current_pins, **base._scope_producer_pins({
+        str(_SELF_PATH): digest,
+    }, profile, owner_file=__file__)} for digest in _PREVIOUS_BINDING_PRODUCER_SHA256S)
 
 
 def _limits(value):
@@ -706,7 +709,7 @@ def validate_source_bindings(report, *args, **kwargs):
             and kwargs.get('binding_at_time_utc') in (None, replay['at_time_utc'])
             and 'application_at_time_utc' not in replay['genesis_inputs']
             and all('revision_at_time_utc' not in step for step in replay['revision_steps']))
-    if single_cutoff_predecessor or offered_pins == _previous_binding_pins(expected_pins, profile):
+    if single_cutoff_predecessor or offered_pins in _previous_binding_pins(expected_pins, profile):
         # These exact prior producers differ only in the binding manifest
         # after applying their clock constraints. Compare every component.
         fields = {key: value for key, value in expected['manifest'].items() if key not in {'record_cid', 'cid_scope'}}
@@ -1195,7 +1198,7 @@ def _validate_bound_norm_component(prepare, report, *args, expected_report_sha25
     expected_pins = expected['producer_pins']
     expected_profile = base._producer_pin_profile(expected_pins, label='bound component producer')
     if (type(report) is dict
-            and report.get('producer_pins') == _previous_binding_pins(expected_pins, expected_profile)):
+            and report.get('producer_pins') in _previous_binding_pins(expected_pins, expected_profile)):
         expected['producer_pins'] = report['producer_pins']
     if not norm._same(report, expected):
         _fail('bound component preparation differs from complete current regeneration')
@@ -1649,6 +1652,9 @@ def _build_final_source_readback(checked, binding_replay_inputs):
 
     try:
         manifest = checked['manifest']
+        profile = base._producer_pin_profile(manifest['producer_pins'])
+        _require_final_readback(base._scope_producer_pins(_pins(), profile, owner_file=__file__)
+                                == manifest['producer_pins'])
         replay = binding_replay_inputs['history_replay_inputs']
         signatures = _final_source_signature_slots(checked, binding_replay_inputs)
         _require_final_readback(signatures)
@@ -1868,8 +1874,57 @@ def _same_bound_component_snapshot(current, retained):
     return current == retained
 
 
+def _graph_source_reader_bindings(pins):
+    """Keep the final graph readback within the opening's reader profile."""
+    import os
+    import sys
+    from types import FunctionType, ModuleType
+
+    parquet = sys.modules.get('pyarrow.parquet')
+    if parquet is None or not callable(getattr(parquet, 'ParquetFile', None)):
+        return None
+    readers = (parquet, parquet.ParquetFile, getattr(parquet.ParquetFile, 'iter_batches', None),
+               os.open, os.fstat, os.fdopen, Path.resolve, Path.lstat)
+    states = [tuple((id(reader), id(getattr(reader, '__code__', None))) for reader in readers)]
+    references = list(readers)
+    repo = _SELF_PATH.parents[3]
+    try:
+        for name in sorted(pins):
+            path = Path(name)
+            relative = path.relative_to(repo).with_suffix('')
+            module_name = '.'.join(relative.parts).removesuffix('.__init__')
+            module = sys.modules.get(module_name)
+            if (type(module) is not ModuleType or type(module.__file__) is not str
+                    or Path(module.__file__).resolve(strict=True) != path):
+                return None
+            namespace = vars(module)
+            values = tuple(key for key, value in namespace.items() if key.isupper()
+                and type(value) in (dict, list, tuple, set, frozenset, str, int, bool, bytes))
+            classes = tuple(key for key, value in namespace.items()
+                if type(value) is type and value.__module__ == module_name)
+            aliases = tuple(key for key, value in namespace.items() if type(value) is ModuleType
+                or (type(value) is FunctionType and value.__globals__ is not namespace))
+            state, held = contracts._loaded_owner_state_v1(namespace, (values, classes, (), aliases))
+            states.append((module_name, id(module), state))
+            references.extend((module, *held))
+    except (ValueError, OSError, AttributeError):
+        return None
+    # Keep the captured objects alive while the callback may swap bindings.
+    return tuple(states), tuple(references)
+
+
+def _same_graph_source_readers(pins, opened):
+    current = _graph_source_reader_bindings(pins)
+    return current is not None and current[0] == opened[0]
+
+
+def _graph_source_readback_commitment(plan, fingerprint):
+    return fingerprint([plan.manifest, plan.raw_specimen, plan.raw_cid,
+        [list(slot) for slot in plan.signatures], [list(call) for call in plan.physical_calls]])
+
+
 def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admission_inputs, *,
-        admission_version, current_source_binding_trust=None, _opening_reuse=None):
+        admission_version, current_source_binding_trust=None, _opening_reuse=None, _project_bound_graph=None):
     """Replay source custody and any pinned current trust supplied for this use.
 
     The admission clock must reach the independently selected history observation.
@@ -1880,6 +1935,10 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     When every history epoch embeds its official source bytes, the detached
     inputs allow one complete source replay. A file descriptor alone cannot
     pin live content. Recheck file-backed history after downstream review.
+
+    The graph owner may run its private projection within this same custody
+    operation. The continuation receives only the checked binding identity
+    and input commitment, followed by a fresh source readback before return.
     """
     from . import legal_norm_interpretation_review_v1 as norm
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
@@ -1887,6 +1946,8 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     _check_resource_operation_deadline()
     if type(admission_version) is not str or admission_version not in ('v2', 'v3'):
         _fail('closed reviewed admission contract required')
+    if _project_bound_graph is not None and (admission_version != 'v3' or not callable(_project_bound_graph)):
+        _fail('private graph projection requires a complete V3 source binding')
     if type(admission_inputs) is not dict:
         _fail('complete admission replay mapping required')
     _bound_component_trust_selection(bound_component_inputs)
@@ -2057,20 +2118,24 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
             final_opening_verified = True
         else:
             check_replayed_source('source binding changed during current review')
-    if fingerprint(bound_component_inputs) != commitment:
-        _fail('bound component replay inputs changed during validation')
-    check_detached_source()
-    if (fingerprint(preparation_subject()) != preparation_commitment
-            or fingerprint(preparation) != preparation_commitment):
-        _fail('admission preparation inputs changed during bound component validation')
-    if (fingerprint(current_source_binding_trust) != trust_commitment
-            or fingerprint(current_trust) != trust_commitment):
-        _fail('current source binding trust changed during validation')
     profile = base._producer_pin_profile(checked['producer_pins'], label='bound component producer')
     current_pins = base._scope_producer_pins(pins, profile, owner_file=__file__)
-    if (checked['producer_pins'] not in (current_pins, _previous_binding_pins(current_pins, profile))
-            or _bound_norm_source_pins(official) != pins):
-        _fail('source binding producers changed during bound component validation')
+
+    def check_bound_inputs():
+        if fingerprint(bound_component_inputs) != commitment:
+            _fail('bound component replay inputs changed during validation')
+        check_detached_source()
+        if (fingerprint(preparation_subject()) != preparation_commitment
+                or fingerprint(preparation) != preparation_commitment):
+            _fail('admission preparation inputs changed during bound component validation')
+        if (fingerprint(current_source_binding_trust) != trust_commitment
+                or fingerprint(current_trust) != trust_commitment):
+            _fail('current source binding trust changed during validation')
+        if (checked['producer_pins'] not in (current_pins, *_previous_binding_pins(current_pins, profile))
+                or _bound_norm_source_pins(official) != pins):
+            _fail('source binding producers changed during bound component validation')
+
+    check_bound_inputs()
 
     identity = {key: checked[key] for key in ('schema', 'profile', 'binding_manifest_sha256',
         'source_history_manifest_ref', 'current_epoch_id', 'unit_bindings_sha256',
@@ -2083,7 +2148,34 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     elif opening_projection is not None and final_opening_verified:
         # A complete, successful bound admission is the only cache seed.
         reuse.retain(commitment, opening_projection, final_plan, opening_backends)
-    return identity, commitment
+    if _project_bound_graph is None:
+        return identity, commitment
+
+    plan_commitment = None
+    graph_readers = _graph_source_reader_bindings(pins) if final_opening_verified else None
+    if graph_readers is not None:
+        try:
+            plan_commitment = _graph_source_readback_commitment(final_plan, fingerprint)
+        except contracts.CorpusContractError:
+            # A plan beyond the snapshot budget keeps the full history replay.
+            pass
+    result = _project_bound_graph(identity, commitment)
+    _check_resource_operation_deadline()
+    check_bound_inputs()
+    if not embedded:
+        if (plan_commitment is not None and final_backends() == opening_backends
+                and _same_graph_source_readers(pins, graph_readers)):
+            if _graph_source_readback_commitment(final_plan, fingerprint) != plan_commitment:
+                _fail('final source reader roster changed during graph projection')
+            _recheck_final_source_readback(final_plan)
+            if (_graph_source_readback_commitment(final_plan, fingerprint) != plan_commitment
+                    or final_backends() != opening_backends or not _same_graph_source_readers(pins, graph_readers)):
+                _fail('source verification readers or providers changed during graph custody')
+        else:
+            check_replayed_source('source binding changed during graph projection')
+    _check_resource_operation_deadline()
+    check_bound_inputs()
+    return result
 
 
 __all__ += [

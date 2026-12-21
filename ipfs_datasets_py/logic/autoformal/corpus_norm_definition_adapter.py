@@ -1086,8 +1086,7 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
         original["bound_component_inputs"] = bound_component_inputs
     detached, commitment = owner.norm._snapshot(original)
     pins = _reviewed_graph_pins(owner)
-    source_custody, source_pins = None, {}
-    pin_profile = None
+    source_pins = {}
     _need(owner.norm_content_adjudication_sha256(detached["admission"]) == expected_admission_sha256,
           "independent complete reviewed admission pin differs")
     assessor = (owner.assess_reviewed_norm_admission_v2 if version == 2
@@ -1097,53 +1096,57 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
     signature = inspect.signature(assessor)
     bound = signature.bind(*detached["args"], **detached["kwargs"])
     _need(set(bound.arguments) == set(signature.parameters), "complete reviewed admission replay inputs required")
+    checked = None
+
+    def project(source_custody=None, pin_profile=None):
+        nonlocal checked
+        checked = validator(detached["admission"], *detached["args"],
+            expected_report_sha256=expected_admission_sha256, **detached["kwargs"])
+        _need(owner.norm._parent_review_fingerprint(original) == commitment
+              and owner.norm._parent_review_fingerprint(detached) == commitment,
+              "reviewed graph inputs changed during admission replay")
+        _need(owner.norm_content_adjudication_sha256(checked) == expected_admission_sha256,
+              "reviewed graph admission replay differs from independently pinned assessment")
+        wire_pins = pins | source_pins
+        if pin_profile is not None:
+            wire_pins = producers._scope_producer_pins(wire_pins, pin_profile, owner_file=__file__)
+        result = _reviewed_graph_project(checked, bound.arguments, expected_admission_sha256, wire_pins,
+            graph_version=version, source_custody=source_custody)
+        if offered is not None:
+            _need(cid_utils.canonical_dag_json_bytes(detached["offered"]) == cid_utils.canonical_dag_json_bytes(result),
+                  "reviewed graph differs from complete source, IR, review and dependency regeneration")
+        if observe_projected is not None:
+            observe_projected(result)
+        return result
+
     if source_bound:
         from . import corpus_parent_occurrence_adapter as producers, corpus_source_bindings
 
         source = detached["bound_component_inputs"]
         _need(owner.norm._snapshot(source)[1] == expected_bound_component_inputs_sha256,
               "independent complete bound component inputs pin differs")
-        identity, source_sha256 = corpus_source_bindings.validate_bound_norm_component_for_admission_v1(
-            source, bound.arguments, admission_version="v3",
-            **({"_opening_reuse": opening_reuse} if opening_reuse is not None else {}))
-        _need(source_sha256 == expected_bound_component_inputs_sha256,
-              "independent complete bound component inputs pin differs")
-        wire = identity["producer_pins"]
-        pin_profile = producers._producer_pin_profile(wire, label="bound component producer")
-        source_pins = (corpus_source_bindings._bound_norm_input_producer_pins(source["preparation_inputs"])
-                       if pin_profile is not None else dict(wire))
-        _need(producers._scope_producer_pins(source_pins, pin_profile, owner_file=__file__) == wire,
-              "bound graph source producers differ from the verified component")
-        _need(all(path not in pins or pins[path] == digest for path, digest in source_pins.items()),
-              "source and reviewed graph producer observations disagree")
-        source_custody = {"bound_component_identity": identity, "bound_component_inputs_sha256": source_sha256}
-    checked = validator(detached["admission"], *detached["args"],
-        expected_report_sha256=expected_admission_sha256, **detached["kwargs"])
-    _need(owner.norm._parent_review_fingerprint(original) == commitment
-          and owner.norm._parent_review_fingerprint(detached) == commitment,
-          "reviewed graph inputs changed during admission replay")
-    _need(owner.norm_content_adjudication_sha256(checked) == expected_admission_sha256,
-          "reviewed graph admission replay differs from independently pinned assessment")
-    wire_pins = pins | source_pins
-    if pin_profile is not None:
-        wire_pins = producers._scope_producer_pins(wire_pins, pin_profile, owner_file=__file__)
-    result = _reviewed_graph_project(checked, bound.arguments, expected_admission_sha256, wire_pins,
-        graph_version=version, source_custody=source_custody)
-    if offered is not None:
-        _need(cid_utils.canonical_dag_json_bytes(detached["offered"]) == cid_utils.canonical_dag_json_bytes(result),
-              "reviewed graph differs from complete source, IR, review and dependency regeneration")
-    if observe_projected is not None:
-        observe_projected(result)
-    if source_bound:
-        source_inputs = source["preparation_inputs"]
-        replay = source_inputs["binding_replay_inputs"]
-        history = replay["history_replay_inputs"]
-        epochs = (history["genesis_inputs"], *history["revision_steps"])
-        # Detached path strings do not pin their contents through review and
-        # projection. Official epochs carry the original bytes in the snapshot.
-        if any(not corpus_source_bindings.application._replay_profile(epoch["adjudication_replay_inputs"])
-               for epoch in epochs):
-            corpus_source_bindings.validate_source_bindings(source_inputs["binding_report"], **replay)
+        def project_bound(identity, source_sha256):
+            nonlocal source_pins
+            _need(source_sha256 == expected_bound_component_inputs_sha256,
+                  "independent complete bound component inputs pin differs")
+            wire = identity["producer_pins"]
+            pin_profile = producers._producer_pin_profile(wire, label="bound component producer")
+            source_pins = (corpus_source_bindings._bound_norm_input_producer_pins(source["preparation_inputs"])
+                           if pin_profile is not None else dict(wire))
+            _need(producers._scope_producer_pins(source_pins, pin_profile, owner_file=__file__) == wire,
+                  "bound graph source producers differ from the verified component")
+            _need(all(path not in pins or pins[path] == digest for path, digest in source_pins.items()),
+                  "source and reviewed graph producer observations disagree")
+            return project({"bound_component_identity": identity, "bound_component_inputs_sha256": source_sha256},
+                           pin_profile)
+
+        # Run graph projection inside the verified source owner's custody so
+        # its closing readback follows both projection and any observer.
+        result = corpus_source_bindings.validate_bound_norm_component_for_admission_v1(
+            source, bound.arguments, admission_version="v3", _opening_reuse=opening_reuse,
+            _project_bound_graph=project_bound)
+    else:
+        result = project()
     _need(owner.norm._parent_review_fingerprint(original) == commitment
           and owner.norm._parent_review_fingerprint(detached) == commitment,
           "reviewed graph inputs changed during projection")

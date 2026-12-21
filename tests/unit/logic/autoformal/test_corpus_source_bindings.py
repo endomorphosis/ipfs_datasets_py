@@ -1963,11 +1963,14 @@ def _lir02_prepare(owner, arguments):
     return api(**arguments)
 
 
-def test_bound_admission_reopens_previous_binding_producer(owner, lir02_complete_handoff_case):
+@pytest.mark.parametrize("previous", [
+    "0768c8af47d98d028b184b0131ce6693a35f2f578a2bb1162d32b5dbc09976bc",
+    "dfc9d3591cf06bc56faa694e564a66b46c9689c531abd3d6aa07be0b8c1fb4c7",
+])
+def test_bound_admission_reopens_previous_binding_producer(owner, lir02_complete_handoff_case, previous):
     case = lir02_complete_handoff_case
     arguments = _lir02_arguments(case)
     owner_path = str(Path(owner.__file__).resolve())
-    previous = "dfc9d3591cf06bc56faa694e564a66b46c9689c531abd3d6aa07be0b8c1fb4c7"
     original = arguments["binding_report"]["manifest"]
     retained = reseal({**original, "producer_pins": {**original["producer_pins"], owner_path: previous}})
     arguments["binding_report"]["manifest"] = retained
@@ -3200,6 +3203,86 @@ def test_bound_v4_graph_rechecks_file_backed_source_at_return(
         causes.append(str(error))
         error = error.__cause__
     assert "independent complete parent SHA256 differs" in causes
+
+
+@pytest.mark.parametrize("closing", ["readback", "unavailable", "provider", "transitive reader", "changed source"])
+def test_bound_v4_graph_closes_source_after_projection_observer(
+        owner, lir02_complete_mixed_handoff_case, monkeypatch, closing):
+    from multiformats.multibase import raw
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    case = lir02_complete_mixed_handoff_case
+    handoff, _ = _lir02_mixed_admission_replay(owner, case)
+    args, kwargs = fixture.fixture.reviewed_assessment_arguments_v2(admission, case["case"])
+    reviewed = admission.assess_reviewed_norm_admission_v3(*args, **kwargs)
+    kwargs.update(expected_admission_sha256=admission.norm_content_adjudication_sha256(reviewed),
+                  bound_component_inputs=handoff,
+                  expected_bound_component_inputs_sha256=owner.bound_norm_component_inputs_sha256(handoff))
+    original = graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **kwargs)
+    validate = owner.validate_source_bindings
+    readback = owner._recheck_final_source_readback
+    loader = type(raw.get("base32"))
+    decode = loader.decode
+    limits = genesis_owner._limits
+    calls = []
+
+    def observe_validate(*args, **kwargs):
+        calls.append("full")
+        return validate(*args, **kwargs)
+
+    def observe_readback(plan):
+        calls.append("readback")
+        return readback(plan)
+
+    def changed_decoder(self, value):
+        return decode(self, value)
+
+    def changed_limits(value):
+        return limits(value)
+
+    inputs = handoff["preparation_inputs"]["binding_replay_inputs"]["history_replay_inputs"]
+    selection = inputs["genesis_inputs"]["adjudication_replay_inputs"]["alignment_replay_inputs"]
+    descriptor = selection["base_replay_inputs"]["parent_text_views_inputs"]["parent_descriptor"]
+    path = Path(descriptor["local_path"])
+    old = path.read_bytes()
+    inode = path.stat().st_ino
+
+    def observe_projection(value):
+        assert value == original
+        calls.append("projection")
+        if closing == "provider":
+            monkeypatch.setattr(loader, "decode", changed_decoder)
+        if closing == "transitive reader":
+            monkeypatch.setattr(genesis_owner, "_limits", changed_limits)
+        if closing == "changed source":
+            path.write_bytes(old[:-1] + bytes([old[-1] ^ 1]))
+            assert (path.stat().st_ino, path.stat().st_size) == (inode, len(old))
+
+    monkeypatch.setattr(owner, "validate_source_bindings", observe_validate)
+    monkeypatch.setattr(owner, "_recheck_final_source_readback", observe_readback)
+    if closing == "unavailable":
+        monkeypatch.setattr(owner, "_build_final_source_readback", lambda checked, replay: None)
+
+    def replay_graph():
+        return graphs._validate_reviewed_source_bound_norm_graph_v4(
+            observe_projection, original, reviewed, *args,
+            expected_graph_sha256=graphs.norm_definition_graph_sha256(original), **kwargs)
+
+    if closing == "changed source":
+        try:
+            with pytest.raises(contracts.CorpusContractError, match="final source custody.*opened history") as caught:
+                replay_graph()
+            assert "independent complete parent SHA256 differs" in str(caught.value.__cause__)
+        finally:
+            path.write_bytes(old)
+    else:
+        assert replay_graph() == original
+
+    expected = "readback" if closing in ("readback", "changed source") else "full"
+    assert calls.count("projection") == 1
+    assert calls[-2:] == ["projection", expected], calls
 
 
 def test_legacy_bound_norm_preparation_is_not_independent_process_evidence(

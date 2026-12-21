@@ -1,5 +1,11 @@
 # Current handoff
 
+### Complete graph custody with the existing source readback
+
+A source-bound graph can reopen the same verified source and signature roster after projection and its observer. Current trust and independent graph admission still run. Unsupported plans or changed providers take the full replay path. A failure of the selected readback refuses the graph. Two prior binding producer identities retain full replay.
+
+All 20 mutation, fallback, and compatibility cases passed. The same held-realization fixture also passed in single local profiles at 176.60 seconds before the change and 146.13 seconds after it. Six closing checks went from 40.18 seconds of full replay to 1.06 seconds of live readback. Both byte replays and independent graph validation remained visible.
+
 ### Check the round-trip vocabulary before scoring
 
 The semantic matrix checks L1 and L2 constructor output against the request vocabulary before scoring or validation. Out-of-vocabulary actors and temporal qualifiers now yield typed failed coordinates, preserving the known completed stages and denominator. Four cases reproduced the old behavior. All 38 selected local matrix, statistics and hybrid checks passed.
