@@ -1,5 +1,15 @@
 # Current handoff
 
+### 2026-12-21 detached readback of the managed Native modal fixture
+
+Fresh local Lean 4.34.1 qualification at `02b5590daeee6616da8cd1c5d97a2f892e063992` compiled ten original modules and returned 30 named declarations with empty axiom inventories. The exact same validation parent verified definitional equality of the closed original and alias types. The managed observer verified three distinct checked source occurrences and exported their three signed history witnesses. The compiler trees were reaped and the validation lease was released. The Native qualification digest is `1512c5451b9f6c0bf54c39c070dd1bde345215a4b9f655f519950b037b935b5d`.
+
+An independently staged checkout reopened the retained managed type and validated the paired-cache, signed history, and checked-occurrence archives with writes confined to fresh replay storage. Python reads and traversal of the original source and fixture trees were fenced. The replay matched three paired tables, three history files, and three checked occurrences. It attached the exact modal declaration with both premises intact. This source-only revalidation kept proof qualification pending and both eligibility masks zero. Closure receipt `0252ca55c358556946344fe9122da739bba9c011183334f48568ef6d656929cb`. Statutory admission and the distinct closure-attached theorem-body recheck remain pending.
+
+Local software qualification on the same pin passed 53 mocked generic Lean backend cases, 13 fictional source admission cases, and 28 source-fidelity cases. Their executed roles and those in the real Native run and independent replay match the published preimage `8a246a480b67d7d7a68be9ad335f0cdc52bac30a`. Qualification digest `4d6579c5603c7ccdcdc222f815dbf02d4c3dd610e00aa8361791c6853f70a8f6`.
+
+The public verification and compiled package were downloaded anonymously and verified byte-for-byte. [Publicus proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/334bf3c77f5793b6b0b1616e0b511acbf73531d0/experiments/20261221-legalir-fictional-modal-detached-history-02b5590d-v1)
+
 ## Check the byte position before using a printed reference
 
 The existing Lean topic reader now offers `label-locate` and `label-at`.
