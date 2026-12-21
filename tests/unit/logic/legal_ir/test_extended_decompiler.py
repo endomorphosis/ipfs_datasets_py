@@ -1794,6 +1794,51 @@ class TestAuthoredParametricCountedExpandedCapacity(_parametric_unittest.TestCas
 _POSITIVE_COUNTED_PROFILE = "source-withheld-authored-positive-counted-legal-prose/v1"
 
 
+@pytest.mark.parametrize(("maximum", "capacity"), [(3, None), (10, "counted-nat-expanded-capacity/v1")])
+def test_parametric_counted_prose_requires_distinct_node_identities(maximum, capacity):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import PARAMETRIC_COUNTED_PROSE_PROFILE
+    from ipfs_datasets_py.logic.syntax_core import ast, signatures
+
+    options = {} if capacity is None else {"capacity_profile": capacity}
+    expression, _ = counted._parametric_expression(ast, signatures, maximum, **options)
+    roles = [{"symbol": "Member", "roles": ["object", "event", "time"]}]
+    prose = decompile_relational(expression, argument_roles=roles,
+        profile=PARAMETRIC_COUNTED_PROSE_PROFILE, **options)
+    assert f"at most {maximum} distinct objects" in prose
+
+    wire = expression.to_dict()
+    child = wire["root"]["arguments"][0]
+    child["node_id"] = wire["root"]["node_id"]
+    wire["content_digest"] = ""
+    ambiguous = ast.TypedExpression.from_dict(wire)
+    with pytest.raises(ValueError, match="distinct counted node identities"):
+        decompile_relational(ambiguous, argument_roles=roles,
+            profile=PARAMETRIC_COUNTED_PROSE_PROFILE, **options)
+
+
+def test_parametric_counted_prose_recognizes_the_complete_expansion_once(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_frame_threshold_v2 as counted
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import PARAMETRIC_COUNTED_PROSE_PROFILE
+    from ipfs_datasets_py.logic.syntax_core import ast, signatures
+
+    capacity = "counted-nat-expanded-capacity/v1"
+    make_expression = counted._parametric_expression
+    expression, _ = make_expression(ast, signatures, 10, capacity_profile=capacity)
+    calls = []
+
+    def observe(ast_module, signature_module, maximum, **options):
+        calls.append((maximum, options))
+        return make_expression(ast_module, signature_module, maximum, **options)
+
+    monkeypatch.setattr(counted, "_parametric_expression", observe)
+    roles = [{"symbol": "Member", "roles": ["object", "event", "time"]}]
+    text = decompile_relational(expression, argument_roles=roles,
+        profile=PARAMETRIC_COUNTED_PROSE_PROFILE, capacity_profile=capacity)
+    assert "at most 10 distinct objects" in text
+    assert calls == [(10, {"capacity_profile": capacity})]
+
+
 def _positive_quantity_fixture(quantity, threshold):
     from hashlib import sha256
     import json

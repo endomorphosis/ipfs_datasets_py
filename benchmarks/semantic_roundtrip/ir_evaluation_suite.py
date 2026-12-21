@@ -1000,19 +1000,29 @@ def _false_neighbor_report(rows: Sequence[EvaluationObservation]) -> Mapping[str
 
 
 def _proof_receipt_report(rows: Sequence[EvaluationObservation]) -> Mapping[str, Any]:
+    """Report which measured cases name a proof receipt supplied by the evaluator."""
     receipts = tuple(sorted({receipt for row in rows for receipt in row.proof_receipt_ids}))
-    if not receipts:
-        return MappingProxyType(
-            {
-                "reason": "independent proof receipts were not supplied",
-                "receipt_count": 0,
-                "receipt_ids": (),
-                "status": METRIC_STATUS_UNSUPPORTED,
-            }
-        )
-    return MappingProxyType(
-        {"receipt_count": len(receipts), "receipt_ids": receipts, "status": METRIC_STATUS_MEASURED}
-    )
+    measured = [row for row in rows if row.status == METRIC_STATUS_MEASURED]
+    receipts_by_sample = {
+        row.sample_id: row.proof_receipt_ids for row in measured if row.proof_receipt_ids
+    }
+    missing = tuple(sorted(row.sample_id for row in measured if not row.proof_receipt_ids))
+    report = {
+        "receipt_count": len(receipts),
+        "receipt_ids": receipts,
+        "measured_case_count": len(measured),
+        "receipt_covered_case_count": len(receipts_by_sample),
+        "receipt_ids_by_sample": dict(sorted(receipts_by_sample.items())),
+        "missing_sample_ids": missing,
+        "status": METRIC_STATUS_MEASURED,
+    }
+    if not receipts_by_sample:
+        report.update(status=METRIC_STATUS_UNSUPPORTED,
+                      reason="independent proof receipts were not supplied for measured cases")
+    elif missing:
+        report.update(status=METRIC_STATUS_PARTIAL,
+                      reason="independent proof receipts were not supplied for some measured cases")
+    return MappingProxyType(report)
 
 
 def _summary(

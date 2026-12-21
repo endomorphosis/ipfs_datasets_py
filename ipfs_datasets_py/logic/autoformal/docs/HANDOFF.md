@@ -1,5 +1,15 @@
 # Current handoff
 
+### Counted prose, state labels and proof receipt coverage — 2026-12-21
+
+The existing authored parametric counted prose validates distinct typed node identities before rendering. It recognizes the complete expansion once per realization, preserving the selected bound and ordered membership roles under the existing capacity.
+
+The Lean state exporter refuses an exported state-changing action named stutter when the same model also inserts an idle transition with that label. Both unambiguous cases continue to emit their existing labels.
+
+The round-trip benchmark reports receipt-reference coverage for each measured proof case. A partial cohort cannot satisfy the required receipt check. Numerical observations remain available, and complete proof references cannot clear an independently detected source-fidelity regression.
+
+The composed local software qualification passed 767 cases. These include authored semantic controls and preserved comparison boundaries. Independent Title 10 legal and formal review and a governing-edition decision remain pending.
+
 ## Preserve independent count scopes in the flat LegalIR profile
 
 The shared forward and source-withheld inverse guard now recognizes a new

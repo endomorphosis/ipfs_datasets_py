@@ -219,6 +219,76 @@ def test_required_proof_metric_needs_independent_receipts_even_when_score_is_non
     assert any("independent_proof_receipts_missing" in reason for reason in gate.block_reasons)
 
 
+
+@pytest.mark.parametrize("arm_with_missing_receipt", ["baseline", "candidate"])
+def test_required_proof_receipts_cover_each_measured_case(arm_with_missing_receipt: str) -> None:
+    from dataclasses import replace
+
+    rows = _paired(
+        N6_PROOF_REPLAY_RATE, 1.0, 1.0,
+        proof_receipts=(("baseline-export",), ("candidate-export",)),
+    )
+    rows = [
+        replace(row, proof_receipt_ids=())
+        if row.candidate_id == arm_with_missing_receipt and row.sample_id == "case-4" else row
+        for row in rows
+    ]
+    report = IREvaluationSuite(config=_config(N6_PROOF_REPLAY_RATE)).evaluate(
+        rows, baseline_id="baseline", candidate_ids=("candidate",),
+    )
+    comparison = report.comparison("candidate", COMPILER_SURFACE, N6_PROOF_REPLAY_RATE)
+    assert comparison.noninferiority_passed is True
+    gate = report.promotion_gates["candidate"]
+    assert gate.accepted is False
+    assert gate.block_reasons == (
+        f"compiler:proof_replay_rate:{arm_with_missing_receipt}_independent_proof_receipts_missing",
+    )
+    summary = report.metric_summary(arm_with_missing_receipt, COMPILER_SURFACE, N6_PROOF_REPLAY_RATE)
+    assert summary.denominator == 15
+    coverage = summary.to_dict()["proof_receipts"]
+    assert coverage["status"] == "partial"
+    assert coverage["measured_case_count"] == 5
+    assert coverage["receipt_covered_case_count"] == 4
+    assert coverage["missing_sample_ids"] == ["case-4"]
+    receipt_id = f"{arm_with_missing_receipt}-export"
+    assert coverage["receipt_ids"] == [receipt_id]
+    assert coverage["receipt_ids_by_sample"] == {f"case-{idx}": [receipt_id] for idx in range(4)}
+
+
+@pytest.mark.parametrize("keeps_exception", [True, False])
+def test_complete_proof_receipts_do_not_clear_source_exception_regression(keeps_exception: bool) -> None:
+    from benchmarks.semantic_roundtrip.metrics import compare_semantic_ir
+
+    reference_rule = {
+        "modality": "O", "actor": "agency", "action": "publish", "object": "notice",
+        "conditions": ["approval"], "exceptions": ["emergency"], "temporal": [],
+    }
+    candidate_rule = {**reference_rule, "exceptions": ["emergency"] if keeps_exception else []}
+    fidelity = compare_semantic_ir({"rules": [reference_rule]}, {"rules": [candidate_rule]})
+    assert fidelity["facet_survival"]["exceptions"] == float(keeps_exception)
+    rows = _paired(
+        N6_PROOF_REPLAY_RATE, 1.0, 1.0,
+        proof_receipts=(("baseline-export",), ("candidate-export",)),
+    )
+    rows.extend(_paired(N5_SEMANTIC_EQUIVALENCE, 1.0, float(fidelity["semantic_score"])))
+    report = IREvaluationSuite(config=_config(N6_PROOF_REPLAY_RATE)).evaluate(
+        rows, baseline_id="baseline", candidate_ids=("candidate",),
+    )
+    proof = report.comparison("candidate", COMPILER_SURFACE, N6_PROOF_REPLAY_RATE)
+    coverage = report.metric_summary("candidate", COMPILER_SURFACE, N6_PROOF_REPLAY_RATE).proof_receipts
+    semantic = report.comparison("candidate", COMPILER_SURFACE, N5_SEMANTIC_EQUIVALENCE)
+    assert proof.noninferiority_passed is True
+    assert coverage["status"] == "measured"
+    assert coverage["missing_sample_ids"] == ()
+    assert coverage["receipt_covered_case_count"] == 5
+    assert semantic.noninferiority_passed is keeps_exception
+    gate = report.promotion_gates["candidate"]
+    assert gate.accepted is keeps_exception
+    assert gate.block_reasons == (() if keeps_exception else (
+        "compiler:semantic_equivalence:semantic_noninferiority_failed",
+    ))
+
+
 def test_duplicate_case_metric_evidence_is_rejected_before_bootstrap() -> None:
     rows = _paired(N5_SEMANTIC_EQUIVALENCE, 1.0, 1.0)
     rows.append(rows[0])

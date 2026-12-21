@@ -150,6 +150,11 @@ def _parametric_counted_value(expression, *, capacity_profile=None):
     from ..autoformal.legal_relational_reconstruction_v1 import _prose_typed_projection
 
     capacity_options = _prose_capacity_options(PARAMETRIC_COUNTED_PROSE_PROFILE, capacity_profile)
+    seen = set()
+    for node in expression.root.walk():
+        if node.node_id in seen:
+            raise ValueError("distinct counted node identities required")
+        seen.add(node.node_id)
     maximum = -3  # event, time, and maximum + 1 object binders
     node = expression.root
     while node.kind is ast.NodeKind.FORALL:
@@ -219,15 +224,15 @@ def _relational_prose_input(expression, argument_roles, profile, *, capacity_pro
     if profile == PARAMETRIC_COUNTED_PROSE_PROFILE:
         if argument_roles != [{"symbol": "Member", "roles": ["object", "event", "time"]}]:
             raise ValueError("exact counted membership roles required")
-        _parametric_counted_value(expression, **capacity_options)
-        return expression, {"Member": ["object", "event", "time"]}
+        maximum = _parametric_counted_value(expression, **capacity_options)
+        return expression, {"Member": ["object", "event", "time"]}, maximum
     if profile == COUNTED_PROSE_PROFILE:
         from ..autoformal import legal_counted_frame_v1 as counted
         counted._preflight_expression(request["expression"])
         checked, _, _ = counted._recognize(request, ast, signatures)
         if argument_roles != [{"symbol": "Member", "roles": ["object", "event", "time"]}]:
             raise ValueError("exact counted membership roles required")
-        return checked, {"Member": ["object", "event", "time"]}
+        return checked, {"Member": ["object", "event", "time"]}, None
     if (profile == POSITIVE_QUANTITY_PROSE_PROFILE and
             argument_roles != [{"symbol": "Member", "roles": ["object", "event", "time"]}]):
         raise ValueError("exact counted membership roles required")
@@ -235,7 +240,7 @@ def _relational_prose_input(expression, argument_roles, profile, *, capacity_pro
         checked, _ = relational._strict_expression(request, ast, signatures)
     else:
         checked, _, _ = relational._mixed_strict_expression(request, ast, signatures)
-    return checked, {row["symbol"]: list(row["roles"]) for row in argument_roles}
+    return checked, {row["symbol"]: list(row["roles"]) for row in argument_roles}, None
 
 
 def decompile_relational(expression, *, argument_roles, profile: str, capacity_profile=None) -> str:
@@ -259,7 +264,7 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
     from ..autoformal import legal_relational_norm_v1 as relational
 
     capacity_options = _prose_capacity_options(profile, capacity_profile)
-    checked, roles = _relational_prose_input(expression, argument_roles, profile, **capacity_options)
+    checked, roles, maximum = _relational_prose_input(expression, argument_roles, profile, **capacity_options)
     predicates = {symbol.name: symbol for symbol in checked.signature.symbols}
     alpha_binders = profile == ALPHA_RELATIONAL_PROSE_PROFILE
     # The existing node bound limits this many binder introductions. Allow for
@@ -355,7 +360,6 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
         wording = quantity.replace("_", " ")
         body = _COUNTED_PROSE_SENTENCE.replace("at most 3", f"{wording} {threshold}", 1)
     elif profile == PARAMETRIC_COUNTED_PROSE_PROFILE:
-        maximum = _parametric_counted_value(checked, **capacity_options)
         body = _COUNTED_PROSE_SENTENCE.replace("at most 3 distinct", "at most " + str(maximum) + " distinct", 1)
     elif profile == COUNTED_PROSE_PROFILE:
         body = _COUNTED_PROSE_SENTENCE

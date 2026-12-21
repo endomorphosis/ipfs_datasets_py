@@ -283,11 +283,17 @@ def state_document(payload):
         name='action_'+str(index);actions[action['action_id']]=name
         lines.append('def '+name+' (s t : State) : Prop := '+' ∧ '.join('('+x+')' for x in clauses))
     relations=[]
+    stutter_label = 'stutter'
+    has_stutter_step = any(relation['allows_stutter'] for relation in payload['transitions'])
     for index,relation in enumerate(payload['transitions']):
         require(relation['kind']=='action' and not relation['predicate_id'] and relation['action_ids'],'unsupported_state_relation')
         require(set(relation['action_ids'])<=set(actions),'unknown_transition_action')
+        # The final next predicate combines all relations in one label space.
+        require(not has_stutter_step or stutter_label not in relation['action_ids'],
+                'ambiguous_stutter_action_label')
         choices=['label = '+string(key)+' ∧ '+actions[key]+' s t' for key in relation['action_ids']]
-        if relation['allows_stutter']: choices.append('label = "stutter" ∧ t = s')
+        if relation['allows_stutter']:
+            choices.append('label = '+string(stutter_label)+' ∧ t = s')
         name='transition_'+str(index);relations.append(name+' label s t')
         lines.append('def '+name+' (label : String) (s t : State) : Prop := '+' ∨ '.join('('+x+')' for x in choices))
     require(relations,'explicit_state_transition_required')

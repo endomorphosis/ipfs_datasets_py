@@ -531,6 +531,67 @@ def test_transition_kinds_and_fairness_are_closed() -> None:
     assert any(item.kind is TransitionKind.STUTTER for item in combined.transitions)
 
 
+def _filing_transition(action_id: str, *, allows_stutter: bool) -> StateTransitionIR:
+    schema = StateSchema(variables=(
+        StateVariable(
+            "var:filings",
+            "filings",
+            StateTypeKind.INTEGER,
+            Boundedness.FINITE,
+            domain_bound=FiniteDomainBound("bound:filings", lower=0, upper=1),
+        ),
+    ))
+    predicates = (
+        _predicate("pred:empty", PredicateRole.INITIAL, "No notice is filed",
+                   expression={"filings": 0}),
+        _predicate("pred:filed", PredicateRole.NEXT, "A notice is filed",
+                   expression={"filings": 1}),
+    )
+    action = Action(
+        action_id, "File a notice", ActionFrame(writes=("var:filings",)),
+        next_predicate_id="pred:filed",
+    )
+    relation = TransitionRelation(
+        "rel:filing", TransitionKind.ACTION, "File a notice",
+        action_ids=(action_id,), allows_stutter=allows_stutter,
+    )
+    return StateTransitionIR(
+        schema=schema, predicates=predicates, actions=(action,), transitions=(relation,)
+    )
+
+
+@pytest.mark.parametrize("separate_relation", [False, True])
+def test_native_state_refuses_ambiguous_action_and_idle_label(separate_relation: bool) -> None:
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emit
+
+    document = _filing_transition("stutter", allows_stutter=not separate_relation)
+    if separate_relation:
+        other_action = replace(document.actions[0], action_id="second-filing", name="File a duplicate notice")
+        other_relation = replace(
+            document.transitions[0], relation_id="rel:second-filing",
+            action_ids=(other_action.action_id,), allows_stutter=True,
+        )
+        document = replace(
+            document, document_id="", actions=(*document.actions, other_action),
+            transitions=(*document.transitions, other_relation),
+        )
+
+    # Both records are valid typed inputs. The string label in the Lean
+    # projection cannot distinguish the changing action from an idle step.
+    with pytest.raises(emit.UnsupportedNativeLean, match="ambiguous_stutter_action_label"):
+        emit.state_document(document.to_dict())
+
+
+@pytest.mark.parametrize(("action_id", "idle"), [("stutter", False), ("file-notice", True)])
+def test_native_state_preserves_unambiguous_action_and_idle_labels(action_id: str, idle: bool) -> None:
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emit
+
+    source, _ = emit.state_document(_filing_transition(action_id, allows_stutter=idle).to_dict())
+
+    assert f'label = "{action_id}" ∧ action_0 s t' in source
+    assert ('label = "stutter" ∧ t = s' in source) == idle
+
+
 def test_set_and_map_variables_require_element_types() -> None:
     with pytest.raises(StateValidationError, match="requires element_type_kind"):
         StateVariable(

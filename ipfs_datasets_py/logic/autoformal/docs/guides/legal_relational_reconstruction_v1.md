@@ -58,6 +58,11 @@ Every authority flag stays false and both training and evaluation-gold masks sta
 
 Use `decompile_relational(expression, argument_roles=..., profile=...)` to realize a supported typed expression, and pass the visible text to `compile_relational(text, profile=...)`. The relational profile preserves ordered arguments, role labels, lexical binders, Boolean structure, and obligation, permission, and prohibition. The fixed-three profile reuses the exact existing counted membership expansion. Unsupported constructs and residual text cause a complete refusal.
 
+The authored parametric counted profile validates the complete typed expansion and
+requires a distinct identity for each node before rendering its bound. When using an
+explicit counted capacity profile, pass the same selection to both operations. The
+bound and the membership roles are visible in the resulting prose.
+
 `prepare_relational_prose_reconstruction_v1` runs both steps. `compare_relational_prose_structure_v1` reports complete ordered structure separately from exact expression serialization. Role labels are a separate declaration, so a role-only change preserves exact expression serialization and changes ordered structure and canonical prose. `score_relational_legal_text_roundtrip` accepts original UTF-8 only for scoring. Its optional byte comparison records the presence or absence of exact source restoration independently from the typed measures.
 
 Relational, civil deadline, and effective date scores now retain
