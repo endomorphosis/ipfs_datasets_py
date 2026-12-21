@@ -21,11 +21,12 @@ Three fictional split-source controls rendered on the original. All 333 distinct
 ## Lean library workspace
 
 The [whole-library audit](guides/uscode_source_coordinates.md#check-the-entire-lean-library-locally)
-now allows 256 MiB of temporary disk space per build, including the
-prefix, query pages and isolated mutations. The 60-second deadline,
+now allows 1 GiB (1,073,741,824 bytes) of temporary disk space per build.
+This limit covers prefix compilation, query pages and isolated mutations.
+The 60-second deadline,
 2 GiB memory cap and 256 KiB readback per file remain in force. Keep
 the segmented source comparison and the streamed import check. The
-earlier 128 MiB measurements below describe their original runs.
+earlier 128 MiB and 256 MiB runs retain their original limits.
 
 ### Verified fictional portable corpus and retained consumers
 
