@@ -660,6 +660,10 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-reviewed-norm-candidate-graph/v2",
     "legal-corpus-reviewed-norm-candidate-graph/v3",
     "legal-corpus-reviewed-norm-candidate-graph/v4",
+    # Preservation preparation replays meaning that was already reviewed.
+    "legal-corpus-reviewed-preservation-preparation/v2",
+    "legal-corpus-reviewed-preservation-preparation/v3",
+    "legal-corpus-reviewed-preservation-preparation/v4",
     # Release observations replay an already supplied review. They do not
     # document a separate examination of meaning.
     "legal-corpus-graph-cli-receipt/v1",

@@ -351,12 +351,10 @@ class CanonicalSemanticRoundTripResult:
         if self.l1_result is not None:
             if self.l1_result.request_cid != self.request_cid:
                 raise CanonicalContractError("L1 result is not bound to the outer request")
-            l1_provenance = self.l1_result.provenance
-            if (
-                not isinstance(l1_provenance, Mapping)
-                or l1_provenance.get("source_cid") != self.source_cid
+            if not _consistent_compiler_result(
+                self.l1_result, self.source_cid, self.policy_cid, None,
             ):
-                raise CanonicalContractError("L1 provenance is not bound to the outer source_cid")
+                raise CanonicalContractError("L1 result is not bound to the saved compiler request")
         if self.t1_result is not None:
             if (
                 self.l1_result is None
@@ -380,14 +378,13 @@ class CanonicalSemanticRoundTripResult:
                 self.t1_result is None
                 or self.t1_result.status is not OperationStatus.SUCCESS
                 or self.t1_result.text_cid is None
+                or self.t1_result.text is None
             ):
                 raise CanonicalContractError("L2 result requires a successful nonblank T1")
-            l2_provenance = self.l2_result.provenance
-            if (
-                not isinstance(l2_provenance, Mapping)
-                or l2_provenance.get("source_cid") != self.t1_result.text_cid
+            if not _consistent_compiler_result(
+                self.l2_result, self.t1_result.text_cid, self.policy_cid, self.t1_result.text,
             ):
-                raise CanonicalContractError("L2 provenance is not bound to the T1 text_cid")
+                raise CanonicalContractError("L2 result is not bound to the saved compiler request")
         traces = tuple(
             trace
             for result in (
@@ -580,21 +577,7 @@ class CanonicalSemanticRoundTripResult:
         supplied = _dag_json_cid(value["result_cid"], "result_cid")
         if supplied != result.result_cid:
             raise CanonicalContractError("result_cid does not match roundtrip result")
-        if expected_request is None:
-            if result.l1_result is not None and not _consistent_compiler_result(
-                result.l1_result, result.source_cid, result.policy_cid, None,
-            ):
-                raise CanonicalContractError("L1 result is not bound to the saved compiler request")
-            if result.l2_result is not None:
-                t1 = result.t1_result
-                if (
-                    t1 is None or t1.text is None or t1.text_cid is None
-                    or not _consistent_compiler_result(
-                        result.l2_result, t1.text_cid, result.policy_cid, t1.text,
-                    )
-                ):
-                    raise CanonicalContractError("L2 result is not bound to the saved compiler request")
-        else:
+        if expected_request is not None:
             if (
                 not isinstance(expected_request, CompilerRequest)
                 or result.request_cid != expected_request.request_cid

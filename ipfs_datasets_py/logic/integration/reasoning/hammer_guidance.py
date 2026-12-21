@@ -198,7 +198,7 @@ class HammerGuidanceArtifact:
         )
         reconstruction = result.reconstruction
         reconstruction_status = str(getattr(reconstruction, "status", "") or "")
-        proof_checked = bool(getattr(reconstruction, "verified", False))
+        proof_checked = reconstruction is not None and reconstruction.checked_verification()
         proved = result.status == HammerStatus.PROVED
         trusted = proved and (proof_checked or not trusted_requires_reconstruction)
         rejection_reasons: List[str] = []

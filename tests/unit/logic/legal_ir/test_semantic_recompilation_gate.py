@@ -728,11 +728,11 @@ def test_t1_trace_must_bind_the_selected_realizer_and_text(saved, change) -> Non
         assert not gate.admitted and gate.receipt is None
 
 
-@pytest.mark.parametrize("saved", [False, True], ids=["live-L1", "saved-L2"])
+@pytest.mark.parametrize("boundary", ("live-L1", "saved-L2", "direct-L2"))
 @pytest.mark.parametrize("change", [
     "foreign-config", "nondeterministic", "foreign-policy", "foreign-source-map", "out-of-range",
 ])
-def test_compiler_result_binds_trace_provenance_and_source_spans(saved, change) -> None:
+def test_compiler_result_binds_trace_provenance_and_source_spans(boundary, change) -> None:
     from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError
     from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
 
@@ -762,13 +762,19 @@ def test_compiler_result_binds_trace_provenance_and_source_spans(saved, change) 
         "Agency shall publish notice.", request_id="selected-compiler-evidence", atom_vocabulary=_vocabulary(),
     )
     compiler = ForeignEvidenceCompiler()
-    if saved:
+    if boundary != "live-L1":
         cycle = CanonicalSemanticRoundTrip().run(request)
         assert cycle.status is OperationStatus.SUCCESS
+        assert evaluate_semantic_recompilation_gate(cycle).admitted
         assert cycle.t1_result is not None and cycle.t1_result.text is not None
         selected = replace(request, source_text=cycle.t1_result.text, request_id=f"{request.request_id}:l2")
+        offered = compiler.compile(selected)
+        if boundary == "direct-L2":
+            with pytest.raises(CanonicalContractError, match="L2 result"):
+                evaluate_semantic_recompilation_gate(replace(cycle, l2_result=offered))
+            return
         body = cycle.identity_payload()
-        body["stage_results"]["l2"] = compiler.compile(selected).to_dict()
+        body["stage_results"]["l2"] = offered.to_dict()
         wire = {**cycle.to_dict(), **body, "result_cid": cid_for_dag_json(body)}
         with pytest.raises(CanonicalContractError, match="L2 result"):
             CanonicalSemanticRoundTripResult.from_dict(wire, expected_request=request)

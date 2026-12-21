@@ -2608,7 +2608,7 @@ def test_corpus_handoffs_require_separate_review_process_evidence(
 
 
 @pytest.fixture(scope="module", params=("v2", "v3", "v4"))
-def reviewed_candidate_graph_document(request, sibling, v2_saved, mixed_base):
+def reviewed_candidate_graph_inputs(request, sibling, v2_saved, mixed_base):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
 
     domain = request.param
@@ -2634,6 +2634,12 @@ def reviewed_candidate_graph_document(request, sibling, v2_saved, mixed_base):
     graph = build_graph(admission, *args, **options)
     assert graph["schema"] == f"legal-corpus-reviewed-norm-candidate-graph/{domain}"
     assert graph["graph"]["admitted"] is graph["graph"]["formalized"] is False
+    return domain, graph, admission, args, options
+
+
+@pytest.fixture(scope="module")
+def reviewed_candidate_graph_document(reviewed_candidate_graph_inputs):
+    _, graph, _, _, _ = reviewed_candidate_graph_inputs
     return json.dumps(graph, ensure_ascii=False, indent=1).encode("utf-8-sig")
 
 
@@ -2648,6 +2654,40 @@ def test_candidate_graph_requires_separate_meaning_review_evidence(
         sibling, v2_saved, mixed_case, reviewed_candidate_graph_document, domain, placement, blocker):
     case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
     _assess_review_attachment(sibling, case, domain, "candidate-graph", reviewed_candidate_graph_document,
+                              placement, blocker)
+
+
+@pytest.fixture(scope="module")
+def reviewed_preservation_document(reviewed_candidate_graph_inputs):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
+
+    version, graph, admission, args, options = reviewed_candidate_graph_inputs
+    prepare_preservation = {
+        "v2": preservation.prepare_reviewed_norm_preservation_corpus_v2,
+        "v3": preservation.prepare_reviewed_norm_preservation_corpus_v3,
+        "v4": preservation.prepare_reviewed_source_bound_norm_preservation_corpus_v4,
+    }[version]
+    manifest = prepare_preservation(graph, admission, *args,
+        expected_graph_sha256=graphs.norm_definition_graph_sha256(graph),
+        toolchain="leanprover/lean4:v4.34.1", **options).to_dict()
+    assert manifest["schema"] == f"legal-corpus-reviewed-preservation-preparation/{version}"
+    assert manifest["preparation_only"] is True
+    assert manifest["proof_status"] == manifest["lean_compilation_status"] == "not_executed"
+    return json.dumps(manifest, ensure_ascii=False, indent=1).encode("utf-8-sig")
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("placement", "blocker"), (
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+))
+def test_preservation_preparation_requires_separate_meaning_review_evidence(
+        sibling, v2_saved, mixed_case, reviewed_preservation_document, domain, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, "preservation-preparation", reviewed_preservation_document,
                               placement, blocker)
 
 

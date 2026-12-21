@@ -161,6 +161,40 @@ def test_kernel_policy_runs_portfolio_then_native_lean_in_cost_order() -> None:
     assert 0 < backend_calls[0][1] <= 1.5
 
 
+@pytest.mark.parametrize("wrapped", [False, True], ids=["hammer-result", "route-outcome"])
+def test_router_rejects_contradictory_reconstruction_verification(wrapped):
+    pipeline = HammerPipeline(backends=[_proved_backend()])
+
+    def inconsistent_checker_result(request):
+        result = pipeline.prove(request.goal, request.premises)
+        result.reconstruction.status = "verified"
+        result.reconstruction.verified = True
+        result.reconstruction.verification = HammerVerification(
+            verified=False, checker="fictional-lean-kernel", error="rejected",
+        )
+        if wrapped:
+            return ProofRouteOutcome(
+                ProofRouteStatus.PROVED, ProofTrustLevel.KERNEL, hammer_result=result,
+            )
+        return result
+
+    router = LegalIRProofRouter(
+        pipeline,
+        policy=ProofRoutingPolicy(required_trust="kernel", enabled_routes=("smt_atp_portfolio",)),
+        route_runners={"smt_atp_portfolio": inconsistent_checker_result},
+    )
+    obligation = _obligation()
+    if wrapped:
+        with pytest.raises(ValueError, match="reconstruction and verifier disagree"):
+            router.route(obligation, _goal(obligation), _premises())
+    else:
+        result = router.route(obligation, _goal(obligation), _premises())
+        assert not result.trust_satisfied
+        selected = next(item for item in result.attempts if item.route == "smt_atp_portfolio")
+        assert selected.status is ProofRouteStatus.ERROR
+        assert "reconstruction and verifier disagree" in selected.reason
+
+
 def test_staged_lean_reconstruction_without_bound_verifier_is_advisory(monkeypatch) -> None:
     def forbid_process():
         pytest.fail("advisory Lean reconstruction reached the process supervisor")

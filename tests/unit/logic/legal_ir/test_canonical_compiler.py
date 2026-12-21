@@ -2837,6 +2837,12 @@ def test_fronted_case_scope_preserves_separate_proof_ready_duties(opening):
     ("Upon receipt of notice", " "),
     ("On the receipt of notice", " "),
     ("Following receipt of notice", " "),
+    ("After receipt of notice", " "),
+    ("Immediately before filing the report", "\r\n  "),
+    ("After the clerk signs the report", " "),
+    ("Until expiration of the permit", " "),
+    ("Until the permit expires", " "),
+    ("After receipt of notice, filing of the report, and approval of the permit", " "),
 ])
 def test_fronted_event_period_cannot_become_unconditional_duty(period, gap):
     restricted = f"{period},{gap}the agency must file notice"
@@ -2861,8 +2867,9 @@ def test_fronted_event_period_cannot_become_unconditional_duty(period, gap):
         assert source[issue.start:issue.end] == restricted
 
 
-def test_fronted_event_period_preserves_quoted_temporal_prose():
-    title = '"During the emergency, the agency must file notice"'
+@pytest.mark.parametrize("period", ["During the emergency", "Until the permit expires"])
+def test_fronted_event_period_preserves_quoted_temporal_prose(period):
+    title = f'"{period}, the agency must file notice"'
     source = f"The clerk must retain {title}."
     vocabulary = _vocabulary(actors=("clerk",), actions=("retain",), objects=(title,))
     result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
@@ -2881,7 +2888,10 @@ def test_fronted_event_period_stops_at_structural_semicolon():
 
 
 @pytest.mark.parametrize("lead", ["During the emergency", "During the emergency only",
-                                "Only during the emergency", "On receipt of notice"])
+                                "Only during the emergency", "On receipt of notice",
+                                "After receipt of notice", "Before filing the report",
+                                "After the clerk signs the report", "Until expiration of the permit",
+                                "Until the permit expires"])
 @pytest.mark.parametrize("saved", [False, True], ids=["fresh-parse", "legacy-readiness"])
 def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
@@ -2902,6 +2912,34 @@ def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     assert not norm.proof_ready
     record = build_deontic_formula_record_from_ir(norm)
     assert not record["proof_ready"] and marker in record["blockers"]
+
+
+@pytest.mark.parametrize("period", ["after receipt of notice", "until the permit expires"])
+def test_fronted_event_period_preserves_separate_proof_ready_duties(period):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    restricted = f"{period}, the agency must file notice"
+    source = f"The clerk may retain record; and {restricted}; the director must send form."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk", "director"), actions=("file", "retain", "send"),
+        objects=("notice", "record", "form"), qualifiers=(period,),
+    )
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        source, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "director", "send", "form"),
+        CanonicalRule("P", "clerk", "retain", "record"),
+    )
+    issue, = result.unsupported_semantics
+    assert issue.code == "source.unrepresented_fronted_temporal_modal_scope"
+    assert source[issue.start:issue.end] == restricted
+    norms = [LegalNormIR.from_parser_element(element) for element in extract_normative_elements(source)]
+    assert [(norm.actor, norm.proof_ready) for norm in norms] == [
+        ("clerk", True), ("agency", False), ("director", True),
+    ]
 
 
 @pytest.mark.parametrize("prefix, gap", [
@@ -3057,6 +3095,7 @@ def test_quoted_effective_date_prose_stays_literal(prefix):
 @pytest.mark.parametrize("source", [
     "The clerk shall sign the notice within five days.",
     "After May 5, the bureau shall post a copy.",
+    'The board shall retain the title "After receipt of notice, the agency must file notice".',
     "The board shall file the label “Permit A; after the clerk shall sign, the officer shall file”.",
 ])
 def test_fronted_temporal_modal_guard_leaves_dates_deadlines_and_quoted_titles(source):

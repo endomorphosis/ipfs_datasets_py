@@ -450,6 +450,8 @@ class LegalIRProofRouter:
         def check_result(result: HammerResult) -> None:
             check_goal(result.goal)
             _require_matching_premises(result, expected_premises)
+            if result.reconstruction is not None:
+                result.reconstruction.checked_verification()
 
         check_goal(goal)
         total_deadline = started + self.policy.total_timeout_seconds
@@ -1228,7 +1230,7 @@ class LegalIRProofRouter:
         result = request.prior_hammer_result
         if result is None:
             return ProofRouteOutcome(ProofRouteStatus.UNKNOWN, reason="no_backend_candidate")
-        if result.reconstruction is not None and result.reconstruction.verified:
+        if result.reconstruction is not None and result.reconstruction.checked_verification():
             return ProofRouteOutcome(
                 ProofRouteStatus.PROVED,
                 ProofTrustLevel.KERNEL,
@@ -1247,6 +1249,7 @@ class LegalIRProofRouter:
             verify=True,
             verifier=request.pipeline.kernel_verifier,
         )
+        verified = reconstruction.checked_verification()
         if reconstruction.status == "kernel_unavailable":
             return ProofRouteOutcome(
                 ProofRouteStatus.UNKNOWN,
@@ -1254,7 +1257,7 @@ class LegalIRProofRouter:
                 hammer_result=replace(result, reconstruction=reconstruction),
             )
         status = (
-            HammerStatus.PROVED if reconstruction.verified else HammerStatus.RECONSTRUCTION_FAILED
+            HammerStatus.PROVED if verified else HammerStatus.RECONSTRUCTION_FAILED
         )
         rebuilt = HammerResult(
             status=status,
@@ -1269,10 +1272,10 @@ class LegalIRProofRouter:
             metadata={**result.metadata, "winner_backend": winner.backend},
         )
         return ProofRouteOutcome(
-            ProofRouteStatus.PROVED if reconstruction.verified else ProofRouteStatus.THEOREM_FAILED,
-            ProofTrustLevel.KERNEL if reconstruction.verified else ProofTrustLevel.NONE,
+            ProofRouteStatus.PROVED if verified else ProofRouteStatus.THEOREM_FAILED,
+            ProofTrustLevel.KERNEL if verified else ProofTrustLevel.NONE,
             reason="native_lean_kernel_accepted"
-            if reconstruction.verified
+            if verified
             else "native_lean_kernel_rejected",
             hammer_result=rebuilt,
             metadata={"checker": str(getattr(reconstruction.verification, "checker", "") or "")},
@@ -1356,7 +1359,7 @@ class LegalIRProofRouter:
                 metadata=diagnostics,
             )
         if result.status == HammerStatus.PROVED:
-            verified = bool(result.reconstruction and result.reconstruction.verified)
+            verified = result.reconstruction is not None and result.reconstruction.checked_verification()
             return ProofRouteOutcome(
                 ProofRouteStatus.PROVED,
                 ProofTrustLevel.KERNEL if verified else ProofTrustLevel.BACKEND,

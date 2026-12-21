@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v57"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v58"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -1651,7 +1651,7 @@ def _project_source_legal_norms(
     modified_norms: set[int] = set()
     disjunctive_norms: set[int] = set()
     norm_spans: list[tuple[int, int]] = []
-    case_norm_spans: dict[int, tuple[int, int]] = {}
+    scoped_norm_spans: dict[int, tuple[int, int]] = {}
     literal_offsets: dict[int, Sequence[int]] = {}
     # A wrapped name can start a new parser segment after its exclusion
     # cue. Bind through the original operator, never the surname alone.
@@ -1689,16 +1689,14 @@ def _project_source_legal_norms(
         if any(quoted[offsets[0]:offsets[-1]]):
             literal_offsets[index] = offsets
         field_spans = data.get("field_spans")
-        if index in modified_norms or case_scopes:
-            scope = verified_day_count_duty_scope(local_source, data.get("support_span"), field_spans)
-            if scope is not None:
-                local_start, local_end = offsets[scope[0]], offsets[scope[1]]
-                if case_scopes:
-                    case_norm_spans[index] = (local_start, local_end)
-                if index in modified_norms:
-                    first = bisect_right(modifier_ends, local_start)
-                    if first == len(modifier_spans) or modifier_spans[first][0] >= local_end:
-                        modified_norms.remove(index)
+        scope = verified_day_count_duty_scope(local_source, data.get("support_span"), field_spans)
+        if scope is not None:
+            local_start, local_end = offsets[scope[0]], offsets[scope[1]]
+            scoped_norm_spans[index] = (local_start, local_end)
+            if index in modified_norms:
+                first = bisect_right(modifier_ends, local_start)
+                if first == len(modifier_spans) or modifier_spans[first][0] >= local_end:
+                    modified_norms.remove(index)
         modal = _local_span(field_spans.get("modal"), len(local_source)) if isinstance(field_spans, Mapping) else None
         if modal is not None:
             start, end = offsets[modal[0]], offsets[modal[1]]
@@ -1733,7 +1731,7 @@ def _project_source_legal_norms(
         qualifier = _readable_atom_key(surface.replace(",", " "))
         matching_rules = []
         for item in projected:
-            start, end = norm_spans[item.norm_index]
+            start, end = scoped_norm_spans.get(item.norm_index, norm_spans[item.norm_index])
             if start < scope[1] and scope[0] < end:
                 matching_rules.append(item.rule)
         return bool(matching_rules) and all(
@@ -1754,7 +1752,8 @@ def _project_source_legal_norms(
     fronted_temporal_norms: set[int] = set()
     if fronted_temporal_scopes:
         owned.extend(fronted_temporal_scopes)
-        for index, (begin, finish) in enumerate(norm_spans):
+        for index, span in enumerate(norm_spans):
+            begin, finish = scoped_norm_spans.get(index, span)
             first = bisect_right(fronted_temporal_ends, begin)
             if first < len(fronted_temporal_scopes) and fronted_temporal_scopes[first][0] < finish:
                 fronted_temporal_norms.add(index)
@@ -1762,7 +1761,7 @@ def _project_source_legal_norms(
     if case_scopes:
         owned.extend(case_scopes)
         for index, span in enumerate(norm_spans):
-            begin, finish = case_norm_spans.get(index, span)
+            begin, finish = scoped_norm_spans.get(index, span)
             first = bisect_right(case_ends, begin)
             if first < len(case_scopes) and case_scopes[first][0] < finish:
                 case_norms.add(index)

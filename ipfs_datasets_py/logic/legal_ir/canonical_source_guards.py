@@ -1118,20 +1118,41 @@ def fronted_case_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
     return tuple(scopes)
 
 
-_FRONTED_TEMPORAL_ANCHOR = re.compile(
-    r"(?:\A|(?<=;))\s*(?:and\s+)?(?P<cue>(?:immediately\s+)?(?:after|before))\s+",
-    re.IGNORECASE,
-)
 _TEMPORAL_PERIOD_HEAD = (
     r"(?:during|while|pending|at\s+the\s+time\s+of|"
-    r"(?:on|upon|following)\s+(?:the\s+)?receipt\s+of)\b"
+    r"(?:on|upon|following)\s+(?:the\s+)?receipt\s+of|"
+    r"(?:immediately\s+)?(?:after|before)|until)\b"
 )
 FRONTED_TEMPORAL_PERIOD_UNREPRESENTED = "unrepresented_fronted_temporal_period"
+_TEMPORAL_PERIOD_CUE = rf"(?P<cue>(?P<exclusive>only[^\S\r\n]+during)\b|{_TEMPORAL_PERIOD_HEAD})\s+"
+_TEMPORAL_PERIOD_CUE_RE = re.compile(_TEMPORAL_PERIOD_CUE, re.IGNORECASE)
 _FRONTED_TEMPORAL_PERIOD = re.compile(
     r"(?:\A|(?<=[;\r\n]))[^\S\r\n]*(?:(?:and|but)[^\S\r\n]+)?"
-    rf"(?P<cue>(?P<exclusive>only[^\S\r\n]+during)\b|{_TEMPORAL_PERIOD_HEAD})\s+",
+    + _TEMPORAL_PERIOD_CUE,
     re.IGNORECASE,
 )
+
+
+def fronted_temporal_duty(
+    source: str, start: int, end: int, top_level: set[int],
+) -> tuple[int, int] | None:
+    """Return the separator and duty start for a bounded leading temporal clause."""
+    cue = _TEMPORAL_PERIOD_CUE_RE.match(source, start, end)
+    if cue is None or start not in top_level:
+        return None
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _EXPLICIT_MODAL_HEAD_RE
+
+    for comma in range(cue.end() + 1, end):
+        if source[comma] != "," or comma not in top_level:
+            continue
+        tail = comma + 1
+        while tail < end and source[tail].isspace():
+            tail += 1
+        operative = _EXPLICIT_MODAL_HEAD_RE.match(source, tail, end)
+        if (operative is not None and operative.start("modal") in top_level
+                and source[operative.end():end].strip()):
+            return comma, tail
+    return None
 
 
 _DATE_COMMENCEMENT = r"(?:beginning|commencing|starting)(?:\s+(?:on|from))?"
@@ -1156,13 +1177,16 @@ def unresolved_fronted_temporal_modal_spans(
     source: str, *, preserves_civil_date=None, periods_only: bool = False,
 ) -> tuple[tuple[int, int], ...] | None:
     """Locate fronted temporal claims the selected flat projection cannot preserve."""
-    dates = () if periods_only else tuple(_FRONTED_CIVIL_DATE.finditer(source))
-    if not (dates or re.search(rf"\b{_TEMPORAL_PERIOD_HEAD}", source, re.I)
-            or (not periods_only and re.search(r"\b(?:after|before)\b", source, re.I))):
+    period_cue = re.search(rf"\b{_TEMPORAL_PERIOD_HEAD}", source, re.I)
+    if periods_only and not period_cue:
+        return ()
+    dates = tuple(_FRONTED_CIVIL_DATE.finditer(source))
+    if not (dates or period_cue):
         return ()
 
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
         _duty_top_level_offsets, _EXPLICIT_MODAL_HEAD_RE, _legal_sentence_spans,
+        extract_temporal_constraint_details,
     )
 
     view = source
@@ -1182,14 +1206,14 @@ def unresolved_fronted_temporal_modal_spans(
     scopes: list[tuple[int, int]] = []
     for _, sentence_start, sentence_end in _legal_sentence_spans(view):
         raw = source[sentence_start:sentence_end]
-        cues = [] if periods_only else list(_FRONTED_TEMPORAL_ANCHOR.finditer(raw))
-        cues.extend(_FRONTED_TEMPORAL_PERIOD.finditer(raw))
-        date_cues = [] if periods_only else list(_FRONTED_CIVIL_DATE.finditer(raw))
+        cues = list(_FRONTED_TEMPORAL_PERIOD.finditer(raw))
+        date_cues = list(_FRONTED_CIVIL_DATE.finditer(raw))
         if not cues and not date_cues:
             continue
         top_level = _duty_top_level_offsets(raw)
         boundaries = [index for index, char in enumerate(raw) if char == ";" and index in top_level]
         boundaries.append(len(raw))
+        dated_starts = set()
         for cue in date_cues:
             start = cue.start("cue")
             if start not in top_level:
@@ -1198,6 +1222,9 @@ def unresolved_fronted_temporal_modal_spans(
             operative = _EXPLICIT_MODAL_HEAD_RE.match(raw, cue.end(), end)
             if (operative is not None and operative.start("modal") in top_level
                     and raw[operative.end():end].strip()):
+                dated_starts.add(start)
+                if periods_only:
+                    continue
                 scope = (sentence_start + start, sentence_start + end)
                 if (cue["effective"] is None and preserves_civil_date is not None
                         and preserves_civil_date(scope, raw[start:cue.end("date_scope")])):
@@ -1207,14 +1234,23 @@ def unresolved_fronted_temporal_modal_spans(
                 scopes.append(scope)
         for cue in cues:
             start = cue.start("cue")
-            if start not in top_level:
+            if start in dated_starts:
                 continue
             end = boundaries[bisect_right(boundaries, start)]
-            comma = next((index for index in range(cue.end(), end)
-                          if raw[index] == "," and index in top_level), None)
-            if comma is None or not raw[cue.end():comma].strip():
+            duty = fronted_temporal_duty(raw, start, end, top_level)
+            if duty is None:
                 continue
-            if cue.re is _FRONTED_TEMPORAL_PERIOD and not periods_only:
+            comma, _ = duty
+            if cue["cue"].casefold() in {"before", "after"}:
+                # Yearless calendar dates already have a dedicated typed route.
+                qualifier = raw[start:comma].rstrip()
+                if any(
+                    item["temporal_kind"] in {"before_date", "after_date"}
+                    and item["span"] == [0, len(qualifier)]
+                    for item in extract_temporal_constraint_details(qualifier)
+                ):
+                    continue
+            if not periods_only:
                 terminal_only = _POSTPOSED_EXCLUSIVE_ONLY_PATTERN.search(raw, cue.end(), comma)
                 if cue["exclusive"] is not None or (cue["cue"].lower() == "during"
                         and terminal_only is not None and terminal_only.start() in top_level):
@@ -1222,21 +1258,6 @@ def unresolved_fronted_temporal_modal_spans(
                     # condition diagnostic. The proof-readiness path still
                     # needs to detect this period from the retained text.
                     continue
-            tail = comma + 1
-            while tail < end and raw[tail].isspace():
-                tail += 1
-            operative = _EXPLICIT_MODAL_HEAD_RE.match(raw, tail, end)
-            if (operative is None or operative.start("modal") not in top_level
-                    or not raw[operative.end():end].strip()):
-                continue
-            if cue.re is _FRONTED_TEMPORAL_ANCHOR:
-                anchor = _EXPLICIT_MODAL_HEAD_RE.match(raw, cue.end(), comma)
-                if (anchor is None or anchor.start("modal") not in top_level
-                        or not raw[anchor.end():comma].strip()):
-                    continue
-            # Named periods and event triggers have no independent modal
-            # head in their opening clause. The whole adjacent duty still
-            # depends on the scope that introduces it.
             if len(scopes) == MAX_DIAGNOSTICS:
                 return None
             scopes.append((sentence_start + start, sentence_start + end))

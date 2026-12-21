@@ -18875,3 +18875,11 @@ These slots support guided reconstruction and retain their source coordinates or
 A split document identifier in the canonical source-version CID format must match the reviewed endpoint, including any declared character interval. It receives the same check when the named version lies outside the selected endpoint roster. Opaque legacy locators retain the exact-content, exposure and jurisdiction checks.
 
 The 119 local mask, declaration and retrieval-readiness cases passed. The reproduced wrong-edition fixtures are refused before they can contribute negative pairs. Previously pinned checkpoint evidence stays under its original source snapshot.
+
+### Preserve event-scoped duties and bind review and proof evidence
+
+Leading event clauses such as "After receipt of notice" and "Until the permit expires" now withhold proof readiness when the flat projection cannot represent the trigger. A structural semicolon keeps separately scoped duties eligible. Typed calendar dates and quoted temporal words retain their existing interpretation. The current check also applies when a saved parse is reused.
+
+Hammer checks agreement between a reconstruction summary and its attached verifier verdict before routing, recording or presenting kernel trust. Direct source-withheld round-trip construction applies the same compiler trace, policy and source-span checks as saved-result loading. Preservation preparations in versions 2 through 4 remain supporting evidence. Independent meaning review and definition-use evidence require a separate documented review.
+
+The original temporal implementation reproduced 18 failures on the final focused selection. The combined correction passed 2,328 distinct local software cases across the compiler, modal parsing, proof routing, round trips and signed fictional review. No native Lean check, model run or statutory admission is established by these cases. The Title 10 pilot still awaits authenticated independent judgments and the governing-edition decision.

@@ -27,6 +27,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DEADLINE_QUANTITY_PATTERN,
     FRONTED_CASE_SCOPE_UNREPRESENTED,
     fronted_case_duty_start,
+    fronted_temporal_duty,
     DURATION_UNIT as _DURATION_UNIT,
     WITHIN_EVENT_PATTERN,
     unresolved_duration_details,
@@ -1962,6 +1963,10 @@ def _explicit_duty_scope_ranges(sentence: str) -> List[tuple[int, int]]:
         operative = _leading_modal_qualifier_end(sentence, start, end, top_level)
         if operative is None:
             operative = fronted_case_duty_start(sentence, start, end, top_level)
+        if operative is None:
+            temporal = fronted_temporal_duty(sentence, start, end, top_level)
+            if temporal is not None:
+                operative = temporal[1]
         if operative is not None:
             # A fronted qualifier on the first duty can govern the whole
             # coordination. After a semicolon it has an explicit local scope.

@@ -18,6 +18,7 @@ from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     HammerVerification,
     NativeKernelVerifier,
 )
+from ipfs_datasets_py.logic.integration.reasoning.hammer_guidance import HammerGuidanceArtifact
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import (
     LegalIRHammerConfig,
     run_legal_ir_hammer,
@@ -291,6 +292,20 @@ def _trust_result():
         premise_selection=PremiseSelection([], {}, 0, 0), translations={},
         backend_results=[HammerBackendResult("authored", HammerBackendStatus.PROVED, True, 0., "lean")],
         reconstruction=HammerReconstruction("lean", "by trivial", "authored", True, "verified"))
+
+
+@pytest.mark.parametrize("publish", [
+    reconstruction_receipt_from_hammer_result,
+    translation_records_from_hammer_result,
+    HammerGuidanceArtifact.from_hammer_result,
+], ids=["receipt", "translation", "guidance"])
+def test_report_rejects_contradictory_reconstruction_verification(publish):
+    result = _trust_result()
+    result.reconstruction.verification = HammerVerification(
+        verified=False, checker="fictional-lean-kernel", error="rejected",
+    )
+    with pytest.raises(ValueError, match="reconstruction and verifier disagree"):
+        publish(result)
 
 
 @pytest.mark.parametrize("value", ["false", "true", 1])

@@ -533,7 +533,7 @@ def _lean_reconstruction_record(
         metadata={
             "backend": reconstruction.backend,
             "goal_name": result.goal.name,
-            "native_reconstruction_verified": _strict_proof_bool(reconstruction.verified, "reconstruction.verified"),
+            "native_reconstruction_verified": reconstruction.checked_verification(),
             "reconstruction_status": reconstruction.status,
         },
     )
@@ -600,8 +600,8 @@ def reconstruction_receipt_from_hammer_result(
         _strict_proof_bool(item.proved, "backend.proved")
     for item in result.translations.values():
         _strict_proof_bool(item.success, "translation.success")
-    if result.reconstruction is not None:
-        _strict_proof_bool(result.reconstruction.verified, "reconstruction.verified")
+    reconstruction = result.reconstruction
+    native_verified = reconstruction is not None and reconstruction.checked_verification()
     records = list(
         translation_records
         if translation_records is not None
@@ -623,10 +623,7 @@ def reconstruction_receipt_from_hammer_result(
     statuses = {str(item.backend): _enum_value(item.status) for item in result.backend_results}
     winner = next((item for item in result.backend_results if item.proved), None)
     backend_proved = winner is not None
-    reconstruction = result.reconstruction
     native_reconstruction = reconstruction is not None
-    native_verified = (_strict_proof_bool(reconstruction.verified, "reconstruction.verified")
-                       if reconstruction is not None else False)
     translation_failed = result.status == HammerStatus.TRANSLATION_FAILED or (
         bool(result.translations) and not any(item.success for item in result.translations.values())
     )

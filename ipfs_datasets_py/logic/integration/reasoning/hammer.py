@@ -189,7 +189,16 @@ class HammerReconstruction:
 
 
     def __post_init__(self) -> None:
-        _strict_proof_bool(self.verified, "reconstruction.verified")
+        self.checked_verification()
+
+    def checked_verification(self) -> bool:
+        """Check the summary against the attached verdict before granting trust."""
+        verified = _strict_proof_bool(self.verified, "reconstruction.verified")
+        if self.verification is not None and (
+            verified != _strict_proof_bool(self.verification.verified, "verification.verified")
+        ):
+            raise ValueError("reconstruction and verifier disagree about verification")
+        return verified
 
 
 @dataclass(slots=True)
@@ -1077,7 +1086,8 @@ class HammerPipeline:
             verify=self.verify_reconstruction,
             verifier=self.kernel_verifier,
         )
-        if self.verify_reconstruction and not reconstruction.verified:
+        verified = reconstruction.checked_verification()
+        if self.verify_reconstruction and not verified:
             unavailable = reconstruction.status == "kernel_unavailable"
             return HammerResult(
                 status=HammerStatus.UNPROVED if unavailable else HammerStatus.RECONSTRUCTION_FAILED,
