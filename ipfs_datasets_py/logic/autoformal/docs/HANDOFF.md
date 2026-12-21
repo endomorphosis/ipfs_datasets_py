@@ -1,5 +1,25 @@
 # Current handoff
 
+## Measure field copying separately from reference selection
+
+[Check both turns of a printed reference](guides/uscode_source_coordinates.md#check-both-turns-of-a-printed-reference)
+binds the second prompt to the actual first reading and rejects a wrong
+intermediate even when the final sentence matches. The independent reader
+can quote a parsed reference without learning. Give that control alongside
+any result using substitution.
+
+On 112 held fictional examples, the selected compact arm translated
+36 exactly but completed all three cycles on four. Paired training
+completed seven. Later substitution of topic and path raised both to
+92, using deterministic parsing on the same exposed cases. See the
+training history for denominators, proof costs and the parameter mean.
+
+Of 738 selected topic references from release 119-102, 532 fit the
+reader. Substituting all three fields left 29 distinct sentence prompts.
+Compact completed the three round trips on 528 occurrences and 26
+distinct prompts. Retain the 206 exclusions and the independent reader
+control. Review of legal meaning and applicability is still open.
+
 ## Close typed ablation evidence after the final target lookup
 
 The ablation now collects every live target selection before verifying the fixed training and held-out populations and rechecking the proofs used by the measured arms. It verifies retained selection identity without invoking a second provider lookup. A revised witness, changed proof assumption or changed cohort input invalidates the report. Stable selections and repeated held-out measurements retain the existing research-only evidence scope.
