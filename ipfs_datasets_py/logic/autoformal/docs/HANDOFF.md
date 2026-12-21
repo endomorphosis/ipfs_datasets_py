@@ -1,5 +1,9 @@
 # Current handoff
 
+### Keep held-out addresses out of rich retrieval context
+
+Rich-context screening compares source-version and occurrence content addresses across supported spellings. The local fictional cases reject an alternate spelling of a held-out address, including when it follows an unmatched prose quote. Unrelated addresses and permitted training examples still reach the producer. All 53 selected local cases passed.
+
 ## Refresh the six unsigned Title 10 reviewer returns
 
 The existing official review CLI regenerated both cohorts against Datasets

@@ -2604,6 +2604,36 @@ def _check_reviewed_producer_train_annotation(
         assert calls == []
 
 
+@pytest.mark.parametrize("locator, field", [
+    ("canonical-heldout", "source_version_cid"),
+    ("alternate-heldout", "source_version_cid"),
+    ("alternate-heldout", "occurrence_cid"),
+    ("alternate-after-prose-quote", "source_version_cid"),
+    ("unrelated", "source_version_cid"),
+])
+def test_reviewed_producer_screens_alternate_heldout_content_address(monkeypatch, locator, field):
+    import json
+
+    from multiformats import CID
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    _, original, _, _, components = evaluation._rich_v3_heldout_case()
+    group = original["binding"].receipt()["heldout_evaluation"]["dependency_group"]
+    target = group["source_units"][-1][field]
+    unrelated = locator == "unrelated"
+    selected = (components["train"]["declaration"]["units"][-1]["source_version"]["record_cid"]
+                if unrelated else target)
+    offered = selected if locator == "canonical-heldout" else CID.decode(selected).encode("base58btc")
+    assert (CID.decode(offered) == CID.decode(target)) is not unrelated
+    assert (offered == target) is (locator == "canonical-heldout")
+    note = ("Clerk wrote \"unfinished " if locator == "alternate-after-prose-quote"
+            else "See the archive at ")
+    _check_reviewed_producer_train_annotation(
+        monkeypatch, note + json.dumps(offered) + " ends.", unrelated=unrelated,
+        expected_error="heldout reference identity in rich producer context",
+    )
+
+
 def _permuted_heldout_boolean(expression, *, swap_action=False):
     from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
     from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression

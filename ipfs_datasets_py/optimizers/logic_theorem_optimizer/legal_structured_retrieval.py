@@ -579,6 +579,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     source_identity_fields = ("id", "unit_id", "source_version_cid", "occurrence_cid", "source_artifact_id",
                               "ir_artifact_id")
     identities.update(unit[field] for unit in group["source_units"] for field in source_identity_fields)
+    source_cids = {unit[field] for unit in group["source_units"] for field in ("source_version_cid", "occurrence_cid")}
     targets = set()
     typed_targets = set()
     typed_structures = {}
@@ -664,7 +665,8 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     quoted_start = re.compile(r'"\s*[\[{\\]')
     quoted_escape = re.compile(r'["\\\x00-\x1f]')
     digest_literal = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
-    reference_initials = set("0123456789abcdefABCDEFSs")
+    # Include the base58btc prefix when revisiting a shared prose quote.
+    reference_initials = set("0123456789abcdefABCDEFSsz")
     reference_initials.update(identity[0] for identity in identities if identity)
     # Each character can occupy at most two JSON Unicode escapes.
     max_reference_literal = 2 + 12 * max(len("sha256:") + 64, max(map(len, identities)))
@@ -673,6 +675,11 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     def reject_reference(item):
         _require(item not in identities and item.lower().removeprefix("sha256:") not in digests,
                  "heldout reference identity in rich producer context")
+        # Source versions and occurrences are DAG-JSON addresses. A literal
+        # multibase spelling must not change which reviewed bytes it names.
+        if 32 <= len(item) <= 1024 and not any(char.isspace() for char in item):
+            canonical_cid = bound._reviewed_split_source_version(item)
+            _require(canonical_cid not in source_cids, "heldout reference identity in rich producer context")
 
     def screen_text(text, depth):
         # Inspect every complete example in a TRAIN annotation without
