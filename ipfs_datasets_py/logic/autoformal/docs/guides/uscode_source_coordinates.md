@@ -1,5 +1,21 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Reconstruct a clause in Lean
+
+IPFSLogic 0.16 adds a reversible candidate grammar to the [pinned ipfs_uscode release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). For example, in “B may act only if A consents”, the consent could be a necessary condition. It cannot establish a grant by itself. See `Tests/ClauseSuite.lean` for a model with a satisfied restriction and no accompanying grant.
+
+1. Use `Tools/InspectClauseTape.lean encode input.bin terms.bin` with nonempty, NUL-terminated UTF-8 passages of up to 131,072 bytes each. Preserve the order, punctuation, line breaks and any empty **result** fields. Decode with `decode terms.bin recovered.bin` in a separate invocation. Compare the bytes of each nonempty result with the corresponding input. Store the undecoded passages for review. Each tool writes a new file.
+2. Call `Tools/InspectClauseDeck.lean terms.bin addresses.bin templates.bin` on up to 8,000 passages at a time. Begin the address stream with the release revision. For each term supply the `sha256:` entry ID, start byte and exclusive end byte as canonical decimal offsets. Terminate each field with NUL. Verify each digest and range against the source record separately. The driver checks framing, size and formula fragments. Its output records cue order, guard types, direction and signed choices. Keep it with the terms and addresses. A template alone cannot reconstruct the passage.
+3. In `ClauseScope`, the outer conditions apply across the passage under an explicit scope hypothesis. Supply the bearer, time, events, unparsed conditions and remaining content through a reading. Test narrower or nested scopes separately. `ClauseRules` checks factual, deontic, temporal and combined first-order fragments. `ClauseEvents` separates the ideal event from observed behavior. `ClauseAuthority` links an occurrence to the signed rule and frame views, with temporal review and withdrawal conditions. None of the tools supplies a review decision.
+
+### Compare reconstruction and proof costs
+
+`Tools/ScoreClauses.lean teach cases.bin - report.tsv` takes groups of four NUL-terminated UTF-8 fields. Supply the edition and occurrence identifiers (each 64 bytes), the original passage and its independently checked nonempty CT1 term. Keep the mapping from identifiers to actual physical ranges. For `replay cases.bin requests.bin report.tsv`, provide triples of zero-based case number, proposed term and proposed reconstruction. Keep the inverse model blind to the original prose when measuring reconstruction.
+
+The six choices are reuse, derive, duplicate the derivation, duplicate the clause, omit the proof and omit the clause. The three cache settings are empty, exact and changed edition. An answer must reproduce both strings and the location before it can earn credit. Only an exact hit permits reuse. Derivation steps and emitted bytes are separate costs. These are costs of the defined trace and serialization. They do not measure arbitrary Lean proof search. The last two choices always earn zero.
+
+Compare against the program-only control and record each abstention. Copying opaque words can preserve every byte while leaving a legal question unresolved. The earlier modal comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` belongs to its own public examples. Keep it separate from CT1 and from any evaluation of legal meaning.
+
 ## Use the native first-order fragments
 
 IPFSLogic 0.14 uses the same typed variables, sorts and satisfaction relation for four first-order languages. Use Lean 4.34.1 in the library directory. Start with `lake build`, then run `lake env lean Tests/FirstOrder.lean` and `lake env lean Tests/CEC.lean`. Check the declaration roster with `lake env lean Tests/Axioms.lean`.

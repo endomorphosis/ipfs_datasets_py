@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Reconstruct a clause in Lean](docs/guides/uscode_source_coordinates.md#reconstruct-a-clause-in-lean). IPFSLogic 0.16 preserves alternatives, tests the inverse text and tracks proof and clause costs. Keep applicability, meaning and legal review explicit.
+
 [Use the native first-order fragments](docs/guides/uscode_source_coordinates.md#use-the-native-first-order-fragments). IPFSLogic 0.14 checks which temporal and deontic operators a reading uses. It keeps alternative interpretations, preserves wording in both directions and separates a duty from evidence of performance.
 
 [Check editions and clause boundaries](docs/guides/uscode_source_coordinates.md#check-editions-and-clause-boundaries). IPFSLogic 0.12 checks byte coverage, preserves alternative list readings and keeps each modal cue tied to its position. It also checks both translation directions before awarding proof credit.

@@ -1,5 +1,13 @@
 # Current handoff
 
+### Keep the full clause and its alternatives
+
+Start with [Reconstruct a clause in Lean](guides/uscode_source_coordinates.md#reconstruct-a-clause-in-lean) for IPFSLogic 0.16. `ClauseTape` preserves the spelling of a marked passage. `ClauseDeck` lists its possible readings and checks controls in source order. A blank output records an abstention. Keep the original bytes, edition and range even for a blank.
+
+Use `ClauseAuthority` for review and withdrawal. A limitation does not itself confer a power. The common outer scope and the meanings of the remaining words are hypotheses that still need review. Score bilateral reconstruction before comparing costs, and recheck the entire cache key on every reuse.
+
+The grouped evaluation change also affects three compact source bindings. Recompute the inventory, cache intake and crosswalk pins together with the existing producer preview. Keep prior evaluations tied to their recorded grouping.
+
 ### Distinct judged queries and grouped metric coverage
 
 Judged complete-norm retrieval and its ledger template require each exact protected source and complete reference pair to occur once. Separate source occurrences with identical text can retain different complete reference bindings. Local qualification reproduced the alias failure and passed 70 saved-score tests.

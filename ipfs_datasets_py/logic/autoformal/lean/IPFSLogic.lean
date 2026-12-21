@@ -183,3 +183,11 @@ import IPFSLogic.USCode.ConditionContent
 import IPFSLogic.USCode.ConditionTerms
 import IPFSLogic.USCode.ConditionTests
 import IPFSLogic.USCode.ConditionTraining
+import IPFSLogic.USCode.ClauseTape
+import IPFSLogic.USCode.ClauseSites
+import IPFSLogic.USCode.ClauseScope
+import IPFSLogic.USCode.ClauseRules
+import IPFSLogic.USCode.ClauseAuthority
+import IPFSLogic.USCode.ClauseEvents
+import IPFSLogic.USCode.ClauseCredit
+import IPFSLogic.USCode.ClauseDeck

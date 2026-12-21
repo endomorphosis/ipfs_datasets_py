@@ -4102,7 +4102,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 4336 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 4515 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4462,7 +4462,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 4336
+    assert len(verified) == len(set(verified)) >= 4515
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5075,3 +5075,57 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
     assert "readCode v" in emitter and "inverseCode v == some row.source" in emitter
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
+
+
+def test_lean_logic_library_checks_clause_reconstruction_and_pricing():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    version = tomllib.loads(files["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 16, 0)
+    root = Path(gate.__file__).parent / "lean"
+    imports = files["IPFSLogic.lean"].splitlines()
+    audit = files["Tests/Axioms.lean"]
+    queries = [line.split()[-1] for line in audit.splitlines() if line.startswith("#print axioms ")]
+    assert [name for _, page in _library_audit_parts(audit) for name in page] == queries
+    cases = {
+        "Tape": {"candidates", "no_norm", "from_text", "from_term", "faithful", "no_hidden_edits"},
+        "Sites": {"occurrence", "unique", "alternatives", "located", "anchored", "frame_query"},
+        "Scope": {"selected", "from_passage", "read_tests", "read_cone"},
+        "Rules": {"classified", "genuinely_mixed", "eligibility", "effect_exact", "faithful", "through_time"},
+        "Events": {"ideal_only", "with_source", "constrained", "informed", "observed_result"},
+        "Authority": {"membership", "other_offset", "paired", "withdrawal", "exception_blocks",
+                      "missing_test", "necessary", "restriction_alone"},
+        "Credit": {"paid", "shortcut", "stale", "fixed", "complete", "proof_length", "dimensions",
+                   "redundant_proof", "redundant_clause"},
+        "Deck": {"control_order", "offer_order", "replay", "source_restored", "aligned", "compile", "formula"},
+    }
+    for suffix, required in cases.items():
+        module = "IPFSLogic.USCode.Clause" + suffix
+        assert imports.count("import " + module) == 1
+        source = files[module.replace(".", "/") + ".lean"]
+        theorems = re.findall(r"^theorem (\w+)", source, re.MULTILINE)
+        assert required <= set(theorems) and len(set(theorems)) == len(theorems)
+        for name in theorems:
+            assert queries.count(f"{module}.{name}") == 1
+    suite = (root / "Tests/ClauseSuite.lean").read_text(encoding="utf-8")
+    checked = [line.split()[-1] for line in suite.splitlines() if line.startswith("#print axioms ")]
+    assert len(checked) == len(set(checked)) >= 46
+    for suffix, goals in {
+        "Tape": ("complete_profile", "forbidden_drop", "newline", "tail_presence"),
+        "Rules": ("only_is_not_if", "required_but_no_grant", "defeated", "later_missing"),
+        "Credit": ("warm", "cold", "changed_source", "longer_proof", "longer_clause", "omission",
+                   "no_proof", "no_inverse", "altered_term"),
+    }.items():
+        for name in goals:
+            assert f"IPFSLogic.Tests.Clause{suffix}.{name}" in checked
+    for tool, modules in {
+        "InspectClauseTape": ("Tape",),
+        "InspectClauseDeck": ("Deck",),
+        "ScoreClauses": ("Credit", "Deck"),
+    }.items():
+        client = (root / "Tools" / (tool + ".lean")).read_text(encoding="utf-8")
+        assert "def main " in client
+        for suffix in modules:
+            assert client.splitlines().count("import IPFSLogic.USCode.Clause" + suffix) == 1
