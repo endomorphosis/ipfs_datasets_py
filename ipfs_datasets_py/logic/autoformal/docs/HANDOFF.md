@@ -1,5 +1,19 @@
 # Current handoff
 
+## Apply the governing definition in two concrete Lean models
+
+The existing fictional two-use fixture now checks the compiled duty and
+permission expansions in independent finite interpretations. Timely filing
+satisfies the duty, a missed filing violates it, and the exception removes
+the duty. The permission check distinguishes an allowed tuple from a
+denied tuple and rejects swapped roles. Altering the coverage relation
+refutes the governing definition and breaks the duty equivalence.
+
+The local installed Lean case preserved the 30 conditional dependency
+reports and emitted 16 additional empty-axiom reports against the same
+ten compiled inputs. These are checks of the fictional fixture. Statutory
+review, proof issuance, and corpus admission remain pending.
+
 ## Use retained GTE snapshots in the LegalIR CUDA API
 
 `formalize_with_autoencoder(..., prefer_cuda=True, snapshot_path=...)` now

@@ -7503,10 +7503,12 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
 @pytest.fixture
 def record_physical_build(request):
     """Bind the checked in-memory receipt to this test, before the separate archive step."""
-    def record(digest, *, adjudication_custody_sha256=None):
+    def record(digest, *, adjudication_custody_sha256=None, concrete_denotation_sha256=None):
         request.node.user_properties.append(("physical_build_receipt_sha256", digest))
         if adjudication_custody_sha256 is not None:
             request.node.user_properties.append(("physical_checked_source_custody_sha256", adjudication_custody_sha256))
+        if concrete_denotation_sha256 is not None:
+            request.node.user_properties.append(("concrete_denotation_sha256", concrete_denotation_sha256))
 
     return record
 
@@ -9333,7 +9335,100 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
         retain_compiled_archive=os.environ.get("IPFS_DATASETS_RETAIN_DIRECT_OFFICIAL_COMPILED_ARCHIVE") == "1")
     with (tmp_path / "signed-return-adjudication-inputs.data").open("xb") as stream:
         stream.write(custody)
-    record_physical_build(digest, adjudication_custody_sha256=sha(custody))
+    concrete_digest = _check_direct_official_concrete_denotations(bound_norm_installed_lake, manifest, tmp_path)
+    record_physical_build(digest, adjudication_custody_sha256=sha(custody),
+                          concrete_denotation_sha256=concrete_digest)
+
+
+
+def _check_direct_official_concrete_denotations(installed_toolchain, manifest, tmp_path):
+    """Import the verified project into an independent fictional interpretation."""
+    import re
+    from time import monotonic
+
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import resource_operation_deadline
+
+    executable, binary_pins = installed_toolchain
+    checked = json.loads((tmp_path / "checked-source-bound-component.json").read_bytes())[
+        "checked_whole_project_observation"]
+    definition, duty, permission = manifest["units"]
+    assert manifest["selection"]["definition_unit_id"] == definition["unit_id"]
+    names = manifest["definition_application_obligations"]
+    realization = names[0].rpartition(".")[0]
+    assert names == [f"{realization}.unit_{ordinal}_{suffix}" for ordinal in (1, 2)
+                     for suffix in ("expansion_source_exact", "whole_norm_definition_expansion")]
+    aliases = {
+        "SelectedDefinition": definition["instance_module"],
+        "SelectedDuty": duty["instance_module"],
+        "SelectedPermission": permission["instance_module"],
+        "Realization": realization,
+        "ObjectNorm": "LegalRelationalAstPreservation",
+        "MixedNorm": "LegalMixedRelationalAstPreservation",
+    }
+    assert all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?", alias)
+               for alias in aliases.values())
+    fixture = Path(__file__).with_name("fixtures") / "direct_official_two_use_denotation.lean"
+    needle = r"\b(" + "|".join(aliases) + r")\b"
+    script = re.sub(needle, lambda match: aliases[match[0]], fixture.read_text(encoding="utf-8")).encode("utf-8")
+    module = "FictionalTwoUseConcrete"
+    source_name, output_name = module + ".lean", module + ".olean"
+    project = tmp_path / "actual-source-bound-realization"
+    inputs = {source_name: script}
+    for row in checked["compiled_artifacts"]:
+        path = row["path"]
+        assert re.fullmatch(r"compiled/[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)?\.olean", path)
+        raw = (project / path).read_bytes()
+        assert (len(raw), sha(raw)) == (row["bytes"], row["sha256"])
+        inputs[path] = raw
+    assert len(inputs) == len(manifest["expected_modules"]) + 1 == 11
+    lean = executable.parent / "lean"
+    assert sha(lean.read_bytes()) == binary_pins[str(lean)]
+    deadline = resource_operation_deadline()
+    timeout = 60.0 if deadline is None else min(60.0, deadline.work_deadline_monotonic - monotonic())
+    assert timeout > 0, "concrete denotation validation reached its work deadline"
+    result = process.BoundedToolRunner(workspace_root=tmp_path).run(process.ToolRunRequest(
+        argv=(str(lean), "-o", output_name, source_name),
+        environment={"LEAN_PATH": "compiled", "LEAN_NUM_THREADS": "1"},
+        input_files=inputs, output_paths=(*inputs, output_name), owned_process_observation=True,
+        limits=process.ToolRunLimits(timeout_seconds=timeout, cpu_seconds=60, resident_memory_bytes=2 * 1024**3,
+                                    max_input_bytes=8 * 1024**2, max_output_bytes=8 * 1024**2,
+                                    max_workspace_bytes=128 * 1024**2, max_output_files=len(inputs) + 1)))
+    assert result.ok, result.stdout + result.stderr
+    assert result.native_lifecycle.cleanup_confirmed and result.native_lifecycle.leader_reaped
+    assert result.workspace_cleaned and not result.output_truncated and not result.workspace_limit_exceeded
+    assert set(result.output_files) == {*inputs, output_name}
+    assert all(result.output_files[path] == raw for path, raw in inputs.items())
+    claims = tuple(f"{module}.{name}" for name in (
+        "dutyDefinition", "checkedDutyExpansion", "timelyFilingSatisfiesDuty", "missedFilingViolatesDuty",
+        "excusedOfficerDoesNotNeedToFile", "dutyBase", "dutyAtoms", "permission_definition_at_one",
+        "permission_concrete_expansion", "permission_source_positive", "permission_expanded_positive",
+        "permission_source_denied", "permission_expanded_denied", "permission_swapped_roles_denied",
+        "differentCoverageRefutesDefinition", "differentCoverageBreaksDutyEquivalence",
+    ))
+    dependencies, errors, accepted = legal_corpus_lake._empty_axiom_observations(
+        result.stdout, result.stderr, claims, source_overrides=dict.fromkeys(claims, source_name))
+    assert accepted and not errors, (errors, result.stdout, result.stderr)
+    assert sha(lean.read_bytes()) == binary_pins[str(lean)]
+    evidence = tmp_path / "checked-concrete-denotations"
+    evidence.mkdir(mode=0o700)
+    payloads = {source_name: script, output_name: result.output_files[output_name],
+                "stdout.txt": result.stdout.encode(), "stderr.txt": result.stderr.encode()}
+    for path, raw in payloads.items():
+        (evidence / path).write_bytes(raw)
+    observation = canonical({
+        "checked_component_cid": checked["record_cid"],
+        "bound_component_inputs_sha256": checked["bound_component_inputs_sha256"],
+        "compiled_inputs": {path: sha(raw) for path, raw in inputs.items()},
+        "artifacts": {path: sha(raw) for path, raw in payloads.items()},
+        "compiler_sha256": binary_pins[str(lean)],
+        "native_lifecycle": result.native_lifecycle.to_dict(),
+        "axiom_dependencies": dependencies, "fixture_only": True,
+        "statutory_meaning_reviewed": False, "proof_receipt_issued": False,
+        "corpus_admitted": False, "training_mask": 0, "evaluation_gold_mask": 0,
+    })
+    (evidence / "concrete-denotation-check.json").write_bytes(observation)
+    return sha(observation)
 
 
 def test_portable_realization_checks_preservation_return_against_full_pin(tmp_path_factory, monkeypatch):
