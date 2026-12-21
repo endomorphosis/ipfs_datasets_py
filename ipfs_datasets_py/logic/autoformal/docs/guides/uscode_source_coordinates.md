@@ -2288,6 +2288,49 @@ spelling with the same selection (S), changed limits (C), rejected
 syntax (R) and unfinished sequences (U). Neither an exact inverse of
 a wrong term nor a correct first step suffices for a full cycle.
 
+## Check the effect of two limits and recover the submitted text
+
+Changing a maximum from 20 years to 25 admits a 21-year outcome that
+the first reading excludes. The `order` theorem in
+`SanctionArithmetic.lean` compares all complete observations in a
+common unit. The program on evidence and the direct test agree.
+`compare` can produce a concrete fine or period that separates the
+two readings. A change of unit is reported separately. The code never
+treats a month as a fixed number of days.
+
+The `linked` theorem uses the existing TDFOL statement, frame membership,
+Datalog evidence, a TLA run that has reached a positive case and the
+link to a personal DCEC obligation. The arithmetic conclusion concerns
+a specified ideal alternative whose predicates agree with the
+measurements. Each of these is a premise. Proving the theorem does
+not establish a violation, a sentence, or the actual status of a case.
+
+From the built Lean project, use new file names for each run.
+
+```sh
+printf '%s' 'shall be fined not more than $ 5 , 000 , or imprisoned for not more than twelve months , or both .' > words.txt
+lake env lean --run Tools/GroupSanctions.lean pack-period words.txt tokens.txt
+lake env lean --run Tools/GroupSanctions.lean expand-period tokens.txt restored.txt
+cmp words.txt restored.txt
+```
+
+Packing turns `5 , 000` into `5000` and `twelve months` into
+`spelled 12 months`. The inverse requires the spelling indicator and
+unit. Successful packing is injective. A refusal occupies its own
+slot as `-`. The separate sanction reader still checks the whole span.
+
+The scoring format below also supports `effect` to compare limits.
+For `project`, select one run per item, keeping the original external
+row map and recording excluded items. Number submitted rows from one.
+The tool rejects the entire input on any discrepancy. It emits
+NUL-separated Lean sources of up to 16 cases each. Save each part as
+a module, build it against the same library and check every axiom
+report. Per case the source and first term are definitions. Three
+theorems check the six submitted replies, the exact inverse of the
+first term and the two bounds when both sanctions apply. This proves
+a conditional reading of the selected span. It leaves the trigger,
+cross-references, amendments and legal applicability open.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
