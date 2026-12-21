@@ -2419,7 +2419,9 @@ def test_reviewed_rich_context_separates_document_bytes_across_source_views(monk
         assert calls == []
 
 
-def _check_reviewed_producer_train_annotation(monkeypatch, text, *, unrelated):
+def _check_reviewed_producer_train_annotation(
+    monkeypatch, text, *, unrelated, expected_error="alpha-equivalent query target subtree",
+):
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
 
@@ -2448,6 +2450,87 @@ def _check_reviewed_producer_train_annotation(monkeypatch, text, *, unrelated):
         counts = result.to_dict()["metrics"]["complete_norm_payload"]["outcome_counts"]
         assert counts["abstained"] == 3
     else:
-        with pytest.raises(ValueError, match="alpha-equivalent query target subtree"):
+        with pytest.raises(ValueError, match=expected_error):
             evaluation._producer_evaluate(options, producer)
         assert calls == []
+
+
+def _permuted_heldout_boolean(expression, *, swap_action=False):
+    from ipfs_datasets_py.logic.syntax_core.algebra import alpha_equivalent
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    payload = evaluation._reidentify_heldout_expression(expression)
+    del payload["content_digest"]
+    clause = payload["root"]
+    while clause["kind"] == "forall":
+        clause = clause["arguments"][0]
+    assert clause["kind"] == "implies"
+    condition, permission = clause["arguments"]
+    assert condition["kind"] in {"and", "or"}
+    assert len(condition["arguments"]) == 2
+    condition["arguments"].reverse()
+    if swap_action:
+        arguments = permission["extension"]["children"][0]["arguments"]
+        assert arguments[0]["sort"] == arguments[1]["sort"]
+        arguments[0], arguments[1] = arguments[1], arguments[0]
+    parsed = TypedExpression.from_dict(payload)
+    assert not alpha_equivalent(parsed.root, TypedExpression.from_dict(expression).root)
+    return parsed.to_dict()
+
+
+@pytest.mark.parametrize("shape", ["typed", "detached", "closed-subtree", "changed-action-roles"])
+def test_reviewed_producer_screens_reordered_heldout_conjunction(monkeypatch, shape):
+    import json
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    _, original, _, _, _ = evaluation._rich_v3_heldout_case()
+    expression = original["rows"][2]["canonical_ir"]["typed_expression"]
+    changed_roles = shape == "changed-action-roles"
+    payload = _permuted_heldout_boolean(expression, swap_action=changed_roles)
+    if shape == "detached":
+        payload = payload["root"]
+    elif shape == "closed-subtree":
+        del payload["content_digest"]
+        payload["root"] = {"kind": "not", "arguments": [payload["root"]]}
+    _check_reviewed_producer_train_annotation(
+        monkeypatch, json.dumps(payload), unrelated=changed_roles,
+        expected_error="Boolean-reordered query target subtree",
+    )
+
+
+@pytest.mark.parametrize("change_kind", [False, True], ids=["commuted-or", "changed-connective"])
+def test_reviewed_context_preserves_boolean_connective_kind(change_kind):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    _, options, _, _, _ = evaluation._rich_v3_heldout_case()
+    # Authored AST controls at the scanner boundary use an OR target. They do
+    # not change the meaning or approval in the signed producer fixture.
+    references = deepcopy(options["rows"])
+    reference = references[2]["canonical_ir"]
+    target = reference["typed_expression"]
+    del target["content_digest"]
+    clause = target["root"]
+    while clause["kind"] == "forall":
+        clause = clause["arguments"][0]
+    assert clause["kind"] == "implies"
+    clause["arguments"][0]["kind"] = "or"
+    target = TypedExpression.from_dict(target).to_dict()
+    reference["typed_expression"] = target
+    permuted = _permuted_heldout_boolean(target)
+    if change_kind:
+        del permuted["content_digest"]
+        clause = permuted["root"]
+        while clause["kind"] == "forall":
+            clause = clause["arguments"][0]
+        clause["arguments"][0]["kind"] = "and"
+        permuted = TypedExpression.from_dict(permuted).to_dict()
+    kwargs = dict(heldout_evaluation=options["binding"].receipt()["heldout_evaluation"], reference_rows=references)
+    if change_kind:
+        structured._screen_reviewed_heldout_context({"answer": permuted}, **kwargs)
+    else:
+        with pytest.raises(ValueError, match="Boolean-reordered query target subtree"):
+            structured._screen_reviewed_heldout_context({"answer": permuted}, **kwargs)

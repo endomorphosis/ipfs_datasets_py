@@ -1,5 +1,19 @@
 # Current handoff
 
+### Keep reordered held-out formulas out of retrieval context
+
+Reviewed retrieval compares typed formulas after normalizing operand order for
+AND and OR. This blocks reordered held-out answers in complete expressions,
+standalone roots and closed subtrees before the decoder callback. Binder scope,
+predicate argument order, connective kind, and stored expression identities
+remain intact. The existing saved replay gate uses the same check.
+
+Four leaks reproduced on the prior owner. All six regression cases passed,
+including distinct actor-role and connective controls. The focused retrieval cases,
+selected evaluation replay, and syntax algebra suite passed 142
+distinct local cases. A separate 24-case V4 release replay passed with both
+changes present. These cases use fictional and authored fixtures.
+
 ### Require an operative region in the physical V4 release review
 
 After checking source bytes and exact coordinates, the public dual-view

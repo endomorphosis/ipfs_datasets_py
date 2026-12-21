@@ -468,6 +468,7 @@ def _alpha_canonical(
     budget: _Budget,
     depth: int,
     typed: bool = False,
+    unordered_booleans: bool = False,
 ) -> Any:
     """Return a JSON-ready alpha-canonical structure (de Bruijn for bound vars).
 
@@ -524,6 +525,7 @@ def _alpha_canonical(
                 budget=budget,
                 depth=depth + 1,
                 typed=typed,
+                unordered_booleans=unordered_booleans,
             ),
         }
 
@@ -536,6 +538,7 @@ def _alpha_canonical(
             budget=budget,
             depth=depth + 1,
             typed=typed,
+            unordered_booleans=unordered_booleans,
         )
         local = dict(env)
         local[binder.name] = (next_index, binder.sort)
@@ -546,6 +549,7 @@ def _alpha_canonical(
             budget=budget,
             depth=depth + 1,
             typed=typed,
+            unordered_booleans=unordered_booleans,
         )
         return {
             "k": "let",
@@ -594,6 +598,7 @@ def _alpha_canonical(
                     budget=budget,
                     depth=depth + 1,
                     typed=typed,
+                    unordered_booleans=unordered_booleans,
                 )
                 for child in ext.children
             ],
@@ -605,6 +610,7 @@ def _alpha_canonical(
                     budget=budget,
                     depth=depth + 1,
                     typed=typed,
+                    unordered_booleans=unordered_booleans,
                 )
                 for arg in node.arguments
             ],
@@ -624,9 +630,12 @@ def _alpha_canonical(
             budget=budget,
             depth=depth + 1,
             typed=typed,
+            unordered_booleans=unordered_booleans,
         )
         for arg in node.arguments
     ]
+    if unordered_booleans and kind in (NodeKind.AND, NodeKind.OR):
+        result["args"].sort(key=canonical_json_bytes)
     return result
 
 
@@ -1156,6 +1165,20 @@ class LogicExpressionAlgebra:
         return canonical_json_bytes(
             _alpha_canonical(
                 node, env={}, next_index=0, budget=self._budget(), depth=0, typed=True
+            )
+        )
+
+    def boolean_permutation_key(self, node: LogicNode) -> bytes:
+        """Compare typed formulas with unordered operands of core AND and OR.
+
+        Binder scope, operator nesting and arity, and non-Boolean operand order
+        are retained. This key is for live comparison.
+        """
+        node = self._require_node(node)
+        return canonical_json_bytes(
+            _alpha_canonical(
+                node, env={}, next_index=0, budget=self._budget(), depth=0,
+                typed=True, unordered_booleans=True,
             )
         )
 

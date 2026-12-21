@@ -555,7 +555,7 @@ def _require_disjoint_heldout_near_duplicates(queries, training_rows, metadata):
 
 def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_rows):
     """Refuse heldout identities and recoverable typed answers in context."""
-    from ...logic.syntax_core.algebra import alpha_equivalent, free_variables, semantic_identity
+    from ...logic.syntax_core.algebra import DEFAULT_ALGEBRA, alpha_equivalent, free_variables, semantic_identity
     from ...logic.syntax_core.ast import LOGIC_NODE_SCHEMA_VERSION, LogicNode, NodeKind, TypedExpression
     from . import legal_span_consumer_binding as bound
 
@@ -570,6 +570,9 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     typed_targets = set()
     typed_structures = {}
     detached_roots = {}
+    boolean_structures = {}
+    detached_booleans = {}
+    boolean_key = DEFAULT_ALGEBRA.boolean_permutation_key
 
     def decode_expression(item):
         encoded = {key: child for key, child in item.items() if key != "content_digest"}
@@ -611,10 +614,17 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         if type(expression) is dict and "expression_id" in expression:
             decoded = decode_expression(expression)
             if decoded is not None:
-                key = structure_key(decoded.root, decoded.signature, decoded.signature.symbol_map())
-                typed_structures.setdefault(key, []).append(decoded.root)
-                if not free_variables(decoded.root):
-                    detached_roots.setdefault(decoded.root.kind, {}).setdefault(key[1], []).append(decoded.root)
+                root = decoded.root
+                key = structure_key(root, decoded.signature, decoded.signature.symbol_map())
+                typed_structures.setdefault(key, []).append(root)
+                closed = not free_variables(root)
+                if closed:
+                    detached_roots.setdefault(root.kind, {}).setdefault(key[1], []).append(root)
+                if any(node.kind in (NodeKind.AND, NodeKind.OR) for node in root.walk()):
+                    permutation = boolean_key(root)
+                    boolean_structures.setdefault((root.kind, key[0]), set()).add(permutation)
+                    if closed:
+                        detached_booleans.setdefault(root.kind, set()).add(permutation)
     digests = targets | typed_targets | {group["declaration_sha256"], group["dependency_manifest_sha256"],
                          heldout_evaluation["dependency_group_sha256"]}
     digests.update(artifact["artifact_sha256"] for artifact in group["dependencies"])
@@ -712,6 +722,16 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
 
     nodes = 0
 
+    def screen_typed_root(root, signature, symbols):
+        key = structure_key(root, signature, symbols)
+        candidates = typed_structures.get(key, ())
+        _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
+                 "alpha-equivalent query target subtree in rich producer context")
+        permutations = boolean_structures.get((root.kind, key[0]))
+        if permutations:
+            _require(boolean_key(root) not in permutations,
+                     "Boolean-reordered query target subtree in rich producer context")
+
     def screen_expression(expression):
         nonlocal remaining
         _require(expression.content_digest not in typed_targets,
@@ -721,9 +741,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
         root = expression.root
         signature = expression.signature
         symbols = signature.symbol_map()
-        candidates = typed_structures.get(structure_key(root, signature, symbols), ())
-        _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
-                 "alpha-equivalent query target subtree in rich producer context")
+        screen_typed_root(root, signature, symbols)
         descendants = root.walk()
         next(descendants)
         # A closed formula can remain intact inside a larger expression. Use
@@ -734,9 +752,7 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
             remaining -= len(bound._preflight(child.to_dict()))
             _require(remaining >= 0, "rich producer context JSON scan bound exceeded")
             if not free_variables(child):
-                candidates = typed_structures.get(structure_key(child, signature, symbols), ())
-                _require(not any(alpha_equivalent(child, candidate) for candidate in candidates),
-                         "alpha-equivalent query target subtree in rich producer context")
+                screen_typed_root(child, signature, symbols)
 
     # Only fields consumed as logical children inherit the envelope's scope.
     structural_child_roles = {
@@ -790,6 +806,10 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
                     candidates = detached_roots[kind].get(semantic_identity(root), ())
                     _require(not any(alpha_equivalent(root, candidate) for candidate in candidates),
                              "alpha-equivalent query target subtree in rich producer context")
+                    permutations = detached_booleans.get(kind)
+                    if permutations:
+                        _require(boolean_key(root) not in permutations,
+                                 "Boolean-reordered query target subtree in rich producer context")
             for key in item:
                 screen(key, depth + 1)
             field_roles = structural_child_roles.get(signature_role, {})
