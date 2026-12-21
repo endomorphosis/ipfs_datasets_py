@@ -1,5 +1,48 @@
 # Current handoff
 
+### Bind normative editions and isolate equivalent source coordinates
+
+Reviewed V2 and V3 admission now reconciles two explicit calendar-year
+labels for a U.S. Code normative source before the review can be bound.
+Matching years and opaque release labels retain their existing meaning. The
+selected governing definition still requires its separate governing-edition
+check. Two signed fictional controls reproduced the contradictory admission
+on the previous code. Both now refuse it.
+
+The grouped split builder and validator recognize equivalent DAG-JSON CID
+spellings for the same source version when joining overlapping excerpts or
+whole documents to excerpts. Stored coordinates and signed endpoint
+comparisons retain their original spelling. Three crossing cases reproduced
+the leakage, and the split and membership suite passed 292 cases. Distinct
+revisions and adjacent nonoverlapping excerpts retain separate assignments.
+Replay earlier manifests that used different spellings before reusing them
+for protected evaluation.
+
+The bounded replay decoder charges the same JSON string expansion by runs
+of escapable bytes before slicing or decoding the body. Canonical wire
+validation, payload hashes, and all size limits still apply. On three
+retained fictional typed packets totaling 15,457,314 bytes, seven rounds
+per version on one CPU had medians of 1.318 and 0.891 seconds. Every packet
+re-encoded byte for byte. These are transport timings.
+
+A separate current-checkout replay of the older physical fixture stopped at
+its historical absolute producer paths. All thirteen producer body hashes
+still matched and the managed lease closed. The old archive and receipts
+retain their original identities. Use the existing package-relative source
+profile when preparing new evidence for replay across worktrees. Physical
+realization and native custody have their own exact checks.
+
+The existing portable paired-source component test passed on installed Lean
+4.34.1 under the managed local CPU runner. Its fixture contains a definition
+and two distinct source uses. It verified ten compiled modules and thirty
+named declarations with empty axiom reports. The component observer replayed
+the selected inputs under the explicit source-definition premise, and the
+run released its resource lease. This run used the `d4e7b5ac` source base
+with the typed-wire change before the edition and split edits. It leaves
+the proof dimension pending and both exposure masks at zero.
+[Verification and compiled artifacts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e9b77d025141e88f9f2c44c4d4faba2f28fba9a2/experiments/20261221-legalir-portable-paired-source-lean-d4e7b5ac-v1)
+were checked by anonymous readback.
+
 ## CUDA selection for finite development scoring
 
 Finite paired-decoder development scoring now uses the existing CUDA

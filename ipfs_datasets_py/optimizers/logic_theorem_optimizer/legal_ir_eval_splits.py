@@ -1115,6 +1115,31 @@ def _example_source_interval(example: LegalIRSplitExample) -> tuple[str, int, in
     return _source_interval(example.source_span_key)
 
 
+def _source_document_group_id(document_id: str) -> str:
+    """Group supported source-version CID spellings without changing stored keys."""
+    if ":" in document_id or not 37 <= len(document_id) <= 512:
+        return document_id
+    try:
+        from multiformats import CID
+    except ImportError:
+        # Opaque source splits do not require the IPLD dependency.
+        return document_id
+    from ...utils.cid_utils import validate_cid
+
+    try:
+        return validate_cid(CID.decode(document_id).encode("base32"), codecs=("dag-json",))
+    except (ValueError, KeyError, IndexError):
+        return document_id
+
+
+def _source_group_interval(example: LegalIRSplitExample) -> tuple[str, int, int] | None:
+    interval = _example_source_interval(example)
+    if interval is None:
+        return None
+    source, start, end = interval
+    return _source_document_group_id(source), start, end
+
+
 def _source_span_groups(examples: Sequence[LegalIRSplitExample]) -> Iterator[tuple[str, list[str]]]:
     by_key: dict[str, list[LegalIRSplitExample]] = defaultdict(list)
     for item in examples:
@@ -1137,16 +1162,18 @@ def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str
     excerpts: dict[str, list[str]] = defaultdict(list)
     documents: dict[str, list[str]] = defaultdict(list)
     for item in examples:
-        interval = _example_source_interval(item)
+        interval = _source_group_interval(item)
         if interval is not None:
             excerpts[interval[0]].append(item.sample_id)
         elif item.source_span_identity is not None:
-            documents[item.source_span_identity.document_id].append(item.sample_id)
+            source = _source_document_group_id(item.source_span_identity.document_id)
+            documents[source].append(item.sample_id)
 
     for item in examples:
-        if (item.source_span_identity is None
-                and (item.source_span_key in excerpts or item.source_span_key in documents)):
-            documents[item.source_span_key].append(item.sample_id)
+        if item.source_span_identity is None:
+            source = _source_document_group_id(item.source_span_key)
+            if source in excerpts or source in documents:
+                documents[source].append(item.sample_id)
     return {source: list(dict.fromkeys(members + excerpts.get(source, []))) for source, members in documents.items()}
 
 
@@ -1162,7 +1189,7 @@ def _union_overlapping_source_spans(
 ) -> None:
     spans: list[tuple[str, int, int, str]] = []
     for item in examples:
-        interval = _example_source_interval(item)
+        interval = _source_group_interval(item)
         if interval is not None:
             spans.append((*interval, item.sample_id))
     spans.sort()
@@ -1408,7 +1435,7 @@ def _source_overlap_violations(
 ) -> tuple[LegalIRLeakageViolation, ...]:
     by_source: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
     for item in examples:
-        interval = _example_source_interval(item)
+        interval = _source_group_interval(item)
         if interval is not None:
             source, start, end = interval
             by_source[source].append((start, end, item.sample_id))

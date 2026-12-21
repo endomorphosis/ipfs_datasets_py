@@ -387,6 +387,57 @@ def test_reviewed_governing_definition_reconciles_explicit_provision_year(
     assert provision_edition != "2023", "a conflicting governing provision year reached eligible assessment"
 
 
+@pytest.mark.parametrize("domain", ["v2", "v3"])
+@pytest.mark.parametrize("provision_edition", ["2024", "2023", "comparison-release"],
+                         ids=["same-year", "conflicting-year", "opaque-label"])
+def test_reviewed_norm_use_reconciles_explicit_provision_year(
+        sibling, mixed_case, v2_saved, domain, provision_edition):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    owner = legacy if domain == "v2" else sibling
+    prepare_admission = (owner.prepare_reviewed_norm_admission_v2 if domain == "v2"
+                         else owner.prepare_reviewed_norm_admission_v3)
+    declaration = case["declaration"]
+    assert declaration["provenance_kind"] == "fictional_fixture"
+    unit = next(item for item in declaration["units"] if item["kind"] == "norm")
+    original = unit["source_version"]
+    source = case["source_inputs"][unit["unit_id"]]
+    raw_sha = original["raw_artifact"]["sha256"]
+    view = original["extracted_view"]
+    version = sources.build_source_version(
+        source_id=original["source_id"], release_id=original["release_id"],
+        edition="2024", provision_id=f"usc:us:99:10002;edition={provision_edition}", **source,
+        expected_raw_sha256=raw_sha, expected_extracted_sha256=view["sha256"],
+        extraction_profile=view["extraction_profile"], normalization_profile=view["normalization_profile"],
+        media_type=original["raw_artifact"]["media_type"])
+    occurrence = sources.build_source_occurrence(
+        version, extracted_text=source["extracted_text"],
+        expected_raw_sha256=raw_sha, expected_extracted_sha256=view["sha256"],
+        **{key: unit["occurrence"][key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
+    unit.update(source_version=version, occurrence=occurrence)
+    for use in declaration["definition_uses"]:
+        if use["use_unit_id"] == unit["unit_id"]:
+            use["use_occurrence_cid"] = occurrence["record_cid"]
+    fixture.reviewed_refresh_manifest_v2(case)
+
+    try:
+        case["preparation"] = prepare_admission(declaration, **prepare_args(case))
+    except ValueError as error:
+        assert provision_edition == "2023"
+        assert "normative source provision edition differs from its source edition" in str(error)
+        return
+
+    refresh_signed_reviews(case, owner)
+    assert_signatures_valid(case)
+    report = (fixture.assess_reviewed_fixture_v2(owner, case) if domain == "v2" else assess(owner, case))
+    assert report["semantic_use_eligible"] and report["fixture_only"]
+    assert report["permitted_uses"] == declaration["permitted_uses"]
+    assert report["training_mask"] == report["evaluation_gold_mask"] == 0
+    reviewed = next(item for item in report["units"] if item["unit_id"] == unit["unit_id"])
+    assert reviewed["occurrence_cid"] == occurrence["record_cid"]
+    assert reviewed["canonical_ir"]["source_binding"]["source_version_cid"] == version["record_cid"]
+    assert provision_edition != "2023", "a contradictory source edition reached eligible signed admission"
+
+
 def test_full_fictional_definition_object_use_and_mixed_use_replay(sibling, mixed_case, tmp_path):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation_owner

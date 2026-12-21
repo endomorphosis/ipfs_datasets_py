@@ -4190,6 +4190,41 @@ def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
     assert result["release_ready"] is result["admitted"] is result["proof_verified"] is False
 
 
+@pytest.mark.parametrize("text", [
+    "",
+    "ordinary source heading",
+    '"quoted\\path"',
+    "é令😀",
+    "".join(map(chr, range(32))),
+    ("long-plain-text-" * 4096) + '"\\\n\x00',
+])
+def test_typed_parent_wire_charges_exact_json_string_bytes(monkeypatch, text):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    raw = wire.encode_parent_replay_value_v1(text)
+    digest = hashlib.sha256(raw).hexdigest()
+    expanded = len(json.dumps(text, ensure_ascii=False).encode("utf-8"))
+    monkeypatch.setattr(wire, "MAX_INPUT_BYTES", expanded)
+    assert wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=digest) == text
+
+    monkeypatch.setattr(wire, "MAX_INPUT_BYTES", expanded - 1)
+    with pytest.raises(ValueError, match="complete parent Lake input budget exceeded"):
+        wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=digest)
+
+
+def test_typed_parent_wire_charges_escape_overhead_before_utf8_validation(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    raw = b"s3:\x00\n\xff"
+    digest = hashlib.sha256(raw).hexdigest()
+    monkeypatch.setattr(wire, "MAX_INPUT_BYTES", 10)
+    with pytest.raises(ValueError, match="complete parent Lake input budget exceeded"):
+        wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=digest)
+    monkeypatch.setattr(wire, "MAX_INPUT_BYTES", 11)
+    with pytest.raises(ValueError, match="ordinary parent replay UTF8 string required"):
+        wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=digest)
+
+
 @pytest.mark.parametrize(("selection", "expected_error"), [
     ("current", None),
     ("revoked", "current_trust_principal_revoked"),

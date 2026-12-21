@@ -1945,3 +1945,64 @@ def test_split_manifest_rejects_conflicting_own_membership_views(damage):
                                               "legal_ir_split_manifest": manifest})
     assert result["promotion_allowed"] is False
     assert result["promotion_block_reason"] == "split_guard_blocked"
+
+
+@pytest.mark.parametrize("representation", ["explicit", "legacy_range", "whole_document"])
+def test_source_version_cid_aliases_cannot_cross_protected_splits(representation):
+    from dataclasses import replace
+
+    from multiformats import CID
+
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    version = cid_for_dag_json({"fixture": "fictional-source-version"})
+    alias = CID.decode(version).encode("base58btc")
+    assert version != alias
+    assert CID.decode(version) == CID.decode(alias)
+    training = dict(sample_id="ordinary", text="The registrar authorizes approvals.",
+                    source_document_id=version, span_start=12, span_end=36, statute_family="ordinary")
+    heldout = dict(sample_id="protected", text="Each inspector records an annual visit.",
+                   source_document_id=alias, span_start=20, span_end=48, statute_family="protected")
+    if representation == "whole_document":
+        heldout.pop("span_start")
+        heldout.pop("span_end")
+    config = LegalIREvalSplitConfig(
+        train_ratio=1, validation_ratio=0, canary_ratio=0, holdout_ratio=0,
+        statute_family_ratio=0, jurisdiction_ratio=0, temporal_ratio=0,
+        statute_family_holdout_values=("protected",),
+    )
+    built = build_legal_ir_eval_splits([training, heldout], config)
+    serialized = built.to_dict()
+    for sample, document_id in zip(serialized["examples"], (version, alias), strict=True):
+        assert sample["source_span_identity"]["document_id"] == document_id
+        if representation == "legacy_range":
+            sample.pop("source_span_identity")
+    legacy = LegalIRSplitManifest.from_mapping(serialized)
+    crossed = replace(legacy, assignments={"ordinary": TRAIN_SPLIT, "protected": HOLDOUT_SPLIT})
+    guard = validate_legal_ir_eval_splits(crossed)
+    assert not guard.passed
+    assert any(row.kind == "source_span" for row in guard.violations)
+    with pytest.raises(LegalIRSplitLeakageError):
+        require_training_split(crossed, [{"sample_id": "ordinary"}])
+    assert built.assignments == {"ordinary": STATUTE_FAMILY_SPLIT, "protected": STATUTE_FAMILY_SPLIT}
+
+
+@pytest.mark.parametrize("same_version", [True, False])
+def test_source_version_cid_grouping_retains_disjoint_excerpt_and_version_controls(same_version):
+    from multiformats import CID
+
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    first = cid_for_dag_json({"fixture": "first-fictional-version"})
+    second = first if same_version else cid_for_dag_json({"fixture": "second-fictional-version"})
+    rows = (
+        LegalIRSplitExample.from_sample(dict(sample_id="ordinary", text="Emblems encircle squares.",
+            source_document_id=first, span_start=0, span_end=24)),
+        LegalIRSplitExample.from_sample(dict(sample_id="protected", text="The green cylinder rotates.",
+            source_document_id=CID.decode(second).encode("base58btc"),
+            span_start=24 if same_version else 0, span_end=48)),
+    )
+    manifest = LegalIRSplitManifest(examples=rows, assignments={"ordinary": TRAIN_SPLIT, "protected": HOLDOUT_SPLIT},
+                                   config_digest="fictional")
+    assert validate_legal_ir_eval_splits(manifest).passed
+    assert require_training_split(manifest, [{"sample_id": "ordinary"}]).passed

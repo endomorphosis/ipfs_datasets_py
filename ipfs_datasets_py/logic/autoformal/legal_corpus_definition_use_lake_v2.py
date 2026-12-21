@@ -32,6 +32,7 @@ MAX_FILES = 9
 MAX_EVIDENCE = 256
 _TOOLCHAIN = re.compile(r"leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+")
 _REFUSED = re.compile(r"\b(?:sorry|admit|sorryAx|axiom|unsafe)\b")
+_JSON_ESCAPE_RUN = re.compile(rb"([\x08-\x0a\x0c\x0d\x22\x5c]+)|[\x00-\x07\x0b\x0e-\x1f]+")
 REVIEW_INPUT_FIELDS = {
     "subject",
     "registry",
@@ -802,15 +803,11 @@ class _ParentReplayValueDecoder:
             # JSON ensure_ascii=False retains UTF8 and adds quotes/escapes.
             # Charge that exact expanded cost before slicing or decoding a body.
             self.budget.charge(length + 2)
-            extra = 0
-            for byte in self.view[start:end]:
-                if byte in (34, 92, 8, 9, 10, 12, 13):
-                    extra += 1
-                elif byte < 32:
-                    extra += 5
-                _need(extra <= self.budget.remaining,
-                      "complete parent Lake input budget exceeded")
-            self.budget.charge(extra)
+            # Scan the original bounded bytes without allocating a string or
+            # visiting ordinary UTF-8 bytes in Python.
+            for run in _JSON_ESCAPE_RUN.finditer(self.payload, start, end):
+                width = run.end() - run.start()
+                self.budget.charge(width if run.start(1) >= 0 else 5 * width)
             try:
                 result = self.payload[start:end].decode("utf-8")
             except UnicodeError:
