@@ -19072,3 +19072,13 @@ The canonical round trip now checks the returned text against a deterministic re
 Reviewed V2, V3, and V4 alignment now applies the selected citation-grouping policy to governing definitions outside the embedding lanes. A held-out excerpt from another edition of the same grouped section blocks the training objective. Three authored baseline cases reproduced the leak. The 357 local mask and declaration cases also cover same-section TRAIN data, unrelated held-out sections, and exclusion of unknown or analogical relations from the objective.
 
 The 1,494-case qualification uses authored inputs and local deterministic software paths. Independent statutory review, current native replay, and admitted model and held-out measurements each require their own evidence.
+
+### Bind literal spans, reviewed coordinates, and neighborhood denominators
+
+Literal-span transport requires the unique exact token mention to lie inside the field anchor independently reconstructed from the request. Four authored baseline cases treated the article in “an application” or “a notice” as the actor named “An” or “A”. The corrected transport reports that the mention lies outside the grounded field. Local qualification passed 538 cases, including source anchors, decoder preflight, controlled qualifier parsing, and archived fixed-codec pins.
+
+V2 reviewed consumption now checks a structured split occurrence against its authenticated source revision and character interval. The same check covers an enrolled governing unit omitted from the selected TRAIN rows. Five baseline cases accepted mismatched coordinates. Sixteen V2 and nine corresponding V3 cases passed, including both reviewed operations, exact coordinates, historical receipt replay, and current review at callback exit.
+
+False-neighborhood rates now divide by the directed neighbor pairs whose two semantic classes are known. The ranking still describes the original nearest neighbors. Missing classes produce an unmeasured rate when no pair can be compared. The original denominator diluted labeled disagreements in a mixed population and reported zero for an unmeasured population. The evaluation suite uses authored labeled and unlabeled vectors. The composed local qualification passed 1,204 tests, with 35 numerical runtime cases skipped.
+
+These are local software checks. The Title 10 pilot still awaits independent reviews and a governing-edition decision.

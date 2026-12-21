@@ -688,12 +688,13 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     if target_codec != REVIEWED_TARGET_CODEC:
         global_blockers.append({"reason": "complete_typed_target_codec_required", "offered_codec": target_codec})
     units = {unit["unit_id"]: unit for unit in report["units"]}
+    # Both admission profiles replay the signed declaration and source
+    # occurrence before the split manifest can authorize these rows.
     occurrences = {}
-    if _admission_version == "v3":
-        for unit in admission_copy["preparation"]["declaration"]["units"]:
-            occurrence = unit["occurrence"]
-            occurrences[unit["unit_id"]] = (unit["source_version"]["record_cid"],
-                                           occurrence["start_char"], occurrence["end_char"])
+    for unit in admission_copy["preparation"]["declaration"]["units"]:
+        occurrence = unit["occurrence"]
+        occurrences[unit["unit_id"]] = (unit["source_version"]["record_cid"],
+                                       occurrence["start_char"], occurrence["end_char"])
     admitted_versions = {occurrence[0] for occurrence in occurrences.values()}
     records, identifiers, unit_ids = [], set(), set()
     for index, (row, exposure_row) in enumerate(zip(rows_copy, exposure)):
@@ -726,7 +727,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         example = examples.get(row["id"])
         if example is not None:
             _check_split_example_source(example, row["source_text"], manifest.metadata, reviewed=True)
-            _require(not occurrences or _matches_reviewed_split_occurrence(
+            _require(_matches_reviewed_split_occurrence(
                 example, occurrences[row["unit_id"]], admitted_versions),
                 "split source coordinates differ from reviewed occurrence")
         blockers = []
@@ -755,7 +756,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
                 continue
             for example in linked:
                 _check_split_example_source(example, source_text, manifest.metadata, reviewed=True)
-            if occurrences and not any(_matches_reviewed_split_occurrence(
+            if not any(_matches_reviewed_split_occurrence(
                     example, occurrences[unit_id], admitted_versions) for example in linked):
                 global_blockers.append({"reason": "reviewed_component_source_coordinates_differ_from_split_manifest",
                                         "unit_id": unit_id})

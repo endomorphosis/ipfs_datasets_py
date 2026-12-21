@@ -2011,7 +2011,7 @@ class LatentSpectrumReport:
 
 @dataclass(frozen=True, slots=True)
 class FalseNeighborhoodReport:
-    """Nearest-neighbor mixing that must not be treated as equivalence."""
+    """Nearest-neighbor mixing among directed pairs with two known classes."""
 
     neighbor_k: int
     pair_count: int
@@ -2223,11 +2223,11 @@ def _evaluate_false_neighborhoods(
             unknown.append("false_neighborhoods:insufficient_neighbors")
         query_class = records[index].neighborhood_class
         for _score, other_index in neighbors:
-            pair_count += 1
             other_class = records[other_index].neighborhood_class
             if query_class == "unspecified" or other_class == "unspecified":
                 unknown.append("false_neighborhoods:unspecified_class")
                 continue
+            pair_count += 1
             if other_class != query_class:
                 false_count += 1
     rate = (false_count / pair_count) if pair_count else None

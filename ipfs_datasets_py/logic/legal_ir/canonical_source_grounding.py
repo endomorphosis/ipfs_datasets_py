@@ -341,8 +341,14 @@ def assess_decoder_transport(record, *, decoder_profile, codec_tokens=None, outp
                 if len(locations) != 1:
                     issues.append({"code": "literal_span.atom_absent" if not locations else "literal_span.ambiguous_mention",
                                    "field_path": anchor["field_path"]})
-                else:
-                    spans.append(locations[0])
+                    continue
+                start, end = locations[0]
+                # A unique literal elsewhere cannot express the grounded role.
+                if not anchor["start"] <= start < end <= anchor["end"]:
+                    issues.append({"code": "literal_span.mention_outside_grounded_field",
+                                   "field_path": anchor["field_path"]})
+                    continue
+                spans.append((start, end))
             ordered = sorted(spans)
             if any(left[1] > right[0] for left, right in zip(ordered, ordered[1:], strict=False)):
                 issues.append({"code": "literal_span.overlapping_fields", "field_path": None})

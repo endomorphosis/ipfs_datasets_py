@@ -23,6 +23,35 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metri
 )
 
 
+@pytest.mark.parametrize(("classes", "neighbor_k", "pair_count", "false_count", "rate"), [
+    pytest.param(("", "", ""), 2, 0, 0, None, id="all-unspecified"),
+    pytest.param(("obligation", "permission", ""), 2, 2, 2, 1.0, id="known-disagreement"),
+    pytest.param(("obligation", "obligation", ""), 2, 2, 0, 0.0, id="known-agreement"),
+    pytest.param(("obligation", "permission", ""), 1, 0, 0, None, id="unknown-nearest-neighbor"),
+])
+def test_false_neighborhood_rate_uses_only_comparable_pairs(
+        classes, neighbor_k, pair_count, false_count, rate):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        LatentRepresentationRecord,
+        evaluate_latent_diagnostics,
+    )
+
+    # The third row lies nearest to each of the first two. With k=1, the
+    # unspecified class must remain unknown instead of changing the neighbors.
+    vectors = ((1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
+    records = [
+        LatentRepresentationRecord(sample_id=f"row-{index}", vector=vector, semantic_class=label)
+        for index, (vector, label) in enumerate(zip(vectors, classes, strict=True))
+    ]
+    report = evaluate_latent_diagnostics(records, neighbor_k=neighbor_k)
+    neighborhoods = report.false_neighborhoods
+    assert neighborhoods.false_neighborhood_rate == rate
+    assert neighborhoods.pair_count == pair_count
+    assert neighborhoods.false_neighborhood_count == false_count
+    assert "false_neighborhoods:unspecified_class" in neighborhoods.unknown_denominators
+    assert ("false_neighborhood_rate" in report.metric_vector()) is (rate is not None)
+
+
 def _reference_ir() -> dict:
     return {
         "rules": [

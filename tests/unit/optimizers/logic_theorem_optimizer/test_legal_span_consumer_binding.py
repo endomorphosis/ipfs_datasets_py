@@ -578,7 +578,11 @@ def reviewed_case(monkeypatch, *, operation="training", provenance="fictional_fi
     fake = SimpleNamespace(norm=admission.norm, assess_reviewed_norm_admission_v2=assess,
                            norm_content_adjudication_sha256=admission.norm_content_adjudication_sha256)
     monkeypatch.setattr(owner, "_reviewed_admission_owner", lambda: fake)
-    replay = {"expected_preparation_sha256": "e" * 64,
+    replay = {"preparation": {"declaration": {"units": [{
+                  "unit_id": rows[0]["unit_id"],
+                  "source_version": {"record_cid": "fixture-reviewed-source-version"},
+                  "occurrence": {"start_char": 0, "end_char": len(rows[0]["source_text"])},
+              }]}}, "expected_preparation_sha256": "e" * 64,
               "expected_registry_sha256": "b" * 64, "expected_policy_sha256": "c" * 64,
               "source_inputs": [{"raw_bytes": b"fictional exact UTF8 source\x00"}],
               "relational_inputs": [{"request_raw": b'{"complete":"typed"}'}],
@@ -2841,3 +2845,95 @@ def test_reviewed_consumer_returns_ownership_of_deferred_work_to_caller():
     finally:
         iterator.close()
         future.cancel()
+
+def _v2_manifest_with_occurrence(options, row, identity):
+    from dataclasses import replace
+
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    manifest = replace(original, examples=tuple(
+        replace(example, source_span_key=identity.legacy_key, source_span_identity=identity)
+        if example.sample_id == row["id"] else example
+        for example in original.examples))
+    assert manifest.guard_result().passed
+    wire = manifest.to_dict()
+    options.update(split_manifest=wire, expected_split_manifest_sha256=digest(wire))
+
+
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
+@pytest.mark.parametrize("selection", ("exact", "shifted", "other_version"))
+def test_signed_v2_consumer_binds_structured_split_coordinates(operation, selection):
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as signed_fixture
+
+    fixture = reviewed_public_consumer_case if operation == "training" else reviewed_public_heldout_case
+    _, _, case, rows, options = fixture()
+    signed_fixture.assert_signatures_valid(case)
+    row = rows[-1]
+    units = {unit["unit_id"]: unit for unit in case["preparation"]["declaration"]["units"]}
+    unit = units[row["unit_id"]]
+    version = unit["source_version"]["record_cid"]
+    occurrence = unit["occurrence"]
+    start, end = occurrence["start_char"], occurrence["end_char"]
+    if selection == "other_version":
+        version = next(other["source_version"]["record_cid"] for other in units.values()
+                       if other["source_version"]["record_cid"] != version)
+    elif selection == "shifted":
+        start, end = start + 1, end + 1
+    _v2_manifest_with_occurrence(options, row, splits.LegalIRSourceSpanIdentity(version, start, end))
+
+    def prepare():
+        return owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+
+    if selection != "exact":
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="split source coordinates differ"):
+            prepare()
+        return
+    binding = prepare()
+    receipt = binding.receipt()
+    assert receipt["status"] == "ready"
+    assert receipt["rows"][-1]["occurrence_cid"] == occurrence["record_cid"]
+    assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+    calls = []
+    owner.consume_reviewed_source_span_binding_v2(
+        binding, rows, **reviewed_validation_inputs(options), consumer=calls.append)
+    assert calls == [rows]
+
+
+@pytest.mark.parametrize("offset", (0, 1))
+def test_signed_v2_training_subset_checks_governing_split_coordinates(offset):
+    _, _, case, rows, options = reviewed_public_consumer_case()
+    definition = next(unit for unit in case["preparation"]["declaration"]["units"]
+                      if unit["kind"] == "definition")
+    governing_row = next(row for row in rows if row["unit_id"] == definition["unit_id"])
+    occurrence = definition["occurrence"]
+    identity = splits.LegalIRSourceSpanIdentity(
+        definition["source_version"]["record_cid"],
+        occurrence["start_char"] + offset, occurrence["end_char"] + offset)
+    _v2_manifest_with_occurrence(options, governing_row, identity)
+    selected = [row for row in rows if row["unit_id"] != definition["unit_id"]]
+    assert any(use["definition_unit_id"] == definition["unit_id"]
+               for row in selected for use in row["canonical_ir"]["definition_uses"])
+    exposure = [item for item in options["exposure_records"] if item["id"] != governing_row["id"]]
+    options.update(expected_rows_sha256=digest(selected), exposure_records=exposure,
+                   expected_exposure_sha256=digest(exposure))
+
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v2(selected, **options)
+    calls = []
+
+    def consume():
+        return owner.consume_reviewed_source_span_binding_v2(
+            binding, selected, **reviewed_validation_inputs(options), consumer=calls.append)
+
+    if offset:
+        receipt = binding.receipt()
+        assert receipt["status"] == "blocked"
+        assert receipt["blockers"] == [{
+            "reason": "reviewed_component_source_coordinates_differ_from_split_manifest",
+            "unit_id": definition["unit_id"],
+        }]
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="batch is blocked"):
+            consume()
+        assert calls == []
+    else:
+        assert binding.receipt()["status"] == "ready"
+        consume()
+        assert calls == [selected]

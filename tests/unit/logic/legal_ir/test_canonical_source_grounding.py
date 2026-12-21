@@ -291,6 +291,36 @@ def test_literal_transport_does_not_count_substrings_inside_other_tokens():
     assert result["outcome"] == "transport_compatible" and result["issues"] == []
 
 
+@pytest.mark.parametrize(("name", "object_atom"), [("An", "application"), ("A", "notice")])
+@pytest.mark.parametrize("calendar_grounding", [False, True], ids=["base", "named-calendar"])
+def test_literal_transport_requires_the_exact_mention_in_its_grounded_field(name, object_atom, calendar_grounding):
+    actor = name.lower()
+    vocabulary = CanonicalAtomVocabulary(actors=(actor,), actions=("record",), objects=(object_atom,))
+    source = f"{name} must record {actor} {object_atom}."
+    construct = (
+        subject.construct_named_calendar_grounded_source if calendar_grounding else subject.construct_grounded_source
+    )
+    record = construct(request(source, vocabulary))
+    assert record["outcome"] == "grounded_candidate"
+    assert anchor(record, "/rules/0/actor")["source_text"] == name
+    assert anchor(record, "/rules/0/object")["source_text"] == f"{actor} {object_atom}"
+
+    result = subject.assess_decoder_transport(record, decoder_profile=LITERAL)
+    assert result["outcome"] == "unsupported_transport"
+    assert result["issues"] == [{
+        "code": "literal_span.mention_outside_grounded_field",
+        "field_path": "/rules/0/actor",
+    }]
+    assert subject.validate_decoder_transport(result, record) == result
+    offered = reseal({**result, "outcome": "transport_compatible", "issues": []})
+    with pytest.raises(ValueError, match="transport differs"):
+        subject.validate_decoder_transport(offered, record)
+
+    grounded_proposal = subject.assess_decoder_transport(record, decoder_profile=ANCHORED)
+    assert grounded_proposal["outcome"] == "transport_compatible"
+    assert grounded_proposal["source_fidelity_established"] is False
+
+
 def test_literal_transport_cannot_drop_extra_atoms_or_canonicalize_spaces(vocabulary):
     text = "The assessor must record evidence within 48 hours if emergency and fees paid."
     record = grounded(text, vocabulary)
