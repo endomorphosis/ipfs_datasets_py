@@ -1887,6 +1887,58 @@ The exercise format carries no judgment about actual legal meaning
 or authority to train on statutes.
 
 
+## Check both turns of a printed reference
+
+[TopicRollout.lean](../../lean/IPFSLogic/USCode/TopicRollout.lean) checks
+a sentence and an observed translation in either direction. The scope,
+capitalization and printed style of the title come from the reply.
+If an input uses a substitution, each substituted field must return
+with the expected spelling and order. The `exactTransfer` theorem shows
+that restoration yields the starting reference exactly when the answer
+expresses the reference in the actual prompt.
+
+Use unused names in the Lean package root.
+
+```sh
+lake build IPFSLogic.USCode.TopicRollout
+src='For spare disks, see section 805(q)(9) of Title 18, United States Code.'
+ask='For sale of red pens, see section 109(b)(3) of Title 18, United States Code.'
+reply='point 109 Title 18 comma b 3 | sale of red pens'
+printf '%s\0%s\0%s' lexical encode "$src" > ask.bin
+lake env lean --run Tools/CheckTopicRollouts.lean prompt ask.bin given.bin
+printf '%s' "$ask" | cmp - given.bin
+printf '%s\0%s\0%s\0%s\0%s\0%s\0%s' lexical encode "$src" "$ask" "$reply" "$reply" "$ask" > turns.bin
+lake env lean --run Tools/CheckTopicRollouts.lean check turns.bin readback.bin
+tr '\0' '\n' < readback.bin
+```
+
+These authored replies recover `point 805 Title 18 comma q 9 | spare disks`,
+the source and `faithful`. Changing the first answer to lowercase `title`
+and letting the return trip restore the uppercase spelling still fails
+the intermediate check.
+
+[The command](../../lean/Tools/CheckTopicRollouts.lean) reads nonempty
+UTF-8 fields separated by NUL, without a final separator. The bounds are
+4 MiB, 40,000 input fields and 8 MiB of output in a new file. Each prompt
+takes a method, direction (`encode` from words or `decode` from code)
+and input. A check adds the exact first prompt and reply and the second
+prompt and reply. The second prompt is computed from the restored
+intermediate alone. Use `-` to represent a missing response. Results
+give both restored outputs and a verdict. `blocked` means the first
+turn failed. `partial` means only the first succeeded. `changed` means
+both parsed but a field changed. Both code formats count as equivalent
+only for the same reference.
+
+`literal` makes no replacements. `caption` changes the topic, `path`
+changes the ordered subdivision labels and `together` changes both.
+`lexical` also changes the section identifier. The last four methods
+use a deterministic reader and markers chosen by path depth. Always
+give the unaided baseline and the reader's coverage when reporting
+these diagnostics. A caller must bind actual observations to the
+selected model and inputs separately. Equality of printed references
+does not establish legal effect, destination existence or training
+eligibility.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

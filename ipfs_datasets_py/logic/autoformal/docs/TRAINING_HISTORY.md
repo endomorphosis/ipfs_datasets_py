@@ -1,5 +1,84 @@
 # Training and experiment history
 
+## Reference plans with and without access to parsed fields
+
+Each fictional family shares a caption and section identifier across
+eight scope variants. Training used twelve families, development four
+and the held test fourteen. Both captions and section identifiers are
+disjoint by split. All three widths used seed 1729 on CPU. Each width
+started three GRU attention and copy models at identical parameters
+and took 576 Adam steps per model with matching row orders. The vocabulary
+has 87 entries. Each epoch used all 288 directions and 96 menus in
+six updates. The mean arm takes the elementwise midpoint of the paired
+and compact parameters for inference. It has no separate training.
+
+The baseline uses token reconstruction, alignment and coverage. Support
+adds a weight of 0.1 on the expected reward over each menu, paying for
+either source-matching plan with checked proof evidence. Compact instead
+scales those rewards by both proof and clause byte counts. Both reward
+arms assign zero to a wrong scope or path. The proof bodies belong to
+the checked training menus. No free proof generation or execution on
+test answers is implied.
+
+The 3,456 and 8,352 parameter models each got zero exact forward answers
+on the 32 development examples. That failed the planned stopping rule.
+At 22,752 parameters, compact gave 11 exact forward answers and one full
+round trip across all three starts. We selected that model on development
+and recorded all four arms on the fourteen held families. A full success
+requires fidelity at both steps from the sentence, the short plan and
+the labeled plan. A change of formal spelling is allowed. Each decoder
+saw only the current input, with at most 48 new tokens. The second call
+consumed the actual first output. An incomplete answer receives no credit.
+
+| Arm | Exact forward /112 | Exact inverse /224 | Both forward steps /112 | All three starts /112 |
+| --- | ---: | ---: | ---: | ---: |
+| Paired | 23 | 45 | 7 | 7 |
+| Support | 13 | 57 | 7 | 7 |
+| Compact | 36 | 17 | 4 | 4 |
+| Parameter mean | 24 | 28 | 6 | 6 |
+
+At width 32, the mean conditional proof length on supported training
+choices fell from 37.56 bytes for paired to 28.91 for compact. Mean
+clause length fell from 53.11 to 43.10 bytes. The reverse results above
+show why those improvements alone cannot justify a promotion. One
+support answer reproduced the original words through a wrong intermediate.
+
+A later diagnostic exposed the same test families to a deterministic
+parser. At width 32 the compact model passed all three starts in 41
+cases with a substituted caption, 17 with a substituted path, 92 with
+both and 92 with the section identifier also substituted. Paired also
+reached 92 with both. These runs use the same data after inspection.
+The reader already knows how to round-trip all 112. No learned advantage
+over it was demonstrated.
+
+On release 119-102, the same diagnostic started from 738 earlier selected
+topic references. Of those, 532 passed the deterministic reader. The
+other 206 have no score. With topic, section identifier and path replaced,
+there were only 29 distinct input token sequences and 58 reverse prompts.
+The largest group had 241 occurrences. The model still selected an
+address form and had to reproduce the exact markers. The check restored
+them in Lean, regenerated the return prompts from those first answers
+and compared both steps. The table separates occurrence counts from
+the number of distinct prompts on which all three starts succeeded.
+
+| Arm | Forward /532 | Inverse /1064 | All three /532 | Distinct /29 |
+| --- | ---: | ---: | ---: | ---: |
+| Paired | 528 | 1050 | 518 | 24 |
+| Support | 518 | 1048 | 517 | 23 |
+| Compact | 528 | 1060 | 528 | 26 |
+| Parameter mean | 528 | 1050 | 523 | 25 |
+
+No statutory text was used for training here. These repeated patterns
+measure a component of a reader-assisted translation. The independent
+parser can reconstruct all 532. Interpreting the references, resolving
+their destinations and evaluating independently reviewed passages are
+separate tasks.
+
+The 72 imported Python files for training matched
+[the retained producer](https://github.com/endomorphosis/ipfs_datasets_py/tree/c2ca201d6e5b343762cc7d7835afa378967994a3).
+Later changes to the kernel, source guards and numerical code require
+separate verification. The measured runs use the recorded imports.
+
 ## Construction clauses with two free generation cycles
 
 The [checker](guides/uscode_source_coordinates.md#check-both-turns-of-a-construction-reading)
