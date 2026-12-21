@@ -1,5 +1,19 @@
 # Current handoff
 
+### Refuse copied source across renderer layout changes
+
+Built-in reconstruction refuses a predicted atom that carries the full
+multiword source after whitespace normalization or canonical underscore
+separators. The quoted renderer also refuses complete source carried across
+adjacent atoms in one qualifier list. Quoted underscores still round-trip
+as literal characters. Forward IR scoring and selected-row counts remain
+available for the refused rendering.
+
+All 338 local owning cases passed. The suite includes a quoted qualifier
+sequence that reconstructs the source only after whitespace normalization,
+an ordinary structured quoted-prose control, and canonical and quoted
+single-atom controls. These are deterministic software fixtures.
+
 ## Lean library workspace
 
 The [whole-library audit](guides/uscode_source_coordinates.md#check-the-entire-lean-library-locally)
