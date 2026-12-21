@@ -1,5 +1,19 @@
 # Current handoff
 
+### Recheck wrapped Hammer proof feedback against current trust
+
+A current Hammer executor whose public call selects its own inputs now
+executes fresh for each replay. The replayer avoids reading or writing a
+cache entry when it cannot bind the override's selected trust root and
+premises before the lookup. The exact current adapter retains its bound
+cache, and standalone generic executors retain their existing cache
+contract. Historical entries stay intact.
+
+Two fictional regressions reproduced stale feedback following a trust-root
+change. All 270 local replay tests passed with the fix, including restored
+trust and retained-cache controls. No solver, Lean, or model execution was
+part of this qualification.
+
 ### Recheck signed context evidence and separate oracle directions
 
 A signed graph review now rechecks every cited context artifact that is

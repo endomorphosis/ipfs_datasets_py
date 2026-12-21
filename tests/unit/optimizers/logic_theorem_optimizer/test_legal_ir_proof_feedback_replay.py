@@ -1778,6 +1778,53 @@ def test_current_replay_cache_binds_the_selected_trust_root(tmp_path):
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("prior_generic_cache", [False, True], ids=["fresh", "retained-cache"])
+def test_wrapped_current_executor_rechecks_selected_trust_on_each_replay(tmp_path, prior_generic_cache):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    [candidate] = inventory.obligations
+    state_dir = tmp_path / "state"
+    policy = _policy()
+    calls = []
+    retained = {}
+    if prior_generic_cache:
+        previous = HistoricalHammerProofFeedbackReplay(_fresh, state_dir=state_dir, policy=policy)
+        [archived] = previous.run([cycles]).outcomes
+        assert archived.trusted_feedback_emitted
+        path = previous.cache.path_for(archived.execution_key)
+        retained[path] = path.read_bytes()
+
+    class ObservedCurrentExecutor(CurrentLegalIRHammerExecutor):
+        def __call__(self, obligation, context):
+            calls.append(self.trust_root_id)
+            return super().__call__(obligation, context)
+
+    def route(obligation, goal, premises, *, sample_or_document):
+        return _fixture_verified_route(candidate)
+
+    executor = ObservedCurrentExecutor(SimpleNamespace(route=route), trust_root_id="production-root-v3")
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=state_dir, policy=policy)
+    [first] = replay.run([cycles]).outcomes
+    assert first.trusted_feedback_emitted
+    executor.trust_root_id = "unselected-root"
+    after_change = replay.run([cycles])
+    [current] = after_change.outcomes
+    assert current.failure_class is ReplayFailureClass.TRUST_ROOT_REJECTED
+    assert not after_change.feedback_replay.records
+    assert not first.cache_hit and not current.cache_hit
+
+    executor.trust_root_id = "production-root-v3"
+    [restored] = replay.run([cycles]).outcomes
+    assert not restored.cache_hit and restored.trusted_feedback_emitted
+    assert calls == ["production-root-v3", "unselected-root", "production-root-v3"]
+    assert {path: path.read_bytes() for path in replay.cache.entries.glob("*.json")} == retained
+
+
 @pytest.mark.parametrize("style", ["string", "mapping"])
 def test_current_replay_cache_keeps_supported_premise_inputs(tmp_path, style):
     from types import SimpleNamespace

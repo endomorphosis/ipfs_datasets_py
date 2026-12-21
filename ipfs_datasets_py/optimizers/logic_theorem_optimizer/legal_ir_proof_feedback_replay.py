@@ -1873,12 +1873,17 @@ class HistoricalHammerProofFeedbackReplay:
         try:
             context = self._context(candidate, execution_key)
             inputs = None
-            if (isinstance(self.executor, CurrentLegalIRHammerExecutor)
-                    and type(self.executor).__call__ is CurrentLegalIRHammerExecutor.__call__):
+            current_adapter = isinstance(self.executor, CurrentLegalIRHammerExecutor)
+            bound_dispatch = (current_adapter
+                              and type(self.executor).__call__ is CurrentLegalIRHammerExecutor.__call__)
+            # An override selects its inputs inside its own call. A cache
+            # lookup before that call cannot bind the same current selection.
+            cacheable = not current_adapter or bound_dispatch
+            if bound_dispatch:
                 inputs = self.executor._select_inputs(candidate._checked_copy(), context)
                 execution_key = self._execution_key(candidate, inputs)
                 context = self._context(candidate, execution_key)
-            cached = self.cache.get(execution_key)
+            cached = self.cache.get(execution_key) if cacheable else None
             if cached is not None and (
                 _classify_result(cached, candidate=candidate, context=context) in _RETRYABLE_INTERRUPTION_CLASSES
             ):
@@ -1894,7 +1899,8 @@ class HistoricalHammerProofFeedbackReplay:
             self._check_current_source(candidate, inputs)
             outcome = self._outcome(candidate, execution_key, result, cache_hit=False)
             if (
-                outcome.failure_class not in _RETRYABLE_INTERRUPTION_CLASSES
+                cacheable
+                and outcome.failure_class not in _RETRYABLE_INTERRUPTION_CLASSES
                 and _receipt_binding_failure(result, candidate=candidate, context=context) is None
             ):
                 # Retain negative evidence only for the selected replay.
