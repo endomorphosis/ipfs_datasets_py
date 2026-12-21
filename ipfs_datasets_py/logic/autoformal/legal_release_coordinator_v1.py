@@ -1086,7 +1086,9 @@ def _validate_uscode_release_byte_closure(request_raw: bytes, *, expected_reques
               "signed source history requires source-only physical V4 replay")
     _need(type(_physical_preparation_only) is bool and (not _physical_preparation_only
         or (source_bound and _captured_native_context is None and _retained_paired_cache_files is None
-            and _opening_reuse is None)), "physical preparation requires live source-only replay")
+            and (_opening_reuse is None
+                 or type(_opening_reuse) is _physical_source_bindings._BoundSourceOpeningReuse))),
+        "physical preparation requires live source-only replay")
     if _grouped_corpus_scope is not None:
         _need(type(_grouped_corpus_scope) is str and _grouped_corpus_scope in ("live", "retained")
               and source_bound and not _physical_preparation_only
@@ -1699,7 +1701,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
               and reviewed_version == 4 and direct and _bound_source_options is not None
               and original_parent_handle is None and not replay_retained_artifacts
               and _retained_paired_cache_files is None and not _include_verified_corpus_row_bindings
-              and _observe_checked_context is None and _observe_law_viewer is None,
+              and _observe_checked_context is None and _observe_law_viewer is None and _opening_reuse is None,
               "one internal live source-bound V4 realization report observer required")
     has_observer = (_observe_checked_context is not None or _observe_law_viewer is not None
                     or _observe_realization_report is not None)
@@ -1976,7 +1978,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             _need(_observe_checked_context is None and _observe_law_viewer is None
                   and not replay_retained_artifacts, "physical preparation requires its own source-only observer")
             join_transport["_physical_preparation_only"] = True
-        if _opening_reuse is not None:
+            # Keep only the verified opening between these two byte-core passes.
+            # Each pass still rechecks live source and current trust.
+            join_transport["_opening_reuse"] = _physical_source_openings()
+        elif _opening_reuse is not None:
             join_transport["_opening_reuse"] = _opening_reuse
 
     def core_replay(capture=None):

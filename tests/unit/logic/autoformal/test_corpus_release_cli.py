@@ -6342,6 +6342,7 @@ def test_source_bound_realization_constructs_project_inside_one_fresh_physical_s
         source_bound_physical_context_packet):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_norm_definition_adapter as graphs,
+        corpus_source_bindings as sources,
         legal_corpus_shared_lake as shared,
         legal_release_coordinator_v1 as release,
     )
@@ -6352,7 +6353,9 @@ def test_source_bound_realization_constructs_project_inside_one_fresh_physical_s
     core = release._validate_uscode_release_byte_closure.__code__
     graph = graphs.validate_reviewed_source_bound_norm_graph_v4.__code__
     project = shared._reviewed_definition_realization_project.__code__
+    source_lookup = sources._BoundSourceOpeningReuse.get.__code__
     scopes, trace, core_digests, projects = {}, [], [], []
+    openings = []
     physical_count = 0
 
     def enclosing_scope(frame, target):
@@ -6384,6 +6387,11 @@ def test_source_bound_realization_constructs_project_inside_one_fresh_physical_s
     def returned(code, _offset, value):
         frame = sys._getframe(1)
         assert frame.f_code is code
+        if code is source_lookup:
+            if enclosing_scope(frame, core) is not None:
+                openings.append((len(core_digests), frame.f_locals["self"],
+                    frame.f_locals["commitment"], value is not None))
+            return
         if code is physical:
             assert value["local_source_cache_entity_bindings_verified"] is True
             assert value["independent_reviewed_crosswalk_verified"] is True
@@ -6413,10 +6421,11 @@ def test_source_bound_realization_constructs_project_inside_one_fresh_physical_s
         monitor.register_callback(tool, return_event, returned)
         for code in (physical, core, project):
             monitor.set_local_events(tool, code, start_event | return_event)
-        monitor.set_local_events(tool, graph, return_event)
+        for code in (graph, source_lookup):
+            monitor.set_local_events(tool, code, return_event)
         result = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*operands, **options)
     finally:
-        for code in (physical, core, graph, project):
+        for code in (physical, core, graph, project, source_lookup):
             monitor.set_local_events(tool, code, 0)
         monitor.register_callback(tool, start_event, None)
         monitor.register_callback(tool, return_event, None)
@@ -6432,6 +6441,11 @@ def test_source_bound_realization_constructs_project_inside_one_fresh_physical_s
         ("physical finish", 1),
     ], trace
     assert len(core_digests) == 2 and core_digests[0] == core_digests[1]
+    assert openings, "held byte cores did not consult the existing source-opening owner"
+    retained = openings[0][1]
+    assert all(owner is retained and key == options["expected_bound_component_inputs_sha256"]
+               for _, owner, key, _ in openings)
+    assert {(traversal, hit) for traversal, _, _, hit in openings} == {(0, False), (1, True)}
 
 
 def test_source_bound_realization_refuses_equal_bytes_replacement_during_project(tmp_path):

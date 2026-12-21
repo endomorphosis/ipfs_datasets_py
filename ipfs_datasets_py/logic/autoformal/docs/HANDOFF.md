@@ -1,5 +1,11 @@
 # Current handoff
 
+### Reuse the verified opening within held physical realization
+
+The opening and closing byte-level replays in one held physical realization share the existing bounded source-opening owner. Both passes still check the held files and current trust. Independent upstream graph validation and project construction stay between the passes.
+
+The local regression observes an opening miss and a closing hit with the same owner. It checks both replay digests and the order of the independent checks. The same suite verifies refusal of equal-byte file replacement and exercises three held-out consumer controls.
+
 ### Governing definition editions and round-trip facet coverage
 
 Reviewed V2 and V3 admission now refuse a governing U.S. Code definition when its explicit provision year conflicts with the reviewed source year. The local fictional cases cover matching and conflicting years, unqualified identifiers, and opaque edition labels. The Title 10 release still requires independent review and a governing-edition decision.
