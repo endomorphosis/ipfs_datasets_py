@@ -4211,7 +4211,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 4923 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5055 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4593,7 +4593,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == set(files) | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 4923
+    assert len(verified) == len(set(verified)) >= 5055
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5399,3 +5399,51 @@ def test_lean_logic_library_separates_cited_conditions_and_scope():
     assert controls.count("#print axioms IPFSLogic.Tests.CitationCases.textSitesAndFormula") == 1
     assert "answer [ref] [entry,entry] == .multiple dst dst []" in controls
     assert "answer [ref,ref] [entry] == .unsupported" in controls
+
+
+def test_lean_logic_library_connects_written_periods_to_qualified_rules():
+    """Check packaging, source and axiom coverage. Lean executes the test cases."""
+    import re
+    import tomllib
+
+    root = Path(gate.__file__).parent / "lean"
+    data = gate.lean_logic_sources()
+    imports = data["IPFSLogic.lean"].splitlines()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 18, 0)
+    tests = data["Tests/Axioms.lean"]
+    audit = [key for _, page in _library_audit_parts(tests) for key in page]
+    assert len(audit) == len(set(audit))
+    clients = {
+        "USCode.Cardinals": {"matched", "range", "compound"},
+        "USCode.WordDurations": {"independent", "no_automatic_clock", "same_terms", "chosen"},
+        "Constitution.ClockBindings": {"recovery", "repeated", "measured", "calendar_agreement"},
+        "ProbeFocus": {"exact_focus", "replace_at", "complete_evaluation", "classified_at", "action_report"},
+        "Constitution.DurationIndex": {"numeric", "no_hidden_comparison", "restored", "program", "cognitive_agreement"},
+        "Constitution.DurationTable": {"occurrences", "edges", "non_numeric", "no_repeated_edge"},
+    }
+    for suffix, expected in clients.items():
+        ns = f"IPFSLogic.{suffix}"
+        path = ns.replace(".", "/") + ".lean"
+        assert imports.count(f"import {ns}") == 1
+        src = data[path]
+        assert (root / path).read_bytes() == src.encode()
+        theorems = re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE)
+        assert expected <= set(theorems)
+        assert all(f"{ns}.{name}" in audit for name in theorems)
+    for file, required in (
+        ("Written", {"two_spellings", "wrong_calendar", "different_unit", "lost_scale", "duplicate"}),
+        ("Focus", {"first_site", "second_site", "path_not_default", "negative", "dual_term", "separate_days"}),
+    ):
+        source = (root / f"Tests/{file}.lean").read_text(encoding="utf-8")
+        declared = re.findall(r"^theorem ([\w.]+)", source, re.MULTILINE)
+        reports = re.findall(r"^#print axioms ([\w.]+)$", source, re.MULTILINE)
+        assert required <= set(declared)
+        assert reports == [f"IPFSLogic.Tests.{file}.{item}" for item in declared]
+    for name, module in (
+        ("InspectWritten", "USCode.WordDurations"),
+        ("BindWritten", "Constitution.DurationTable"),
+    ):
+        src = (root / f"Tools/{name}.lean").read_text(encoding="utf-8")
+        assert f"import IPFSLogic.{module}" in src.splitlines()
+        assert src.count("def main ") == 1

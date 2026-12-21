@@ -1,5 +1,11 @@
 # Current handoff
 
+### Keep the exact occurrence when matching time periods
+
+[Trace a written duration into a proposed rule](guides/uscode_source_coordinates.md#trace-a-written-duration-into-a-proposed-rule) explains IPFSLogic 0.18. Start from the Archives paragraph address, verify the source bytes, and retain the position of the specific occurrence and the rule branch. The measured subset has 27 time expressions in 19 paragraphs. They link to 29 proposed rule locations. The six links to names need further interpretation. Counts include historical wording.
+
+Use the current source grouping for new experiments. Existing checkpoint and proof evidence keep their original split identities. The updated content pins for source inventory, cache intake and candidate crosswalk cover the change to grouping alternate source document identifiers.
+
 ### Require independent process evidence and screen complete held-out locators
 
 Complete reviewed V2 and V3 admission now treats a prior signed claim as

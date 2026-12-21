@@ -1,5 +1,35 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Trace a written duration into a proposed rule
+
+A written number can describe an age, a term, a deadline or a limit. IPFSLogic 0.18 separates recovering the spelling from assigning a rule to that occurrence. For example, [Amendment XXV, Section 4](https://www.archives.gov/founding-docs/amendments-11-27) gives two instances of the same 21-day wording. The proposed rule at byte 744 of the second displayed paragraph of that section refers to receipt. The one at byte 851 refers to required assembly. The two variables can have different values at the same instant.
+
+### Check an occurrence
+
+1. Use the recorded Archives display from the [original text](https://www.archives.gov/founding-docs/constitution-transcript), [Bill of Rights](https://www.archives.gov/founding-docs/bill-of-rights-transcript) and [later amendments](https://www.archives.gov/founding-docs/amendments-11-27). Keep all 139 paragraph addresses. There are 135 distinct texts. Four positions would be lost by deduplicating on content alone.
+2. Check each paragraph digest over the exact UTF-8 bytes before passing the externally verified source table to Lean. An interval uses zero-based bytes with the end excluded. The table alternates digest and paragraph, separated by NUL bytes, with no final separator. Its recorded SHA256 is `9de816bf5217556e7f46e143d47ae897875bf78f93ac60fb6337be07c3888053`.
+3. Supply the paragraphs alone to `Tools/InspectWritten.lean` in the same order, one final NUL per row. Use separate jobs for the inverse and the synthetic clock check. Each receives only the WQ1 file. A blank record means no expression was marked. The decoder must retain that blank position.
+4. Use `Tools/BindWritten.lean` to join both sides to the existing proposed rules. It requires the exact occurrence, bearer, force, side, branch and condition. It checks the formal and controlled-language inverses. Negative controls change the label, source position, path, rule ordinal, bearer, passage, digest and measurement unit or predicate name.
+
+After building the library in a local validation workspace, use fresh output names for each invocation.
+
+```sh
+lake env lean --run Tools/InspectWritten.lean encode text.bin periods.bin
+lake env lean --run Tools/InspectWritten.lean decode periods.bin recovered.bin
+lake env lean --run Tools/InspectWritten.lean probe periods.bin clocks.bin
+lake env lean --run Tools/BindWritten.lean addressed.bin periods.bin links.tsv
+```
+
+A link record identifies its one-based row number, digest, time expression, interval and one-based rule ordinal. The next fields specify the condition or content, the path to the probe, the probe itself and three synthetic observations. Path letters `l` and `r` select children of conjunction. Letters `a` and `b` select children of disjunction. The letter `n` passes through negation. An empty path names the entire single-probe expression. A second copy of the same limit in the tree has a different path. The last five fields reproduce the complete rule tape and controlled prose.
+
+### Interpret the checks
+
+The 27 occurrences occupy 489 bytes. The inverse recovered 8,172 bytes over the 19 marked paragraphs, including 7,683 bytes of intervening text. The other 120 paragraphs remain unmarked by this grammar. The 29 links consist of 23 measured comparisons and six named predicates. The arithmetic for a named predicate stays open. Preserving a spelling is insufficient to prove an interpretation.
+
+The Datalog checks supply yes, no or unknown for the selected probe while leaving other probes unknown. They compare the result of the complete condition with evaluation inside its retained context. The action invariant applies to solver steps. Actual legal time needs an event, a direction, a boundary convention and an applicable clock. The explicit Sunday exception has no generic clock. The cognitive and temporal translations require their stated model correspondence. No link determines present applicability.
+
+For the Code, keep the [GraphRAG source](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) separate from the Archives register. Keep the edition and address when checking a Code occurrence. The separate historical modal comparison uses digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` for its original fixtures. The written-number results above concern the constitutional text only.
+
 ## Restore a reference and check a deadline
 
 Start with the [frozen GraphRAG release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) and its [House XML counterpart](https://uscode.house.gov/download/119-102.html). Keep the edition, entry, source member and ordinal together. These identifiers protect different parts of the evidence. A reference can be visible in XML and missing in the indexed text.

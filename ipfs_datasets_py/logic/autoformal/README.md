@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Trace a written duration into a proposed rule](docs/guides/uscode_source_coordinates.md#trace-a-written-duration-into-a-proposed-rule). IPFSLogic 0.18 preserves the exact spelling and identifies each selected condition in its full rule.
+
 [Restore a reference and check a deadline](docs/guides/uscode_source_coordinates.md#restore-a-reference-and-check-a-deadline). IPFSLogic 0.17 preserves both displays of a citation, tests competing Senate readings and compares conditional time windows.
 
 [Reconstruct a clause in Lean](docs/guides/uscode_source_coordinates.md#reconstruct-a-clause-in-lean). IPFSLogic 0.16 preserves alternatives, tests the inverse text and tracks proof and clause costs. Keep applicability, meaning and legal review explicit.
