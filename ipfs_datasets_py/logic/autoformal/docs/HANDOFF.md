@@ -1,5 +1,16 @@
 # Current handoff
 
+## Check event quantifier scope in the fictional permission
+
+The existing installed-Lean fixture holds the actors, modality, argument
+roles and governing-definition premise fixed. It changes only the selected
+event binder from universal to existential. The original permission is
+denied in the fixed interpretation. The changed expression holds with a
+specific event witness. Lean checked the conjunction and reported an empty
+axiom dependency list for the new theorem.
+
+This is a semantic mutation of the signed-fictional test case. Independent
+statutory meaning and governing-edition reviews remain pending.
 ### Recheck upstream revision at downstream admission — 2026-12-21
 
 A bound-component caller can set `require_current_source_revision` when the retained upstream revision must remain current at the downstream assessment time. The source owner reuses the existing revision eligibility check under the original pinned review inputs. The returned component identity and bound input digest commit to the strict selection. The current source-binding trust check continues to apply when selected. Existing callers keep their separate review cutoffs.

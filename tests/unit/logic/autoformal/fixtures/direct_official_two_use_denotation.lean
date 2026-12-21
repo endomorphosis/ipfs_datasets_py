@@ -235,6 +235,45 @@ theorem permission_swapped_roles_denied :
       (fun role _ => Nat.beq role.utf8ByteSize 10)) tuple.1
   exact Bool.noConfusion bits
 
+-- Change only the event quantifier in the selected permission AST.
+private def mapPermissionUniversal (ast : MixedNorm.MixedFormula)
+    (update : String → String → MixedNorm.CountedSort → MixedNorm.MixedFormula → MixedNorm.MixedFormula) :
+    MixedNorm.MixedFormula :=
+  MixedNorm.MixedFormula.casesOn ast
+    (fun _ _ _ => ast) (fun _ _ _ => ast) (fun _ _ => ast)
+    (fun _ _ _ => ast) (fun _ _ _ => ast) (fun _ _ _ => ast) (fun _ _ _ => ast)
+    update (fun _ _ _ _ => ast) (fun _ _ _ _ => ast)
+
+private def beneathObjectUniversal (ast : MixedNorm.MixedFormula)
+    (update : MixedNorm.MixedFormula → MixedNorm.MixedFormula) : MixedNorm.MixedFormula :=
+  mapPermissionUniversal ast fun id name sort body =>
+    MixedNorm.CountedSort.casesOn sort (.universal id name .object (update body)) ast ast
+
+private noncomputable def permissionEventExistentialAst : MixedNorm.MixedFormula :=
+  beneathObjectUniversal SelectedPermission.typedMixedAst fun supervised =>
+    beneathObjectUniversal supervised fun events =>
+      mapPermissionUniversal events fun id name sort body =>
+        MixedNorm.CountedSort.casesOn sort events (.existential id name .event body) events
+
+theorem permission_event_quantifier_changes_denotation :
+    MixedNorm.mixedRoleDenote permissionMixedBase (permissionAtoms false)
+      SelectedPermission.mixedArgumentRoles permissionEventExistentialAst
+      MixedNorm.emptyCountedEnvironment 1 ∧ ¬ permissionSourceAtOne false := by
+  refine ⟨?_, permission_source_denied⟩
+  change ∀ officer supervisor : Bool, ∃ event : Bool, ∀ moment : Bool,
+    ((officer = true ∧ (1 : Nat) = 1) ∧ (supervisor = true ∧ (1 : Nat) = 1)) →
+    "deontic:P" = "deontic:P" ∧
+      permissionTupleAllowed false ["officer", "supervisor", "event", "moment"]
+        officer supervisor event moment 1
+  intro officer supervisor
+  refine ⟨false, ?_⟩
+  intro moment covered
+  exact ⟨rfl, rfl, covered.1.1, covered.2.1, rfl, Or.inr (Or.inl rfl)⟩
+
+/-- info: 'FictionalTwoUseConcrete.permission_event_quantifier_changes_denotation' does not depend on any axioms -/
+#guard_msgs in
+#print axioms permission_event_quantifier_changes_denotation
+
 #print axioms permission_definition_at_one
 #print axioms permission_concrete_expansion
 #print axioms permission_source_positive
