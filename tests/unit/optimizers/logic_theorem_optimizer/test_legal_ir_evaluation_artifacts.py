@@ -4834,7 +4834,9 @@ def test_reviewed_saved_llama_retention_reports_observed_row_phases(reviewed_sou
     artifact = reviewed_source_contrast_controls["incomplete"]
     offered, call = _profile_saved_llama_row_phases(artifact)
     baseline = _recommit_profiled_retention(artifact, offered)
-    assert "row_phase_observations" not in _compare_reviewed_retention(baseline, baseline)
+    legacy = _compare_reviewed_retention(baseline, baseline)
+    assert "row_phase_observations" not in legacy
+    assert "prefill_token_observations" not in legacy
 
     progress = _add_saved_llama_row_phases(call)
     if phase is not None:
@@ -4854,6 +4856,14 @@ def test_reviewed_saved_llama_retention_reports_observed_row_phases(reviewed_sou
     assert report["row_phase_observations"] == {
         "scope": "saved_bounded_prefill_row_progress", "denominator": 3,
         "before": None, "after": progress,
+    }
+    expected_prompt = 8358 + progress["rows"][1]["prompt_tokens"]
+    expected_missing = 339 if phase == "prefill" else 0
+    assert report["prefill_token_observations"] == {
+        "scope": "saved_bounded_prefill_positions", "denominator": 3,
+        "before": {"trace_row_count": 0, "prompt_token_count": None, "prefill_token_count": None},
+        "after": {"trace_row_count": 3, "prompt_token_count": expected_prompt,
+                  "prefill_token_count": expected_prompt - expected_missing},
     }
     assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False
     assert report["after_outcome_counts"]["incomplete"] == 1
@@ -4881,6 +4891,11 @@ def test_reviewed_saved_llama_token_comparison_reports_row_phases(reviewed_sourc
     assert report["row_phase_observations"] == {
         "scope": "saved_bounded_prefill_row_progress", "denominator": 3,
         "baseline": None, label: progress,
+    }
+    assert report["prefill_token_observations"] == {
+        "scope": "saved_bounded_prefill_positions", "denominator": 3,
+        "baseline": {"trace_row_count": 0, "prompt_token_count": None, "prefill_token_count": None},
+        label: {"trace_row_count": 3, "prompt_token_count": 12537, "prefill_token_count": 12537},
     }
     assert report["semantic_scoring_performed"] is False
 

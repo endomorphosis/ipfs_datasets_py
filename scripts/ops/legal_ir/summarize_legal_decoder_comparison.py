@@ -309,6 +309,21 @@ def validate_ir(value):
     return rule
 
 
+def _summarize_abstentions(rows):
+    reasons = Counter()
+    without_reason = 0
+    for row in rows:
+        if row["status"] == "abstained":
+            reason = row.get("reason")
+            if isinstance(reason, str) and reason:
+                reasons[reason] += 1
+            else:
+                without_reason += 1
+    return {"abstention_reasons": dict(reasons),
+            "incomplete_generation_count": reasons["generation_length_limit"],
+            "abstained_without_reason": without_reason}
+
+
 def summarize_rows(rows):
     counts = Counter()
     facets = Counter({key: 0 for key in FACETS})
@@ -324,6 +339,7 @@ def summarize_rows(rows):
                 qualifiers[field][direction + "_rows"] += bool(atoms)
     return {"count": len(rows), "exact": counts["exact"], "decoded": counts["decoded"],
             "abstained": counts["abstained"], "exact_fraction": counts["exact"] / len(rows) if rows else None,
+            **_summarize_abstentions(rows),
             "facet_correct": dict(facets), "qualifier_errors_on_decoded_outputs":
                 {field: dict(counts) for field, counts in qualifiers.items()}}
 
@@ -456,7 +472,7 @@ def _replay_visible_panel(directory, name, panel, rows, checkpoint_sha256, recor
     metrics = {key: value for key, value in replay.items() if key != "rows"}
     require(digest(recorded_metrics) == digest(metrics), "panel summary differs from replay: " + label)
     _record_panel_latent_inputs(predictions, shared_projected_inputs, panel)
-    return metrics
+    return {**metrics, **_summarize_abstentions(replay["rows"])}
 
 
 def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpoint_sha256, recorded_summary,
@@ -501,6 +517,7 @@ def _challenge_metrics(directory, name, filename, challenge, targets, *, checkpo
             errors[field] = {"dropped": list(missing.elements()), "extra": list(extra.elements())}
         rows.append({"id": source["id"], "family_group": source["family_group"],
             "actor_action_group": source["actor_action_group"], "status": status, "exact": exact,
+            "reason": prediction.get("reason") if status == "abstained" else None,
             "facets": facets, "qualifier_errors": errors,
             "candidate_sha256": digest(canonical) if canonical is not None else None})
     require(expected_latent_digests is None or latent_digests == expected_latent_digests,
@@ -811,6 +828,7 @@ def summarize(directory, *, corpus_path=None, target_path=None, expected_summary
             "latent_input_scope": "published Legal384 learned projection includes source parser features; raw-embedding and unprojected-latent interventions occur at inference only",
             "intervention_scope": "substituting a differently distributed vector at inference measures sensitivity; it does not isolate the training benefit of learned projection or parser features",
             "qualifier_error_scope": "exact string-multiset differences on decoded single rules; abstentions reported separately; no semantic equivalence inference",
+            "incomplete_generation_scope": "generation length limit reasons are counted within abstentions and the full scheduled denominator",
             "uncertainty_scope": "descriptive paired seed and group counts; minimal pairs and actor/action groups are correlated; no independent-row significance claim",
             "checkpoint_selection": "all predeclared branches reported; no winner promoted"},
         "training_executed": False, "admitted": False, "qualified": False,

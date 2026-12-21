@@ -159,6 +159,7 @@ def score(sources, predictions, labels):
 
 
 def occurrence_diagnostics(sources, predictions, labels, *, require_query_invariance=False):
+    """Measure the largest logit difference between queries on the same source."""
     groups = defaultdict(list)
     for source, raw, target, result in joined(sources, predictions, labels):
         groups[source['source_sha256']].append((source, raw, target, result))
@@ -166,8 +167,8 @@ def occurrence_diagnostics(sources, predictions, labels, *, require_query_invari
     for source_sha, group in sorted(groups.items()):
         if len(group) < 2:
             continue
-        baseline = group[0][1]['logits']
-        difference = max(abs(v-baseline[i]) for _, raw, _, _ in group for i, v in enumerate(raw['logits']))
+        logits = [raw['logits'] for _, raw, _, _ in group]
+        difference = max(max(column) - min(column) for column in zip(*logits, strict=True))
         if require_query_invariance:
             require(difference <= 1e-6, 'query-agnostic baseline changed for the same source')
         labels_differ = len({item[2] for item in group}) > 1

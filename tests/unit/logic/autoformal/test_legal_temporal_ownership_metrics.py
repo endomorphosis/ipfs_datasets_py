@@ -1,6 +1,7 @@
 """Independent known-distribution and source-inventory scoring checks."""
 from copy import deepcopy
 import hashlib
+from itertools import permutations
 import math
 
 import pytest
@@ -125,6 +126,39 @@ def test_same_source_two_occurrences_require_query_sensitivity_for_two_correct_t
     assert result['all_types_correct_groups'] == result['distinct_predicted_type_groups'] == 1
     with pytest.raises(ValueError, match='query-agnostic'):
         metric.occurrence_diagnostics(sources, occurrence, labels, require_query_invariance=True)
+
+
+def three_same_source_predictions(offsets):
+    text = 'Fictional registry shall file within 14 days, report within 14 days, and archive within 14 days.'
+    starts = (text.index('within 14 days'), text.index('within 14 days', text.index('report')),
+              text.rindex('within 14 days'))
+    sources = [query(index, text, start) for index, start in enumerate(starts)]
+    predictions = [prediction(source) for source in sources]
+    for row, offset in zip(predictions, offsets, strict=True):
+        row['logits'][2] = offset
+        row['probabilities'] = metric.softmax(row['logits'])
+        row['confidence'] = row['probabilities'][0]
+    return sources, predictions, {source['id']: 'norm' for source in sources}
+
+
+def test_same_source_spread_counts_both_extremes_with_middle_query_first():
+    sources, predictions, labels = three_same_source_predictions((0, .75e-6, 1.5e-6))
+    result = metric.occurrence_diagnostics([sources[1], sources[0], sources[2]], predictions, labels)
+    assert result['groups'][0]['max_absolute_logit_difference'] == pytest.approx(1.5e-6)
+
+
+@pytest.mark.parametrize('maximum, invariant', [(1e-6, True), (1.5e-6, False)])
+def test_same_source_invariance_agrees_across_replay_order(maximum, invariant):
+    sources, predictions, labels = three_same_source_predictions((0, maximum / 2, maximum))
+    for ordering in permutations(sources):
+        if invariant:
+            result = metric.occurrence_diagnostics(list(ordering), predictions, labels,
+                                                   require_query_invariance=True)
+            assert result['groups'][0]['max_absolute_logit_difference'] == pytest.approx(maximum)
+        else:
+            with pytest.raises(ValueError, match='query-agnostic baseline changed for the same source'):
+                metric.occurrence_diagnostics(list(ordering), predictions, labels,
+                                              require_query_invariance=True)
 
 
 def test_high_logit_magnitude_has_stable_nll_without_probability_log_zero():

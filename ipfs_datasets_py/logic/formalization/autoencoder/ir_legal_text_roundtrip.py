@@ -1033,41 +1033,54 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
     from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, evaluate_civil_deadline
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import EffectiveFrom, EffectiveThrough, NormV2
 
-    def due_dates_by_statement(ir):
+    def declarations_by_statement(ir):
         result = []
         for statement_index, statement in enumerate(ir.statements):
             if type(statement) is not NormV2:
                 continue
-            deadlines = tuple(item for item in statement.temporal if type(item) is TemporalDeadline)
-            if not deadlines:
+            # Effective-date bounds have a separate comparison. Keep each
+            # deadline's ordered position among the other temporal clauses.
+            temporal = tuple(item for item in statement.temporal
+                             if type(item) not in (EffectiveFrom, EffectiveThrough))
+            if not any(type(item) is TemporalDeadline for item in temporal):
                 continue
-            # Attachment follows the ordered norm and its unevaluated clauses.
-            # Explicit validity dates have their own independent comparison.
-            remaining = tuple(item for item in statement.temporal
-                              if type(item) not in (TemporalDeadline, EffectiveFrom, EffectiveThrough))
+            remaining = tuple(item for item in temporal if type(item) is not TemporalDeadline)
             attachment = replace(statement, temporal=remaining)
-            for deadline in deadlines:
-                _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
-                trigger = anchors[deadline.anchor]
-                cutoff_deadline = deadline
-                if (not deadline.inclusive and deadline.unit in ("calendar_days", "business_days")
-                        and deadline.anchor_type == "event" and deadline.relation == "after"):
-                    # Find the threshold with the existing evaluator. Record
-                    # inclusion separately from the original typed clause.
-                    cutoff_deadline = replace(deadline, inclusive=True)
-                cutoff = evaluate_civil_deadline(cutoff_deadline, trigger, workday_calendar=workday_calendar)
-                interval = {"statement_index": statement_index, "trigger_date": trigger.isoformat(),
-                            "cutoff_date": cutoff.isoformat(), "lower_inclusive": False,
-                            "upper_inclusive": deadline.inclusive}
-                result.append((attachment, interval))
+            result.extend((statement_index, temporal_index, attachment, clause)
+                          for temporal_index, clause in enumerate(temporal)
+                          if type(clause) is TemporalDeadline)
         return result
 
-    reference_dates = due_dates_by_statement(reference)
+    def declared_rows(declarations):
+        return [{"statement_index": index, "temporal_index": temporal_index, "deadline": clause.to_dict()}
+                for index, temporal_index, _, clause in declarations]
+
+    def due_dates_by_statement(declarations):
+        result = []
+        for statement_index, _, attachment, deadline in declarations:
+            _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
+            trigger = anchors[deadline.anchor]
+            cutoff_deadline = deadline
+            if (not deadline.inclusive and deadline.unit in ("calendar_days", "business_days")
+                    and deadline.anchor_type == "event" and deadline.relation == "after"):
+                # Find the threshold with the existing evaluator. Record
+                # inclusion separately from the original typed clause.
+                cutoff_deadline = replace(deadline, inclusive=True)
+            cutoff = evaluate_civil_deadline(cutoff_deadline, trigger, workday_calendar=workday_calendar)
+            interval = {"statement_index": statement_index, "trigger_date": trigger.isoformat(),
+                        "cutoff_date": cutoff.isoformat(), "lower_inclusive": False,
+                        "upper_inclusive": deadline.inclusive}
+            result.append((attachment, interval))
+        return result
+
+    reference_declarations = declarations_by_statement(reference)
+    candidate_declarations = None if candidate is None else declarations_by_statement(candidate)
+    reference_dates = due_dates_by_statement(reference_declarations)
     candidate_dates = None
     status = "unsupported_candidate_abstained"
-    if candidate is not None:
+    if candidate_declarations is not None:
         try:
-            candidate_dates = due_dates_by_statement(candidate)
+            candidate_dates = due_dates_by_statement(candidate_declarations)
         except ValueError:
             status = "candidate_deadline_unresolved"
         else:
@@ -1077,11 +1090,18 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
                 for statement, interval in rows]
 
     observations = {
+        "reference_deadline_declarations": declared_rows(reference_declarations),
+        "candidate_deadline_declarations": (None if candidate_declarations is None
+                                            else declared_rows(candidate_declarations)),
         "reference_due_dates": [interval["cutoff_date"] for _, interval in reference_dates],
         "candidate_due_dates": None if candidate_dates is None else
             [interval["cutoff_date"] for _, interval in candidate_dates],
     }
     measurements = {
+        "typed_deadline_declarations_exact": (
+            None if candidate_declarations is None or not (reference_declarations or candidate_declarations)
+            else candidate_declarations == reference_declarations
+        ),
         "due_dates_exact": (None if candidate_dates is None or status == "no_deadlines"
                             else date_attachments(candidate_dates) == date_attachments(reference_dates)),
     }
@@ -1102,7 +1122,9 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
     """Score controlled deadline prose and its due dates in one declared context.
 
     The inverse receives only the candidate prose and its fixed profile.
-    The date and workday context is used after reconstruction. Due date
+    A separate declaration comparison checks the typed clauses, their order
+    excluding effective-date bounds, and their attached norms before computing
+    dates. The date and workday context is used after reconstruction. Due date
     equality compares ordered dates, statement positions, and the typed norms
     carrying those deadlines. Different deadline clauses on the same norm can
     produce the same date in that context. Interval agreement also compares

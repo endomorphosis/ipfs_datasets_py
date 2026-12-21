@@ -2157,6 +2157,7 @@ def test_effective_date_calendar_type_refuses_duplicates_and_invalid_values():
 @pytest.mark.parametrize("change, expected_due_dates_exact", [
     ("none", True),
     ("different-unit", True),
+    ("same-day-different-event", True),
     ("different-statement", False),
     ("different-norm-at-same-position", False),
     ("different-scope", False),
@@ -2177,6 +2178,8 @@ def test_civil_deadline_same_due_date_preserves_statement_attachment(change, exp
     assert reference is not None
     if change == "different-unit":
         candidate = reference_text.replace("calendar day", "business day")
+    elif change == "same-day-different-event":
+        candidate = reference_text.replace('event "notice"', 'event "receipt"')
     elif change == "different-statement":
         candidate = agency + "\n" + clerk + timing
     elif change == "different-norm-at-same-position":
@@ -2191,15 +2194,42 @@ def test_civil_deadline_same_due_date_preserves_statement_attachment(change, exp
         candidate = reference_text
 
     report = scorer.score_deadline_legal_text_roundtrip(
-        reference, candidate, anchor_dates={"notice": date(2024, 5, 28)},
+        reference, candidate, anchor_dates={"notice": date(2024, 5, 28), "receipt": date(2024, 5, 28)},
         workday_calendar=_civil_deadline_may_2024_calendar())
     assert report["status"] == "complete_candidate_scored"
     assert report["reference_due_dates"] == report["candidate_due_dates"] == ["2024-05-29"]
     measurements = report["measurements"]
     assert measurements["complete_typed_structure_exact"] is (change == "none")
     assert measurements["canonical_prose_exact"] is (change == "none")
-    assert measurements["due_dates_exact"] is expected_due_dates_exact, measurements
+    assert measurements["due_dates_exact"] is measurements["deadline_intervals_exact"] is expected_due_dates_exact
+    assert measurements["typed_deadline_declarations_exact"] is (change in ("none", "undated-norm-change"))
+    expected, = report["reference_deadline_declarations"]
+    observed, = report["candidate_deadline_declarations"]
+    assert expected == {"statement_index": 0, "temporal_index": 0,
+                        "deadline": reference.statements[0].temporal[0].to_dict()}
+    assert observed["statement_index"] == (1 if change == "different-statement" else 0)
+    assert observed["deadline"]["unit"] == ("business_days" if change == "different-unit" else "calendar_days")
+    assert observed["deadline"]["anchor"] == ("receipt" if change == "same-day-different-event" else "notice")
     assert measurements["proof_validity_verified"] is measurements["source_correspondence_verified"] is False
+
+
+def test_typed_deadline_declaration_keeps_its_order_among_literal_temporal_clauses():
+    from datetime import date
+
+    from ipfs_datasets_py.logic.legal_ir.extended_compiler import compile_extended
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_PROSE_PROFILE
+
+    norm = 'Norm: "agency" must "file" "report". Temporal: '
+    deadline = 'within 1 calendar day after event "notice"'
+    literal = '"after validation"'
+    reference = compile_extended(norm + literal + "; " + deadline + ".", profile=TYPED_DEADLINE_PROSE_PROFILE)
+    assert reference is not None
+    report = scorer.score_deadline_legal_text_roundtrip(
+        reference, norm + deadline + "; " + literal + ".", anchor_dates={"notice": date(2024, 5, 28)})
+    assert report["measurements"]["due_dates_exact"] is report["measurements"]["deadline_intervals_exact"] is True
+    assert report["measurements"]["typed_deadline_declarations_exact"] is False
+    assert report["reference_deadline_declarations"][0]["temporal_index"] == 1
+    assert report["candidate_deadline_declarations"][0]["temporal_index"] == 0
 
 
 def test_civil_deadline_multiple_dates_remain_ordered_on_one_norm():
@@ -2236,6 +2266,8 @@ def test_civil_deadline_multiple_dates_remain_ordered_on_one_norm():
     assert unresolved["measurements"]["due_dates_exact"] is None
     assert unresolved["candidate_deadline_intervals"] is None
     assert unresolved["measurements"]["deadline_intervals_exact"] is None
+    assert unresolved["measurements"]["typed_deadline_declarations_exact"] is False
+    assert [row["deadline"]["anchor"] for row in unresolved["candidate_deadline_declarations"]] == ["notice", "missing"]
     assert len(unresolved["reference_deadline_intervals"]) == 2
 
 
@@ -2303,6 +2335,8 @@ def test_combined_effective_deadline_roundtrip_scores_independent_norm_attachmen
     assert measurements["effective_dates_exact"] is effective_exact
     assert measurements["effective_window_exact_as_of"] is effective_exact
     assert measurements["due_dates_exact"] is due_exact
+    assert measurements["typed_deadline_declarations_exact"] is (change in ("exact", "effective-start"))
+    assert all(row["temporal_index"] == 0 for row in report["candidate_deadline_declarations"])
     assert measurements["original_utf8_exact"] is False
     assert measurements["semantic_equivalence_verified"] is measurements["proof_validity_verified"] is False
     assert report["original_source_available_to_inverse"] is report["reference_target_available_to_inverse"] is False
@@ -2339,7 +2373,11 @@ def test_combined_effective_deadline_roundtrip_retains_unavailable_due_date(
     assert report["supported_count"] == int(supported) and report["abstention_count"] == int(not supported)
     assert report["measurements"]["due_dates_exact"] is None
     assert report["measurements"]["effective_dates_exact"] is (True if supported else None)
+    assert report["measurements"]["typed_deadline_declarations_exact"] is (False if change == "missing-anchor" else None)
+    if change == "unsupported":
+        assert report["candidate_deadline_declarations"] is None
     if change == "no-deadlines":
+        assert report["reference_deadline_declarations"] == report["candidate_deadline_declarations"] == []
         assert report["reference_due_dates"] == report["candidate_due_dates"] == []
         assert "deadline_intervals_exact" not in report["measurements"]
     else:
@@ -2380,6 +2418,9 @@ def test_combined_effective_deadline_roundtrip_scores_one_sided_deadline(
         assert report["measurements"]["deadline_intervals_exact"] is False
     assert report["measurements"]["effective_dates_exact"] is True
     assert report["measurements"]["complete_typed_structure_exact"] is False
+    assert report["measurements"]["typed_deadline_declarations_exact"] is False
+    empty_side = "candidate" if change == "omitted" else "reference"
+    assert report[f"{empty_side}_deadline_declarations"] == []
 
 
 def test_combined_effective_deadline_roundtrip_requires_anchors_when_calendar_supplied(

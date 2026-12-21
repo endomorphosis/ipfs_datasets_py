@@ -221,11 +221,16 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["latent_baseline_projection_id_required_and_verified"] is True
     latent = report["models"]["existing_latent"]
     assert (latent["count"], latent["decoded"], latent["abstained"]) == (2, 1, 1)
+    assert latent["incomplete_generation_count"] == 0
+    assert latent["abstained_without_reason"] == 1
     assert report["models"]["source_ce-13"]["exact"] == 0
     assert report["models"]["source_facets-13"]["exact"] == 1
     assert report["paired_comparisons"]["loss_source"][0]["exact_gain"] == 1
     observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
     assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
+    assert observed["exact_fraction"] == 0.5
+    assert observed["incomplete_generation_count"] == 1
+    assert observed["abstention_reasons"] == {"generation_length_limit": 1}
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
     transfer = report["dataset_transfer"]["source_ce-13"]
     assert (transfer["count"], transfer["decoded"], transfer["abstained"]) == (1, 0, 1)
@@ -233,6 +238,32 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert transfer["semantic_accuracy"] is None
     assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
+
+
+def test_frozen_challenge_distinguishes_incomplete_generation_from_rejected_output(saved_comparison):
+    name = "source_ce-13"
+    path = saved_comparison / name / "challenge.json"
+    report = _read(path)
+    predictions = report["generation"]["rows"]
+    codec = _read(saved_comparison / name / "checkpoint.json")["codec"]
+    references = _read(saved_comparison.parent / "prepared/sealed-evaluation-targets.json")["targets"]
+    complete = legal_formula_codec.encode_target(codec, references[0]["canonical_ir"])
+    assert complete[-1] == legal_formula_codec.TARGET_EOS
+    assert all(row["status"] == "abstained" for row in predictions)
+    predictions[0].update(reason="generation_length_limit", generated_token_ids=complete[:-1])
+    predictions[1].update(reason="generated_ir_rejected",
+                          generated_token_ids=[legal_formula_codec.TARGET_BOS, legal_formula_codec.TARGET_EOS])
+    report["generation"]["reports"][0]["rows"] = deepcopy(predictions)
+    sources = _read(saved_comparison.parent / "prepared/corpus.json")["splits"]["challenge"]
+    report["metrics"] = producer.score(predictions, sources, references)
+    _write(path, report)
+
+    model = comparison.summarize(saved_comparison)["models"][name]
+    assert (model["count"], model["decoded"], model["abstained"], model["exact_fraction"]) == (2, 0, 2, 0.0)
+    assert model["incomplete_generation_count"] == 1
+    assert model["abstention_reasons"] == {"generation_length_limit": 1, "generated_ir_rejected": 1}
+    assert model["abstained_without_reason"] == 0
+    assert model["groups"]["family_group"]["fixture"]["incomplete_generation_count"] == 1
 
 
 def _summary_with_panel_pins(run):

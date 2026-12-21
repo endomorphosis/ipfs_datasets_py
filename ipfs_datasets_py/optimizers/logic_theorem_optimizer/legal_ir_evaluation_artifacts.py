@@ -2729,6 +2729,20 @@ def _check_observed_row_phase_progress(call, *, generation_profile, max_output_t
     return copy.deepcopy(progress)
 
 
+def _reviewed_prefill_token_observations(denominator, phases):
+    """Sum only saved prompt and prefill positions, which can include cached tokens."""
+    summary = {"scope": "saved_bounded_prefill_positions", "denominator": denominator}
+    for arm, phase in phases.items():
+        if phase is None:
+            summary[arm] = {"trace_row_count": 0, "prompt_token_count": None, "prefill_token_count": None}
+        else:
+            rows = phase["rows"]
+            summary[arm] = {"trace_row_count": len(rows),
+                            "prompt_token_count": sum(row["prompt_tokens"] for row in rows),
+                            "prefill_token_count": sum(row["prefill_tokens"] for row in rows)}
+    return summary
+
+
 def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
                                           expected_baseline_sha256, expected_shared_prefix_sha256):
     """Compare observed tokens from two pinned, otherwise identical Llama runs.
@@ -4405,8 +4419,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         if llama_cache_profiles != _LLAMA_CACHE_COMPARISON:
             result["generation_profiles"] = dict(zip(("baseline", candidate_label), llama_cache_profiles, strict=True))
         if prior_row_phase is not None or next_row_phase is not None:
+            phases = {"baseline": prior_row_phase, candidate_label: next_row_phase}
             result["row_phase_observations"] = {"scope": "saved_bounded_prefill_row_progress",
-                "denominator": len(cases), "baseline": prior_row_phase, candidate_label: next_row_phase}
+                "denominator": len(cases), **phases}
+            result["prefill_token_observations"] = _reviewed_prefill_token_observations(len(cases), phases)
         return result
     if rich_retention or context_comparison is not None:
         training_references = {}
@@ -4483,6 +4499,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         result["row_phase_observations"] = {
             "scope": "saved_bounded_prefill_row_progress", "denominator": len(cases), **row_phases,
         }
+        result["prefill_token_observations"] = _reviewed_prefill_token_observations(len(cases), row_phases)
 
     if prior_generation is not None:
         def generation_observations(call, payload):

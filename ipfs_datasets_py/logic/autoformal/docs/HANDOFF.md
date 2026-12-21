@@ -19298,3 +19298,29 @@ receipt for the exact nonempty rule sets being scored. Eleven local controls
 reproduced false credit. All 64 owning tests passed, and offline replay of the
 retained pilot preserved its seven historically counted equivalences. The
 replay establishes saved-report consistency within this scope.
+
+### Report typed deadlines, incomplete generation, and prefill coverage
+
+Deadline evaluation now compares the typed clauses in their norm and
+temporal order separately from civil-date arithmetic. The declared unit,
+trigger and attached conditions and exceptions remain visible when civil
+evaluation cannot resolve a date. The prior report fields were unchanged
+across 15 replays. All 325 owning tests passed.
+
+The four-arm source and latent decoder report counts explicit generation
+length limits separately from other abstentions. Scheduled cases continue
+to count toward exact-match rates. All 161 owning tests passed. The
+temporal replay diagnostic now measures the full per-coordinate logit
+spread across queries. It retains the established tolerance and report
+format. All 152 selected temporal tests passed.
+
+Saved bounded-prefill reports sum prompt and available prefill positions
+over the fixed cohort. A missing observation remains unknown, and partial
+prefill contributes only its recorded positions. The three-arm replay
+accounted for 1,403 source-only, 3,688 compact-context, and 11,715
+full-context positions from the existing three-case inert fixture. All
+earlier report fields matched the unchanged implementation. Prefill
+positions can include cached prefixes and do not measure device compute.
+
+The combined local qualification passed 681 cases. Independent Title 10
+review and a matched A–F training comparison remain open.
