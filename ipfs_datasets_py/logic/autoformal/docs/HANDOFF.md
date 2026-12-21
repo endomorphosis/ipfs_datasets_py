@@ -1,5 +1,11 @@
 # Current handoff
 
+## Keep common proof-cache entries scoped to their query
+
+The common proof cache now reserves legacy formula-and-prover results for unscoped lookups. Lookups with assumptions or prover configuration use the exact CID. Invalidation accepts both public call styles, removes the selected entry from memory and eligible JSON storage, and forwards the same identity to the bound shadow. A stale peer's unrelated write preserves the deletion and leaves neighboring entries intact.
+
+The five focused regressions failed before the fix. The local cache and shadow suite passed 1091 cases with 0 skips. This update covers software cache behavior. The existing proof and source qualification evidence remains independently pinned.
+
 ### Preserve sibling binder scope and measure reviewed retrieval recall — 2026-12-21
 
 The sorted TDFOL adapter now gives separate subformulas distinct private binder identifiers when they reuse a source name. The independent witness keeps the original names and sorts. Nested shadowing and modal annotations still require a different profile. The existing accepted control formulas retain byte-identical Lean bodies, lowering details and proof obligations.

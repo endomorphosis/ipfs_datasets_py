@@ -281,6 +281,8 @@ class ProofCache:
             logger.warning("cachetools not available, using simple dict cache")
         
         self.lock = RLock()
+        # Keep the local, checkpoint and shadow writes in the same order.
+        self._mutation_lock = RLock()
         # Backward-compat attributes (ordered dict for LRU)
         from collections import OrderedDict
         self._cache: dict = OrderedDict()
@@ -498,12 +500,12 @@ class ProofCache:
                 exc,
             )
 
-    def _persistent_payload(self) -> Dict[str, Any]:
-        """Build a deterministic JSON-safe snapshot of the CID cache."""
+    def _persistent_payload(self, cached_entries) -> Dict[str, Any]:
+        """Build a deterministic JSON-safe payload from the selected CID entries."""
 
         entries: List[Dict[str, Any]] = []
         now = time.time()
-        for cached in list(self.cache.values()):
+        for cached in cached_entries:
             if not isinstance(cached, CachedProofResult) or self._entry_expired(
                 cached,
                 now=now,
@@ -542,26 +544,38 @@ class ProofCache:
         self,
         path: Path,
         payload: Dict[str, Any],
-    ) -> Dict[str, Any]:
-        """Merge another process's accepted entries into this snapshot."""
+        *,
+        discard_cid: Optional[str],
+        deletion_only: bool,
+    ) -> bool:
+        """Apply the selected CID mutation to the current on-disk entries."""
 
         if not path.exists():
-            return payload
+            return False
         try:
             existing = decode_proof_cache_json(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return payload
+            return False
         if (
             not isinstance(existing, dict)
             or existing.get("schema_version") != _PERSISTENCE_SCHEMA_VERSION
             or not isinstance(existing.get("entries"), list)
         ):
-            return payload
+            return False
+        if deletion_only:
+            rows = existing["entries"]
+            retained = [
+                row for row in rows
+                if not isinstance(row, dict) or str(row.get("cid")) != discard_cid
+            ]
+            payload["entries"] = retained
+            return len(retained) != len(rows)
         entries = {
             str(entry.get("cid")): entry
             for entry in existing["entries"]
             if isinstance(entry, dict) and entry.get("cid")
         }
+        removed = entries.pop(discard_cid, None) is not None
         entries.update(
             {
                 str(entry["cid"]): entry
@@ -584,9 +598,15 @@ class ProofCache:
             retained[: self.maxsize],
             key=lambda entry: str(entry["cid"]),
         )
-        return payload
+        return removed
 
-    def _persist_cache(self, *, replace_existing: bool = False) -> None:
+    def _persist_cache(
+        self,
+        *,
+        updated: Optional[CachedProofResult] = None,
+        invalidated_cid: Optional[str] = None,
+        replace_existing: bool = False,
+    ) -> bool:
         """Atomically checkpoint JSON-safe CID entries to disk.
 
         After DQK-066 promotion / DQK-067 export-only, whole-file JSON rewrites
@@ -598,7 +618,7 @@ class ProofCache:
         """
 
         if not self.enable_persistence or not self.persistence_path:
-            return
+            return False
         path = Path(self.persistence_path)
         repo = self.shadow_repository
         if repo is None:
@@ -638,9 +658,21 @@ class ProofCache:
                 if fcntl is not None:
                     fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX)
                 with self.lock:
-                    payload = self._persistent_payload()
+                    if replace_existing:
+                        entries = list(self.cache.values())
+                    else:
+                        entries = (updated,) if updated is not None else ()
+                    payload = self._persistent_payload(entries)
+                removed = False
                 if not replace_existing:
-                    payload = self._merge_persistent_payload(path, payload)
+                    # Replaying an entire in-memory snapshot could resurrect a CID
+                    # that another cache instance already invalidated on disk.
+                    discard_cid = updated.cid if updated is not None else invalidated_cid
+                    removed = self._merge_persistent_payload(
+                        path, payload, discard_cid=discard_cid, deletion_only=invalidated_cid is not None
+                    )
+                    if invalidated_cid is not None and not removed:
+                        return False
                 with tempfile.NamedTemporaryFile(
                     mode="w",
                     encoding="utf-8",
@@ -667,6 +699,7 @@ class ProofCache:
                         os.close(directory_fd)
                 with self.lock:
                     self.stats["persistence_writes"] += 1
+                return removed
         except ProofAuthorityJSONRewriteError:
             raise
         except (OSError, TypeError, ValueError) as exc:
@@ -679,6 +712,7 @@ class ProofCache:
                     temporary_path.unlink(missing_ok=True)
                 except OSError:
                     pass
+        return False
     
     def _compute_cid(
         self,
@@ -728,6 +762,33 @@ class ProofCache:
             json_str = json.dumps(query_obj, sort_keys=True, default=str)
             return hashlib.sha256(json_str.encode()).hexdigest()
     
+    @staticmethod
+    def _query_scope(axioms_or_prover, prover_name, axioms):
+        if axioms is not None:
+            positional_prover = axioms_or_prover if isinstance(axioms_or_prover, str) else "unknown"
+            return axioms, prover_name or positional_prover
+        if prover_name is not None:
+            return axioms_or_prover if isinstance(axioms_or_prover, list) else None, prover_name
+        if isinstance(axioms_or_prover, str):
+            return None, axioms_or_prover
+        return axioms_or_prover, "unknown"
+
+    def _lookup_compat_entry(self, formula, prover_name):
+        key = self._make_key(str(formula), prover_name)
+        with self.lock:
+            entry = self._cache.get(key)
+            if entry is None:
+                return None
+            if entry._expires_at is not None and time.monotonic() > entry._expires_at:
+                del self._cache[key]
+                self._compat_expirations += 1
+                self._compat_misses += 1
+                return None
+            entry.hit_count += 1
+            self._compat_hits += 1
+            self._cache.move_to_end(key)
+            return entry
+
     def get(
         self,
         formula,
@@ -757,37 +818,13 @@ class ProofCache:
         Returns:
             Cached proof result if found, None otherwise
         """
-        # axioms= keyword arg takes priority over positional
-        if axioms is not None:
-            _axioms = axioms
-            _prover_name = prover_name or (axioms_or_prover if isinstance(axioms_or_prover, str) else "unknown")
-        elif prover_name is not None:
-            # Explicit prover_name keyword
-            _prover_name = prover_name
-            _axioms = axioms_or_prover if isinstance(axioms_or_prover, list) else None
-        elif isinstance(axioms_or_prover, str):
-            # Compat API: get(formula, "prover_name")
-            _prover_name = axioms_or_prover
-            _axioms = None
-        else:
-            # New API: get(formula, axioms_list)
-            _axioms = axioms_or_prover  # list or None
-            _prover_name = "unknown"
-
-        # Check compat cache first (formula::prover_name key)
-        import time as _time
-        key = self._make_key(str(formula), _prover_name)
-        if key in self._cache:
-            entry = self._cache[key]
-            if entry._expires_at is not None and _time.monotonic() > entry._expires_at:
-                del self._cache[key]
-                self._compat_expirations += 1
-                self._compat_misses += 1
-            else:
-                entry.hit_count += 1
-                self._compat_hits += 1
-                self._cache.move_to_end(key)
-                self.stats['hits'] += 1
+        _axioms, _prover_name = self._query_scope(axioms_or_prover, prover_name, axioms)
+        # A legacy formula/prover entry has no scoped assumptions or profile.
+        if not _axioms and not prover_config:
+            entry = self._lookup_compat_entry(formula, _prover_name)
+            if entry is not None:
+                with self.lock:
+                    self.stats['hits'] += 1
                 return entry.result
 
         cid = self._compute_cid(formula, _axioms, _prover_name, prover_config)
@@ -860,113 +897,118 @@ class ProofCache:
         """
         cid = self._compute_cid(formula, axioms, prover_name, prover_config)
         
-        with self.lock:
-            cached_result = CachedProofResult(
+        with self._mutation_lock:
+            with self.lock:
+                cached_result = CachedProofResult(
+                    result=result,
+                    cid=cid,
+                    prover_name=prover_name,
+                    formula_str=str(formula),
+                    timestamp=time.time(),
+                    hit_count=0
+                )
+
+                # Check if cache is full (for non-TTLCache)
+                if not CACHETOOLS_AVAILABLE and len(self.cache) >= self.maxsize:
+                    # Simple LRU eviction: remove oldest entry
+                    oldest_cid = min(self.cache.keys(), key=lambda k: self.cache[k].timestamp)
+                    del self.cache[oldest_cid]
+                    self.stats['evictions'] += 1
+
+                self.cache[cid] = cached_result
+                self.stats['sets'] += 1
+                logger.debug(f"Cached result in local cache with CID {cid[:16]}... (prover: {prover_name})")
+
+            self._persist_cache(updated=cached_result)
+
+            # Also store in IPFS backend if enabled
+            if self.ipfs_cache is not None:
+                try:
+                    # Serialize result for IPFS storage
+                    result_data = {
+                        'result': result,
+                        'prover_name': prover_name,
+                        'formula_str': str(formula),
+                        'timestamp': time.time(),
+                        'cid': cid
+                    }
+                    self.ipfs_cache.set(cid, result_data)
+                    with self.lock:
+                        self.stats['ipfs_sets'] += 1
+                    logger.debug(f"Cached result in IPFS with CID {cid[:16]}...")
+                except Exception as e:
+                    logger.debug(f"IPFS cache storage failed for CID {cid[:16]}...: {e}")
+                    with self.lock:
+                        self.stats['ipfs_errors'] += 1
+
+            self._shadow_write(
+                formula=formula,
                 result=result,
                 cid=cid,
                 prover_name=prover_name,
-                formula_str=str(formula),
-                timestamp=time.time(),
-                hit_count=0
+                prover_config=prover_config,
+                axioms=axioms,
             )
-            
-            # Check if cache is full (for non-TTLCache)
-            if not CACHETOOLS_AVAILABLE and len(self.cache) >= self.maxsize:
-                # Simple LRU eviction: remove oldest entry
-                oldest_cid = min(self.cache.keys(), key=lambda k: self.cache[k].timestamp)
-                del self.cache[oldest_cid]
-                self.stats['evictions'] += 1
-            
-            self.cache[cid] = cached_result
-            self.stats['sets'] += 1
-            logger.debug(f"Cached result in local cache with CID {cid[:16]}... (prover: {prover_name})")
 
-        self._persist_cache()
-        
-        # Also store in IPFS backend if enabled
-        if self.ipfs_cache is not None:
-            try:
-                # Serialize result for IPFS storage
-                result_data = {
-                    'result': result,
-                    'prover_name': prover_name,
-                    'formula_str': str(formula),
-                    'timestamp': time.time(),
-                    'cid': cid
-                }
-                self.ipfs_cache.set(cid, result_data)
-                with self.lock:
-                    self.stats['ipfs_sets'] += 1
-                logger.debug(f"Cached result in IPFS with CID {cid[:16]}...")
-            except Exception as e:
-                logger.debug(f"IPFS cache storage failed for CID {cid[:16]}...: {e}")
-                with self.lock:
-                    self.stats['ipfs_errors'] += 1
-
-        self._shadow_write(
-            formula=formula,
-            result=result,
-            cid=cid,
-            prover_name=prover_name,
-            prover_config=prover_config,
-            axioms=axioms,
-        )
-        
         return cid
     
     def invalidate(
         self,
         formula,
+        axioms_or_prover=None,
+        prover_name: Optional[str] = None,
+        prover_config: Optional[Dict] = None,
+        *,
         axioms: Optional[List] = None,
-        prover_name: str = "unknown",
-        prover_config: Optional[Dict] = None
     ) -> bool:
-        """Invalidate a cached entry.
-        
-        Args:
-            formula: TDFOL formula or string
-            axioms: Optional list of axioms
-            prover_name: Name of prover
-            prover_config: Optional prover configuration
-            
-        Returns:
-            True if entry was found and removed, False otherwise
+        """Remove the exact CID and, for an unscoped call, the legacy entry.
+
+        Uses the same argument conventions as get. Returns whether an entry
+        was removed from this instance or its JSON checkpoint.
         """
+        axioms, prover_name = self._query_scope(axioms_or_prover, prover_name, axioms)
         cid = self._compute_cid(formula, axioms, prover_name, prover_config)
 
-        repo = self.shadow_repository
-        if repo is not None:
-            try:
-                key = repo.project_key(
-                    self._shadow_backend,
-                    formula=formula,
-                    cid=cid,
-                    prover_name=prover_name,
-                    prover_config=prover_config,
-                    axioms=axioms,
-                    solver_identities={"prover": prover_name},
-                    toolchain={"backend": self._shadow_backend},
-                    policy={"mode": "shadow", "backend": self._shadow_backend},
-                )
-                repo.invalidate(self._shadow_backend, key, reason="explicit")
-            except Exception as exc:  # pragma: no cover
-                logger.debug("proof cache shadow invalidate failed: %s", exc)
-        
-        with self.lock:
-            if cid in self.cache:
-                del self.cache[cid]
-                logger.debug(f"Invalidated cache entry {cid[:16]}...")
-                return True
-            return False
+        with self._mutation_lock:
+            repo = self.shadow_repository
+            if repo is not None:
+                try:
+                    key = repo.project_key(
+                        self._shadow_backend,
+                        formula=formula,
+                        cid=cid,
+                        prover_name=prover_name,
+                        prover_config=prover_config,
+                        axioms=axioms,
+                        solver_identities={"prover": prover_name},
+                        toolchain={"backend": self._shadow_backend},
+                        policy={"mode": "shadow", "backend": self._shadow_backend},
+                    )
+                    repo.invalidate(self._shadow_backend, key, reason="explicit")
+                except Exception as exc:  # pragma: no cover
+                    logger.debug("proof cache shadow invalidate failed: %s", exc)
+
+            with self.lock:
+                removed = self.cache.pop(cid, None) is not None
+                if not axioms and not prover_config:
+                    key = self._make_key(str(formula), prover_name)
+                    removed = self._cache.pop(key, None) is not None or removed
+
+            if self.enable_persistence and legacy_json_persistence_allowed(repo):
+                removed = self._persist_cache(invalidated_cid=cid) or removed
+            if removed:
+                logger.debug("Invalidated cache entry %s", cid[:16])
+        return removed
     
     def clear(self):
         """Clear all cached entries. Returns the number of entries cleared."""
-        with self.lock:
-            count = len(self._cache) + len(self.cache)
-            self.cache.clear()
-            self._cache.clear()
-            logger.info("Cache cleared")
-        self._persist_cache(replace_existing=True)
+        with self._mutation_lock:
+            with self.lock:
+                count = len(self._cache) + len(self.cache)
+                self.cache.clear()
+                self._cache.clear()
+                logger.info("Cache cleared")
+            self._persist_cache(replace_existing=True)
         return count
     
     def get_stats(self) -> Dict:
@@ -999,13 +1041,7 @@ class ProofCache:
 
     def put(self, formula: str, prover_name: str, result: Any, ttl: int = None) -> None:
         """Simple compat put: store (formula, prover_name) → result."""
-        import time as _time
         key = self._make_key(formula, prover_name)
-        # LRU eviction if at capacity
-        if self.max_size and len(self._cache) >= self.max_size and key not in self._cache:
-            oldest_key = next(iter(self._cache))
-            del self._cache[oldest_key]
-            self._compat_evictions += 1
         effective_ttl = ttl if ttl is not None else self.default_ttl
         class _Entry:
             __slots__ = ('result', 'ttl', '_expires_at', 'hit_count', 'prover', 'formula', 'timestamp')
@@ -1017,32 +1053,29 @@ class ProofCache:
                 self.prover = prover
                 self.formula = formula
                 self.timestamp = timestamp
-        self._cache[key] = _Entry(
+        now = time.monotonic()
+        entry = _Entry(
             result=result,
             ttl=effective_ttl,
-            expires_at=_time.monotonic() + effective_ttl if effective_ttl else None,
+            expires_at=now + effective_ttl if effective_ttl else None,
             prover=prover_name,
             formula=formula,
-            timestamp=_time.monotonic(),
+            timestamp=now,
         )
-        self._compat_puts += 1
+        with self.lock:
+            if self.max_size and len(self._cache) >= self.max_size and key not in self._cache:
+                oldest_key = next(iter(self._cache))
+                del self._cache[oldest_key]
+                self._compat_evictions += 1
+            self._cache[key] = entry
+            self._compat_puts += 1
 
     def compat_get(self, formula: str, prover_name: str = "unknown",
             axioms=None, prover_config=None) -> Any:
         """Retrieve a cached proof (compat API — checks compat cache, CID cache, then IPFS)."""
-        import time as _time
-        key = self._make_key(formula, prover_name)
-        if key in self._cache:
-            entry = self._cache[key]
-            # Check TTL expiration
-            if entry._expires_at is not None and _time.monotonic() > entry._expires_at:
-                del self._cache[key]
-                self._compat_expirations += 1
-                self._compat_misses += 1
-            else:
-                entry.hit_count += 1
-                self._compat_hits += 1
-                self._cache.move_to_end(key)
+        if not axioms and not prover_config:
+            entry = self._lookup_compat_entry(formula, prover_name)
+            if entry is not None:
                 return entry.result
 
         # Check CID-based local cache
@@ -1083,14 +1116,6 @@ class ProofCache:
         with self.lock:
             self.stats['misses'] += 1
         return None
-
-    def invalidate(self, formula: str, prover_name: str = "unknown") -> bool:
-        """Remove a cached entry."""
-        key = self._make_key(formula, prover_name)
-        if key in self._cache:
-            del self._cache[key]
-            return True
-        return False
 
     def cleanup_expired(self) -> int:
         """Remove all expired entries. Returns count removed."""
