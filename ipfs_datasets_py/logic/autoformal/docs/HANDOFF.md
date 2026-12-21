@@ -1,5 +1,24 @@
 # Current handoff
 
+## Check Constitution proposals in both directions
+
+[Reconstruct a provision from two formulas](guides/uscode_source_coordinates.md#reconstruct-a-provision-from-two-formulas)
+checks both typed trees before rendering a reading. A separate Lean
+project without the Constitution definitions or transcript inputs
+recovered all four fields of all 410 proposals in order. The register
+retains 139 passages and 251 intervals. The readings remain proposals
+pending independent review.
+
+One old input could replace “Justice” with “Tyranny” in the Preamble
+without losing its reading. The register now compares each supplied
+passage with the exact rendering of its HTML span. Retain the independent
+source digests, including the passage digest. Matching two edited views
+alone cannot authenticate a transcript.
+
+The library audit uses two Lean threads within the existing CPU and
+wall limits. Both pages still check every guard. The separate compiled
+archive captures the outputs over four clean builds.
+
 ## Measure field copying separately from reference selection
 
 [Check both turns of a printed reference](guides/uscode_source_coordinates.md#check-both-turns-of-a-printed-reference)

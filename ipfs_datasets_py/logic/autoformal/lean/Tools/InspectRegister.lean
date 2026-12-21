@@ -1,5 +1,5 @@
 import IPFSLogic.Constitution.Matched
-import IPFSLogic.ProvisionTape
+import IPFSLogic.ProvisionProse
 
 /- Verify source-bound proposals against the independent transcript.
    SHA-256 fields are supplied by the transport and pinned separately.
@@ -50,39 +50,6 @@ open IPFSLogic.ProvisionTape
 
 private def registryKey (x : Ref) := role (.text x)
 
-private def mode : Conditions.Bound → String
-  | .below => "lt"
-  | .atMost => "le"
-  | .exactly => "eq"
-  | .atLeast => "ge"
-  | .above => "gt"
-
-private def tag : DCEC.Position → String
-  | .right => "right"
-  | .liberty => "liberty"
-  | .power => "power"
-  | .immunity => "immunity"
-  | .supererogation => "supererogation"
-
-private def modality : Provision.Force → String
-  | .constitutive => "status"
-  | .purpose => "purpose"
-  | .construction => "construction"
-  | .norm .obligation => "duty"
-  | .norm .forbidden => "bar"
-  | .norm .permission => "permit"
-  | .position p => tag p
-  | .lacks p => "no:" ++ tag p
-
-private def opString : Op → String
-  | .top => "1"
-  | .item (.fact k) => "p:" ++ k
-  | .item (.quantity k b n) => String.intercalate ":" ["q",k,mode b,toString n]
-  | .item (.share x y b n d) => String.intercalate ":" ["s",x,y,mode b,toString n,toString d]
-  | .conjoin => "&"
-  | .choose => "|"
-  | .deny => "!"
-
 private def label : Issue → String
   | .scope => "scope"
   | .terms => "terms"
@@ -98,23 +65,17 @@ private def label : Issue → String
   | .measurement => "measurement"
   | .evidence => "evidence"
 
-private def tokenOK (k : String) : Bool :=
-  !k.isEmpty && k.toList.all (fun ch => ch.isAlphanum && ch.toNat ≤ 127)
-
-private def validOp : Op → Bool
-  | .item (.fact k) => tokenOK k
-  | .item (.quantity k _ _) => tokenOK k
-  | .item (.share x y _ n d) => tokenOK x && tokenOK y && x != y && 0 < d && n ≤ d
-  | _ => true
-
-private def emitRecord (s : String) (p : Proposed) : Option String := do
-  let x := p.location
-  let t := encode p.rule
-  guard (decode t == some p.rule && tokenOK t.bearer && t.condition.all validOp && t.body.all validOp)
-  guard (t.body != [.top] && p.concerns.eraseDups == p.concerns)
-  return String.intercalate "\t" ["CR1",registryKey x.ref,x.digest,toString x.start,toString x.stop,toString x.ordinal,
-    String.intercalate "," (p.concerns.map label),t.bearer,String.intercalate " " (t.condition.map opString),
-    modality t.modality,String.intercalate " " (t.body.map opString),s]
+private def emitRecord (s : String) (p : Proposed) : Option (String × String) := do
+  let f := logical p
+  let d := cognitive p
+  let (x,r) ← Provision.Inverse.joint f d
+  guard (x == p.location && r == p.rule && p.concerns.eraseDups == p.concerns)
+  let words ← Provision.Prose.report f d
+  guard (Provision.Prose.parse words == some r)
+  let fields ← ruleFields r
+  let keys := ["CR1",registryKey x.ref,x.digest,toString x.start,toString x.stop,toString x.ordinal,
+    String.intercalate "," (p.concerns.map label)]
+  return (String.intercalate "\t" (keys ++ fields ++ [s]),words)
 
 private def addSource (r : Aligned) : Option (Ref × Text) :=
   r.position.slot.role.ref.map fun id => (id,r.block.content)
@@ -124,7 +85,7 @@ private def fuse (r : Ref × Text) (line : String) : Option Source := do
   guard (id == registryKey r.1 && digest.length == 64)
   return ⟨r.1,digest,r.2⟩
 
-private def output (i : Interval) (p : Paragraph) : Option (List String) := do
+private def output (i : Interval) (p : Paragraph) : Option (List (String × String)) := do
   let a ← stringOf i.words
   let rows ← (proposals p i).mapM (emitRecord a)
   guard (rows.length == i.slice.rules.length && !rows.isEmpty)
@@ -132,14 +93,23 @@ private def output (i : Interval) (p : Paragraph) : Option (List String) := do
 
 open IPFSLogic.Constitution
 
-private def readOriginal (p : Archives.Page) (filename : String) : IO (List Archives.Row) := do
+private def readOriginal (p : Archives.Page) (filename : String) : IO (List (Archives.Row × Text)) := do
   let data ← IO.FS.readBinFile filename
   unless data.size == (Archives.limits p).length do throw (IO.userError "wrong HTML revision")
   let some text := String.fromUTF8? data | throw (IO.userError "bad HTML encoding")
-  let some page := Archives.readPage p (w text) | throw (IO.userError "wrong HTML layout")
-  return page.filter fun row => row.slot.address.isSome
+  let raw := w text
+  let some page := Archives.readPage p raw | throw (IO.userError "wrong HTML layout")
+  let mut records := #[]
+  for row in page do
+    if row.slot.address.isSome then
+      let some exact := Archives.rendered (Archives.segment raw row.start row.stop) |
+        throw (IO.userError "unreadable paragraph")
+      records := records.push (row,exact)
+  return records.toList
 
-private def comparison (x : Joined) (other : Archives.Row) : Option String := do
+private def comparison (x : Joined) (witness : Archives.Row × Text) : Option String := do
+  let (other,rendered) := witness
+  guard (rendered == x.source.content)
   let ref := x.source.ref
   guard (other.slot.address == some ref && other.page == Archives.divisionPage ref.division)
   let a ← stringOf other.text
@@ -155,8 +125,10 @@ private def comparison (x : Joined) (other : Archives.Row) : Option String := do
     result,checked,toString x.rules.length,a]
 
 def main (args : List String) : IO Unit := do
-  let [input,keys,original,rightsPage,later,result,report] := args |
-     throw (IO.userError "input keys original rights later output report")
+  let input :: keys :: original :: rightsPage :: later :: result :: report :: tail := args |
+     throw (IO.userError "input keys original rights later output report [controlled]")
+  unless tail.length ≤ 1 && args.eraseDups.length == args.length do
+    throw (IO.userError "unexpected or duplicate file name")
   let body ← IO.FS.readBinFile input
   let some raw := String.fromUTF8? body | throw (IO.userError "invalid UTF-8")
   let some blocks := (raw.splitOn "\x00").mapM parseRow | throw (IO.userError "invalid record")
@@ -192,6 +164,8 @@ def main (args : List String) : IO Unit := do
       let some lines := output i x.paragraph | throw (IO.userError "rule codec")
       out := out ++ lines.toArray
   unless out.size == rules.length do throw (IO.userError "missing rule")
-  IO.FS.writeBinFile result (String.intercalate "\x00" out.toList).toUTF8
+  IO.FS.writeBinFile result (String.intercalate "\x00" (out.toList.map Prod.fst)).toUTF8
+  if let [english] := tail then
+    IO.FS.writeBinFile english (String.intercalate "\n" (out.toList.map Prod.snd)).toUTF8
   IO.FS.writeBinFile report (String.intercalate "\x00" paired).toUTF8
   IO.println "complete"

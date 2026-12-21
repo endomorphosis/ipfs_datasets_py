@@ -3928,7 +3928,7 @@ def _library_audit_request(executable, files):
         raise ValueError("Lean library exceeds the family output path limit")
     return process.ToolRunRequest(
         argv=(str(executable), "build", "ProofAudit"), input_files=files, output_paths=tuple(files),
-        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
+        owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "2"},
         limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
             max_output_bytes=_AUDIT_OUTPUT_BYTES, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20,
             max_output_files=len(files)))
@@ -3993,7 +3993,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 2854 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 2916 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4051,6 +4051,12 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("Constitution/Archives", "inlineText [194,160] raw", "inlineText [32] raw"),
+    ("ProvisionInverse", "if t = u then some t else none", "if t.2 = u.2 then some t else none"),
+    ("ProvisionInverse", ".unary .permissible g => do return (.norm .permission,← parseTree g)", ".unary .permissible g => do return (.norm .obligation,← parseTree g)"),
+    ("ProvisionProse", "guard (0 < m && n ≤ m)", "guard (0 < m)"),
+    ("ProvisionProse", "guard (valid a && valid d && a != d)", "guard (valid a && valid d)"),
+    ("ProvisionProse", "\"the\" :: \"bearer\" :: \"lacks\" :: t => do", "\"the\" :: \"bearer\" :: \"keeps\" :: t => do"),
     ("USCode/TopicRollout", "takeFrom m.path p.steps answer.steps, answer.scope", "takeFrom m.path p.steps answer.steps, p.scope"),
     ("USCode/TopicRollout", "permitted m p.value ∧ echo m p.value q.value", "permitted m p.value"),
     ("USCode/TopicRollout", "ask d m src = some obs.input", "True"),
@@ -4259,7 +4265,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         assert clean and not problems and set(observed) == set(goals), (problems, result.stdout, result.stderr)
         verified.extend(goals)
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 2854
+    assert len(verified) == len(set(verified)) >= 2916
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

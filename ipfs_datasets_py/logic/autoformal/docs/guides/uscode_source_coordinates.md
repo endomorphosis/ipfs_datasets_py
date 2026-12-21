@@ -1967,6 +1967,67 @@ selected model and inputs separately. Equality of printed references
 does not establish legal effect, destination existence or training
 eligibility.
 
+## Reconstruct a provision from two formulas
+
+A printed source span and a sentence about its meaning answer different
+questions. For example, the controlled sentence
+
+```text
+For role USPeople when applicable and ( true ) then the purpose is ( fact establishJustice holds ) .
+```
+
+expresses one part of a proposed reading of the Preamble. It carries no
+article number or source string. The other parts of that passage must
+remain other rows. Repetition is significant.
+
+`IPFSLogic.Provision.Inverse` reads the temporal and agent-relative trees
+separately. Both readers require the outer time operator, ordered case
+and agent binders, implication, effective provision key, bearer and
+condition. The consequent distinguishes a fact from its negation,
+a norm, presence or absence of a personal position, a purpose and a
+construction. In this signature the two free arguments of the open body
+have distinct sorts and each has only one possible term. In particular
+the generic embedding of a duty cannot stand for the bearer-specific
+form of that duty. The two trees must give the same key and rule before
+`Prose.report` prints anything. The theorem `Inverse.joint_readback`
+covers every rule built by the paired constructors. `Prose.exact` and
+`Prose.no_collision` cover accepted controlled text. Invalid names, deep
+trees beyond the reader bound, and invalid shares can be refused.
+
+Authenticate all five inputs independently before running this example
+in the pinned Lake package. Use fresh output paths. The last argument of
+the first command is optional. Neither input format permits an extra
+record separator at the end.
+
+```sh
+lake env lean --run Tools/InspectRegister.lean blocks.bin hashes.tsv articles.bin rights.bin further.bin readings.bin pair.tsv controlled.txt
+lake env lean --run Tools/ReadProvisionProse.lean controlled.txt fields.tsv
+```
+
+The second command accepts only the controlled English stream and the
+output path. Compare each line with columns 8 through 11 of the matching
+NUL-delimited CR1 record, counting the first column as 1. The columns
+give the bearer, antecedent, force and content. The command deliberately
+has no provision key or source document. A match concerns the proposed
+interpretation. It does not reconstruct the original punctuation, select
+the governing law or supply independent review.
+
+The original 139-passage check could pair a changed input with an old
+label. The new check requires the passage text to equal the exact
+rendering of its corresponding HTML interval, including repeated spaces
+and nonbreaking spaces. Keep the separate normalized comparison for
+layout. This limited reader expects the pinned National Archives
+transcripts and their specific markup. Agreement of two edited inputs
+would still require external authentication.
+
+The retained three-page run produced 410 rows over 251 intervals. Of
+the 139 passages, 116 already matched the normalized view and 23 had
+layout differences. All 410 field sets returned intact in order in a
+second project without Constitution modules or transcripts. There were
+399 distinct field sets. Nine individual edits changed just the intended
+field and one duplicate retained its reading. The earlier CR1 bytes and
+the paired comparison report were unchanged.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

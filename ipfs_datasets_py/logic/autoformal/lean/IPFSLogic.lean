@@ -122,3 +122,5 @@ import IPFSLogic.USCode.LexicalWeights
 import IPFSLogic.Constitution.ClauseDecoder
 import IPFSLogic.Constitution.ClausePolicy
 import IPFSLogic.USCode.TopicRollout
+import IPFSLogic.ProvisionInverse
+import IPFSLogic.ProvisionProse
