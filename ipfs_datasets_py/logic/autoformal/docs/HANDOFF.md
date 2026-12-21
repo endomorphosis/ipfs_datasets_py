@@ -18769,3 +18769,15 @@ Legacy split manifests with retained identical nonempty token fingerprints now b
 The matched-cycle benchmark rejects a reused recorded span identity in both strict and diagnostic mode. Copied timing can otherwise inflate the phase and fallback inference totals. The controls exercise the real collector with fictional timing and resource samples.
 
 The joined local software qualification has 2,489 distinct passing cases. 10 kernel-suite cases remain explicitly skipped under the selected local scope. The Title 10 statutory review remains pending.
+
+### Temporal restrictions, exact proof statements, and recorded qualification evidence
+
+Leading periods and event triggers now stay attached to the exact rule they govern. The guard recognizes leading during, while, receipt of notice and pending clauses. The current flat projection withholds these unsupported rules and reports their source spans. Deontic export also rechecks retained source when an older readiness flag would let the shorter formula through. Independent rules, quoted prose and the existing exclusive-condition diagnostic are preserved.
+
+Proved Hammer guidance must bind the exact recorded statement for every named obligation. Changed statements, unrelated obligations and missing statement digests lose proof credit during package validation and export.
+
+V3 and V4 physical release qualification records may supplement a meaning review. The admission verifier requires a separate independent review record for that role, including when physical evidence carries retained theorem types.
+
+Round-trip benchmark replay checks literal successful Lean exits against both exact rule lists and the original checked source CID. Exact nonvacuous identity also checks rule multiplicity. Offline replay preserves 20 recorded successful exits and seven nonvacuous identities across 39 original Lean observations.
+
+The composed release qualifies 3,224 distinct local software cases. The Title 10 pilot still awaits independent legal review.

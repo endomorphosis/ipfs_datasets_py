@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v54"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v55"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -1024,6 +1024,7 @@ def _project_legal_norms(
         temporal_boundary_splits_action,
     )
     from .canonical_source_guards import (
+        FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
         MODAL_PREDICATE_BLOCKER_MESSAGES,
         SUBJECT_EXCEPTION_UNREPRESENTED,
         drops_alternative_clause,
@@ -1070,9 +1071,12 @@ def _project_legal_norms(
                     norm=norm, norm_index=norm_index,
                 ))
                 continue
-            for reason in duration_blockers(
+            temporal_reasons = duration_blockers(
                 source_text, data.get("support_span"), field_spans, data.get("temporal_constraints"), retained,
-            ):
+            )
+            for reason in temporal_reasons:
+                if reason == FRONTED_TEMPORAL_PERIOD_UNREPRESENTED:
+                    continue  # Prefer the specific condition diagnostic below.
                 unsupported.append(_UnsupportedProjection(
                     code=f"typed_deontic.{reason}",
                     message=_duration_diagnostic(reason),
@@ -1141,6 +1145,12 @@ def _project_legal_norms(
                     message="The flat condition list cannot preserve the relation expressed by this clause.",
                     norm=norm,
                     norm_index=norm_index,
+                ))
+            elif FRONTED_TEMPORAL_PERIOD_UNREPRESENTED in temporal_reasons:
+                unsupported.append(_UnsupportedProjection(
+                    code=f"typed_deontic.{FRONTED_TEMPORAL_PERIOD_UNREPRESENTED}",
+                    message="This duty depends on a named period or event trigger that the flat rule cannot represent.",
+                    norm=norm, norm_index=norm_index,
                 ))
             for reason in modal_predicate_blockers(
                 source_text, field_spans=field_spans, action=data.get("action"), warnings=retained,

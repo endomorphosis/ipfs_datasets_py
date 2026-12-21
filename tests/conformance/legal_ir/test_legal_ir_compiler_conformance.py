@@ -175,7 +175,7 @@ def proof_carrying_payload(compiled_artifact: dict[str, Any]) -> dict[str, Any]:
             {
                 "backend_statuses": {"z3": "proved"},
                 "goal_name": obligation_id,
-                "goal_statement_hash": _stable_hash(obligation["statement"]),
+                "goal_statement_hash": sha256(obligation["statement"].encode("utf-8")).hexdigest(),
                 "guidance_id": f"guidance-{obligation_id}",
                 "legal_ir_view": obligation["legal_ir_view"],
                 "logic_family": obligation["logic_family"],

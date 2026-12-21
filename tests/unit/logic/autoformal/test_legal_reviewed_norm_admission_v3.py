@@ -3148,6 +3148,7 @@ def test_reviewed_document_revision_must_agree_within_one_logical_source_version
 @pytest.fixture(scope="module", params=(1, 2, 3, 4), ids=lambda version: f"closure-v{version}")
 def direct_release_closure_report(request, tmp_path_factory):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from tests.unit.logic.autoformal import test_corpus_release_cli as release_fixture
 
     version = request.param
@@ -3162,7 +3163,10 @@ def direct_release_closure_report(request, tmp_path_factory):
         material = release_fixture.physical_closure_material_v3.__wrapped__(tmp_path_factory)
         if version == 3:
             component = release_fixture._physical_closure_request(material, reviewed_version=3)
-            report = release_fixture.replay_physical_closure_v3(component)
+            raw = wire.encode_parent_replay_value_v1(component, max_bytes=release.MAX_CLOSURE_REQUEST_BYTES)
+            report = release.validate_uscode_release_closure_v3(
+                raw, expected_request_sha256=fixture.sha(raw), include_declared_eligibility=True,
+            )
         else:
             selection = release_fixture.reviewed_physical_whole_norm_control_v2(
                 material, derive_realization=False)
@@ -3174,7 +3178,7 @@ def direct_release_closure_report(request, tmp_path_factory):
     assert report["schema"] == f"legal-uscode-release-closure-report/v{version}"
     assert report["local_replay_complete"] is report["fixture_only"] is True
     assert report["release_ready"] is report["source_semantics_verified"] is False
-    return norm._wire(report)
+    return report
 
 
 @pytest.mark.parametrize("domain", ("v2", "v3"))
@@ -3186,11 +3190,46 @@ def direct_release_closure_report(request, tmp_path_factory):
 ])
 def test_direct_release_closure_report_requires_independent_meaning_evidence(
         sibling, v2_saved, mixed_case, direct_release_closure_report, domain, placement, blocker):
-    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
-    _assess_review_attachment(
-        sibling, case, domain, "direct-release-closure-report",
-        direct_release_closure_report, placement, blocker,
-    )
+    report = direct_release_closure_report
+    documents = {"direct-release-closure-report": report}
+    if "declared_eligibility_evidence" in report:
+        evidence = report["declared_eligibility_evidence"]
+        version = report["reviewed_version"]
+        assert evidence["schema"] == f"legal-corpus-physical-v{version}-qualification-evidence/v1"
+        assert evidence["fixture_only"] and evidence["admission_sha256"] == report["admission_sha256"]
+        documents["physical-qualification-evidence"] = evidence
+    for role, document in documents.items():
+        case = cloned(v2_saved[0] if domain == "v2" else mixed_case)
+        _assess_review_attachment(sibling, case, domain, role, norm._wire(document), placement, blocker)
+
+
+@pytest.fixture(scope="module")
+def retained_physical_type_qualification_evidence():
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal import test_corpus_release_cli as release_fixture
+
+    case, raw, options = release_fixture._retained_physical_type_eligibility_fixture("one")
+    observed = release.qualify_retained_physical_type_capture_v4(
+        raw, case["request"], case["files"], case["stdout"], case["stderr"], **options)
+    evidence = observed["declared_eligibility_evidence"]
+    assert evidence["schema"] == "legal-corpus-physical-v4-qualification-evidence/v2"
+    assert evidence["retained_type_capture_provenance"]["fresh_native_execution_performed"] is False
+    return norm._wire(evidence)
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("placement", "blocker"), [
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+])
+def test_retained_type_qualification_evidence_requires_independent_meaning_evidence(
+        sibling, v2_saved, mixed_case, retained_physical_type_qualification_evidence,
+        domain, placement, blocker):
+    case = cloned(v2_saved[0] if domain == "v2" else mixed_case)
+    _assess_review_attachment(sibling, case, domain, "retained-physical-type-qualification-evidence",
+                              retained_physical_type_qualification_evidence, placement, blocker)
 
 
 @pytest.mark.parametrize("source_profile", ["aligned-producer", "worksheet-producer"])

@@ -11,9 +11,11 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     DEADLINE_ATTACHMENT_UNREPRESENTED,
     DURATION_REASONS,
+    FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
     NESTED_MODAL_PREDICATE_UNREPRESENTED,
     _local_span,
     unresolved_duration_spans,
+    unresolved_fronted_temporal_modal_spans,
     within_event_spans,
     SUBJECT_EXCEPTION_UNREPRESENTED,
     subject_exception_spans,
@@ -282,7 +284,8 @@ def duration_blockers(
     warnings: object = (),
 ) -> tuple[str, ...]:
     """Recheck bound duration evidence, including pre-attachment saved norms."""
-    reasons = {r for r in DURATION_REASONS.values()
+    ordered_reasons = (*DURATION_REASONS.values(), FRONTED_TEMPORAL_PERIOD_UNREPRESENTED)
+    reasons = {r for r in ordered_reasons
                if isinstance(warnings, (list, tuple)) and r in warnings}
     entries = [t for t in temporal if isinstance(t, Mapping)] if isinstance(temporal, (list, tuple)) else []
     for item in entries:
@@ -291,10 +294,15 @@ def duration_blockers(
                 reasons.add(reason)
     modifiers = unresolved_duration_spans(source)
     events = set(within_event_spans(source))
-    if isinstance(source, str) and (modifiers or events):
+    periods = unresolved_fronted_temporal_modal_spans(source, periods_only=True) if isinstance(source, str) else ()
+    if periods is None:
+        reasons.add(FRONTED_TEMPORAL_PERIOD_UNREPRESENTED)
+    if isinstance(source, str) and (modifiers or events or periods):
         scope = verified_day_count_duty_scope(source, support_span, field_spans) or (0, len(source))
         reasons.update(reason for start, end, reason in modifiers
                        if start < scope[1] and scope[0] < end)
+        if periods and any(start < scope[1] and scope[0] < end for start, end in periods):
+            reasons.add(FRONTED_TEMPORAL_PERIOD_UNREPRESENTED)
         if events:
             # The parser owns normalized quantities and excludes deadlines
             # inside condition and exception clauses. Compare every retained
@@ -312,7 +320,7 @@ def duration_blockers(
                 ):
                     reasons.add(DEADLINE_ATTACHMENT_UNREPRESENTED)
                     break
-    return tuple(reason for reason in DURATION_REASONS.values() if reason in reasons)
+    return tuple(reason for reason in ordered_reasons if reason in reasons)
 
 
 def day_count_modifier_unresolved(

@@ -2682,6 +2682,84 @@ def test_complete_fronted_effective_dates_cannot_become_unconditional_permission
         assert source[issue.start:issue.end] == restricted
 
 
+@pytest.mark.parametrize("period, gap", [
+    ("During the emergency", " "),
+    ('During "winter hours, including holidays"', " "),
+    ("During the emergency (as declared by the director, if available)", " "),
+    ("During the fiscal year 2030", "\r\n  "),
+    ("While an emergency exists", " "),
+    ("At the time of filing", " "),
+    ("Pending approval", " "),
+    ("Upon receipt of notice", " "),
+    ("On the receipt of notice", " "),
+    ("Following receipt of notice", " "),
+])
+def test_fronted_event_period_cannot_become_unconditional_duty(period, gap):
+    restricted = f"{period},{gap}the agency must file notice"
+    source = f"The clerk may retain record. {restricted}. The director must send form."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk", "director"), actions=("file", "retain", "send"),
+        objects=("notice", "record", "form"), qualifiers=(period,),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (
+        CanonicalRule("O", "director", "send", "form"),
+        CanonicalRule("P", "clerk", "retain", "record"),
+    )
+    for result in (strict, partial):
+        issue, = [row for row in result.unsupported_semantics
+                  if row.code == "source.unrepresented_fronted_temporal_modal_scope"]
+        assert source[issue.start:issue.end] == restricted
+
+
+def test_fronted_event_period_preserves_quoted_temporal_prose():
+    title = '"During the emergency, the agency must file notice"'
+    source = f"The clerk must retain {title}."
+    vocabulary = _vocabulary(actors=("clerk",), actions=("retain",), objects=(title,))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", title),)
+    assert result.unsupported_semantics == ()
+
+
+def test_fronted_event_period_stops_at_structural_semicolon():
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_fronted_temporal_modal_spans
+
+    restricted = 'while case "A;B" is pending, the agency must file notice'
+    source = f"The clerk may retain record; and {restricted}; the director must send form."
+    span, = unresolved_fronted_temporal_modal_spans(source)
+    assert source[span[0]:span[1]] == restricted
+
+
+@pytest.mark.parametrize("lead", ["During the emergency", "During the emergency only",
+                                "Only during the emergency", "On receipt of notice"])
+@pytest.mark.parametrize("saved", [False, True], ids=["fresh-parse", "legacy-readiness"])
+def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = f"{lead}, the agency must file notice."
+    element, = extract_normative_elements(source)
+    marker = "unrepresented_fronted_temporal_period"
+    if saved:
+        # Old parsers could mark the same unqualified formula ready.
+        element["parser_warnings"] = []
+        element["promotable_to_theorem"] = True
+    else:
+        assert not element["promotable_to_theorem"]
+        assert marker in element["parser_warnings"]
+    norm = LegalNormIR.from_parser_element(element)
+    assert not norm.proof_ready
+    record = build_deontic_formula_record_from_ir(norm)
+    assert not record["proof_ready"] and marker in record["blockers"]
+
+
 @pytest.mark.parametrize("prefix, gap", [
     ("Beginning January 1, 2030", " "),
     ("Beginning on Jan. 1, 2030", "\r\n "),

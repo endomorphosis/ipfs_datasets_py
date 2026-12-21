@@ -666,6 +666,11 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-uscode-release-closure-report/v2",
     "legal-uscode-release-closure-report/v3",
     "legal-uscode-release-closure-report/v4",
+    # The standalone physical qualification projection and enriched retained
+    # type projection both replay an existing review.
+    "legal-corpus-physical-v3-qualification-evidence/v1",
+    "legal-corpus-physical-v4-qualification-evidence/v1",
+    "legal-corpus-physical-v4-qualification-evidence/v2",
     "legal-corpus-physical-v4-current-review-observation/v1",
     "legal-corpus-source-bound-current-review-observation/v1",
     "legal-corpus-source-bound-physical-current-review-observation/v1",

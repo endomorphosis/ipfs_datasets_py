@@ -1043,6 +1043,16 @@ _FRONTED_TEMPORAL_ANCHOR = re.compile(
     r"(?:\A|(?<=;))\s*(?:and\s+)?(?P<cue>(?:immediately\s+)?(?:after|before))\s+",
     re.IGNORECASE,
 )
+_TEMPORAL_PERIOD_HEAD = (
+    r"(?:during|while|pending|at\s+the\s+time\s+of|"
+    r"(?:on|upon|following)\s+(?:the\s+)?receipt\s+of)\b"
+)
+FRONTED_TEMPORAL_PERIOD_UNREPRESENTED = "unrepresented_fronted_temporal_period"
+_FRONTED_TEMPORAL_PERIOD = re.compile(
+    r"(?:\A|(?<=[;\r\n]))[^\S\r\n]*(?:(?:and|but)[^\S\r\n]+)?"
+    rf"(?P<cue>(?P<exclusive>only[^\S\r\n]+during)\b|{_TEMPORAL_PERIOD_HEAD})\s+",
+    re.IGNORECASE,
+)
 
 
 _DATE_COMMENCEMENT = r"(?:beginning|commencing|starting)(?:\s+(?:on|from))?"
@@ -1064,11 +1074,12 @@ _FRONTED_CIVIL_DATE = re.compile(
 
 
 def unresolved_fronted_temporal_modal_spans(
-    source: str, *, preserves_civil_date=None,
+    source: str, *, preserves_civil_date=None, periods_only: bool = False,
 ) -> tuple[tuple[int, int], ...] | None:
     """Locate fronted temporal claims the selected flat projection cannot preserve."""
-    dates = tuple(_FRONTED_CIVIL_DATE.finditer(source))
-    if not dates and not re.search(r"\b(?:after|before)\b", source, re.I):
+    dates = () if periods_only else tuple(_FRONTED_CIVIL_DATE.finditer(source))
+    if not (dates or re.search(rf"\b{_TEMPORAL_PERIOD_HEAD}", source, re.I)
+            or (not periods_only and re.search(r"\b(?:after|before)\b", source, re.I))):
         return ()
 
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
@@ -1092,8 +1103,9 @@ def unresolved_fronted_temporal_modal_spans(
     scopes: list[tuple[int, int]] = []
     for _, sentence_start, sentence_end in _legal_sentence_spans(view):
         raw = source[sentence_start:sentence_end]
-        cues = list(_FRONTED_TEMPORAL_ANCHOR.finditer(raw))
-        date_cues = list(_FRONTED_CIVIL_DATE.finditer(raw))
+        cues = [] if periods_only else list(_FRONTED_TEMPORAL_ANCHOR.finditer(raw))
+        cues.extend(_FRONTED_TEMPORAL_PERIOD.finditer(raw))
+        date_cues = [] if periods_only else list(_FRONTED_CIVIL_DATE.finditer(raw))
         if not cues and not date_cues:
             continue
         top_level = _duty_top_level_offsets(raw)
@@ -1121,18 +1133,31 @@ def unresolved_fronted_temporal_modal_spans(
             end = boundaries[bisect_right(boundaries, start)]
             comma = next((index for index in range(cue.end(), end)
                           if raw[index] == "," and index in top_level), None)
-            if comma is None:
+            if comma is None or not raw[cue.end():comma].strip():
                 continue
-            anchor = _EXPLICIT_MODAL_HEAD_RE.match(raw, cue.end(), comma)
+            if cue.re is _FRONTED_TEMPORAL_PERIOD and not periods_only:
+                terminal_only = _POSTPOSED_EXCLUSIVE_ONLY_PATTERN.search(raw, cue.end(), comma)
+                if cue["exclusive"] is not None or (cue["cue"].lower() == "during"
+                        and terminal_only is not None and terminal_only.start() in top_level):
+                    # The flat compiler already has a dedicated exclusive
+                    # condition diagnostic. The proof-readiness path still
+                    # needs to detect this period from the retained text.
+                    continue
             tail = comma + 1
             while tail < end and raw[tail].isspace():
                 tail += 1
             operative = _EXPLICIT_MODAL_HEAD_RE.match(raw, tail, end)
-            if not all(
-                head is not None and head.start("modal") in top_level and raw[head.end():boundary].strip()
-                for head, boundary in ((anchor, comma), (operative, end))
-            ):
+            if (operative is None or operative.start("modal") not in top_level
+                    or not raw[operative.end():end].strip()):
                 continue
+            if cue.re is _FRONTED_TEMPORAL_ANCHOR:
+                anchor = _EXPLICIT_MODAL_HEAD_RE.match(raw, cue.end(), comma)
+                if (anchor is None or anchor.start("modal") not in top_level
+                        or not raw[anchor.end():comma].strip()):
+                    continue
+            # Named periods and event triggers have no independent modal
+            # head in their opening clause. The whole adjacent duty still
+            # depends on the scope that introduces it.
             if len(scopes) == MAX_DIAGNOSTICS:
                 return None
             scopes.append((sentence_start + start, sentence_start + end))

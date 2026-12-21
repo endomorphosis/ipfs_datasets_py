@@ -378,6 +378,45 @@ def test_write_report_retains_all_failed_symai_run(
         assert manifest[role]["cid"] == benchmark.cid_for_bytes(data)
 
 
+@pytest.mark.parametrize(("damage", "raw", "identity"), [
+    ("current", 1, 1),
+    ("empty", 1, 0),
+    ("other-conclusion", 0, 0),
+    ("different-check-input", 0, 0),
+    ("bad-exit", 0, 0),
+    ("boolean-exit", 0, 0),
+    ("truthy-flags", 0, 0),
+    ("wrong-multiplicity", 1, 0),
+    ("empty-promoted", 1, 0),
+])
+def test_retained_lean_counts_match_the_checked_rule_lists(
+        monkeypatch: pytest.MonkeyPatch, damage: str, raw: int, identity: int,
+) -> None:
+    monkeypatch.setattr(benchmark.subprocess, "run", lambda *args, **kwargs:
+                       SimpleNamespace(returncode=0, stdout=b"", stderr=b""))
+    left = _case()["gold_ir"] if damage not in {"empty", "empty-promoted"} else {"rules": []}
+    right = deepcopy(left)
+    if damage == "wrong-multiplicity":
+        right["rules"] *= 2
+    checked = benchmark.lean_exact_identity(left, right, lean_path="fictional-lean")
+    if damage == "other-conclusion":
+        right["rules"][0]["actor"] = "unselected actor"
+    elif damage == "different-check-input":
+        checked["source_cid"] = benchmark.cid_for_bytes(b"unrelated theorem")
+    elif damage == "bad-exit":
+        checked["return_code"] = 1
+    elif damage == "boolean-exit":
+        checked["return_code"] = False
+    elif damage == "truthy-flags":
+        checked.update(kernel_accepted="false", benchmark_accepted="false")
+    elif damage == "empty-promoted":
+        checked.update(nonvacuous=True, benchmark_accepted=True)
+    row = {"status": "success", "l1": left, "l2": right, "validation": {"lean": checked}}
+    summary = benchmark.summarize_cases([{"arms": {"retained": row}}])["retained"]
+    assert summary["raw_lean_kernel_accepted_count"] == raw
+    assert summary["nonvacuous_exact_identity_count"] == identity
+
+
 def test_validator_failure_is_persisted_on_arm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

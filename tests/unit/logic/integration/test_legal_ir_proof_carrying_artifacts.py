@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import replace
 
@@ -144,22 +145,25 @@ def _receipt() -> dict[str, object]:
     }
 
 
-def _guidance(*, proved: bool = True, trusted: bool = True) -> HammerGuidanceArtifact:
+def _guidance(
+    *, proved: bool = True, trusted: bool = True, obligation: LegalIRProofObligation | None = None,
+) -> HammerGuidanceArtifact:
+    obligation = obligation if obligation is not None else _obligation()
     return HammerGuidanceArtifact(
         guidance_id="guidance-disclose",
-        obligation_id="po-disclose",
+        obligation_id=obligation.obligation_id,
         trusted=trusted,
         legal_ir_view="deontic.ir",
         logic_family="deontic",
         target_component="deontic.ir",
-        goal_name="po-disclose",
-        goal_statement_hash="2" * 64,
+        goal_name=obligation.obligation_id,
+        goal_statement_hash=hashlib.sha256(obligation.statement.encode("utf-8")).hexdigest(),
         proved=proved,
         proof_checked=True,
         backend_statuses={"z3": "proved" if proved else "unknown"},
         selected_premises=["premise-disclose"],
         reconstruction_status="verified" if proved else "",
-        proof_obligation_ids=["po-disclose"],
+        proof_obligation_ids=[obligation.obligation_id],
         failure_reason="" if proved else "unknown",
         rejection_reasons=[] if proved else ["unknown"],
         schema_version=HAMMER_GUIDANCE_SCHEMA_VERSION,
@@ -854,6 +858,48 @@ def _artifact_with_receipts(*receipts, translations=None, policy=None):
     )
 
 
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize("change", ["exact", "changed-statement", "added-obligation", "omitted-digest"])
+def test_proved_guidance_binds_the_exact_obligation_statement(consumer, change):
+    original = _artifact()
+    obligation, = original.proof_obligations
+    guidance, = original.hammer_guidance_artifacts
+    obligations = (obligation,)
+    if change == "changed-statement":
+        obligations = (replace(obligation, statement="retain_records"),)
+    elif change == "added-obligation":
+        second = replace(obligation, obligation_id="po-retain", statement="retain_records")
+        obligations += (second,)
+        guidance = replace(guidance, proof_obligation_ids=[obligation.obligation_id, second.obligation_id])
+    elif change == "omitted-digest":
+        guidance = replace(guidance, goal_statement_hash="")
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=original.legal_ir_outputs,
+        proof_obligations=obligations,
+        hammer_guidance_artifacts=(guidance,),
+        source_map=original.source_map,
+        build_manifest=original.build_manifest,
+        verification_policy=replace(
+            original.verification_policy,
+            require_native_reconstruction=False,
+            require_native_reconstruction_verified=False,
+            require_hammer_receipts=False,
+            require_translation_records=False,
+            require_route_results=False,
+        ),
+    )
+    if consumer == "proof-export":
+        result = export_legal_ir_interchange(
+            artifact.canonical_json(), "proof",
+        ).payload["evidence"]["validation"]
+    else:
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+
+    assert result["valid"] is (change == "exact")
+    if change != "exact":
+        assert {item["code"] for item in result["diagnostics"]} == {"guidance_statement_mismatch"}
+
+
 def test_receipt_for_different_formula_cannot_validate_same_obligation() -> None:
     wrong_formula = dict(_receipt(), input_formula_id="another-formula")
     artifact = _artifact_with_receipts(wrong_formula)
@@ -904,11 +950,8 @@ def test_receipt_translation_cannot_belong_to_another_obligation() -> None:
         _obligation(), obligation_id=second_id, statement="separate_disclosure_requirement"
     )
     second_guidance = replace(
-        _guidance(),
+        _guidance(obligation=second_obligation),
         guidance_id="guidance-separate",
-        obligation_id=second_id,
-        goal_name=second_id,
-        proof_obligation_ids=[second_id],
     )
     second_translation = dict(
         _translation(), obligation_id=second_id, translation_id="translation-separate"

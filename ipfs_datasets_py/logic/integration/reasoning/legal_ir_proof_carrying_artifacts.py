@@ -1327,6 +1327,22 @@ def _validate_cross_references(
                     metadata={"unknown_obligation_ids": unknown},
                 )
             )
+        if not artifact.proved:
+            continue
+        for obligation_id in sorted(referenced & obligation_ids):
+            statement = obligations[obligation_id].statement
+            # The guidance producer hashes the raw Hammer goal statement.
+            if artifact.goal_statement_hash == hashlib.sha256(statement.encode("utf-8")).hexdigest():
+                continue
+            diagnostics.append(
+                _diagnostic(
+                    "guidance_statement_mismatch",
+                    "Proved Hammer guidance does not bind the exact proof obligation statement.",
+                    f"hammer_guidance_artifacts.{index}.goal_statement_hash",
+                    obligation_id=obligation_id,
+                    evidence_id=artifact.guidance_id,
+                )
+            )
     for index, diagnostic in enumerate(value.unsupported_diagnostics):
         if policy.require_typed_unsupported_diagnostics and not diagnostic.valid:
             diagnostics.append(
