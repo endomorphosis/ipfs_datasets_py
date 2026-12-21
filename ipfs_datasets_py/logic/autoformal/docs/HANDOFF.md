@@ -1,5 +1,19 @@
 # Current handoff
 
+## Reopen the proposed definitions for 1 USC 1
+
+[Examine the opening definitions of Title 1](guides/uscode_source_coordinates.md#examine-the-opening-definitions-of-title-1)
+describes the pinned 119-102 input and the one-way rules. A separate
+Lean project compiled the emitted 41 statements in ten groups and
+recovered the 11 normalized body blocks exactly using the fixed
+vocabulary. Keep that scope with the result. No legal judgment or
+training label follows from the byte match.
+
+Fourteen negative input controls exercised the original exporter.
+The reverse build also checked missing scope, order changes, dropped
+groups and missing restrictions. A present activation and an independently
+supported absence of contrary context remain necessary for use.
+
 ## Replay provision evidence in Lean
 
 [Evaluate conditions with incomplete evidence](guides/uscode_source_coordinates.md#evaluate-conditions-with-incomplete-evidence)
