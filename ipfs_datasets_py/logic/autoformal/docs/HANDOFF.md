@@ -1,5 +1,9 @@
 # Current handoff
 
+### Archived withdrawal reasons during decoder readmission
+
+Reviewed decoder input preparation rechecks pinned historical withdrawal reasons before returning a readmission. The signed fictional baseline accepted a replacement introduced after the initial reason read. The final closure now refuses that replacement while preserving existing readmission and continuation behavior. All 24 selected local cases passed, including V5 withdrawal ancestry.
+
 ### Typed proof-cache identity and forward chaining
 
 Default TDFOL proof-cache entries bind the typed goal, term sorts, modal agents and contexts, and the separate axiom and theorem roles. Explicit custom strategies bypass shared cache entries because their configuration has no shared identity. Existing generic text entries remain available to their original callers. Forward chaining compares structural formulas when recognizing goals and deduplicating derivations. A cache-disabled run reproduced a false Event proof from a same-spelled Agent premise. A second regression reproduced suppression of the distinct Event inference. Both now pass.

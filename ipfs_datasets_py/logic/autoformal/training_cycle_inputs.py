@@ -2283,6 +2283,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
 
     parent_rows, parent_records, previous_history = [], {}, None
     withdrawn_at = None
+    withdrawal_reasons = ()
     trust_predecessor = None
     previous_source_trust = {}
     replay_history = history
@@ -2343,11 +2344,13 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                                    and parent_rows and parent["withdrawal_provenance"] is None,
                                    "historical positive decoder parent must have active inputs")
         if parent["transition_kind"] == "withdrawal":
-            _reviewed_withdrawal(parent["withdrawal_provenance"],
+            withdrawal = _reviewed_withdrawal(parent["withdrawal_provenance"],
                 hashlib.sha256(_reviewed_wire(parent["withdrawal_provenance"])).hexdigest(),
                 parent["parent_artifact"], parent["transition"], parent["history_artifact"]["sha256"],
                 parent["checkpoint_lineage"])
-            withdrawn_at = _reviewed_withdrawal_time(parent["withdrawal_provenance"]["declared_at_utc"])
+            withdrawn_at = _reviewed_withdrawal_time(withdrawal["declared_at_utc"])
+            if _admission_version == "v3":
+                withdrawal_reasons = withdrawal["reason_refs"]
         if parent_source_bound and parent_rows:
             parent_bound_memberships = _reviewed_component_parent_memberships(
                 parent["consumer_receipt"], parent_rows, consumer, admission_version=_admission_version,
@@ -2614,6 +2617,10 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         for selected, raw in observed_artifacts:
             _reviewed_decoder_need(_reviewed_read(registry, selected) == raw,
                            "reviewed decoder registry artifact changed during tokenization or final serialization")
+        # The archived withdrawal's reasons are distinct from this stage's
+        # transition. Recheck each pinned reason without keeping its raw bytes.
+        for reason in withdrawal_reasons:
+            _reviewed_read(registry, reason)
         # No tokenizer or registry callback occurs after these stability checks.
         check_current(bindings, "during final closure")
         _reviewed_decoder_need(tuple(_reviewed_wire(value) for value in json_inputs) == frozen_inputs

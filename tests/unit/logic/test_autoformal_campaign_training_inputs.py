@@ -4793,6 +4793,7 @@ def _mixed_reviewed_readmission_replay(data, case, *,
     "fresh", "stale-stage", "stale-preparation", "stale-later-stage", "stale-later-preparation",
     "repacked-later-clock", "fresh-after-trust", "omitted-after-trust",
     "backdated-withdrawal-stage", "backdated-withdrawal-preparation", "backdated-withdrawal-at-floor",
+    "fresh-changed-withdrawal-reason",
 ))
 def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_preserve_history(
         tmp_path, monkeypatch, attempt):
@@ -4999,6 +5000,33 @@ def test_reviewed_mixed_cycle_v4_withdrawal_and_fresh_same_profile_readmission_p
             tokenizer=NoRetirementTokenization())
         with pytest.raises(ValueError, match="assessment precedes the declared withdrawal"):
             inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
+        return
+    if attempt == "fresh-changed-withdrawal-reason":
+        reason, = retired["withdrawal_provenance"]["reason_refs"]
+        path = Path(reason["path"])
+        original = path.read_bytes()
+        replacement = b"?" * len(original)
+        assert original != replacement
+        assessment_sha256 = final["admission_assessment_artifact"]["sha256"]
+        read_artifact = data.registry.read_artifact
+        reason_observed = replaced = False
+
+        def read_during_revision(descriptor, *, max_bytes):
+            nonlocal reason_observed, replaced
+            if descriptor["sha256"] == reason["sha256"]:
+                reason_observed = True
+                return path.read_bytes()
+            raw = read_artifact(descriptor, max_bytes=max_bytes)
+            if descriptor["sha256"] == assessment_sha256 and not replaced:
+                assert reason_observed
+                path.write_bytes(replacement)
+                replaced = True
+            return raw
+
+        monkeypatch.setattr(data.registry, "read_artifact", read_during_revision)
+        with pytest.raises(ValueError, match="registry artifact exact readback differs"):
+            inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
+        assert replaced and path.read_bytes() == replacement
         return
     prepared = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry, **current.kwargs)
     assert prepared["schema"] == inputs.REVIEWED_MIXED_DECODER_INPUT_SCHEMA
