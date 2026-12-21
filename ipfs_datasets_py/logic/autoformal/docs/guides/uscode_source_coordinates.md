@@ -397,6 +397,122 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Read a printed reference without its target
+
+Use `IPFSLogic/USCode/ReferenceLabel.lean` for an already located
+reference. The spelling “section 52(d)(3)(A) of this title” gives the
+root and three ordered steps. It does not identify the title on its
+own. With a verified parent title of 4 the address is
+`/us/usc/t4/s52/d/3/A`. A printed “of Title 4” or “4 U.S.C.” supplies
+the title directly.
+
+`Topic.legalRoot` accepts a single zero as the numeric part of an
+en-dash suffix. Thus `796e–0` and `290aa–0b` retain their exact bytes.
+A principal number of zero, a suffix of `00`, or a substituted ASCII
+hyphen fails this profile. `Topic` shares this parser with the longer
+directions to consult a section.
+
+### Exercise the three passes
+
+From a built Lean package, run the existing topic reader with a new
+output file at each step. This example uses a fictional directory.
+
+```sh
+printf '4\tsection 52(d)(3)(A) of this title' > printed
+lake env lean --run Tools/InspectTopics.lean label printed proposed
+cut -f2- proposed | tr -d '\n' > term
+lake env lean --run Tools/InspectTopics.lean label-invert term restored
+printf 'section 52(d)(3)(A) of this title' | cmp - restored
+key=/us/usc/t4/s52/d/3/A
+{
+  printf 'A\t1\t25\t0\t33\t4\t'
+  cat restored
+  printf '\t%s\t1\tA\t%s\t4\t9\t' "$key" "$key"
+  cat term
+} > measured
+lake env lean --run Tools/InspectTopics.lean label-check measured locations
+printf 'single\t4\t9' | cmp - locations
+```
+
+Use UTF-8, tab-separated fields, one NUL between records and no trailing
+record separator. The input limit is 4 MiB or 40,000 rows per call.
+The shell commands above handle one record.
+
+1. `label` reads the title context or `-`, then the exact printed label.
+   A lone `-` response means unsupported. Otherwise the first field
+   holds the candidate address or `-` for missing context. The rest is
+   the `Ref1` term, which stores root, form, capitalization, explicit
+   title if present and subdivision steps.
+2. `label-invert` takes only the term. Proofs `reconstruct`, `unique`
+   and `fields` relate the exact partial inverse to those fields. The
+   term contains neither the destination nor a copy of the passage.
+3. `label-check` reads edition, member and occurrence numbers, start
+   and end positions, title context, whole source block, recorded href,
+   and row count. Positions are zero-based Unicode scalar offsets with
+   an exclusive end. Convert UTF-8 byte offsets against the exact
+   source first. Supply up to 64 directory rows, each giving edition,
+   identifier, member and node. Append the term. A spelling, address
+   or context mismatch yields `hold`. A supported lookup yields
+   `absent`, `single` or `multiple`, followed by every destination
+   member and node in order. Even two identical returned rows are
+   ambiguous.
+
+The shell example reuses the reconstructed text to show the format.
+For evaluation, supply the independently retained source block and
+recorded target. Authenticate the source, title, edition, occurrence
+coordinates, all markup, directory completeness and row statuses outside
+the reader. The reader cannot establish that its caller supplied every
+candidate. For an occurrence link, `located` requires alignment to the
+whole `ReferenceTape`. For uniqueness, `unique_target` also requires
+the faithful index. The scalar frame, site map, temporal transition
+and Datalog rule express where a change can trigger a recheck. They
+confer no authority on the target or its use.
+
+### What the all-member check measures
+
+The historical House release 119-102 projection contains 692,662 body
+blocks in 58 XML members. We took all 95,434 located `ref` occurrences.
+This checks known reference boundaries. It does not test free text
+segmentation or the correctness of a legal interpretation.
+
+| Result | Occurrences |
+| --- | ---: |
+| Exact printed wording from the term alone | 90,532 |
+| Also derived the recorded address | 90,529 |
+| One physical row in the projected directory | 88,713 |
+| No row for the agreed address | 1,774 |
+| Multiple rows for the agreed address | 42 |
+| Wording recovered with no title context for “this title” | 3 |
+| Outside the supported Code address forms | 4,902 |
+
+The first three rows are nested. The last five outcomes starting with
+one physical row partition the full population. The title came only
+from a unique, unflagged title ancestor whose printed number, identifier
+and member agreed. The three unresolved current-title labels occur
+in `usc05A.xml`. All 32,208 recorded Code keys were checked against
+783,118 structural nodes. The links with one row include 24,348 across
+members. Some rows carry flags, so even these structural results still
+need review. The 672 perturbations across 56 members all gave the
+expected scope, refusal or candidate list.
+
+`Tools/InspectReferencePaths.lean` checked both undirected projections
+of those 88,713 occurrences. Use one active site per participating
+member and node pair, then repeat with the owning section, court rule
+or reorganization plan. Keep every occurrence, including repeated edges.
+
+| Grouping | Sites | Distinct ordered pairs | Components | Largest component |
+| --- | ---: | ---: | ---: | ---: |
+| Bearing and destination nodes | 99,013 | 86,324 | 18,258 | 37,275 |
+| Owning provisions | 28,950 | 59,813 | 1,364 | 25,431 |
+
+The owner projection puts 85,746 occurrences in one connected group.
+Check the whole component before claiming that an evaluation sample is
+independent of training. These numbers describe one link source only.
+They do not certify an independent split. The separate search for
+locally scoped language found 161,287 candidate spans with no exact
+`ref` boundary matches. This supplies no markup approval for the 641
+local hypotheses below.
+
 ## Resolve a relative citation in its printed scope
 
 Take a fictional rule in paragraph (2) of subsection (c).

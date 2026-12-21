@@ -5196,3 +5196,17 @@ end ReaderChecks
 #print axioms IPFSLogic.USCode.TrailingCondition.Cited.LocalUse.grounded
 #print axioms IPFSLogic.USCode.TrailingCondition.Cited.LocalUse.dependency
 #print axioms IPFSLogic.USCode.TrailingCondition.Cited.LocalUse.reading_at
+#print axioms IPFSLogic.USCode.ReferenceLabel.reconstruct
+#print axioms IPFSLogic.USCode.ReferenceLabel.unique
+#print axioms IPFSLogic.USCode.ReferenceLabel.fields
+#print axioms IPFSLogic.USCode.ReferenceLabel.needs_title
+#print axioms IPFSLogic.USCode.ReferenceLabel.independent
+#print axioms IPFSLogic.USCode.ReferenceLabel.fixed
+#print axioms IPFSLogic.USCode.ReferenceLabel.spelled_out
+#print axioms IPFSLogic.USCode.ReferenceLabel.no_relabel
+#print axioms IPFSLogic.USCode.ReferenceLabel.consulted
+#print axioms IPFSLogic.USCode.ReferenceLabel.scalar
+#print axioms IPFSLogic.USCode.ReferenceLabel.located
+#print axioms IPFSLogic.USCode.ReferenceLabel.unique_target
+#print axioms IPFSLogic.USCode.ReferenceLabel.dependency
+#print axioms IPFSLogic.USCode.ReferenceLabel.affected

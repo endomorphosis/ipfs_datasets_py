@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5095 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5109 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4359,6 +4359,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ReferenceLabel", "if Matches title m t then resolve db m.ref else .unsupported", "resolve db m.ref"),
+    ("USCode/Topic", "ext.take 3 == w \"–\" && extensionNumber", "ext.take 3 == w \"–\" && numbered"),
     ("USCode/SanctionAddress", "(fun p => w p.label = bytes)", "(fun _ => True)"),
     ("USCode/ConditionAncestry", "⟨a.block.edition,a.passage,a.sectionId,a.bearing,a.block.links,a.site,k⟩", "⟨\"other\",a.passage,a.sectionId,a.bearing,a.block.links,a.site,k⟩"),
     ("USCode/CitedCondition", "return (render x,sites x,sortRule x p.view)", "return (render x,[],sortRule x p.view)"),
@@ -4482,7 +4484,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/TopicPlan", "if verified = observed ∧ eligible observed", "if eligible observed"),
     ("USCode/TopicPlan", "if z.citation = p then\n          match z.style", "if z.citation.root = p.root then\n          match z.style"),
     ("USCode/Topic", "w \"For \" ++ p.topic", "w \"To \" ++ p.topic"),
-    ("USCode/Topic", "w \"/s\" ++ p.root ++ p.steps.flatMap (fun x => [47] ++ x)", "w \"/s\" ++ p.root ++ p.steps.reverse.flatMap (fun x => [47] ++ x)"),
+    ("USCode/Topic", "w \"/s\" ++ base ++ steps.flatMap (fun x => [47] ++ x)", "w \"/s\" ++ base ++ steps.reverse.flatMap (fun x => [47] ++ x)"),
     ("USCode/Topic", "| .explicit => none", "| .explicit => some a.title"),
     ("USCode/Topic", "| .named n _ _ => some n", "| .named _ _ _ => some a.title"),
     ("USCode/Topic", "x.evidence = stemMark x.text (w x.locator)", "False"),
@@ -4686,7 +4688,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5095
+    assert len(verified) == len(set(verified)) >= 5109
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5567,3 +5569,29 @@ def test_lean_logic_library_requires_printed_scope_for_relative_links():
     assert "impacts wordsB 18 == some false" in controls
     assert "impacts wordsA 18 == some true" in controls
     assert "42–1/c/1/A" in controls
+
+
+def test_lean_logic_library_reads_labels_independently_of_reference_targets():
+    files = gate.lean_logic_sources()
+    ns = "IPFSLogic.USCode.ReferenceLabel"
+    assert files["IPFSLogic.lean"].splitlines().count(f"import {ns}") == 1
+    checks = files["Tests/Axioms.lean"].splitlines()
+    for name in ("reconstruct", "unique", "fields", "needs_title", "independent", "fixed",
+                 "spelled_out", "no_relabel", "consulted", "scalar", "located", "unique_target",
+                 "dependency", "affected"):
+        assert checks.count(f"#print axioms {ns}.{name}") == 1
+    code = files["IPFSLogic/USCode/ReferenceLabel.lean"]
+    assert "if Matches title m t then resolve db m.ref else .unsupported" in code
+    assert "address title a = m.ref.href.map w" in code
+    lean = Path(gate.__file__).parent / "lean"
+    client = (lean / "Tools/InspectTopics.lean").read_text(encoding="utf-8")
+    for mode, fn in (("label", "forward"), ("label-invert", "invert"), ("label-check", "compareMark")):
+        assert client.count(f'| "{mode}" => links Printed.{fn} rows') == 1
+    assert "let [title,label] :=" in client
+    assert "ReferenceLabel.inverse (w row)" in client
+    assert "(source.toList.drop i).take (j-i)" in client
+    controls = (lean / "Tests/Reference.lean").read_text(encoding="utf-8")
+    assert "claims [item,item] == .multiple item.place item.place []" in controls
+    assert "claims [item] {mention with ref := {mention.ref with idref" in controls
+    assert "42 U.S.C. 290aa–0b" in controls
+    assert "#print axioms IPFSLogic.Tests.PrintedLabel.words" in controls

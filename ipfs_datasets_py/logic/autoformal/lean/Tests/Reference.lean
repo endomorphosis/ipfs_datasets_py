@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.Reference
+import IPFSLogic.USCode.ReferenceLabel
 
 /- Synthetic members and editions. Membership is by full literal key. -/
 set_option autoImplicit false
@@ -79,3 +80,51 @@ end IPFSLogic.Tests.Reference
 #print axioms IPFSLogic.Tests.Reference.preserve_order
 #print axioms IPFSLogic.Tests.Reference.exactly_one
 #print axioms IPFSLogic.Tests.Reference.none_of_two
+
+namespace IPFSLogic.Tests.PrintedLabel
+open USCode USCode.Surface USCode.ReferenceLabel
+
+def trial (txt : String) (title : Option Text) (dest : Option Text) : Bool :=
+  match parse (w txt) with
+  | none => false
+  | some z => address title z == dest && inverse (encode z) == some (w txt)
+
+#guard trial "42 U.S.C. 290aa–0b" none (some (w "/us/usc/t42/s290aa–0b"))
+#guard trial "section 290aa–0(e) of this title" (some (w "42")) (some (w "/us/usc/t42/s290aa–0/e"))
+#guard trial "section 133 of this title" none none
+#guard trial "Section 52(d)(3)(A) of Title 4" (some (w "8")) (some (w "/us/usc/t4/s52/d/3/A"))
+#guard (parse (w "05 U.S.C. 55")).isNone
+#guard (parse (w "5 U.S.C. 0")).isNone
+#guard (parse (w "5 U.S.C. 1–00")).isNone
+#guard (parse (w "5 U.S.C. 1-0")).isNone
+#guard (parse (w "section 1 of title 4 of this title")).isNone
+#guard (parse (w "section 1")).isNone
+#guard (inverse (w "Ref1\t52\tsection\tTitle\t4\t3\t")).isNone
+
+def mention : ReferenceTape.Mark :=
+  ⟨7,⟨"A",⟨1,25⟩,some "/us/usc/t4/s52/d/3/A",none⟩,"section 52(d)(3)(A) of this title".toList⟩
+def term := w "Ref1\t52\tsection\tcurrent\td\t3\tA"
+def title := some (w "4")
+def item : Topic.Row := ⟨"A","/us/usc/t4/s52/d/3/A",⟨4,9⟩⟩
+def claims (rows : List Topic.Row) (m := mention) (s := term) :=
+  inspect (Topic.directory rows) title m s
+
+#guard claims [item] == .single item.place
+#guard claims [item,item] == .multiple item.place item.place []
+#guard claims [{item with edition := "B"}] == .absent
+#guard claims [{item with locator := "/us/usc/t4/s52/d/A/3"}] == .absent
+#guard claims [item] {mention with ref := {mention.ref with idref := some "dual"}} == .unsupported
+#guard claims [item] {mention with ref := {mention.ref with edition := ""}} == .unsupported
+#guard claims [item] {mention with label := "4 U.S.C. 52(d)(3)(A)".toList} == .unsupported
+#guard claims [item] mention (w "Ref1\t52\tsection\tcurrent\td\tA\t3") == .unsupported
+#guard inspect (Topic.directory [item]) none mention term == .unsupported
+#guard inspect (Topic.directory [item]) (some (w "7")) mention term == .unsupported
+
+theorem words {db : USCode.Reference.Index} {o : Option Text} {m : ReferenceTape.Mark}
+    {s : Text} {d : USCode.Reference.Place} (h : inspect db o m s = .single d) :
+    inverse s = some (w (String.ofList m.label)) :=
+  (spelled_out (consulted h).1).1
+
+end IPFSLogic.Tests.PrintedLabel
+
+#print axioms IPFSLogic.Tests.PrintedLabel.words

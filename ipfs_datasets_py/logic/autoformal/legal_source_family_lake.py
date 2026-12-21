@@ -4752,7 +4752,7 @@ def _with_independent_views(primary, pins):
 # These bytes are an importable, offline Lake project. Keep legacy source-family
 # request bodies distinct from the library until a producer explicitly imports it.
 _LEAN_LOGIC_SOURCES = (
-    ("IPFSLogic.lean", 7614, "408a5f7177fbae97318d7150f763176f52c80d85212beabc69093e5750bb1968"),
+    ("IPFSLogic.lean", 7653, "c25f978665fc294ce4e7264d4c03a968afc639fb6a2eda3f37effc7897843b94"),
     ("IPFSLogic/Actions.lean", 4672, "bbd5536187d09bcdc901de04b1c6db4915b8dc276cc0f5148fdca97519054527"),
     ("IPFSLogic/Agency.lean", 6335, "4fa8189985fea3c7b0ff967ffa60a9bd4479b3a9ce23e7b084006770fe008713"),
     ("IPFSLogic/Argumentation.lean", 3516, "7d8fc5defd7551c9cdaec72bcf4a899fc40bfceed054e169a87785cd85005c1b"),
@@ -4924,6 +4924,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/Readers.lean", 10260, "de60f22ee227e9508ffeb65e93fe719d64facbcb1b007bbd6b4c20d74c1579c8"),
     ("IPFSLogic/USCode/Reading.lean", 5814, "6938fad2b19d0dd82ec0dea13753e66ed41a7f7f624e09e82625939b587691af"),
     ("IPFSLogic/USCode/Reference.lean", 7604, "5042647ff77cb6bc23fa4b2eea668242f1258d9ca964a994e024619a07981b65"),
+    ("IPFSLogic/USCode/ReferenceLabel.lean", 9575, "909c173cd3e65258684bd0a954e37983cdf9f93959eb218de0b911d77a30e4fd"),
     ("IPFSLogic/USCode/ReferencePaths.lean", 9699, "cf3a7b0c031381507b2fd5718bb333360496b6a70cb4efe977110285985dce6b"),
     ("IPFSLogic/USCode/ReferenceTape.lean", 9148, "ddf29dbe9fdb4e83a15fe98992fa19eb2d1bd85dec24a51b2a63bfecc0d424ba"),
     ("IPFSLogic/USCode/ReferenceWeave.lean", 4125, "f08535f5a09a93903712cf6ddbbb10e191246dd5eca90ca0d94169ae213e2502"),
@@ -4958,7 +4959,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/SupportGate.lean", 5918, "195baf9c8fb21bc4e2167ddcc4d4cf7ca5adcd0887a08a759aeec09c9864adca"),
     ("IPFSLogic/USCode/Surface.lean", 2052, "3f2dcc9a79b1ff1f095217abd4812d6ced621f6b7099a76bae144a3e00a2b7e3"),
     ("IPFSLogic/USCode/TimedNotice.lean", 7177, "dec1bc3c02d22e699f80338d19073cf26acf596b4ffc2ab606b77b5691b2f1d4"),
-    ("IPFSLogic/USCode/Topic.lean", 24064, "4761356d5571ce2398045774f7effdd8dceeb5848ae5145060c6a36a6f895ae9"),
+    ("IPFSLogic/USCode/Topic.lean", 24790, "f07e36bee9ad830a67308995da38d10f34433d696e09edf2f2920f030698fded"),
     ("IPFSLogic/USCode/TopicPlan.lean", 19079, "f4e9cb36ce3ce49a8a16d35c1022d7294517b9fe56baa631659d5bc4161c1320"),
     ("IPFSLogic/USCode/TopicRollout.lean", 16583, "48257c31188ffcedc5fbf6e22e2b0b5c1e418e7e343f0d4d63e1aa0028bae0f8"),
     ("IPFSLogic/USCode/TrailingCondition.lean", 6256, "cd3fa8ed8473cb1efed7caa3a7dfa3f64601bdbc0b52e18689a811f7db702118"),
@@ -4966,7 +4967,7 @@ _LEAN_LOGIC_SOURCES = (
     ("IPFSLogic/USCode/Wording.lean", 7682, "0d0ce5d1024dd2ed03c8cfc193ac7d375a1285702f67367bdb8aeb78a5e98174"),
     ("IPFSLogic/USCode/WordingPolicy.lean", 6083, "bfe3949b90492302c2480b890b9336ef2f1dd3016ae6333e9e0d9f35d7c5abfe"),
     ("IPFSLogic/USCode/Workflow.lean", 4334, "26a30824bead108d28f63d305242ee60c3cf3a85284f97ad8275c6801bd776f8"),
-    ("Tests/Axioms.lean", 281737, "451b6b5acd92066c1398fffe6711b8e5477dd8ad981277f00b1cbabba50aa217"),
+    ("Tests/Axioms.lean", 282519, "bc2486f46109fc700ca326ac0eb3288c1fc7e1199d83cc2d38e8f902ce6caa94"),
     ("Tests/Objects.lean", 7671, "4088c855c0f49d9d5a20c4314d87b337464e1a9fc8cc38581b8ef7736ccad6a1"),
     ("lakefile.toml", 102, "940d621a27f17e7d5f1a6c57c852e5ba96d2d126b850c602bf312c6b811182a2"),
     ("lean-toolchain", 25, "d5edba4e4b8faad9c1baeadb265716d20d03be4d1a2647dc5e35b0c0325bea7b"),

@@ -38,8 +38,10 @@ def Scope.print : Scope → Text
 
 def introText (p : Citation) := w "For " ++ p.topic ++ w ", see "
 
+def suffix (steps : List Text) := steps.flatMap (fun x => [40] ++ x ++ [41])
+
 def sectionText (p : Citation) :=
-  w "section " ++ p.root ++ p.steps.flatMap (fun x => [40] ++ x ++ [41])
+  w "section " ++ p.root ++ suffix p.steps
 
 def render (p : Citation) := introText p ++ sectionText p ++ p.scope.print ++ [46]
 
@@ -53,12 +55,18 @@ def numbered (s : Text) : Bool :=
   let tail := s.drop n.length
   positive 6 n && tail.length ≤ 6 && tail.all alpha
 
+/-- A suffix after an en dash may have a single zero as its
+    numeric part, as in 796e–0 and 290aa–0b. The first component
+    must still be positive. Do not strip leading zeroes. -/
+def extensionNumber (s : Text) : Bool :=
+  numbered s || (s.head? == some 48 && s.length ≤ 7 && (s.drop 1).all alpha)
+
 /-- Preserve the printed en dash in the XML identifier. No case changes
     or dash folding are allowed. -/
 def legalRoot (s : Text) : Bool :=
   let main := s.takeWhile alnum
   let ext := s.drop main.length
-  numbered main && (ext.isEmpty || (ext.take 3 == w "–" && numbered (ext.drop 3)))
+  numbered main && (ext.isEmpty || (ext.take 3 == w "–" && extensionNumber (ext.drop 3)))
 
 def heading (s : Text) : Bool :=
   s.head?.any alnum && s.getLast?.any (fun k => k != 32 && k != 44) &&
@@ -88,6 +96,13 @@ def components (topic root : Text) (steps : List Text) (whereTo : Scope) : Optio
   guard (heading topic && legalRoot root && steps.length ≤ 8 && steps.all step)
   return ⟨topic,root,steps,whereTo⟩
 
+def splitNumber (addr : Text) : Option (Text × List Text) := do
+  let parts := addr.splitOn 40
+  let base ← parts.head?
+  let rest := parts.drop 1
+  guard (rest.all (fun q => q.getLast? == some 41))
+  return (base,rest.map List.dropLast)
+
 def analyze (s : Text) : Option Citation := do
   guard (cleanSentence s)
   let xs := tokens s
@@ -98,11 +113,8 @@ def analyze (s : Text) : Option Citation := do
   let phrase := words ((xs.drop 1).take (i-1))
   guard (phrase.getLast? == some 44)
   let addr ← (xs.drop (i+2)).head?
-  let parts := addr.splitOn 40
-  let base ← parts.head?
-  let rest := parts.drop 1
-  guard (rest.all (fun q => q.getLast? == some 41))
-  components phrase.dropLast base (rest.map List.dropLast) (← parseScope (xs.drop (i+3)))
+  let (base,steps) ← splitNumber addr
+  components phrase.dropLast base steps (← parseScope (xs.drop (i+3)))
 
 def Scope.fields : Scope → List Text
   | .bare => [w "bare"]
@@ -187,8 +199,10 @@ def scopeAt (a : Page) (policy : Policy) : Scope → Option Text
   | .sameTitle => some a.title
   | .named n _ _ => some n
 
-def identifier (n : Text) (p : Citation) : Text :=
-  w "/us/usc/t" ++ n ++ w "/s" ++ p.root ++ p.steps.flatMap (fun x => [47] ++ x)
+def address (n base : Text) (steps : List Text) : Text :=
+  w "/us/usc/t" ++ n ++ w "/s" ++ base ++ steps.flatMap (fun x => [47] ++ x)
+
+def identifier (n : Text) (p : Citation) : Text := address n p.root p.steps
 
 def mark (p : Citation) (k : Text) : Mark :=
   let start := (introText p).length
@@ -605,6 +619,11 @@ private def stale : Row := { target with edition := "E0" }
   "/us/usc/t8/s61" crossRef).isNone
 #guard (issue site .explicit (.printed 22 35 (w "61 of title 8") (w "/us/usc/t8/s61"))
   "/us/usc/t8/s61" crossRef).isNone
+#guard legalRoot (w "796e–0")
+#guard legalRoot (w "290aa–0b")
+#guard !legalRoot (w "0–1")
+#guard !legalRoot (w "2–00")
+#guard !legalRoot (w "2-0")
 end Examples
 
 end IPFSLogic.USCode.Topic

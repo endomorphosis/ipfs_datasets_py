@@ -1,5 +1,34 @@
 # Current handoff
 
+## Recover printed Code references in Lean
+
+[Read a printed reference](guides/uscode_source_coordinates.md#read-a-printed-reference-without-its-target)
+explains the three passes through `Tools/InspectTopics.lean`.
+The term records spelling and ordered subdivisions. The reader can
+recover “this title” even when the caller cannot supply a title number.
+The shared parser now preserves zero suffixes such as `290aa–0b`.
+
+In the 119-102 body projection, Lean recovered 90,532 of 95,434 marked
+reference labels byte for byte. It derived 90,529 matching addresses
+and found 88,713 with a single physical destination. The 4,902 other
+labels, three missing title contexts, 1,774 absent destinations and
+42 ambiguous lookups have no single link. All 672 changed inputs
+matched the expected behavior. No independent markup supported
+promoting the 641 earlier local guesses.
+
+Lean 4.34.1 reported empty axiom lists for 5,109 library declarations.
+The 1 GiB audit and the separate 216-object archive passed. Three
+compiler mutations failed in the intended modules. An initial parser
+used propositional extensionality through nested patterns. The final
+version uses explicit field checks and reproduced the earlier outputs.
+One reader attempt expired waiting for resources before dispatch.
+
+The largest connected group spans 25,431 of the 28,950 owning
+provisions touched by the single links. Before fitting on references,
+check exact link overlap against independently selected training and
+evaluation populations. The grouping is provisional. This replay
+neither approves a legal reading nor adds training examples.
+
 ## Offline proof-cache fixture selection
 
 Offline fixture import preserves an independently selected source when several valid records share a profile. It publishes ambiguous groups in one index update and keeps exact source/profile and CID lookup available. After cutover, a group without an authenticated persisted index is refused before payload effects. Local qualification covered 980 owning cases, four pinned fixture-loader cases, and one managed native Lean round trip with three reaped subprocesses. The native post-run file-list omission was reconciled against the full Git tree. This evidence uses controlled proof fixtures.

@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.Topic
+import IPFSLogic.USCode.ReferenceLabel
 import IPFSLogic.USCode.ConditionReferences
 import IPFSLogic.USCode.ConditionAncestry
 
@@ -198,6 +199,56 @@ def withinBlock (policy : Policy) (row : String) : IO String := do
 
 end ConditionalRelative
 
+namespace Printed
+
+/-- A missing title does not prevent term recovery. It blocks an
+    address that depends on "this title". -/
+private def context (title : String) : IO (Option Text) := do
+  if title == "-" then return none
+  unless Topic.positive 2 (w title) do throw (IO.userError "title")
+  return some (w title)
+
+def forward (row : String) : IO String := do
+  let [title,label] := row.splitOn "\t" | throw (IO.userError "title and label")
+  let t ← context title
+  let some p := ReferenceLabel.parse (w label) | return "-"
+  let key ← match ReferenceLabel.address t p with
+    | none => pure "-"
+    | some k => stringOf k
+  return key ++ "\t" ++ (← stringOf (ReferenceLabel.encode p))
+
+def invert (row : String) : IO String := do
+  let some label := ReferenceLabel.inverse (w row) | throw (IO.userError "reference term")
+  stringOf label
+
+/-- Compare the predicted term against a mark at the given character
+    range of a source block. The printed label is read from this block.
+    A directory observation is never a proof of applicability. -/
+def compareMark (row : String) : IO String := do
+  let edition :: book :: serial :: lo :: hi :: title :: source :: href :: n :: rest :=
+    row.splitOn "\t" | throw (IO.userError "reference fields")
+  let c ← context title
+  let i ← natural lo
+  let j ← natural hi
+  let k ← natural n
+  unless i < j && j ≤ source.length && j - i ≤ 160 && k ≤ 64 do
+    throw (IO.userError "reference range")
+  let rows ← parseBucket (rest.take (4*k)) k
+  let term := String.intercalate "\t" (rest.drop (4*k))
+  let mark : ReferenceTape.Mark :=
+    ⟨i,⟨edition,⟨← natural book,← natural serial⟩,some href,none⟩,
+     (source.toList.drop i).take (j-i)⟩
+  let outcome := ReferenceLabel.inspect (Topic.directory rows) c mark (w term)
+  let status := match outcome with
+    | .unsupported => "hold"
+    | .absent => "absent"
+    | .single _ => "single"
+    | .multiple .. => "multiple"
+  return String.intercalate "\t" (status :: outcome.destinations.flatMap
+    (fun v => [toString v.member,toString v.ordinal]))
+
+end Printed
+
 private def links (run : String → IO String) (xs : List String) : IO String := do
   let mut out := #[]
   for s in xs do out := out.push (← run s)
@@ -215,6 +266,9 @@ def main (args : List String) : IO Unit := do
   unless rows.length ≤ 40000 && rows.all (fun s => !s.isEmpty) do
     throw (IO.userError "rows")
   let result ← match mode with
+    | "label" => links Printed.forward rows
+    | "label-invert" => links Printed.invert rows
+    | "label-check" => links Printed.compareMark rows
     | "scan" => handleScan rows
     | "invert" => handleInverse rows
     | "lookup" => links onPage rows
