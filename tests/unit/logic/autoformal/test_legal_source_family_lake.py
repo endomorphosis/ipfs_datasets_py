@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3685 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 3724 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4134,6 +4134,12 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/PassageWindow", "| a :: xs => a.before ++ (a.body ++ material xs)", "| a :: xs => a.body ++ (a.before ++ material xs)"),
+    ("USCode/PassageWindow", "| a :: xs => .intact a xs", "| a :: xs => .intact a []"),
+    ("USCode/PassageWindow", "| .intact a _ => Passage.read a", "| .intact _ _ => some []"),
+    ("USCode/PassageWindow", "Surface.filter v.invert (fun t => window t = v)", "v.invert"),
+    ("USCode/PassageWindow", "if StatuteIndex.Contains d p text then", "if True then"),
+    ("USCode/PassageWindow", "ProofRouter.certify ⟨p,text,v.whole⟩", "ProofRouter.certify ⟨{ p with firstByte := 0 },text,v.whole⟩"),
     ("USCode/SanctionBreach", "\"knowingly\" :: xs => (.knowingly,xs)", "\"knowingly\" :: xs => (.unmarked,xs)"),
     ("USCode/SanctionBreach", "guard (tail.isEmpty || tail == [\"of\",\"this\",\"section\"])", "guard tail.isEmpty"),
     ("USCode/SanctionBreachMeaning", ".cognitive .knowledge actor (match s with", ".cognitive .knowledge officer (match s with"),
@@ -4409,7 +4415,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3685
+    assert len(verified) == len(set(verified)) >= 3724
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

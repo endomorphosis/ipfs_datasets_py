@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.PassageBank
+import IPFSLogic.USCode.PassageWindow
 
 /- Synthetic text. All examples check proposals or byte reconstruction only. -/
 set_option autoImplicit false
@@ -74,6 +75,74 @@ theorem preserves_all :
       some (USCode.PassageBank.split splitExample) :=
   recover_all _
 
+
+/- A split immediately after the abbreviation belongs to the search
+   view. It must not hide the longer modal term. -/
+open USCode
+
+def prose := w "The U.S. board shall send records."
+def paragraph := w "The board shall send records."
+def page : StatuteIndex.Source := ⟨"v3","m", [195,169] ++ prose⟩
+def place : Place := ⟨"v3","m",2,2 + prose.length⟩
+
+theorem split_identity (s : String) :
+    material (USCode.PassageBank.split s) = w s := lossless _
+
+theorem restore_whole :
+    reopen (window prose) = some prose ∧
+      dividedView (window prose) = some (represent (segments prose)) :=
+  ⟨reopen_iff.mpr rfl,(preserves_segments (reopen_iff.mpr rfl)).1⟩
+
+theorem whole_is_not_a_fragment :
+    reopen (.divided (represent (segments prose))) ≠ some prose := by
+  intro h
+  have a : proposals prose ≠ [] := by decide
+  exact a (divided_iff.mp h).1
+
+def alternatives : Bool :=
+  match window paragraph with
+  | .intact x [y] =>
+    [Window.intact x [], .intact y [], .intact y [x], .intact x [x],
+      .intact x [y,y], .intact ⟨x.kind,w "broken"⟩ [y],
+      .divided [⟨[],.unresolved paragraph⟩]].all (fun b => (reopen b).isNone)
+  | _ => false
+
+#guard (window prose).whole.map (·.kind.tag) == ["modal"]
+#guard (segments prose).length == 2
+#guard (window paragraph).whole.map (·.kind.tag) == ["modal","ground"]
+#guard alternatives
+#guard (reopen (.divided [⟨[],.unresolved (w "A? B.")⟩])).isNone
+#guard (reopen (window (w splitExample))) == some (w splitExample)
+#guard (reopen (window [])) == some []
+#guard (window (List.replicate 8301 65)).whole.isEmpty
+#guard (bindWindow page place (window prose)).isSome
+#guard (bindWindow { page with edition := "v2" } place (window prose)).isNone
+#guard (bindWindow page { place with source := "other" } (window prose)).isNone
+#guard (bindWindow page { place with firstByte := 1 } (window prose)).isNone
+#guard (bindWindow page { place with stopByte := place.stopByte + 1 } (window prose)).isNone
+#guard (bindWindow { page with material := [195,169] ++ paragraph } place (window prose)).isNone
+#guard (bindWindow page place (.divided (represent (segments prose)))).isNone
+
+/-- The unchecked reading cannot be selected. A cache hit needs the
+    same location even when the prose and every alternative agree. -/
+def routeCheck : Bool :=
+  match bindWindow page place (window prose) with
+  | none => false
+  | some e =>
+    let tags := ProofRouter.keys e.ref.forms
+    let req : ProofRouter.Request := ⟨place,tags,tags,.reuse⟩
+    let good := some e.ref
+    let changed := some { e.ref with location := {place with firstByte := 0} }
+    let pay := ProofRouter.replay e
+    let p := Passage.index place prose
+    (pay good req).isSome && (pay changed req).isNone &&
+    (pay good { req with prose := [] }).isNone && (pay good { req with terms := [] }).isNone &&
+    (pay good { req with route := .omit }).isNone &&
+    (pay none { req with route := .expand }).isSome &&
+    (p.any (fun x => ReadingIndex.select p [x] x && !(ReadingIndex.select p [] x)))
+
+#guard routeCheck
+
 end IPFSLogic.Tests.PassageBank
 
 #print axioms IPFSLogic.Tests.PassageBank.whitespace
@@ -92,3 +161,6 @@ end IPFSLogic.Tests.PassageBank
 #print axioms IPFSLogic.Tests.PassageBank.bad_term
 #print axioms IPFSLogic.Tests.PassageBank.overlap_only_at_source
 #print axioms IPFSLogic.Tests.PassageBank.preserves_all
+#print axioms IPFSLogic.Tests.PassageBank.split_identity
+#print axioms IPFSLogic.Tests.PassageBank.restore_whole
+#print axioms IPFSLogic.Tests.PassageBank.whole_is_not_a_fragment

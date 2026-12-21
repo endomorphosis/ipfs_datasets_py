@@ -20,6 +20,54 @@ The AP1 packet separates layout, oversized bodies, unresolved text and candidate
 
 The [retrieval projection](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) fixes the physical records for this work. The earlier cue comparison at `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` remains a regression test. Its cases are distinct from AP1 passages. Neither a retrieval record nor a model supplies authority to select a reading of law.
 
+### Keep a passage intact across punctuation
+
+A period in “U.S.” can separate the beginning of the actor from the
+rest of a duty. Use the optional AP2 view to ask the existing readers
+about the entire record first. For example, run the following commands
+in the built Lean package.
+
+```sh
+d=$(mktemp -d)
+printf 'The U.S. board shall send records.\0A may act.  B may not file.\0' > "$d/prose"
+lake env lean --run Tools/InspectPassages.lean window "$d/prose" "$d/window"
+lake env lean --run Tools/InspectPassages.lean reopen "$d/window" "$d/recovered"
+lake env lean --run Tools/InspectPassages.lean segments "$d/window" "$d/parts"
+lake env lean --run Tools/InspectPassages.lean encode "$d/prose" "$d/original"
+cmp "$d/recovered" "$d/prose"
+cmp "$d/parts" "$d/original"
+```
+
+Each AP2 record has NUL-terminated fields. For a nonempty body of up to
+8,300 bytes with a whole reading, `T` carries the complete ordered list
+of language and term pairs. Otherwise `S` carries the AP1 block count
+and blocks. The reverse reader checks that the choice was canonical.
+It refuses a record that substitutes pieces for an available whole
+reading, even when they print the same bytes. Keep each passage within
+2 MiB and each input and output file within 32 MiB.
+
+In `USCode.PassageBank`, `window_inverse` and `reopen_iff` cover arbitrary
+source lists. `preserves_segments` proves recovery of the old layout.
+`bindWindow` additionally checks the supplied location against the source.
+`no_fragment_credit` prevents attributing a fragment to the full passage.
+`whole_supported` links its proposed readings to frame queries.
+`selected_window` requires the same reading and location on the separate
+evidence side of the join. `paid_window` protects alternatives in both
+prediction directions. Run `lake env lean Tests/PassageBank.lean` for
+examples that change the alternatives, the address and the framing.
+
+In a fixed diagnostic set of 17,577 unresolved parts from the 119-102
+projection, the intact view retained all 1,608 matches from the earlier
+ten readers. The full set of readers gave 2,367 intact rosters with
+2,641 alternatives. At 273 locations more than one reading survived.
+Keep all of them for review. The remaining 15,210 records split into
+94 with terms throughout, 712 with both terms and literal content, and
+14,404 with literal content only. All 3,614,805 input bytes and the
+earlier AP1 view were recoverable. The numbers describe the saved
+projection. They do not measure accuracy or restore XML. A single
+candidate can still contain more than one sentence or absorb a
+condition into the action.
+
 ### Check scope and version
 
 `USCode.SectionLabel` tracks a label in its original spelling, including the dash style. `USCode.ItemList` parses one list grammar and preserves the items in order. `USCode.ItemScope` shows why the permission to do each of two acts separately need not imply permission to do both together. The examples distinguish a common obligation from separate obligations and handle disjunction explicitly. Selecting scope, actors, temporal applicability, conditions and exceptions needs evidence.

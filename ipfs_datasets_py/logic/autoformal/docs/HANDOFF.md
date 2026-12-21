@@ -1,5 +1,17 @@
 # Current handoff
 
+## Preserve readings across punctuation before selecting a rule
+
+[Check both views of a passage](guides/uscode_source_coordinates.md#keep-a-passage-intact-across-punctuation)
+with Lean's `Tools/InspectPassages.lean`. On the 17,577-part diagnostic,
+the segmented reader left 747 of the earlier whole-passage matches with
+at least one literal part. The new intact view kept those matches and
+can regenerate the exact earlier segmentation. It records ambiguity
+and refuses a downgrade to pieces. A whole reading still needs a source
+address and independent evidence before selection. In particular, check
+whether a trailing condition qualifies the rule or the act. The
+diagnostic supplies no statutory review or training labels.
+
 ## Verify the CLI-bound two-use fixture through Lean
 
 The existing direct official-source Native fixture now feeds the actual
