@@ -483,7 +483,7 @@ def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=No
 
 
 def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_version, provenance_kind,
-        reviewed_source_checksums=None, reviewed_source_urls=None):
+        reviewed_source_checksums=None, reviewed_source_urls=None, reviewed_source_packages=None):
     """Return identities of the default-viewer rows matched to captured law text."""
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -555,6 +555,9 @@ def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_ve
                     key = (row["legal_id"], body["source_cid"])
                     if selected:
                         _need(key in remaining and body.get("text") == reviewed_sources[key], error)
+                        if reviewed_source_packages is not None and body.get("package_id") is not None:
+                            _need(body["package_id"] == reviewed_source_packages[key],
+                                  error + ": published row source package ID differs from the reviewed source")
                     _need(body.get("release_point") == manifest["release_point"],
                           error + ": release point differs from the selected manifest")
                     # Validate provenance even for full legacy rows without a
@@ -2187,6 +2190,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             # on the captured physical row.
             reviewed_source_checksums = {} if reviewed_version == 4 else None
             reviewed_source_urls = {} if reviewed_version == 4 else None
+            reviewed_source_packages = {} if reviewed_version == 4 and dual_view else None
             prepared_view, previous_row = [], None
             for unit, selected in zip(declaration["units"], unit_maps, strict=True):
                 _check_resource_operation_deadline()
@@ -2261,6 +2265,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         source_url = None
                     _need(reviewed_source_urls.setdefault(key, source_url) == source_url,
                           "conflicting official URLs for one reviewed source")
+                if reviewed_source_packages is not None:
+                    package_id = official_views[ordinal]["descriptor"]["package_id"]
+                    _need(reviewed_source_packages.setdefault(key, package_id) == package_id,
+                          "conflicting official package IDs for one reviewed source")
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],
                     "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
@@ -2270,7 +2278,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                   "selected physical law row omitted from complete reviewed unit population")
             corpus_rows = _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources,
                 reviewed_version=reviewed_version, provenance_kind=declaration["provenance_kind"],
-                reviewed_source_checksums=reviewed_source_checksums, reviewed_source_urls=reviewed_source_urls)
+                reviewed_source_checksums=reviewed_source_checksums, reviewed_source_urls=reviewed_source_urls,
+                reviewed_source_packages=reviewed_source_packages)
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
             physical_rows = join["physical_rows"]

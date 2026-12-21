@@ -1040,6 +1040,64 @@ def test_typed_proof_feedback_cannot_update_an_unrelated_training_sample(samples
     assert json.dumps(autoencoder.state.to_dict(), sort_keys=True, allow_nan=False) == before
 
 
+@pytest.mark.parametrize("protected_input", [
+    "different-source", "absent", "reissued-id", "text-alias", "divergent-protected-aliases",
+    "overlap-before-commit",
+])
+def test_current_proof_feedback_refuses_known_cross_split_source_overlap(samples, monkeypatch, protected_input):
+    from dataclasses import replace
+
+    train, holdout = samples
+    versions = _versions()
+    record, target = _current_feedback_fixture(train, versions)
+    offered = {train.sample_id: train}
+    if protected_input in {"different-source", "overlap-before-commit"}:
+        offered[holdout.sample_id] = holdout
+    elif protected_input == "reissued-id":
+        offered[holdout.sample_id] = replace(train, sample_id=holdout.sample_id)
+    elif protected_input in {"text-alias", "divergent-protected-aliases"}:
+        offered[holdout.sample_id] = {
+            "sample_id": holdout.sample_id,
+            "source_text": "  " + "   ".join(train.text.upper().split()) + "  ",
+        }
+        if protected_input == "divergent-protected-aliases":
+            offered[holdout.sample_id].update(text=holdout.text, normalized_text=holdout.normalized_text)
+    encoder = AdaptiveModalAutoencoder(compute_device="python")
+    before = encoder.state.to_dict()
+    trainer = TrustedFeedbackTrainer(encoder, expected_versions=versions,
+        config=TrustedFeedbackTrainerConfig(production_weight_writes_enabled=True))
+    updates = []
+
+    def track_primary(model, _guidance, sample, **kwargs):
+        updates.append((kwargs["feedback_id"], sample.sample_id))
+        if protected_input != "overlap-before-commit":
+            return False
+        model.state.applied_leanstral_guidance_ids.append(record.record_id)
+        offered[holdout.sample_id] = replace(train, sample_id=holdout.sample_id)
+        return True
+
+    def track_auxiliary(*_args, **_kwargs):
+        encoder.state.applied_proof_feedback_ids.append(record.record_id)
+        return {"applied_count": 1}
+
+    monkeypatch.setitem(trainer.train.__globals__, "_apply_bounded_sample_update", track_primary)
+    monkeypatch.setattr(encoder, "train_proof_auxiliary_heads", track_auxiliary)
+    outcome = trainer.train(
+        [record.to_dict()], offered,
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+        current_proof_targets={target.obligation_id: target},
+    )
+    overlap_at_entry = protected_input in {"reissued-id", "text-alias", "divergent-protected-aliases"}
+    assert updates == ([] if overlap_at_entry else [(record.record_id, train.sample_id)])
+    overlap = overlap_at_entry or protected_input == "overlap-before-commit"
+    reason = "holdout_source_isolation" if overlap else "no_bounded_learning_target"
+    assert outcome.block_reasons == {reason: 1}
+    assert outcome.guardrail_blocked_count == outcome.candidate_count == outcome.accounted_count == 1
+    assert outcome.holdout_count == int(overlap)
+    assert outcome.applied_count == 0
+    assert encoder.state.to_dict() == before
+
+
 @pytest.mark.parametrize("change", ("matching", "legacy", "sample", "interpretation", "dependency"))
 def test_typed_feedback_uses_current_semantic_target_before_update(samples, monkeypatch, change):
     from dataclasses import replace

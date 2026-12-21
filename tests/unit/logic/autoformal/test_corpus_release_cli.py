@@ -1228,6 +1228,17 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             corpus_rows[0]["official_source_url"] = material["laws"][0]["source_url"]
         elif packaged_corpus_variant == "published-schema-null-official-source-url":
             corpus_rows[0]["official_source_url"] = None
+        elif packaged_corpus_variant.startswith("published-schema-package-id-"):
+            descriptor = material["mapping"]["law"]["retained_parent"]["official_views"][0]["descriptor"]
+            package = descriptor["package_id"]
+            edition = descriptor["edition"]
+            variant = packaged_corpus_variant.removeprefix("published-schema-package-id-")
+            corpus_rows[0]["package_id"] = {
+                "matching": package,
+                "null": None,
+                "wrong-edition": package.replace(f"-{edition}-", f"-{edition - 1}-"),
+                "wrong-title": f"USCODE-{edition}-title998",
+            }[variant]
         elif packaged_corpus_variant == "published-schema-wrong-official-source-url":
             laws = material["laws"]
             assert laws[0]["source_url"] != laws[1]["source_url"]
@@ -1241,6 +1252,12 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             corpus_rows[0]["edition"] = "different-edition"
         else:
             assert packaged_corpus_variant == "published-schema-complete"
+    elif packaged_corpus_variant in ("compact-package-id-matching", "compact-package-id-wrong-edition"):
+        descriptor = material["mapping"]["law"]["retained_parent"]["official_views"][0]["descriptor"]
+        edition = descriptor["edition"]
+        package = descriptor["package_id"]
+        corpus_rows[0]["package_id"] = (package if packaged_corpus_variant.endswith("matching")
+                                        else package.replace(f"-{edition}-", f"-{edition - 1}-"))
     elif packaged_corpus_variant == "wrong-text":
         corpus_rows[0]["text"] += "\nA different fictional viewer text."
     elif packaged_corpus_variant == "wrong-source":
@@ -7201,6 +7218,12 @@ def test_physical_v4_requires_selected_viewer_release_point(physical_closure_mat
     "published-schema-matching-official-source-url",
     "published-schema-null-official-source-url",
     "published-schema-wrong-official-source-url",
+    "published-schema-package-id-matching",
+    "published-schema-package-id-null",
+    "published-schema-package-id-wrong-edition",
+    "published-schema-package-id-wrong-title",
+    "compact-package-id-matching",
+    "compact-package-id-wrong-edition",
 ])
 def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, variant):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -7221,8 +7244,14 @@ def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, varian
         with pytest.raises(release.ReleaseCoordinatorError, match="published row official source URL differs"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return
+    if "package-id-wrong-" in variant:
+        with pytest.raises(release.ReleaseCoordinatorError, match="published row source package ID differs"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
     if variant not in ("published-schema-complete", "published-schema-prefixed-source-checksum",
-                       "published-schema-matching-official-source-url", "published-schema-null-official-source-url"):
+                       "published-schema-matching-official-source-url", "published-schema-null-official-source-url",
+                       "published-schema-package-id-matching", "published-schema-package-id-null",
+                       "compact-package-id-matching"):
         with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ.*published row"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return

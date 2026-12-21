@@ -841,6 +841,83 @@ def test_consumer_rejects_invalid_unsupported_diagnostics() -> None:
     }
 
 
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize("scope", ["obligation", "unscoped", "invalid"])
+def test_only_a_typed_obligation_diagnostic_can_explain_an_unproved_obligation(consumer, scope):
+    baseline = _artifact()
+    diagnostic = {
+        "backend": "external_prover",
+        "feature": "external_proof",
+        "reason_code": "fictional_proof_unsupported" if scope != "invalid" else "",
+        "obligation_ids": ["po-disclose"] if scope != "unscoped" else [],
+    }
+    receipt = dict(_receipt(), outcome="native_reconstruction_failed", backend_proved=False,
+                   native_reconstruction=False, native_reconstruction_verified=False,
+                   reconstruction_status="", trusted=False, trust_status="untrusted",
+                   trust_reason="backend_proof_missing")
+    route = dict(baseline.route_results[0], status="unknown", proved=False,
+                 trust_satisfied=False, stop_reason="native_reconstruction_failed")
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=baseline.legal_ir_outputs,
+        proof_obligations=baseline.proof_obligations,
+        hammer_guidance_artifacts=(_guidance(proved=False, trusted=False),),
+        translation_records=baseline.translation_records,
+        reconstruction_receipts=(receipt,),
+        route_results=(route,),
+        unsupported_diagnostics=(diagnostic,),
+        source_map=baseline.source_map,
+        build_manifest=baseline.build_manifest,
+        verification_policy=replace(baseline.verification_policy,
+                                    allow_typed_unsupported_obligations=True,
+                                    require_typed_unsupported_diagnostics=False),
+    )
+    binding, = artifact.evidence_bindings
+    assert binding.unsupported_diagnostic_keys and not binding.proved and not binding.trusted
+    if consumer == "validate":
+        observation = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        observation = export_legal_ir_interchange(artifact.canonical_json(), "proof").payload["evidence"]["validation"]
+    assert observation["valid"] is (scope == "obligation"), observation
+    assert ("proof_failed" in {row["code"] for row in observation["diagnostics"]}) is (scope != "obligation")
+
+
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize("case", [
+    "exact", "proved-first", "unproved-first", "missing-proof-id", "blank-proof-id", "missing-description-id",
+])
+def test_hammer_guidance_identity_selects_one_record(consumer, case):
+    baseline = _artifact()
+    first, = baseline.hammer_guidance_artifacts
+    if case in {"missing-proof-id", "blank-proof-id"}:
+        items = (replace(first, guidance_id=" " if case == "blank-proof-id" else ""),)
+    elif case == "missing-description-id":
+        items = (replace(_guidance(proved=False, trusted=False), guidance_id=""),)
+    else:
+        second = first if case == "exact" else _guidance(proved=False, trusted=False)
+        assert first.guidance_id == second.guidance_id
+        items = (second, first) if case == "unproved-first" else (first, second)
+    artifact = build_legal_ir_proof_carrying_artifact(
+        legal_ir_outputs=baseline.legal_ir_outputs,
+        proof_obligations=baseline.proof_obligations,
+        hammer_guidance_artifacts=items,
+        translation_records=baseline.translation_records,
+        reconstruction_receipts=baseline.reconstruction_receipts,
+        route_results=baseline.route_results,
+        unsupported_diagnostics=baseline.unsupported_diagnostics,
+        source_map=baseline.source_map,
+        build_manifest=baseline.build_manifest,
+        verification_policy=baseline.verification_policy,
+    )
+    if consumer == "validate":
+        observation = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+    else:
+        observation = export_legal_ir_interchange(artifact.canonical_json(), "proof").payload["evidence"]["validation"]
+    assert observation["valid"] is (case in {"exact", "missing-description-id"}), observation
+    codes = {row["code"] for row in observation["diagnostics"]}
+    assert ("conflicting_hammer_guidance_id" in codes) is (case in {"proved-first", "unproved-first"})
+    assert ("hammer_guidance_identity_missing" in codes) is (case in {"missing-proof-id", "blank-proof-id"})
+
+
 def _artifact_with_receipts(*receipts, translations=None, policy=None):
     existing = _artifact()
     return build_legal_ir_proof_carrying_artifact(

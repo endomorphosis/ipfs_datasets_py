@@ -301,6 +301,8 @@ class TrustedFeedbackTrainer:
 
         def block(counter: str, reason: str) -> None:
             counts[counter] += 1
+            if reason in ("holdout_feedback_isolation", "holdout_source_isolation"):
+                counts["holdout_count"] += 1
             reasons[reason] = reasons.get(reason, 0) + 1
 
         with self._lock:
@@ -355,7 +357,6 @@ class TrustedFeedbackTrainer:
                     continue
                 partition = _partition(item, proof_record, guard_layers=guard_layers)
                 if partition == ProofFeedbackPartition.HOLDOUT.value or sample_id in (holdout_ids or ()):
-                    counts["holdout_count"] += 1
                     block("guardrail_blocked_count", "holdout_feedback_isolation")
                     continue
                 if partition == "mismatch":
@@ -450,7 +451,10 @@ class TrustedFeedbackTrainer:
                             )),
                         ))
                         item = _proof_feedback_learning_payload(proof_record)
-                        reason = _proof_selection_block_reason(proof_record, target, live_targets, live_samples)
+                        reason = _proof_selection_block_reason(
+                            proof_record, target, live_targets, live_samples,
+                            training_sample=sample, holdout_ids=holdout_ids,
+                        )
                         if reason:
                             block("guardrail_blocked_count", reason)
                             continue
@@ -488,7 +492,10 @@ class TrustedFeedbackTrainer:
                     # Check current selection while both head updates and
                     # their receipt IDs can still be discarded together.
                     if proof_record is not None:
-                        reason = _proof_selection_block_reason(proof_record, target, live_targets, live_samples)
+                        reason = _proof_selection_block_reason(
+                            proof_record, target, live_targets, live_samples,
+                            training_sample=sample, holdout_ids=holdout_ids,
+                        )
                         if reason:
                             block("guardrail_blocked_count", reason)
                             continue
@@ -837,11 +844,33 @@ def _normalize_feedback(
     return item, record, guard_layers
 
 
+def _known_holdout_source_overlap(
+    sample: LegalSample,
+    holdout_ids: frozenset[str],
+    samples_by_id: Mapping[str, Any],
+) -> bool:
+    """Check available protected rows with the same source identity as the ablation owner."""
+    from .proof_feedback_ablation import _cohort_source_identity
+
+    (_, training_sources), = _cohort_source_identity((sample,))
+    training_hashes = {digest for _, digest in training_sources}
+    for sample_id in sorted(holdout_ids):
+        protected = samples_by_id.get(sample_id)
+        if protected is not None:
+            (_, protected_sources), = _cohort_source_identity((protected,))
+            if any(digest in training_hashes for _, digest in protected_sources):
+                return True
+    return False
+
+
 def _proof_selection_block_reason(
     record: LegalIRProofFeedbackRecord,
     target: ProofFeedbackTrainingTarget,
     current_targets: Mapping[str, ProofFeedbackTrainingTarget],
     current_samples: Mapping[str, Any],
+    *,
+    training_sample: LegalSample | None = None,
+    holdout_ids: frozenset[str] = frozenset(),
 ) -> str:
     obligation_id = record.obligation_id
     # Look up the provider's current selection before checking the evidence.
@@ -850,6 +879,9 @@ def _proof_selection_block_reason(
         return "proof_feedback_current_target_mismatch"
 
     def check_evidence():
+        if (training_sample is not None and holdout_ids
+                and _known_holdout_source_overlap(training_sample, holdout_ids, current_samples)):
+            return "holdout_source_isolation"
         if record.positive and not target.selected_sample_is_current():
             return "proof_feedback_current_target_mismatch"
         if not _live_training_sample_matches(target, current_samples):

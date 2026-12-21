@@ -19137,3 +19137,30 @@ earned incorrect proof credit. All 458 benchmark cases passed after the fix.
 
 The combined qualification passed 2,615 local software cases. The Title 10
 pilot still awaits independent review and a governing-edition decision.
+
+### Bind proof evidence, viewer package identity, and protected feedback sources
+
+Proof-carrying artifacts require a nonempty ID for affirmative Hammer
+guidance and refuse conflicting records under one guidance ID. Identical
+duplicates and descriptive guidance remain readable. A policy that allows
+unproved obligations can use a valid typed unsupported diagnostic that
+names that obligation. General notices remain visible in the artifact.
+Twelve fictional controls reproduced false acceptance. All 375 local
+proof, compiler, translation and interchange cases passed.
+
+A selected V4 viewer row that declares a package ID must match the
+verified official acquisition descriptor for its source. This covers
+both compact and full rows. Omitted optional identifiers and selected
+identity-view inputs keep their existing handling. Three wrong-package
+controls reproduced the defect. All 46 local release tests passed with
+the current combined-use and graph-review dependencies.
+
+The trusted-feedback trainer now compares the selected training source
+with available protected rows using the ablation owner's source identity
+normalization. It repeats that check before committing either update
+receipt. Four authored cases reproduced access under a protected alias or
+an overlap introduced during the update. All 133 selected software cases
+passed. The protection covers supplied rows.
+
+The combined local qualification passed 554 tests. Independent statutory
+review and managed CUDA admission remain open.

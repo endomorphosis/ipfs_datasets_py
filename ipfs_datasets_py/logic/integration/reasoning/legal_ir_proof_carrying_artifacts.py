@@ -1206,7 +1206,7 @@ def _validate_cross_references(
 
     translations: dict[str, HammerTranslationRecord] = {}
     ambiguous_translation_ids: set[str] = set()
-    guidance_ids = {artifact.guidance_id for artifact in value.hammer_guidance_artifacts}
+    guidance_by_id: dict[str, HammerGuidanceArtifact] = {}
     receipts_by_id: dict[str, HammerReconstructionReceipt] = {}
     binding_obligation_ids = {binding.obligation_id for binding in value.evidence_bindings}
     for obligation_id in obligation_ids - binding_obligation_ids:
@@ -1336,6 +1336,25 @@ def _validate_cross_references(
                 )
             )
     for index, artifact in enumerate(value.hammer_guidance_artifacts):
+        if (artifact.proved or artifact.trusted) and (
+            not isinstance(artifact.guidance_id, str) or not artifact.guidance_id.strip()
+        ):
+            diagnostics.append(_diagnostic(
+                "hammer_guidance_identity_missing",
+                "Affirmative Hammer guidance requires a nonempty evidence ID.",
+                f"hammer_guidance_artifacts.{index}.guidance_id",
+                obligation_id=artifact.obligation_id,
+            ))
+        first_guidance = guidance_by_id.setdefault(artifact.guidance_id, artifact)
+        if (artifact.guidance_id and first_guidance is not artifact
+                and _stable_json(first_guidance) != _stable_json(artifact)):
+            diagnostics.append(_diagnostic(
+                "conflicting_hammer_guidance_id",
+                "One Hammer guidance ID identifies different guidance records.",
+                f"hammer_guidance_artifacts.{index}.guidance_id",
+                obligation_id=artifact.obligation_id,
+                evidence_id=artifact.guidance_id,
+            ))
         referenced = set(artifact.proof_obligation_ids or [artifact.obligation_id])
         if artifact.obligation_id:
             referenced.add(artifact.obligation_id)
@@ -1400,7 +1419,7 @@ def _validate_cross_references(
                 )
             )
         for guidance_id in binding.guidance_ids:
-            if guidance_id not in guidance_ids:
+            if guidance_id not in guidance_by_id:
                 diagnostics.append(
                     _diagnostic(
                         "stale_evidence_binding",
@@ -1501,6 +1520,14 @@ def _validate_obligation_evidence(
         source_map=value.source_map,
     )
     bindings = {binding.obligation_id: binding for binding in recomputed_bindings}
+    # Preserve general notices in the carried evidence. Only a valid typed
+    # diagnostic that names an obligation can explain its unproved status.
+    unsupported_obligations = {
+        obligation_id
+        for diagnostic in value.unsupported_diagnostics
+        if diagnostic.valid
+        for obligation_id in diagnostic.obligation_ids
+    } if policy.allow_typed_unsupported_obligations else set()
     for carried_binding in value.evidence_bindings:
         obligation_id = carried_binding.obligation_id
         recomputed = bindings.get(obligation_id)
@@ -1525,9 +1552,7 @@ def _validate_obligation_evidence(
         binding = bindings.get(obligation.obligation_id)
         if binding is None:
             continue
-        unsupported_allowed = policy.allow_typed_unsupported_obligations and bool(
-            binding.unsupported_diagnostic_keys
-        )
+        unsupported_allowed = obligation.obligation_id in unsupported_obligations
         if policy.require_hammer_guidance and not binding.guidance_ids:
             diagnostics.append(
                 _obligation_diagnostic(
