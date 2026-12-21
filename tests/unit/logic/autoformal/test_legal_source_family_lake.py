@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3080 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 3133 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4134,6 +4134,12 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/SanctionOptions", "def limit (n : Nat) : Probe := .quantity \"fineDollars\" .atMost n", "def limit (n : Nat) : Probe := .quantity \"fineDollars\" .atLeast n"),
+    ("USCode/SanctionOptions", "(.check paid)) (.check (limit n))", "(.check confined)) (.check (limit n))"),
+    ("USCode/SanctionOptions", "| .title18 => .fact \"fineUnderTitle18\"", "| .title18 => fine"),
+    ("USCode/SanctionOptions", ".both (.check confined) (.check c.bound)", ".either (.check confined) (.check c.bound)"),
+    ("USCode/SanctionForm", "(digits.filter (· != 44))", "(digits.filter (· != 48))"),
+    ("USCode/SanctionForm", "\"or\" :: rest := time.reverse", "\"and\" :: rest := time.reverse"),
     ("USCode/Sanction", ".either (.opposite (.check confined)) (.check c.bound)", ".either (.opposite (.check fine)) (.check c.bound)"),
     ("USCode/Sanction", ".years n => .quantity \"imprisonmentYears\" .atMost n", ".years n => .quantity \"imprisonmentYears\" .below n"),
     ("USCode/Sanction", ".norm .obligation,disposition c", ".norm .permission,disposition c"),
@@ -4364,7 +4370,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3080
+    assert len(verified) == len(set(verified)) >= 3133
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
