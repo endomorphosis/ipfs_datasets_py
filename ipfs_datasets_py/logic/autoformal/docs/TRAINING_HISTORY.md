@@ -1,5 +1,27 @@
 # Training and experiment history
 
+## Reversible phrase copying for controlled answers
+
+Four width-32 CPU copy models with 23,334 parameters started from the same initialization. Each made 576 Adam updates on the earlier 144 fictional TRAIN exercises. No test or statutory row supplied a training label. Lean grouped the words within each phrase into one reversible name, independently in each direction. The two proof-aware losses reused the frozen six-answer menus with the original byte prices. Each menu included two unsupported readings. Compression never reduced the price of a proof or clause. The mixed run alternated grouped and ordinary training epochs.
+
+The primary comparison used 54 new pairs with the same words but different senders or addressees. Each direction ran from the start token with up to 64 decisions. There was no teacher forcing or retry. Four distinct spellings of each reference were supplied in the reverse direction.
+
+| Run | Exact forward / 108 | Shortest correct / 108 | Exact forward and English return / 108 | Exact reverse / 432 |
+| --- | ---: | ---: | ---: | ---: |
+| Earlier model on ordinary text | 0 | 0 | 0 | 0 |
+| Grouped paired loss | 48 | 48 | 48 | 432 |
+| Grouped checked support | 108 | 48 | 108 | 408 |
+| Grouped checked support with length cost | 108 | 108 | 84 | 384 |
+| Alternating spellings with length cost | 108 | 84 | 96 | 384 |
+
+The two grouped proof-aware runs used 2,268 proof bytes each over the correct swap outputs. Length pricing reduced the measured clause total from 12,672 to 11,952 bytes. English reconstruction worsened from zero to 96 character edits over 11,052 characters. In the paired-loss arm, twelve incorrect outputs nevertheless recovered the original English. This is why cycle accuracy alone cannot justify proof credit.
+
+A bias shift, a regularized update to two output rows and a matched masked gradient control did not improve the grouped compact model's errors. Nine linear interpolations between the compact and paired networks on TRAIN favored the unchanged compact endpoint on their combined score. No parameter increase was tested.
+
+After inspecting the errors, we used the compact model only for encoding and the paired model only for decoding. This uses two sets of weights. All 108 swap examples returned exactly. All 432 reverse examples restored the prose and yielded a correct program on return, but only 108 preserved the original program bytes. The return encoder chose the shortest spelling. A separate test covered all five equality patterns of three names across the nine operator patterns. It recovered 45 of 45 formal and English pairs. These last examples are syntactic stress cases.
+
+The nine fixed cue patterns and three undivided names greatly simplify the task. The explicit grammar already handles the controlled inputs. There is no demonstrated gain over that baseline, no independent statutory evaluation, and no evidence here for increasing the model size.
+
 ## Conditioned answers and proof length
 
 A compact experiment used the controlled “Each” grammar in the source coordinate guide. This is an authored exercise about one reading per sentence. The two source blocks from the House corpus were excluded from fitting, policy feedback and model selection.

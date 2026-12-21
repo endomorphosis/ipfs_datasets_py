@@ -337,6 +337,36 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Copy names and recheck the resulting program
+
+Use the existing `Tools/InspectModal.lean` batch interface with a mode, input file and fresh output file. Records are UTF-8, separated by a NUL and without a final separator. `USCode/ConditionNames.lean` supports a controlled spelling for the three phrases in an “Each” sentence. The two encodings are independent.
+
+| Mode | Input | Output |
+| --- | --- | --- |
+| `name-prose` | Original sentence | Grouped sentence |
+| `name-program` | Uncompressed answer | Grouped answer |
+| `expand-prose` | Grouped sentence | Restored sentence |
+| `expand-program` | Grouped answer | Restored answer |
+| `name-check` | Original, grouped sentence, grouped answer separated by tabs | Uncompressed checked proposal |
+
+The original “Each night operator shall alert the day operator unless the signal fails.” becomes
+
+```text
+Each _night_operator shall _alert_the_day_operator unless _the_signal_fails .
+```
+
+The model can copy each underscored token once. For example it can emit
+
+```text
+answer source ( duty exception " _night_operator " " _alert_the_day_operator " " _the_signal_fails " ) ( certify ( by decide ) )
+```
+
+Only letters and spaces are grouped. Reserved prose cues stay visible. Quotation boundaries delimit the program fields. A name expands from its spelling alone. `reverse_iff` proves both directions on the accepted domain. Neither transform certifies an answer. A grouped input can still fall outside the condition grammar.
+
+Run `name-check` after generation with the independently selected original. It checks the input spelling, the order and multiplicity of the names, the complete program grammar, and the proposed rule against that original. `open/condition` means that no match was established. Malformed tab records and oversized fields fail the batch. On a match, `Names.checked` and `Names.same_meaning` give recovery and conditional denotation. Use the separate guarded emitter and Lean checks for evidence about actual submitted proof programs. Keep a legal reading pending until independently reviewed.
+
+This profile treats “alert the day operator” as one predicate. Copying that name cannot on its own establish the argument structure of an alert. Distinguish a changed rule from a different spelling of the same rule, and compare both directions separately.
+
 ## Check a generated answer against its own source
 
 A reverse decoder can repair a bad forward translation. For example, it might restore “the box” after the formal answer reduced “seal the box” to “seal”. Judge the formal answer against the original input before giving any credit for the return trip.

@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.ConditionTraining
+import IPFSLogic.USCode.ConditionNames
 import IPFSLogic.USCode.RuleWitness
 import IPFSLogic.USCode.ConditionIndex
 import IPFSLogic.USCode.ConditionInverse
@@ -280,6 +280,44 @@ theorem dualDoesNotRestore :
 #guard (pay ⟨false,1,wordingA,proposedA.val⟩
     (expected ⟨false,1,wordingA,proposedA.val⟩)).isNone
 
+
+/- Sealed compact decoder outputs for these two prior diagnostic
+   wordings. Replay the English and code tokens independently. The
+   proof concerns the proposals above, including their opaque names. -/
+def inputA := w "Each _report_under_this_subsection may _be_in_classified_form if _the_Secretary_of_Defense_determines_it_necessary ."
+def outputA := w "answer source ( leave condition \" _report_under_this_subsection \" \" _be_in_classified_form \" \" _the_Secretary_of_Defense_determines_it_necessary \" ) ( certify ( by decide ) )"
+
+theorem emittedA :
+    Names.check wordingA inputA outputA = some ⟨proposedA.val,.simple,false⟩ := by
+  decide
+
+theorem readingA {W : Type} (e : Interpretation W) (i : W) (t : Nat) :
+    trueAt e (sentence proposedA.val) i t ↔
+      meaning e (clause proposedA.val) (selected proposedA.val) i t :=
+  Names.same_meaning emittedA e i t
+
+#guard Names.unpack .prose inputA == some wordingA
+#guard ((Names.unpack .program outputA).bind inverseCode) == some wordingA
+
+def inputB := w "Each _member_of_the_council shall _attend_each_council_meeting unless _excused_by_the_chief_judge_of_the_circuit ."
+def outputB := w "answer source ( duty exception \" _member_of_the_council \" \" _attend_each_council_meeting \" \" _excused_by_the_chief_judge_of_the_circuit \" ) ( certify ( by decide ) )"
+
+theorem emittedB :
+    Names.check wordingB inputB outputB = some ⟨proposedB.val,.simple,false⟩ := by
+  decide
+
+theorem readingB {W : Type} (e : Interpretation W) (i : W) (t : Nat) :
+    trueAt e (sentence proposedB.val) i t ↔
+      meaning e (clause proposedB.val) (selected proposedB.val) i t :=
+  Names.same_meaning emittedB e i t
+
+#guard Names.unpack .prose inputB == some wordingB
+#guard ((Names.unpack .program outputB).bind inverseCode) == some wordingB
+
+#guard (Names.check wordingA inputA outputB).isNone
+#guard (Names.check wordingB inputA outputB).isNone
+#guard (Names.check wordingB inputB outputA).isNone
+
 end IPFSLogic.Tests.ControlledCases
 
 #print axioms IPFSLogic.Tests.ControlledCases.wordingA
@@ -296,3 +334,11 @@ end IPFSLogic.Tests.ControlledCases
 #print axioms IPFSLogic.Tests.ControlledCases.cannot
 #print axioms IPFSLogic.Tests.ControlledCases.exampleText
 #print axioms IPFSLogic.Tests.ControlledCases.dualDoesNotRestore
+#print axioms IPFSLogic.Tests.ControlledCases.inputA
+#print axioms IPFSLogic.Tests.ControlledCases.outputA
+#print axioms IPFSLogic.Tests.ControlledCases.emittedA
+#print axioms IPFSLogic.Tests.ControlledCases.readingA
+#print axioms IPFSLogic.Tests.ControlledCases.inputB
+#print axioms IPFSLogic.Tests.ControlledCases.outputB
+#print axioms IPFSLogic.Tests.ControlledCases.emittedB
+#print axioms IPFSLogic.Tests.ControlledCases.readingB

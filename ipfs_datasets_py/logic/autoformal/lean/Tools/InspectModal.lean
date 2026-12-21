@@ -1,4 +1,4 @@
-import IPFSLogic.USCode.ConditionTraining
+import IPFSLogic.USCode.ConditionNames
 import IPFSLogic.USCode.Modal
 import IPFSLogic.USCode.TrailingCondition
 
@@ -49,7 +49,8 @@ open TrailingCondition.Controlled TrailingCondition.Controlled.Terms
 open TrailingCondition.Controlled.Exercise
 
 def modes := ["condition-rule","condition-expanded","condition-inverse","condition-answer",
-              "condition-read-answer","condition-grade","condition-prices","condition-trials"]
+              "condition-read-answer","condition-grade","condition-prices","condition-trials",
+              "name-prose","name-program","expand-prose","expand-program","name-check"]
 
 private def label : Grade → String
   | .exactRule => "exact"
@@ -101,6 +102,10 @@ private def price (line : String) (costsOnly : Bool) : IO (Nat × Text × Text) 
 
 private def one (mode : String) (s : Text) : IO Text := do
   let value ← match mode with
+    | "name-prose" => pure (Names.pack .prose s)
+    | "name-program" => pure (Names.pack .program s)
+    | "expand-prose" => pure (Names.unpack .prose s)
+    | "expand-program" => pure (Names.unpack .program s)
     | "condition-rule" => pure (propose .simple s)
     | "condition-expanded" => pure (propose .explicit s)
     | "condition-inverse" => pure (reverseTerm s)
@@ -130,6 +135,12 @@ def batch (mode path dest : String) : IO Unit := do
       previous := n
       sources := x :: sources
       pure t
+    else if mode == "name-check" then do
+      let [original,input,candidate] := line.splitOn "\t" | throw (IO.userError "name fields")
+      unless original.utf8ByteSize ≤ 256 && input.utf8ByteSize ≤ 400 && candidate.utf8ByteSize ≤ 400 do
+        throw (IO.userError "name size")
+      let checked := Names.check (w original) (w input) (w candidate)
+      pure ((checked.map code).getD (w "open/condition"))
     else if mode == "condition-grade" then judge line
     else one mode (w line)
     unless value.all (fun n => 0 < n && n < 256) do throw (IO.userError "invalid byte")

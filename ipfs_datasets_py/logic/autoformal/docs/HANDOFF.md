@@ -1,5 +1,15 @@
 # Current handoff
 
+### Copy controlled multiword names and check their order
+
+Use `name-prose` and `name-program` in `Tools/InspectModal.lean` to make the three independently recoverable names in the “Each” grammar. Keep the source separate at inference. `name-check` returns an uncompressed proposal only after matching both sides against the original. Two reserved House examples in `Tests/Modal.lean` replay the captured compact predictions and prove their conditional readings. The model now matches both earlier proposed targets. Neither is reviewed.
+
+An equal-budget width-32 experiment reached 108 of 108 shortest forward answers on new fictional role swaps with 84 exact English returns. The paired loss alone recovered 432 of 432 reverse examples. Using a different frozen model for each direction after seeing those errors restored all 108. Predicate content still counts as one name. Compactness does not justify an incorrect or incomplete answer. See `docs/TRAINING_HISTORY.md` for comparison with the ordinary model and the non-learning baseline.
+
+The 928 exact outputs over the role and collision panels gave 224 distinct source and program pairs. Lean 4.34.1 compiled all 224 in 19 jobs with 1,120 empty dependency reports, including definitions. Ten sampled wrong answers were refused before compilation. Early full-library checks hit the 60-second limit per invocation. The object checker now elaborates ordinary modules synchronously with two compiler processes and reserves the Title 1 dictionary proof for a single compiler. Lean 4.34.1 passed the full 4,538-declaration audit on the combined tree under the original limits. The two earlier name mutations failed as intended on the smaller library. The local record retains the timeouts and development errors.
+
+Next extend the independent inverse beyond “Each” to named subjects, applicability and alternative guard placements. Report the residual spelling information needed to recover wording, and keep disagreements about legal scope open.
+
 ### Reuse checked source records and account for failed-case spend
 
 Typed review and adjudication reuse the bounded canonical bytes of freshly

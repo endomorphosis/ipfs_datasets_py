@@ -191,3 +191,4 @@ import IPFSLogic.USCode.ClauseAuthority
 import IPFSLogic.USCode.ClauseEvents
 import IPFSLogic.USCode.ClauseCredit
 import IPFSLogic.USCode.ClauseDeck
+import IPFSLogic.USCode.ConditionNames

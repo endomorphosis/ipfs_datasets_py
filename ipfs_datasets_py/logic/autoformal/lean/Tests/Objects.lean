@@ -15,15 +15,23 @@ private def importsOf (path : System.FilePath) : IO (List String) := do
       names := name :: names
   return names.reverse
 
+-- The dictionary test reduces the whole statutory list in the kernel.
+-- Keep its peak allocation separate from the other compiler.
+private def alone (name : String) : Bool :=
+  name == "IPFSLogic.USCode.SectionOne"
+
 private def checkModule (name : String) : IO UInt32 := do
   let stem := name.replace "." "/"
   let target : System.FilePath := ".lake/build/lib/lean" / (stem ++ ".olean")
   if let some parent := target.parent then
     IO.FS.createDirAll parent
   let lean ← IO.appPath
+  -- Each other module has its own compiler and a single worker.
+  -- Elaborating its declarations synchronously avoids queued work.
+  let flags := if alone name then #["-j1"] else #["-j1", "-DElab.async=false"]
   let child ← IO.Process.spawn {
     cmd := lean.toString
-    args := #["-j1", "-o", target.toString, stem ++ ".lean"]
+    args := flags ++ #["-o", target.toString, stem ++ ".lean"]
     env := #[("LEAN_PATH", some ".lake/build/lib/lean")]
   }
   child.wait
@@ -44,9 +52,11 @@ def main : IO UInt32 := do
     for (name, needs) in deps do
       if pending.length >= 2 then break
       if needs.all checked.contains then
+        if alone name && !pending.isEmpty then break
         let job ← IO.asTask (do return (name, ← checkModule name)) Task.Priority.dedicated
         pending := job :: pending
         deps := deps.filter (fun x => x.1 != name)
+        if alone name then break
     let job :: more := pending | throw (IO.userError "cyclic or missing import")
     let (result, rest) ← IO.waitAny' (job :: more)
     pending := rest

@@ -4102,7 +4102,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 4515 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 4538 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4160,6 +4160,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ConditionNames", "pack .prose s = some x ∧ names x = names y ∧ reference s = some a.reading", "pack .prose s = some x ∧ names x = names y ∧ True"),
+    ("USCode/ConditionNames", "filter (restore side v) fun s => pack side s = some v", "filter (restore side v) fun _ => True"),
     ("USCode/ConditionContent", "| .ban => .prohibition", "| .ban => .obligation"),
     ("USCode/ConditionTerms", "else if s == w \"ban\" then some .ban", "else if s == w \"ban\" then some .duty"),
     ("USCode/ConditionTests", "| .necessary => !r || g", "| .necessary => !g || r"),
@@ -4462,7 +4464,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 4515
+    assert len(verified) == len(set(verified)) >= 4538
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5129,3 +5131,36 @@ def test_lean_logic_library_checks_clause_reconstruction_and_pricing():
         assert "def main " in client
         for suffix in modules:
             assert client.splitlines().count("import IPFSLogic.USCode.Clause" + suffix) == 1
+
+
+def test_lean_logic_library_reversible_names_match_checked_condition_programs():
+    from pathlib import Path
+
+    files = gate.lean_logic_sources()
+    assert files["IPFSLogic.lean"].splitlines().count("import IPFSLogic.USCode.ConditionNames") == 1
+    checks = files["Tests/Axioms.lean"].splitlines()
+    root = Path(gate.__file__).parent / "lean"
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names"
+    for goal in ("reverse_iff", "one_source", "one_spelling", "checked", "changed", "no_swap", "same_meaning"):
+        assert checks.count(f"#print axioms {scope}.{goal}") == 1
+    source = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    for kind, code in (("name", "pack"), ("expand", "unpack")):
+        for side in ("prose", "program"):
+            mode = f'"{kind}-{side}"'
+            assert source.count(mode) == 2
+            assert f"| {mode} => pure (Names.{code} .{side} s)" in source
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    for suffix in "AB":
+        for goal in ("emitted", "reading"):
+            assert controls.splitlines().count(
+                f"#print axioms IPFSLogic.Tests.ControlledCases.{goal}{suffix}") == 1
+        assert f"Names.check wording{suffix} input{suffix} output{suffix} = some" in controls
+        assert f"Names.unpack .program output{suffix}).bind inverseCode" in controls
+    driver = files["Tests/Objects.lean"]
+    assert driver.count('"-DElab.async=false"') == 1
+    assert "if pending.length >= 2 then break" in driver
+    assert "needs.all checked.contains" in driver
+    assert 'checkModule "ProofAudit"' in driver
+    assert 'name == "IPFSLogic.USCode.SectionOne"' in driver
+    assert "if alone name && !pending.isEmpty then break" in driver
+    assert "if alone name then break" in driver
