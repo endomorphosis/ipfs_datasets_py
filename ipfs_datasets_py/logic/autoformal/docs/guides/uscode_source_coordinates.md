@@ -2028,6 +2028,49 @@ second project without Constitution modules or transcripts. There were
 field and one duplicate retained its reading. The earlier CR1 bytes and
 the paired comparison report were unchanged.
 
+## Evaluate conditions with incomplete evidence
+
+The printed sentence can tell us that a vote threshold matters. It
+cannot tell us how many members were present or how they voted.
+`IPFSLogic.ConditionProgram` compiles a condition and a supplied evidence
+record to positive Datalog. Each subexpression gets a value of yes, no
+or unknown. A missing fact never supplies its own negation. A missing
+derivation is distinct from a derivation of unknown. The reader refuses
+conflicting derivations. The depth of the condition bounds the rounds
+needed to derive the answer from an empty database.
+
+For example, create a two-line fictional observation and use the
+controlled stream from the provision reader.
+
+```sh
+printf 'senatorsConcurring\t66\nsenatorsPresent\t99' > observations.tsv
+lake env lean --run Tools/InspectProvisionEvidence.lean controlled.txt observations.tsv answers.tsv
+```
+
+Supply each name once. The value must be `yes`, `no`, `unknown` or a
+canonical unsigned decimal. Use UTF-8 and omit the final newline. An
+empty file represents no observations. The first four output columns
+are the same fields as in `ReadProvisionProse`. The next four give the
+antecedent verdict, rounds, number of rules and database length.
+The last four give those measurements for the content. Read the
+force column separately. A true condition for a prohibition and a
+true description of its content are different claims.
+
+`IPFSLogic.ProvisionWorkflow` uses a TLA specification that allows
+stuttering. Any reported result agrees with the direct evaluator.
+Eventual reporting needs progress. An execution that stays forever at
+the initial state is a counterexample without it. The theorem
+`consequence` connects a positive guard and F-logic role membership to
+the temporal and agent-relative readings. It assumes an effective rule,
+a sound role interpretation, supported observations and the specified
+link between the two interpretations of the consequent.
+
+Six synthetic records exercised 410 proposed Constitution readings,
+including thresholds at 24 and 25 years, 65 and 66 votes out of 99,
+and 50 and 51 out of 100. All 4,920 verdicts agreed. With no evidence,
+164 antecedents held, 246 were unknown and all content was unknown.
+These checks supply no finding about an actual vote or legal duty.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
