@@ -4465,6 +4465,108 @@ def _assert_verified_corpus_rows(closure, packet):
     assert len({(binding["entry_cid"], binding["record_sha256"]) for binding in uses}) == 1
 
 
+@pytest.fixture(scope="module")
+def modal_attachment_with_checked_rows(source_bound_physical_modal_retained_handoff, tmp_path_factory):
+    """Replay the signed fictional release, then supply software-only archive output."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    selection = source_bound_physical_modal_retained_handoff
+    graph = selection["packet"]["control"]["graph"]
+    args = _source_bound_modal_closure_args(selection["packet"], tmp_path_factory.mktemp("checked-row-closure"))
+    with redirect_stdout(StringIO()) as output:
+        rc = cli.main([*args, *_modal_handoff_args(selection),
+            "--reviewed-corpus-graph-sha256", selection["packet"]["request"]["pins"]["graph"],
+            "--reviewed-corpus-graph-cid", graph["record_cid"]])
+    result = json.loads(output.getvalue())
+    assert rc == 0, result
+    closure = result["closure"]
+    _assert_verified_corpus_rows(closure, selection["packet"])
+    observer = selection["observer_report"]
+    compiled = observer["checked_whole_project_observation"]
+    review = observer["current_review_observation"]
+    bindings = json.loads(dict(selection["realization"].files)["definition-realization-input-bindings.json"])
+    rows = release._checked_corpus_occurrence_rows(observer["native_opening"]["units"],
+        closure["verified_corpus_row_bindings"], compiled, bindings,
+        application_profile=compiled["definition_application_profile"])
+    record = seal_record({
+        "schema": "legal-source-bound-checked-corpus-occurrences/v1",
+        "graph_sha256": closure["graph_sha256"], "graph_cid": graph["record_cid"],
+        "physical_request_sha256": closure["request_sha256"],
+        "current_review_observation_cid": review["record_cid"],
+        "checked_whole_project_observation_cid": compiled["record_cid"],
+        "checked_under_explicit_hypotheses": True,
+        "formal_assumptions": compiled["formal_assumptions"], "source_definition_premise_required": True,
+        "fixture_only": True, "proof_authority": False, "admitted": False, "release_ready": False,
+        "training_mask": 0, "evaluation_gold_mask": 0, "rows": rows,
+    })
+    closure["retained_checked_corpus_occurrences"] = {
+        "scope": "retained-conditional-observation", "record": record,
+        "retained_packet_sha256": compiled["retained_packet_sha256"],
+        "retained_receipt_sha256": compiled["retained_receipt_sha256"],
+        "current_review_observation_cid": closure["current_review_observation"]["record_cid"],
+        "native_execution_performed": False, "proof_authority": False,
+    }
+    return closure, selection["handoff"], observer, selection["saved_sha256"]
+
+
+def test_retained_modal_attachment_binds_checked_declaration_to_exact_physical_occurrence(
+        modal_attachment_with_checked_rows):
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    closure, handoff, observer, saved_sha256 = modal_attachment_with_checked_rows
+    attachment = cli._bind_retained_modal_to_closure(closure, handoff, observer, saved_sha256)
+    target = attachment["checked_occurrence_kernel_target"]
+    projection = handoff["kernel_claim_projection"]
+    archived = closure["retained_checked_corpus_occurrences"]["record"]
+    expected, = [row for row in closure["verified_corpus_row_bindings"]
+                 if row["unit_id"] == projection["norm"]["unit_id"]]
+    assert target["corpus_row"] == expected
+    assert target["checked_corpus_occurrences_cid"] == archived["record_cid"]
+    assert target["declaration"] == projection["theorem"]
+    assert target["compiled_artifact"] == observer["modal_whole_norm_request_observation"]["compiled_declaration_artifact"]
+    assert target["kernel_statement_sha256"] == projection["kernel_context"]["kernel_statement_sha256"]
+    assert target["premise_remains_quantified"] is True
+    assert target["proof_receipt_issued"] is target["proof_usable"] is target["native_execution_performed"] is False
+    assert target["training_mask"] == target["evaluation_gold_mask"] == 0
+    assert closure["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+
+
+@pytest.mark.parametrize("damage", ["missing-current", "foreign-review", "sibling-occurrence",
+    "wrong-declaration", "wrong-artifact", "wrong-proposition"])
+def test_retained_modal_attachment_refuses_rebound_checked_occurrence(modal_attachment_with_checked_rows, damage):
+    from copy import deepcopy
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    closure, handoff, observer, saved_sha256 = deepcopy(modal_attachment_with_checked_rows)
+    projection = handoff["kernel_claim_projection"]
+    archive = closure["retained_checked_corpus_occurrences"]
+    record = archive["record"]
+    row, = [item for item in record["rows"] if item["corpus_row"]["unit_id"] == projection["norm"]["unit_id"]]
+    declaration, = [item for item in row["checked_declarations"] if item["declaration"] == projection["theorem"]]
+    if damage == "missing-current":
+        del closure["verified_corpus_row_bindings"]
+    elif damage == "foreign-review":
+        record["current_review_observation_cid"] = cid("unrelated historical review")
+    elif damage == "sibling-occurrence":
+        sibling = next(item["corpus_row"] for item in record["rows"]
+                       if item is not row and item["corpus_row"]["entry_cid"] == row["corpus_row"]["entry_cid"])
+        row["corpus_row"]["source_occurrence_cid"] = sibling["source_occurrence_cid"]
+    elif damage == "wrong-declaration":
+        declaration["declaration"] += "_substituted"
+    elif damage == "wrong-artifact":
+        declaration["compiled_artifact"]["sha256"] = "1" * 64
+    else:
+        projection["kernel_context"]["kernel_statement_sha256"] = "1" * 64
+    archive["record"] = seal_record({key: value for key, value in record.items()
+                                     if key not in {"record_cid", "cid_scope"}})
+    with pytest.raises(cli.CLIError, match="checked corpus"):
+        cli._bind_retained_modal_to_closure(closure, handoff, observer, saved_sha256)
+
+
 @pytest.mark.parametrize("selection", ["current", "wrong-graph-cid"])
 def test_source_bound_physical_cli_projects_reviewed_corpus_rows_without_native(
         source_bound_physical_context_packet, tmp_path, capsys, selection):

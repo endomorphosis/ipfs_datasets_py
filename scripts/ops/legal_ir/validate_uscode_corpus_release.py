@@ -489,6 +489,74 @@ def _plan_retained_modal_kernel_request(attachment, replay, bounds):
     }
 
 
+def _checked_occurrence_kernel_target(closure, handoff, observer):
+    """Join the replayed conditional declaration to its exact current corpus occurrence."""
+    from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
+    from ipfs_datasets_py.logic.ir_core.claims import IRClaim
+
+    archive = closure["retained_checked_corpus_occurrences"]
+    record = archive["record"]
+    current = closure["current_review_observation"]["record_cid"]
+    historical = observer["current_review_observation"]["record_cid"]
+    compiled = observer["checked_whole_project_observation"]
+    modal = observer["modal_whole_norm_request_observation"]
+    projection = handoff["kernel_claim_projection"]
+    provenance = projection["checked_capture_provenance"]
+    graph = {"graph_sha256": handoff["graph_sha256"],
+             "graph_cid": handoff["declared_qualification"]["artifact_cid"]}
+    current_rows = closure.get("verified_corpus_row_bindings")
+    if (type(current_rows) is not list
+            or closure.get("reviewed_corpus_graph") != {**graph, "current_review_observation_cid": current}
+            or any(record[field] != value for field, value in graph.items())
+            or record["physical_request_sha256"] != closure["request_sha256"]
+            or record["current_review_observation_cid"] != historical
+            or archive["current_review_observation_cid"] != current
+            or record["checked_whole_project_observation_cid"] != compiled["record_cid"]
+            or provenance["checked_whole_project_cid"] != compiled["record_cid"]
+            or provenance["modal_request_observation_cid"] != modal["record_cid"]
+            or any(archive[field] != compiled[field] or provenance[field] != compiled[field]
+                   for field in ("retained_packet_sha256", "retained_receipt_sha256"))):
+        raise CLIError("checked corpus archive differs from the selected modal project, graph or reviews")
+
+    norm = projection["norm"]
+    unit_id = norm["unit_id"]
+    current_matches = [row for row in current_rows if row["unit_id"] == unit_id]
+    archived_matches = [row for row in record["rows"] if row["corpus_row"]["unit_id"] == unit_id]
+    if len(current_matches) != 1 or len(archived_matches) != 1:
+        raise CLIError("checked corpus requires one exact current and archived norm occurrence")
+    row, joined = current_matches[0], archived_matches[0]
+    if (joined["corpus_row"] != row or joined["kind"] != "norm"
+            or any(row[field] != norm[field] for field in ("source_occurrence_cid", "source_version_cid"))
+            or any(joined[field] != norm[field] for field in ("complete_ir_sha256", "interpretation_record_cid"))):
+        raise CLIError("checked corpus archive does not bind the exact current norm occurrence")
+
+    theorem = projection["theorem"]
+    artifact = modal["compiled_declaration_artifact"]
+    declarations = [entry for entry in joined["checked_declarations"] if entry["declaration"] == theorem]
+    if (modal["declaration"] != theorem or provenance["compiled_declaration_artifact"] != artifact
+            or declarations != [{"declaration": theorem, "axiom_dependencies": [], "compiled_artifact": artifact}]):
+        raise CLIError("checked corpus occurrence does not bind the exact modal declaration and compiled artifact")
+
+    claim = IRClaim.from_dict(projection["claims"][0])
+    obligation, = claim.obligations
+    statement_sha256 = projection["kernel_context"]["kernel_statement_sha256"]
+    if (claim.declaration_id != theorem or obligation.statement != claim.statement
+            or hashlib.sha256(claim.statement.encode("utf-8")).hexdigest() != statement_sha256):
+        raise CLIError("checked corpus declaration differs from the elaborated kernel proposition")
+    return seal_record({
+        "schema": "legal-corpus-v7-checked-occurrence-kernel-target/v1",
+        **graph, "physical_request_sha256": closure["request_sha256"],
+        "current_review_observation_cid": current, "checked_corpus_occurrences_cid": record["record_cid"],
+        "corpus_row": row, "declaration": theorem, "compiled_artifact": artifact,
+        "executed_declaration_source_sha256": modal["executed_declaration_source_sha256"],
+        "kernel_claim_projection_sha256": handoff["kernel_claim_projection_sha256"],
+        "kernel_statement_sha256": statement_sha256, "claim_digest": claim.digest,
+        "obligation_digest": obligation.digest, "fixture_only": observer["fixture_only"],
+        "premise_remains_quantified": True, "proof_receipt_issued": False, "proof_usable": False,
+        "native_execution_performed": False, "training_mask": 0, "evaluation_gold_mask": 0,
+    })
+
+
 def _bind_retained_modal_to_closure(closure, handoff, observer, saved_sha256):
     from ipfs_datasets_py.logic.autoformal.legal_graph_review import _time
     from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
@@ -515,12 +583,15 @@ def _bind_retained_modal_to_closure(closure, handoff, observer, saved_sha256):
         if (len(matches) != 1 or matches[0]["kind"] != kind
                 or any(matches[0].get(key) != value for key, value in selected.items())):
             raise CLIError("saved V7 modal claim differs from the replayed unit or governing definition")
-    return {
+    attachment = {
         "validation_scope": "retained-v7-modal-claim-source-bound-closure-replay",
         "saved_handoff_sha256": saved_sha256,
         "current_review_observation_cid": current["record_cid"],
         "handoff": handoff,
     }
+    if "retained_checked_corpus_occurrences" in closure:
+        attachment["checked_occurrence_kernel_target"] = _checked_occurrence_kernel_target(closure, handoff, observer)
+    return attachment
 
 
 def _bind_retained_type_to_closure(closure, handoff, saved_sha256):

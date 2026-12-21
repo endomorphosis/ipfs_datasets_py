@@ -1,5 +1,9 @@
 # Current handoff
 
+## Retained modal declaration and corpus occurrence
+
+The physical V4 release CLI now binds a retained V7 modal claim to its exact corpus row when a checked-occurrence archive and reviewed graph are selected together. The attachment carries the original checked declaration, compiled artifact, elaborated proposition, and independently replayed occurrence. The existing planned request commits to this attachment. The replay retains the source-definition and pointwise modal congruence premises. Proof status remains pending and both the training and evaluation masks are zero. The Title 10 pilot still needs independent statutory review and verified premise discharge.
+
 ## Test the amount and duration independently
 
 [Read a fine, custody or both](guides/uscode_source_coordinates.md#read-a-fine-custody-or-both)
