@@ -23,10 +23,10 @@ _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
 _BASE_NAME = "ipfs_datasets_py.logic.formalization.autoencoder.legal_compact_content_head_v1"
 _OWNER_SPECS = (
     (_BASE_NAME, "logic/formalization/autoencoder/legal_compact_content_head_v1.py",
-     "a163435a7ee226b46fbad7cb612eb85bfccdb2ceca44973328a431a466088c60"),
+     "3707f26519f4d1f2f376a7fda3030b4119aacce072278819f3c210c024c3f7c7"),
     ("ipfs_datasets_py.logic.formalization.autoencoder.ir_decoder_profile_inventory",
      "logic/formalization/autoencoder/ir_decoder_profile_inventory.py",
-     "515227afb40d7002ba3a1745ad446a65b264105f9bcdd412be2737467684df09"),
+     "b9cd7401f70f1c2ac87c36e268a82c3a068b920a191544e702226ac730175bfa"),
     ("ipfs_datasets_py.logic.autoformal.legal_counted_frame_v1",
      "logic/autoformal/legal_counted_frame_v1.py",
      "df91798d11e2b0da36afc75e0bc1a8b6d0a3d08bc255e7362d1c200e5e9baa13"),

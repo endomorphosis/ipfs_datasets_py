@@ -1,5 +1,11 @@
 # Current handoff
 
+### Separate source accounting and review
+
+See [Check editions and clause boundaries](guides/uscode_source_coordinates.md#check-editions-and-clause-boundaries) for the 0.12 Lean modules and runnable examples. Use the named source, member, record and exact byte interval to join a reading. When several readings survive, preserve each one. A kernel check answers a question about those formulas under their stated premises. The U.S. Code and Constitution projections still need substantive review.
+
+The new compact producer references account for sorted quantifier rendering. Retain the original content digests with past results. For a new experiment, bind all source versions again and keep the mixed-partition structural cache out of the model inputs.
+
 ### Reviewed source boundaries, deontic premises, and replay accounting — 2026-12-21
 
 Reviewed training-mask preparation compares source-version identities across supported CID spellings. Endpoint ranges must still match the admitted occurrence. Held-out governing excerpts continue to exclude their complete reviewed component. Original split records are preserved, and unknown and analogy pairs remain outside the negative mask.

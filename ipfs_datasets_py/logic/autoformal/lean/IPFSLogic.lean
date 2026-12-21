@@ -155,3 +155,7 @@ import IPFSLogic.USCode.SanctionBreachMeaning
 import IPFSLogic.USCode.SanctionAddress
 import IPFSLogic.USCode.SanctionEvidence
 import IPFSLogic.USCode.PassageWindow
+import IPFSLogic.USCode.ChainAgenda
+import IPFSLogic.USCode.ChainEdits
+import IPFSLogic.USCode.ItemCompiler
+import IPFSLogic.SourcePartition

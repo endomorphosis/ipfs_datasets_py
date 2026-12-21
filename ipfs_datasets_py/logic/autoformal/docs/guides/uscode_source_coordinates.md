@@ -1,5 +1,40 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check editions and clause boundaries
+
+Use Lean 4.34.1 in the package directory. Run `lake build` and `lake env lean Tests/Axioms.lean`. For short checks with examples run Lean on `Tests/SourcePartition.lean`, `Tests/ChainAgenda.lean`, `Tests/ChainEdits.lean` and `Tests/ItemCompiler.lean`.
+
+### Follow one quotation
+
+1. Identify the edition before looking up a section. The existing [ipfs_uscode release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) supplies 62,931 physical records. Keep the previous 37,323-example comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` and distinguish repeated records. It refers to the July 119-102 release. The [December House release](https://uscode.house.gov/download/releasepoints/us/pl/119/162not155/xml_uscAll@119-162not155.zip) excludes 119-155 and remains a separate edition.
+2. Check coordinates before formalizing an excerpt. The [boundary cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/a374cc392d986f2077078af86f6acca251de3851/experiments/20261221-ipfs-uscode-byte-partition-v1) includes inventories of both House archives and the National Archives constitutional transcription. Its index SHA-256 is `27128f9108d96fb1ec53483b856a2aad743d4b3a7330991630321db03cacb1d2`. Use the same stream throughout. A member offset in uncompressed XML, a site offset in HTML and a paragraph offset in UTF-8 refer to different bytes. A section inside a court rule has its own node while its bytes have just one owner at each position. SourcePartition proves uniqueness and coverage for a sequence accepted by its scan. Digests and the interpretation of the owner labels need independent checks.
+3. Preserve all alternatives when combining clauses. Each modal cue in ChainAgenda has a position, its source packet and a list of polarity and force choices. The model must still justify its proposed subject, event, time and context. ItemCompiler keeps the common lead-in and tests whether each child has a compatible expansion. Shared and separate scope can have different truth conditions. Its logical and cognitive projections require explicit model assumptions. Unknown scope must remain open.
+4. Verify that a cached step belongs to that exact source, reading and output. ChainEdits requires both directions to recover their targets. Repeated clause fields and proof steps cost more. An omitted sentence or alternative cannot earn a compression bonus.
+
+### Run a list example
+
+The inverse receives only the terms. Each file uses NUL-terminated UTF-8 fields. Use a new directory on every run.
+
+```sh
+d=$(mktemp -d)
+printf 'The clerk may—\n(1) copy papers; or\n(2) send notices.\0' > "$d/input"
+lake env lean --run Tools/InspectItems.lean encode "$d/input" "$d/terms"
+lake env lean --run Tools/InspectItems.lean decode "$d/terms" "$d/output"
+python3 - "$d/output" <<'PY'
+import pathlib
+import sys
+s, n, choices, end = pathlib.Path(sys.argv[1]).read_bytes().split(b"\0")
+assert s.decode() == "The clerk may—\n(1) copy papers; or\n(2) send notices."
+assert n == b"2" and end == b""
+assert choices == b"allowed/or/shared,allowed/or/separate"
+print(choices.decode())
+PY
+```
+
+The [section and list study](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/619d0d7d54a690ebb427382b555414fc95edfeab/experiments/20261221-ipfs-uscode-structure-v2) used the original punctuation split. The additional 54,491 labels and 14,987 lists raised the number of recognized bodies to 256,577 out of 541,565. That leaves 284,988 gaps. A label alone says nothing about the content of a provision. Consult PassageWindow to compare a whole passage with its fragments. Never treat an earlier count as a result for a new splitter.
+
+The [bilateral experiment](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/15af986df06dc090074d1c765f85bed7db82d320/experiments/20261221-ipfs-uscode-bilateral-edits-gb10-v23-v24) kept words fixed and learned delimiters for one explicit grammar. Weight edits corrected three fitting cases. The projected edit left internal development at 134 of 135 in all nine comparisons. The development set was reused. The result measures conditional reconstruction. It cannot establish generalization, a correct legal interpretation or full U.S. Code coverage.
+
 ## Check passage readings
 
 IPFSLogic 0.11 preserves proposals at their source coordinates. It has separate checks for recovering bytes, retrieving a proposed rule, recording a review and using the rule in a model. Run `lake build` from the Lean package, then `lake env lean Tests/Axioms.lean`. To explore behavior, run `lake env lean` on individual files such as `Tests/PassageBank.lean`, `Tests/StatuteIndex.lean`, `Tests/ProofRouter.lean` and `Tests/ItemScope.lean`.

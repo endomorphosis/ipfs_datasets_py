@@ -62,7 +62,7 @@ _OWNER_SPECS = (
     ("ipfs_datasets_py.logic.syntax_core.signatures", "logic/syntax_core/signatures.py",
      "49dd4fb0096661a05a15f056eb57248349e2b4e0b02e83239f36db36788c75bf"),
     ("ipfs_datasets_py.logic.TDFOL.tdfol_core", "logic/TDFOL/tdfol_core.py",
-     "a24945084d18d5b8cf6e90585d576f493f30500593a2b9b7100711e5ba7c0a4d"),
+     "491f3ba0116468725879e1b6654127d66708ce4febd6a2a279672ae1c0fb4aaa"),
 )
 _SELF_PATH = Path(__file__).resolve()
 _SELF_SHA = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()

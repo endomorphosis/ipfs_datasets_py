@@ -315,3 +315,19 @@ def test_quantified_substitution_leaves_safe_bindings_unchanged(name):
 
     assert actual.variable == clerk
     assert actual.formula.arguments == (clerk, replacement if name == "applicant" else applicant)
+
+
+@pytest.mark.parametrize("quantifier", [Quantifier.FORALL, Quantifier.EXISTS])
+def test_quantified_source_preserves_sort_across_render_modes(quantifier):
+    # The same name at two different sorts cannot share a quantifier header.
+    def render(sort, pretty):
+        clerk = Variable("clerk", sort)
+        formula = QuantifiedFormula(quantifier, clerk, Predicate("Filed", (clerk,)))
+        return formula.to_string(pretty)
+
+    for sort in (Sort.AGENT, Sort.EVENT, None):
+        annotation = f":{sort.value}" if sort else ""
+        header = f"{quantifier.value}clerk{annotation}."
+        assert render(sort, False) == header + "Filed(clerk)"
+        assert render(sort, True) == header + f"Filed(clerk{annotation})"
+    assert render(Sort.AGENT, False) != render(Sort.EVENT, False)
