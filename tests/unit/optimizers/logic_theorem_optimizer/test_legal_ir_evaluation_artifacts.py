@@ -8507,7 +8507,9 @@ def reviewed_Qwen2_context_comparison_panels(tmp_path_factory):
         assert len(forwards) >= 3
         return artifact, forwards
 
-    source, source_forwards = observe(source_options, {"id": "fixture:source-only-unused-encoder", "sha256": "1" * 64})
+    # Both arms carry the same declaration. Only the rich arm receives TRAIN context.
+    encoder = {"id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64}
+    source, source_forwards = observe(source_options, encoder)
     context_policy_receipts = []
 
     def preserve_context_policy(receipt):
@@ -8519,7 +8521,7 @@ def reviewed_Qwen2_context_comparison_panels(tmp_path_factory):
         return observe(
             {**rich_options, "context_transport": "shared_json_v3",
              "context_policy_guard": preserve_context_policy, **treatment},
-            {"id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64},
+            encoder,
         )
 
     rich, rich_forwards = observe_reviewed_context()
@@ -8568,8 +8570,11 @@ def test_reviewed_Qwen2_compares_source_and_TRAIN_context_on_the_same_pair(
         assert report["generation_token_observations"][arm]["emitted_token_count"] == len(
             panels.native_forward_token_lengths[arm])
     assert report["reviewed_context_records_sha256"] == panels.splits["expected_reviewed_context_records_sha256"]
-    assert report["context_comparison"]["before"]["encoder"]["id"] == "fixture:source-only-unused-encoder"
-    assert report["context_comparison"]["after"]["encoder"]["id"] == "fixture:reviewed-TRAIN-retrieval-encoder"
+    source_arm = report["context_comparison"]["before"]
+    assert source_arm["encoder"] == report["context_comparison"]["after"]["encoder"] == {
+        "id": "fixture:reviewed-TRAIN-retrieval-encoder", "sha256": "2" * 64,
+    }
+    assert all(row["retrieved_examples"] == [] for row in source_arm["case_commitments"])
     assert report["context_comparison"]["before"]["split_manifest_sha256"] == _producer_digest(
         panels.splits["source_only_split_manifest"])
     assert report["context_comparison"]["after"]["split_manifest_sha256"] == _producer_digest(
@@ -8705,10 +8710,14 @@ def test_reviewed_Qwen2_context_triplet_refuses_individually_valid_unmatched_arm
             config = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
             config["checkpoint_declarations"]["encoder"]["sha256"] = "f" * 64
             compact = _reseal_reviewed_retention(compact, offered)
-    assert _compare_qwen_context(panels.source, compact, **panels.splits)["denominator"] == 3
+    if change != "encoder":
+        assert _compare_qwen_context(panels.source, compact, **panels.splits)["denominator"] == 3
     assert _compare_qwen_context(panels.source, panels.rich, **panels.splits)["denominator"] == 3
     monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
                         lambda *_: pytest.fail("unmatched context treatments reached scoring"))
+    if change == "encoder":
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="same encoder checkpoint declaration"):
+            _compare_qwen_context(panels.source, compact, **panels.splits)
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="same frozen TRAIN inputs"):
         _compare_context_triplet(_compare_qwen_context, panels.source, compact, panels.rich, panels.splits)
 
@@ -8867,6 +8876,7 @@ def test_reviewed_cuda_context_comparison_uses_the_same_checkpoint_and_full_TRAI
     ("cuda-device", "matched source preparation"),
     ("encoder-checkpoint", "same encoder checkpoint declaration"),
     ("source-position-budget", "complete ChatML and output position budget"),
+    ("prepared-records", "one prepared record digest describes different saved rows"),
 ))
 def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
         reviewed_cuda_context_replay_panels, damage, diagnostic, monkeypatch):
@@ -8883,6 +8893,17 @@ def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
         commitment = rich_wire["metadata"]["source_generation_observation"]["input_commitment"]
         for field in ("cuda_device", "cuda_device_budget"):
             commitment[field]["uuid"] = "GPU-01234567-abcd-0123-abcd-123456789abc"
+    elif damage == "prepared-records":
+        source_call, rich_call = (
+            wire["metadata"]["source_generation_observation"]["last_call"] for wire in (source_wire, rich_wire)
+        )
+        source_receipt, rich_receipt = (call["input_receipt"] for call in (source_call, rich_call))
+        assert source_receipt["row_commitments"][0]["source_wire_sha256"] != (
+            rich_receipt["row_commitments"][0]["source_wire_sha256"]
+        )
+        rich_call["source_records_sha256"] = rich_receipt["prepared_records_sha256"] = (
+            source_receipt["prepared_records_sha256"]
+        )
     else:
         row = source_wire["metadata"]["source_generation_observation"]["last_call"][
             "row_phase_observation"]["rows"][0]
@@ -8899,6 +8920,7 @@ def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
     ("missing-pin", "independently selected artifact digest"),
     ("checkpoint", "same checkpoint selection for compact context"),
     ("compact-position-budget", "complete ChatML and output position budget"),
+    ("prepared-records", "one prepared record digest describes different saved rows"),
 ))
 def test_reviewed_cuda_context_comparison_replays_compact_third_treatment(
         reviewed_cuda_context_replay_panels, damage, diagnostic):
@@ -8910,6 +8932,15 @@ def test_reviewed_cuda_context_comparison_replays_compact_third_treatment(
         checkpoint["checkpoint_manifest_sha256"] = "b4" * 32
     if damage == "compact-position-budget":
         call["row_phase_observation"]["rows"][0].update(prompt_tokens=8192, prefill_tokens=8192)
+    if damage == "prepared-records":
+        full_receipt = rich_wire["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+        compact_receipt = call["input_receipt"]
+        assert compact_receipt["row_commitments"][0]["source_wire_sha256"] != (
+            full_receipt["row_commitments"][0]["source_wire_sha256"]
+        )
+        call["source_records_sha256"] = compact_receipt["prepared_records_sha256"] = (
+            full_receipt["prepared_records_sha256"]
+        )
     compact = _recommit_profiled_retention(panels.compact, compact_wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
     digest = None if damage == "missing-pin" else _producer_digest(compact.to_dict())
 

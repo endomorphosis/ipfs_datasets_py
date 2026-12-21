@@ -1,5 +1,11 @@
 # Current handoff
 
+### Bind matched decoder comparisons to their prepared rows
+
+Saved comparisons now refuse a prepared-record digest attached to different ordered source wire or token commitments across treatments. The source-only fixture declares the same encoder as its context treatments and receives no retrieved examples. The existing encoder identity check still runs before scoring.
+
+The two record-identity cases reproduced the baseline defect. All 48 selected local replay and fixture cases passed with the correction, including the cases restored to the current encoder contract.
+
 ### Reuse the verified opening within held physical realization
 
 The opening and closing byte-level replays in one held physical realization share the existing bounded source-opening owner. Both passes still check the held files and current trust. Independent upstream graph validation and project construction stay between the passes.

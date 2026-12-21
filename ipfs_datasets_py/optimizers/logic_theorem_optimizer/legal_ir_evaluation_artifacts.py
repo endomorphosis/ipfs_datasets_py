@@ -4447,6 +4447,21 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     raise
                 except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
                     raise InvalidEvaluationArtifactError("normal retention source-only wire could not be replayed") from error
+    if matched_context_inputs is not None:
+        # The input owner hashes the ordered prepared records, including their
+        # exact source wires and token IDs. A single digest cannot identify
+        # different record projections across context treatments.
+        generations = [prior_generation, next_generation]
+        if compact_panel is not None:
+            generations.append(compact_generation)
+        observed_prepared_records = {}
+        for generation in generations:
+            receipt = generation["input_receipt"]
+            record_fields = ("id", "unit_id", "source_wire_sha256", "source_token_ids_sha256")
+            rows = tuple(tuple(row[field] for field in record_fields) for row in receipt["row_commitments"])
+            digest = receipt["prepared_records_sha256"]
+            require(observed_prepared_records.setdefault(digest, rows) == rows,
+                    "one prepared record digest describes different saved rows")
     if llama_cache_profiles:
         profile_schema, candidate_label = {
             _LLAMA_CACHE_COMPARISON: ("reviewed-llama-cache-profile-token-comparison/v1", "shared_prefix"),
