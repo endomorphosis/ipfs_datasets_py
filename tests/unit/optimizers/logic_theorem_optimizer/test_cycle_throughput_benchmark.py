@@ -220,6 +220,53 @@ def test_cold_and_warm_must_replay_same_ordered_canonical_sample() -> None:
         build_matched_cycle_throughput_baseline([_summary("cold")], [warm])
 
 
+@pytest.mark.parametrize("second_observation", [
+    pytest.param({}, id="missing"),
+    pytest.param({"unit_count": None}, id="null"),
+    pytest.param({"unit_count": True}, id="invalid"),
+    pytest.param({"unit_count": 0}, id="measured-zero"),
+    pytest.param({"unit_count": 3}, id="measured-positive"),
+])
+def test_phase_throughput_requires_units_for_each_timed_span(second_observation):
+    first, second = _summary("cold"), _summary("cold")
+    phase = "projection_training"
+    first["runtime_telemetry"]["spans"] = [
+        {"phase": phase, "duration_seconds": 2.0, "unit_count": 6}
+    ]
+    second["runtime_telemetry"]["spans"] = [
+        {"phase": phase, "duration_seconds": 5.0, **second_observation}
+    ]
+
+    result = build_cycle_throughput_baseline([first, second], cache_state="cold")
+    assert result.complete
+    measured = result.measurements["phases"][phase]
+    assert measured["observed"] is True
+    assert measured["span_count"] == 2
+    assert measured["duration_seconds"] == 7.0
+    units = second_observation.get("unit_count")
+    if type(units) is int:
+        assert measured["unit_count"] == 6 + units
+        assert measured["throughput_per_second"] == pytest.approx((6 + units) / 7)
+    else:
+        assert measured["unit_count"] is None
+        assert measured["throughput_per_second"] is None
+    assert CycleThroughputBaseline.from_dict(result.to_dict()).to_dict() == result.to_dict()
+
+
+def test_legacy_phase_timings_supply_duration_without_inventing_zero_work():
+    summary = _summary("cold")
+    summary["runtime_telemetry"]["spans"] = []
+    summary["latest_cycle_phase_timings"] = {"projection_training": 5.0}
+
+    result = build_cycle_throughput_baseline([summary], cache_state="cold")
+    assert result.complete
+    measured = result.measurements["phases"]["projection_training"]
+    assert measured["observed"] is True
+    assert measured["duration_seconds"] == 5.0
+    assert measured["unit_count"] is None
+    assert measured["throughput_per_second"] is None
+
+
 def test_sample_manifest_is_source_free_and_order_sensitive() -> None:
     manifest = canonical_sample_manifest(SAMPLE_IDS)
 

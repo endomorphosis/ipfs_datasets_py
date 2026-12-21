@@ -1116,6 +1116,7 @@ def _source_contrast_fixture():
         ("right", b"The agency may file a notice.", "Q"),
     ):
         reference = _canonical_typed_norm_fixture(symbol)
+        reference["argument_roles"] = []
         examples.append({"case_id": case_id, "source_sha256": sha256(text).hexdigest(),
                          "reference": reference, "candidate": deepcopy(reference), "outcome": "complete"})
     pair = {"pair_id": "authored-pair"}
@@ -1155,6 +1156,63 @@ def test_complete_source_contrast_scores_both_directions_and_keeps_custody_separ
         "producer_authenticity_verified", "reference_authenticity_verified",
         "causal_source_dependence_established", "legal_admission_or_proof_authority",
         "source_fidelity_proved", "semantic_equivalence_proved", "generator_invoked_by_scorer"))
+
+
+@pytest.mark.parametrize("role", [
+    pytest.param({"symbol": "Undeclared", "roles": []}, id="undeclared-symbol"),
+    pytest.param({"symbol": "P", "roles": ["actor"]}, id="nullary-predicate-has-no-slot"),
+])
+@pytest.mark.parametrize("side", ["reference", "candidate"])
+def test_source_contrast_requires_declared_typed_predicate_slots(role, side):
+    owner, examples, pairs = _source_contrast_fixture()
+    examples[0]["candidate"]["argument_roles"] = [role]
+    if side == "reference":
+        examples[0]["reference"]["argument_roles"] = deepcopy([role])
+        with pytest.raises(ValueError, match="reference argument roles"):
+            _score_source_contrasts(owner, examples, pairs)
+        return
+
+    report = _score_source_contrasts(owner, examples, pairs)
+    pair, = report["pairs"]
+    assert report["pair_denominator"] == 1
+    assert pair["left"]["outcome"] == "complete"
+    assert not pair["both_typed_candidates_available"]
+    assert not pair["left"]["typed_own_match"]
+    assert pair["right"]["typed_own_match"]
+    assert not pair["both_follow_typed_contrast"]
+
+
+def test_source_contrast_preserves_order_of_valid_argument_roles():
+    from ipfs_datasets_py.logic.syntax_core import ast, signatures
+
+    owner, examples, pairs = _source_contrast_fixture()
+    person = signatures.atomic_sort("Person")
+    signature = signatures.many_sorted_fol_signature("fixture:role-slots",
+        sorts=(person,), predicates=(("Notify", (person, person)),))
+    sender = ast.mk_variable("fixture:sender", "sender", person)
+    recipient = ast.mk_variable("fixture:recipient", "recipient", person)
+    predicate = ast.mk_predicate("fixture:notice", "Notify", (sender, recipient))
+    root = ast.mk_forall("fixture:all-people", (
+        ast.Binder("sender", person), ast.Binder("recipient", person)), predicate)
+    expression = ast.TypedExpression("fixture:notice-example", root, signature).to_dict()
+    for row, labels in zip(examples, (["sender", "recipient"], ["recipient", "sender"]), strict=True):
+        row["reference"].update(typed_expression=deepcopy(expression),
+                                argument_roles=[{"symbol": "Notify", "roles": labels}])
+        row["candidate"] = deepcopy(row["reference"])
+
+    report = _score_source_contrasts(owner, examples, pairs)
+    pair, = report["pairs"]
+    assert pair["both_follow_typed_contrast"]
+    assert pair["both_full_nine_payload_exact"]
+
+    examples[1]["candidate"]["argument_roles"] = deepcopy(examples[0]["candidate"]["argument_roles"])
+    report = _score_source_contrasts(owner, examples, pairs)
+    pair, = report["pairs"]
+    assert pair["both_typed_candidates_available"]
+    assert not pair["both_follow_typed_contrast"]
+    assert not pair["right"]["typed_own_match"]
+    assert pair["right"]["typed_cross_match"]
+    assert pair["repeated_typed_output"]
 
 
 @pytest.mark.parametrize("kind", ["repeated", "swapped"])
@@ -1401,7 +1459,8 @@ def test_definition_contrast_refuses_unisolated_or_undefined_reference_changes(c
             row["candidate"]["argument_roles"] = deepcopy(roles)
     else:
         right["assumptions"] = ["unmatched premise"]
-    with pytest.raises(ValueError, match="governing definition contrast"):
+    error = "reference argument roles" if change in {"roles", "role-arity"} else "governing definition contrast"
+    with pytest.raises(ValueError, match=error):
         _score_source_contrasts(owner, rows, pairs)
 
 

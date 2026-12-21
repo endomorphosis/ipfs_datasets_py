@@ -4579,7 +4579,10 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
 
     A structural contrast requires different alpha-canonical formula roots or
     argument roles under the same legal and expression profiles. Typed matches
-    also require the corresponding signature declarations. An independently
+    also require the corresponding signature declarations. Supplied role rows
+    must name declared predicates and cover their argument slots in order.
+    Invalid reference roles refuse the comparison. Invalid candidate roles
+    leave the case enrolled without a typed projection. An independently
     pinned contrast_kind="governing_definition_use" keeps the typed structure,
     assumptions and governed predicate sites fixed and changes the declared
     definition unit. Each kind has its own denominator. Full-nine literal
@@ -4643,10 +4646,11 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
 
     from ...logic.syntax_core.algebra import AlgebraError, AlgebraLimits, LogicExpressionAlgebra
     from ...logic.syntax_core.ast import TypedExpression
+    from ...logic.syntax_core.signatures import SymbolKind
 
     algebra = LogicExpressionAlgebra(limits=AlgebraLimits(max_nodes=4096, max_depth=96))
 
-    def projection(payload):
+    def projection(payload, *, reference=False):
         wire = payload["typed_expression"]
         expression = TypedExpression.from_dict(wire)
         try:
@@ -4655,7 +4659,12 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
         except AlgebraError:
             return None
         roles = {row["symbol"]: row["roles"] for row in payload["argument_roles"]}
-        if len(roles) != len(payload["argument_roles"]):
+        arities = {symbol.name: symbol.arity for symbol in expression.signature.symbols
+                   if symbol.kind is SymbolKind.PREDICATE}
+        if (len(roles) != len(payload["argument_roles"])
+                or any(arities.get(name) != len(labels) for name, labels in roles.items())):
+            if reference:
+                raise ValueError("source contrast reference argument roles must match declared predicate slots")
             return None
         signature = expression.signature.to_dict()
         del signature["signature_id"], signature["metadata"]
@@ -4671,8 +4680,8 @@ def score_complete_norm_source_contrasts(examples, pairs, *,
     for group in groups:
         left_id, right_id = group["left"]["case_id"], group["right"]["case_id"]
         left, right = selected[left_id], selected[right_id]
-        reference_left = projection(left["reference"])
-        reference_right = projection(right["reference"])
+        reference_left = projection(left["reference"], reference=True)
+        reference_right = projection(right["reference"], reference=True)
         definition_contrast = group.get("contrast_kind") == _GOVERNING_DEFINITION_CONTRAST
         if definition_contrast:
             left_binding = _local_governing_definition_bindings(left["reference"]) if reference_left is not None else None

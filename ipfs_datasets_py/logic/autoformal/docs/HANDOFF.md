@@ -19365,3 +19365,24 @@ positions can include cached prefixes and do not measure device compute.
 
 The combined local qualification passed 681 cases. Independent Title 10
 review and a matched A–F training comparison remain open.
+
+### Preserve quoted literals, typed roles, and measured totals
+
+The canonical round trip preserves explicit spacing inside complete quoted
+titles while keeping legacy atom separators. The compiler prefers an exact
+quoted object from its original source span when the parser view normalizes
+that spacing. The confirmed original source still supplies the literal check.
+
+Typed source-contrast scoring compares supplied argument roles only against
+their declared predicate and arity. It keeps candidates with invalid typed
+roles in the denominator and gives them no typed-match credit.
+
+Masked contrastive loss keeps a representable symmetric mean when an
+intermediate sum of finite anchor penalties overflows. Unknown-pair
+gradients and both directional denominators keep their existing meaning.
+Cycle throughput reports keep elapsed observations and leave the work count
+and rate unknown when a timed span lacks a measured unit count.
+
+The combined qualification passed 2,430 distinct local tests. The new
+results cover software and ordinary test arrays. They add no new
+installed-Lean, managed training, or statutory review result.

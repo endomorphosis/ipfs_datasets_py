@@ -240,7 +240,13 @@ def _masked_multi_positive_contrastive_loss(source_embeddings, formal_embeddings
         if not (row_compatible and column_compatible
                 and bool(torch.isclose(loss, centered_loss, rtol=roundoff, atol=roundoff))):
             loss = centered_loss
-        _require(bool(torch.isfinite(loss)), "masked contrastive loss must remain finite")
+        if not bool(torch.isfinite(loss)):
+            # Each directional sum and their midpoint can overflow even
+            # when every anchor penalty and the final mean are representable.
+            # Scale by a power of two above both anchor counts before summing.
+            scale = 1 << max(centered_rows.numel(), centered_columns.numel()).bit_length()
+            loss = ((centered_rows / scale).mean() + (centered_columns / scale).mean()) * (scale // 2)
+            _require(bool(torch.isfinite(loss)), "masked contrastive loss must remain finite")
         return loss
 
 

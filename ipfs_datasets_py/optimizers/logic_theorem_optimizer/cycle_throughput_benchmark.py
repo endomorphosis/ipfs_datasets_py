@@ -496,11 +496,12 @@ def _read_phase_records(summary: Mapping[str, Any]) -> tuple[list[dict[str, Any]
             phase, duration = observation
             if phase == "cycle":
                 continue
+            units = _finite(raw.get("unit_count"))
             records.append(
                 {
                     "phase": phase,
                     "duration_seconds": duration,
-                    "unit_count": _nonnegative(raw.get("unit_count")),
+                    "unit_count": units if units is not None and units >= 0.0 else None,
                     "status": str(raw.get("status") or "unknown"),
                     "cache_hit": raw.get("cache_hit"),
                     "time_kind": _time_kind(phase, raw),
@@ -522,7 +523,7 @@ def _read_phase_records(summary: Mapping[str, Any]) -> tuple[list[dict[str, Any]
                 {
                     "phase": phase,
                     "duration_seconds": duration,
-                    "unit_count": 0.0,
+                    "unit_count": None,
                     "status": "ok",
                     "cache_hit": None,
                     "time_kind": _time_kind(phase),
@@ -556,6 +557,7 @@ def _elapsed(summary: Mapping[str, Any]) -> float:
 def _phase_measurements(
     summaries: Sequence[Mapping[str, Any]], total_cycle_seconds: float
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """Report phase timings and rates, with rates requiring measured work units."""
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     coverage_gaps: list[str] = []
     for index, summary in enumerate(summaries):
@@ -577,7 +579,11 @@ def _phase_measurements(
     for phase in catalog:
         records = grouped.get(phase, [])
         seconds = sum(float(item["duration_seconds"]) for item in records)
-        units = sum(float(item["unit_count"]) for item in records)
+        unit_counts = [item["unit_count"] for item in records]
+        units = sum(unit_counts) if None not in unit_counts else None
+        throughput = None
+        if units is not None:
+            throughput = round(units / seconds, 9) if seconds else 0.0
         kinds = Counter(str(item["time_kind"]) for item in records)
         default_kind = _time_kind(phase)
         kind_seconds = {kind: 0.0 for kind in TIME_KINDS}
@@ -594,8 +600,8 @@ def _phase_measurements(
             "span_count": len(records),
             "duration_seconds": round(seconds, 9),
             "mean_seconds": round(seconds / len(records), 9) if records else 0.0,
-            "unit_count": round(units, 6),
-            "throughput_per_second": round(units / seconds, 9) if seconds else 0.0,
+            "unit_count": round(units, 6) if units is not None else None,
+            "throughput_per_second": throughput,
             "primary_time_kind": kinds.most_common(1)[0][0] if kinds else default_kind,
             "time_kind_seconds": {key: round(value, 9) for key, value in kind_seconds.items()},
             "status_counts": dict(sorted(statuses.items())),

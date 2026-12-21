@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role/v60"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects/v61"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -730,7 +730,11 @@ def _matches_core_noun(observed: str, projected: str) -> bool:
     } and noun[1:-1] == projected
 
 
-def _literal_quoted_object(data: Mapping[str, object], candidates: Sequence[str]) -> str:
+def _literal_quoted_object(
+    data: Mapping[str, object],
+    candidates: Sequence[str],
+    raw_view: tuple[str, Sequence[int]] | None = None,
+) -> str:
     """Prefer an exact source object when the parser's lexical object lost quotes."""
     from .canonical_source_guards import _local_span, _quoted_mask
 
@@ -741,6 +745,11 @@ def _literal_quoted_object(data: Mapping[str, object], candidates: Sequence[str]
     verb = _local_span(spans.get("action_verb"), len(source))
     if action is None or verb is None or verb[0] != action[0] or verb[1] >= action[1]:
         return ""
+    if raw_view is not None:
+        original, offsets = raw_view
+        raw_surface = original[offsets[verb[1]]:offsets[action[1]]].strip()
+        if raw_surface in candidates and any(_quoted_mask(raw_surface, include_unclosed=False)):
+            return raw_surface
     surface = source[verb[1]:action[1]].strip()
     if surface in candidates and any(_quoted_mask(surface, include_unclosed=False)):
         return surface
@@ -1009,6 +1018,7 @@ def _project_legal_norms(
     vocabulary: CanonicalAtomVocabulary,
     *,
     source_exclusions: frozenset[int] = frozenset(),
+    literal_source_views: Mapping[int, tuple[str, Sequence[int]]] | None = None,
 ) -> tuple[tuple[_ProjectedRule, ...], tuple[_UnsupportedProjection, ...]]:
     from ipfs_datasets_py.logic.deontic.ir import (
         ACTION_UPPER_BOUND_UNREPRESENTED,
@@ -1261,7 +1271,8 @@ def _project_legal_norms(
             ))
             continue
         action = _best_atom([action_text, action_verb], action_atoms)
-        object_atom = _literal_quoted_object(data, object_atoms) or _best_atom(
+        raw_view = literal_source_views.get(norm_index) if literal_source_views is not None else None
+        object_atom = _literal_quoted_object(data, object_atoms, raw_view) or _best_atom(
             object_text, object_atoms, allow_empty=True,
         )
         # The parser's lexical object can omit numeral tokens. For a
@@ -1736,6 +1747,7 @@ def _project_source_legal_norms(
 
     projected, existing = _project_legal_norms(
         norms, vocabulary, source_exclusions=frozenset(excluded_norms),
+        literal_source_views={index: (source, offsets) for index, offsets in literal_offsets.items()},
     )
 
     def preserves_civil_date(scope, surface):

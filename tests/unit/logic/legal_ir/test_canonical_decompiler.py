@@ -2531,3 +2531,45 @@ def test_named_deadline_words_in_a_quoted_title_keep_the_literal_object(calendar
     vocabulary = CanonicalAtomVocabulary((rule.actor,), (rule.action,), (rule.object,), ("by_january_15_2027",))
     restored = TypedDeonticCanonicalCompiler().compile(CompilerRequest(output.text, "quoted-named-date", vocabulary))
     assert restored.status is OperationStatus.SUCCESS and restored.canonical_ir == ir
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("literal", "quoted_surface"), [
+    ('"Form  A"', '"Form  A"'),
+    ('“Form  A”', '“Form  A”'),
+    ("'Form  A'", "'Form  A'"),
+    ('"Form_A"', '"Form A"'),
+], ids=("straight-double", "curly-double", "straight-single", "legacy-separators"))
+def test_literal_title_spacing_survives_source_withheld_roundtrip(calendar_profile, literal, quoted_surface):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    object_atom = f"notice titled {literal}" if literal.startswith("“") else f"notice_titled_{literal}"
+    rule = CanonicalRule("O", "clerk", "file", object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    result = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == f"Clerk must file notice titled {quoted_surface}."
+    vocabulary = CanonicalAtomVocabulary((rule.actor,), (rule.action,), (rule.object,), ())
+    restored = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(result.text, "literal-title-spacing", atom_vocabulary=vocabulary)
+    )
+    assert restored.status is OperationStatus.SUCCESS
+    assert restored.canonical_ir == ir
+
+
+
+@pytest.mark.parametrize("spaces", [1, 2])
+def test_compiler_selects_exact_raw_quoted_object_from_the_normalized_view(spaces):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    tight = "notice titled “Form A”"
+    wide = "notice titled “Form  A”"
+    object_atom = tight if spaces == 1 else wide
+    source = f"Clerk must file {object_atom}."
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file",), (tight, wide), ())
+    result = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(source, "literal-title-object-choice", atom_vocabulary=vocabulary)
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "clerk", "file", object_atom),)

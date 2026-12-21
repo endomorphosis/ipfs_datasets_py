@@ -453,3 +453,32 @@ def test_small_negative_mass_does_not_change_unknowns_or_empty_anchor_means(torc
     unknown = ~(positive | negative)
     assert torch.equal(gradient.T[unknown], torch.zeros_like(gradient.T[unknown]))
     torch.testing.assert_close(gradient, target, rtol=1e-6, atol=0.0)
+
+
+@pytest.mark.parametrize(("dtype_name", "gap"), [("float32", 2.4e38), ("float64", 1.2e308)])
+def test_finite_directional_penalties_do_not_overflow_in_the_symmetric_mean(torch, dtype_name, gap):
+    dtype = getattr(torch, dtype_name)
+    source = torch.eye(2, dtype=dtype)
+    formal = torch.tensor([[0.0, gap], [gap, 0.0], [0.0, -gap]],
+                          dtype=dtype, requires_grad=True)
+    positive = torch.tensor([[True, False, True], [False, True, False]])
+    negative = torch.tensor([[False, True, False], [True, False, False]])
+    loss = run((source, formal, positive, negative), temperature=1.0)
+    # The directional penalties are (gap, gap) and (gap, gap, 0).
+    # Divide before multiplying to form a representable independent oracle.
+    tolerance = 1e-6 if dtype_name == "float32" else 1e-14
+    assert (loss / gap).item() == pytest.approx(5 / 6, rel=tolerance)
+    gradient, = torch.autograd.grad(loss, (formal,))
+    # Row and column weights are 1/4 and 1/6. The first row has two
+    # equally scored positives and the third column has no negatives.
+    expected = torch.tensor([[-1 / 8 - 1 / 6, 1 / 4 + 1 / 6, -1 / 8],
+                             [1 / 4 + 1 / 6, -1 / 4 - 1 / 6, 0.0]], dtype=dtype)
+    torch.testing.assert_close(gradient.T, expected, rtol=tolerance, atol=0.0)
+
+
+def test_truly_unrepresentable_symmetric_mean_still_refuses(torch):
+    source = torch.eye(2, dtype=torch.float32)
+    formal = torch.tensor([[-2.4e38, 2.4e38], [2.4e38, -2.4e38]], dtype=torch.float32)
+    positive = torch.eye(2, dtype=torch.bool)
+    with pytest.raises(ValueError, match="masked contrastive loss must remain finite"):
+        run((source, formal, positive, ~positive), temperature=1.0)

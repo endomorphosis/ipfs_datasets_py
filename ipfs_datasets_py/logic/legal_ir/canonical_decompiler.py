@@ -142,7 +142,15 @@ def _readable_atom(atom: str) -> str:
 
     if atom == "if_compared":
         return "when compared"
-    return " ".join(atom.replace("_", " ").split())
+    # Apply legacy atom separators, but retain explicitly spelled spacing
+    # within a complete quoted literal. The mask uses the rendered spelling
+    # so an underscore immediately before a quote acts as a word separator.
+    quoted = _quoted_mask(atom.replace("_", " "), include_unclosed=False)
+    return re.sub(
+        r"[\s_]+",
+        lambda match: match[0] if quoted[match.start()] and "_" not in match[0] else " ",
+        atom,
+    ).strip()
 
 
 class _UnsupportedQualifierSurface(CanonicalContractError):
