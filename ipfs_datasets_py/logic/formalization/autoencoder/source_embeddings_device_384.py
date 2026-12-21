@@ -108,10 +108,21 @@ class SourceEmbeddingDeviceSession384:
                 or any(value.shape != self._reference[name].shape
                        or value.dtype != self._reference[name].dtype
                        or str(value.device) != self._device
-                       or not self._torch.equal(value, self._reference[name])
                        for name, value in state.items())
+                or not self._same_tensor_values(state)
                 or any(module.training for module in self._model.modules())):
             raise ValueError("embedding model tensors changed after loading")
+
+    def _same_tensor_values(self, state):
+        torch = self._torch
+        if not state or self._device == "cpu":
+            return all(torch.equal(value, self._reference[name]) for name, value in state.items())
+        # Keep exact equality results on CUDA until the whole state can be read once.
+        matches = [
+            torch.eq(value, self._reference[name]).all()
+            for name, value in state.items()
+        ]
+        return bool(torch.stack(matches).all())
 
     def _description(self):
         return {"schema": "source-embedding-device-384/v1", "dimension": 384,

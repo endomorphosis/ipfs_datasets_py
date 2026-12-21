@@ -1,5 +1,20 @@
 # Current handoff
 
+## Keep GTE encoder integrity checks on CUDA
+
+The resident GTE-small encoder now checks shape, dtype and device before
+reducing exact per-tensor equality on CUDA. The aggregate is read once per
+state check. The CPU reference and exact asset and source checks still apply.
+
+On the NVIDIA GB10, the same retained encoder snapshot and authored inputs
+required one host boolean per check instead of 199. Across seven checks per
+implementation, the measured medians were 416 ms and 61 ms, including asset
+validation. Tokens and vectors matched exactly, and mutations to two
+separate weights were both refused. Both authored examples also ran the
+public GTE-to-formula one-shot route on CUDA and matched the CPU reference
+decisions. The local owning suite passed all 24 cases. These are execution
+checks on retained fixture inputs.
+
 ### Recheck wrapped Hammer proof feedback against current trust
 
 A current Hammer executor whose public call selects its own inputs now
