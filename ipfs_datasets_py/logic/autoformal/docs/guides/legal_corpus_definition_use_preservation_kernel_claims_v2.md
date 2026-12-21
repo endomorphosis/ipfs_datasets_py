@@ -36,6 +36,28 @@ authenticate native execution. The original transport owns faithful byte and
 filesystem identity acquisition. Installed standard and dynamic compiler
 libraries remain external trust premises.
 
+## Retain signed source history for physical V4 replay
+
+A source-bound physical V4 request carries the signed descriptors for its
+history. The parent Parquet, producer report, and report container can still
+be separate files. During a successful `validate-closure` run with those
+files available, use `--retain-source-history-archive DEST` to save their
+exact bytes. Keep the reported archive SHA256 with the bound component,
+physical request, and review selection. The archive retains the original
+absolute descriptor names.
+
+For a detached replay, use `--replay-retained-artifacts` with
+`--source-history-archive PATH --source-history-archive-sha256 SHA`. Supply
+the same signed bound component and any independently required paired-cache,
+checked-occurrence, or modal handoff inputs. All archived history files must
+match the descriptor population, sizes, and digests across the signed epochs.
+Archived reads keep the historical locators in the review and graph
+identities. The receipt identifies retained-byte replay and records that
+original physical custody was not reestablished.
+
+Use a producer checkout compatible with the signed generation. This input
+archive confers no live compiler, legal, or proof authority.
+
 ## Preserve the whole quantified proposition
 
 `prepare_definition_use_preservation_kernel_claims_v2` requires the exact reader

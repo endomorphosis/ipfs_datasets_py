@@ -80,6 +80,10 @@ def _parser():
     physical_request.add_argument("--replay-retained-artifacts", action="store_true")
     closure.add_argument("--paired-cache-archive")
     closure.add_argument("--paired-cache-archive-sha256")
+    source_history = closure.add_mutually_exclusive_group()
+    source_history.add_argument("--retain-source-history-archive", metavar="DEST")
+    source_history.add_argument("--source-history-archive", metavar="PATH")
+    closure.add_argument("--source-history-archive-sha256", metavar="SHA")
     closure.add_argument("--checked-occurrences-archive", metavar="PATH")
     closure.add_argument("--checked-occurrences-archive-sha256", metavar="SHA")
     closure.add_argument("--current-review", metavar="PATH")
@@ -163,6 +167,25 @@ def _read_regular_file(path, *, maximum_bytes):
     """Read one bounded regular file without following any path symlink."""
     with _file_location(path) as (directory_fd, name):
         return _read_named_file(directory_fd, name, maximum_bytes)
+
+
+def _retain_source_history(path, bound_component_inputs, maximum_bytes):
+    from ipfs_datasets_py.logic.autoformal.corpus_source_bindings import _source_history_file_pins
+    from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_lake_v2 import encode_parent_replay_value_v1
+
+    pins = _source_history_file_pins(bound_component_inputs)
+    if sum(size for _, size in pins.values()) > maximum_bytes:
+        raise CLIError("retained source-history aggregate byte bound exceeded")
+    files = {}
+    for locator, (digest, size) in pins.items():
+        body = _read_regular_file(locator, maximum_bytes=size)
+        if len(body) != size or hashlib.sha256(body).hexdigest() != digest:
+            raise CLIError("retained source-history bytes differ from signed history descriptor")
+        files[locator] = body
+    archive = encode_parent_replay_value_v1(files, max_bytes=maximum_bytes)
+    _write_new_handoff(path, archive, maximum_bytes=maximum_bytes)
+    return {"path": str(Path(path).absolute()), "bytes": len(archive),
+            "sha256": hashlib.sha256(archive).hexdigest(), "file_count": len(files)}
 
 
 def _remove_owned_file(directory_fd, name, inode):
@@ -696,7 +719,9 @@ def main(argv=None):
                 result["retained_physical_request_usage"] = (
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "(--retain-physical-request DEST | --replay-retained-artifacts "
-                    "[--paired-cache-archive PATH --paired-cache-archive-sha256 SHA])")
+                    "[--paired-cache-archive PATH --paired-cache-archive-sha256 SHA] "
+                    "[--source-history-archive PATH --source-history-archive-sha256 SHA]) "
+                    "[--retain-source-history-archive DEST]")
                 result["current_review_usage"] = (
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "--current-review PATH --current-review-sha256 SHA")
@@ -733,6 +758,13 @@ def main(argv=None):
                 if any(value is not None for value in paired_archive_args) and (
                         not all(paired_archive_args) or not args.replay_retained_artifacts):
                     raise CLIError("paired cache archive and its SHA256 require physical V4 retained replay")
+                history_archive = args.source_history_archive, args.source_history_archive_sha256
+                if any(value is not None for value in history_archive) and (
+                        not all(history_archive) or not args.replay_retained_artifacts):
+                    raise CLIError("source-history archive and its SHA256 require physical V4 retained replay")
+                if (args.source_history_archive is not None or args.retain_source_history_archive is not None) and (
+                        args.profile != _WHOLE_NORM_V4_PROFILE or args.bound_component_inputs is None):
+                    raise CLIError("source-history archives require physical V4 and signed bound component inputs")
                 reviewed_corpus_graph = _reviewed_corpus_graph_for_closure(args)
                 checked_archive_args = args.checked_occurrences_archive, args.checked_occurrences_archive_sha256
                 if any(value is not None for value in checked_archive_args) and (
@@ -800,6 +832,17 @@ def main(argv=None):
                     if not _retained_paired_table_count_supported(archive_files):
                         raise CLIError("exact three retained paired-cache tables required per selected bundle")
                     eligibility_options["retained_paired_cache_files"] = archive_files
+                if args.source_history_archive is not None:
+                    from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_lake_v2 import (
+                        decode_parent_replay_value_v1,
+                    )
+                    history_raw = _read_regular_file(args.source_history_archive, maximum_bytes=request_limit)
+                    history_files = decode_parent_replay_value_v1(
+                        history_raw, expected_payload_sha256=args.source_history_archive_sha256,
+                        max_bytes=request_limit)
+                    if type(history_files) is not dict:
+                        raise CLIError("source-history archive must be a typed mapping")
+                    eligibility_options["retained_source_history_files"] = history_files
                 if args.checked_occurrences_archive is not None:
                     from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_lake_v2 import (
                         decode_parent_replay_value_v1,
@@ -846,6 +889,13 @@ def main(argv=None):
                     result["retained_physical_request"] = {
                         "path": str(Path(args.retain_physical_request).absolute()),
                         "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                    }
+                if args.retain_source_history_archive is not None:
+                    result["retained_source_history_archive"] = _retain_source_history(
+                        args.retain_source_history_archive, eligibility_options["bound_component_inputs"], request_limit)
+                if args.source_history_archive is not None:
+                    result["source_history_replay"] = {
+                        **closure["source_history_replay"], "archive_sha256": args.source_history_archive_sha256,
                     }
                 if args.replay_retained_artifacts:
                     result["physical_input_replay"] = "embedded-reviewed-artifacts"

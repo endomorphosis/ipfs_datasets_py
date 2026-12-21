@@ -368,6 +368,21 @@ def test_retained_parent_replays_original_preflight_and_selected_rows(tmp_path):
     assert not path.exists()
 
 
+def test_retained_history_scope_refuses_unlisted_parent_and_restores_live_reads(tmp_path):
+    path, descriptor, expected = fixture(tmp_path, rows=3)
+    args = reader_inputs(descriptor, expected, [0, 2])
+    original = pages.read_selected_parent_rows(descriptor, **args)
+    body = path.read_bytes()
+    with pytest.raises(pages.ParentParquetPagesError, match="outside the signed archive population"):
+        with pages._using_retained_history({str(tmp_path / "unlisted.parquet"): body}):
+            pages.read_selected_parent_rows(descriptor, **args)
+    assert pages.read_selected_parent_rows(descriptor, **args) == original
+    path.unlink()
+    with pages._using_retained_history({str(path): body}):
+        assert pages.read_selected_parent_rows(descriptor, **args) == original
+    assert not path.exists()
+
+
 def test_retained_parent_rejects_altered_bytes_and_aliased_paths(tmp_path):
     path, descriptor, expected = fixture(tmp_path, rows=3)
     args = reader_inputs(descriptor, expected, [0, 2])

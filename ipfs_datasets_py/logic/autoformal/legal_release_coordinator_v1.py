@@ -613,6 +613,24 @@ def _physical_v4_retained_input_snapshot(replay_retained_artifacts, tables):
     return captured
 
 
+def _physical_source_history_snapshot(files, source_options):
+    from . import corpus_source_bindings
+
+    _need(type(files) is dict and source_options is not None,
+          "retained source-history files require a signed bound component")
+    pins = corpus_source_bindings._source_history_file_pins(source_options["bound_component_inputs"])
+    _need(files.keys() == pins.keys(), "retained source-history files differ from signed history descriptors")
+    snapshot = dict(files)
+    _need(snapshot.keys() == pins.keys(), "retained source-history files differ from signed history descriptors")
+    _need(sum(size for _, size in pins.values()) <= MAX_CLOSURE_REQUEST_BYTES_V3,
+          "retained source-history aggregate byte bound exceeded")
+    for path, (digest, size) in pins.items():
+        body = snapshot[path]
+        _need(type(body) is bytes and len(body) == size and hashlib.sha256(body).hexdigest() == digest,
+              "retained source-history bytes differ from signed history descriptor")
+    return snapshot
+
+
 def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
         expected_report_sha256, retained_paired_file_bytes):
     """Replay original V3 join bytes through fresh files, without historical custody.
@@ -3947,7 +3965,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
         verify_original_law_viewer_readback=None, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
-        expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None):
+        expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None,
+        retained_source_history_files=None):
     """Replay source-only V4 bytes, optionally joining two live observations.
 
     A caller may independently select current trust digests, evaluation time
@@ -4006,7 +4025,11 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     When the original paired-cache repository is also unavailable, supply its
     exact three manifest-bound table byte bodies per selected bundle as retained_paired_cache_files.
     The already-embedded manifest is replayed with them under fresh custody.
-    This local replay cannot consume an original Native handle.
+    Retained source-history files optionally replace the reads of the exact
+    signed parent and producer witness names across all bound history epochs.
+    Each archived body must match the original size and digest, and the
+    historical locators remain in the replayed identities. This local replay
+    cannot consume an original Native handle or attest live history custody.
 
     An independently pinned law viewer receipt and its original-owner
     verifier opt into evidence for the law repository's viewer files and
@@ -4024,7 +4047,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_retained_modal_graph=expected_retained_modal_graph,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
-        retained_checked_corpus_archive=retained_checked_corpus_archive)
+        retained_checked_corpus_archive=retained_checked_corpus_archive,
+        retained_source_history_files=retained_source_history_files)
 
 
 def _physical_source_openings():
@@ -4040,7 +4064,9 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         verify_original_law_viewer_readback=None, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
         expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None, opening_reuse=None,
-        include_physical_custody_cross_references=False, _checked_grouped_corpus=False):
+        include_physical_custody_cross_references=False, _checked_grouped_corpus=False,
+        retained_source_history_files=None):
+    from contextlib import nullcontext
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
     _check_resource_operation_deadline()
@@ -4052,6 +4078,15 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(checked_native is None, "source-bound physical replay requires its separate Native observer")
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
+    history_scope, history_snapshot = nullcontext(), None
+    if retained_source_history_files is not None:
+        from .legal_parent_parquet_pages import _using_retained_history
+
+        _need(replay_retained_artifacts and source_options is not None
+              and checked_native is law_viewer_readback is verify_original_law_viewer_readback is None,
+              "retained source-history files require explicit source-bound V4 retained replay")
+        history_snapshot = _physical_source_history_snapshot(retained_source_history_files, source_options)
+        history_scope = _using_retained_history(history_snapshot)
     _need(type(_checked_grouped_corpus) is bool and (not _checked_grouped_corpus
         or (source_options is not None and current_review is not None
             and expected_reviewed_corpus_graph is not None and not replay_retained_artifacts
@@ -4175,14 +4210,21 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
                        if include_physical_custody_cross_references else {})
     if grouped_scope is not None:
         custody_options["_grouped_corpus_scope"] = grouped_scope
-    report = _validate_uscode_release_physical_closure(request_raw,
-        expected_request_sha256=expected_request_sha256, reviewed_version=4,
-        _native_transport="direct-packet/v1", _observe_checked_context=observer,
-        replay_retained_artifacts=replay_retained_artifacts,
-        _retained_paired_cache_files=paired_cache_snapshot, _observe_law_viewer=viewer_observer,
-        _include_verified_corpus_row_bindings=graph_selection is not None, **custody_options,
-        **({"_bound_source_options": source_options, "_opening_reuse": opening_reuse}
-           if source_options is not None else {}))
+    with history_scope:
+        report = _validate_uscode_release_physical_closure(request_raw,
+            expected_request_sha256=expected_request_sha256, reviewed_version=4,
+            _native_transport="direct-packet/v1", _observe_checked_context=observer,
+            replay_retained_artifacts=replay_retained_artifacts,
+            _retained_paired_cache_files=paired_cache_snapshot, _observe_law_viewer=viewer_observer,
+            _include_verified_corpus_row_bindings=graph_selection is not None, **custody_options,
+            **({"_bound_source_options": source_options, "_opening_reuse": opening_reuse}
+               if source_options is not None else {}))
+    if history_snapshot is not None:
+        report["source_history_replay"] = {
+            "file_count": len(history_snapshot),
+            "custody": "retained-byte-replay",
+            "original_physical_custody_reestablished": False,
+        }
     whole_project = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")

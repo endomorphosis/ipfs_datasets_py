@@ -10,6 +10,7 @@ from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
+from io import BytesIO
 import json
 import math
 import os
@@ -184,6 +185,13 @@ def descriptor_sha256(descriptor):
 
 @contextmanager
 def _opened(descriptor, maximum):
+    from .legal_parent_parquet_pages import _retained_history_body
+
+    body = _retained_history_body(descriptor, maximum)
+    if body is not None:
+        with BytesIO(body) as stream:
+            yield stream
+        return
     path = Path(descriptor["local_path"])
     _need(path.resolve(strict=True) == path, "source file path is aliased")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)

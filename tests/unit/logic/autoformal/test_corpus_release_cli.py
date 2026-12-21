@@ -6138,7 +6138,31 @@ def test_source_bound_physical_context_replays_package_relative_graph(package_re
             manifest["native_producer_pins"], profile) == prepared["native_producer_pins"]
 
 
-def test_source_bound_modal_v4_replays_portable_paired_cache(tmp_path, capsys):
+def _portable_fixture_source_history(bound, history_root):
+    history = bound["preparation_inputs"]["binding_replay_inputs"]["history_replay_inputs"]
+    descriptors = {}
+    for epoch in (history["genesis_inputs"], *history["revision_steps"]):
+        base = epoch["adjudication_replay_inputs"]["alignment_replay_inputs"]["base_replay_inputs"]
+        lineage = base["lineage_inputs"]["witness_manifest"]
+        parents = [parent["descriptor"] for parent in lineage["parents"]]
+        reports = lineage["reports"]
+        containers = [report["origin"]["container"] for report in reports]
+        for descriptor in (base["parent_text_views_inputs"]["parent_descriptor"], *parents, *reports, *containers):
+            path = descriptor["local_path"]
+            identity = descriptor["bytes"], descriptor["sha256"]
+            assert descriptors.setdefault(path, identity) == identity
+    assert set(descriptors) == {str(history_root / name)
+                               for name in ("artifacts.parquet", "laws.parquet", "original.json")}
+    selected = {}
+    for location, (size, digest) in descriptors.items():
+        raw = Path(location).read_bytes()
+        assert len(raw) == size and hashlib.sha256(raw).hexdigest() == digest
+        selected[location] = raw
+    return selected
+
+
+@pytest.mark.parametrize("detached_history", [False, True], ids=["paired-only", "detached-history"])
+def test_source_bound_modal_v4_replays_portable_paired_cache(tmp_path, capsys, detached_history):
     import shutil
 
     from ipfs_datasets_py.logic.autoformal import (
@@ -6197,8 +6221,65 @@ def test_source_bound_modal_v4_replays_portable_paired_cache(tmp_path, capsys):
     assert not packet["original_paired_root"].exists()
     assert all(not path.exists() for path in packet["original_files"])
 
+    if detached_history:
+        history_archive = _portable_fixture_source_history(bound, history_root)
+        archive_path = tmp_path / "source-history-archive.data"
+        rc, capture = _validate_closure_with_retained_type_cli(
+            args + ["--retain-source-history-archive", str(archive_path)], capsys)
+        assert rc == 0 and capture["status"] == "success", capture
+        archive = capture["retained_source_history_archive"]
+        raw_archive = archive_path.read_bytes()
+        assert archive == {
+            "path": str(archive_path), "bytes": len(raw_archive),
+            "sha256": hashlib.sha256(raw_archive).hexdigest(), "file_count": 3,
+        }
+        assert wire.decode_parent_replay_value_v1(
+            raw_archive, expected_payload_sha256=archive["sha256"]) == history_archive
+        shutil.rmtree(history_root)
+        assert not history_root.exists()
+
+        rc, unavailable = _validate_closure_with_retained_type_cli(args, capsys)
+        assert rc == 1 and unavailable["status"] == "error", unavailable
+        assert "closure" not in unavailable and "source_history_replay" not in unavailable
+        assert not history_root.exists()
+
+        def history_arguments(name, files):
+            raw = wire.encode_parent_replay_value_v1(files)
+            path = tmp_path / (name + ".data")
+            path.write_bytes(raw)
+            return ["--source-history-archive", str(path),
+                    "--source-history-archive-sha256", hashlib.sha256(raw).hexdigest()]
+
+        tampered_path = str(history_root / "artifacts.parquet")
+        original_bytes = history_archive[tampered_path]
+        tampered = {**history_archive, tampered_path: bytes([original_bytes[0] ^ 1]) + original_bytes[1:]}
+        missing = {path: body for path, body in history_archive.items() if path != tampered_path}
+        extra = {**history_archive, str(history_root / "unreferenced.parquet"): original_bytes}
+        body_error = "retained source-history bytes differ from signed history descriptor"
+        population_error = "retained source-history files differ from signed history descriptors"
+        for name, files, error in (("wrong-body", tampered, body_error),
+                                   ("missing-body", missing, population_error),
+                                   ("extra-body", extra, population_error)):
+            rc, refused = _validate_closure_with_retained_type_cli(args + history_arguments(name, files), capsys)
+            assert rc == 1 and refused["status"] == "error" and error in refused["error"], (name, refused)
+            assert "closure" not in refused and "source_history_replay" not in refused
+            assert not history_root.exists()
+        detached_args = ["--source-history-archive", str(archive_path),
+                         "--source-history-archive-sha256", archive["sha256"]]
+        args += detached_args
+
     rc, receipt = _validate_closure_with_retained_type_cli(args, capsys)
     assert rc == 0 and receipt["status"] == "success", receipt
+    assert history_root.exists() == (not detached_history)
+    if detached_history:
+        assert receipt["source_history_replay"] == {
+            "archive_sha256": detached_args[-1],
+            "file_count": 3,
+            "custody": "retained-byte-replay",
+            "original_physical_custody_reestablished": False,
+        }
+    else:
+        assert "source_history_replay" not in receipt
     assert receipt["physical_input_replay"] == "embedded-reviewed-artifacts"
     assert receipt["paired_cache_replay"]["table_count"] == 3
     assert receipt["paired_cache_replay"]["original_physical_custody_reestablished"] is False
@@ -12177,7 +12258,10 @@ def test_retained_corpus_requires_the_independently_replayed_upstream_and_applic
     assert not accepted, accepted
 
 
-@pytest.mark.parametrize("selection", ["selected", "selected-history", "absent", "wrong-pin", "null"])
+@pytest.mark.parametrize("selection", [
+    "selected", "selected-history", "absent", "wrong-pin", "null",
+    "dual-archives", "history-wrong-pin", "history-null",
+])
 def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
         tmp_path, capsys, monkeypatch, selection):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -12216,26 +12300,41 @@ def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
     raw = wire.encode_parent_replay_value_v1(None if selection == "null" else archive)
     archive_path.write_bytes(raw)
     archive_sha256 = hashlib.sha256(raw).hexdigest()
+    history_files = {"/fixture/history/laws.parquet": b"selected history bytes"}
+    history_path = tmp_path / "source-history.data"
+    history_raw = wire.encode_parent_replay_value_v1(None if selection == "history-null" else history_files)
+    history_path.write_bytes(history_raw)
+    history_sha256 = hashlib.sha256(history_raw).hexdigest()
+    selects_history = selection in {"dual-archives", "history-wrong-pin", "history-null"}
     calls = []
 
     def validated(raw_request, *, expected_request_sha256, expected_reviewed_corpus_graph,
                   current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
-                  retained_checked_corpus_archive=None):
+                  retained_checked_corpus_archive=None, replay_retained_artifacts=False,
+                  retained_source_history_files=None):
         assert raw_request == request.read_bytes()
         assert expected_request_sha256 == request_sha256
         assert expected_reviewed_corpus_graph == (graph_sha256, graph_cid)
         assert current_review == review and bound_component_inputs == bound
         assert expected_bound_component_inputs_sha256 == bound_commitment
-        calls.append(retained_checked_corpus_archive)
-        if retained_checked_corpus_archive is None:
-            return {}
-        assert retained_checked_corpus_archive == archive
-        return {"retained_checked_corpus_occurrences": {
-            "record": occurrences,
-            "scope": "retained-conditional-observation",
-            "native_execution_performed": False,
-            "proof_authority": False,
-        }}
+        calls.append((retained_checked_corpus_archive, retained_source_history_files, replay_retained_artifacts))
+        result = {}
+        if retained_checked_corpus_archive is not None:
+            assert retained_checked_corpus_archive == archive
+            result["retained_checked_corpus_occurrences"] = {
+                "record": occurrences,
+                "scope": "retained-conditional-observation",
+                "native_execution_performed": False,
+                "proof_authority": False,
+            }
+        if retained_source_history_files is not None:
+            assert retained_source_history_files == history_files
+            result["source_history_replay"] = {
+                "file_count": 1,
+                "custody": "retained-byte-replay",
+                "original_physical_custody_reestablished": False,
+            }
+        return result
 
     monkeypatch.setattr(release, "validate_uscode_release_closure_v4", validated)
     argv = ["validate-closure", "--profile", release.CLOSURE_PROFILE_V4,
@@ -12248,19 +12347,26 @@ def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
     if selection != "absent":
         argv += ["--checked-occurrences-archive", str(archive_path), "--checked-occurrences-archive-sha256",
                  "0" * 64 if selection == "wrong-pin" else archive_sha256]
+    if selects_history:
+        argv += ["--replay-retained-artifacts", "--source-history-archive", str(history_path),
+                 "--source-history-archive-sha256",
+                 "0" * 64 if selection == "history-wrong-pin" else history_sha256]
     rc, receipt = _validate_closure_with_retained_type_cli(argv, capsys)
-    if selection in {"wrong-pin", "null"}:
+    if selection in {"wrong-pin", "null", "history-wrong-pin", "history-null"}:
         assert rc == 1 and receipt["status"] == "error" and calls == []
         expected = {
             "wrong-pin": "parent replay payload SHA256 mismatch",
             "null": "checked occurrences archive must be a typed mapping",
+            "history-wrong-pin": "parent replay payload SHA256 mismatch",
+            "history-null": "source-history archive must be a typed mapping",
         }
         assert expected[selection] in receipt["error"]
-        assert "closure" not in receipt
+        assert "closure" not in receipt and "source_history_replay" not in receipt
     else:
         assert rc == 0 and receipt["status"] == "success"
-        assert calls == [archive if selection in {"selected", "selected-history"} else None]
-    if selection in {"selected", "selected-history"}:
+        assert calls == [(None if selection == "absent" else archive,
+                          history_files if selection == "dual-archives" else None, selects_history)]
+    if selection in {"selected", "selected-history", "dual-archives"}:
         assert receipt["checked_occurrences_replay"] == {
             "archive_sha256": archive_sha256,
             "occurrences_cid": occurrences["record_cid"],
@@ -12268,6 +12374,15 @@ def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
         assert receipt["closure"]["retained_checked_corpus_occurrences"]["record"] == occurrences
     else:
         assert "checked_occurrences_replay" not in receipt
+
+    if selection == "dual-archives":
+        assert receipt["source_history_replay"] == {
+            "archive_sha256": history_sha256,
+            "file_count": 1,
+            "custody": "retained-byte-replay",
+            "original_physical_custody_reestablished": False,
+        }
+        assert receipt["physical_input_replay"] == "embedded-reviewed-artifacts"
 
 
 def test_physical_v4_refuses_exact_reviewed_occurrence_inside_source_credit(tmp_path):

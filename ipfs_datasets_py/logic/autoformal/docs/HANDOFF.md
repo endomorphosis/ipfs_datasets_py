@@ -1,5 +1,13 @@
 # Current handoff
 
+### 2026-12-21 replay signed source history from retained bytes
+
+The existing physical V4 closure CLI can now capture the exact file-backed history witnesses with `--retain-source-history-archive`. Detached replay supplies the resulting archive and independent SHA256 with `--source-history-archive` and `--source-history-archive-sha256`. It checks the full signed history descriptor population, sizes, and digests across the bound epochs. The original path spellings continue to identify the signed sources. The archive is available only in the explicit source-only replay, and the receipt records retained-byte replay with original physical custody false.
+
+The owning regression captured the archive, removed both original fixture trees, and replayed the three history files and the three paired-cache tables. It recovered three distinct reviewed occurrences, with proof pending and both eligibility masks zero. Re-pinned tampering, missing and extra content, null payloads, and wrong transport hashes were refused. The lower-level tests also checked scoped nonmember refusal and live readback after scope exit. All 126 selected local cases passed after the isolated custody test was supplied its unchanged retrieval dependencies. Qualification digest `2f80e05b06304811e04b32f72ea012edb51fbeb8a1c27157a04a34cecd076672`.
+
+A separate current readback of the earlier managed Native evidence succeeded on its exact historical producer checkout with the three pinned live history files. That replay rechecked both retained archives and attached the exact conditional modal declaration. Its receipt digest is `fa444190ebc103e8450b4661073af50908b1599ae43008481f59ea2ef6e2ab10`. The newer code qualified a fresh fictional detached fixture. A fully detached replay of the older Native generation still requires its compatible producer, and the recorded theorem-body heartbeat refusal remains pending.
+
 ### Preserve both clause markers and duration markers
 
 [Keep a deadline attached to the right clause](guides/uscode_source_coordinates.md#keep-a-deadline-attached-to-the-right-clause) gives a local PT1 round trip and the necessary review inputs. Use the occurrence ordinal wherever a phrase repeats. Require an exact proposed trigger and keep the two temporal scopes separate. A correct text round trip alone can hide a lost comparison.

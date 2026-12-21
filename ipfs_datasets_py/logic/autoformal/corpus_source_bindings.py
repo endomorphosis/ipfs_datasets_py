@@ -1396,6 +1396,31 @@ def _final_physical_path(descriptor, paths):
     _require_final_readback(paths.setdefault(location, (digest, size)) == (digest, size))
 
 
+def _source_history_file_pins(bound_component_inputs):
+    """Select every file-backed parent and producer witness across signed epochs."""
+    try:
+        replay = bound_component_inputs["preparation_inputs"]["binding_replay_inputs"]["history_replay_inputs"]
+        steps = replay["revision_steps"]
+        _require_final_readback(type(steps) is list and len(steps) < history.DEFAULT_LIMITS["max_epochs"])
+        paths = {}
+        for epoch in (replay["genesis_inputs"], *steps):
+            document = epoch["adjudication_replay_inputs"]
+            _require_final_readback(not application._replay_profile(document))
+            base_inputs = document["alignment_replay_inputs"]["base_replay_inputs"]
+            witnesses = base_inputs["lineage_inputs"]["witness_manifest"]
+            _final_physical_path(base_inputs["parent_text_views_inputs"]["parent_descriptor"], paths)
+            for parent in witnesses["parents"]:
+                _final_physical_path(parent["descriptor"], paths)
+            for report in witnesses["reports"]:
+                _final_physical_path(report, paths)
+                _final_physical_path(report["origin"]["container"], paths)
+        _require_final_readback(paths and all(Path(path).anchor == "/" and "\0" not in path for path in paths))
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise contracts.CorpusContractError(
+            "retained source-history replay requires a complete file-backed history with consistent locators") from error
+    return paths
+
+
 def _final_opening_report(raw, pins, maximum, hasher):
     _require_final_readback(type(raw) is bytes and 0 < len(raw) <= maximum)
     _require_final_readback(_sha(raw) == pins["raw_sha256"])

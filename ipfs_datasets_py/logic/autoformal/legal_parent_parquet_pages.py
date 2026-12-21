@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import base64
 from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -118,8 +120,40 @@ def _descriptor(value, pin, limits):
     return deepcopy(value)
 
 
+_retained_history = ContextVar("retained_source_history", default=None)
+
+
+@contextmanager
+def _using_retained_history(files):
+    """Expose immutable archive bytes only for this explicit source-only replay."""
+    _need(_retained_history.get() is None, "nested retained source-history selection")
+    token = _retained_history.set(files)
+    try:
+        yield
+    finally:
+        _retained_history.reset(token)
+
+
+def _retained_history_body(descriptor, maximum):
+    files = _retained_history.get()
+    if files is None:
+        return None
+    _need(descriptor["local_path"] in files, "source-history read is outside the signed archive population")
+    body = files[descriptor["local_path"]]
+    _need(0 < len(body) == descriptor["bytes"] <= maximum
+          and hashlib.sha256(body).hexdigest() == descriptor["sha256"],
+          "retained source-history bytes differ from signed history descriptor")
+    return body
+
+
 @contextmanager
 def _opened(descriptor, *, retained_path=None):
+    if retained_path is None:
+        body = _retained_history_body(descriptor, descriptor["bytes"])
+        if body is not None:
+            with BytesIO(body) as stream:
+                yield stream
+            return
     path = Path(descriptor["local_path"] if retained_path is None else retained_path)
     _need(path.resolve(strict=True) == path, "parent path is aliased")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
