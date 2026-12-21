@@ -159,3 +159,7 @@ import IPFSLogic.USCode.ChainAgenda
 import IPFSLogic.USCode.ChainEdits
 import IPFSLogic.USCode.ItemCompiler
 import IPFSLogic.SourcePartition
+import IPFSLogic.USCode.TrailingCondition
+import IPFSLogic.USCode.ConditionMeaning
+import IPFSLogic.USCode.ConditionScope
+import IPFSLogic.USCode.ConditionIndex
