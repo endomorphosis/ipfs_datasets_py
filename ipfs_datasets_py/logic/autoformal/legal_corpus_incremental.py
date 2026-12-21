@@ -779,11 +779,19 @@ def _build_incremental_corpus(preparation, *, candidate_inputs=None, component_i
             expected_theorems = [module + "." + name for name in re.findall(r"^theorem ([A-Za-z0-9_]+)", row["source"], re.M)]
             axioms, _, reports_valid = shared.joint_owner._empty_axiom_observations(
                 result.stdout, result.stderr, expected_theorems)
-            passed = bool(result.ok and result.pid is not None and tuple(result.command) == command
-                and set(result.output_files) == ({path, *captured_inputs} if strict else {path}) and type(raw) is bytes and 1 <= len(raw) <= MAX_ARTIFACT_BYTES
-                and result.workspace_cleaned and not result.error and not result.output_truncated
-                and not result.workspace_limit_exceeded and reports_valid
-                and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr))
+            passed = (
+                type(result.returncode) is int and result.returncode == 0
+                and result.termination_reason in ("", "completed") and result.error == ""
+                and result.timed_out is False and result.cancelled is False
+                and result.unavailable is False and result.resource_exhausted is False
+                and result.output_truncated is False and result.workspace_limit_exceeded is False
+                and result.workspace_cleaned is True
+                and result.pid is not None and tuple(result.command) == command
+                and set(result.output_files) == ({path, *captured_inputs} if strict else {path})
+                and type(raw) is bytes and 1 <= len(raw) <= MAX_ARTIFACT_BYTES
+                and reports_valid
+                and not re.search(r"\b(?:sorry|sorryAx)\b", result.stdout + result.stderr)
+            )
             if strict:
                 lifecycle = result.native_lifecycle
                 passed = bool(passed and result.runtime is native.process.ToolRuntime.NATIVE

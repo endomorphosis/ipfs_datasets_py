@@ -1,5 +1,27 @@
 # Current handoff
 
+## Check incremental compiler completion and ablation evidence
+
+The incremental corpus builder retains compiled modules only when the
+compiler returns an integer zero with consistent completion, workspace
+cleanup and output flags. The 24 contradictory controls reproduced the
+old acceptance. All 28 terminal-status controls, 20 existing retention
+controls and two historical cache rebuilds passed with the current
+modeled compiler fixture. The independent installed-Lean attempt reached
+its local time limit before producing a qualifying build. Its service
+ended and the exact parent lease was absent on readback.
+
+Proof-feedback ablations require positive held-out support for measured
+family scores. Sample-backed metrics use sample counts. Hammer-only
+measurements use their artifact counts and require matching denominators
+across measured panels. Empty placeholders remain available in reports.
+The local ablation and trainer suites passed all 654 cases.
+
+A fresh fictional package-relative physical fixture separately prepared
+three occurrences and 30 conditional obligations on the 5fc42e03
+producer set. The physical compile, retained archive and consumer
+qualification remain separate from preparation.
+
 ## Check citations without choosing a reading
 
 [Cited conditions](guides/uscode_source_coordinates.md#preserve-a-citation-in-a-conditional-clause)

@@ -1931,3 +1931,79 @@ def test_saved_additional_success_rates_refuse_consistently_resealed_reports(sch
     assert invalid["ablation_id"] != accepted["ablation_id"]
     assert invalid["ablation_id"] == invalid["trusted_feedback_ablation_evidence"]["ablation_id"]
     assert not permits_replay(invalid)
+
+
+@pytest.mark.parametrize("support", ("matched", "empty-placeholder", "all-zero", "control-zero"))
+def test_ablation_excludes_observations_from_empty_heldout_families(support):
+    def observe(model, rows, arm, repeat):
+        payload = _evaluator(model, rows, arm, repeat)
+        family = payload["view_family_metrics"]["deontic"]
+        if support == "empty-placeholder":
+            family["sample_count"] = 0
+            family["observed_metrics"] = []
+        elif support == "all-zero" or (support == "control-zero" and arm == HAMMER_ONLY_ARM):
+            family["sample_count"] = 0
+        return payload
+
+    _, train, items, report = _measured_feedback_trial(evaluator=observe)
+    assert report.heldout_improvement > report.minimum_improvement
+    allowed = support in {"matched", "empty-placeholder"}
+
+    def replay(value):
+        return _replay_for_update(
+            json.loads(json.dumps(value.to_dict(), allow_nan=False)),
+            items, {train.sample_id: train}, learning_rate=0.05,
+            version_fingerprint=_versions().fingerprint,
+        )
+
+    assert (report.metric_guardrails_passed, report.production_writes_allowed, replay(report)) == (allowed,) * 3
+    assert ("heldout_family_sample_support_invalid" in report.block_reasons) is not allowed
+    cfg = ProofFeedbackAblationConfig(holdout_id=report.holdout_id, **{
+        key: report.trial[key] for key in
+        ("repeat_count", "minimum_improvement", "metric_tolerance", "learning_rate")
+    })
+    for schema in ("legal-ir-proof-feedback-causal-ablation-v2", "legal-ir-proof-feedback-causal-ablation-v3"):
+        historical = _summarize_trial(
+            report.arm_results, cfg, report.holdout_id, report.training_sample_ids, report.heldout_sample_ids,
+            report.baseline_state_sha256, report.trial, fixed_sample_set=True, holdout_overlap=False,
+            report_schema_version=schema,
+        )
+        assert replay(historical) is allowed
+
+
+@pytest.mark.parametrize("candidate_artifacts,allowed", [(2, True), (1, False), (0, False)])
+def test_ablation_uses_artifact_support_for_hammer_family_observations(candidate_artifacts, allowed):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import legal_ir_view_family_metric_block
+
+    family = "deontic"
+
+    def observe(model, rows, arm, repeat):
+        payload = _evaluator(model, rows, arm, repeat)
+        count = candidate_artifacts if arm == VERIFIED_LEANSTRAL_HAMMER_ARM and repeat == 1 else 2
+        artifact_metrics = {
+            "artifact_count": count,
+            "hammer_proof_success_rate": 0.5,
+            "reconstruction_success_rate": 0.9,
+            "source_copy_penalty": 0.0,
+            "symbolic_validity_success_rate": 1.0,
+        }
+        block = legal_ir_view_family_metric_block(hammer_guidance={"view_family_metrics": {family: artifact_metrics}})
+        row = block["view_family_metrics"][family]
+        if not count:
+            # Keep the prior measurements present to test a contradictory
+            # claimed observation, instead of removing them from the input.
+            row = {**artifact_metrics, "sample_count": 0,
+                   "observed_metrics": sorted(set(artifact_metrics) - {"artifact_count"})}
+        payload["view_family_metrics"][family] = row
+        return payload
+
+    _, train, items, report = _measured_feedback_trial(evaluator=observe)
+    saved = json.loads(json.dumps(report.to_dict(), allow_nan=False))
+    assert report.production_writes_allowed is allowed
+    assert _replay_for_update(
+        saved, items, {train.sample_id: train}, learning_rate=0.05,
+        version_fingerprint=_versions().fingerprint,
+    ) is allowed
+    for row in report.arm_results:
+        assert row.view_family_metrics[family]["sample_count"] == 0
+        assert row.view_family_metrics[family]["artifact_count"] > 0 or not allowed

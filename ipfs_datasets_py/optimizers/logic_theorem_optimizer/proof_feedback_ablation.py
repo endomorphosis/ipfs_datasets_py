@@ -85,6 +85,11 @@ _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH: Final = "symbolic_validity_family_su
 _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH: Final = "reconstruction_family_support_mismatch"
 _INVALID_RECONSTRUCTION_GUARD: Final = "reconstruction_guardrail_evidence_invalid"
 _INVALID_SUCCESS_RATE_GUARD: Final = "success_rate_guardrail_evidence_invalid"
+_INVALID_FAMILY_SAMPLE_SUPPORT: Final = "heldout_family_sample_support_invalid"
+_HAMMER_ARTIFACT_METRICS: Final = frozenset({
+    "hammer_proof_success_rate", "reconstruction_success_rate",
+    "source_copy_penalty", "symbolic_validity_success_rate",
+})
 _RECONSTRUCTION_RATE: Final = "reconstruction_success_rate"
 _RECONSTRUCTION_LOSS: Final = "reconstruction_loss"
 _ADDITIONAL_SUCCESS_RATES: Final = frozenset({
@@ -715,6 +720,7 @@ def _summarize_trial(
                 "heldout_metric_regression",
                 _INVALID_RECONSTRUCTION_GUARD,
                 _INVALID_SUCCESS_RATE_GUARD,
+                _INVALID_FAMILY_SAMPLE_SUPPORT,
                 _COMPILER_FAMILY_SUPPORT_MISMATCH,
                 _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH,
             }.intersection(reasons)
@@ -835,6 +841,9 @@ def _replay_for_update(
         ):
             return False
         results.append(ProofFeedbackAblationArmResult(**row))
+
+    if _has_measured_empty_family(results):
+        return False
 
     # Keep historical report bytes reproducible. When a legacy compiler
     # objective has no origin, its recorded support can still disprove a match.
@@ -1000,7 +1009,18 @@ def _evaluate_holdout(
     )
     payload = raw.to_dict() if isinstance(raw, AutoencoderEvaluation) else deepcopy(dict(raw))
     metrics = _flatten_metrics(payload)
-    family_block = legal_ir_view_family_metric_block(autoencoder_metrics=payload)
+    raw_families = payload.get("view_family_metrics")
+    if not isinstance(raw_families, Mapping):
+        raw_families = payload.get("legal_ir_view_family_metrics")
+    artifact_families = {
+        family: row for family, row in raw_families.items()
+        if isinstance(row, Mapping)
+        and row.get("sample_count", 0) == 0
+        and type(row.get("artifact_count")) is int and row["artifact_count"] > 0
+    } if isinstance(raw_families, Mapping) else {}
+    family_block = legal_ir_view_family_metric_block(
+        autoencoder_metrics=payload, hammer_guidance={"view_family_metrics": artifact_families},
+    )
     family_metrics = {
         str(family): dict(values)
         for family, values in dict(family_block.get("view_family_metrics", {})).items()
@@ -1195,9 +1215,31 @@ def _same_compiler_loss_support(
     return all(support == expected for support in others)
 
 
+def _has_measured_empty_family(results: Sequence[ProofFeedbackAblationArmResult]) -> bool:
+    for result in results:
+        for family in result.view_family_metrics.values():
+            if "sample_count" not in family:
+                continue
+            observed = set(family.get("observed_metrics") or ())
+            if not observed:
+                continue
+            count = family["sample_count"]
+            if type(count) is not int or count < 0:
+                return True
+            artifacts = family.get("artifact_count")
+            if count == 0 and not (
+                type(artifacts) is int and artifacts > 0 and observed <= _HAMMER_ARTIFACT_METRICS
+            ):
+                return True
+    return False
+
+
 def _matching_family_sample_counts(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     # Historical observations may omit the count in both arms.
     left, right = before.get("sample_count"), after.get("sample_count")
+    if type(left) is int and type(right) is int and left == right == 0:
+        left, right = before.get("artifact_count"), after.get("artifact_count")
+        return type(left) is int and type(right) is int and left == right and left > 0
     return (left is None and right is None) or (type(left) is int and type(right) is int and left == right)
 
 
@@ -1327,6 +1369,8 @@ def _block_reasons(
     ):
         reasons.append("symbolic_validity_guardrail_evidence_missing")
     if require_retained_family_observations:
+        if _has_measured_empty_family(results):
+            reasons.append(_INVALID_FAMILY_SAMPLE_SUPPORT)
         reasons.extend(_retained_safety_family_guard_reasons(results, candidate_arm, metric_tolerance))
     control_names = {NO_FEEDBACK_ARM: "no_feedback", HAMMER_ONLY_ARM: "hammer_only",
                      SHUFFLED_LABEL_CONTROL_ARM: "shuffled_control"}

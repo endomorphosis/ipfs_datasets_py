@@ -3891,3 +3891,83 @@ def test_source_bound_multi_use_incremental_preserves_both_signed_donors_and_reu
     assert changed[0]["definition_applications"] == reversed_manifest["definition_applications"]
     assert changed[0]["artifact_root_cid"] != warm[0]["artifact_root_cid"]
     assert cache(warm) == saved
+
+
+@pytest.mark.parametrize("profile", ["shared", "parent"])
+@pytest.mark.parametrize(("terminal_fields", "qualified"), [
+    pytest.param({}, True, id="default-completion-reason"),
+    pytest.param({"termination_reason": "completed"}, True, id="explicit-completion"),
+    pytest.param({"termination_reason": "timeout"}, False, id="contradictory-timeout"),
+    pytest.param({"termination_reason": "nonzero_exit"}, False, id="contradictory-nonzero-exit"),
+    pytest.param({"returncode": False}, False, id="boolean-exit-code"),
+    pytest.param({"returncode": 0.0}, False, id="float-exit-code"),
+    pytest.param({"timed_out": 0}, False, id="nonboolean-timed-out"),
+    pytest.param({"cancelled": 0}, False, id="nonboolean-cancelled"),
+    pytest.param({"unavailable": 0}, False, id="nonboolean-unavailable"),
+    pytest.param({"resource_exhausted": 0}, False, id="nonboolean-resource-exhausted"),
+    pytest.param({"output_truncated": 0}, False, id="nonboolean-output-truncated"),
+    pytest.param({"workspace_limit_exceeded": 0}, False, id="nonboolean-workspace-limit"),
+    pytest.param({"workspace_cleaned": 1}, False, id="nonboolean-workspace-cleaned"),
+    pytest.param({"error": None}, False, id="nonstring-error"),
+])
+def test_incremental_compiler_requires_consistent_terminal_result(
+    request, monkeypatch, profile, terminal_fields, qualified,
+):
+    from dataclasses import replace
+    from functools import partial
+
+    if profile == "parent":
+        control = request.getfixturevalue("authored_parent_incremental_runtime")
+        compiler = control["compiler"]
+        inputs, preparation, _ = authored_parent_incremental_preparation()
+        compile_corpus = partial(build_authored_parent_incremental, control, inputs, preparation)
+    else:
+        control = request.getfixturevalue("runtime")
+        compiler = control[1]
+        cases, preparation, _, _ = request.getfixturevalue("independent_definitions")
+        compile_corpus = partial(build, control, cases, preparation)
+
+    actual_run = compiler.run
+    compiler_outputs = {}
+
+    def alter_reported_completion(*args, **kwargs):
+        result = actual_run(*args, **kwargs)
+        if not result.stdout:
+            return result
+        assert result.returncode == 0 and result.stdout.strip().endswith("does not depend on any axioms")
+        module = compiler.calls[-1]["module"]
+        output_path = result.command[result.command.index("-o") + 1]
+        compiler_outputs[module] = result.output_files[output_path]
+        return replace(result, **terminal_fields)
+
+    monkeypatch.setattr(compiler, "run", alter_reported_completion)
+    cold = compile_corpus("terminal-cold")
+    assert compiler_outputs
+    receipt, directory = cold
+    observation_path = directory / receipt["execution_observations"]["path"]
+    observed = {
+        row["module"]: row
+        for row in map(json.loads, observation_path.read_bytes().splitlines())
+    }
+    for module in compiler_outputs:
+        for field, value in terminal_fields.items():
+            assert type(observed[module][field]) is type(value)
+            assert observed[module][field] == value
+
+    assert receipt["build_passed"] is receipt["lean_compilation_verified"] is qualified
+    assert cache(cold)["qualified"] is qualified
+    calls = len(compiler.calls)
+    if qualified:
+        assert receipt["fresh_theorems"]
+        assert all(artifacts(cold)[module] == raw for module, raw in compiler_outputs.items())
+        warm = compile_corpus("terminal-warm", previous=cold)
+        assert warm[0]["build_passed"] is True
+        assert warm[0]["compiled_modules"] == []
+        assert warm[0]["reused_theorems"] == receipt["fresh_theorems"]
+        assert artifacts(warm) == artifacts(cold)
+    else:
+        assert receipt["fresh_theorems"] == []
+        assert compiler_outputs.keys().isdisjoint(artifacts(cold))
+        with pytest.raises(ValueError, match="independently pinned qualified technical cache required"):
+            compile_corpus("terminal-warm-refused", previous=cold)
+    assert len(compiler.calls) == calls
