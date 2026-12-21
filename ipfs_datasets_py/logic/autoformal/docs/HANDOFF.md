@@ -1,5 +1,26 @@
 # Current handoff
 
+### Verified fictional portable corpus and retained consumers
+
+Pinned Datasets `22aba11533bc013a509c01fc6720ae0cb3ebab0d` completed the frozen-proposal native build and
+live observer in 262.26 seconds on one admitted CPU. The checked corpus kept
+one governing definition and two distinct use occurrences. Lean compiled ten
+modules and checked 30 conditional declarations under the recorded hypotheses.
+The retained release CLI replayed the same corpus in 16.60 seconds.
+
+The training handoff and held-out producer bridge validated the retained
+archive in 120.39 seconds. The held-out producer was scripted and received
+three source-only rows. Both authority masks stayed at zero. The preserved
+evidence includes the earlier admission timeout and the consumer projection's
+stale-module refusal. This fixture establishes the portable software and
+conditional compilation path. Independent Title 10 reviews and governing
+definition decisions remain pending.
+
+The 23 conditional build and corpus files were verified byte-for-byte on
+Hugging Face at `Publicus/autoformalization-artifacts` revision
+`59e8a2f1eaf22d13b4285338c7e2c2232bcb114e`. The joined execution receipt SHA256 is
+`28670eea6ea95c98112eadc95f8cf4d0ce2f7fd577a86d46dc79e28ecec26cbc`.
+
 ### 2026-12-21 native admission timing and retained modal type diagnostic
 
 Root and child native requests share the existing admission and execution deadline. Receipts with an observed native invocation now include `admission.scheduler_acquire_seconds` when the runner measures an acquired lease. This elapsed monotonic interval covers the scheduler acquisition call. Legacy receipts and controlled observations without this measurement keep their prior shape. The scheduler policy, resource ceilings, cleanup ordering, and proof admission rules remain in force. Exact-output-bound tests freeze the new measurement alongside the existing clock observations so serialized receipt width stays deterministic.
