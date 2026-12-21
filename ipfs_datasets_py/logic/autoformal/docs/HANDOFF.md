@@ -1,5 +1,23 @@
 # Current handoff
 
+## Keep source excerpts in the same evaluation split
+
+The grouped split builder reconciles the two explicit source document ID
+fields before grouping byte intervals. A blank field can no longer hide a
+populated alias. Conflicting nonempty IDs are refused, and intervals that
+only touch at an endpoint remain distinct. The same 285 split and public
+membership tests passed after four reproduced failures.
+
+## Reissue the Title 10 reviewer forms
+
+The existing review CLI regenerated all six blank forms with the current
+producer versions. The reissue keeps the six original requests and
+occurrences, and the three original HTML documents. It updates the
+producer-dependent subject pins. The CLI refused six blank returns, two
+stale preparations, two wrong preparation pins and two cross-cohort
+returns. Signature, governing-edition and definition-use decisions for the
+actual statutory pilot remain pending.
+
 ## Preserve binary temporal distinctions in many-sorted TDFOL
 
 The sorted native route now carries strong until, weak until, since and

@@ -374,11 +374,13 @@ def _source_span(sample: Any) -> tuple[str, int | None, int | None, str]:
         span_id = _string(raw_span.get("span_id") or raw_span.get("id"))
     elif raw_span is not None:
         span_id = _string(raw_span)
-    source_id = _string(
+    document_id = _string(_get(sample, "source_document_id"))
+    legacy_document_id = _string(_get(sample, "source_doc_id"))
+    if document_id and legacy_document_id and document_id != legacy_document_id:
+        raise ValueError("conflicting source span document IDs")
+    source_id = document_id or legacy_document_id or _string(
         _get(
             sample,
-            "source_document_id",
-            "source_doc_id",
             "document_id",
             "source_id",
             "source_path",
