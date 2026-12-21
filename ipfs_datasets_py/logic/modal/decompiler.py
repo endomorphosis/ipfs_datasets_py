@@ -2959,6 +2959,7 @@ def decode_modal_ir_document(document: ModalIRDocument) -> DecodedModalText:
         *_autoencoder_modal_family_guidance_phrases(document),
         *_frame_candidate_phrases(document),
         *_frame_ontology_phrases(document),
+        *_compact_uscode_catchline_phrases(document),
     ]
     if not document.formulas:
         phrases.extend(_document_provenance_alignment_phrases(document))
@@ -3550,6 +3551,10 @@ def _decode_formula_phrases(
             )
     source_span_text = _formula_source_span_text(document=document, formula=formula)
     if source_span_text:
+        phrases.extend(
+            DecodedModalPhrase(text=value, slot=slot, spans=spans, provenance_only=True)
+            for slot, value in _typed_ir_refined_modal_slots(formula, source_span_text)
+        )
         phrases.extend(
             _legal_semantic_atom_phrases(
                 text=source_span_text,
@@ -4642,6 +4647,25 @@ def _typed_ir_reconstruction_phrases(
             provenance_only=provenance_only,
         )
     )
+    semantic_summary = _typed_ir_source_semantic_summary(document, source_span_text)
+    if semantic_summary:
+        phrases.append(
+            DecodedModalPhrase(
+                text=semantic_summary,
+                slot="typed_ir_semantic_summary",
+                spans=spans,
+                provenance_only=True,
+            )
+        )
+    phrases.extend(
+        DecodedModalPhrase(
+            text=value,
+            slot="family_semantic_slot_legal_ir_view_prototype",
+            spans=spans,
+            provenance_only=True,
+        )
+        for value in _source_semantic_token_view_slots(source_span_text)
+    )
     if family and targets:
         for target in targets:
             pair = f"{family}->{target}"
@@ -4676,6 +4700,7 @@ def _typed_ir_reconstruction_phrases(
                 source_family=family,
                 target_family=target,
                 support_values=support_values,
+                scope_values=(*condition_values, *exception_values),
                 legal_ir_view_support=_typed_ir_guided_pair_view_support_values(
                     document=document,
                     source_family=family,
@@ -5411,11 +5436,68 @@ def _typed_decompiler_predicate_head_text(predicate_text: str) -> str:
     return " ".join(tokens[:4])
 
 
+def _compact_uscode_catchline_phrases(document: ModalIRDocument) -> List[DecodedModalPhrase]:
+    if document.source != "us_code" or not document.formulas:
+        return []
+    source = str(document.normalized_text or "")
+    section = _USCODE_LEADING_SECTION_REF_RE.match(source)
+    if not section:
+        return []
+    start = section.end()
+    tail = source[start : start + 360]
+    text = _leading_uscode_catchline_text(source[: start + 360], max_tokens=18)
+    # The shared heading parser can decline a long body with no ordinary
+    # sentence boundary. A leading catchline segment still ends at its actual
+    # first punctuation separator and carries its own bounded source range.
+    segment = re.split(r"[;,]", text or tail, maxsplit=1)[0].strip(" \t\r\n-–—:;,.")
+    if not segment or len(segment.split()) > 18:
+        return []
+    offset = tail.find(segment)
+    if offset < 0 or not (_legal_semantic_atoms_from_text(segment) or _bridge_cues_from_text(segment)):
+        return []
+    start += offset
+    return [
+        DecodedModalPhrase(
+            text=segment,
+            slot="typed_ir_compact_semantic_support",
+            spans=[[start, start + len(segment)]],
+            provenance_only=True,
+        )
+    ]
+
+
+def _typed_ir_source_semantic_summary(document: ModalIRDocument, text: str) -> str:
+    """Preserve a bounded excerpt of a long U.S. Code body before editorial notes."""
+    if document.source != "us_code" or len(text.split()) <= 24:
+        return ""
+    headings = "|".join(re.escape(label) for label in _USCODE_EDITORIAL_NOTE_LABELS)
+    body = re.split(rf"(?<!\w)(?:{headings})(?!\w)", text, maxsplit=1)[0]
+    body = _USCODE_LEADING_SECTION_REF_RE.sub("", body).lstrip(" -–—:;,.")
+    return " ".join(body.split()[:72])
+
+
+def _source_semantic_token_view_slots(text: str) -> List[str]:
+    """Bind literal source tokens to their supported retrieval views."""
+    tokens = set(_CUE_TOKEN_RE.findall(text.lower()))
+    projections = [
+        ("frame", "codification", "knowledge_graphs.neo4j_compat"),
+        ("conditional_normative", "unless", "deontic.ir"),
+    ]
+    if "appropriated" in tokens and _temporal_transition_context_cues_from_text(text):
+        projections.append(("temporal", "appropriated", "TDFOL.prover"))
+    return [
+        f"{family}||slot:source-semantic-token:{token}||{view}"
+        for family, token, view in projections
+        if token in tokens
+    ]
+
+
 def _typed_ir_family_pair_semantic_reconstruction_text(
     *,
     source_family: str,
     target_family: str,
     support_values: Sequence[str],
+    scope_values: Sequence[str],
     legal_ir_view_support: Sequence[str],
     semantic_atoms: Sequence[str],
     max_tokens: int,
@@ -5426,9 +5508,15 @@ def _typed_ir_family_pair_semantic_reconstruction_text(
     )
     if not pair_label:
         return ""
+    # Preserve an entire condition before competing words from the view labels.
+    compact_scope = [
+        re.sub(r"(?i)^((?:after|before|within)\s+)the\s+", r"\1", value)
+        for value in scope_values
+    ]
     support_text = [
         value
         for value in (
+            *compact_scope,
             *legal_ir_view_support,
             *(_humanize_typed_ir_value(atom) for atom in semantic_atoms),
             *support_values,
@@ -10415,7 +10503,9 @@ def _frame_grounding_profile_slots(
     if frame_key in ranked_keys:
         selected_rank = str(ranked_keys.index(frame_key) + 1)
     candidate_count = str(len(ranked_keys))
-    normalized_terms = _unique_preserve_order(selected_frame_terms)
+    normalized_terms = _unique_preserve_order(
+        [term for term in selected_frame_terms if not _is_source_coordinate_frame_ontology_term(term)]
+    )
     term_count = str(len(normalized_terms))
     profile = f"{frame_key}|rank:{selected_rank}|terms:{term_count}|candidates:{candidate_count}"
     slots: List[Tuple[str, str]] = [
@@ -11682,6 +11772,16 @@ def _source_role_anchor_slots(
     predicate_role = _clean_text(formula.predicate.role).lower()
     predicate_head = _slot_safe_family_pair_key(formula.predicate.name)
     slots: List[Tuple[str, str]] = []
+    projection_targets = _typed_decompiler_bridge_target_families(
+        formula=formula, text=source_span_text, roles=anchors
+    )
+    if family == "frame" and (
+        _has_uscode_heading_fallback(formula) or _uscode_residual_fallback_decompiler_cues(formula)
+    ):
+        projection_targets = _unique_preserve_order(
+            [*projection_targets, *_typed_decompiler_directional_target_families(family)]
+        )
+    source_tokens = set(_CUE_TOKEN_RE.findall(source_span_text.lower()))
 
     structural_roles = [
         role for role in ("subject", "action", "object") if _clean_text(anchors.get(role, ""))
@@ -11727,6 +11827,23 @@ def _source_role_anchor_slots(
             slots.append((f"source_{role}_role", f"{anchor}:{predicate_role}"))
         if predicate_head and role in {"action", "object"}:
             slots.append((f"source_{role}_predicate", f"{anchor}:{predicate_head}"))
+        if anchor not in source_tokens or role not in {"subject", "action", "object"}:
+            continue
+        for target in projection_targets:
+            pair = f"{family}->{target}"
+            pair_key = _slot_safe_family_pair_key(pair)
+            slots.extend(
+                (
+                    (f"source_{role}_target_family", f"{anchor}:{target}"),
+                    ("predicate_argument_feature", f"predicate-argument:source-{role}-target-family:{anchor}:{target}"),
+                    ("predicate_argument_feature", f"predicate-argument:source-{role}-source-target-family:{anchor}:{pair}"),
+                    ("source_role_decompiler_plan", f"decompiler-plan:source-{role}-family-pair-key:{anchor}:{pair_key}"),
+                )
+            )
+            if predicate_role:
+                slots.append(
+                    ("source_role_decompiler_plan", f"decompiler-plan:source-{role}-target-role:{anchor}:{target}:{predicate_role}")
+                )
     return _unique_slot_values(slots)
 
 
@@ -12388,6 +12505,77 @@ def _typed_decompiler_semantic_reconstruction_text(
     )
 
 
+# Preferred decoder targets are projections. Their operators and systems describe
+# target slots, while the source side of the signature is the encoded operator.
+_TYPED_DECOMPILER_TARGET_SIGNATURES = {
+    "alethic": ("s4", "□"),
+    "conditional_normative": ("dyadic", "O|"),
+    "deontic": ("d", "O"),
+    "doxastic": ("kd45", "B"),
+    "dynamic": ("pdl", "[a]"),
+    "epistemic": ("s5", "K"),
+    "frame": ("frame", "Frame"),
+    "temporal": ("ltl", "F"),
+}
+
+
+def _typed_decompiler_operator_view_slots(
+    *,
+    formula: ModalIRFormula,
+    target: str,
+    source_text: str,
+    condition_count: int,
+    exception_count: int,
+) -> List[Tuple[str, str]]:
+    family = _clean_text(formula.operator.family).lower()
+    system = _clean_text(formula.operator.system).lower()
+    symbol = _clean_text(formula.operator.symbol)
+    if not all((family, system, symbol, source_text)) or target not in _TYPED_DECOMPILER_TARGET_SIGNATURES:
+        return []
+    target_system, target_symbol = _TYPED_DECOMPILER_TARGET_SIGNATURES[target]
+    if target == family and target in {"alethic", "deontic", "dynamic", "temporal"}:
+        target_symbol = symbol
+    pair = f"{family}->{target}"
+    signature = (
+        f"{family}:{system}:{_modal_operator_feature_key(symbol)}->"
+        f"{target}:{target_system}:{_modal_operator_feature_key(target_symbol)}"
+    )
+    slots = [
+        ("typed_decompiler_operator_pair", f"{symbol}->{target_symbol}"),
+        ("typed_decompiler_operator_transition_signature", signature),
+        ("typed_decompiler_family_pair_operator_transition_signature", f"{pair}:{signature}"),
+    ]
+    views = _typed_decompiler_family_pair_legal_ir_views(family, target)
+    if family == "frame" and target == "doxastic" and _deontic_surface_cues_from_text(source_text):
+        views.append("deontic.ir")
+    pair_key = _slot_safe_family_pair_key(pair)
+    for view in views:
+        slots.extend(
+            (
+                ("typed_decompiler_family_pair_view_contract", f"{pair}||{view}"),
+                (
+                    "family_semantic_slot_legal_ir_view_prototype",
+                    f"{target}||slot:typed-decompiler-view-contract:{family}:{pair_key}||{view}",
+                ),
+            )
+        )
+    if family == target == "frame":
+        role = _slot_safe_family_key(formula.predicate.role) or "clause"
+        endpoint = f"{signature}:{role}:a{len(formula.predicate.arguments)}:c{condition_count}:e{exception_count}"
+        edge = f"{endpoint}->{endpoint}"
+        slots.extend(
+            (
+                ("typed_decompiler_canonical_ir_ordered_edge", edge),
+                ("family_semantic_slot_legal_ir_view_prototype", f"frame||slot:operator-transition:{signature}||modal.frame_logic"),
+                (
+                    "family_semantic_slot_legal_ir_view_prototype",
+                    f"frame||slot-pair:canonical-ir-ordered-edge:{edge}|typed-decompiler-family-pair:{pair}||modal.frame_logic",
+                ),
+            )
+        )
+    return slots
+
+
 def _typed_decompiler_target_reconstruction_slots(
     *,
     formula: ModalIRFormula,
@@ -12535,6 +12723,15 @@ def _typed_decompiler_target_reconstruction_slots(
     surface_text_memo = _SurfaceTextProfileMemo()
     for target in targets:
         pair = f"{source_family}->{target}"
+        slots.extend(
+            _typed_decompiler_operator_view_slots(
+                formula=formula,
+                target=target,
+                source_text=source_span_text,
+                condition_count=len(condition_values),
+                exception_count=len(exception_values),
+            )
+        )
         slots.extend(
             (
                 ("typed-decompiler-target-reconstruction-pair", pair),
@@ -20255,9 +20452,11 @@ def _typed_decompiler_family_pair_cues(
         if normalized_cue and normalized_cue not in cues:
             cues.append(normalized_cue)
 
-    has_frame_scope = bool(_statutory_scope_slots(normalized_text)) or bool(
-        set(_CUE_TOKEN_RE.findall(normalized_text)).intersection(_STRUCTURAL_FRAME_CUE_TOKENS)
-    )
+    frame_cues = _structural_frame_cues_from_text(normalized_text)
+    has_frame_scope = bool(frame_cues or _statutory_scope_slots(normalized_text))
+    if normalized_target == "frame" and has_frame_scope:
+        for cue in (*frame_cues, *_deontic_surface_cues_from_text(normalized_text)):
+            add(cue)
     for cue in _deontic_surface_cues_from_text(normalized_text):
         bridge_pairs = _cue_bridge_operator_pairs(cue)
         if any(
@@ -21681,6 +21880,70 @@ def _refined_contextual_modal_cues_from_text(
             if cue and cue not in cues:
                 cues.append(cue)
     return cues
+
+
+def _has_uscode_heading_fallback(formula: ModalIRFormula) -> bool:
+    return (
+        formula.metadata.get("fallback_rule") in _USCODE_SECTION_HEADING_TAIL_RULES
+        or formula.metadata.get("cue") == "__uscode_section_heading_fallback__"
+    )
+
+
+def _typed_ir_refined_modal_slots(formula: ModalIRFormula, text: str) -> List[Tuple[str, str]]:
+    """Project source-bound cue/target pairs into the typed decoder slots."""
+    family = _clean_text(formula.operator.family).lower()
+    symbol = _clean_text(formula.operator.symbol)
+    if not symbol or family not in {"frame", "temporal"}:
+        return []
+    fallback = _has_uscode_heading_fallback(formula)
+    temporal_cues = _temporal_transition_context_cues_from_text(text)
+    frame_cues = _structural_frame_cues_from_text(text)
+    status = _status_keyword_from_source_text(text)
+    deontic_cues = _deontic_surface_cues_from_text(text)
+    negated_positive_cues = {
+        cue.removesuffix("_not") for cue in deontic_cues if cue.endswith("_not")
+    }
+    cues = _unique_preserve_order(
+        [
+            *_refined_contextual_modal_cues_from_text(formula, text=text),
+            *deontic_cues,
+            *temporal_cues,
+            *([status] if status else []),
+            *(["uscode_section_heading_fallback"] if fallback else []),
+        ]
+    )
+    slots: List[Tuple[str, str]] = []
+    for cue in cues:
+        if cue in negated_positive_cues:
+            continue
+        targets = _refined_cue_bridge_operator_pairs(cue)
+        if cue.endswith("_not") and cue.removesuffix("_not") in negated_positive_cues:
+            targets = [(target, sign) for target, sign in targets if target != "deontic"]
+            targets.append(("deontic", "F"))
+        if family == "frame" and (
+            cue == "uscode_section_heading_fallback" or (cue == status and status)
+        ):
+            targets.extend((("deontic", "O"), ("temporal", "F")))
+            if cue == "uscode_section_heading_fallback":
+                targets.append(("conditional_normative", "O|"))
+        if family == "frame" and temporal_cues and cue in frame_cues:
+            targets.append(("temporal", "F"))
+        if family == "temporal" and cue == "effective_date":
+            targets.extend((("conditional_normative", "O|"), ("frame", "Frame")))
+        for target, target_symbol in targets:
+            pair = f"{family}->{target}"
+            operator_key = _modal_operator_pair_feature_key(symbol, target_symbol)
+            slots.extend(
+                (
+                    ("typed_ir_refined_modal_cue", cue),
+                    ("typed_ir_refined_modal_family_pair", pair),
+                    ("typed_ir_refined_modal_pair_cue", f"{pair}:{cue}"),
+                    ("typed_ir_refined_modal_operator_pair", f"{symbol}->{target_symbol}"),
+                )
+            )
+            if operator_key:
+                slots.append(("typed_ir_refined_modal_operator_pair_key", operator_key))
+    return _unique_slot_values(slots)
 
 
 def _refined_contextual_modal_transition_slots(

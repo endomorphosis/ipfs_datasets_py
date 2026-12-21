@@ -18857,3 +18857,9 @@ The release qualifies 2,143 distinct local software cases. Title 10 still awaits
 ### Keep cumulative graph-cache timing measurable
 
 After a sequence of valid cache hits exceeds the numeric range for elapsed time, the summary marks the cumulative saved-time field unavailable. Hit and avoided-computation counters keep counting, and normal finite durations retain their numeric representation. All 33 selected cache and graph tests passed, including memory and disk reuse.
+
+### Restore source-grounded modal reconstruction slots
+
+The modal decompiler restores bounded source excerpts and catchlines, grounded role and target-view descriptors, and operator transition slots. A source cue with `shall not` yields a negative target cue. Selected frame term counts keep source coordinates in their separate provenance fields.
+
+These slots support guided reconstruction and retain their source coordinates or typed input binding. Legal interpretation and kernel verification remain separate. Existing source-guidance selection governs whether source-derived conditions can appear in reconstruction prose. All 111 modal parser and decompiler cases passed locally, including the 13 reproduced decompiler failures.

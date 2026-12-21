@@ -81,6 +81,7 @@ from .decompiler import (
     decode_modal_ir_document,
     decoded_modal_phrase_slot_text_map,
     _inferred_scope_clauses,
+    _is_source_coordinate_frame_ontology_term,
     _legal_semantic_atoms_from_text,
     _modal_force_label,
     _modal_polarity_slots,
@@ -9726,10 +9727,11 @@ def _frame_grounding_profile_components(
     if frame_key in ranked_keys:
         selected_rank = str(ranked_keys.index(frame_key) + 1)
     candidate_count = str(len(ranked_keys))
+    # Citation coordinates remain selected-frame provenance, not semantic terms.
     normalized_terms = _unique_preserve_order(
-        _clean_non_empty_string(term)
-        for term in selected_frame_terms
-        if _clean_non_empty_string(term)
+        cleaned for term in selected_frame_terms
+        if (cleaned := _clean_non_empty_string(term))
+        and not _is_source_coordinate_frame_ontology_term(cleaned)
     )
     term_count = str(len(normalized_terms))
     profile = f"{frame_key}|rank:{selected_rank}|terms:{term_count}|candidates:{candidate_count}"

@@ -980,7 +980,17 @@ def test_modal_slots_compact_status_surface_text_when_us_abbreviation_truncates_
         if value and value not in triple_values:
             triple_values.append(value)
 
-    assert slot_map["fallback_rule"] == ["uscode_transferred_heading_v1"]
+    assert slot_map["fallback_rule"] == [
+        "uscode_transferred_heading_v1",
+        "uscode_section_marker_coverage_v1",
+    ]
+    marker, = [
+        formula for formula in compiled.modal_ir.formulas
+        if formula.metadata.get("fallback_rule") == "uscode_section_marker_coverage_v1"
+    ]
+    assert compiled.modal_ir.normalized_text[
+        marker.provenance.start_char:marker.provenance.end_char
+    ] == "Sec. 606 -"
     assert slot_map["status_keyword"] == ["transferred"]
     assert slot_map["fallback_surface_text"] == ["Transferred"]
     assert triple_values == ["Transferred"]
@@ -1571,6 +1581,34 @@ def test_modal_decompiler_refines_frame_statutory_deontic_temporal_slots() -> No
     assert "frame->deontic:shall" in slot_texts["typed_ir_refined_modal_pair_cue"]
     assert "frame->deontic:authority" in slot_texts["typed_ir_refined_modal_pair_cue"]
     assert "frame->temporal:section" in slot_texts["typed_ir_refined_modal_pair_cue"]
+
+
+def test_modal_decompiler_refined_source_cue_preserves_negation() -> None:
+    text = "The authority under this section shall not apply before the effective date."
+    formula = ModalIRFormula(
+        formula_id="f_negated_source_cue",
+        operator=ModalIROperator(family="frame", system="Frame", symbol="Frame", label="frame"),
+        predicate=ModalIRPredicate(name="authority_applies", role="clause"),
+        provenance=ModalIRProvenance(
+            source_id="us-code-negated-source-cue",
+            start_char=0,
+            end_char=len(text),
+        ),
+    )
+    document = ModalIRDocument(
+        document_id="negated-source-cue",
+        source="us_code",
+        normalized_text=text,
+        formulas=[formula],
+    )
+
+    decoded = decode_modal_ir_document(document)
+    slot_texts = decoded_modal_phrase_slot_text_map(decoded)
+
+    assert "shall_not" in slot_texts["typed_ir_refined_modal_cue"]
+    assert "shall" not in slot_texts["typed_ir_refined_modal_cue"]
+    assert "frame->deontic:shall_not" in slot_texts["typed_ir_refined_modal_pair_cue"]
+    assert "Frame->F" in slot_texts["typed_ir_refined_modal_operator_pair"]
 
 
 def test_modal_decompiler_adds_bounded_source_semantic_summary_for_long_uscode_spans() -> None:
