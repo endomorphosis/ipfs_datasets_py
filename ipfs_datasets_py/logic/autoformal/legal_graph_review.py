@@ -263,6 +263,16 @@ def _current_trust_veto(original_registry, original_policy, original_registry_sh
             reasons.add("current_trust_" + name + "_not_current")
 
     original_keys = {key["key_id"]: key for key in original_registry["keys"]}
+    if current_registry["revocation_generation"] == original_registry["revocation_generation"]:
+        def preserves_revocation(previous, current):
+            return current is not None and _time(current) <= _time(previous)
+
+        if (any(not preserves_revocation(key["revoked_at_utc"], keys.get(key_id, {}).get("revoked_at_utc"))
+                for key_id, key in original_keys.items() if key["revoked_at_utc"] is not None)
+                or any(not preserves_revocation(row["revoked_at_utc"], revoked.get(row["principal_id"]))
+                       for row in original_registry["revoked_principals"])):
+            reasons.add("current_trust_prior_revocation_removed_or_postponed")
+
     for review in reviews:
         key = keys.get(review["key_id"])
         issued = _time(review["issued_at_utc"])

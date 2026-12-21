@@ -1334,6 +1334,12 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     pytest.param("generation_length_limit", "invalid_full_budget", False, id="length-limit-with-invalid-full-budget-trace"),
     pytest.param("generation_length_limit", "unrecorded", False, id="length-limit-trace-unavailable"),
     pytest.param("ambiguous_decoder_scores", "ambiguous_action", True, id="other-abstention-before-token-budget"),
+    pytest.param("ambiguous_decoder_scores", "rejected_eos", False, id="ambiguity-after-eos"),
+    pytest.param("ambiguous_decoder_scores", "interior_eos", False, id="ambiguity-with-interior-eos"),
+    pytest.param("ambiguous_decoder_scores", "invalid_full_budget", False, id="ambiguity-at-token-budget"),
+    pytest.param("ambiguous_decoder_scores", "forced_action_marker", False, id="ambiguity-at-forced-token"),
+    pytest.param("ambiguous_decoder_scores", "invalid_prefix", False, id="ambiguity-with-invalid-prefix"),
+    pytest.param("ambiguous_decoder_scores", "unrecorded", False, id="ambiguity-trace-unavailable"),
     pytest.param("generated_ir_rejected", "rejected_eos", True, id="observed-eos-rejection"),
     pytest.param("generated_ir_rejected", "unrecorded", True, id="hybrid-rejection-trace-unavailable"),
 ])
@@ -1355,12 +1361,16 @@ def test_frozen_comparison_replays_abstention_reason_against_terminal_tokens(
         vocabulary_end = len(codec["target_vocabulary"])
         if trace == "ambiguous_action":
             assert len(legal_formula_codec.allowed_token_ids(codec, complete[:6])) > 1
+        if trace == "forced_action_marker":
+            assert legal_formula_codec.allowed_token_ids(codec, complete[:5]) == [complete[5]]
         row["generated_token_ids"] = {
             "rejected_eos": [bos, eos],
             "interior_eos": [bos, eos, complete[1]],
             "interior_and_terminal_eos": [bos, eos, complete[1], eos],
             "unterminated": complete[:-1],
             "ambiguous_action": complete[:6],
+            "forced_action_marker": complete[:5],
+            "invalid_prefix": [bos, bos],
             "invalid_full_budget": [bos] * legal_formula_codec.MAX_TARGET_TOKENS,
             "foreign_vocabulary_unterminated": [bos, vocabulary_end],
             "foreign_vocabulary_eos": [bos, vocabulary_end, eos],
@@ -1384,10 +1394,13 @@ def test_frozen_comparison_replays_abstention_reason_against_terminal_tokens(
         errors = {
             "foreign_vocabulary_unterminated": "saved generation token trace has IDs outside its checkpoint vocabulary",
             "foreign_vocabulary_eos": "saved generation token trace has IDs outside its checkpoint vocabulary",
-            "invalid_full_budget": "saved length-limit token trace violates its checkpoint grammar",
+            ("generation_length_limit", "invalid_full_budget"):
+                "saved length-limit token trace violates its checkpoint grammar",
+            "forced_action_marker": "saved ambiguity requires multiple allowed next tokens",
+            "invalid_prefix": "saved ambiguous token trace violates its checkpoint grammar",
             "unrecorded": "saved generation token trace missing",
         }
-        error = errors.get(trace, "saved abstention reason differs from terminal tokens")
+        error = errors.get((reason, trace), errors.get(trace, "saved abstention reason differs from terminal tokens"))
         with pytest.raises(ValueError, match=error):
             comparison.summarize(saved_comparison)
     else:

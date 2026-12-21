@@ -1,5 +1,38 @@
 # Current handoff
 
+### Carry source trust, event time and saved decoder evidence
+
+A current source-bound review rejects an ordinary registry successor that drops
+or postpones an already recorded key or principal withdrawal at the same
+revocation generation. In the fictional signed fixture, the preserved and earlier
+schedules keep the handoff ready before withdrawal with both exposure masks at
+zero. The existing checks still apply the effective withdrawal at its recorded
+time. Eighteen source consumer and release checks passed.
+
+An explicit clause such as “at the time of inspection” requires a typed event
+scope for a flat proof-ready duty. The compiler preserves independent adjacent
+duties in partial mode. The source-withheld decompiler refuses the same cue hidden
+in an opaque predicate and preserves quoted titles. The owning suites passed
+1,981 cases.
+
+Current decoder comparisons require a grammar-valid prefix with a choice of
+two or more legal next tokens for a reported ambiguity. The trace must stop
+before EOS and before the token budget is exhausted. A downstream checker
+refuses inconsistent receipts before preparing a proof candidate. All 240
+comparison tests passed with the event-time changes present. This checks the
+trace and grammar. It cannot reconstruct the original model scores.
+
+Four distinct installed Lean 4.34.1 checks on the published kernel passed for
+proposition and axiom policy, quoted and namespaced declarations, and exact
+disk cache reuse. The cold cache check ran three native commands. Warm reuse
+and mismatch refusals launched zero more. The highest accepted sample among
+the saved proposition and declaration checks was about 461 MiB RSS.
+The [verification report and one proof-cache entry](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7c3a2a5d54b70a972691fd4f1d911b3b48f38b87/experiments/20261221-legalir-current-lean-kernel-19917672-v1)
+were published with anonymous byte verification. Raw reports with host paths
+are retained locally. These tests use fictional fixtures. Independent statutory
+review, authenticated edition selection, and matched managed CUDA training
+remain pending.
+
 ### Preserve the checked corpus across separate managed stages
 
 The installed Lean 4.34.1 fixture at Datasets `414d0db80f0f` compiled 10 modules, reported empty axiom dependencies for 30 named declarations, and verified three checked corpus occurrences against the original live packet. The combined test reached its 525-second work deadline during the archive command. The compiler and its validation parent closed cleanly.

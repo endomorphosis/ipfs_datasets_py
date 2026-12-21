@@ -1702,7 +1702,7 @@ def _lir02_repin(arguments):
 def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_statute_markup="",
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
                          predicate_prefix=None, last_region="statute", producer_pin_profile=None,
-                         source_view="normalized"):
+                         source_view="normalized", binding_revokes_at=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1827,6 +1827,15 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     # A bound handoff uses its own signed reviews. Keep those current for
     # the later meaning assessment while preserving the original history.
     data["binding_policy"]["max_review_age_seconds"] = 2 * 86400
+    if binding_revokes_at is not None:
+        registry = data["binding_registry"]
+        registry["revocation_generation"] += 1
+        first, second = registry["keys"]
+        first["revoked_at_utc"] = binding_revokes_at
+        registry["revoked_principals"] = [
+            {"principal_id": second["principal_id"], "revoked_at_utc": binding_revokes_at},
+        ]
+        data["binding_policy"]["registry_sha256"] = trust_owner.digest(registry)
     # Select actual request/document memberships, not contiguous ordinals:
     # the complete request population can interleave different document views.
     document_cid = first_choice["document_observation_ref"]["record_cid"]
@@ -2234,6 +2243,64 @@ def test_bound_norm_consumer_accepts_only_current_selected_source_trust(
         binding, rows, split_manifest=manifest, admission_inputs=replay,
         exposure_records=exposure, bound_component_inputs=bound_inputs, consumer=calls.append)
     assert calls == [rows]
+
+
+
+@pytest.fixture(scope="module")
+def lir02_scheduled_revocation_case(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings
+
+    return _lir02_complete_case(tmp_path_factory.mktemp("lir02-scheduled-revocation"), corpus_source_bindings,
+                              binding_revokes_at="2026-10-15T13:00:00Z")
+
+
+@pytest.mark.parametrize("change", ["preserve", "earlier", "drop_key", "postpone_key",
+                                   "drop_principal", "postpone_principal"])
+def test_bound_norm_consumer_carries_scheduled_revocations_through_ordinary_rotation(
+        owner, lir02_scheduled_revocation_case, change):
+    case = lir02_scheduled_revocation_case
+    arguments = _lir02_arguments(case)
+    report = _lir02_prepare(owner, arguments)
+    consumer, rows, manifest, replay, exposure, options, bound_inputs = _lir02_consumer_inputs(
+        case, arguments, report)
+    assert any(row["canonical_ir"]["definition_uses"] for row in rows)
+    trust = _lir02_current_source_trust(bound_inputs, replay["at_time_utc"])
+    original_registry = arguments["binding_replay_inputs"]["binding_registry"]
+    registry = trust["registry"]
+    key = registry["keys"][0]
+    principal, = registry["revoked_principals"]
+    assert registry["generation"] > original_registry["generation"]
+    assert registry["revocation_generation"] == original_registry["revocation_generation"]
+    assert replay["at_time_utc"] < key["revoked_at_utc"] == principal["revoked_at_utc"]
+    if change == "earlier":
+        key["revoked_at_utc"] = principal["revoked_at_utc"] = "2026-10-15T12:30:00Z"
+    elif change == "drop_key":
+        key["revoked_at_utc"] = None
+    elif change == "postpone_key":
+        key["revoked_at_utc"] = "2026-10-15T13:30:00Z"
+    elif change == "drop_principal":
+        registry["revoked_principals"] = []
+    elif change == "postpone_principal":
+        principal["revoked_at_utc"] = "2026-10-15T13:30:00Z"
+    trust["expected_registry_sha256"] = trust["policy"]["registry_sha256"] = trust_owner.digest(registry)
+    trust["expected_policy_sha256"] = trust_owner.digest(trust["policy"])
+    bound_inputs["current_source_binding_trust"] = trust
+
+    if change in {"preserve", "earlier"}:
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+        assert binding.receipt()["status"] == "ready"
+        assert binding.receipt()["training_mask"] == binding.receipt()["evaluation_gold_mask"] == 0
+        batches = []
+        consumer.consume_reviewed_source_span_binding_v2(
+            binding, rows, split_manifest=manifest, admission_inputs=replay, exposure_records=exposure,
+            bound_component_inputs=bound_inputs, consumer=batches.append,
+        )
+        assert batches == [rows]
+    else:
+        with pytest.raises(consumer.SourceSpanConsumerBindingError,
+                           match="current_trust_prior_revocation_removed_or_postponed"):
+            consumer.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    assert _lir02_prepare(owner, arguments) == report
 
 
 @pytest.mark.parametrize("change", ["drop_before_dispatch", "revoked_during_dispatch"])

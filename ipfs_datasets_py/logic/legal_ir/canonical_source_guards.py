@@ -1352,7 +1352,7 @@ _POSTPOSED_TEMPORAL_PERIOD = re.compile(
     r"\b(?:(?:as\s+soon\s+as|during|until|while)\b(?=\s+\S)"
     r"|once\b(?=\s+\w|\s*(?:[,;.!?]|\Z))"
     rf"|{_EFFECTIVE_SCOPE_HEAD}\b(?=\s+\S)"
-    rf"|(?P<event>(?:before|after)\s+(?:{_NOMINAL_EVENT_OF}"
+    rf"|(?P<event>at\s+the\s+time\s+of|(?:before|after)\s+(?:{_NOMINAL_EVENT_OF}"
     r"|filing|signing|receiving|issuing|publishing)"
     rf"|(?:upon|following)\s+{_NOMINAL_EVENT_OF}"
     r"|on\s+(?:the\s+)?receipt\s+of"

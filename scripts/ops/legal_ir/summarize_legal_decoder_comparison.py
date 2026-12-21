@@ -352,7 +352,8 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
         decoded = row.get("status") == "decoded"
         reason = row.get("reason")
         if "generated_token_ids" not in row:
-            require(not require_decoded_tokens or (not decoded and reason != "generation_length_limit"),
+            require(not require_decoded_tokens
+                    or (not decoded and reason not in ("generation_length_limit", "ambiguous_decoder_scores")),
                     "saved generation token trace missing")
             continue
         tokens = row["generated_token_ids"]
@@ -390,6 +391,17 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
             elif reason == "generated_ir_rejected":
                 require(ends_at_eos and eos not in tokens[:-1],
                         "saved abstention reason differs from terminal tokens")
+            else:
+                require(len(tokens) < legal_formula_codec.MAX_TARGET_TOKENS and eos not in tokens,
+                        "saved abstention reason differs from terminal tokens")
+                if reason == "ambiguous_decoder_scores":
+                    # Producers compare scores only where the grammar allows a choice.
+                    require(codec is not None, "saved generation token trace lacks its checkpoint codec")
+                    try:
+                        allowed = legal_formula_codec.allowed_token_ids(codec, tokens)
+                    except legal_formula_codec.CodecError as error:
+                        raise ValueError("saved ambiguous token trace violates its checkpoint grammar") from error
+                    require(len(allowed) > 1, "saved ambiguity requires multiple allowed next tokens")
 
 
 def _validate_current_generation_batch(batch, rows, expected_schema):

@@ -803,6 +803,30 @@ def test_current_comparison_build_refuses_length_limit_without_a_trace_before_pr
     assert not Path(args.output_directory).exists()
 
 
+def test_current_comparison_build_refuses_ambiguity_after_eos_before_preparation(tmp_path, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    path = directory / "hybrid_ce-7" / "challenge.json"
+    payload = comparison.read(path)
+    generation = payload["generation"]
+    row = generation["rows"][0]
+    row.update(status="abstained", canonical_ir=None, reason="ambiguous_decoder_scores",
+               generated_token_ids=[legal_formula_codec.TARGET_BOS, legal_formula_codec.TARGET_EOS])
+    batch = generation["reports"][0]
+    batch.update(rows=[copy.deepcopy(row)], decoded_count=0, status="abstained")
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match="saved abstention reason differs from terminal tokens"):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
 @pytest.mark.parametrize(("schema", "relocate"), [
     (comparison.SCHEMA, None),
     (comparison.SCHEMA, "latent"),

@@ -2585,3 +2585,29 @@ def test_compiler_selects_exact_raw_quoted_object_from_the_normalized_view(space
     )
     assert result.status is OperationStatus.SUCCESS
     assert result.canonical_ir.rules == (CanonicalRule("O", "clerk", "file", object_atom),)
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "expected_facet"), [
+    ("file", "notice_at_the_time_of_inspection", "object"),
+    ("file_notice_at_the", "time_of_inspection", "action"),
+    ("retain", 'notice_titled_"at_the_time_of_inspection"', None),
+], ids=("object", "across-predicate-boundary", "quoted-title"))
+def test_opaque_event_time_scope_stays_distinct_from_a_quoted_title(
+    calendar_profile, action, object_atom, expected_facet,
+):
+    rule = CanonicalRule("O", "clerk", action, object_atom)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    if expected_facet is None:
+        assert result.status is OperationStatus.SUCCESS
+        assert result.text == 'Clerk must retain notice titled "at the time of inspection".'
+        assert receipt is not None
+    else:
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+        assert result.error.details == {
+            "facet": expected_facet, "delimiter": "unrepresented_postposed_temporal_period",
+        }
+        assert result.text is None and result.text_cid is None and receipt is None

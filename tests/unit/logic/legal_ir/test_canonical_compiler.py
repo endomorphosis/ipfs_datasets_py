@@ -3211,6 +3211,7 @@ def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     pytest.param("upon approval of the permit", "tail", id="upon-approval-tail"),
     pytest.param("following expiration of the permit", "tail", id="following-expiration-tail"),
     pytest.param("on issuance of the order", "tail-comma", id="on-issuance-delimited-tail"),
+    pytest.param("at the time of inspection", "tail", id="at-the-time-of-tail"),
 ])
 @pytest.mark.parametrize("saved", [False, True], ids=["fresh", "saved"])
 def test_temporal_attachment_requires_evidence_before_proof(lead, placement, saved):
@@ -3245,6 +3246,7 @@ def test_temporal_attachment_requires_evidence_before_proof(lead, placement, sav
     "until the permit expires", "during the emergency",
     "before filing the report", "after receipt of the report", "once",
     pytest.param("following expiration of the permit", id="following-expiration-tail"),
+    pytest.param("at the time of inspection", id="at-the-time-of-tail"),
 ])
 def test_opaque_object_cannot_hide_a_postposed_temporal_trigger(trigger):
     source = f"The clerk may retain record. The agency must file notice {trigger}. The director must send form."
@@ -3291,6 +3293,7 @@ def test_postposed_trigger_withholds_only_its_semicolon_delimited_duty():
     "The agency must look after the permit records.",
     pytest.param('The clerk must retain "Upon Approval of the Permit".', id="quoted-approval"),
     pytest.param('The clerk must retain "Following Expiration of the Permit".', id="quoted-expiration"),
+    pytest.param('The clerk must retain "At the Time of Inspection".', id="quoted-event-time"),
     pytest.param("The report must include a section on approval of the permit.", id="topical-on-approval"),
     pytest.param("The board must vote on approval of the permit.", id="complement-on-approval"),
 ])

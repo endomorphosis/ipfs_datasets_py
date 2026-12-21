@@ -51,6 +51,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
+    POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
     _opaque_quoted_view,
     _quoted_mask,
     _unrepresented_actor_coordination,
@@ -59,6 +60,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     punctuated_exception_head_spans,
     unresolved_duration_spans,
     unresolved_modal_disjunction_spans,
+    unresolved_postposed_temporal_period_spans,
 )
 from ipfs_datasets_py.utils.cid_utils import cid_for_bytes, cid_for_dag_json
 
@@ -318,10 +320,24 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
     modal_start = len(actor) + 1
     modal_end = modal_start + len(surfaces["modality"])
     action_start = modal_end + 1
+    predicate_end = action_start + len(predicate)
+    periods = unresolved_postposed_temporal_period_spans(sentence, ())
+    if periods is None:
+        raise _UnsupportedQualifierSurface(
+            "temporal", POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
+            message="The rendered rule exceeds the supported temporal scope analysis.",
+        )
+    for start, _ in periods:
+        if action_start <= start < predicate_end:
+            facet = "action" if start < action_start + len(action) else "object"
+            raise _UnsupportedQualifierSurface(
+                facet, POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
+                message="An operative temporal scope cannot be encoded as an opaque predicate.",
+            )
     field_spans = {
         "subject": (0, len(actor)),
         "modal": (modal_start, modal_end),
-        "action": (action_start, action_start + len(predicate)),
+        "action": (action_start, predicate_end),
     }
     if approval_requirement_span(sentence, field_spans, predicate) is not None:
         raise _UnsupportedQualifierSurface(
