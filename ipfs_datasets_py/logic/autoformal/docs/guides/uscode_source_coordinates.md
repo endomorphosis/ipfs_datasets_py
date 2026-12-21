@@ -2113,6 +2113,57 @@ reading. The division into inclusions, the meaning of membership,
 priority, applicability to other sections and any binding to a
 particular case require independent decisions.
 
+## Check a disposition with two alternatives
+
+In the proposed reading of this narrow construction, imposing a fine
+does not erase the limit on imprisonment. Write F for a fine under
+this title, J for imprisonment and B for the duration being within
+the named bound. The proposed content is
+
+```text
+(F or J) and ((not J) or B)
+```
+
+With both F and J true, this has exactly the truth value of B. In
+contrast, `F or (J and B)` would accept an excessive term whenever
+F was true. `USCode.Sanction.false_positive` supplies a counterexample
+for every cap. The duty concerns a disposition under the stated
+interpretation of the passive construction. `at_ideal` requires an
+effective provision, a covered case, the bearer and an ideal world.
+A court order or a present violation cannot be inferred from this
+proposal alone. Verify the reading and the case facts independently.
+
+From the pinned Lean package, run the two directions as follows.
+
+```sh
+printf '%s' 'Shall be fined under this title or imprisoned not more than five years, or both.' > blocks.bin
+lake env lean --run Tools/ReadSanctions.lean locate blocks.bin rows.tsv
+printf '%s' "$(cut -f5-7 rows.tsv)" > readings.tsv
+lake env lean --run Tools/ReadSanctions.lean render readings.tsv restored.txt
+cmp blocks.bin restored.txt
+```
+
+The example has one reading without a final LF. In a batch,
+separate input blocks by NUL and output rows by LF. Supply no trailing
+separator. Each row starts with its zero-based index and a status.
+`held` has no other fields. For `block` and `tail`, the next two fields
+are local start and exclusive end in UTF-8 bytes. Keep those fields
+and their block identifiers separately. Send only fields 5 through 7
+to the inverse. They contain a capital-initial flag, a number-in-words
+flag and the controlled reading. Reconstruction requires the right
+duration, unit, modality, subject, alternatives, scope and exception
+to the limit when imprisonment is absent. Years, months and days keep
+separate measurements. A year and a day has its own comparison.
+
+The [119-102](https://uscode.house.gov/download/119-102.html) Title 18
+run selected 755 of 11,381 normalized blocks by case-insensitive
+occurrence of “shall be fined”. Of these, 75 whole blocks and 283 tails
+matched. The remaining 397 were held. The 358 spans in 321 sections
+gave 16 distinct controlled sentences and 36 distinct source spellings.
+The second project recovered all 28,382 selected bytes. This is a
+check on a restricted construction. Retain preceding text and any
+linked offense, applicability or penalty rules as open dependencies.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,
