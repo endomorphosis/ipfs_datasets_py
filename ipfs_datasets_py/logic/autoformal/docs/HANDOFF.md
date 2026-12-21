@@ -1,5 +1,15 @@
 # Current handoff
 
+### 2026-12-21 managed portable modal qualification and restart inputs
+
+A local Lean 4.34.1 run on the fictional package-relative fixture compiled ten original modules and reported 30 named declarations with empty axiom dependencies. It retained both the all-times source-definition premise and the pointwise modal congruence premise. The same validation parent ran the modal type probe and verified kernel definitional equality of the closed original and alias types. The physical observer recorded three distinct source occurrences. Both compiler trees were reaped and the validation lease was released. The run took 1175.379 seconds. The qualification digest is `cbd182d5c0babcc379208f1ec14b6b444618a83c3d656d8892a277d8752f06d3`. The conditional fixture results carry no statutory proof authority and both training and evaluation masks remain zero.
+
+The second checkout reopened the saved managed type with proof qualification pending. Full closure replay under the original-input read fence refused when the signed source history tried to reopen its artifacts Parquet. The refusal digest is `5ef4f7e328885d015b263f9766d6481a3cb0b5ce611c3969727c479c6585c4d8`. The three exact history bodies required by the current fixture were saved in a detached private archive and restored byte-for-byte into a fresh directory. The archive preserves the descriptor-bound historical names. Its digest is `435fd0b0473db4c110017474251bc392d5367fdcc50d1c2b3e8b3214102179cb`. Four controls refused member tampering, extra members, noncanonical archive tails, and a nonempty restore destination. Relocated closure with the history reattached remains unqualified.
+
+The same source pin passed 278 selected proof-cache cases and 88 masked retrieval cases. The fictional retrieval control kept a high-scoring unknown pair out of both the objective and the training-grid recall denominator while the reviewed negative still contributed. The 300 distinct source roles observed across the Native and local software qualifications match the published base `2806997f1b7d24109baed8955a35103c4070e855` byte-for-byte. The separate closure-attached theorem-body replay still has its recorded heartbeat refusal.
+
+The public package contains 21 verified Lean source and compiled-module pairs and their verification record. Both published files were downloaded anonymously and verified byte-for-byte. [Publicus package](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2f5f094af504477f08b610a8a486c65feee616e8/experiments/20261221-legalir-fictional-modal-original-67f92844-v1)
+
 ## Recover printed Code references in Lean
 
 [Read a printed reference](guides/uscode_source_coordinates.md#read-a-printed-reference-without-its-target)
