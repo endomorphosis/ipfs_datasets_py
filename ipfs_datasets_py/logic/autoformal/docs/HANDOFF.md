@@ -1,5 +1,11 @@
 # Current handoff
 
+### 2026-12-21 complete source carried across quoted qualifiers
+
+The built-in quoted LegalIR reconstruction scorer refuses rendering when consecutive atoms in one qualifier list carry the complete selected source as a literal single-space join. The single-atom refusal retains its original reason. Forward scoring retains the decoded candidate, and the exact structured prose and unrelated quoted controls still render and recompile. This check covers consecutive values in conditions, exceptions, or temporal qualifiers.
+
+Three fictional split-source controls rendered on the original. All 333 distinct tests in the corrected owning suite passed on the selected source roles. The local qualification digest is `b5839c8aaf44ea1183b5e3c70cc07341eb2b5a23c0ec832909a394be21511566`. Legal source correspondence and proof evidence remain separate qualifications.
+
 ## Lean library workspace
 
 The [whole-library audit](guides/uscode_source_coordinates.md#check-the-entire-lean-library-locally)

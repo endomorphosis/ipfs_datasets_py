@@ -2506,6 +2506,72 @@ def test_source_withheld_rendering_refuses_complete_source_inside_atom(
         assert not cycle["hidden_source_or_target_copying_ruled_out"]
 
 
+@pytest.mark.parametrize("facet", ("conditions", "exceptions", "temporal"))
+def test_source_withheld_quoted_rendering_refuses_complete_source_split_across_qualifiers(
+        bundle, actual_roundtrip_owner, monkeypatch, facet):
+    rows = bundle["corpus"]["rows"]
+    # Distinct quoted values and ordinary forward decoding remain available.
+    rows[1]["target"]["rules"][0][facet] = ["after notice", 'the label "File under seal"']
+    bundle["repin"]()
+    original = rows[0]["source_text"]
+    actor, action = original.split(" must ", 1)
+    copied = clone(rows[0]["target"])
+    copied["rules"][0][facet] = [actor + " must", action]
+    assert all(original not in fragment for fragment in copied["rules"][0][facet])
+    replace_candidate(bundle["report"]["rows"][0], copied)
+
+    owner = actual_roundtrip_owner
+    render = owner._render_quoted_predicted_ir
+    preview = render(copied, "fictional-split-source-control")
+    assert preview["status"] == "rendered"
+    inverse = owner._recompile_quoted_prose(preview["text"], "fictional-split-source-control")
+    assert inverse["status"] == "recompiled"
+    assert " ".join(inverse["candidate_ir"]["rules"][0][facet]) == original
+    calls = []
+
+    def observe_rendering(predicted, request):
+        calls.append(clone(predicted))
+        return render(predicted, request)
+
+    monkeypatch.setattr(owner, "_render_quoted_predicted_ir", observe_rendering)
+    forward = _score_actual_roundtrip(owner, bundle)
+    assert forward["rows"][0]["outcome"] == "decoded" and not calls
+    result = _score_actual_roundtrip(owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True)
+    refused, eligible = result["rows"]
+    assert refused["outcome"] == "decoded"
+    assert refused["candidate_ir_sha256"] == forward["rows"][0]["candidate_ir_sha256"] == digest(copied)
+    assert refused["rendering"]["status"] == "refused"
+    assert refused["rendering"]["reason"] == "complete_original_source_across_predicted_qualifiers"
+    assert refused["rendering"]["text"] is None
+    assert refused["recompilation"]["status"] == "unavailable"
+    assert calls == [rows[1]["target"]]
+    assert eligible["rendering"]["status"] == "rendered", eligible["rendering"]
+    assert eligible["recompilation"]["output_ir"] == rows[1]["target"]
+    assert result["counts"]["attempted"] == result["counts"]["decoded"] == 2
+    assert result["counts"]["rendering_refused"] == 1
+    assert result["valid_evaluation"] and not result["operational_complete"]
+    assert result["prose_recompilation"]["callback_calls"] == 1
+
+
+def test_source_withheld_quoted_rendering_preserves_exact_structured_prose(
+        bundle, actual_roundtrip_owner):
+    row = bundle["corpus"]["rows"][0]
+    row["target"]["rules"][0]["conditions"] = ["the notice was posted", "the record is complete"]
+    row["source_text"] = ('Norm: "registrar" must "approve" "notice". '
+                          'Conditions: "the notice was posted"; "the record is complete".')
+    row["source_sha256"] = hashlib.sha256(row["source_text"].encode("utf-8")).hexdigest()
+    bundle["repin"]()
+
+    result = _score_actual_roundtrip(actual_roundtrip_owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True)
+    rendered = result["rows"][0]
+    assert result["operational_complete"], [value["rendering"] for value in result["rows"]]
+    assert rendered["rendering"]["text"] == row["source_text"]
+    assert rendered["rendering"]["exact_original_utf8"]
+    assert rendered["recompilation"]["output_ir"] == row["target"]
+
+
 def test_rendering_collision_and_quoted_prose_preserve_complete_literal_slots(bundle, actual_roundtrip_owner):
     rows = bundle["corpus"]["rows"]
     for row, (action, object_) in zip(rows, (("file_notice", "with_board"), ("file", "notice_with_board")), strict=True):
