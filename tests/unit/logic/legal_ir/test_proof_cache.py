@@ -6771,3 +6771,92 @@ def test_legacy_restore_keeps_optional_empty_fields(fields):
         wire.pop(key, None)
     wire.update(fields)
     assert LegalProofRecord.from_dict(wire).to_dict() == record.to_dict()
+
+
+@pytest.mark.parametrize(
+    ("replace_with_candidate", "selector"),
+    [
+        pytest.param(True, "enum", id="candidate-after-theorem-enum"),
+        pytest.param(True, "string", id="candidate-after-theorem-string"),
+        pytest.param(False, "enum", id="equally-authoritative-replacement"),
+        pytest.param(True, None, id="unfiltered-candidate-replacement"),
+    ],
+)
+def test_shadow_lookup_checks_authority_of_returned_row(monkeypatch, replace_with_candidate, selector):
+    import time
+
+    from ipfs_datasets_py.logic.backends.results import (
+        CandidateResult,
+        ResultAuthority as StoredAuthority,
+        ResultStatus as StoredStatus,
+    )
+    from ipfs_datasets_py.logic.common.duckdb_proof_store import UnifiedProofEntry
+    from ipfs_datasets_py.logic.common.proof_cache import (
+        ProofShadowTrustError,
+        UnifiedProofShadowRepository,
+    )
+
+    store, fixture, reasons, _ = _cache_ceiling_fixture("unified", "max_trust_level")
+    now = time.time()
+    original = replace(fixture, created_at=now - 1, entry_digest="")
+    assert original.result_authority is StoredAuthority.THEOREM
+    if replace_with_candidate:
+        replacement = UnifiedProofEntry.from_typed_result(
+            original.key,
+            CandidateResult(
+                result_id="review:replacement-pending",
+                backend_id=original.key.backend_id,
+                backend_version=original.key.backend_version,
+                authority=StoredAuthority.CANDIDATE,
+                status=StoredStatus.UNKNOWN,
+                reason="Independent recheck pending.",
+            ),
+            created_at=now,
+        )
+    else:
+        replacement = replace(
+            original, diagnostics=(*original.diagnostics, "Second verified receipt observation."),
+            created_at=now, entry_digest="",
+        )
+    assert original.entry_digest != replacement.entry_digest
+    assert store.put(original).usable
+    shadow = UnifiedProofShadowRepository(store=store)
+    unpatched_lookup = store.lookup
+    first_observation = []
+
+    def publish_next_row_after_lookup(key, **options):
+        observed = unpatched_lookup(key, **options)
+        if not first_observation:
+            assert key == original.key
+            assert observed.usable and observed.entry is not None
+            assert observed.entry.result_authority is StoredAuthority.THEOREM
+            first_observation.append(observed)
+            assert store.put(replacement).usable
+        return observed
+
+    monkeypatch.setattr(store, "lookup", publish_next_row_after_lookup)
+    required = (
+        StoredAuthority.THEOREM if selector == "enum" else
+        StoredAuthority.THEOREM.value if selector == "string" else None
+    )
+    rejects = replace_with_candidate and required is not None
+    if rejects:
+        with pytest.raises(ProofShadowTrustError, match="authority_mismatch"):
+            shadow.lookup("legal_ir", original.key, require_result_authority=required)
+        after = unpatched_lookup(original.key, require_result_authority=required)
+        assert not after.usable and after.reason is reasons.AUTHORITY_MISMATCH
+    else:
+        observed = shadow.lookup("legal_ir", original.key, require_result_authority=required)
+        assert observed.to_dict() == replacement.to_dict()
+    assert len(first_observation) == 1
+    assert store.get(original.key).to_dict() == replacement.to_dict()
+    receipt, = shadow.differential_receipts("legal_ir")
+    assert receipt.key_digest == original.key.digest
+    assert receipt.store_entry_digest == replacement.entry_digest
+    assert receipt.present_in_store
+    assert receipt.reason == ("trust_mismatch:authority_mismatch" if rejects else "hit")
+    assert receipt.digests_match is (not rejects)
+    access = shadow.access_statistics(original.key)
+    assert access["hits"] == (0 if rejects else 1)
+    assert access["rejections"] == (1 if rejects else 0)
+    assert shadow.stats()["trust_rejections"] == (1 if rejects else 0)

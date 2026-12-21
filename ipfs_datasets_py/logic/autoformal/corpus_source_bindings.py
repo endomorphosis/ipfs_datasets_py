@@ -836,8 +836,13 @@ def _require_operative_source_region(choice, occurrence, catalog, version_info, 
 
         version = version_info['version']
         view = version['extracted_view']
-        if view['extraction_profile'] == 'olrc-uslm-character-data/v1':
-            if view['normalization_profile'] != 'identity/v1':
+        media_type = version['raw_artifact']['media_type']
+        extraction_profile = view['extraction_profile']
+        normalization_profile = view['normalization_profile']
+        if extraction_profile == 'olrc-uslm-character-data/v1':
+            if media_type != 'application/xml':
+                _fail('OLRC USLM character data requires the application/xml media type')
+            if normalization_profile != 'identity/v1':
                 _fail('OLRC USLM character data requires the identity normalization profile')
             if version_cid not in olrc_documentary:
                 olrc_documentary[version_cid] = _replay_olrc_documentary_characters(
@@ -845,10 +850,13 @@ def _require_operative_source_region(choice, occurrence, catalog, version_info, 
             if olrc_documentary[version_cid].find(b'\x01', occurrence['start_char'], occurrence['end_char']) != -1:
                 _fail('declared operative source role conflicts with replayed USLM body')
             return
-        if (version['raw_artifact']['media_type'] != 'text/html'
-                or view['extraction_profile'] not in (views.PARSER_PROFILE, views.DOCUMENT_SCHEMA)
-                or view['normalization_profile'] != views.NORMALIZATION_PROFILE):
+        # The original source replay already checked raw/view equality for
+        # literal text. A derived view needs its supported documentary replay.
+        if media_type == 'text/plain' and extraction_profile == normalization_profile == 'identity/v1':
             return
+        if (media_type != 'text/html' or extraction_profile not in (views.PARSER_PROFILE, views.DOCUMENT_SCHEMA)
+                or normalization_profile != views.NORMALIZATION_PROFILE):
+            _fail('operative source role requires supported markup extraction or literal plain text')
         if version_cid not in direct_blocks:
             direct_blocks[version_cid] = views._replay_normalized_markup_blocks(
                 version_info['raw_bytes'], expected_extracted_text=version_info['text'])

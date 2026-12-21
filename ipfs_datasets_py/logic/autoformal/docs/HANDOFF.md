@@ -18917,3 +18917,11 @@ Leading clauses such as "As soon as the clerk signs the report" and "Once every 
 A Hammer reconstruction must carry an attached positive verifier verdict before the router or its projections credit it as kernel-verified. An injected reconstruction summary without a verdict cannot support that trust claim. Historical result objects remain readable. The default router can still retain an unverified backend candidate for later verification.
 
 The local baseline reproduced 13 timing failures and five verifier-evidence failures. All 2,489 distinct compiler, round-trip, modal, Hammer and proof feedback cases passed on the qualified file set. These are software tests. The verifier fixtures do not establish native Lean execution or approve statutory meaning.
+
+### Verify the returned proof row and replay operative document extraction
+
+The proof cache now checks the authority of the row it actually returns. A candidate row that replaces a theorem during lookup cannot satisfy a theorem-only request. Requests that allow candidates retain their existing scope.
+
+A direct statutory binding must replay the supported extraction for the declared source media. HTML and United States Legislative Markup material therefore retain their operative-region checks even if a caller supplies an unrecognized extraction profile. Both the aligned-source and worksheet routes refuse substituted editorial or notes material. Exact literal plain-text bindings still use the existing raw-to-view identity check.
+
+The current baseline reproduced two proof-cache false acceptances and four documentary bypasses. All 1,006 distinct local proof-cache, verifier-loader and operative-source tests passed. These software cases establish neither a new native Lean qualification nor substantive review of the Title 10 pilot.

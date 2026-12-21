@@ -1910,7 +1910,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the restored proof address and collection type checks: e7f0543fd6c3cbc111c022b612dad01e9c575d04d9074564213fbce00fdcba1d
 # Before the persisted proof index interface controls: ab2f93531416ca807e934925be38238ba87d703a9c998c5e51fba57b82316bdf
 # Before the bound Lean result diagnostics controls: b5d92dc7dfa471142feb1a8c5636bcaaf7e796c65fda05ad170d12c0d10cc4a0
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "78836835ba6faca5c4e1e1867c9346805755003e0278c0b89f0149b7b3632780"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "d3dc13ce0fffcad7b3377632a993ec4875436f8f34406d1115a8dab641d94a35"
 
 
 def _load_native_proof_cache_fixture_owner():

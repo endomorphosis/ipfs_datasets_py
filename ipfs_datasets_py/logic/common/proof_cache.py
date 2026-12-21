@@ -2326,7 +2326,6 @@ class UnifiedProofShadowRepository:
         from .duckdb_proof_store import (  # noqa: PLC0415
             DuckDBProofStore,
             DuckDBProofStoreAuthorityError,
-            ProofTrustLevel,
             UnifiedProofKey,
         )
 
@@ -2338,6 +2337,7 @@ class UnifiedProofShadowRepository:
             self.assert_compatible_identities(key, expected_key)
 
         from ..backends.cache_protocol import CacheLookupReason  # noqa: PLC0415
+        from ..backends.results import ResultAuthority  # noqa: PLC0415
 
         with self._lock:
             self._stats["lookups"] += 1
@@ -2484,25 +2484,29 @@ class UnifiedProofShadowRepository:
                 )
                 return None
 
-            if max_trust_level is not None:
-                try:
+            try:
+                if max_trust_level is not None:
                     entry.require_trust_at_most(max_trust_level)
-                except DuckDBProofStoreAuthorityError as error:
-                    self._stats["trust_rejections"] += 1
-                    self._record_access_locked(key.digest, rejection=True)
-                    self._emit_receipt_locked(
-                        backend=parsed,
-                        operation="lookup",
-                        key_digest=key.digest,
-                        legacy_entry_digest="",
-                        store_entry_digest=entry.entry_digest,
-                        digests_match=False,
-                        present_in_legacy=False,
-                        present_in_store=True,
-                        reason=f"trust_mismatch:{error}",
-                        envelope=entry.envelope,
-                    )
-                    raise ProofShadowTrustError(str(error)) from error
+                # A concurrent write can replace the row after the first lookup.
+                if (require_result_authority is not None
+                        and entry.result_authority is not ResultAuthority(require_result_authority)):
+                    raise DuckDBProofStoreAuthorityError(CacheLookupReason.AUTHORITY_MISMATCH.value)
+            except DuckDBProofStoreAuthorityError as error:
+                self._stats["trust_rejections"] += 1
+                self._record_access_locked(key.digest, rejection=True)
+                self._emit_receipt_locked(
+                    backend=parsed,
+                    operation="lookup",
+                    key_digest=key.digest,
+                    legacy_entry_digest="",
+                    store_entry_digest=entry.entry_digest,
+                    digests_match=False,
+                    present_in_legacy=False,
+                    present_in_store=True,
+                    reason=f"trust_mismatch:{error}",
+                    envelope=entry.envelope,
+                )
+                raise ProofShadowTrustError(str(error)) from error
 
             legacy_payload = self._legacy_payloads.get((parsed.value, key.digest))
             legacy_digest = (

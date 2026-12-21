@@ -3357,7 +3357,8 @@ def test_retained_type_qualification_evidence_requires_independent_meaning_evide
 @pytest.mark.parametrize("region", ["statute", "editorial_notes", "editorial_footnote", "statute_after_editorial",
                                      "section_heading", "statute_subheading",
                                      "heading_field_footnote", "heading_class_footnote", "statute_footnote",
-                                     "wrapped_source_credit", "wrapped_credit_footnote"])
+                                     "wrapped_source_credit", "wrapped_credit_footnote",
+                                     "editorial_unreplayed_profile"])
 def test_direct_official_bound_component_respects_original_markup_region(sibling, mixed_case, region, source_profile):
     from html import escape
 
@@ -3393,7 +3394,8 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
                 statute += footnote
             observed_region = "footnote"
         editorial_heading = '<!-- field-start:notes --><h4 class="note-head">Editorial Notes</h4>'
-        if section == "7214" and region in ("editorial_notes", "editorial_footnote"):
+        if section == "7214" and region in ("editorial_notes", "editorial_footnote",
+                                          "editorial_unreplayed_profile"):
             statute = "<p>A separate clause in the fictional statute.</p>"
             if region == "editorial_footnote":
                 paragraph = '<p class="footnote">' + escape(text) + '</p>'
@@ -3421,6 +3423,13 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
             view = views.prepare_official_document_view(raw, **descriptor)
             version, extracted = alignment._comparison_source_version(raw, view["descriptor"], view)
             assert version["extracted_view"]["extraction_profile"] == views.PARSER_PROFILE
+        if section == "7214" and region == "editorial_unreplayed_profile":
+            version = sources.build_source_version(
+                **{field: version[field] for field in ("source_id", "release_id", "edition", "provision_id")},
+                raw_bytes=raw, expected_raw_sha256=version["raw_artifact"]["sha256"],
+                extracted_text=extracted, expected_extracted_sha256=version["extracted_view"]["sha256"],
+                extraction_profile="fixture:unreplayed-markup/v1",
+                normalization_profile=views.NORMALIZATION_PROFILE, media_type="text/html")
         is_section_label = section == "7214" and region in ("section_heading", "heading_class_footnote")
         selected_block_text = f"§{section}. {text}" if is_section_label else text
         block, = [row for row in view["document"]["blocks"] if row["text"] == selected_block_text]
@@ -3458,7 +3467,10 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
     assert selected["binding_declaration_record"]["choice"]["declared_region_role"] == "operative_body"
     assert "document_observation_ref" not in selected["binding_declaration_record"]["choice"]
     heading_regions = ("section_heading", "heading_field_footnote", "heading_class_footnote")
-    if wrapped_credit:
+    if region == "editorial_unreplayed_profile":
+        with pytest.raises(ValueError, match="operative source role requires supported markup extraction"):
+            bindings.prepare_bound_norm_component_v2(**inputs)
+    elif wrapped_credit:
         with pytest.raises(ValueError, match="operative source role conflicts with replayed block region: source credit"):
             bindings.prepare_bound_norm_component_v2(**inputs)
     elif region in ("editorial_notes", "editorial_footnote", *heading_regions):
@@ -3471,7 +3483,8 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
         assert report["semantic_use_eligible"] is False
 
 
-@pytest.mark.parametrize("region", ["body", "notes", "heading", "status-marked", "mixed-scope", "wrong-view"])
+@pytest.mark.parametrize("region", ["body", "notes", "heading", "status-marked", "mixed-scope", "wrong-view",
+                                     "notes-unreplayed-profile", "body-wrong-media"])
 def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, region):
     from html import escape
     from xml.etree import ElementTree
@@ -3485,9 +3498,9 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
         identifier = f"/us/usc/t10/s{99001 + index}"
         text = unit["occurrence"]["span_text"]
         target = escape(text)
-        if index < 2 or region in ("body", "wrong-view"):
+        if index < 2 or region in ("body", "wrong-view", "body-wrong-media"):
             markup = f"<content>{target}</content><notes><note>Fictional commentary.</note></notes>"
-        elif region == "notes":
+        elif region in ("notes", "notes-unreplayed-profile"):
             markup = f"<content>Fictional statute.</content><notes><note>{target}</note></notes>"
         elif region == "heading":
             markup = f"<heading>{target}</heading><content>Fictional statute.</content>"
@@ -3506,11 +3519,14 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
         start = extracted.index(text)
         end = start + len(text)
         pins = {"expected_raw_sha256": fixture.sha(raw), "expected_extracted_sha256": fixture.sha(extracted.encode())}
+        extraction_profile = ("fixture:unreplayed-markup/v1" if index == 2 and region == "notes-unreplayed-profile"
+                              else "olrc-uslm-character-data/v1")
+        media_type = "text/html" if index == 2 and region == "body-wrong-media" else "application/xml"
         version = sources.build_source_version(
             source_id=f"fixture:olrc-uslm:{index}", release_id="olrc:us/pl/118/45",
             edition="OLRC release point us/pl/118/45", provision_id=identifier,
-            raw_bytes=raw, extracted_text=extracted, extraction_profile="olrc-uslm-character-data/v1",
-            normalization_profile="identity/v1", media_type="application/xml", **pins)
+            raw_bytes=raw, extracted_text=extracted, extraction_profile=extraction_profile,
+            normalization_profile="identity/v1", media_type=media_type, **pins)
         occurrence = sources.build_source_occurrence(version, extracted_text=extracted,
             start_char=start, end_char=end, start_utf8=len(extracted[:start].encode()),
             end_utf8=len(extracted[:end].encode()), **pins)
@@ -3528,6 +3544,11 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
     if region == "body":
         bound = bindings.prepare_bound_norm_component_v2(**inputs)
         assert len(bound["context_bindings"]) == 3 and bound["semantic_use_eligible"] is False
+    elif region in ("notes-unreplayed-profile", "body-wrong-media"):
+        message = ("operative source role requires supported markup extraction" if region == "notes-unreplayed-profile"
+                   else "OLRC USLM character data requires the application/xml media type")
+        with pytest.raises(ValueError, match=message):
+            bindings.prepare_bound_norm_component_v2(**inputs)
     else:
         message = ("USLM character data differs from selected source view" if region == "wrong-view"
                    else "operative source role conflicts with replayed USLM body")
