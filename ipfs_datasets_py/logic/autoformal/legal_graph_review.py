@@ -421,6 +421,8 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
     evaluation = _time(at_time_utc)
     current = dependencies.invalidate_dependencies(manifest, expected_manifest_sha256=expected_manifest_sha256,
         observed_artifact_sha256s=observed_artifact_sha256s, observed_pins=observed_pins)
+    observed = current["observed_artifact_sha256s"]
+    stale = set(current["stale_artifact_ids"])
     require(type(evidence_artifacts) is dict and len(evidence_artifacts) <= MAX_EVIDENCE,
             "bounded independent evidence bodies required")
     # Only exact immutable byte strings and string keys pass the checks below.
@@ -479,7 +481,14 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
         for obligation in obligations:
             if obligation["disposition"] == "open" or not obligation["evidence_refs"]: closure_reasons.append("context_obligation_unresolved")
             for ref in obligation["evidence_refs"]:
-                if evidence_digests.get(ref["artifact_id"]) != ref["sha256"]: closure_reasons.append("context_evidence_missing_or_changed")
+                artifact_id = ref["artifact_id"]
+                if evidence_digests.get(artifact_id) != ref["sha256"]:
+                    closure_reasons.append("context_evidence_missing_or_changed")
+                # A signed obligation can select a manifest artifact outside the graph's
+                # forward closure. Its retained bytes alone do not establish currentness.
+                if (domain.require_current_evidence_digests and artifact_id in observed
+                        and (artifact_id in stale or observed[artifact_id] != ref["sha256"])):
+                    closure_reasons.append("context_evidence_dependency_not_current")
         status = "authenticated" if not reasons else "pending" if reasons == ["signature_backend_unavailable"] else "rejected"
         rows.append({"review_id": review["review_id"], "review_sha256": digest(review), "principal_id": review["principal_id"],
             "key_id": review["key_id"], "role": review["role"], "status": status, "signature_status": signature,
@@ -502,9 +511,8 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
     if not any(left["signed_context_declaration_complete"] and right["signed_context_declaration_complete"] for left, right in pairs):
         blockers.append("authenticated_complete_context_declarations_missing")
     required = set(subject["required_dependency_ids"])
-    observed = current["observed_artifact_sha256s"]
     # Domains that share evidence and dependency identities must agree on their bytes.
-    if (required.intersection(current["stale_artifact_ids"]) or not required <= observed.keys()
+    if (required.intersection(stale) or not required <= observed.keys()
             or (domain.require_current_evidence_digests
                 and any(evidence_digests[key] != observed[key] for key in required & evidence_digests.keys()))):
         blockers.append("required_dependency_closure_not_current")

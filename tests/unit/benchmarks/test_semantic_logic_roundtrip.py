@@ -299,13 +299,43 @@ def test_oracle_reverse_coverage_does_not_count_as_source_coverage(
     assert oracle_summary["oracle_l1_case_count"] == 2
     assert oracle_summary["oracle_reverse_coverage_count"] == 1
     assert oracle_summary["oracle_reverse_coverage_rate"] == pytest.approx(1 / 3)
+    assert oracle_summary["mean_forward_semantic_score"] is None
+    assert oracle_summary["conditional_mean_forward_semantic_score"] is None
+    assert oracle_summary["mean_forward_semantic_loss"] is None
+    assert all(value is None for value in oracle_summary["mean_facet_accuracy"]["forward_vs_gold"].values())
     assert oracle_summary["mean_cycle_semantic_score"] == pytest.approx(1 / 3)
+    assert oracle_summary["mean_end_to_end_semantic_score"] == pytest.approx(1 / 3)
+    assert source_summary["mean_forward_semantic_score"] == pytest.approx(1 / 3)
     assert source_summary["forward_semantic_coverage_count"] == 1
     assert source_summary["full_roundtrip_coverage_count"] == 1
     assert source_summary["oracle_reverse_coverage_count"] == 0
     markdown = Path(outputs["summary_path"]).read_text(encoding="utf-8")
-    assert f"| {oracle_arm} | 2/3 | 0/3 | 0/3 | 1/3 |" in markdown
+    assert f"| {oracle_arm} | 2/3 | 0/3 | 0/3 | 1/3 | n/a | 0.333 | 0.333 |" in markdown
     assert "| leanstral_direct | 1/3 | 1/3 | 1/3 | 0/3 |" in markdown
+
+
+def test_saved_oracle_comparison_cannot_credit_a_source_forward_arm() -> None:
+    gold = _case()["gold_ir"]
+    empty = {"rules": []}
+    scored = {"status": "success", "l1": empty, "forward_vs_gold": benchmark.compare_semantic_ir(gold, empty)}
+    oracle = {
+        "status": "success", "oracle_l1": True, "l1": gold, "l2": gold,
+        "forward_vs_gold": benchmark.compare_semantic_ir(gold, gold),
+        "cycle_l1_vs_l2": benchmark.compare_semantic_ir(gold, gold),
+        "end_to_end_vs_gold": benchmark.compare_semantic_ir(gold, gold),
+    }
+    summary = benchmark.summarize_cases([
+        {"arms": {"source": scored}},
+        {"arms": {"source": oracle}},
+        {"arms": {"source": {"status": "failed"}}},
+    ])["source"]
+
+    assert summary["case_count"] == 3
+    assert summary["mean_forward_semantic_score"] == 0.0
+    assert summary["conditional_mean_forward_semantic_score"] == 0.0
+    assert summary["mean_forward_semantic_loss"] == 1.0
+    assert all(value == 0.0 for value in summary["mean_facet_accuracy"]["forward_vs_gold"].values())
+    assert summary["mean_cycle_semantic_score"] == pytest.approx(1 / 3)
 
 
 @pytest.mark.parametrize("arm_id", ["typed_deontic", "symai_forward"])

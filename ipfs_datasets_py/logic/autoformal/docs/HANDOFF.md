@@ -1,5 +1,23 @@
 # Current handoff
 
+### Recheck signed context evidence and separate oracle directions
+
+A signed graph review now rechecks every cited context artifact that is
+also declared in its dependency manifest. A cited artifact can sit outside
+the graph's forward dependency closure. Its current digest and transitive
+dependency state still matter when the review relies on it. Four fictional
+regressions covered changed, unavailable, transitively stale and conflicting
+evidence. The 181 local graph and dependency tests passed. Signed standalone
+rationales retain their existing byte checks. This change supplies no legal
+authority or downstream admission.
+
+The semantic round-trip benchmark now leaves source-forward scores
+unavailable for reverse-only oracle arms. An oracle row in a source-forward
+arm stays in the scheduled denominator without receiving forward credit.
+Existing reverse scores and measured proof and cost observations remain
+available. All 70 local benchmark tests passed, including three reproduced
+score regressions.
+
 ### V5 decoder source revision checks across staging
 
 V5 decoder preparation now preserves an explicitly required current source

@@ -224,6 +224,48 @@ def test_unrelated_stale_artifact_does_not_block_the_selected_declared_closure(c
     assert assess(case)["review_prerequisites_satisfied_under_selected_trust"] is True
 
 
+@pytest.mark.parametrize("state", ["current", "changed", "unavailable", "dependency_changed", "different_body"])
+def test_signed_context_evidence_rechecks_named_manifest_artifact(case, state):
+    evidence_id = "fixture:independent"
+    prior = b"Fictional context evidence in the declared manifest."
+    observed_sha256 = hashlib.sha256(prior).hexdigest()
+    artifacts = deepcopy(case["manifest"]["artifacts"])
+    item = next(row for row in artifacts if row["artifact_id"] == evidence_id)
+    item["artifact_sha256"] = observed_sha256
+    item["dependency_pins"]["definition"] = [{"key": "fixture:review-context-source", "sha256": "1" * 64}]
+    manifest = dependencies.build_dependency_manifest(artifacts, case["manifest"]["edges"],
+        expected_artifact_ids=case["manifest"]["expected_artifact_ids"])
+    case["manifest"] = manifest
+    case["builder"]["expected_manifest_sha256"] = manifest["manifest_sha256"]
+    case["subject"] = review.build_review_subject(case["graph"], case["packet"], manifest, **case["builder"])
+    assert evidence_id not in case["subject"]["required_dependency_ids"]
+
+    case["observed_artifacts"][evidence_id] = {
+        "changed": "2" * 64, "unavailable": None,
+    }.get(state, observed_sha256)
+    case["observed_pins"]["definition"]["fixture:review-context-source"] = (
+        "3" * 64 if state == "dependency_changed" else "1" * 64
+    )
+    case["evidence"][evidence_id] = b"A different fictional context body." if state == "different_body" else prior
+    signed_sha256 = hashlib.sha256(case["evidence"][evidence_id]).hexdigest()
+    for claim in case["reviews"]:
+        claim["subject"] = deepcopy(case["subject"])
+        claim["context_closure"]["obligations"][0]["evidence_refs"] = [
+            {"artifact_id": evidence_id, "sha256": signed_sha256}
+        ]
+    case["registry"]["mode"] = case["policy"]["mode"] = "external_pinned_trust"
+    refresh(case)
+
+    result = assess(case)
+    assert result["authenticated_evidence_count"] == 2
+    ready = state == "current"
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is ready
+    assert all(row["signed_context_declaration_complete"] is ready for row in result["reviews"])
+    assert all(("context_evidence_dependency_not_current" in row["context_blockers"]) is not ready
+               for row in result["reviews"])
+    assert result["accepted_view_eligible"] is result["admitted"] is False
+
+
 @pytest.mark.parametrize("supplied", ["omitted", "matching", "contradictory", "unrelated"])
 def test_required_dependency_body_agrees_with_current_digest_observation(case, supplied):
     current_body = b"Fictional authority, selected version."

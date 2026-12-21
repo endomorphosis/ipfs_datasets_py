@@ -2394,7 +2394,9 @@ def _saved_lean_rule_identity(record: Mapping[str, Any]) -> tuple[bool, bool]:
     return True, identity
 
 
-def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _aggregate_standard_arm(
+    records: Sequence[Mapping[str, Any]], *, source_forward_supported: bool = True,
+) -> dict[str, Any]:
     successful = [record for record in records if record.get("status") == "success"]
     forward_observed = [
         record for record in records
@@ -2414,6 +2416,9 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         and bool(record["l2"].get("rules"))
     ]
     forward_count = sum(record.get("oracle_l1") is not True for record in l1_covered)
+    source_forward_observed = [
+        record for record in forward_observed if record.get("oracle_l1") is not True
+    ] if source_forward_supported else []
     oracle_reverse_count = sum(record.get("oracle_l1") is True for record in l1_and_l2_covered)
     roundtrip_count = len(l1_and_l2_covered) - oracle_reverse_count
     lean_observations = [_saved_lean_rule_identity(record) for record in successful]
@@ -2446,11 +2451,13 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         return round(sum(found) / len(found), 9) if found else None
 
     def all_case_mean(path: tuple[str, ...], *, missing_value: float) -> float | None:
-        if not records:
+        is_forward = path[0] == "forward_vs_gold"
+        if not records or (is_forward and not source_forward_supported):
             return None
         values: list[float] = []
         for record in records:
-            value: Any = record
+            # A saved oracle self-comparison supplies no source-forward score.
+            value: Any = None if is_forward and record.get("oracle_l1") is True else record
             for key in path:
                 value = value.get(key) if isinstance(value, Mapping) else None
             if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -2505,7 +2512,7 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
             ("end_to_end_vs_gold", "semantic_loss"), missing_value=1.0
         ),
         "conditional_mean_forward_semantic_score": conditional_mean(
-            forward_observed, ("forward_vs_gold", "semantic_score")
+            source_forward_observed, ("forward_vs_gold", "semantic_score")
         ),
         "conditional_mean_cycle_semantic_score": conditional_mean(
             successful, ("cycle_l1_vs_l2", "semantic_score")
@@ -2567,7 +2574,10 @@ def summarize_cases(cases: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "timing_scope": "adapter_wall_time_on_executed_cases",
             }
         else:
-            result[arm_id] = _aggregate_standard_arm(records)
+            result[arm_id] = _aggregate_standard_arm(
+                records,
+                source_forward_supported=arm_id not in {"leanstral_oracle_reverse", "symai_oracle_reverse"},
+            )
     return result
 
 
@@ -2589,7 +2599,7 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
             "The scores average comparisons over all cases, with zero for "
             "missing comparisons. Source coverage uses L1 translated from "
             "the source. Oracle reverse coverage uses supplied gold L1 and a "
-            "nonempty L2."
+            "nonempty L2. Source-forward scores are unavailable for oracle reverse arms."
         ),
         "",
         (
