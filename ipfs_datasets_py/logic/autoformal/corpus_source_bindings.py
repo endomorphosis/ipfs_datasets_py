@@ -827,13 +827,13 @@ def _replay_olrc_documentary_characters(raw, text):
     return excluded
 
 
-def _require_operative_source_region(choice, occurrence, catalog, version_info, direct_blocks, olrc_documentary):
+def _require_operative_source_region(choice, occurrence, catalog, version_info, markup_regions, olrc_documentary):
     """Reject nonoperative blocks observed in the exact selected coordinate view."""
+    from . import legal_official_document_views as views
+
     document = choice.get('document_observation_ref')
     version_cid = occurrence['source_version_cid']
     if document is None:
-        from . import legal_official_document_views as views
-
         version = version_info['version']
         view = version['extracted_view']
         media_type = version['raw_artifact']['media_type']
@@ -857,16 +857,18 @@ def _require_operative_source_region(choice, occurrence, catalog, version_info, 
         if (media_type != 'text/html' or extraction_profile not in (views.PARSER_PROFILE, views.DOCUMENT_SCHEMA)
                 or normalization_profile != views.NORMALIZATION_PROFILE):
             _fail('operative source role requires supported markup extraction or literal plain text')
-        if version_cid not in direct_blocks:
-            direct_blocks[version_cid] = views._replay_normalized_markup_blocks(
-                version_info['raw_bytes'], expected_extracted_text=version_info['text'])
-        blocks = direct_blocks[version_cid]
     else:
         observed_document = _selected(document, catalog, 'document observation')
         # Block ancestry uses normalized coordinates. Rendered fragments
         # have independent coordinates with no proven region equivalence.
         if version_cid != observed_document['related_records']['normalized_source_version_cid']:
             _fail('operative source role requires the replayed normalized document regions')
+    if version_cid not in markup_regions:
+        markup_regions[version_cid] = views._replay_normalized_markup_blocks(
+            version_info['raw_bytes'], expected_extracted_text=version_info['text'])
+    replayed_blocks, source_credit_ranges = markup_regions[version_cid]
+    blocks = replayed_blocks
+    if document is not None:
         blocks = (record['observations'] for record in catalog['records'].values()
                   if record['schema'] == alignment.OBSERVATION_SCHEMA and record['kind'] == 'block'
                   and record['source_version_cid'] == version_cid
@@ -877,6 +879,9 @@ def _require_operative_source_region(choice, occurrence, catalog, version_info, 
             if region is not None:
                 _fail('declared operative source role conflicts with replayed block region: '
                       + region.replace('_', ' '))
+    if any(start < occurrence['end_char'] and occurrence['start_char'] < end
+           for start, end in source_credit_ranges):
+        _fail('declared operative source role conflicts with replayed block region: source credit')
 
 
 def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
@@ -965,7 +970,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 _fail('conflicting complete component source record identity')
             component_records[cid] = record
     context_bindings = []
-    direct_blocks = {}
+    markup_regions = {}
     olrc_documentary = {}
     unit_occurrences = {unit['unit_id']: unit['occurrence']['record_cid'] for unit in units}
     for link, unit, prepared_unit in zip(links, units, prepared['units'], strict=True):
@@ -997,7 +1002,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 or context['instrument_id'] != choice['applicability']['instrument_id']
                 or context['governing_edition'] != unit['source_version']['edition']):
             _fail('explicit applicability context, edition or declared civil legal date differs')
-        _require_operative_source_region(choice, unit['occurrence'], catalog, info, direct_blocks, olrc_documentary)
+        _require_operative_source_region(choice, unit['occurrence'], catalog, info, markup_regions, olrc_documentary)
         known = admission.validate_complete_norm_known_input_v1(
             known_source_binding={'source_version_cid': unit['source_version']['record_cid'],
                 'occurrence_cid': unit['occurrence']['record_cid'],

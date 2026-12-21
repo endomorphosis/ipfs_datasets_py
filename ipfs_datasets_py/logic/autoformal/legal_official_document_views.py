@@ -88,7 +88,7 @@ def _normal(text):
 
 
 class _Markup(HTMLParser):
-    def __init__(self, limits):
+    def __init__(self, limits, *, observe_source_credit=False):
         super().__init__(convert_charrefs=True)
         self.limits = limits
         self.stack = []
@@ -103,6 +103,8 @@ class _Markup(HTMLParser):
         self.note_group = None
         self.title_parts = []
         self.root_children = 0
+        self.source_credit_ranges = [] if observe_source_credit else None
+        self._source_credit_parts = set()
 
     def _body(self):
         return any(node["tag"] == "body" for node in self.stack)
@@ -144,6 +146,33 @@ class _Markup(HTMLParser):
         if self.fields: return "other_declared_field"
         return "metadata_header" if not self.seen_section else "unclassified_body_text"
 
+    def _record_source_credit_ranges(self, normalized):
+        """Project marked inline text onto the existing block coordinates."""
+        position = self.char_position
+        separator = False
+        credit_start = credit_end = None
+        for index, part in enumerate(self.parts):
+            for run in re.finditer(r"\s+|\S+", part):
+                if part[run.start()].isspace():
+                    separator = position > self.char_position
+                    continue
+                if separator:
+                    position += 1
+                    separator = False
+                end = position + run.end() - run.start()
+                if index in self._source_credit_parts:
+                    if credit_start is None:
+                        credit_start = position
+                    credit_end = end
+                elif credit_start is not None:
+                    self.source_credit_ranges.append((credit_start, credit_end))
+                    credit_start = credit_end = None
+                position = end
+        if credit_start is not None:
+            self.source_credit_ranges.append((credit_start, credit_end))
+        _need(position == self.char_position + len(normalized),
+              "source-credit coordinates differ from the normalized markup block")
+
     def _flush(self):
         if self.current is not None:
             verbatim = "".join(self.parts)
@@ -158,6 +187,8 @@ class _Markup(HTMLParser):
                 width = len(text.encode("utf-8"))
                 if self.blocks:
                     self.char_position += 1; self.byte_position += 1
+                if self._source_credit_parts:
+                    self._record_source_credit_ranges(text)
                 block = {**current, "block_index": len(self.blocks), "verbatim_text": verbatim,
                     "text": text, "text_sha256": hashlib.sha256(text.encode()).hexdigest(),
                     "char_start": self.char_position, "char_end": self.char_position + len(text),
@@ -171,6 +202,7 @@ class _Markup(HTMLParser):
                     self.seen_section = True
         self.current = None
         self.parts = []
+        self._source_credit_parts.clear()
         self.part_bytes = 0
 
     def handle_starttag(self, tag, attrs):
@@ -245,6 +277,8 @@ class _Markup(HTMLParser):
                     "heading" if re.fullmatch(r"h[1-6]", tag) else "paragraph" if tag == "p" else "text_block"}
         self.part_bytes += size
         _need(self.part_bytes <= self.limits["max_block_bytes"], "complete block text byte bound exceeded")
+        if self.source_credit_ranges is not None and any("source-credit" in node["classes"] for node in self.stack):
+            self._source_credit_parts.add(len(self.parts))
         self.parts.append(data)
 
     def handle_comment(self, data):
@@ -283,13 +317,13 @@ class _Markup(HTMLParser):
         _profile(not self.stack and not self.fields and self.heads == self.bodies == 1, "complete balanced HTML and field population required")
 
 
-def _parse_markup(raw, limits):
+def _parse_markup(raw, limits, *, observe_source_credit=False):
     try:
         decoded = contexts._decode_source_html(raw)
     except ValueError as error:
         raise UnsupportedDocumentMarkup("shared strict source HTML decoding profile refused: " + str(error)) from error
     _profile("\x00" not in decoded, "NUL is outside the admitted HTML profile")
-    parser = _Markup(limits)
+    parser = _Markup(limits, observe_source_credit=observe_source_credit)
     parser.feed(decoded)
     parser.finish()
     return parser
@@ -298,12 +332,13 @@ def _parse_markup(raw, limits):
 def _replay_normalized_markup_blocks(raw, *, expected_extracted_text):
     """Observe regions against already bound bytes and their exact normalized view."""
     _need(type(raw) is bytes and 0 < len(raw) <= custody.MAX_HTML_BYTES, "complete bounded raw markup required")
-    blocks = _parse_markup(raw, _limits(None)).blocks
+    parser = _parse_markup(raw, _limits(None), observe_source_credit=True)
+    blocks = parser.blocks
     _need(type(expected_extracted_text) is str
           and "\n".join(block["text"] for block in blocks) == expected_extracted_text,
           "replayed official markup differs from the declared normalized source view")
     fields = ("region_kind", "field_regions", "classes", "note_group_observation", "char_start", "char_end")
-    return [{key: block[key] for key in fields} for block in blocks]
+    return [{key: block[key] for key in fields} for block in blocks], parser.source_credit_ranges
 
 
 def _extract(raw, descriptor, limits):

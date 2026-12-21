@@ -878,9 +878,12 @@ def _proof_selection_block_reason(
     if current_targets.get(obligation_id) is not target:
         return "proof_feedback_current_target_mismatch"
 
+    def overlaps_protected_source():
+        return (training_sample is not None and bool(holdout_ids)
+                and _known_holdout_source_overlap(training_sample, holdout_ids, current_samples))
+
     def check_evidence():
-        if (training_sample is not None and holdout_ids
-                and _known_holdout_source_overlap(training_sample, holdout_ids, current_samples)):
+        if overlaps_protected_source():
             return "holdout_source_isolation"
         if record.positive and not target.selected_sample_is_current():
             return "proof_feedback_current_target_mismatch"
@@ -888,9 +891,11 @@ def _proof_selection_block_reason(
             return "proof_feedback_current_sample_mismatch"
         if record.positive and not target.selected_proof_is_current():
             return "proof_feedback_current_target_mismatch"
-        # Proof replay may change the live training sample.
+        # Reading the proof or live sample can replace a protected row.
         if not _live_training_sample_matches(target, current_samples):
             return "proof_feedback_current_sample_mismatch"
+        if overlaps_protected_source():
+            return "holdout_source_isolation"
         return ""
 
     blocked = check_evidence()

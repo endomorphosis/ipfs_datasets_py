@@ -1744,7 +1744,11 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         unit_ids = [unit["unit_id"] for unit in units]
     else:
         unit_ids = [f"{instrument_id}/unit-{i + 1}" for i in range(len(texts))]
-    section_texts = texts if last_region == "statute" else texts[:-1]
+    inline_credit = last_region == "inline_source_credit"
+    section_texts = texts if last_region == "statute" or inline_credit else texts[:-1]
+    if inline_credit:
+        section_texts = [*section_texts[:-1],
+                         '<span class="source-credit"><em>' + section_texts[-1] + '</em></span>']
     region_tags = {
         "statutory_notes": ("notes", '<h4 class="note-head">Statutory Notes and Related Subsidiaries</h4>'),
         "editorial_notes": ("notes", '<h4 class="note-head">Editorial Notes</h4>'),
@@ -1752,7 +1756,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
         "historical_revision_notes": ("historicalandrevision-note", ""),
     }
     final_block = ""
-    if last_region != "statute":
+    if last_region != "statute" and not inline_credit:
         field, heading = region_tags[last_region]
         final_block = f"<!-- field-start:{field} -->{heading}<p>{texts[-1]}</p><!-- field-end:{field} -->"
     document = alignment_fixture.redocument(alignment_fixture.document(section), (
@@ -3246,6 +3250,7 @@ def test_bound_mixed_norm_graph_requires_process_evidence_separate_from_preparat
     pytest.param("statutory_notes", "normalized", id="statutory_notes"),
     pytest.param("editorial_notes", "normalized", id="editorial_notes"),
     pytest.param("source_credit", "normalized", id="source_credit"),
+    pytest.param("inline_source_credit", "normalized", id="inline_source_credit"),
     pytest.param("historical_revision_notes", "normalized", id="historical_revision_notes"),
     pytest.param("editorial_notes", "rendered", id="rendered-editorial"),
     pytest.param("statute", "rendered", id="rendered-statute"),
@@ -3283,7 +3288,8 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
         assert authored_block["observations"]["region_kind"] == region
         assert authored_block["source_version_cid"] != observation["source_version_cid"]
     else:
-        assert observation["observations"]["region_kind"] == region
+        expected_region = "statute" if region == "inline_source_credit" else region
+        assert observation["observations"]["region_kind"] == expected_region
     arguments = _lir02_arguments(case)
     reviewed_case = case["case"]
     mixed_fixture.assert_signatures_valid(reviewed_case)
@@ -3304,8 +3310,9 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
     if source_view == "rendered":
         with pytest.raises(ValueError, match="operative source role requires the replayed normalized document regions"):
             build()
-    elif region in {"editorial_notes", "source_credit", "historical_revision_notes"}:
-        diagnostic = "operative source role conflicts with replayed block region: " + region.replace("_", " ")
+    elif region in {"editorial_notes", "source_credit", "historical_revision_notes", "inline_source_credit"}:
+        source_role = "source_credit" if region == "inline_source_credit" else region
+        diagnostic = "operative source role conflicts with replayed block region: " + source_role.replace("_", " ")
         with pytest.raises(ValueError, match=diagnostic):
             build()
     else:

@@ -1696,6 +1696,7 @@ def _measured_validity(
             reported = (semantic.get("minimum_score"), _mapping(row.get("scores")).get("semantic_equivalence"))
             if any(type(value) not in (int, float) or value != score for value in reported):
                 raise LegalIRExternalBenchmarkError("complete semantic pair scores disagree with the measured facet minimum")
+            _require_counterexample_score_matches_sizes(semantic, facets[COUNTEREXAMPLE_EQUIVALENCE])
             outcomes["complete_measurement"] += 1
             semantic_scores.append(score)
             accepted += int(external_benchmark_acceptance_consistent(row))
@@ -1714,6 +1715,28 @@ def _measured_validity(
         "measured_pair_validity_score": round(accepted / measured, 12) if measured else None,
         "fixed_cohort_validity_score": round(accepted / total, 12) if total else None,
     }
+
+
+def _require_counterexample_score_matches_sizes(semantic: Mapping[str, Any], score: float) -> None:
+    """Check that the reported overlap is attainable from the saved counts."""
+    detail = _mapping(semantic.get("detail"))
+    reported = _mapping(detail.get("counterexample_collections_reported"))
+    reference_reported = reported.get("reference") is True
+    candidate_reported = reported.get("candidate") is True
+    if not (reference_reported or candidate_reported):
+        return
+    if not (reference_reported and candidate_reported):
+        raise LegalIRExternalBenchmarkError("counterexample similarity requires both reported collections")
+    sizes = _mapping(detail.get("counterexample_signature_sizes"))
+    left, right = sizes.get("reference"), sizes.get("candidate")
+    if type(left) is not int or type(right) is not int or min(left, right) < 0:
+        raise LegalIRExternalBenchmarkError("counterexample similarity requires measured set sizes")
+    total = left + right
+    # The live scorer rounds the intersection over the union to 12 places.
+    overlap = min(round(score * total / (1 + score)), left, right)
+    possible = round(overlap / (total - overlap), 12) if total else 1.0
+    if score != possible:
+        raise LegalIRExternalBenchmarkError("counterexample similarity contradicts the reported set sizes")
 
 
 def _has_reported_counterexample_cases(semantic: Mapping[str, Any]) -> bool:
@@ -1745,13 +1768,16 @@ def _semantic_facet_coverage(
             continue
         scores = _mapping(semantic.get("scores"))
         for name in SEMANTIC_EQUIVALENCE_METRICS:
-            if (name == COUNTEREXAMPLE_EQUIVALENCE and schema_version == _SEMANTIC_FACET_COVERAGE_SCHEMA
-                    and not _has_reported_counterexample_cases(semantic)):
-                continue
             score = scores.get(name)
-            if name not in missing and type(score) in (int, float) and 0 <= score <= 1:
-                measured[name] += 1
-                exact[name] += int(score == 1)
+            if name in missing or type(score) not in (int, float) or not 0 <= score <= 1:
+                continue
+            if name == COUNTEREXAMPLE_EQUIVALENCE:
+                _require_counterexample_score_matches_sizes(semantic, score)
+                if (schema_version == _SEMANTIC_FACET_COVERAGE_SCHEMA
+                        and not _has_reported_counterexample_cases(semantic)):
+                    continue
+            measured[name] += 1
+            exact[name] += int(score == 1)
 
     total = len(rows)
     return {

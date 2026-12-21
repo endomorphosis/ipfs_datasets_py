@@ -597,6 +597,111 @@ def test_only_policy_approved_summaries_enter_publication_plane(export_repo):
         )
 
 
+@pytest.mark.parametrize(
+    ("trust", "minimum", "approved"),
+    [
+        ("none", None, True),
+        ("none", "non_trusted", False),
+        ("none", "bounded", False),
+        ("none", "authoritative", False),
+        ("none", "unknown-level", False),
+        ("none", False, False),
+        ("non_trusted", "advisory", False),
+        ("bounded", "advisory", True),
+        ("bounded", "bounded", True),
+        ("bounded", "independently_checkable", False),
+        ("advisory", "draft", True),
+        ("bounded", "trusted", False),
+        ("bounded", "kernel_accepted", False),
+    ],
+)
+def test_publication_uses_closed_trust_minimum(export_repo, trust, minimum, approved):
+    key = _key(export_repo, formula="goal:publication-trust-floor")
+    export_repo.write(
+        LegacyProofBackend.COMMON,
+        key=key,
+        result_payload={"checked": False},
+        status="proved",
+        trust_level=trust,
+        deterministic_trusted=trust in {"advisory", "bounded"},
+    )
+    policy = {"min_trust_level": minimum}
+    if approved:
+        summary = export_repo.publish_approved_summary(
+            LegacyProofBackend.COMMON, key, policy=policy,
+        )
+        assert summary["trust_level"] == trust
+        assert export_repo.publication_plane_snapshot() == (summary,)
+    else:
+        with pytest.raises(ProofPublicationPolicyError):
+            export_repo.publish_approved_summary(
+                LegacyProofBackend.COMMON, key, policy=policy,
+            )
+        assert export_repo.publication_plane_snapshot() == ()
+
+
+def test_publication_summary_detaches_input_metadata(export_repo):
+    from types import SimpleNamespace
+
+    policy = {"selection": {"labels": ["reviewed"]}}
+    solver = {"profile": {"labels": ["checked"]}}
+    entry = SimpleNamespace(
+        status="proved",
+        trust_level="none",
+        key=SimpleNamespace(dimensions=lambda: {"policy": policy, "solver": solver}),
+    )
+
+    summary = export_repo.publication_summary(entry)
+    policy["selection"]["labels"].append("local note")
+    assert summary["policy"] == {"selection": {"labels": ["reviewed"]}}
+    summary["solver"]["profile"]["labels"].append("display note")
+    assert solver == {"profile": {"labels": ["checked"]}}
+
+
+@pytest.mark.parametrize("reader", ["publish", "publication", "scheduler", "scheduler_list"])
+def test_approved_publication_read_returns_detached_summary(export_repo, reader):
+    key = _key(export_repo, formula="goal:publication-reader")
+    export_repo.write(
+        LegacyProofBackend.COMMON, key=key, result_payload={"ok": True},
+        status="proved", trust_level="none",
+    )
+    published = export_repo.publish_approved_summary(LegacyProofBackend.COMMON, key)
+    expected = json.loads(json.dumps(published))
+
+    if reader == "publish":
+        summary = published
+    elif reader == "publication":
+        summary, = export_repo.publication_plane_snapshot()
+    elif reader == "scheduler":
+        summary, = export_repo.scheduler_state("_publication_plane")["payload"]["summaries"]
+    else:
+        state, = export_repo.list_scheduler_states()
+        summary, = state["payload"]["summaries"]
+
+    summary["publication_mode"] = "local preview"
+    summary["policy"]["display_tags"] = ["local note"]
+    assert export_repo.publication_plane_snapshot() == (expected,)
+
+
+def test_scheduler_state_preserves_approved_publication_rows(export_repo):
+    key = _key(export_repo, formula="goal:publication-scheduler")
+    export_repo.write(
+        LegacyProofBackend.COMMON, key=key, result_payload={"ok": True},
+        status="proved", trust_level="none",
+    )
+    published = export_repo.publish_approved_summary(LegacyProofBackend.COMMON, key)
+
+    ordinary = export_repo.record_scheduler_state(
+        " plan:ordinary ", status="queued", payload={"label": "ready"},
+    )
+    assert export_repo.scheduler_state("plan:ordinary") == ordinary
+    with pytest.raises(ProofPublicationPolicyError, match="publication state"):
+        export_repo.record_scheduler_state(
+            " _publication_plane ", status="queued", payload={"label": "ready"},
+        )
+    assert export_repo.publication_plane_snapshot() == (published,)
+
+
 # ---------------------------------------------------------------------------
 # Family backends remain bound under export-only
 # ---------------------------------------------------------------------------

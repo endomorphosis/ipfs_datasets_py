@@ -2474,6 +2474,44 @@ def test_external_case_observation_coverage_keeps_saved_v1_replay():
     assert external_benchmark_measurement_mismatches(rows, saved) == ("semantic_facet_coverage",)
 
 
+@pytest.mark.parametrize("claimed_score", (0.25, 0.75, 1.0))
+def test_external_saved_measurements_refuse_impossible_counterexample_overlap(claimed_score):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packet, _ = _packets()
+    reference = packet.to_dict()["reference_ir"]
+    reference["counterexamples"] = [{"assignment": {"notice": False}, "violates": "notice"}]
+    packet = replace(packet, reference_ir=reference)
+    candidate = packet.to_dict()["reference_ir"]
+    candidate["counterexamples"].append({"assignment": {"notice": True}, "violates": "deadline"})
+    saved = evaluate_external_legal_expert_benchmark(
+        [packet], [{**_prediction(packet), "candidate_ir": candidate}],
+    ).to_dict()
+    rows = saved["external_validity"]["packet_results"]
+    assert external_benchmark_measurement_mismatches(rows, saved) == ()
+    row = rows[0]
+    semantic = row["detail"]["semantic_equivalence"]
+    assert semantic["complete"] and semantic["scores"]["counterexample_equivalence"] == 0.5
+    assert semantic["detail"]["counterexample_signature_sizes"] == {"reference": 1, "candidate": 2}
+
+    # Update the dependent aggregates as well. The original witness counts
+    # still allow only no overlap or one shared assignment.
+    semantic["scores"]["counterexample_equivalence"] = claimed_score
+    minimum = min(semantic["scores"].values())
+    semantic["minimum_score"] = row["scores"]["semantic_equivalence"] = minimum
+    saved["measured_validity"]["measured_pair_mean_semantic_score"] = round(minimum, 12)
+    facet = saved["semantic_facet_coverage"]["facets"]["counterexample_equivalence"]
+    facet.update(exact_match_packet_count=int(claimed_score == 1),
+                 measured_exact_match_rate=float(claimed_score == 1),
+                 cohort_exact_match_rate=float(claimed_score == 1))
+
+    assert external_benchmark_measurement_mismatches(rows, saved) == (
+        "measured_validity", "semantic_facet_coverage",
+    )
+
+
 def test_external_facet_summary_excludes_unmeasured_similarity_diagnostics():
     from dataclasses import replace
 

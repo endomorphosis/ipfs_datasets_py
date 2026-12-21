@@ -19228,3 +19228,15 @@ The reviewed span consumer compares decodable alternate spellings of a source-ve
 The saved source-v2 roundtrip scorer rejects a successful candidate carrying a failure reason and a refusal whose EOS-terminated tape is accepted by the producer codec. The refusal check reuses the lexical replay and the existing LegalIR rule codec. Honest incomplete and invalid outputs continue to contribute zero credit.
 
 The three owning software lanes passed 1,015 distinct local cases. The separate signed fictional mixed graph case compiled four modules and reported five obligations with empty axiom dependencies. Its companion control rejected a change to the selected raw source bytes. Independent Title 10 review remains pending. [Physical proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/18800aec19c9ad8bc9b5dfedb918670cde5ec0ef/experiments/local-native-mixed-reviewed-graph-6d9c8018-v1)
+
+### Preserve proof publication, operative spans, and reported scenario evidence
+
+Proof publication uses the canonical trust ordering and refuses invalid minimum levels. It keeps independent copies of approved summaries and protects the reserved publication state from generic writes. Legacy trust names retain their established meaning.
+
+Direct and aligned source replay exclude operative selections that overlap an explicitly marked inline source credit. The check uses the normalized documentary coordinates and preserves the serialized view. Feedback updates repeat the existing protected-source check after the last live sample and proof reads, before committing the update or receipts.
+
+External benchmark replay checks that a reported counterexample overlap is attainable from the observed signature counts before counting measured validity or facet coverage. The combined software suites passed 1,128 distinct local cases.
+
+The separate installed-Lean run passed six cases on the selected authored fixtures. Two original builds produced eight compiled modules and ten reports with empty axiom dependencies. The six altered cases failed compilation at the selected checks. [Native preservation archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/094a7bbb0315340ce28c7754e202fbfced9c5940/experiments/local-native-preservation-mutation-matrix-8f5fbb04-v1)
+
+Title 10 statutory review remains pending.

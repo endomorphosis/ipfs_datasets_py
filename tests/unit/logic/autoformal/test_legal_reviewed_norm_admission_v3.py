@@ -3407,6 +3407,8 @@ def test_retained_type_qualification_evidence_requires_independent_meaning_evide
                                      "section_heading", "statute_subheading",
                                      "heading_field_footnote", "heading_class_footnote", "statute_footnote",
                                      "wrapped_source_credit", "wrapped_credit_footnote",
+                                     "inline_source_credit", "overlapping_inline_credit",
+                                     "statute_beside_inline_credit",
                                      "editorial_unreplayed_profile"])
 def test_direct_official_bound_component_respects_original_markup_region(sibling, mixed_case, region, source_profile):
     from html import escape
@@ -3425,6 +3427,7 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
         paragraph = "<p>" + escape(text) + "</p>"
         statute, notes, prefix = paragraph, None, None
         observed_region = "statute"
+        block_prefix = ""
         heading = f"§{section}. Fictional provision"
         if section == "7214" and region in ("section_heading", "heading_class_footnote"):
             heading = f"§{section}. {escape(text)}"
@@ -3436,6 +3439,16 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
             if region == "wrapped_credit_footnote":
                 paragraph = '<p class="footnote">' + escape(text) + '</p>'
             statute = '<p>A separate clause in the fictional statute.</p><div class="source-credit">' + paragraph + '</div>'
+        if section == "7214" and region == "inline_source_credit":
+            block_prefix = "Café attribution "
+            statute = ('<p>Café   attribution <span class="source-credit"><em>' + escape(text)
+                       + '</em></span></p>')
+        elif section == "7214" and region == "overlapping_inline_credit":
+            body, credit = text.rsplit(" ", 1)
+            statute = '<p>' + escape(body) + ' <span class="source-credit">' + escape(credit) + '</span></p>'
+        elif section == "7214" and region == "statute_beside_inline_credit":
+            block_prefix = "Café credit "
+            statute = '<p><span class="source-credit">Café   credit</span> ' + escape(text) + '</p>'
         if section == "7214" and region in ("heading_field_footnote", "statute_footnote"):
             footnote = '<p class="footnote">' + escape(text) + '</p>'
             statute = "<p>A separate clause in the fictional statute.</p>"
@@ -3480,7 +3493,7 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
                 extraction_profile="fixture:unreplayed-markup/v1",
                 normalization_profile=views.NORMALIZATION_PROFILE, media_type="text/html")
         is_section_label = section == "7214" and region in ("section_heading", "heading_class_footnote")
-        selected_block_text = f"§{section}. {text}" if is_section_label else text
+        selected_block_text = f"§{section}. {text}" if is_section_label else block_prefix + text
         block, = [row for row in view["document"]["blocks"] if row["text"] == selected_block_text]
         if section != "7214" or not wrapped_credit:
             assert block["region_kind"] == observed_region
@@ -3519,7 +3532,7 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
     if region == "editorial_unreplayed_profile":
         with pytest.raises(ValueError, match="operative source role requires supported markup extraction"):
             bindings.prepare_bound_norm_component_v2(**inputs)
-    elif wrapped_credit:
+    elif wrapped_credit or region in ("inline_source_credit", "overlapping_inline_credit"):
         with pytest.raises(ValueError, match="operative source role conflicts with replayed block region: source credit"):
             bindings.prepare_bound_norm_component_v2(**inputs)
     elif region in ("editorial_notes", "editorial_footnote", *heading_regions):

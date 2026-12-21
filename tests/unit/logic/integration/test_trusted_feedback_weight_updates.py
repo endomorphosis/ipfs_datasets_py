@@ -1098,6 +1098,77 @@ def test_current_proof_feedback_refuses_known_cross_split_source_overlap(samples
     assert encoder.state.to_dict() == before
 
 
+@pytest.mark.parametrize("late_read,protected_overlap", [
+    pytest.param("training-sample", True, id="replace-protected-row-during-training-read"),
+    pytest.param("proof", True, id="replace-protected-row-during-proof-read"),
+    pytest.param("proof", False, id="unchanged-protected-identity"),
+])
+def test_feedback_checks_protected_source_after_final_evidence_reads(
+        samples, monkeypatch, late_read, protected_overlap):
+    from dataclasses import replace
+
+    train, holdout = samples
+    versions = _versions()
+    record, target = _current_feedback_fixture(train, versions)
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    observations = []
+
+    def revise_protected_sample():
+        if observations or model.state.applied_proof_feedback_ids != [record.record_id]:
+            return
+        assert model.state.applied_leanstral_guidance_ids == [record.record_id]
+        observations.append(late_read)
+        protected = train if protected_overlap else holdout
+        live[holdout.sample_id] = replace(protected, sample_id=holdout.sample_id)
+
+    class CurrentSamples(dict):
+        def get(self, key, default=None):
+            if late_read == "training-sample" and key == train.sample_id:
+                revise_protected_sample()
+            return super().get(key, default)
+
+    live = CurrentSamples({train.sample_id: train, holdout.sample_id: holdout})
+    original_check = ProofFeedbackTrainingTarget.selected_proof_is_current
+
+    def check_proof(selection):
+        result = original_check(selection)
+        if selection is target and late_read == "proof":
+            revise_protected_sample()
+        return result
+
+    def primary(encoder, _guidance, _sample, *, feedback_id, learning_rate):
+        encoder.state.legal_ir_view_logits["deontic.ir"] = 0.125
+        encoder.state.applied_leanstral_guidance_ids.append(feedback_id)
+        return True
+
+    def auxiliary(*_args, **_kwargs):
+        model.state.applied_proof_feedback_ids.append(record.record_id)
+        return {"applied_count": 1}
+
+    monkeypatch.setattr(ProofFeedbackTrainingTarget, "selected_proof_is_current", check_proof)
+    monkeypatch.setitem(TrustedFeedbackTrainer.train.__globals__, "_apply_bounded_sample_update", primary)
+    monkeypatch.setattr(model, "train_proof_auxiliary_heads", auxiliary)
+    report = apply_trusted_feedback_weight_updates(
+        model, [record], live, expected_versions=versions,
+        current_proof_targets={target.obligation_id: target},
+        ablation_evidence=_ablation(train.sample_id, holdout.sample_id),
+    )
+    assert observations == [late_read]
+    assert report.candidate_count == report.accounted_count == 1
+    if protected_overlap:
+        assert report.applied_count == 0
+        assert report.block_reasons == {"holdout_source_isolation": 1}
+        assert report.holdout_count == 1
+        assert report.write_to_autoencoder_weights is False
+        assert model.state.to_dict() == before
+    else:
+        assert report.applied_count == 1 and report.holdout_count == 0
+        assert report.block_reasons == {}
+        assert model.state.applied_leanstral_guidance_ids == [record.record_id]
+        assert model.state.applied_proof_feedback_ids == [record.record_id]
+
+
 @pytest.mark.parametrize("change", ("matching", "legacy", "sample", "interpretation", "dependency"))
 def test_typed_feedback_uses_current_semantic_target_before_update(samples, monkeypatch, change):
     from dataclasses import replace

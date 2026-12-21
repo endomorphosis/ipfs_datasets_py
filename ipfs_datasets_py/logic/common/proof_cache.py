@@ -1262,6 +1262,7 @@ PROOF_EXPORT_ONLY_OWNER_TASK = "DQK-067"
 PROOF_JSON_COMPAT_SCHEMA = "proof-json-export-compat/v1"
 PROOF_PUBLICATION_SUMMARY_SCHEMA = "proof-publication-summary/v1"
 PROOF_PUBLICATION_PLANE = "proof-publication-plane/v1"
+_PUBLICATION_STATE_KEY = "_publication_plane"
 
 # Closed set of policy-approved fields that may enter the publication plane.
 # Full proof payloads, solver traces, and raw legacy cache dumps are excluded.
@@ -1757,6 +1758,12 @@ def _canonical_shadow_json(value: Any) -> str:
         sort_keys=True,
         default=str,
     )
+
+
+def _publication_state_snapshot(value: Mapping[str, Any]) -> dict[str, Any]:
+    from .duckdb_proof_store import _json_ready
+
+    return _json_ready(value)
 
 
 def _sha256_text(text: str) -> str:
@@ -3518,24 +3525,32 @@ class UnifiedProofShadowRepository:
         }
         if allow_raw and require_policy is False:
             # Caller opted out of the publication plane gate (compat export).
-            return approved
+            return _publication_state_snapshot(approved)
         if require_policy:
             # Fail closed on revoked / untrusted when policy requires approval.
             if revoked:
                 raise ProofPublicationPolicyError(
                     "revoked proof entries cannot enter the publication plane"
                 )
-            min_trust = str(policy.get("min_trust_level") or "none")
-            # Rank: none < advisory < independently_checkable < kernel etc.
-            rank = {
-                "none": 0,
-                "advisory": 1,
-                "draft": 1,
-                "independently_checkable": 2,
-                "kernel_accepted": 3,
-                "trusted": 3,
+            from .duckdb_proof_store import DuckDBProofStoreError, trust_rank
+
+            min_trust = policy.get("min_trust_level")
+            if min_trust is None:
+                min_trust = "none"
+            if not isinstance(min_trust, str):
+                raise ProofPublicationPolicyError("publication minimum trust level must be a string")
+            # Keep the legacy publication names at their original trust bands.
+            aliases = {
+                "draft": "advisory",
+                "kernel_accepted": "authoritative",
+                "trusted": "authoritative",
             }
-            if rank.get(trust_level, 0) < rank.get(min_trust, 0):
+            try:
+                minimum_rank = trust_rank(aliases.get(min_trust, min_trust))
+                entry_rank = trust_rank(aliases.get(trust_level, trust_level))
+            except DuckDBProofStoreError as error:
+                raise ProofPublicationPolicyError("invalid proof publication trust level") from error
+            if entry_rank < minimum_rank:
                 raise ProofPublicationPolicyError(
                     f"trust_level {trust_level!r} below policy minimum {min_trust!r}"
                 )
@@ -3553,7 +3568,7 @@ class UnifiedProofShadowRepository:
                 raise ProofPublicationPolicyError(
                     f"status {status!r} is not policy-approved for publication"
                 )
-        return approved
+        return _publication_state_snapshot(approved)
 
     def publish_approved_summary(
         self,
@@ -3582,7 +3597,7 @@ class UnifiedProofShadowRepository:
                 int(self._stats.get("publication_summaries") or 0) + 1
             )
             bag = self._scheduler_state.setdefault(
-                "_publication_plane",
+                _PUBLICATION_STATE_KEY,
                 {
                     "status": "active",
                     "payload": {"summaries": []},
@@ -3591,7 +3606,7 @@ class UnifiedProofShadowRepository:
                 },
             )
             summaries = bag.setdefault("payload", {}).setdefault("summaries", [])
-            summaries.append(summary)
+            summaries.append(_publication_state_snapshot(summary))
             bag["updated_at"] = float(self._clock())
         return summary
 
@@ -3599,10 +3614,10 @@ class UnifiedProofShadowRepository:
         """Return policy-approved summaries admitted to the publication plane."""
 
         with self._lock:
-            bag = self._scheduler_state.get("_publication_plane") or {}
+            bag = self._scheduler_state.get(_PUBLICATION_STATE_KEY) or {}
             payload = bag.get("payload") or {}
             summaries = payload.get("summaries") or []
-            return tuple(dict(item) for item in summaries)
+            return tuple(_publication_state_snapshot(item) for item in summaries)
 
     def revoke(
         self,
@@ -3779,12 +3794,15 @@ class UnifiedProofShadowRepository:
     ) -> Dict[str, Any]:
         """Persist mutable scheduler state under DuckDB authority (DQK-066)."""
 
-        if not plan_id or not str(plan_id).strip():
+        plan_id = str(plan_id).strip() if plan_id else ""
+        if not plan_id:
             raise ProofAuthorityError("plan_id is required")
+        if plan_id == _PUBLICATION_STATE_KEY:
+            raise ProofPublicationPolicyError("publication state requires an approved summary")
         now = float(self._clock())
         with self._lock:
             state = {
-                "plan_id": str(plan_id).strip(),
+                "plan_id": plan_id,
                 "status": str(status),
                 "payload": dict(payload or {}),
                 "trace_events": [dict(item) for item in trace_events],
@@ -3796,14 +3814,18 @@ class UnifiedProofShadowRepository:
             return dict(state)
 
     def scheduler_state(self, plan_id: str) -> Dict[str, Any] | None:
+        key = str(plan_id)
         with self._lock:
-            state = self._scheduler_state.get(str(plan_id))
+            state = self._scheduler_state.get(key)
+            if key == _PUBLICATION_STATE_KEY and state is not None:
+                return _publication_state_snapshot(state)
             return dict(state) if state is not None else None
 
     def list_scheduler_states(self) -> Tuple[Dict[str, Any], ...]:
         with self._lock:
             return tuple(
-                dict(self._scheduler_state[k])
+                _publication_state_snapshot(self._scheduler_state[k])
+                if k == _PUBLICATION_STATE_KEY else dict(self._scheduler_state[k])
                 for k in sorted(self._scheduler_state)
             )
 
