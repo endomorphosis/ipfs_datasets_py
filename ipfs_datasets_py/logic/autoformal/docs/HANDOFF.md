@@ -1,5 +1,9 @@
 # Current handoff
 
+## Combined definition-use review evidence
+
+For LIR-05 and LIR-06, the official and parent combined-use review profiles now require supplied evidence for a current required dependency to match its independently observed bytes. Contradictory bytes block review prerequisites even when the existing signatures authenticate. Matching bytes and evidence for unrelated IDs retain their previous behavior. The two contradictory cases failed before the correction. The current local suite covers both profiles and their Lake blocker propagation. The Title 10 pilot still needs independent review of the source, governing definition, and both distinct uses.
+
 ## CUDA decoder checkpoint validation
 
 The reviewed Torch decoder now batches up to 32 CUDA finiteness flags per tensor before reading a scalar back to the host. This keeps the existing 65,536-element temporary bound and rejects nonfinite model and optimizer values before checkpoint acceptance. CUDA checks on the GB10 cover finite strided tensors and NaN/Inf at the first and last chunks. Managed requests still require the approved validation binding and the current worker source identity.

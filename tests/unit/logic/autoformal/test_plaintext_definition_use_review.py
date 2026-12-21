@@ -282,6 +282,23 @@ def test_signed_parent_combination_still_requires_current_complete_dependencies(
     assert result["accepted_view_eligible"] is False
 
 
+@pytest.mark.parametrize("agrees", [True, False])
+def test_required_parent_dependency_body_agrees_with_current_observation(fixtures, signed, agrees):
+    signed["registry"]["mode"] = signed["policy"]["mode"] = "external_pinned_trust"
+    fixtures.signing.refresh(signed)
+    component_raw = signed["arguments"]["component_raw"]
+    identity = signed["arguments"]["expected_component_pin"]["component_cid"]
+    assert identity in signed["subject"]["required_dependency_ids"]
+    assert signed["observed_artifact_sha256s"][identity] == sha(component_raw)
+    signed["evidence"][identity] = component_raw if agrees else b"Different fixture bytes."
+
+    result = assess(fixtures, signed)
+    assert result["authenticated_evidence_count"] == 2
+    assert ("required_dependency_closure_not_current" in result["blockers"]) is (not agrees)
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is agrees
+    assert result["accepted_view_eligible"] is result["admitted"] is False
+
+
 def test_parent_subject_requires_full_ordered_dependency_closure(base_materialized):
     data = base_materialized
     required = list(data["preparation"]["required_dependency_ids"])

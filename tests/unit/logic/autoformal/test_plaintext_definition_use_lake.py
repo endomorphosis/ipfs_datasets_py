@@ -109,7 +109,9 @@ def base(support, tmp_path_factory):
 
 @pytest.fixture
 def case(base):
-    return deepcopy(base)
+    # The fixture keeps its original signers. Clone the mutable review inputs
+    # without attempting to pickle the private-key handles.
+    return deepcopy(base, {id(signer): signer for signer in base["signed"]["signers"]})
 
 
 @pytest.fixture(scope="module")

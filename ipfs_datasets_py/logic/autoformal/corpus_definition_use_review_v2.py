@@ -692,6 +692,7 @@ def _assess_definition_use_reviews(
         PARENT_SCHEMA if parent else SCHEMA,
         _parent_subject if parent else _subject,
         MAX_CONTEXT_OBLIGATIONS,
+        require_current_evidence_digests=True,
     )
     result = owner._assess_reviews(
         checked,

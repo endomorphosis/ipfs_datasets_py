@@ -379,9 +379,11 @@ class _ReviewDomain:
     assessment_schema: str
     subject_validator: object
     context_obligation_cap: int
+    require_current_evidence_digests: bool = False
 
 
-_GRAPH_DOMAIN = _ReviewDomain(SUBJECT_SCHEMA, CLAIM_SCHEMA, ACTION, AUDIENCE, SCHEMA, _subject, 32)
+_GRAPH_DOMAIN = _ReviewDomain(SUBJECT_SCHEMA, CLAIM_SCHEMA, ACTION, AUDIENCE, SCHEMA, _subject, 32,
+                              require_current_evidence_digests=True)
 
 
 def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, domain,
@@ -501,9 +503,9 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
         blockers.append("authenticated_complete_context_declarations_missing")
     required = set(subject["required_dependency_ids"])
     observed = current["observed_artifact_sha256s"]
-    # The graph domain owns this comparison. Other domains enforce their own evidence contracts.
+    # Domains that share evidence and dependency identities must agree on their bytes.
     if (required.intersection(current["stale_artifact_ids"]) or not required <= observed.keys()
-            or (domain is _GRAPH_DOMAIN
+            or (domain.require_current_evidence_digests
                 and any(evidence_digests[key] != observed[key] for key in required & evidence_digests.keys()))):
         blockers.append("required_dependency_closure_not_current")
     prerequisites = not blockers

@@ -489,6 +489,27 @@ def test_current_lookup_and_context_dependency_changes_block_combined_prerequisi
     assert result["review_prerequisites_satisfied_under_selected_trust"] is False
 
 
+@pytest.mark.parametrize("supplied", ["omitted", "matching", "contradictory", "unrelated"])
+def test_required_combined_dependency_body_agrees_with_current_observation(owner, signed, supplied):
+    signed["registry"]["mode"] = signed["policy"]["mode"] = "external_pinned_trust"
+    _REVIEW.refresh(signed)
+    component_raw = signed["arguments"]["component_raw"]
+    identity = signed["arguments"]["expected_component_pin"]["component_cid"]
+    assert identity in signed["subject"]["required_dependency_ids"]
+    assert signed["observed_artifact_sha256s"][identity] == sha(component_raw)
+
+    if supplied == "unrelated":
+        identity = "fixture:unrelated-combined-review-evidence"
+    if supplied != "omitted":
+        signed["evidence"][identity] = component_raw if supplied == "matching" else b"Different fixture bytes."
+
+    result = assess(owner, signed)
+    assert result["authenticated_evidence_count"] == 2
+    assert ("required_dependency_closure_not_current" in result["blockers"]) is (supplied == "contradictory")
+    assert result["review_prerequisites_satisfied_under_selected_trust"] is (supplied != "contradictory")
+    assert result["accepted_view_eligible"] is result["admitted"] is False
+
+
 def test_unavailable_reviews_remain_pending_without_synthesized_signers(owner, signed):
     signed["registry"]["mode"] = signed["policy"]["mode"] = "unavailable"
     signed["registry"]["keys"] = []
