@@ -1,5 +1,6 @@
 import IPFSLogic.USCode.Topic
 import IPFSLogic.USCode.ConditionReferences
+import IPFSLogic.USCode.ConditionAncestry
 
 /- NUL separates records. Scan and inverse each take one string per
    record. For a lookup supply the page, policy, printed markup, proposed
@@ -136,6 +137,67 @@ def onBlock (row : String) : IO String := do
 
 end Conditional
 
+namespace ConditionalRelative
+open TrailingCondition Cited Cited.LocalUse
+open Sanction.Breach.Directory (Book Node Passage)
+
+private def bit : String → IO Bool
+  | "0" => pure false
+  | "1" => pure true
+  | _ => throw (IO.userError "bit")
+
+private def rowNode (columns : List String) : IO Node := do
+  let [m,i,owner,parent,kind,value,label,clear] := columns |
+    throw (IO.userError "directory row")
+  unless [kind,value,label].all (fun s => !s.isEmpty && s.utf8ByteSize ≤ 1024) do
+    throw (IO.userError "directory text")
+  return ⟨⟨← natural m, ← natural i⟩, ← natural owner, ← natural parent,
+    kind,value,label,← bit clear⟩
+
+/-- Input supplies two edition pins, a complete block with path from
+    its section, all marks, and all rows for each inspected address.
+    Repeat keys are significant. No target is supplied by the caller. -/
+def withinBlock (policy : Policy) (row : String) : IO String := do
+  let edition :: version :: member :: block :: title :: bearing :: sectionId :: trail ::
+    text :: which :: offset :: clear :: annotations :: count :: body := row.splitOn "\t" |
+    throw (IO.userError "relative fields")
+  let m ← natural annotations
+  let n ← natural count
+  let ids ← (trail.splitOn " ").mapM natural
+  unless ids.length ≤ 8 && m ≤ 128 && n ≤ 64 && body.length == m*5+n*8 &&
+      text.utf8ByteSize ≤ 4096 && [edition,version].all (fun s => !s.isEmpty && s.utf8ByteSize ≤ 128) do
+    throw (IO.userError "relative bounds")
+  let side ← match which with
+    | "action" => pure Side.action
+    | "test" => pure Side.test
+    | _ => throw (IO.userError "side")
+  let atWord ← natural offset
+  let mut marks := #[]
+  for i in [:m] do
+    let [tag,lo,hi,label,target] := (body.drop (5*i)).take 5 | throw (IO.userError "markup")
+    marks := marks.push (← checkEvidence tag lo hi label target)
+  let mut table := #[]
+  for i in [:n] do
+    table := table.push (← rowNode ((body.drop (5*m+8*i)).take 8))
+  let place : Reference.Place := ⟨← natural member,← natural block⟩
+  let v : Passage := ⟨⟨place,title,ids,.plain⟩,text⟩
+  let b : Book := ⟨edition,table.toList,[v]⟩
+  let src : ReferenceUse.Block := ⟨version,place,w title,w text,marks.toList⟩
+  let clean ← bit clear
+  let root ← natural sectionId
+  let leaf ← natural bearing
+  let some c := Cited.parse src.source | return "hold"
+  let some s := Surface.single ((sites c).filter fun z => z.side == side && z.index == atWord)
+    | return "hold"
+  let a : Use := ⟨src,v,root,leaf,clean,c,s⟩
+  let some k := LocalUse.lookup b a policy | return "hold"
+  let basis := if k.basis == .printed then "printed" else "hypothesis"
+  return String.intercalate "\t" [basis,toString a.start,toString (a.stop k),← stringOf (a.label k),
+    toString k.anchor.place.ordinal,k.target.label,toString k.target.place.member,
+    toString k.target.place.ordinal]
+
+end ConditionalRelative
+
 private def links (run : String → IO String) (xs : List String) : IO String := do
   let mut out := #[]
   for s in xs do out := out.push (← run s)
@@ -157,6 +219,8 @@ def main (args : List String) : IO Unit := do
     | "invert" => handleInverse rows
     | "lookup" => links onPage rows
     | "conditional" => links Conditional.onBlock rows
+    | "relative" => links (ConditionalRelative.withinBlock .explicit) rows
+    | "relative-explore" => links (ConditionalRelative.withinBlock .explore) rows
     | _ => throw (IO.userError "mode")
   unless result.utf8ByteSize ≤ 8 * 1024 * 1024 do throw (IO.userError "result limit")
   IO.FS.withFile dest .writeNew fun h => do

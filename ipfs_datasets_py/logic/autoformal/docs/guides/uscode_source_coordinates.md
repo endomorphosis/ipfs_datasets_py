@@ -397,6 +397,164 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Resolve a relative citation in its printed scope
+
+Take a fictional rule in paragraph (2) of subsection (c).
+
+> Each clerk shall act under paragraph (1)(A) of this subsection if rain falls.
+
+The words “of this subsection” anchor the search at (c). Start there and
+check each parent on the way to (c)(1)(A). Dropping those three words would
+leave a plausible address, but no printed scope. Keep the two results
+separate.
+
+`IPFSLogic/USCode/ConditionAncestry.lean` implements both policies in
+`TrailingCondition.Cited.LocalUse`. With `.explicit`, the call to
+`lookup` succeeds only with a printed scope. With `.explore`, a bare
+citation can return a hypothesis. Theorems `explicit_scope`, `no_upgrade`
+and `shared` describe exactly when those policies agree. Neither treats
+“of such subsection” as “of this subsection”. Only an explicit result
+can supply this module's dependency witness. The caller must still bind
+the edition, directory, inclusion and site crosswalk.
+
+A successful lookup checks the typed clause against the complete block,
+selects one reference by action or test and word index, checks its byte
+span and accounts for all supplied markup. Each directory hop requires a
+unique physical node and full identifier, the expected rank, the same
+section and a direct parent. Directory labels are compared as UTF-8
+bytes. This also fixes a shared address lookup that corrupted the en dash
+in identifiers such as `/us/usc/t20/s1087–1` when constructing a string
+one byte at a time. Preserve punctuation without substituting an ASCII
+hyphen.
+
+The frame field identifies a destination. It does not import the
+destination's legal effect. For each interpretation already offered,
+`reading_at` relates that field to the existing temporal and deontic
+formula embedded in DCEC. `record` and `recheck` preserve the edition,
+passage, physical path, annotations, occurrence, result and basis.
+Replaying one record successfully in two directories entails the same
+edition, passage, reference and result. It says nothing about unrelated
+rows. Verify the complete directory buckets, original section and
+bearing-node coordinates, source flags and edition independently before
+using this interface.
+
+### Reproduce the scope check
+
+Run the existing reader from the Lean package root.
+
+```sh
+lake env lean --run Tools/InspectTopics.lean relative requests printed
+lake env lean --run Tools/InspectTopics.lean relative-explore requests explored
+```
+
+Use tab-separated UTF-8 fields and one NUL between rows. Use
+canonical unsigned decimal numbers without leading zeros. The final
+two arguments name the input and a new output file.
+
+1. Supply the directory edition and the independently selected block
+   edition, member ordinal, block ordinal, title number, bearing-node
+   ordinal, section ordinal, space-separated node path from that section
+   to the bearing node, whole text, `action` or `test`, zero-based word index, clear
+   bit, annotation count and directory row count.
+2. For each annotation supply `link`, inclusive byte start, exclusive byte
+   end, printed text and target. For `uncertain` or `absent`, supply
+   four literal `-` fields after the tag. A mark whose position cannot
+   be checked prevents a relative link. Markup overlapping the citation
+   belongs on the separate marked-link route.
+3. For each directory row supply member, node, section owner, parent,
+   kind, printed designator value, full identifier and unflagged bit.
+   Keep all repeated keys. Bits take `0` or `1`.
+
+The response is `hold` or eight fields giving basis, byte start, byte
+end, wording, anchor ordinal, target identifier, target member and target
+ordinal. `hold` includes unsupported forms. It never means the reference
+has been proved false.
+
+### What the historical replay checked
+
+The House release 119-102 sample in the next section contains 873
+parenthesized designations in 720 selected conditional blocks. The
+earlier lookup considered 104 section citations with explicit title
+scope. This pass supplied source ancestry for the 718 relative ones.
+The other 51 section forms remain open. The controls used all 783,118
+rows from the existing 58-member directory to build the selected buckets.
+
+| Disposition for the same 718 references | Explicit | Explore |
+| --- | ---: | ---: |
+| Printed scope and one target | 25 | 25 |
+| Local hypothesis only | 0 | 641 |
+| Held | 693 | 52 |
+
+The 25 printed references occur in 25 blocks across 12 members. Sixteen
+are in actions and nine in tests. Against those same cases, all 325
+changes to the wording, word index, directory, edition, markup or path
+stopped the strict lookup. The earlier section lookup reproduced all
+104 responses and 792 control responses exactly. This replay split both
+batches after their single-process attempts reached the time limit.
+
+Combine only the 25 strict results with the earlier 99 section matches.
+These 124 occurrences in 115 blocks name 114 distinct nodes. To test
+change propagation, make an edge point from the node bearing a block to
+the cited node. Then repeat with the owning section on each side.
+
+| Projection | Sites | Undirected components | Ordered pairs reached, including self |
+| --- | ---: | ---: | ---: |
+| Exact nodes | 229 | 107 | 351 |
+| Owning sections | 185 | 99 | 274 |
+
+No exact target is itself a source in these 124 occurrences. Section
+aggregation creates two chains through three distinct sections. One has
+a direct shortcut. A one-step Datalog query on the other correctly stays
+undecided until the second step. The independent graph walk and Lean
+fixed-point check agree for every singleton seed. These edges support
+change-impact diagnostics, with no claim of complete statutory
+dependencies or safe data splits for the rest of the Code.
+
+### Recheck individual examples
+
+The separate example package includes one Lean module per printed match.
+Each file constructs the whole block, typed clause, marked spans, directory,
+requested occurrence and expected target. Lean proves the exact lookup
+result, successful record replay, the inverse text and target uniqueness.
+Its interpretation theorem holds for any reading from the clause's list.
+The earlier reading inventory offers 59 alternatives across these 25
+occurrences. No selection among them follows from the proof.
+
+A three-example module and one monolithic reduction reached the existing
+2 GiB memory limit. The final files separate text, modal and payload
+proofs using `Partial.characterizes`, then prove the source and path
+obligations before applying `Surface.accept`. Every file uses the same
+50 compiled dependencies. All 25 modules compiled under the unchanged
+limits, with 125 executable checks and 525 named declarations reporting
+empty axiom lists. These are proofs about the exact projected data.
+Their narrower package root uses the earlier manifest. The current
+library audit checks the same 50 dependencies again in IPFSLogic 0.18.
+Check original boundaries, authority and context separately.
+
+### Fit the combined audit in the same workspace
+
+The six written-period imports and the relative lookup together exposed
+a workspace limit during the full library audit. Build the prefix once
+in the existing fixture. Its remaining builds stream the exact packed
+bytes into the Lean driver through standard input. The total input cap
+includes that stream. Disk holds the expanded prefix during compilation.
+
+After the final child exits successfully, the driver releases only the
+prefix objects it just unpacked into an empty scratch directory. It writes
+the received bytes into the original 20 segments for exact comparison
+on every page. Empty tails also have to match. The source inventory,
+readback schedule, query pages and process limits stay in force. Only
+use the driver through the fixture with the fresh local archive. The
+driver itself cannot authenticate an arbitrary input. Keep the managed
+scratch directory separate from the original checkout.
+
+The full query source here is 281,737 bytes. It exceeds the 262,144-byte
+readback allowance for one file. Every normal and mutation build carries
+that original as consecutive byte ranges, including the final partial
+range. The fixture checks their names, exact sizes and contents and
+reassembles them against the pinned original. The separate executable
+query pages retain the original line numbers and every non-query line.
+
 ## Preserve a citation in a conditional clause
 
 Use `IPFSLogic/USCode/CitedCondition.lean` when a trailing condition has

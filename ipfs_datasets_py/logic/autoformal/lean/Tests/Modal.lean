@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.ConditionAncestry
 import IPFSLogic.USCode.ConditionReferences
 import IPFSLogic.USCode.ConditionComparison
 import IPFSLogic.USCode.ConditionNames
@@ -451,3 +452,76 @@ theorem textSitesAndFormula {s : Text} {c : Clause} {v : View} (h : Cited.parse 
 end IPFSLogic.Tests.CitationCases
 
 #print axioms IPFSLogic.Tests.CitationCases.textSitesAndFormula
+
+namespace IPFSLogic.Tests.RelativeConditions
+open USCode USCode.Surface USCode.TrailingCondition USCode.TrailingCondition.Cited
+open USCode.TrailingCondition.Cited.LocalUse
+open USCode.Sanction.Breach.Directory (Book Node Passage)
+
+private def sec : Node := ⟨⟨7,12⟩,12,9,"section","42–1","/us/usc/t7/s42–1",true⟩
+private def sub : Node := ⟨⟨7,16⟩,12,12,"subsection","c","/us/usc/t7/s42–1/c",true⟩
+private def first : Node := ⟨⟨7,17⟩,12,16,"paragraph","1","/us/usc/t7/s42–1/c/1",true⟩
+private def upper : Node := ⟨⟨7,18⟩,12,17,"subparagraph","A","/us/usc/t7/s42–1/c/1/A",true⟩
+private def last : Node := ⟨⟨7,19⟩,12,16,"paragraph","2","/us/usc/t7/s42–1/c/2",true⟩
+private def nodes := [sec,sub,first,upper,last]
+private def wordsA := "Each clerk shall act under paragraph (1)(A) of this subsection if rain falls."
+private def wordsB := "Each clerk shall act under paragraph (1)(A) if rain falls."
+private def wordsC := "Each clerk shall act if paragraph (1)(A) of this subsection applies."
+private def block : Passage := ⟨⟨⟨7,100⟩,"7",[12,16,19],.plain⟩,wordsA⟩
+private def point : Site := ⟨.action,2,⟨w "paragraph",[],[w "1",w "A"]⟩⟩
+private def expected : Target := ⟨.printed,sub,upper⟩
+
+private def ask (mode : Policy) (text := wordsA) (table := nodes)
+    (s := point) (leaf := 19) (v := "ed") (marks : List Topic.Mark := [])
+    (extra : List Passage := []) (again : Option Record := none) : Option Record := do
+  let page := {block with text}
+  let book : Book := ⟨"ed",table,page :: extra⟩
+  let input : ReferenceUse.Block := ⟨v,page.site.source,w "7",w text,marks⟩
+  let a : Use := ⟨input,page,12,leaf,true,← Cited.parse input.source,s⟩
+  let k ← match again with
+    | some r => recheck book a mode r
+    | none => LocalUse.lookup book a mode
+  return a.record k
+
+#guard (ask .explicit).map Record.result == some expected
+#guard (ask .explicit wordsB).isNone
+#guard (ask .explore wordsB).map Record.result == some {expected with basis := .hypothesis}
+#guard (ask .explicit wordsC (s := {point with side := .test, index := 0})).map
+  Record.result == some expected
+#guard (ask .explore "Each clerk shall act under paragraph (1)(A) of such subsection if rain falls.").isNone
+#guard (ask .explore "Each clerk shall act under paragraph (1)(A) of this section if rain falls.").isNone
+#guard (ask .explicit (s := {point with index := 0})).isNone
+#guard (ask .explicit (s := {point with value := {point.value with steps := [w "1"]}})).isNone
+#guard (ask .explicit (v := "older")).isNone
+#guard (ask .explicit (leaf := 17)).isNone
+#guard (ask .explicit (extra := [block])).isNone
+#guard (ask .explicit (table := upper :: nodes)).isNone
+#guard (ask .explicit (table := {first with unflagged := false} :: nodes)).isNone
+#guard (ask .explicit (table := [sec,sub,upper,last])).isNone
+#guard (ask .explicit (table := [sec,sub,first,{upper with parent := 16},last])).isNone
+#guard (ask .explicit (table := [sec,sub,first,upper,{last with parent := 17}])).isNone
+#guard (ask .explicit (marks := [.uncertain])).isNone
+#guard (ask .explicit (marks := [.printed 27 36 (w "paragraph") (w first.label)])).isNone
+#guard (ask .explicit (marks := [.printed 0 4 (w "Each") (w sec.label)])).isSome
+#guard (ask .explicit (again := ask .explicit)) == ask .explicit
+#guard (ask .explore wordsB (again := ask .explicit)).isNone
+#guard (ask .explicit (again := ask .explore wordsB)).isNone
+#guard (ask .explicit (again := (ask .explicit).map (fun r => {r with edition := "old"}))).isNone
+
+/-- Only the strict route contributes this edge to the diagnostic. -/
+private def impacts (text : String) (seed : Nat) : Option Bool :=
+  let edges := (ask .explicit text).toList.map fun r =>
+    ReferencePaths.Link.mk 1 r.passage.site.source.ordinal r.result.target.place.ordinal
+  Datalog.query (ReferencePaths.rules edges) [seed] 1 100
+
+#guard impacts wordsA 18 == some true
+#guard impacts wordsA 17 == some false
+#guard impacts wordsB 18 == some false
+
+theorem origin {b : Book} {a : Use} {k : Target} (h : LocalUse.lookup b a .explicit = some k) :
+    k.basis = .printed ∧ Cited.inverse (Cited.write a.clause) = some a.block.source :=
+  ⟨(explicit_scope h).1,(location h).2.2.1⟩
+
+end IPFSLogic.Tests.RelativeConditions
+
+#print axioms IPFSLogic.Tests.RelativeConditions.origin

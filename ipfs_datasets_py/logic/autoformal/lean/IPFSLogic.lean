@@ -212,3 +212,4 @@ import IPFSLogic.Constitution.ClockBindings
 import IPFSLogic.ProbeFocus
 import IPFSLogic.Constitution.DurationIndex
 import IPFSLogic.Constitution.DurationTable
+import IPFSLogic.USCode.ConditionAncestry

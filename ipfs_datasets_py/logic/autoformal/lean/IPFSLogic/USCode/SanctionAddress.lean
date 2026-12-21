@@ -65,15 +65,29 @@ def get (b : Book) (s : Site) (k : String) : Option Node := do
   guard (n.label == k)
   return n
 
+/-- Match the exact UTF-8 octets of a full identifier before resolving
+    the original label. Reinterpreting each byte as a character damaged
+    section numbers containing an en dash. Keep duplicate rows visible. -/
+def byLabel (b : Book) (s : Site) (bytes : Surface.Text) : Option Node := do
+  let [n] := b.entries.filter (fun row => w row.label == bytes) | none
+  Surface.filter (get b s n.label) (fun p => w p.label = bytes)
+
+theorem spelled {b : Book} {s : Site} {bytes : Surface.Text} {p : Node}
+    (h : byLabel b s bytes = some p) : w p.label = bytes := by
+  unfold byLabel at h
+  split at h
+  · exact (Surface.evidence (p := fun q : Node => w q.label = bytes) h).2
+  · contradiction
+
 def firstNode (b : Book) (s : Site) (title root : String) : Option Node := do
   guard (Topic.positive 2 (w title) && Topic.legalRoot (w root))
-  let n ← get b s (Sanction.Text.combine ["/us/usc/t",title,"/s",root])
+  let n ← byLabel b s (w "/us/usc/t" ++ w title ++ w "/s" ++ w root)
   guard (n.kind == "section" && n.owner == n.place.ordinal && n.value == root)
   return n
 
 def child (b : Book) (s : Site) (n : Node) (kind label : String) : Option Node := do
   guard (Topic.step (w label))
-  let p ← get b s (Sanction.Text.combine [n.label,"/",label])
+  let p ← byLabel b s (w n.label ++ w "/" ++ w label)
   guard (p.kind == kind && p.value == label && p.parent == n.place.ordinal &&
     p.owner == n.owner && p.place.member == n.place.member && p.place.ordinal > n.place.ordinal)
   return p
@@ -278,6 +292,18 @@ private def expected : Key := ⟨"fixture",exampleSite,.explicit,first.label,fir
 #guard locate book exampleSite .assumeSameTitle (.section "42" [] .bare) == some topNode
 #guard locate book exampleSite .explicit (.section "42" [ "c","1" ] .sameTitle) == some first
 #guard (check book exampleBlock .explicit sample {expected with edition := "other"}).isNone
+
+private def dashRoot : Node :=
+  {topNode with value := "1087–1", label := "/us/usc/t7/s1087–1"}
+private def dashSub : Node := {sub with label := dashRoot.label ++ "/c"}
+private def dashBook : Book := {book with entries := [dashRoot,dashSub]}
+#guard firstNode dashBook exampleSite "7" "1087–1" == some dashRoot
+#guard child dashBook exampleSite dashRoot "subsection" "c" == some dashSub
+#guard named dashBook exampleSite .explicit "1087–1" ["c"] .sameTitle == some dashSub
+#guard (firstNode dashBook exampleSite "7" "1087-1").isNone
+#guard (firstNode {dashBook with entries :=
+  [{dashRoot with label := Sanction.Text.ascii (ProvisionTape.octets dashRoot.label)}]}
+  exampleSite "7" "1087–1").isNone
 
 end Examples
 

@@ -1,5 +1,35 @@
 # Current handoff
 
+## Check the scope of a relative reference
+
+[Relative references](guides/uscode_source_coordinates.md#resolve-a-relative-citation-in-its-printed-scope)
+now keep printed scope separate from a local guess. The Lean directory
+also preserves UTF-8 identifiers through section and child lookup.
+
+In the historical House 119-102 conditional sample, Lean matched 25 of
+718 relative occurrences under the explicit policy. It withheld the
+other 693, including 641 exploratory matches. All 325 altered inputs
+failed strict lookup. Combining the 25 with 99 earlier section matches
+gives 124 links. At section granularity there are two three-section
+chains. Neither survives at the exact node level.
+
+The local Lean 4.34.1 checks cover 5,095 library declarations, 46 modal
+probes and 25 separate citation modules with 525 declarations. Each
+reported an empty axiom list. Two negative library mutations failed
+where expected. The source inventory and graph are conditional. No
+review, governing edition, training credit or corpus approval follows.
+Keep the 641 hypotheses outside the ordinary graph. The next useful
+check is to reconcile their origin paths with independently marked
+targets and measure agreement by rank without fitting on the test rows.
+
+The combined library reached the existing 128 MiB workspace limit when
+it held both copies of the prefix. The audit now pipes its freshly packed
+imports to the driver and checks all returned segments on each page.
+Use the existing positive native case for the full readback check.
+The first paginated run had a zero exit status but truncated the original
+query source. The fixture now requires exact reassembly of all original
+query bytes on every page, including failed mutation targets.
+
 ### Recheck physical source commitments without discarded copies
 
 The held physical realization now recomputes the same complete commitment at

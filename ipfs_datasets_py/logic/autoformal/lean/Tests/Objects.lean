@@ -73,6 +73,11 @@ private def leantar (args : Array String) : IO Unit := do
 
 private def fileName (name : String) : String := name.replace "." "/" ++ ".olean"
 
+private def writePieces (data : ByteArray) : IO Unit := do
+  for i in [:pieces] do
+    IO.FS.withFile (piece i) .writeNew fun h =>
+      h.write (data.extract (width * i) (width * (i + 1)))
+
 private def save (names : List String) : IO Unit := do
   let root := objectRoot.toString
   -- leantar requires a trace even in a fresh scratch workspace.
@@ -84,24 +89,31 @@ private def save (names : List String) : IO Unit := do
   IO.println s!"packed {names.length} modules into {data.size} bytes"
   unless data.size > 0 && data.size ≤ pieces * width do
     throw (IO.userError "audit objects exceed the bounded input")
-  for i in [:pieces] do
-    IO.FS.writeBinFile (piece i) (data.extract (width * i) (width * (i + 1)))
+  writePieces data
 
-private def restore (names : List String) : IO Unit := do
+-- The bounded harness streams the freshly compiled prefix. Keep the
+-- received bytes in memory until the audit finishes. A disk copy of
+-- both the compressed and expanded prefix leaves too little workspace
+-- for the last modules. Never remove objects from an earlier build.
+private def restore (names : List String) : IO ByteArray := do
+  if ← objectRoot.pathExists then throw (IO.userError "expected an empty object workspace")
+  let input ← IO.getStdin
   let mut data := ByteArray.empty
-  for i in [:pieces] do
-    let part ← IO.FS.readBinFile (piece i)
-    unless part.size ≤ width && (part.isEmpty || data.size == width * i) do
-      throw (IO.userError "invalid audit object segment")
+  repeat
+    let part ← input.read 65536
+    if part.isEmpty then break
+    if data.size + part.size > pieces * width then
+      throw (IO.userError "audit objects exceed the bounded input")
     data := data ++ part
   if data.isEmpty then throw (IO.userError "missing audit objects")
-  IO.FS.writeBinFile archivePath data
+  IO.FS.withFile archivePath .writeNew fun h => h.write data
   IO.FS.createDirAll objectRoot
   leantar #["-C", objectRoot.toString, "--jobs", "1", "-x", archivePath.toString]
   IO.FS.removeFile archivePath
   for n in names do
     unless (← (objectRoot / fileName n).pathExists) do
       throw (IO.userError s!"missing checked object {n}")
+  return data
 
 def main (args : List String) : IO UInt32 := do
   let names ← importsOf "IPFSLogic.lean"
@@ -121,7 +133,7 @@ def main (args : List String) : IO UInt32 := do
       if cached.contains name && !needs.all cached.contains then
         throw (IO.userError s!"missing prefix import for {name}")
     deps := deps.filter fun d => (cached.contains d.1) == prep
-    if join then restore cached
+  let received ← if join then restore cached else pure ByteArray.empty
   -- Reap either compiler as soon as it exits. A failed dependency never
   -- releases a consumer, and the other child is joined even on failure.
   let mut pending : List (Task (Except IO.Error (String × UInt32))) := []
@@ -151,4 +163,10 @@ def main (args : List String) : IO UInt32 := do
     return 0
   let rc ← checkModule "IPFSLogic"
   if rc != 0 then return rc
-  checkModule "ProofAudit"
+  let rc ← checkModule "ProofAudit"
+  if rc == 0 && join then
+    -- All child compilers have been reaped. Return the exact received
+    -- archive in the original piece order for the harness to compare.
+    for name in cached do IO.FS.removeFile (objectRoot / fileName name)
+    writePieces received
+  return rc
