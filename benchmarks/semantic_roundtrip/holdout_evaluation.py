@@ -1266,8 +1266,14 @@ def build_remeasure_report(
     resource_summary: Mapping[str, object],
     structural: Mapping[str, object],
     captured_at_utc: str | None = None,
+    constructor_identity: str | None = None,
+    realizer_identity: str | None = None,
 ) -> dict[str, object]:
     """Build the public ``EvalRepairMatrixReport@1`` blind remeasure report."""
+
+    def reported_call_count(key: str) -> int | None:
+        value = resource_summary.get(key)
+        return value if type(value) is int and value >= 0 else None
 
     ledger_cid = _cid(access_ledger.get("ledger_cid"), "access_ledger.ledger_cid")
     baseline_public = _strip_private_content(baseline_block)
@@ -1380,11 +1386,14 @@ def build_remeasure_report(
         "task_id": EVAL_TASK_ID,
         "title": "PLAT2-060 one-shot blind holdout remeasure",
         "tool_accounting": {
-            "constructor_identity": PRODUCTION_CONSTRUCTOR_IDENTITY,
-            "model_calls": 0,
-            "paid_provider_calls": 0,
-            "realizer_identity": PRODUCTION_REALIZER_IDENTITY,
-            "semantic_authority_advisors": False,
+            "constructor_identity": constructor_identity,
+            "model_calls": reported_call_count("model_calls"),
+            "paid_provider_calls": reported_call_count("paid_provider_calls"),
+            "realizer_identity": realizer_identity,
+            "semantic_authority_advisors": (
+                False if constructor_identity == PRODUCTION_CONSTRUCTOR_IDENTITY
+                and realizer_identity == PRODUCTION_REALIZER_IDENTITY else None
+            ),
         },
     }
     identity = {
@@ -1894,23 +1903,28 @@ def run_one_shot_blind_evaluation(
     )
     next_residuals = collect_named_residuals(candidate_block)
     structural = structural_receipts_summary()
+    constructor_identity = PRODUCTION_CONSTRUCTOR_IDENTITY if scorer is None and constructor is None else None
+    realizer_identity = PRODUCTION_REALIZER_IDENTITY if scorer is None and realizer is None else None
+    built_in_scoring = constructor_identity is not None and realizer_identity is not None
     resources = (
         dict(resource_summary)
         if resource_summary is not None
         else {
             "context_tokens": {
-                "note": "one-shot evaluation; no packet materialization",
-                "packet_token_budget": 8192,
-                "used": 0,
+                "note": ("one-shot evaluation; no packet materialization" if built_in_scoring
+                         else "custom scoring context usage unmeasured"),
+                "packet_token_budget": 8192 if built_in_scoring else None,
+                "used": 0 if built_in_scoring else None,
             },
             "cost": {
                 "currency": "USD",
                 "metered": False,
-                "total_cost": 0.0,
+                "total_cost": None,
             },
-            "environment_toolchain": capture_environment_toolchain(),
-            "model_calls": 0,
-            "wall_time_note": "deterministic in-process scoring",
+            "environment_toolchain": capture_environment_toolchain() if built_in_scoring else None,
+            "model_calls": 0 if built_in_scoring else None,
+            "paid_provider_calls": 0 if built_in_scoring else None,
+            "wall_time_note": "deterministic in-process scoring" if built_in_scoring else None,
         }
     )
     stamp = captured_at_utc or _utc_now_iso()
@@ -1929,6 +1943,8 @@ def run_one_shot_blind_evaluation(
         resource_summary=resources,
         structural=structural,
         captured_at_utc=stamp,
+        constructor_identity=constructor_identity,
+        realizer_identity=realizer_identity,
     )
     promotion = build_promotion_decision(
         remeasure=remeasure,

@@ -439,8 +439,13 @@ def test_selection_gates_and_named_residuals() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("resource_summary", [
+    None,
+    {"model_calls": 8, "paid_provider_calls": 2,
+     "cost": {"currency": "USD", "metered": True, "total_cost": 0.25}},
+], ids=["unmeasured", "supplied-measurement"])
 def test_one_shot_evaluation_with_synthetic_scorer_writes_public_artifacts(
-    tmp_path: Path,
+    tmp_path: Path, resource_summary: dict[str, object] | None,
 ) -> None:
     freeze = load_candidate_freeze()
     auth = load_holdout_authorization()
@@ -476,6 +481,7 @@ def test_one_shot_evaluation_with_synthetic_scorer_writes_public_artifacts(
         ledger_path=ledger_path,
         scorer=scorer,
         pilot_non_regression=pilot_scores,
+        resource_summary=resource_summary,
         captured_at_utc="2026-07-28T12:00:00.000+00:00",
     )
 
@@ -491,6 +497,18 @@ def test_one_shot_evaluation_with_synthetic_scorer_writes_public_artifacts(
     assert remeasure["goal_id"] == EVAL_GOAL_ID
     assert remeasure["evidence_id"] == EVAL_EVIDENCE_ID
     assert remeasure["access_ledger_cid"] == bundle["access_ledger"]["ledger_cid"]
+    accounting = remeasure["tool_accounting"]
+    resources = remeasure["resource_context_summary"]
+    if resource_summary is None:
+        assert resources["cost"] == {"currency": "USD", "metered": False, "total_cost": None}
+        assert resources["context_tokens"]["used"] is None
+        assert accounting["model_calls"] is accounting["paid_provider_calls"] is None
+    else:
+        assert resources == resource_summary
+        assert accounting["model_calls"] == resources["model_calls"] == 8
+        assert accounting["paid_provider_calls"] == resources["paid_provider_calls"] == 2
+    assert accounting["constructor_identity"] is accounting["realizer_identity"] is None
+    assert accounting["semantic_authority_advisors"] is None
 
     promotion = bundle["promotion_decision"]
     assert promotion["decision"]["decision_outcome"] == (DECISION_GENERALIZATION_NO_IMPROVEMENT)

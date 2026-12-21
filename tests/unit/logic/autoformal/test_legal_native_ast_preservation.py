@@ -269,6 +269,33 @@ def test_sorted_native_sibling_scope_rejects_invalid_bindings(formula, emitter_e
     with pytest.raises(ValueError, match=witness_error):
         owner._relational_native_syntax(_ast(original), sorted_native=True)
 
+def test_sorted_native_left_quantifier_preserves_order_and_negated_next_permission():
+    formula = (
+        "forall hearing:Event. ((exists officer:Agent. O(File(officer:Agent, hearing:Event))) "
+        "-> ¬X(P(exists reviewer:Agent. Review(hearing:Event, reviewer:Agent))))"
+    )
+    source_ast = family_qualification._strict_tdfol(formula)[0]
+    assert source_ast.get_free_variables() == set()
+    data = sorted_native_data(formula)
+    fragment = data["fragment"]
+    assert fragment["native_ast"] == _ast(source_ast)
+    assert _ast(family_qualification._strict_tdfol(fragment["printed"])[0]) == _ast(source_ast)
+    assert fragment["lowering_details"]["predicate_sorts"] == {
+        "File": ["Agent", "Event"], "Review": ["Event", "Agent"],
+    }
+    result = prepare(data)
+    assert validate(data, result) == result
+    report = manifest(result)
+    assert report["proof_checked"] is False
+    instance = dict(result.files)[report["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert (
+        '(.implication (.existential "officer" .agent (.modal "O" '
+        '(.predicate "File" [("officer", some .agent), ("hearing", some .event)]))) '
+        '(.negation (.next (.modal "P" (.existential "reviewer" .agent '
+        '(.predicate "Review" [("hearing", some .event), ("reviewer", some .agent)]))))))'
+    ) in instance
+    assert fragment["lean_body"] in instance
+
 @pytest.fixture(scope="module")
 def base():
     data = fragment_data()

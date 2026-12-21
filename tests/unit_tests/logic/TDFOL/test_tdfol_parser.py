@@ -619,6 +619,28 @@ def test_hyphenated_binders_do_not_escape_their_lexical_scope():
     )
 
 
+@pytest.mark.parametrize("pretty", [False, True], ids=["compact", "pretty"])
+@pytest.mark.parametrize(("left", "operator"), [
+    ("forall officer:Agent. O(File(officer, hearing))", LogicOperator.AND),
+    ("¬exists officer:Agent. O(File(officer, hearing))", LogicOperator.IMPLIES),
+    ("¬¬forall officer:Agent. O(File(officer, hearing))", LogicOperator.IFF),
+], ids=["universal", "negated-existential", "double-negated-universal"])
+def test_infix_round_trip_keeps_left_quantifier_out_of_the_right_operand(left, operator, pretty):
+    right = "X(P(Review(hearing, officer)))"
+    expected = BinaryFormula(operator, parse_tdfol(left), parse_tdfol(right))
+    assert parse_tdfol(f"(({left}) {operator.value} {right})") == expected
+    assert expected.get_free_variables() == {"hearing", "officer"}
+    reparsed = parse_tdfol(expected.to_string(pretty=pretty))
+    assert reparsed == expected
+    assert reparsed.get_free_variables() == {"hearing", "officer"}
+
+
+def test_pretty_print_right_quantifier_keeps_existing_spelling_and_scope():
+    formula = parse_tdfol("Approved(hearing) ∧ forall officer:Agent. O(File(officer, hearing))")
+    printed = formula.to_string(pretty=True)
+    assert printed == "(Approved(hearing) ∧ ∀officer:Agent.O(File(officer, hearing)))"
+    assert parse_tdfol(printed) == formula
+
 class TestParserLogicOperators:
     """Test parsing logical operators."""
 

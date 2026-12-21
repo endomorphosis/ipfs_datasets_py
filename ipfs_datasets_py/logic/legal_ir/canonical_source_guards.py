@@ -39,7 +39,8 @@ _SAVE_FOR_VERB_CONTEXT = re.compile(
     re.IGNORECASE,
 )
 _EXCLUSIVE_PREPOSITION = r"(?:during|in)"
-_EXCLUSIVE_PREFIX = rf"(?P<exclusive_prefix>only[^\S\r\n]+{_EXCLUSIVE_PREPOSITION})\b"
+_EXCLUSIVE_OPERATOR = r"(?:only|solely)"
+_EXCLUSIVE_PREFIX = rf"(?P<exclusive_prefix>{_EXCLUSIVE_OPERATOR}[^\S\r\n]+{_EXCLUSIVE_PREPOSITION})\b"
 _EXCLUSIVE_SUFFIX = (
     rf"(?P<exclusive_preposition>{_EXCLUSIVE_PREPOSITION})[^\S\r\n]+[^,;.!?\r\n]+?"
     r"[^\S\r\n]+(?P<exclusive_only>only)\b(?=[^\S\r\n]*,)"
@@ -52,8 +53,9 @@ _POSTPOSED_EXCLUSIVE_SCOPE_CUE = re.compile(
     re.IGNORECASE,
 )
 _NECESSITY_TAIL = r"\b(?:(?:and|but)\s+)?(?:not\s+)?only\s+then\b"
+_PROVISO_SEPARATOR = r"(?:\s*,\s*|\s+)"
 _UNREPRESENTED_CONDITION = re.compile(
-    rf"\b(?:(?P<additive>not)\s+)?(?:only\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
+    rf"\b(?:(?P<additive>not)\s+)?(?:{_EXCLUSIVE_OPERATOR}\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
     rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
     r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|(?:irrespective|regardless)\s+of)\b"
     r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
@@ -61,8 +63,10 @@ _UNREPRESENTED_CONDITION = re.compile(
     r"|\b(?P<punctuated_biconditional>(?P<biconditional_head>if|when(?:ever)?|where)"
     r"(?:\s*[,–—]\s*and\s+only\s+(?P=biconditional_head)\s*[,–—]"
     r"|-and-only-(?P=biconditional_head)\b))"
-    r"|\b(?P<modified_proviso>provided(?:\s+(?:however|further|always)\s+that\b"
-    r"|\s*,\s*however\s*,(?:\s+that\b)?))"
+    # Punctuation or a modifier can make a proviso require its own scope.
+    r"|\b(?P<modified_proviso>provided(?:\s*,\s*that\b"
+    rf"|{_PROVISO_SEPARATOR}(?:however|further|always){_PROVISO_SEPARATOR}that\b"
+    r"|\s*,\s*however\s*,))"
     # These clause heads can restrict either a preceding or a following act.
     rf"|\b{_SCOPE_LIMIT_HEAD}"
     # Other exception cues can be ordinary words outside a fronted clause.
@@ -93,7 +97,7 @@ _WRAPPED_EXCLUSIVE_SCOPE = re.compile(
 )
 _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
 _SUBJECT_TO_DUTY = re.compile(r"(?:is|are)\s+subject\s+to\s+(?:(?:a|the)\s+)?duty\s+to", re.IGNORECASE)
-_POST_MODAL_ONLY = re.compile(r"\s+only(?=\s)", re.IGNORECASE)
+_POST_MODAL_ONLY = re.compile(rf"\s+{_EXCLUSIVE_OPERATOR}(?=\s)", re.IGNORECASE)
 _POST_MODAL_DEEMED = re.compile(r"\s+(?:not\s+)?be\s+deemed\b", re.IGNORECASE)
 UNREPRESENTED_DEEMED_PREDICATE = "unrepresented_deemed_predicate"
 NESTED_MODAL_PREDICATE_UNREPRESENTED = "unrepresented_nested_modal_predicate"

@@ -193,6 +193,10 @@ the obligation. `X(O(action))` instead evaluates the whole obligation one tick
 later. This route requires separate support for other temporal operators and
 explicit time annotations.
 
+Pretty-printed TDFOL keeps a quantified left operand in parentheses, including
+when it begins with negation. The strict print-and-reparse check can then
+recover the original binder scope and the position of the right operand.
+
 Binders in separate subformulas may reuse a name. Each occurrence resolves to
 its binder before Lean emission, and the independent witness retains the
 original names and sorts. A nested binder that shadows an active name still

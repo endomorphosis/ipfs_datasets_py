@@ -4527,6 +4527,62 @@ def test_fronted_scope_limit_cannot_become_an_unconditional_duty(clause, partial
     assert clause in source[issue.start:issue.end]
 
 
+@pytest.mark.parametrize(("cue", "placement"), [
+    ("Provided, that", "front"),
+    ("Provided, however that", "front"),
+    ("provided however, that", "tail"),
+    ("provided, further, that", "tail"),
+    ("provided always, that", "tail"),
+    ("Solely when", "front"),
+    ("solely when", "tail"),
+])
+def test_unresolved_proviso_and_sole_condition_withhold_only_the_affected_duty(cue, placement):
+    condition = f"{cue} the clerk consents"
+    affected = (
+        f"{condition}, the agency must file notice" if placement == "front"
+        else f"The agency must file notice, {condition}"
+    )
+    adjacent = "The board must retain record"
+    source = f"{affected}. {adjacent}."
+    vocabulary = _vocabulary(
+        actors=("agency", "board"), actions=("file", "retain"),
+        objects=("notice", "record", f"notice {condition}"), qualifiers=("the clerk consents",),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+
+    complete = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert complete.status is OperationStatus.ABSTAINED
+    assert complete.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "board", "retain", "record"),)
+    issue, = partial.unsupported_semantics
+    assert issue.code == "typed_deontic.unrepresented_condition_direction"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+    assert condition in source[issue.start:issue.end]
+    assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {adjacent}
+
+
+@pytest.mark.parametrize("clause", ["provided, that the clerk consents", "solely when the clerk consents"])
+def test_unresolved_scope_cannot_be_realized_as_an_opaque_object(clause):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    unquoted_object = f"notice {clause}"
+    quoted_object = f'notice titled "{clause}"'
+    decompiler = SourceWithheldCanonicalDecompiler()
+    for object_atom, status in ((unquoted_object, OperationStatus.ABSTAINED),
+                                (quoted_object, OperationStatus.SUCCESS)):
+        request = DecompilerRequest(CanonicalRoundTripIR((
+            CanonicalRule("O", "agency", "file", object_atom),
+        )), request_id="opaque-proviso-object")
+        result = decompiler.decompile(request)
+        assert result.status is status
+        if status is OperationStatus.SUCCESS:
+            assert f'"{clause}"' in result.text
+        else:
+            assert result.text is None
+
+
 @pytest.mark.parametrize("scope", [
     "Only during emergency",
     "Only in emergency",

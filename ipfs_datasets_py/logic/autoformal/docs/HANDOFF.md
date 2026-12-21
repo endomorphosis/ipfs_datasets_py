@@ -1,5 +1,24 @@
 # Current handoff
 
+### Provisos, quantified operands, and holdout provenance
+
+The flat compiler now withholds rules affected by punctuated provisos or
+exclusivity phrasing it cannot represent. Explicit partial mode can retain an
+independent neighboring rule and its source map. The change does not infer the
+meaning of the withheld language. Local compiler and decompiler coverage
+passed 2,060 cases, including eight reproduced regressions.
+
+TDFOL pretty printing groups a quantified left Boolean operand, including
+under negation, to keep the right operand outside the quantifier. The 174 local
+parser and native preparation cases passed. Native preparation generated and
+checked expected payload structure without running Lean.
+
+Holdout reports now carry observed provider and model calls and executable
+identity. Unobserved totals and identities remain unknown. The 34 local
+holdout cases passed with both semantic code changes. These fixtures did not
+advance reviewed legal admission, train a model, or establish benchmark
+performance.
+
 ## Check all pinned Lean files when reading retained theorem types
 
 The retained type reader now rejects a Lean error in any source file of the pinned project. This includes errors in a governing-definition dependency reported in text or JSON from either stream. The reader still requires exact theorem, alias and type observations, and accepts warnings and diagnostics from unrelated files.

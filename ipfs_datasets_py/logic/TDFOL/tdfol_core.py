@@ -298,11 +298,18 @@ class BinaryFormula(Formula):
 
     def to_string(self, pretty: bool = False) -> str:
         """Return ``(op left right)`` in prefix form, or ``(left op right)`` when *pretty* is True."""
-        if pretty:
-            return (
-                f"({self.left.to_string(True)} {self.operator.value} {self.right.to_string(True)})"
-            )
-        return f"({self.operator.value} {self.left.to_string()} {self.right.to_string()})"
+        if not pretty:
+            return f"({self.operator.value} {self.left.to_string()} {self.right.to_string()})"
+
+        left = self.left.to_string(True)
+        operand = self.left
+        while isinstance(operand, UnaryFormula):
+            operand = operand.formula
+        # A quantifier body extends to the next closing delimiter. Keep the
+        # right operand outside its scope, including under prefix negations.
+        if isinstance(operand, QuantifiedFormula):
+            left = f"({left})"
+        return f"({left} {self.operator.value} {self.right.to_string(True)})"
 
     def get_free_variables(self) -> Set[str]:
         """Return the union of free variables from both subformulas."""
