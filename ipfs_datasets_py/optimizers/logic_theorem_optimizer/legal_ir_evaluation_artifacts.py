@@ -450,6 +450,8 @@ class LegalIRArtifactGraphBundle:
             dict.fromkeys(_consumer_role(role) for role in self.consumers if str(role))
         )
         object.__setattr__(self, "nodes", MappingProxyType(nodes))
+        if not math.isfinite(self.materialization_seconds):
+            raise InvalidEvaluationArtifactError("artifact graph materialization_seconds must be finite")
         object.__setattr__(self, "consumers", consumers)
 
     @property

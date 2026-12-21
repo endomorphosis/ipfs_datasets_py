@@ -1040,26 +1040,41 @@ def unresolved_modal_disjunction_spans(
 
 
 FRONTED_CASE_SCOPE_UNREPRESENTED = "unrepresented_fronted_case_scope"
-_FRONTED_CASE_HEAD = re.compile(r"\bin\s+(?:the\s+case\s+of|a\s+case\s+in\s+which)\s+", re.I)
+_FRONTED_CASE_HEAD = re.compile(
+    r"\bin\s+(?:(?:the\s+case\s+of|a\s+case\s+in\s+which)\s+"
+    r"|(?P<reference>such\s+a\s+case|(?:any\s+)?such\s+cases?|(?:that|this)\s+case"
+    r"|(?:those|these)\s+cases)(?=\s|,))", re.I,
+)
 _CASE_SCOPE_START = re.compile(r"\s*(?:(?:and|but)\s+)?", re.I)
 
 
 def fronted_case_duty_start(
-    source: str, start: int, end: int, top_level: set[int],
+    source: str, start: int, end: int, top_level: set[int] | None = None,
 ) -> int | None:
     """Locate the operative tail of an explicit fronted case qualifier."""
     cue = _FRONTED_CASE_HEAD.match(source, start, end)
-    if cue is None or start not in top_level:
+    if cue is None:
         return None
-    comma = next((index for index in range(cue.end(), end)
-                  if source[index] == "," and index in top_level), None)
-    if comma is None or not source[cue.end():comma].strip():
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _duty_top_level_offsets, _EXPLICIT_MODAL_HEAD_RE
+
+    if top_level is None:
+        top_level = _duty_top_level_offsets(source)
+    if start not in top_level:
         return None
-    tail = comma + 1
+    if cue["reference"] is not None:
+        tail = cue.end()
+        while tail < end and source[tail].isspace():
+            tail += 1
+        if tail < end and source[tail] == "," and tail in top_level:
+            tail += 1
+    else:
+        comma = next((index for index in range(cue.end(), end)
+                      if source[index] == "," and index in top_level), None)
+        if comma is None or not source[cue.end():comma].strip():
+            return None
+        tail = comma + 1
     while tail < end and source[tail].isspace():
         tail += 1
-    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _EXPLICIT_MODAL_HEAD_RE
-
     operative = _EXPLICIT_MODAL_HEAD_RE.match(source, tail, end)
     if (operative is not None and operative.start("modal") in top_level
             and source[operative.end():end].strip()):
@@ -1072,7 +1087,7 @@ def fronted_case_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
     if not _FRONTED_CASE_HEAD.search(source):
         return ()
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import (
-        _duty_top_level_offsets, _legal_sentence_spans,
+        _duty_top_level_offsets, _legal_sentence_spans, _OPERATIVE_MODAL_RE,
     )
 
     scopes: list[tuple[int, int]] = []
@@ -1086,7 +1101,14 @@ def fronted_case_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
         for preceding, end in zip(boundaries, boundaries[1:]):
             start = _CASE_SCOPE_START.match(raw, preceding + 1, end).end()
             if fronted_case_duty_start(raw, start, end, top_level) is None:
-                continue
+                cue = _FRONTED_CASE_HEAD.match(raw, start, end)
+                # A modal can remain visible even when no punctuation gives
+                # enough evidence to split the qualifier from the duty.
+                if cue is None or start not in top_level or not any(
+                    head.start("modal") in top_level and raw[head.end():end].strip()
+                    for head in _OPERATIVE_MODAL_RE.finditer(raw, cue.end(), end)
+                ):
+                    continue
             if len(scopes) == MAX_DIAGNOSTICS:
                 return None
             finish = end

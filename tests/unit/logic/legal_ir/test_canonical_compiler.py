@@ -2740,11 +2740,67 @@ def test_fronted_case_scope_cannot_supply_proof_ready_formula(lead, saved):
         project_legal_norms([norm], _vocabulary())
 
 
-def test_fronted_case_scope_preserves_quoted_case_prose():
+@pytest.mark.parametrize("opening, separator", [
+    ("In such a case, ", ". "),
+    ("In any such case ", ". "),
+    ("In that case, ", "; and "),
+    ("In those cases, ", ". "),
+    ("In the case of an emergency ", ". "),
+    ("In a case in which records are sealed ", ". "),
+])
+def test_fronted_case_scope_requires_source_attachment(opening, separator):
+    restricted = f"{opening}the agency must file notice"
+    source = f"The clerk may retain record{separator}{restricted}{separator}The director must send form."
+    vocabulary = _vocabulary(
+        actors=("agency", "clerk", "director"), actions=("file", "retain", "send"),
+        objects=("notice", "record", "form"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (
+        CanonicalRule("O", "director", "send", "form"),
+        CanonicalRule("P", "clerk", "retain", "record"),
+    )
+    for result in (strict, partial):
+        issue, = [row for row in result.unsupported_semantics
+                  if row.code == "source.unrepresented_fronted_case_modal_scope"]
+        assert source[issue.start:issue.end] == restricted
+
+
+@pytest.mark.parametrize("opening", [
+    "In such a case, ", "In that case ", "In the case of an emergency ",
+    "In a case in which records are sealed ",
+])
+@pytest.mark.parametrize("saved", [False, True], ids=["fresh-parse", "legacy-readiness"])
+def test_fronted_case_source_attachment_blocks_proof_readiness(opening, saved):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
     from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
 
-    title = '"In the case of an emergency, the agency must file notice"'
+    element, = extract_normative_elements(f"{opening}the agency must file notice.")
+    if saved:
+        element["parser_warnings"] = []
+        element["promotable_to_theorem"] = True
+    else:
+        assert "unrepresented_fronted_case_scope" in element["parser_warnings"]
+        assert not element["promotable_to_theorem"]
+    norm = LegalNormIR.from_parser_element(element)
+    assert not norm.proof_ready and norm.decoder_requires_validation
+    record = build_deontic_formula_record_from_ir(norm)
+    assert not record["proof_ready"] and "unrepresented_fronted_case_scope" in record["blockers"]
+
+
+@pytest.mark.parametrize("title", [
+    '"In the case of an emergency, the agency must file notice"',
+    '"In such a case, the agency must file notice"',
+])
+def test_fronted_case_scope_preserves_quoted_case_prose(title):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
     source = f"The clerk must retain {title}."
     vocabulary = _vocabulary(actors=("clerk",), actions=("retain",), objects=(title,))
     result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
@@ -2755,12 +2811,13 @@ def test_fronted_case_scope_preserves_quoted_case_prose():
     assert LegalNormIR.from_parser_element(element).proof_ready
 
 
-def test_fronted_case_scope_preserves_separate_proof_ready_duties():
+@pytest.mark.parametrize("opening", ["in the case of an emergency, ", "in such a case, ", "in such a case "])
+def test_fronted_case_scope_preserves_separate_proof_ready_duties(opening):
     from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
 
     source = (
-        "The clerk may retain record; in the case of an emergency, the agency must file notice; "
+        f"The clerk may retain record; {opening}the agency must file notice; "
         "the director must send form."
     )
     norms = [LegalNormIR.from_parser_element(element) for element in extract_normative_elements(source)]

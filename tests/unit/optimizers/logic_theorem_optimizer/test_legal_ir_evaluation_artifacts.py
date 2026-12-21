@@ -16,6 +16,8 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_art
     LEGAL_IR_ARTIFACT_GRAPH_KEY,
     LEGAL_IR_ARTIFACT_GRAPH_SCHEMA_VERSION,
     LEGAL_IR_ARTIFACT_NODE_ORDER,
+    NORMALIZATION_NODE,
+    TOKENIZATION_NODE,
     LegalIRArtifactGraphBuildPlan,
     LegalIRArtifactGraphBundle,
     LegalIRArtifactGraphProvenanceError,
@@ -437,7 +439,8 @@ def test_compiler_artifact_must_match_embedded_graph(tmp_path, entrypoint) -> No
     assert LegalIREvaluationCache(tmp_path).get(artifact.key) == artifact
 
 
-def test_cold_cache_recovers_from_overflowing_graph_node_duration(tmp_path) -> None:
+@pytest.mark.parametrize("duration_kind", ["single_node", "aggregate"])
+def test_cold_cache_recovers_from_overflowing_graph_node_duration(tmp_path, duration_kind) -> None:
     artifact = legal_ir_evaluation_artifact_from_compilation(
         _key(), sample=_sample(), compilation_result=_compiled(),
     )
@@ -448,7 +451,11 @@ def test_cold_cache_recovers_from_overflowing_graph_node_duration(tmp_path) -> N
     envelope = json.loads(path.read_bytes())
     payload = envelope["artifact"]
     graph = payload["compiler_artifact"][LEGAL_IR_ARTIFACT_GRAPH_KEY]
-    graph["nodes"][COMPILATION_NODE]["materialization_seconds"] = 10**400
+    if duration_kind == "single_node":
+        graph["nodes"][COMPILATION_NODE]["materialization_seconds"] = 10**400
+    else:
+        for kind in (NORMALIZATION_NODE, TOKENIZATION_NODE):
+            graph["nodes"][kind]["materialization_seconds"] = 1e308
     envelope["payload_sha256"] = stable_digest(payload)
     path.write_text(json.dumps(envelope), encoding="utf-8")
 

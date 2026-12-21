@@ -18839,3 +18839,13 @@ The release qualifies 567 distinct local software cases. A separate replay regen
 Comma-delimited clauses beginning with `In the case of` or `In a case in which` retain their source extent and require a scoped interpretation. Strict flat compilation abstains. Partial compilation keeps disjoint duties. Fresh and reloaded Deontic records recheck the retained qualifier before granting proof readiness. Quoted phrases remain available as literal text.
 
 The release qualifies 2,049 distinct local software cases. Referential case clauses and case qualifiers without a separating comma still require dedicated source-scope handling.
+
+### Preserve referential case clauses and finite saved evaluation time
+
+Leading case references such as `in such a case` or `in that case` require an evidenced antecedent before they can qualify a duty. Where punctuation does not isolate a named case qualifier, the original case span remains visible and the affected norm needs verification. The source guard also rechecks saved Deontic records. Independently scoped neighboring duties stay available in partial output.
+
+Saved evaluation graphs require finite aggregate materialization time. If individually finite timings overflow their sum, cold replay rebuilds the entry and gives no wall-time savings credit.
+
+GovInfo transport serialization can change a physical source digest without changing the selected legal release. Duplicate use checks group the verified package and granule with the selected edition and provision. Each physical source version still carries its exact bytes and digest.
+
+The release qualifies 2,143 distinct local software cases. Title 10 still awaits authenticated independent reviews and a governing-edition decision. Cost per correctly accepted formalization remains unmeasured.

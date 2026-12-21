@@ -620,6 +620,87 @@ def test_reviewed_v3_distinct_legal_identities_and_nonoverlapping_uses_survive(s
     assert original['occurrence']['span_text'] == alternate['occurrence']['span_text']
 
 
+@pytest.mark.parametrize("case_variant,error", [
+    ("duplicate", "logical source occurrence"),
+    ("overlap", "overlapping logical source"),
+    ("disjoint", None),
+    ("other-granule", None),
+    ("other-edition", None),
+])
+def test_reviewed_v3_govinfo_transport_hash_does_not_rename_legal_release(
+        sibling, mixed_case, case_variant, error):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
+    from ipfs_datasets_py.logic.autoformal import legal_official_document_views as views
+    from tests.unit.logic.autoformal.test_legal_parent_source_alignment import document
+
+    case = mixed_case
+    original, alternate = fixture.reviewed_repeated_permission_source_v2(case, "duplicate_repackage")
+    text = original["occurrence"]["span_text"]
+    section = 999991
+    body = text + "</p><p>" + text if case_variant == "disjoint" else text
+    first = document(section, body)
+    second = document(section, body, edition=2025 if case_variant == "other-edition" else 2024)
+    raw = second["raw_bytes"].replace(b"</body>", b"<!-- alternate acquisition packaging --></body>")
+    descriptor = second["descriptor"]
+    descriptor.update(raw_sha256=fixture.sha(raw), raw_bytes=len(raw))
+    if case_variant == "other-granule":
+        descriptor["granule_id"] += "-1"
+        descriptor["url"] = descriptor["url"].removesuffix(".htm") + "-1.htm"
+        descriptor["http_provenance"].update(
+            requested_url=descriptor["url"], final_url=descriptor["url"])
+    checked = views.prepare_official_document_view(raw, descriptor=descriptor,
+        expected_descriptor_sha256=views.custody.acquisition_descriptor_sha256(descriptor),
+        expected_raw_sha256=descriptor["raw_sha256"], expected_raw_bytes=len(raw))
+    assert checked["status"] == "comparison_view_extracted"
+    assert first["view_report"]["document"]["document_text"] == checked["document"]["document_text"]
+    for unit, acquired_raw, view in ((original, first["raw_bytes"], first["view_report"]),
+                                     (alternate, raw, checked)):
+        version, extracted = alignment._comparison_source_version(acquired_raw, view["descriptor"], view)
+        start = (extracted.rindex(text) if unit is alternate and case_variant == "disjoint"
+                 else extracted.index(text))
+        end = start + len(text)
+        if unit is alternate and case_variant == "overlap":
+            start += 1
+        occurrence = sources.build_source_occurrence(version,
+            expected_raw_sha256=version["raw_artifact"]["sha256"], extracted_text=extracted,
+            expected_extracted_sha256=version["extracted_view"]["sha256"], start_char=start,
+            end_char=end, start_utf8=len(extracted[:start].encode()), end_utf8=len(extracted[:end].encode()))
+        unit.update(source_version=version, occurrence=occurrence)
+        case["source_inputs"][unit["unit_id"]] = dict(raw_bytes=acquired_raw, extracted_text=extracted)
+        for row in unit["coverage"]:
+            row.update({key: occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
+        use = next(row for row in case["declaration"]["definition_uses"] if row["use_unit_id"] == unit["unit_id"])
+        use["use_occurrence_cid"] = occurrence["record_cid"]
+    assert original["source_version"]["release_id"] != alternate["source_version"]["release_id"]
+    assert original["source_version"]["record_cid"] != alternate["source_version"]["record_cid"]
+    assert original["source_version"]["extracted_view"] == alternate["source_version"]["extracted_view"]
+
+    def replay():
+        case["preparation"] = prepare(sibling, case)
+        refresh_signed_reviews(case, sibling)
+        assert_signatures_valid(case)
+        report = assess(sibling, case)
+        assert report["semantic_use_eligible"] is report["fixture_only"] is True and not report["blockers"]
+        args, kwargs = fixture.reviewed_assessment_arguments_v2(sibling, case)
+        report_pin = sibling.norm_content_adjudication_sha256(report)
+        graph = graphs.build_reviewed_norm_graph_v3(report, *args, expected_admission_sha256=report_pin, **kwargs)
+        prepared = preservation.prepare_reviewed_norm_preservation_corpus_v3(graph, report, *args,
+            expected_graph_sha256=graphs.norm_definition_graph_sha256(graph), expected_admission_sha256=report_pin,
+            toolchain="leanprover/lean4:v4.34.1",
+            instance_identity_profile=preservation.REVIEWED_SOURCE_USE_IDENTITY_PROFILE, **kwargs).to_dict()
+        assert prepared["preparation_only"] and prepared["proof_status"] == "not_executed"
+        assert [row["source_version_cid"] for row in prepared["units"]] == [
+            unit["source_version"]["record_cid"] for unit in case["declaration"]["units"]]
+
+    if error is None:
+        replay()
+    else:
+        with pytest.raises(ValueError, match=error):
+            replay()
+
+
 def test_reviewed_provision_identity_preserves_an_explicit_section_range():
     from ipfs_datasets_py.processors.legal_data.uscode_identity import logical_occurrence_provision_id
 

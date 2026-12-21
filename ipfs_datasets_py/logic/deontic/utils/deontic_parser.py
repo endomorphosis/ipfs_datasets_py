@@ -2227,7 +2227,7 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
     has_fronted_modal, operative = _fronted_modal_duty(sentence)
     if has_fronted_modal and operative is None:
         return []
-    head_start = operative or 0
+    head_start = operative or fronted_case_duty_start(sentence, 0, len(sentence)) or 0
     sentence_lower = sentence.lower()
     elements: List[Dict[str, Any]] = []
 
