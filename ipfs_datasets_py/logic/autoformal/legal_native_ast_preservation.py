@@ -732,7 +732,6 @@ def _lean_list(values):
 def _relational_native_syntax(value, *, sorted_native=False):
     """Reify the complete supported native value, independently of the emitter."""
     count, predicates = 0, {}
-    binder_sorts = {}
 
     def identifier(value):
         if not sorted_native:
@@ -770,7 +769,7 @@ def _relational_native_syntax(value, *, sorted_native=False):
             _need(count <= MAX_AST_NODES and all(v in environment for v in variables),
                   "free or unbounded relational native variables refused")
             if sorted_native:
-                domain = tuple(binder_sorts[variable] for variable in variables)
+                domain = tuple(environment[variable] for variable in variables)
                 _need(all(sort is None or sort == expected
                           for (_, sort), expected in zip(terms, domain)),
                       "sorted native term annotation differs from its binder")
@@ -799,18 +798,18 @@ def _relational_native_syntax(value, *, sorted_native=False):
             op = _enum(node["quantifier"], "Quantifier", {"∀", "∃"})
             if sorted_native:
                 name, sort = sorted_variable(node["variable"])
-                _need(sort is not None and name not in binder_sorts,
+                _need(sort is not None and name not in environment,
                       "distinct explicitly sorted native binder required")
-                binder_sorts[name] = sort
                 binding = _string(name) + " ." + _NATIVE_SORT_NAMES[sort]
             else:
                 name = _variable(node["variable"])
                 _need(name not in environment, "relational binder shadowing refused")
+                sort = None
                 binding = _string(name)
             count += 1
             _need(count <= MAX_AST_NODES, "bounded relational native AST required")
             return "(." + ("universal" if op == "∀" else "existential") + " " + binding + " " + visit(
-                node["formula"], (name, *environment), depth + 1) + ")"
+                node["formula"], {**environment, name: sort}, depth + 1) + ")"
         if kind == "DeonticFormula":
             _keys(node, {"node_type", "operator", "formula", "agent", "context"}, "relational native modality")
             op = _enum(node["operator"], "DeonticOperator", {"O", "P", "F"})
@@ -824,7 +823,7 @@ def _relational_native_syntax(value, *, sorted_native=False):
             return "(.next " + visit(node["formula"], environment, depth + 1) + ")"
         raise ValueError("unsupported relational native preservation constructor: " + str(kind))
 
-    typed = visit(value, (), 0)
+    typed = visit(value, {}, 0)
     return typed, count, sorted(predicates)
 
 

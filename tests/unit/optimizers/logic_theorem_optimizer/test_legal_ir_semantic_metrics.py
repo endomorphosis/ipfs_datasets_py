@@ -727,6 +727,75 @@ def test_retrieval_judgments_compare_shared_positions_and_separate_applicability
     assert legal["methods"]["joint"]["2"]["hit_rate"] == 0.5
 
 
+def test_retrieval_judgments_measure_distinct_known_positive_recall(fictional_retrieval_judgments):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings, _, _ = arguments
+    # Both methods hit both queries. Only raw returns both of q1's known
+    # semantic matches inside the top two slots. Joint returns a duplicate.
+    raw_second = rankings["raw"]["rows"][1]
+    for field in ("retrieved_ids", "retrieved_endpoint_refs"):
+        raw_second[field] = [raw_second[field][index] for index in (3, 1, 2, 0)]
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+    second_positive = next(row for row in ledger["queries"][0]["candidates"] if row["id"] == "c")
+    second_positive.update(semantic_relation="corresponding", legal_applicability="applicable")
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+    )
+
+    semantic = report["semantic_relevance_metrics"]
+    assert semantic["methods"]["joint"]["2"]["hit_rate"] == semantic["methods"]["raw"]["2"]["hit_rate"] == 1
+    recall = semantic["known_positive_recall"]
+    assert recall["positive_label"] == "compatible"
+    assert recall["eligible_distinct_positive_pair_count"] == 3
+    assert recall["source_exposure_group_count_with_positives"] == 2
+    assert recall["methods"]["joint"]["2"] == {
+        "retrieved_distinct_positive_pair_count": 2,
+        "recall": 2 / 3,
+        "mean_source_exposure_group_recall": 0.75,
+    }
+    assert recall["methods"]["raw"]["2"] == {
+        "retrieved_distinct_positive_pair_count": 3,
+        "recall": 1.0,
+        "mean_source_exposure_group_recall": 1.0,
+    }
+    legal = report["legal_applicability_metrics"]["known_positive_recall"]
+    assert legal["positive_label"] == "applicable"
+    assert legal["eligible_distinct_positive_pair_count"] == 3
+    assert legal["methods"]["joint"]["2"] == {
+        "retrieved_distinct_positive_pair_count": 1,
+        "recall": 1 / 3,
+        "mean_source_exposure_group_recall": 0.5,
+    }
+    assert legal["methods"]["raw"]["2"] == {
+        "retrieved_distinct_positive_pair_count": 2,
+        "recall": 2 / 3,
+        "mean_source_exposure_group_recall": 0.75,
+    }
+
+
+@pytest.mark.parametrize("has_applicable_candidate", [True, False])
+def test_retrieval_judgments_known_positive_recall_skips_groups_without_positives(
+        fictional_retrieval_judgments, has_applicable_candidate):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    for index, query in enumerate(ledger["queries"]):
+        if index == 0 or not has_applicable_candidate:
+            for row in query["candidates"]:
+                row["legal_applicability"] = "unknown"
+    report = owner.evaluate_complete_norm_retrieval_rankings(
+        *arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+    )
+    legal = report["legal_applicability_metrics"]
+    recall = legal["known_positive_recall"]
+    expected_count = int(has_applicable_candidate)
+    assert recall["source_exposure_group_count_with_positives"] == expected_count
+    assert recall["eligible_distinct_positive_pair_count"] == expected_count
+    assert recall["methods"]["raw"]["1"] == {
+        "retrieved_distinct_positive_pair_count": expected_count,
+        "recall": 1.0 if has_applicable_candidate else None,
+        "mean_source_exposure_group_recall": 1.0 if has_applicable_candidate else None,
+    }
+
+
 @pytest.mark.parametrize("changed_group", [False, True], ids=["exact-alias", "alias-with-different-exposure"])
 def test_retrieval_judgments_count_each_protected_sample_once(fictional_retrieval_judgments, changed_group):
     owner, arguments, options, ledger, digest = fictional_retrieval_judgments

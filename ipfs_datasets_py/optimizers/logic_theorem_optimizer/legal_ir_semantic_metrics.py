@@ -3587,20 +3587,28 @@ def _reviewed_retrieval_judgment_population(
 
 def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, positive, query_groups):
     eligible_counts = dict.fromkeys(lanes.values(), 0)
-    for _, judgments in populations.values():
+    eligible_positive_by_group = Counter()
+    for qid, (_, judgments) in populations.items():
         for row in judgments.values():
-            eligible_counts[lanes[row[field]]] += 1
+            label = lanes[row[field]]
+            eligible_counts[label] += 1
+            if label == positive:
+                eligible_positive_by_group[query_groups[qid]] += 1
+    eligible_positive_count = eligible_counts[positive]
+    positive_group_count = len(eligible_positive_by_group)
     uncertainty = set(lanes.values()) - {positive, "incompatible", "inapplicable"}
     group_sizes = Counter(query_groups.values())
     total, group_count = len(populations), len(group_sizes)
     by_method = {}
     grouped_by_method = {}
+    recall_by_method = {}
     for name, method in methods.items():
         by_cutoff = {}
         grouped_by_cutoff = {}
+        recall_by_cutoff = {}
         for k in cutoffs:
             counts = dict.fromkeys(eligible_counts, 0)
-            group_hits, group_indeterminate = Counter(), Counter()
+            group_hits, group_indeterminate, group_retrieved_positives = Counter(), Counter(), Counter()
             for case in method["cases"]:
                 aliases, judgments = populations[case["id"]]
                 group = query_groups[case["id"]]
@@ -3610,8 +3618,10 @@ def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, pos
                 observed = [lanes[judgments[cid][field]] for cid in chosen]
                 for label in observed:
                     counts[label] += 1
-                if positive in observed:
+                retrieved_positive_count = observed.count(positive)
+                if retrieved_positive_count:
                     group_hits[group] += 1
+                    group_retrieved_positives[group] += retrieved_positive_count
                 elif uncertainty.intersection(observed):
                     group_indeterminate[group] += 1
             confirmed_hits, indeterminate = group_hits.total(), group_indeterminate.total()
@@ -3632,11 +3642,27 @@ def _reviewed_retrieval_cutoffs(populations, methods, cutoffs, field, lanes, pos
                 "hit_rate": lower if indeterminate == 0 else None,
                 "hit_rate_bounds": [lower, upper],
             }
+            recall_by_cutoff[str(k)] = {
+                "retrieved_distinct_positive_pair_count": counts[positive],
+                "recall": counts[positive] / eligible_positive_count if eligible_positive_count else None,
+                "mean_source_exposure_group_recall": (
+                    math.fsum(group_retrieved_positives[group] / count
+                              for group, count in eligible_positive_by_group.items()) / positive_group_count
+                    if positive_group_count else None
+                ),
+            }
         by_method[name] = by_cutoff
         grouped_by_method[name] = grouped_by_cutoff
+        recall_by_method[name] = recall_by_cutoff
     return {
         "eligible_distinct_label_counts": eligible_counts,
         "methods": by_method,
+        "known_positive_recall": {
+            "positive_label": positive,
+            "eligible_distinct_positive_pair_count": eligible_positive_count,
+            "source_exposure_group_count_with_positives": positive_group_count,
+            "methods": recall_by_method,
+        },
         "source_exposure_group_metrics": {
             "group_count": group_count,
             "max_queries_per_group": max(group_sizes.values()),
@@ -3958,6 +3984,11 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     In addition to query-weighted
     hit rates and bounds, each cutoff reports the mean of the within-group
     rates and bounds, giving each bound source exposure group equal weight.
+    Known-positive recall counts distinct retrieved query-candidate pairs over
+    eligible pairs with the positive semantic or applicability judgment. It
+    also averages within-group recall over groups with known positives. An
+    empty positive population yields null recall, while uncertainty stays in
+    the separate hit-rate bounds.
     Each eligible distinct candidate has an explicit semantic relation and a separate applicability
     label, each with an evidence digest. The first eligible ID in lexical order
     represents byte-equivalent full payloads with the same indexed role.

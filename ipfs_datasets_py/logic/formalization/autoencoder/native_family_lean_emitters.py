@@ -459,16 +459,21 @@ def _native_sorted_tdfol_document(native_ast):
             sort = (variable['sort'] or {}).get('value')
             require(sort in NATIVE_TDFOL_SORTS, 'explicit supported native binder sort required')
             name = variable['name']
+            require(type(name) is str and 0 < len(name) <= 64, 'closed_sorted_variable_required')
+            string(name)
+            require(name not in scope, 'distinct_nonshadowing_sorted_binder_required')
+            # Keep source names scoped here. The sorted renderer expects a
+            # globally unique name for each binder in its own representation.
+            local_name = f'b{nodes}'
             return {'node_type': kind, 'quantifier': {'value': node['quantifier']['value']},
-                    'variable': {'node_type': 'Variable', 'name': name, 'sort': sort},
-                    'formula': visit(node['formula'], {**scope, name: sort}, depth + 1)}
+                    'variable': {'node_type': 'Variable', 'name': local_name, 'sort': sort},
+                    'formula': visit(node['formula'], {**scope, name: (local_name, sort)}, depth + 1)}
         if kind == 'Predicate':
             arguments = []
             for term in node['arguments']:
                 require(term['node_type'] == 'Variable' and term['name'] in scope,
                         'bound native variable required in sorted predicates')
-                name = term['name']
-                sort = scope[name]
+                name, sort = scope[term['name']]
                 require(term['sort'] is None or term['sort'] == {'enum': 'Sort', 'value': sort},
                         'native sorted variable differs from its binder')
                 arguments.append({'node_type': 'Variable', 'name': name, 'sort': sort})

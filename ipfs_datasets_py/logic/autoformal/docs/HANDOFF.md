@@ -1,5 +1,13 @@
 # Current handoff
 
+### Preserve sibling binder scope and measure reviewed retrieval recall — 2026-12-21
+
+The sorted TDFOL adapter now gives separate subformulas distinct private binder identifiers when they reuse a source name. The independent witness keeps the original names and sorts. Nested shadowing and modal annotations still require a different profile. The existing accepted control formulas retain byte-identical Lean bodies, lowering details and proof obligations.
+
+The reviewed retrieval report now scores recall of distinct known-positive pairs at each cutoff. It reports semantic correspondence and legal applicability separately, along with a mean across source exposure groups that have known positives. Unknown and analogy judgments retain their existing uncertainty treatment. In an authored regression, both methods hit every query while recovering three and two of the three known semantic positives.
+
+Nineteen focused preservation checks and 74 composed retrieval checks passed locally. The storage planner was separately retested with the published no-follow inventory change under the same 30-second deadline. Its first census still timed out. The ledger and root identities were unchanged. Available storage at preflight was 14,065,810,624 bytes below the recorded outstanding reservations. The existing managed runner reported missing operator binding configuration. Independent Title 10 review and managed CUDA training remain pending.
+
 ## Conditional statutory passages in Lean
 
 The [condition reader](guides/uscode_source_coordinates.md#read-a-condition-after-a-modal) preserves the action, test, cue and punctuation and recovers the parent M2 term. In the pinned House 119-102 projection it recovered 1,314 of 20,673 candidate occurrences. All 42 generated modules compiled. There are 3,539 proposed readings over 1,281 occurrences, including coverage instructions, and 33 without an offered reading. No legal decisions were supplied.

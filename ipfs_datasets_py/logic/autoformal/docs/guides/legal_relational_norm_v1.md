@@ -193,6 +193,12 @@ the obligation. `X(O(action))` instead evaluates the whole obligation one tick
 later. This route requires separate support for other temporal operators and
 explicit time annotations.
 
+Binders in separate subformulas may reuse a name. Each occurrence resolves to
+its binder before Lean emission, and the independent witness retains the
+original names and sorts. A nested binder that shadows an active name still
+requires a different preservation profile. Annotated modal agents and contexts
+also require a separate profile.
+
 The existing `legal_native_ast_preservation_native.build_native_ast_preservation`
 entry point uses the independently pinned preparation and fragment with the
 installed Lake binary. Its receipt covers that formula and the specified

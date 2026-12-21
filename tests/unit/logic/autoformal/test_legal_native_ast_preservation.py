@@ -187,6 +187,88 @@ def test_sorted_native_preparation_refuses_resealed_foreign_field(field):
         prepare(data)
 
 
+_DISTINCT_BINDERS = (
+    "forall subject:Object. "
+    "(O(exists clerk:Agent. Reports(clerk:Agent, subject)) ∧ "
+    "P(forall hearing:Event. Reviews(subject, hearing:Event)))"
+)
+_DISJOINT_REPEAT = _DISTINCT_BINDERS.replace("hearing", "clerk")
+_ANCESTOR_REPEAT = "forall clerk:Agent. O(exists clerk:Event. Reports(clerk:Event))"
+
+
+def test_sorted_native_sibling_binders_with_distinct_names_prepare():
+    data = sorted_native_data(_DISTINCT_BINDERS)
+    result = prepare(data)
+    assert validate(data, result) == result
+    assert manifest(result)["proof_checked"] is False
+    assert data["fragment"]["lowering_details"]["predicate_sorts"] == {
+        "Reports": ["Agent", "Object"], "Reviews": ["Object", "Event"],
+    }
+
+
+def test_sorted_native_sibling_binder_reuse_matches_explicit_alpha_rename():
+    unique = sorted_native_data(_DISTINCT_BINDERS)
+    repeated = sorted_native_data(_DISJOINT_REPEAT)
+    assert repeated["fragment"]["lean_body"] == unique["fragment"]["lean_body"]
+    assert repeated["fragment"]["lowering_details"] == unique["fragment"]["lowering_details"]
+    assert repeated["fragment"]["native_ast_sha256"] != unique["fragment"]["native_ast_sha256"]
+    result = prepare(repeated)
+    assert validate(repeated, result) == result
+    assert manifest(result)["proof_checked"] is False
+    retained = json.loads(dict(result.files)["preservation-inputs.json"])
+    assert retained["original_fragment_raw_utf8"].encode() == repeated["fragment_raw"]
+    assert retained["original_fragment"]["native_ast"] == repeated["fragment"]["native_ast"]
+
+
+def test_sorted_native_independent_witness_preserves_sibling_binder_sorts():
+    source = family_qualification._strict_tdfol(_DISJOINT_REPEAT)[0]
+    typed, _, predicates = owner._relational_native_syntax(_ast(source), sorted_native=True)
+    assert predicates == ["Reports", "Reviews"]
+    assert '(.existential "clerk" .agent' in typed
+    assert '(.universal "clerk" .event' in typed
+
+
+def test_sorted_native_ancestor_shadowing_remains_outside_profile():
+    source = family_qualification._strict_tdfol(_ANCESTOR_REPEAT)[0]
+    with pytest.raises(ValueError, match="distinct_nonshadowing_sorted_binder_required"):
+        sorted_native_data(_ANCESTOR_REPEAT)
+    with pytest.raises(ValueError, match="distinct explicitly sorted native binder required"):
+        owner._relational_native_syntax(_ast(source), sorted_native=True)
+    assert "(nativeWitnessSort scope name).isNone && sortedNativeClosed" in owner.SORTED_NATIVE_SEMANTICS
+
+
+def test_sorted_native_adapter_preserves_handwritten_sorted_binder_guard():
+    from ipfs_datasets_py.logic.formalization.autoencoder import native_family_lean_emitters as emit
+
+    variable = {"node_type": "Variable", "name": "x", "sort": "Object"}
+    atom = {"node_type": "AtomicFormula", "name": "Reports", "arguments": [variable]}
+    bind = {"node_type": "QuantifiedFormula", "quantifier": {"value": "∀"},
+            "variable": variable, "formula": atom}
+    root = {"node_type": "BinaryFormula", "operator": {"value": "∧"}, "left": bind, "right": bind}
+    payload = {"schema": emit.SORTED_RELATIONAL_AST_SCHEMA, "profile": emit.SORTED_RELATIONAL_PROFILE,
+               "root": root}
+    with pytest.raises(emit.UnsupportedNativeLean, match="distinct_nonshadowing_sorted_binder_required"):
+        emit.sorted_relational_document(payload, predicate_sorts={"Reports": ["Object"]})
+
+
+
+@pytest.mark.parametrize(
+    ("formula", "emitter_error", "witness_error"),
+    [
+        (_DISTINCT_BINDERS.replace("Reviews(subject, hearing:Event)", "Reviews(clerk, hearing:Event)"),
+         "bound native variable required", "free or unbounded relational native variables refused"),
+        (_DISTINCT_BINDERS.replace("Reviews(subject, hearing:Event)", "Reviews(subject, hearing:Agent)"),
+         "native sorted variable differs from its binder", "sorted native term annotation differs from its binder"),
+    ],
+    ids=["sibling-local-name-does-not-leak", "term-must-keep-declared-sort"],
+)
+def test_sorted_native_sibling_scope_rejects_invalid_bindings(formula, emitter_error, witness_error):
+    with pytest.raises(ValueError, match=emitter_error):
+        sorted_native_data(formula)
+    original = family_qualification._strict_tdfol(formula)[0]
+    with pytest.raises(ValueError, match=witness_error):
+        owner._relational_native_syntax(_ast(original), sorted_native=True)
+
 @pytest.fixture(scope="module")
 def base():
     data = fragment_data()
