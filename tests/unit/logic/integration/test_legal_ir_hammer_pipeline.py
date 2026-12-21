@@ -270,6 +270,30 @@ def test_legal_ir_hammer_runner_can_require_kernel_verified_reconstruction() -> 
     assert all(artifact.reconstruction_status == "verified" for artifact in report.artifacts)
 
 
+def test_injected_route_report_requires_attached_reconstruction_verdict():
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
+        LegalIRProofRouteResult, ProofRouteStatus, ProofTrustLevel,
+    )
+
+    pipeline = HammerPipeline(backends=[_proved_backend()])
+
+    def route(obligation, goal, premises, **kwargs):
+        result = pipeline.prove(goal, premises)
+        result.reconstruction = replace(result.reconstruction, verified=True, status="verified")
+        return LegalIRProofRouteResult(
+            obligation_id=obligation.obligation_id, status=ProofRouteStatus.PROVED,
+            trust_level=ProofTrustLevel.KERNEL, required_trust=ProofTrustLevel.KERNEL,
+            attempts=(), hammer_result=result, elapsed_seconds=0.0, stop_reason="authored-summary",
+        )
+
+    runner = LegalIRHammerRunner(
+        config=LegalIRHammerConfig(max_obligations=1, trusted_requires_reconstruction=True),
+        proof_router=SimpleNamespace(pipeline=pipeline, route=route),
+    )
+    with pytest.raises(ValueError, match="kernel trust requires an attached positive verifier verdict"):
+        runner.prove(_document(), premises=[HammerPremise("authored", "True")])
+
+
 @pytest.mark.parametrize("delivery", ["router", "pipeline"])
 @pytest.mark.parametrize("different_document", [False, True])
 def test_returned_proof_cannot_cross_documents_with_an_identical_edge(delivery, different_document):

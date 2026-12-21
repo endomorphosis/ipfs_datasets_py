@@ -534,7 +534,7 @@ def _lean_reconstruction_record(
             "backend": reconstruction.backend,
             "goal_name": result.goal.name,
             "native_reconstruction_verified": reconstruction.checked_verification(),
-            "reconstruction_status": reconstruction.status,
+            "reconstruction_status": reconstruction.reported_status(),
         },
     )
 
@@ -710,7 +710,7 @@ def reconstruction_receipt_from_hammer_result(
         trust_reason=trust_reason,
         backend=str(getattr(winner, "backend", "") or result.metadata.get("winner_backend") or ""),
         backend_statuses=statuses,
-        reconstruction_status=str(getattr(reconstruction, "status", "") or ""),
+        reconstruction_status=reconstruction.reported_status() if reconstruction is not None else "",
         checker=checker,
         translation_record_ids=tuple(item.translation_id for item in records),
         errors=tuple(dict.fromkeys(errors)),

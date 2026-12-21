@@ -32,6 +32,7 @@ from .hammer import (
     HammerResult,
     HammerStatus,
     PremiseSelection,
+    _RECONSTRUCTION_VERDICT_MISSING,
     _as_premise,
 )
 from .legal_ir_obligations import (
@@ -400,6 +401,12 @@ def _require_matching_premises(result: HammerResult, expected: frozenset[str]) -
         raise ValueError("returned proof reconstruction names a premise outside its selection")
 
 
+def _require_kernel_verdict(result: HammerResult) -> None:
+    reconstruction = result.reconstruction
+    if reconstruction is None or not reconstruction.checked_verification():
+        raise ValueError("kernel trust requires an attached positive verifier verdict")
+
+
 class LegalIRProofRouter:
     """Route a Legal IR obligation through monotonically more costly checks."""
 
@@ -536,6 +543,8 @@ class LegalIRProofRouter:
                 check_result(portfolio_result)
             if outcome.hammer_result is not None:
                 check_result(outcome.hammer_result)
+                if outcome.status == ProofRouteStatus.PROVED and outcome.trust_level == ProofTrustLevel.KERNEL:
+                    _require_kernel_verdict(outcome.hammer_result)
             route_finished = self._clock()
             elapsed = max(0.0, route_finished - route_started)
             post_cancellation = self._cancellation_reason(
@@ -1250,10 +1259,11 @@ class LegalIRProofRouter:
             verifier=request.pipeline.kernel_verifier,
         )
         verified = reconstruction.checked_verification()
-        if reconstruction.status == "kernel_unavailable":
+        verdict_missing = reconstruction.verification is None
+        if verdict_missing or reconstruction.status == "kernel_unavailable":
             return ProofRouteOutcome(
                 ProofRouteStatus.UNKNOWN,
-                reason=reconstruction.error,
+                reason=_RECONSTRUCTION_VERDICT_MISSING if verdict_missing else reconstruction.error,
                 hammer_result=replace(result, reconstruction=reconstruction),
             )
         status = (

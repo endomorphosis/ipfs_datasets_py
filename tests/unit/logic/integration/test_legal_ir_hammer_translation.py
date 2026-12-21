@@ -308,6 +308,23 @@ def test_report_rejects_contradictory_reconstruction_verification(publish):
         publish(result)
 
 
+@pytest.mark.parametrize("attached", [False, True], ids=["summary-only", "matching-verdict"])
+def test_reports_require_attached_reconstruction_verdict(attached):
+    result = _trust_result()
+    if attached:
+        result.reconstruction.verification = HammerVerification(True, checker="fictional-lean-kernel")
+    record, = translation_records_from_hammer_result(result)
+    receipt = reconstruction_receipt_from_hammer_result(result, trusted_requires_reconstruction=True)
+    guidance = HammerGuidanceArtifact.from_hammer_result(result, trusted_requires_reconstruction=True)
+    assert receipt.native_reconstruction_verified == receipt.trusted == attached
+    assert guidance.proof_checked == guidance.trusted == attached
+    assert record.metadata["native_reconstruction_verified"] == attached
+    status = "verified" if attached else "kernel_unavailable"
+    assert receipt.reconstruction_status == guidance.reconstruction_status == status
+    assert record.metadata["reconstruction_status"] == status
+    assert result.reconstruction.verified and result.reconstruction.status == "verified"
+
+
 @pytest.mark.parametrize("value", ["false", "true", 1])
 @pytest.mark.parametrize("field", _TRUST_RECEIPT_FLAGS)
 def test_proof_trust_flags_reject_untyped_hammer_receipt_wire(field, value):

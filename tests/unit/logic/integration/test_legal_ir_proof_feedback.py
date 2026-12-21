@@ -849,7 +849,7 @@ def test_positive_reconstruction_cannot_relabel_an_unrelated_routed_result(
 ):
     from dataclasses import replace
 
-    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerReconstruction
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerReconstruction, HammerVerification
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
         reconstruction_receipt_from_hammer_result,
     )
@@ -893,7 +893,10 @@ def test_positive_reconstruction_cannot_relabel_an_unrelated_routed_result(
                 elapsed_seconds=0.0, translation_format="smt-lib",
             )
         ],
-        reconstruction=HammerReconstruction("lean", "by trivial", "authored", True, "verified"),
+        reconstruction=HammerReconstruction(
+            "lean", "by trivial", "authored", True, "verified",
+            verification=HammerVerification(True, checker="fictional-lean-kernel"),
+        ),
     )
     route = LegalIRProofRouteResult(
         obligation_id=route_obligation_id,
@@ -951,7 +954,7 @@ def test_positive_reconstruction_cannot_relabel_an_unrelated_routed_result(
 def test_positive_reconstruction_requires_matching_verified_routed_proof(case, error):
     from dataclasses import replace
 
-    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerReconstruction
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerReconstruction, HammerVerification
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer_translation import (
         reconstruction_receipt_from_hammer_result,
     )
@@ -981,7 +984,10 @@ def test_positive_reconstruction_requires_matching_verified_routed_proof(case, e
         premise_selection=PremiseSelection([], {}, 0, 1),
         translations={},
         backend_results=[backend_proof],
-        reconstruction=HammerReconstruction("lean", "by trivial", "authored", True, "verified"),
+        reconstruction=HammerReconstruction(
+            "lean", "by trivial", "authored", True, "verified",
+            verification=HammerVerification(True, checker="fictional-lean-kernel"),
+        ),
     )
     receipt = reconstruction_receipt_from_hammer_result(offered, trusted_requires_reconstruction=True)
     assert receipt.trusted and receipt.native_reconstruction_verified

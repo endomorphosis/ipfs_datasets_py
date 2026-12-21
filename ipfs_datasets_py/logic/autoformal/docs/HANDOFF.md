@@ -18889,3 +18889,11 @@ Leading event clauses such as "After receipt of notice" and "Until the permit ex
 Hammer checks agreement between a reconstruction summary and its attached verifier verdict before routing, recording or presenting kernel trust. Direct source-withheld round-trip construction applies the same compiler trace, policy and source-span checks as saved-result loading. Preservation preparations in versions 2 through 4 remain supporting evidence. Independent meaning review and definition-use evidence require a separate documented review.
 
 The original temporal implementation reproduced 18 failures on the final focused selection. The combined correction passed 2,328 distinct local software cases across the compiler, modal parsing, proof routing, round trips and signed fictional review. No native Lean check, model run or statutory admission is established by these cases. The Title 10 pilot still awaits authenticated independent judgments and the governing-edition decision.
+
+### Require a verifier verdict and preserve timing and recurrence triggers
+
+Leading clauses such as "As soon as the clerk signs the report" and "Once every 30 days" previously lost their trigger or recurrence. The source guard now withholds proof readiness when the flat projection cannot represent that clause. It preserves independently scoped duties and literal titles. The same check applies to fresh parses and retained parser records.
+
+A Hammer reconstruction must carry an attached positive verifier verdict before the router or its projections credit it as kernel-verified. An injected reconstruction summary without a verdict cannot support that trust claim. Historical result objects remain readable. The default router can still retain an unverified backend candidate for later verification.
+
+The local baseline reproduced 13 timing failures and five verifier-evidence failures. All 2,489 distinct compiler, round-trip, modal, Hammer and proof feedback cases passed on the qualified file set. These are software tests. The verifier fixtures do not establish native Lean execution or approve statutory meaning.

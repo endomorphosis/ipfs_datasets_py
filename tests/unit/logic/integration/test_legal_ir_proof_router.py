@@ -195,6 +195,78 @@ def test_router_rejects_contradictory_reconstruction_verification(wrapped):
         assert "reconstruction and verifier disagree" in selected.reason
 
 
+def test_native_route_requires_attached_reconstruction_verdict(monkeypatch):
+    def unexpected_verifier(*args, **kwargs):
+        pytest.fail("the authored reconstructor has no native verifier")
+
+    monkeypatch.setattr(hammer.NativeKernelVerifier, "verify", unexpected_verifier)
+
+    class SummaryOnlyReconstructor(hammer.HammerProofReconstructor):
+        def reconstruct(self, *, goal, selected_premises, backend_result, verify=False, verifier=None):
+            reconstruction = super().reconstruct(
+                goal=goal, selected_premises=selected_premises, backend_result=backend_result,
+                verify=False,
+            )
+            return replace(reconstruction, verified=True, status="verified") if verify else reconstruction
+
+    pipeline = HammerPipeline(backends=[_proved_backend()], reconstructor=SummaryOnlyReconstructor())
+    router = LegalIRProofRouter(
+        pipeline,
+        policy=ProofRoutingPolicy(
+            required_trust="kernel", enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+    )
+    obligation = _obligation()
+    result = router.route(obligation, _goal(obligation), _premises())
+    assert result.trust_level is ProofTrustLevel.BACKEND
+    assert not result.trust_satisfied
+    attempt = next(item for item in result.attempts if item.route == "native_lean_reconstruction")
+    assert attempt.status is ProofRouteStatus.UNKNOWN
+    assert attempt.reason == "native_reconstruction_verdict_missing"
+
+
+@pytest.mark.parametrize("wrapped", [False, True], ids=["hammer-result", "route-outcome"])
+def test_returned_hammer_evidence_requires_attached_reconstruction_verdict(wrapped):
+    pipeline = HammerPipeline(backends=[_proved_backend()])
+
+    def summary_only(request):
+        result = pipeline.prove(request.goal, request.premises)
+        result.reconstruction = replace(result.reconstruction, verified=True, status="verified")
+        if wrapped:
+            return ProofRouteOutcome(
+                ProofRouteStatus.PROVED, ProofTrustLevel.KERNEL, hammer_result=result,
+            )
+        return result
+
+    router = LegalIRProofRouter(
+        pipeline,
+        policy=ProofRoutingPolicy(required_trust="kernel", enabled_routes=("smt_atp_portfolio",)),
+        route_runners={"smt_atp_portfolio": summary_only},
+    )
+    obligation = _obligation()
+    if wrapped:
+        with pytest.raises(ValueError, match="kernel trust requires an attached positive verifier verdict"):
+            router.route(obligation, _goal(obligation), _premises())
+    else:
+        result = router.route(obligation, _goal(obligation), _premises())
+        assert result.trust_level is ProofTrustLevel.BACKEND
+        assert not result.trust_satisfied
+
+
+def test_native_route_preserves_bare_callback_outcome():
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[_proved_backend()]),
+        policy=ProofRoutingPolicy(
+            required_trust="kernel", enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        route_runners={"native_lean_reconstruction": lambda request: True},
+    )
+    obligation = _obligation()
+    result = router.route(obligation, _goal(obligation), _premises())
+    assert result.trust_satisfied
+    assert result.hammer_result.reconstruction is None
+
+
 def test_staged_lean_reconstruction_without_bound_verifier_is_advisory(monkeypatch) -> None:
     def forbid_process():
         pytest.fail("advisory Lean reconstruction reached the process supervisor")

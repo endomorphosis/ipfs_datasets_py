@@ -47,6 +47,7 @@ from .legal_ir_proof_router import (
     ProofRoutingPolicy,
     ProofTrustLevel,
     _native_goal_identity,
+    _require_kernel_verdict,
     _require_matching_goal,
     _require_matching_premises,
     _selected_proof_premises,
@@ -266,6 +267,11 @@ class LegalIRHammerRunner:
                     or route_result.checked_formula_id not in (None, obligation.formula_id or "")
                 ):
                     raise ValueError("returned proof does not match the selected obligation")
+                # Bare route callbacks retain the synthetic outcome. An
+                # attached reconstruction must stand on its own verdict.
+                if (route_result.proved and route_result.trust_level == ProofTrustLevel.KERNEL
+                        and result.reconstruction is not None):
+                    _require_kernel_verdict(result)
                 route_results.append(route_result)
 
             candidate_metadata = {

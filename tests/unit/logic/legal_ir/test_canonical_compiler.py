@@ -2842,6 +2842,10 @@ def test_fronted_case_scope_preserves_separate_proof_ready_duties(opening):
     ("After the clerk signs the report", " "),
     ("Until expiration of the permit", " "),
     ("Until the permit expires", " "),
+    ("As soon as the clerk signs the report", " "),
+    ("As soon as practicable", " "),
+    ("Once the report is approved", " "),
+    ("Once every 30 days", " "),
     ("After receipt of notice, filing of the report, and approval of the permit", " "),
 ])
 def test_fronted_event_period_cannot_become_unconditional_duty(period, gap):
@@ -2867,7 +2871,8 @@ def test_fronted_event_period_cannot_become_unconditional_duty(period, gap):
         assert source[issue.start:issue.end] == restricted
 
 
-@pytest.mark.parametrize("period", ["During the emergency", "Until the permit expires"])
+@pytest.mark.parametrize("period", ["During the emergency", "Until the permit expires",
+                                    "As soon as the report is approved", "Once per year"])
 def test_fronted_event_period_preserves_quoted_temporal_prose(period):
     title = f'"{period}, the agency must file notice"'
     source = f"The clerk must retain {title}."
@@ -2891,7 +2896,9 @@ def test_fronted_event_period_stops_at_structural_semicolon():
                                 "Only during the emergency", "On receipt of notice",
                                 "After receipt of notice", "Before filing the report",
                                 "After the clerk signs the report", "Until expiration of the permit",
-                                "Until the permit expires"])
+                                "Until the permit expires", "As soon as the clerk signs the report",
+                                "As soon as practicable", "Once the report is approved",
+                                "Once a year"])
 @pytest.mark.parametrize("saved", [False, True], ids=["fresh-parse", "legacy-readiness"])
 def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
@@ -2914,7 +2921,8 @@ def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     assert not record["proof_ready"] and marker in record["blockers"]
 
 
-@pytest.mark.parametrize("period", ["after receipt of notice", "until the permit expires"])
+@pytest.mark.parametrize("period", ["after receipt of notice", "until the permit expires",
+                                    "once the permit expires"])
 def test_fronted_event_period_preserves_separate_proof_ready_duties(period):
     from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements

@@ -1121,7 +1121,7 @@ def fronted_case_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
 _TEMPORAL_PERIOD_HEAD = (
     r"(?:during|while|pending|at\s+the\s+time\s+of|"
     r"(?:on|upon|following)\s+(?:the\s+)?receipt\s+of|"
-    r"(?:immediately\s+)?(?:after|before)|until)\b"
+    r"(?:immediately\s+)?(?:after|before)|until|as\s+soon\s+as|once)\b"
 )
 FRONTED_TEMPORAL_PERIOD_UNREPRESENTED = "unrepresented_fronted_temporal_period"
 _TEMPORAL_PERIOD_CUE = rf"(?P<cue>(?P<exclusive>only[^\S\r\n]+during)\b|{_TEMPORAL_PERIOD_HEAD})\s+"

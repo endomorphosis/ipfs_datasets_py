@@ -66,6 +66,7 @@ _STOPWORDS = {
 
 
 _LEAN_KERNEL_UNAVAILABLE = "native_lean_kernel_unavailable_without_bound_verifier"
+_RECONSTRUCTION_VERDICT_MISSING = "native_reconstruction_verdict_missing"
 
 
 class HammerStatus(Enum):
@@ -192,13 +193,19 @@ class HammerReconstruction:
         self.checked_verification()
 
     def checked_verification(self) -> bool:
-        """Check the summary against the attached verdict before granting trust."""
+        """Require an attached verdict before granting kernel trust."""
         verified = _strict_proof_bool(self.verified, "reconstruction.verified")
-        if self.verification is not None and (
-            verified != _strict_proof_bool(self.verification.verified, "verification.verified")
-        ):
+        if self.verification is None:
+            return False
+        if verified != _strict_proof_bool(self.verification.verified, "verification.verified"):
             raise ValueError("reconstruction and verifier disagree about verification")
         return verified
+
+    def reported_status(self) -> str:
+        """Project the status supported by the attached verifier evidence."""
+        if self.status == "verified" and not self.checked_verification():
+            return "kernel_unavailable"
+        return self.status
 
 
 @dataclass(slots=True)
@@ -1088,7 +1095,11 @@ class HammerPipeline:
         )
         verified = reconstruction.checked_verification()
         if self.verify_reconstruction and not verified:
-            unavailable = reconstruction.status == "kernel_unavailable"
+            verdict_missing = reconstruction.verification is None
+            unavailable = verdict_missing or reconstruction.status == "kernel_unavailable"
+            reason = _RECONSTRUCTION_VERDICT_MISSING if verdict_missing else (
+                reconstruction.error if unavailable else "reconstruction_failed"
+            )
             return HammerResult(
                 status=HammerStatus.UNPROVED if unavailable else HammerStatus.RECONSTRUCTION_FAILED,
                 goal=resolved_goal,
@@ -1096,9 +1107,7 @@ class HammerPipeline:
                 translations=translations,
                 backend_results=backend_results,
                 reconstruction=reconstruction,
-                fallback_plan=self._fallback_plan(
-                    resolved_goal, reconstruction.error if unavailable else "reconstruction_failed"
-                ),
+                fallback_plan=self._fallback_plan(resolved_goal, reason),
                 elapsed_seconds=time.time() - start,
             )
         return HammerResult(
