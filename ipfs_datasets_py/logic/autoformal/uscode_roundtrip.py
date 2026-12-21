@@ -16706,10 +16706,14 @@ def _paired_cycles(model,items,*,profile,lexical=False,tiled=False):
     return forecasts
 
 
-def score_finite_development(directory, *, arm=None):
+def score_finite_development(directory, *, arm=None, budget=None):
     """Recompute free predictions, failure counts and both conditional losses."""
     arm = _finite_stage(Path(directory).absolute(),arm)
     model = load_finite_checkpoint(directory,arm=arm)
+    if budget is not None:
+        from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+        model = search.cuda_inference(model, budget=budget)
     expected = _finite_release(Path(directory).absolute(),arm)[0]
     _,dev = finite_training_data(directory)
     observed = _scope_forecasts(model,dev,size=expected["batch_size"],citations=False,finite=True,tiled=True)
@@ -20088,8 +20092,9 @@ def _paired_cli(argv=None):
         torch.set_num_threads(1)
         budget = None
         train_single = args.action == "replay-single"
+        score_action = score_chain or check_def or check_attr or args.action == "development"
         device_action = ("fit" if train_single or train_chain or train_def or train_attr else
-                         "score" if score_chain or check_def or check_attr else args.action)
+                         "score" if score_action else args.action)
         use_gpu = _select_device(args.device, device_action, torch)
         require(not train_attr or use_gpu, "replay-attribution requires CUDA")
         require(not train_def or use_gpu, "replay-definition requires CUDA")
@@ -20111,7 +20116,7 @@ def _paired_cli(argv=None):
             require(profile=="effect" and extra is None,"replay-feedback requires a plain provision base")
             result = replay_effect_feedback(directory,out=args.output)
         elif args.action=="development":
-            result = score_finite_development(directory,arm=stage)
+            result = score_finite_development(directory, arm=stage, budget=budget)
         elif args.action=="retrain" and profile=="finite":
             result = replay_finite_training(directory,out=args.output,arm=stage,from_scratch=args.from_scratch)
         elif args.action=="retrain" and profile=="citation":

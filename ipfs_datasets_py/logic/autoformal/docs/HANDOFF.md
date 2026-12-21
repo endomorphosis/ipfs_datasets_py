@@ -1,5 +1,26 @@
 # Current handoff
 
+## CUDA selection for finite development scoring
+
+Finite paired-decoder development scoring now uses the existing CUDA
+scoring lease and resident inference copy when CUDA is selected.
+Explicit CPU selection and historical replay keep their existing
+execution paths. A denied CUDA lease ends scoring before the checkpoint
+runs.
+
+The local roundtrip suite passed 599 tests with six recorded skips. A
+stock w8 development replay used its archived and hash-matched CUDA
+module. The CPU and CUDA runs both matched every recorded count across
+1,074 internal development rows. CUDA peaked at 43,528,704 allocated
+bytes. Both processes released their leases. The latest projection and
+retrieval fixture paths separately passed on the GB10, including native
+BF16 arithmetic. The managed decoder binding is still missing.
+
+Saved external benchmark replay also checks the proof-score arithmetic
+against the obligation and rule-binding witnesses. All 668 benchmark
+and promotion tests passed. Older reports can still give descriptive
+results when their format permits absent witnesses.
+
 ### Preserve the checked corpus across separate managed stages
 
 The installed Lean 4.34.1 fixture at Datasets `414d0db80f0f` compiled 10 modules, reported empty axiom dependencies for 30 named declarations, and verified three checked corpus occurrences against the original live packet. The combined test reached its 525-second work deadline during the archive command. The compiler and its validation parent closed cleanly.
