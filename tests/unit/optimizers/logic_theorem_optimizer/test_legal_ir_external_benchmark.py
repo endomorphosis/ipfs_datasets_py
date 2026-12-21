@@ -938,6 +938,59 @@ def test_saved_measured_validity_requires_consistent_complete_pair_scores(change
     assert "measured_validity" in external_benchmark_measurement_mismatches(rows, report)
 
 
+@pytest.mark.parametrize("damage", [
+    "inflated-score", "raw-delta", "impossible-difference", "impossible-binding-overlap",
+    "missing-current-witness", "archived-without-binding-witness",
+])
+def test_saved_proof_facet_must_match_its_reported_proof_witnesses(damage):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packet = _packets()[0]
+    candidate = packet.to_dict()["reference_ir"]
+    candidate["rules"][0]["proof_obligation_ids"].pop()
+    prediction = {**_prediction(packet), "candidate_ir": candidate}
+    saved = evaluate_external_legal_expert_benchmark([packet], [prediction]).to_dict()
+    rows = saved["external_validity"]["packet_results"]
+    [row] = rows
+    metric = "proof_obligation_delta_score"
+    semantic = row["detail"]["semantic_equivalence"]
+    detail = semantic["detail"]
+    assert not row["accepted"] and semantic["complete"]
+    assert semantic["scores"][metric] == 0.5
+    assert detail["proof_obligation_counts"] == {"reference": 2, "candidate": 1, "symmetric_difference": 1}
+    assert detail["reported_rule_proof_bindings"] == {"reference": 2, "candidate": 1, "matched": 1}
+    assert external_benchmark_measurement_mismatches(rows, saved) == ()
+
+    if damage == "inflated-score":
+        semantic["scores"][metric] = 1.0
+        minimum = min(semantic["scores"].values())
+        semantic["minimum_score"] = row["scores"]["semantic_equivalence"] = minimum
+        row["minimum_score"] = min(row["scores"].values())
+        saved["measured_validity"]["measured_pair_mean_semantic_score"] = minimum
+        saved["semantic_facet_coverage"]["facets"][metric].update(
+            exact_match_packet_count=1, measured_exact_match_rate=1.0, cohort_exact_match_rate=1.0,
+        )
+    elif damage == "raw-delta":
+        semantic["raw_deltas"]["proof_obligation_delta"] = 2.0
+    elif damage == "impossible-difference":
+        detail["proof_obligation_counts"]["symmetric_difference"] = 2
+        semantic["raw_deltas"]["proof_obligation_delta"] = 2.0
+    elif damage == "impossible-binding-overlap":
+        detail["reported_rule_proof_bindings"]["matched"] = 2
+    else:
+        del detail["reported_rule_proof_bindings"]
+        if damage == "archived-without-binding-witness":
+            del saved["semantic_facet_coverage"]
+            assert external_benchmark_measurement_mismatches(rows, saved) == ()
+            return
+
+    assert external_benchmark_measurement_mismatches(rows, saved) == (
+        "measured_validity", "semantic_facet_coverage",
+    )
+
+
 def test_required_round_trip_needs_observation() -> None:
     from dataclasses import replace
 
