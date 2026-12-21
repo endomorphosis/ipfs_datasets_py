@@ -366,6 +366,7 @@ class ToolResourceObservation:
     admission_requested_limits: tuple[tuple[str, int | float | bool | None], ...] = ()
     ambient_operation_present: bool | None = None
     admission_deadline_monotonic: float | None = None
+    scheduler_acquire_seconds: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         limits = dict(self.effective_limits)
@@ -380,6 +381,8 @@ class ToolResourceObservation:
             result["admission"] = {"requested_limits": dict(self.admission_requested_limits),
                 "ambient_operation_present": self.ambient_operation_present,
                 "shared_deadline_monotonic": self.admission_deadline_monotonic}
+            if self.scheduler_acquire_seconds is not None:
+                result["admission"]["scheduler_acquire_seconds"] = self.scheduler_acquire_seconds
         return result
 
 

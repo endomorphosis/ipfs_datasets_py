@@ -1,5 +1,13 @@
 # Current handoff
 
+### 2026-12-21 native admission timing and retained modal type diagnostic
+
+Root and child native requests share the existing admission and execution deadline. Receipts with an observed native invocation now include `admission.scheduler_acquire_seconds` when the runner measures an acquired lease. This elapsed monotonic interval covers the scheduler acquisition call. Legacy receipts and controlled observations without this measurement keep their prior shape. The scheduler policy, resource ceilings, cleanup ordering, and proof admission rules remain in force. Exact-output-bound tests freeze the new measurement alongside the existing clock observations so serialized receipt width stays deterministic.
+
+The unchanged baseline failed the measurement control. The patched local suites passed 479 distinct cases across the shared resource runner, generic Lean observations, and managed modal capture consumers. The qualification digest is `87e3ee7bae60cbe358b26a9b09db360cebf24c095984c3b7d8734187f0c6c1e8`.
+
+A separate fictional diagnostic regenerated the pinned modal probe from a retained observer and original packet. It acquired a fresh validation parent and finished the 11-module Lake build, original and alias kernel type checks, and retained evidence readback. Lean reported definitional equality with both modal premises present. The serialized expressions differ. The fresh compiler call took 23.97 seconds, including 0.018 seconds for scheduler acquisition. Both leases and the compiler process tree closed. The diagnostic digest is `fd5ea098d05d4573ddb6793881f2d6799aa2ed672102496f7fccdfe55fc139d1`. This is fresh diagnostic evidence joined to a historical observation. The same-parent managed writer remains a distinct scope, and statutory admission, proof authority, training, and evaluation masks remain pending or zero as applicable.
+
 ## Check the scope of a relative reference
 
 [Relative references](guides/uscode_source_coordinates.md#resolve-a-relative-citation-in-its-printed-scope)

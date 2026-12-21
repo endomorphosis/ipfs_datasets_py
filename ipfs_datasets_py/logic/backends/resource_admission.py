@@ -255,12 +255,14 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
 
     @staticmethod
     def _observe_resource_admission(result: ToolRunResult, request: ToolRunRequest,
-            ambient_operation_present: bool, deadline: float) -> ToolRunResult:
+            ambient_operation_present: bool, deadline: float,
+            scheduler_acquire_seconds: float | None = None) -> ToolRunResult:
         if result.resource_observation is None:
             return result
         observation = replace(result.resource_observation,
             admission_requested_limits=process._tool_resource_limit_envelope(request.limits),
-            ambient_operation_present=ambient_operation_present, admission_deadline_monotonic=deadline)
+            ambient_operation_present=ambient_operation_present, admission_deadline_monotonic=deadline,
+            scheduler_acquire_seconds=scheduler_acquire_seconds)
         return replace(result, resource_observation=observation)
 
     @staticmethod
@@ -344,7 +346,8 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
             timed_out, cancelled = self._stop_flags(signal, deadline)
             if timed_out or cancelled:
                 return refused("operation stopped before resource acquisition")
-            remaining = deadline - time.monotonic()
+            acquire_started = time.monotonic()
+            remaining = deadline - acquire_started
             if remaining <= 0:
                 return refused("deadline exhausted before admission", timed_out=True)
             request_id = "native-prover:" + request.runtime.value
@@ -360,6 +363,7 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                                cancelled=cancelled or not timed_out)
             except (ResourceSchedulerError, OSError, ValueError) as error:
                 return refused(f"resource admission failed: {type(error).__name__}: {error}")
+            scheduler_acquire_seconds = time.monotonic() - acquire_started
             native_cleanup_error = None
             try:
                 try:
@@ -395,7 +399,8 @@ class ResourceAdmittedToolRunner(BoundedToolRunner):
                                     raise
                             else:
                                 result = super().run(bounded, cancellation=combined)
-                    result = self._observe_resource_admission(result, request, operation is not None, deadline)
+                    result = self._observe_resource_admission(
+                        result, request, operation is not None, deadline, scheduler_acquire_seconds)
                     # BoundedToolRunner has collected outputs and removed the
                     # workspace before returning. Keep all actual lifecycle flags.
                     if owned_native and lease.cancelled:

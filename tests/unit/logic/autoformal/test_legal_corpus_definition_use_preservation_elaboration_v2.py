@@ -2051,7 +2051,8 @@ def test_managed_modal_kernel_replay_counts_fresh_sidecars_in_output_budget(
         resources = result.resource_observation
         limits = dict(resources.effective_limits)
         limits["wall_seconds"] = dict(resources.admission_requested_limits)["wall_seconds"] / 2
-        observation = replace(resources, effective_limits=tuple(limits.items()), admission_deadline_monotonic=10.5)
+        observation = replace(resources, effective_limits=tuple(limits.items()),
+                              admission_deadline_monotonic=10.5, scheduler_acquire_seconds=0.25)
         return replace(result, elapsed_seconds=0.125, resource_observation=observation)
 
     monkeypatch.setattr(ResourceAdmittedToolRunner, "run", run_with_fixed_receipt_measurements)

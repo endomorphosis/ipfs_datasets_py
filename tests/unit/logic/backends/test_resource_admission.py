@@ -197,6 +197,34 @@ def test_admission_wait_is_subtracted_from_execution_deadline(owner, tmp_path):
     assert_idle(scheduler)
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux bounded native lifecycle")
+def test_owned_native_observation_records_scheduler_acquisition_time(owner, tmp_path, monkeypatch):
+    scheduler, _, _ = owner
+    clock = [time.monotonic()]
+    monkeypatch.setattr(admission, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    acquire = scheduler.acquire
+
+    def delayed_acquire(*args, **kwargs):
+        lease = acquire(*args, **kwargs)
+        clock[0] += 0.5
+        return lease
+
+    monkeypatch.setattr(scheduler, "acquire", delayed_acquire)
+    runner = admission.ResourceAdmittedToolRunner(scheduler=scheduler, workspace_root=tmp_path / "runs")
+    value = lifecycle.ToolRunRequest(
+        argv=(sys.executable, "-c", "print('checked')"),
+        limits=lifecycle.ToolRunLimits(resident_memory_bytes=128 * MIB, timeout_seconds=3),
+    )
+    result = runner.run(value)
+
+    assert result.ok and result.native_lifecycle.cleanup_confirmed
+    observation = result.resource_observation.to_dict()
+    assert observation["admission"]["scheduler_acquire_seconds"] == 0.5
+    assert observation["admission"]["requested_limits"]["wall_seconds"] == 3
+    assert observation["effective_limits"]["wall_seconds"] == 2.5
+    assert_idle(scheduler)
+
+
 @pytest.mark.parametrize("shape", ["is_set", "is_cancelled", "cancelled"])
 def test_pre_cancelled_signal_shapes_do_not_launch(owner, tmp_path, shape):
     signal = type("Signal", (), {shape: True if shape == "cancelled" else lambda self: True})()
@@ -1133,6 +1161,7 @@ def test_resource_observation_distinguishes_requested_CPU_and_effective_soft_har
     assert effective["resident_memory_bytes"] == 32 * MIB and effective["file_bytes"] == 2 * MIB
     assert facts["admission"]["requested_limits"]["cpu_soft_seconds"] == 6800
     assert facts["admission"]["ambient_operation_present"] is ambient
+    assert "scheduler_acquire_seconds" not in facts["admission"]
     assert facts["signal_number"] == 9 and facts["cause_known"] is False
     assert facts["observed_trigger"] == "unknown_signal"
     assert result.resource_exhausted and result.termination_reason == "resource_limit"
