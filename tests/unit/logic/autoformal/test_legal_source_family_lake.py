@@ -4211,7 +4211,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 4601 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 4866 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4591,7 +4591,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == set(files) | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 4601
+    assert len(verified) == len(set(verified)) >= 4866
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5317,3 +5317,53 @@ def test_lean_logic_library_recovers_trailing_rules_from_relational_fields():
     assert "deps := prioritize deps" in driver
     assert "if needs.all checked.contains then" in driver
     assert "if pending.length >= 2 then break" in driver
+
+
+def test_lean_logic_library_checks_reference_recovery_and_clock_policies():
+    import re
+    import tomllib
+
+    files = gate.lean_logic_sources()
+    version = tomllib.loads(files["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 17, 0)
+    root = Path(gate.__file__).parent / "lean"
+    imports = files["IPFSLogic.lean"].splitlines()
+    audit = files["Tests/Axioms.lean"]
+    queries = [line.split()[-1] for line in audit.splitlines() if line.startswith("#print axioms ")]
+    assert [name for _, page in _library_audit_parts(audit) for name in page] == queries
+    assert len(set(queries)) == len(queries)
+    cases = {
+        "USCode.ReferenceTape": {"unique_target", "cannot_guess", "elision", "frame_witness"},
+        "USCode.ReferenceWeave": {"exact_inputs", "bounded_changes", "locator", "no_stealth_edit"},
+        "Constitution.Senate": {"saved", "direct", "temporary", "no_grant", "appointment_is_not_a_writ"},
+        "USCode.SenateCalendar": {"disagreement", "delayed", "opening", "election_duty"},
+        "USCode.SenateCredentials": {"from_body", "executive", "secretary", "addressed", "countermodel"},
+        "TimeBand": {"faithful", "point", "distinguished", "extensional"},
+        "USCode.Durations": {"paired", "unchanged", "exact_list", "independent"},
+        "USCode.Deadline": {"exact_window", "missing", "required_clock", "span_prior", "underflow"},
+        "USCode.TimedNotice": {"time_only", "bounded_iff", "cognitive", "observation", "notification"},
+        "USCode.Disapproval": {"attached", "occurrence_duties", "last_bound", "unresolved_public"},
+    }
+    for suffix, expected in cases.items():
+        namespace = "IPFSLogic." + suffix
+        assert imports.count("import " + namespace) == 1
+        text = files[namespace.replace(".", "/") + ".lean"]
+        names = re.findall(r"^theorem ([\w.]+)", text, re.MULTILINE)
+        assert expected <= set(names) and len(names) == len(set(names))
+        assert all(queries.count(f"{namespace}.{name}") == 1 for name in names)
+    for suite, size, controls in (
+        ("Senate", 28, {"Unicode", "lostLink", "wrongEdition", "earlier", "cannotAppoint", "sameMorning"}),
+        ("Times", 40, {"leadingZero", "omitted", "reversed", "cannotSubstitute", "notAllWithin", "insufficient"}),
+    ):
+        text = (root / f"Tests/{suite}.lean").read_text(encoding="utf-8")
+        checked = [line.split()[-1] for line in text.splitlines() if line.startswith("#print axioms ")]
+        assert len(checked) == len(set(checked)) >= size
+        assert {f"IPFSLogic.Tests.{suite}.{n}" for n in controls} <= set(checked)
+    for tool, owner, verbs in (
+        ("AlignReferences", "ReferenceWeave", ("align", "restore")),
+        ("InspectDurations", "Deadline", ("encode", "decode", "probe")),
+    ):
+        text = (root / f"Tools/{tool}.lean").read_text(encoding="utf-8")
+        assert text.splitlines().count("import IPFSLogic.USCode." + owner) == 1
+        assert "def main " in text
+        assert all(f'action == "{verb}"' in text for verb in verbs)

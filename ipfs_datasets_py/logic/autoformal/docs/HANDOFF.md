@@ -1,5 +1,13 @@
 # Current handoff
 
+### Review the source link before attaching a clock
+
+[Restore a reference and check a deadline](guides/uscode_source_coordinates.md#restore-a-reference-and-check-a-deadline) walks through IPFSLogic 0.17. Preserve the original entry, official spelling, reference occurrence and each proposed target. Require a unique target under the chosen index before using the link. Record the evidence for an event and clock separately. The Senate example distinguishes an election from a vacancy. The disapproval example keeps three obligations separate.
+
+The decimal duration pass over 541,565 U.S. Code projection spans marked 30,560 passages and found 36,347 expressions. Of these, 15,809 lack a supported direction. Including the anchor changed 3,364 conditional results. The pass preserved all split labels. It supplies no model score or constitutional count. Keep blank records for follow-up.
+
+The local model archive contains both the parents and the separator edits. Use the exact pinned verifier and a separate index digest. The source identity update to the grouped split also changes the three compact input bindings for inventory, cache intake and candidate comparison. Preserve historical scores under their original split.
+
 ### Carry source trust, event time and saved decoder evidence
 
 A current source-bound review rejects an ordinary registry successor that drops

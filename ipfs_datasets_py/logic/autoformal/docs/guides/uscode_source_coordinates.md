@@ -1,5 +1,35 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Restore a reference and check a deadline
+
+Start with the [frozen GraphRAG release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) and its [House XML counterpart](https://uscode.house.gov/download/119-102.html). Keep the edition, entry, source member and ordinal together. These identifiers protect different parts of the evidence. A reference can be visible in XML and missing in the indexed text.
+
+### Keep both sides of a citation
+
+[2 USC 1b](https://uscode.house.gov/us/usc/t2/s1b/) refers to [2 USC 1a](https://uscode.house.gov/us/usc/t2/s1a/). Inspect the two spellings in `Tests/Senate.lean`. The reference label between the surrounding words can be restored from a recorded occurrence. Guessing the missing words from a plausible sentence would lose the target and the edition. `USCode.ReferenceTape` distinguishes a lossless pair of displays from a unique target in a supplied reference index. `USCode.ReferenceWeave` checks the alignment. Reference positions count Unicode scalar values in the official string. Do not reuse those offsets as byte positions.
+
+The [reference evidence](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/fb91610d1cfe92dae351ed7e80e231f5ec6191bf/experiments/20261221-ipfs-uscode-reference-tape-v1) includes examples of the wire format for `Tools/AlignReferences.lean`. Run `align parcel.bin tape.bin` and then `restore tape.bin recovered.bin`. The two parcels must agree exactly. Pass separate, new output paths to both tools. Retain unresolved alternatives.
+
+The proposed Senate reading separates the original text in [Article I](https://www.archives.gov/founding-docs/constitution-transcript) from [Amendments XVII and XX](https://www.archives.gov/founding-docs/amendments-11-27). The choice of senator, vacancy, writ, temporary appointment and certification each have distinct inputs. `USCode.SenateCalendar` compares two ways to attach the election condition in [2 USC 1](https://uscode.house.gov/us/usc/119-120/t2/s1/). `USCode.SenateCredentials` can require a certificate and countersignature for the same election. It cannot establish who won or whether an officer acted.
+
+### Keep the clock explicit
+
+With the pinned package built locally, run these commands in its Lean directory. Each input record ends with one NUL byte. The tool rejects existing outputs.
+
+```sh
+printf 'file within 2 days after receipt.\0' > sample.bin
+lake env lean --run Tools/InspectDurations.lean encode sample.bin sample.qt
+lake env lean --run Tools/InspectDurations.lean decode sample.qt sample.back
+cmp sample.bin sample.back
+lake env lean --run Tools/InspectDurations.lean probe sample.qt sample.clock
+```
+
+The QT1 record retains the gaps and the code `w~da2`. The probe reports the half-open UTF-8 byte interval and two conditional readings. With a synthetic anchor at tick 3 the exclusive and inclusive windows are 4–5 and 3–5. The cutoff is 5 in both. A question mark marks an unresolved relation. A blank record means the grammar abstained. Keep its source and investigate it separately. For example, the decimal grammar does not recognize numbers written as words or a hyphenated year modifier.
+
+`TimeBand` proves the correspondence between a time interval and a temporal formula. `USCode.Deadline` requires a clock in the requested unit and a direction compatible with the anchor. `USCode.TimedNotice` links the result to first-order, deontic, temporal and cognitive readings. For [42 USC 3057j(c)](https://uscode.house.gov/us/usc/t42/s3057j/), `USCode.Disapproval` tests a reading of the written-objection window. Its counterexample shows why the assistance and hearing clauses cannot simply inherit that limit from the first item. The application category, extent of feasible assistance and choice of calendar remain explicit assumptions.
+
+The [GPU study and offline verifier](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/069a4cf1a7be1fc1bd1b2d70aca4e8e48af3a3f3/experiments/20261221-ipfs-uscode-temporal-gb10-v30-v31) retain the learned baselines and copies with programmed weights. Both the complete typed reading and the returned wording must survive before comparing proof and clause length. Proof reuse requires an exact occurrence, edition, script and receipt. The separate modal comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34` covers only its original fixtures. Neither byte recovery nor a successful Lean check establishes the legal interpretation.
+
 ## Reconstruct a clause in Lean
 
 IPFSLogic 0.16 adds a reversible candidate grammar to the [pinned ipfs_uscode release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). For example, in “B may act only if A consents”, the consent could be a necessary condition. It cannot establish a grant by itself. See `Tests/ClauseSuite.lean` for a model with a satisfied restriction and no accompanying grant.

@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Restore a reference and check a deadline](docs/guides/uscode_source_coordinates.md#restore-a-reference-and-check-a-deadline). IPFSLogic 0.17 preserves both displays of a citation, tests competing Senate readings and compares conditional time windows.
+
 [Reconstruct a clause in Lean](docs/guides/uscode_source_coordinates.md#reconstruct-a-clause-in-lean). IPFSLogic 0.16 preserves alternatives, tests the inverse text and tracks proof and clause costs. Keep applicability, meaning and legal review explicit.
 
 [Use the native first-order fragments](docs/guides/uscode_source_coordinates.md#use-the-native-first-order-fragments). IPFSLogic 0.14 checks which temporal and deontic operators a reading uses. It keeps alternative interpretations, preserves wording in both directions and separates a duty from evidence of performance.
