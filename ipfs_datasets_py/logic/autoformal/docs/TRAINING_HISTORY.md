@@ -1,5 +1,71 @@
 # Training and experiment history
 
+## Two limits and two formal spellings
+
+The controlled English exercise specifies an upper fine and an upper
+duration, with either alternative or both. The Lean targets use two
+constructors. Their argument orders differ. Each source has three
+starts and a full cycle requires six correct predictions. First run
+from the sentence and then from each constructor. In each case feed the
+predicted sequence to the other direction. Exact recovery includes case,
+number spelling and commas. We score preservation of the limits separately.
+
+For seed 77317 we authored 144 training, 96 development and 96 test
+items. Each split has 48 presentation styles. Amount, duration and unit
+triples do not recur. The copy models share initial weights and example
+orders within a width. Each ran 576 Adam steps on CPU, saving weights,
+optimizer and random state at steps 0, 288 and 576. All arms used paired
+reconstruction, alignment and coverage. Two added a policy objective
+with coefficient 0.1 over four alternatives per training item. Support
+rewards either correct alternative. Compact discounts those rewards
+for both proof and clause byte lengths. Neither pays for a changed
+amount or unit. This uses a fixed menu with cached Lean checks on
+fictional data. The models did not generate their own proof scripts.
+
+The first build with 24 exercises per project exceeded the time limit.
+Twelve projects with 12 each completed under the same limits. An initial
+gradient diagnostic failed before any updates. The successful fits
+used the earlier constructor reader. We kept that evidence separate
+when strengthening the proof about constructor order.
+
+No arm recovered all development cycles. The best exact cycle counts
+at widths 8, 16 and 32 were 0, 14 and 41 out of 96, with 3,306, 8,058
+and 22,170 parameters respectively. We stopped at the planned maximum
+and selected compact at width 32. The following test observations use
+the unedited checkpoints.
+
+| Objective | Exact forward /96 | Short exact /96 | Exact inverse /192 | Six exact /96 |
+|---|---:|---:|---:|---:|
+| Paired | 96 | 46 | 101 | 42 |
+| Support | 92 | 31 | 98 | 40 |
+| Compact | 94 | 83 | 115 | 42 |
+
+Compact favored the shorter constructor. It tied paired on exact cycles.
+A diagnostic weight edit assigns unseen monetary tokens the mean of the
+training amount rows in the input embedding, output weights and bias,
+keeping copy identities distinct. The donor weights remain unchanged.
+This gave 45 compact and 48 paired exact cycles. These are comparisons
+on the same test, with no model selection credit.
+
+### Commas in copied amounts
+
+The earlier grammar identified 183 two-limit spans, including repeated
+wordings, in the exposed US Code sample. They are parser references
+under a hypothetical covered case. The compact model initially returned
+9 exact terms, 107 changed limits and 67 rejected outputs. Joining the
+grouped amount reversibly in Lean before the same frozen model gave
+174 exact terms and 9 refusals. Of 366 first inverses, 170 were exact,
+195 changed spelling and one changed the duration. All six predictions
+were exact on 64 spans and retained both limits on 173. This comparison
+isolates a token boundary. It does not establish independent legal accuracy.
+
+On 48 additional fictional pairs differing only in the low three digits,
+the same conversion gave 94 exact forward answers out of 96 and two
+spelling changes. The first inverses had 126 exact, 60 spelling changes
+and six changed limits. There were 48 exact cycles and 90 cycles with
+both limits preserved. Paired gave 38 exact cycles but preserved both
+limits on all 96. No training or proof rewards used either transfer set.
+
 ## Reference plans with and without access to parsed fields
 
 Each fictional family shares a caption and section identifier across

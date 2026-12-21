@@ -2207,6 +2207,87 @@ all 66,367 bytes in the 130 whole blocks and 727 final spans. The
 remaining 797 selected blocks were held. The filter itself only tests
 a narrow vocabulary. This count cannot estimate full legal coverage.
 
+## Compare proof and clause lengths on two independent limits
+
+Run the examples inside the Lean project after building IPFSLogic. Use
+fresh output names. Each input record ends at a NUL or at the end of
+the file. Do not add a trailing delimiter or newline.
+
+```sh
+printf '%s' 'Shall be fined not more than $1,500, or imprisoned for not more than 6 months, or both.' > trial.txt
+lake env lean --run Tools/PracticeSanctions.lean direct trial.txt trial.terms
+lake env lean --run Tools/PracticeSanctions.lean recover trial.terms trial.back
+cmp trial.txt trial.back
+```
+
+The direct term is `limits 1500 months 6 true false true serial true`.
+The named constructor takes the two numbers first. Both are in
+`IPFSLogic.USCode.Sanction.Trial`. The proof of `scope` keeps both
+limits when both alternatives are used. The five final fields preserve
+the source spelling. The interpretation presupposes a covered case.
+
+For an authored training exercise, the first three tab-separated fields
+are `fictional`, `train`, and a positive canonical index. The last
+field is the exact sentence. Use distinct sentences in increasing index
+order. The `project` command emits Lean source. The `options` command
+emits each exercise, four candidates and two proof bodies in that order.
+Before using `price`, supply the independently selected original exercise
+before each such group, and check the saved projects against the generated
+source, commands, toolchain, theorem inventory and process results.
+The price command checks equality and training eligibility. Its input
+tags alone cannot authenticate a proof.
+
+The two supported variants receive the reciprocal of the mean of their
+relative proof and clause byte lengths. Each length is divided by its
+own shorter supported length. A changed amount or unit receives zero
+regardless of cost. The first measured case had costs (27,49) and
+(129,79), with rewards 1 and 2646/8454. The proof uses kernel reduction.
+Changing the sentence or menu invalidates the comparison.
+
+Twelve installed Lean projects covered 144 authored training examples
+with 1,584 empty dependency reports, including the wrong price and
+time proofs. In a new process the replay regenerated all twelve projects,
+checked the cached observations and matched all 576 charges to the
+learning objective at float32 precision. One value differed by 2⁻⁵⁴
+before rounding. Ten invalid generation inputs and twenty pricing
+controls were refused. No statute or held-out item provided a reward.
+
+### Score predicted terms and their inverses
+
+Both constructor orders now execute the selected Lean constructor.
+An earlier decoder always took the direct path. Swapping the two
+natural numbers in the other constructor used to pass all 26 checks
+in that module. The new universal constructor proof and two concrete
+round trips detect that change.
+
+Separate tokens by single spaces, including punctuation. For example,
+use `$ 1 , 500` in the printed sentence and `$ 1500` in the model input.
+The last program below reads the original sentences as UTF-8 text with
+their original punctuation.
+
+```sh
+lake env lean --run Tools/GroupSanctions.lean pack printed.tokens model.tokens
+lake env lean --run Tools/GroupSanctions.lean expand model.tokens recovered.tokens
+cmp printed.tokens recovered.tokens
+lake env lean --run Tools/AuditSanctionRollouts.lean readings trial.txt starts.tsv
+```
+
+The grouping conversion checks both representations. Inspect each
+output slot for a refusal (`-`). No target amount is supplied. Expand
+the model's own English outputs before scoring.
+
+Use `Tools/AuditSanctionRollouts.lean score inputs.tsv grades.tsv` with
+the same record boundaries. In each record, tab-separate a one-based
+index, original sentence, direct term and named term, then one to six
+groups of six replies. For each start in that order, save the first
+prediction followed by the prediction from that actual output.
+Prefix a reply with `done` for EOS or `stop` for an exhausted budget.
+Use `-` for an absent continuation. Only score after generation ends.
+The six letters in each result designate exact answers (E), changed
+spelling with the same selection (S), changed limits (C), rejected
+syntax (R) and unfinished sequences (U). Neither an exact inverse of
+a wrong term nor a correct first step suffices for a full cycle.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

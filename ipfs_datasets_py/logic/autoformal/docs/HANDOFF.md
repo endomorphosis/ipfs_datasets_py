@@ -1,5 +1,17 @@
 # Current handoff
 
+## Measure both sanction limits and each inverse
+
+[The Lean comparison](guides/uscode_source_coordinates.md#compare-proof-and-clause-lengths-on-two-independent-limits)
+checks both constructor orders and the conditional scope of each limit.
+See [the local copy models](TRAINING_HISTORY.md#two-limits-and-two-formal-spellings)
+for the proof rewards, width selection and held results. Giving the
+copier a single amount token raised exact forward answers from 9 to
+174 on 183 exposed statutory spans. Nine refusals remain on spelled
+durations. One inverse changed twenty years to twenty-five. Keep all
+of them in the denominator. Test duration changes separately before
+increasing width. No statutory interpretation has been approved.
+
 ## Retained modal declaration and corpus occurrence
 
 The physical V4 release CLI now binds a retained V7 modal claim to its exact corpus row when a checked-occurrence archive and reviewed graph are selected together. The attachment carries the original checked declaration, compiled artifact, elaborated proposition, and independently replayed occurrence. The existing planned request commits to this attachment. The replay retains the source-definition and pointwise modal congruence premises. Proof status remains pending and both the training and evaluation masks are zero. The Title 10 pilot still needs independent statutory review and verified premise discharge.

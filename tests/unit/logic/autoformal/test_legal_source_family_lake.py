@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3133 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 3225 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4134,6 +4134,24 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/SanctionPlan", ".months => Cap.months", ".months => Cap.years"),
+    ("USCode/SanctionPlan", "limits money unit term upper words forTerm joiner endComma", "limits term unit money upper words forTerm joiner endComma"),
+    ("USCode/SanctionPlan", ".alternatives (.dollars n) (.years t)⟩ => some ⟨n,.years,t,a⟩", ".alternatives (.dollars n) (.years t)⟩ => some ⟨t,.years,n,a⟩"),
+    ("USCode/SanctionPractice", "if known = seen ∧ eligible seen = true", "if eligible seen = true"),
+    ("USCode/SanctionPractice", "x.partition = .train ∧ 0 < x.number", "x.partition = .test ∧ 0 < x.number"),
+    ("USCode/SanctionPractice", "Reward.compact c b,⟨0,1⟩,⟨0,1⟩", "Reward.compact c b,⟨1,1⟩,⟨0,1⟩"),
+    ("USCode/SanctionRollout", "q = paid ∨ q = limit r.amount", "q = paid ∨ q = limit (r.amount + 1)"),
+    ("USCode/SanctionRollout", ".quantity \"imprisonmentYears\" .atMost n => some (.years,n)", ".quantity \"imprisonmentYears\" .atMost n => some (.months,n)"),
+    ("USCode/SanctionRollout", "else if selection r = selection s then .spelling else .changed", "else if selection r = selection s then .exact else .changed"),
+    ("USCode/SanctionRollout", "if x = Trial.term k r ∧ reference s = some r then", "if x = Trial.term k r ∨ reference s = some r then"),
+    ("USCode/SanctionRollout", "(ProvisionTape.octets q).length == 3", "(ProvisionTape.octets q).length == 2"),
+    ("USCode/SanctionRollout", "| none => .unfinished", "| none => .exact"),
+    ("USCode/SanctionMoney", "List.intersperse \",\"", "List.intersperse \".\""),
+    ("USCode/SanctionMoney", "(t :: l,r)", "(l,r)"),
+    ("USCode/SanctionMoney", "let n ← number (Text.combine blocks)", "let n ← number (Text.combine (blocks.take 1))"),
+    ("USCode/SanctionMoney", "showAs k v = xs", "showAs k v = showAs k v"),
+    ("USCode/SanctionMoney", "0 < v.amount ∧", "0 ≤ v.amount ∧"),
+    ("USCode/SanctionMoney", "(t :: rest).length ≤ 5", "(t :: rest).length ≤ 2"),
     ("USCode/SanctionOptions", "def limit (n : Nat) : Probe := .quantity \"fineDollars\" .atMost n", "def limit (n : Nat) : Probe := .quantity \"fineDollars\" .atLeast n"),
     ("USCode/SanctionOptions", "(.check paid)) (.check (limit n))", "(.check confined)) (.check (limit n))"),
     ("USCode/SanctionOptions", "| .title18 => .fact \"fineUnderTitle18\"", "| .title18 => fine"),
@@ -4370,7 +4388,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3133
+    assert len(verified) == len(set(verified)) >= 3225
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
