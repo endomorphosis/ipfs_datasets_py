@@ -1,5 +1,14 @@
 # Current handoff
 
+## Lean library workspace
+
+The [whole-library audit](guides/uscode_source_coordinates.md#check-the-entire-lean-library-locally)
+now allows 256 MiB of temporary disk space per build, including the
+prefix, query pages and isolated mutations. The 60-second deadline,
+2 GiB memory cap and 256 KiB readback per file remain in force. Keep
+the segmented source comparison and the streamed import check. The
+earlier 128 MiB measurements below describe their original runs.
+
 ### Verified fictional portable corpus and retained consumers
 
 Pinned Datasets `22aba11533bc013a509c01fc6720ae0cb3ebab0d` completed the frozen-proposal native build and

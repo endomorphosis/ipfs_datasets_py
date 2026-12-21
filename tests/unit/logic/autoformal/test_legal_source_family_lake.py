@@ -3889,6 +3889,7 @@ def test_lean_logic_library_refuses_drift(edit, tmp_path, monkeypatch):
 
 
 _AUDIT_OUTPUT_BYTES = 262144
+_AUDIT_WORKSPACE_BYTES = 256 << 20
 
 
 def _library_audit_parts(body):
@@ -3942,8 +3943,8 @@ def _library_audit_request(executable, files, *, readback=None, changed=None):
         argv=argv, input_files=dict(files), output_paths=paths,
         owned_process_observation=True, environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "2"},
         limits=process.ToolRunLimits(timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=2 << 30,
-            max_output_bytes=_AUDIT_OUTPUT_BYTES, max_input_bytes=gate.MAX_PROJECT_BYTES, max_workspace_bytes=128 << 20,
-            max_output_files=len(paths)))
+            max_output_bytes=_AUDIT_OUTPUT_BYTES, max_input_bytes=gate.MAX_PROJECT_BYTES,
+            max_workspace_bytes=_AUDIT_WORKSPACE_BYTES, max_output_files=len(paths)))
 
 
 def _library_readback_parts(files, changed=None):
@@ -4090,6 +4091,7 @@ def test_lean_logic_library_prefix_has_exact_custody():
     def prepare(q, *, missing=False, gap=False, drift=False):
         process.BoundedToolRunner._validate_request(q)
         assert q.argv == ("lean", "--run", "Tests/Objects.lean", "pack")
+        assert q.limits.max_workspace_bytes == 256 << 20
         assert q.input_files == gate.lean_logic_sources()
         assert len(q.output_paths) <= gate.MAX_ROWS + 2
         assert not set(_OBJECT_PARTS) & q.input_files.keys()
@@ -4113,6 +4115,7 @@ def test_lean_logic_library_prefix_has_exact_custody():
     for req, _, _ in jobs:
         process.BoundedToolRunner._validate_request(req)
         assert req.argv == ("lean", "--run", "Tests/Objects.lean", "join")
+        assert req.limits.max_workspace_bytes == 256 << 20
         assert len(req.output_paths) <= gate.MAX_ROWS + 2
         assert req.stdin == first + b"B"
         assert not sample.keys() & req.input_files.keys()
@@ -4211,7 +4214,7 @@ def test_lean_logic_library_reads_back_every_pinned_input():
         check["Tests/Axioms.lean"] = original
         assert {**check, "lakefile.toml": before["lakefile.toml"]} == {**before, "ProofAudit.lean": body}
         assert request.argv == ("lean", "--run", "Tests/Objects.lean")
-        assert request.limits.max_workspace_bytes == 128 << 20
+        assert request.limits.max_workspace_bytes == 256 << 20
         assert request.limits.resident_memory_bytes == 2 << 30
         assert request.limits.timeout_seconds == request.limits.cpu_seconds == 60
         assert {"ProofAudit.lean", "Tests/Objects.lean", *_audit_source_parts(original)} <= set(request.output_paths)
@@ -4243,6 +4246,9 @@ def test_lean_logic_library_readback_survives_multiple_path_and_report_pages():
         for req, _, _ in jobs:
             process.BoundedToolRunner._validate_request(req)
             assert set(req.input_files) == expected
+            assert req.limits.max_workspace_bytes == 256 << 20
+            assert req.limits.enforce_file_size_limit
+            assert req.limits.max_output_bytes == 262144
             assert len(req.output_paths) == gate.MAX_ROWS + 2
             always = {"lean-toolchain", "lakefile.toml", target or "ProofAudit.lean", *pieces}
             assert always | {"Tests/Objects.lean"} <= set(req.output_paths)

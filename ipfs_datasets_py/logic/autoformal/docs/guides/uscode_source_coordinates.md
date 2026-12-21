@@ -531,7 +531,7 @@ Their narrower package root uses the earlier manifest. The current
 library audit checks the same 50 dependencies again in IPFSLogic 0.18.
 Check original boundaries, authority and context separately.
 
-### Fit the combined audit in the same workspace
+### Check the combined audit without duplicate archive storage
 
 The six written-period imports and the relative lookup together exposed
 a workspace limit during the full library audit. Build the prefix once
@@ -719,8 +719,9 @@ From an empty workspace the test compiles a dependency-closed prefix of 101 modu
 the source files and the object segments, then supplies those exact bytes
 to each remaining build. The umbrella and all report queries run against
 the same source inventory. Each build retains the 60-second, 2 GiB RAM
-and 128 MiB workspace limits. A mutation still builds its target independently
-with Lake. The segments expire with this test and are never read from a previous run.
+and 256 MiB workspace limits. The runner also applies the workspace cap
+to individual files it creates on Linux. Readback remains limited to
+256 KiB per file. A mutation still builds its target independently with Lake. The segments expire with this test and are never read from a previous run.
 
 If adding imports, keep the prefix closed or adjust its boundary in
 `Tests/Objects.lean` and the owning library test together. Run the positive
@@ -811,7 +812,7 @@ lake env lean Tests/Provision.lean
 lake env lean Tests/Modal.lean
 ```
 
-The bounded native test uses `Tests/Objects.lean` with the installed Lean binary in a fresh workspace. It checks the umbrella and every dependency, keeping object files and skipping the C and editor outputs. A change intended to break a proof must fail at the altered module in an independent Lake build. The source readback, report pages, 60-second deadline, 128 MiB workspace and 2 GiB memory ceiling still apply per build.
+The bounded native test uses `Tests/Objects.lean` with the installed Lean binary in a fresh workspace. It checks the umbrella and every dependency, keeping object files and skipping the C and editor outputs. A change intended to break a proof must fail at the altered module in an independent Lake build. The source readback, report pages, 60-second deadline, 256 MiB workspace and 2 GiB memory ceiling apply per build.
 
 ## Read a condition after a modal
 
