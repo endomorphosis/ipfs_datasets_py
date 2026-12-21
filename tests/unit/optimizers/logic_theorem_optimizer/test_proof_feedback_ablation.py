@@ -1838,3 +1838,96 @@ def test_feedback_comparison_requires_valid_reconstruction_measurements(change, 
             saved, items, {train.sample_id: train}, learning_rate=0.05,
             version_fingerprint=_versions().fingerprint,
         ) is allowed
+
+
+@pytest.mark.parametrize("observation", [
+    "direct-symbolic", "derived-symbolic", "nested-symbolic", "flattened-family", "hammer",
+])
+def test_impossible_additional_success_rates_block_feedback(observation):
+    family_rate = "legal_ir_view_family_deontic_reconstruction_success_rate"
+
+    def measure(model, rows, arm, repeat):
+        payload = _evaluator(model, rows, arm, repeat)
+        if observation == "flattened-family":
+            payload["flat_metrics"] = {family_rate: 0.95}
+        if arm != VERIFIED_LEANSTRAL_HAMMER_ARM:
+            return payload
+        if observation == "direct-symbolic":
+            payload["symbolic_validity_success_rate"] = 1.25
+        elif observation == "derived-symbolic":
+            payload.pop("symbolic_validity_success_rate")
+            for family in payload["view_family_metrics"].values():
+                family["observed_metrics"].remove("symbolic_validity_success_rate")
+            payload["symbolic_validity_penalty"] = 1.25
+        elif observation == "nested-symbolic":
+            payload["legal_ir_view_family_metrics"] = payload.pop("view_family_metrics")
+            payload["legal_ir_view_family_metrics"]["deontic"]["symbolic_validity_success_rate"] = -0.25
+        elif observation == "flattened-family":
+            payload["flat_metrics"][family_rate] = 1.25
+        else:
+            payload["hammer_proof_success_rate"] = 1.25
+        return payload
+
+    _, _, _, report = _measured_feedback_trial(evaluator=measure)
+    assert "success_rate_guardrail_evidence_invalid" in report.block_reasons
+    assert not report.metric_guardrails_passed
+    assert not report.production_writes_allowed
+
+
+@pytest.mark.parametrize("schema", [
+    "legal-ir-proof-feedback-causal-ablation-v2",
+    "legal-ir-proof-feedback-causal-ablation-v3",
+    PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION,
+])
+@pytest.mark.parametrize("measurement", [
+    "symbolic_validity_success_rate",
+    "legal_ir_view_family_deontic_reconstruction_success_rate",
+    "observed_family_symbolic",
+])
+def test_saved_additional_success_rates_refuse_consistently_resealed_reports(schema, measurement, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import proof_feedback_ablation
+
+    _, train, items, report = _measured_feedback_trial()
+    cfg = ProofFeedbackAblationConfig(holdout_id=report.holdout_id, **{
+        key: report.trial[key] for key in
+        ("repeat_count", "minimum_improvement", "metric_tolerance", "learning_rate")
+    })
+
+    def summarize(rows):
+        summary = _summarize_trial(
+            rows, cfg, report.holdout_id, report.training_sample_ids, report.heldout_sample_ids,
+            report.baseline_state_sha256, report.trial, fixed_sample_set=True,
+            holdout_overlap=False, report_schema_version=schema,
+        )
+        assert summary.heldout_improvement == report.heldout_improvement
+        assert summary.repeat_control_margins == report.repeat_control_margins
+        assert summary.production_writes_allowed
+        return json.loads(json.dumps(summary.to_dict()))
+
+    def permits_replay(payload):
+        return _replay_for_update(
+            payload, items, {train.sample_id: train},
+            learning_rate=0.05, version_fingerprint=_versions().fingerprint,
+        )
+
+    accepted = summarize(report.arm_results)
+    assert permits_replay(accepted)
+    if measurement == "observed_family_symbolic":
+        changed = [
+            replace(row, view_family_metrics={
+                **row.view_family_metrics,
+                "deontic": {**row.view_family_metrics["deontic"], "symbolic_validity_success_rate": 1.25},
+            }) for row in report.arm_results
+        ]
+    else:
+        changed = [
+            replace(row, holdout_metrics={**row.holdout_metrics, measurement: 1.25})
+            for row in report.arm_results
+        ]
+    with monkeypatch.context() as unwitnessed:
+        # Bind both IDs and all derived numbers as the earlier summarizer did.
+        unwitnessed.setattr(proof_feedback_ablation, "_invalid_success_rates", lambda _: False, raising=False)
+        invalid = summarize(changed)
+    assert invalid["ablation_id"] != accepted["ablation_id"]
+    assert invalid["ablation_id"] == invalid["trusted_feedback_ablation_evidence"]["ablation_id"]
+    assert not permits_replay(invalid)
