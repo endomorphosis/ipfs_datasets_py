@@ -1,5 +1,11 @@
 # Current handoff
 
+### Preserve both clause markers and duration markers
+
+[Keep a deadline attached to the right clause](guides/uscode_source_coordinates.md#keep-a-deadline-attached-to-the-right-clause) gives a local PT1 round trip and the necessary review inputs. Use the occurrence ordinal wherever a phrase repeats. Require an exact proposed trigger and keep the two temporal scopes separate. A correct text round trip alone can hide a lost comparison.
+
+On the fixed earlier GraphRAG training subdivision, 380 of 7,536 passages had supported durations. The internal development subdivision yielded 51 of 975. The inverse and marker index were reconstructed using the term alone and checked against the independent reader. The measured channels leave legal applicability, date arithmetic on a real calendar and semantic approval open. Preserve original allocation keys when reviewing past checkpoints.
+
 ### 2026-12-21 managed portable modal qualification and restart inputs
 
 A local Lean 4.34.1 run on the fictional package-relative fixture compiled ten original modules and reported 30 named declarations with empty axiom dependencies. It retained both the all-times source-definition premise and the pointwise modal congruence premise. The same validation parent ran the modal type probe and verified kernel definitional equality of the closed original and alias types. The physical observer recorded three distinct source occurrences. Both compiler trees were reaped and the validation lease was released. The run took 1175.379 seconds. The qualification digest is `cbd182d5c0babcc379208f1ec14b6b444618a83c3d656d8892a277d8752f06d3`. The conditional fixture results carry no statutory proof authority and both training and evaluation masks remain zero.

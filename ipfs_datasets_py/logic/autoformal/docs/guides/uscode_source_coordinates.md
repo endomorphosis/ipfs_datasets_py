@@ -1,5 +1,32 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Keep a deadline attached to the right clause
+
+Consider the fictional sentence “A may file within two days after R.” The word “may” admits more than one candidate in the clause grammar. “Within” and “after” both matter even though the duration grammar groups the entire phrase into one interval. A reader that replaces the interval and silently drops its internal markers can reproduce the English text while changing the available readings.
+
+IPFSLogic 0.19 keeps one ordered passage with both projections. For an example with complete expected results, see `Tests/Timed.lean`. The test distinguishes the two appearances of time in a normative statement. Requiring performance at some allowed time can permit a different time in each ideal alternative. Choosing one time at which the duty holds requires a common witness. `USCode.BandOrder` supplies counterexamples, including the distinction between a ban throughout a window and one instance of omission.
+
+### Decode and inspect a passage
+
+Use a locally built library in a private validation workspace. Put one UTF-8 passage per NUL-terminated record in `input.bin`. An empty output record indicates that no supported duration was found. Keep its row number and original bytes for review. Leave output paths unused before each call.
+
+```sh
+lake env lean --run Tools/InspectTimed.lean encode input.bin terms.bin
+lake env lean --run Tools/InspectTimed.lean decode terms.bin restored.bin
+lake env lean --run Tools/InspectTimed.lean index terms.bin markers.bin
+```
+
+The inverse and index receive only the PT1 terms. PT1 stores gaps verbatim. Its `C` fields describe clause markers. Its `N` and `W` fields describe durations written with decimal digits or words. Within a duration, a slash begins a one-based relative byte position and an equals sign introduces the embedded marker. In the fictional sentence the positions are 1 and 17. The index reports zero-based byte positions in the full passage with the end excluded. It lists clause markers first, then durations with the results of two artificial clock conventions. A question mark records an unresolved computation. The reference clock tests use a trigger one tick beyond the quantity. The test does not supply an actual event or a civil calendar.
+
+### Review the proposed link
+
+1. Match the source edition, document, paragraph, exact text and byte range. Keep the occurrence ordinal and the candidate reading of each clause. `USCode.TimedJoin` checks that both projections belong to the same input.
+2. Provide a proposed trigger with a source, quotation, offset, calendar, boundary convention and computed window. `USCode.WindowReading.book` filters the supplied proposals. It never invents a trigger. Two possible scopes can survive. An event's identity, timing and applicable calendar still need independent justification.
+3. Keep the review decision and its history with the exact entry. Recheck that a selected candidate remains live before use. Time and normative order are explicit in the temporal deontic first-order and cognitive event translations. The comparisons require the model assumptions in the Lean statements.
+4. Score a proof or cache answer only after both translations and the conditional readings match. Verify the entire occurrence key. `USCode.TimedCredit` gives distinct penalties for a longer proof and for an inflated clause. An incomplete answer cannot earn the shorter proof's score.
+
+On the [pinned GraphRAG material](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9), the existing training subdivision supplied 7,536 passages. PT1 marked 380 passages containing 287 numeric and 179 written durations, with 463 embedded cues. It left 7,156 passages unmarked. A disjoint development subdivision of the same earlier training pool supplied 975 passages and 51 marked passages. All three streams matched the independent reader in each subdivision. A duration may describe an age or other quantity. These figures measure reversible syntax only. The historical modal comparison keeps its original fixture digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+
 ## Trace a written duration into a proposed rule
 
 A written number can describe an age, a term, a deadline or a limit. IPFSLogic 0.18 separates recovering the spelling from assigning a rule to that occurrence. For example, [Amendment XXV, Section 4](https://www.archives.gov/founding-docs/amendments-11-27) gives two instances of the same 21-day wording. The proposed rule at byte 744 of the second displayed paragraph of that section refers to receipt. The one at byte 851 refers to required assembly. The two variables can have different values at the same instant.

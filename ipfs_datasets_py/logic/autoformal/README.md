@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Keep a deadline attached to the right clause](docs/guides/uscode_source_coordinates.md#keep-a-deadline-attached-to-the-right-clause). IPFSLogic 0.19 retains nested clause markers and makes the choice of temporal scope explicit.
+
 [Trace a written duration into a proposed rule](docs/guides/uscode_source_coordinates.md#trace-a-written-duration-into-a-proposed-rule). IPFSLogic 0.18 preserves the exact spelling and identifies each selected condition in its full rule.
 
 [Restore a reference and check a deadline](docs/guides/uscode_source_coordinates.md#restore-a-reference-and-check-a-deadline). IPFSLogic 0.17 preserves both displays of a citation, tests competing Senate readings and compares conditional time windows.

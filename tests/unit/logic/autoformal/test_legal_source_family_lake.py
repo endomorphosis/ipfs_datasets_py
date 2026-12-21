@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5109 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5287 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4688,7 +4688,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5109
+    assert len(verified) == len(set(verified)) >= 5287
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5595,3 +5595,49 @@ def test_lean_logic_library_reads_labels_independently_of_reference_targets():
     assert "claims [item] {mention with ref := {mention.ref with idref" in controls
     assert "42 U.S.C. 290aa–0b" in controls
     assert "#print axioms IPFSLogic.Tests.PrintedLabel.words" in controls
+
+
+def test_lean_logic_library_preserves_nested_clause_markers_and_window_scope():
+    """Check packaging, source and axiom coverage. Lean executes the test cases."""
+    import re
+    import tomllib
+
+    root = Path(gate.__file__).parent / "lean"
+    data = gate.lean_logic_sources()
+    imports = data["IPFSLogic.lean"].splitlines()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 19, 0)
+    tests = data["Tests/Axioms.lean"]
+    audit = [key for _, page in _library_audit_parts(tests) for key in page]
+    assert len(audit) == len(set(audit))
+    clients = {
+        "EventWindow": {"valid", "observed", "witnessed", "factual"},
+        "USCode.WindowForce": {"connected", "two_way", "event_form", "current_force"},
+        "USCode.WindowClause": {"faithful", "limited", "event_equivalence"},
+        "USCode.BandOrder": {"coordinated", "no_common_time", "different_ideals", "ban_does_not_mean_one_omission"},
+        "USCode.PeriodSite": {"located", "before", "unique", "order", "exception_preserved"},
+        "USCode.WindowReading": {"anchored", "missing_clock", "comparison", "no_reuse", "placements", "consequence"},
+        "USCode.TimedTape": {"complete", "paired", "all_positions", "no_hidden_edits"},
+        "USCode.TimedJoin": {"period", "visible", "same_input", "no_credit"},
+        "USCode.TimedCredit": {"paid", "stale", "no_omission", "proof_penalty", "clause_penalty"},
+    }
+    for suffix, expected in clients.items():
+        ns = f"IPFSLogic.{suffix}"
+        path = ns.replace(".", "/") + ".lean"
+        assert imports.count(f"import {ns}") == 1
+        src = data[path]
+        assert (root / path).read_bytes() == src.encode()
+        theorems = re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE)
+        assert expected <= set(theorems)
+        assert all(f"{ns}.{name}" in audit for name in theorems)
+    demo = (root / "Tests/Timed.lean").read_text(encoding="utf-8")
+    cases = re.findall(r"^theorem ([\w.]+)", demo, re.MULTILINE)
+    checks = re.findall(r"^#print axioms ([\w.]+)$", demo, re.MULTILINE)
+    assert len(cases) == len(set(cases)) >= 29
+    assert {"no_crossing", "unresolved", "changed_edition", "wrong_trigger", "marker_erasure"} <= set(cases)
+    assert checks == [f"IPFSLogic.Tests.Timed.{name}" for name in cases]
+    tool = (root / "Tools/InspectTimed.lean").read_text(encoding="utf-8")
+    assert "import IPFSLogic.USCode.TimedCredit" in tool.splitlines()
+    assert tool.count("def main ") == 1
+    for mode in ("encode", "decode", "index"):
+        assert f'action == "{mode}"' in tool
