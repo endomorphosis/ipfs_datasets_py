@@ -23,6 +23,8 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CompilerRequest,
     DecompilerRequest,
     OperationStatus,
+    UnsupportedDisposition,
+    UnsupportedSemantic,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import (
     SourceWithheldCanonicalDecompiler,
@@ -191,17 +193,19 @@ def test_measured_gate_does_not_accept_quoted_title_collision(change_title):
         ),
     )
     cycle = CanonicalSemanticRoundTrip(decompiler=TitleCaseDecompiler()).run(request)
-    assert cycle.status is OperationStatus.SUCCESS
-    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
-    assert '"permit A"' in cycle.t1_result.text if change_title else '"Permit A"' in cycle.t1_result.text
-
     gate = evaluate_semantic_recompilation_gate(cycle)
-    assert gate.admitted is (not change_title)
-    assert (gate.receipt is None) is change_title
     if change_title:
-        assert gate.status is OperationStatus.ABSTAINED
-        assert gate.differences == ({"kind": "changed_quoted_literal"},)
-        _assert_comparison_cid_matches_public_payload(gate)
+        assert cycle.status is OperationStatus.FAILED
+        assert cycle.terminal_stage == "t1_decompile"
+        assert cycle.t1_result is None and cycle.l2_result is None
+        assert not gate.admitted and gate.receipt is None
+        assert gate.fidelity_claim is FidelityClaim.NONE
+    else:
+        assert cycle.status is OperationStatus.SUCCESS
+        assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
+        assert '"Permit A"' in cycle.t1_result.text
+        assert gate.admitted and gate.receipt is not None
+    _assert_comparison_cid_matches_public_payload(gate)
 
 
 def test_incomplete_cycle_is_not_admitted() -> None:
@@ -264,11 +268,35 @@ def test_reparse_cannot_hide_an_extra_unsupported_clause() -> None:
         "Agency shall publish notice.", request_id="partial-reparse", atom_vocabulary=_vocabulary(),
     )
     cycle = CanonicalSemanticRoundTrip(decompiler=AddedClauseDecompiler()).run(request)
-    assert cycle.status is OperationStatus.SUCCESS
-    assert cycle.l1_result is not None and cycle.l2_result is not None
-    assert cycle.l1_result.canonical_ir == cycle.l2_result.canonical_ir
-    assert not cycle.l1_result.unsupported_semantics
-    assert cycle.l2_result.unsupported_semantics
+    assert cycle.status is OperationStatus.FAILED
+    assert cycle.terminal_stage == "t1_decompile"
+    assert cycle.t1_result is None and cycle.l2_result is None
+    gate = evaluate_semantic_recompilation_gate(cycle)
+    assert not gate.admitted and gate.receipt is None
+    assert gate.fidelity_claim is FidelityClaim.NONE
+
+
+def test_exact_source_withheld_text_requires_complete_recompilation() -> None:
+    request = measured_parity_compiler_request(
+        "Agency shall publish notice.",
+        request_id="partial-reparse-of-exact-rendering",
+        atom_vocabulary=_vocabulary(),
+    )
+    original = CanonicalSemanticRoundTrip().run(request)
+    assert original.status is OperationStatus.SUCCESS
+    assert original.t1_result is not None and original.t1_result.text is not None
+    assert original.l1_result is not None and original.l2_result is not None
+    assert original.l1_result.canonical_ir == original.l2_result.canonical_ir
+    assert not original.l1_result.unsupported_semantics
+    issue = UnsupportedSemantic(
+        code="authored.reparse_unsupported",
+        message="The reparse could not establish the action's scope.",
+        disposition=UnsupportedDisposition.EXPLICIT_PARTIAL,
+        source_cid=original.t1_result.text_cid,
+        start=0,
+        end=len(original.t1_result.text),
+    )
+    cycle = replace(original, l2_result=replace(original.l2_result, unsupported_semantics=(issue,)))
     gate = evaluate_semantic_recompilation_gate(cycle)
     assert gate.status is OperationStatus.ABSTAINED
     assert not gate.admitted and gate.receipt is None

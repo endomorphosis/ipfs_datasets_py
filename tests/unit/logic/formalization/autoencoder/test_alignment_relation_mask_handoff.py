@@ -1328,6 +1328,81 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         assert report["objective_permitted_negative_pair_count"] > 0
 
 
+@pytest.fixture(scope="module", params=["v2", "v3", "v4"])
+def reviewed_pair_with_governing_citation(request):
+    def with_definition_citation(factory, **options):
+        source = {**options.pop("norm_fixture_options", {}),
+                  "definition_provision_id": "usc:us:99:10001;subsection=a"}
+        return factory(norm_fixture_options=source, **options)
+
+    version = request.param
+    if version == "v4":
+        def build_context(**options):
+            return with_definition_citation(fixtures.reviewed_pair_fixture_v3, **options)
+
+        case = fixtures.reviewed_pair_fixture_v4(fixture_factory=build_context)
+    else:
+        case = with_definition_citation(getattr(fixtures, "reviewed_pair_fixture_" + version))
+    return version, case
+
+
+@pytest.mark.parametrize(("citation", "partition", "blocked"), [
+    ("99 U.S.C. § 10001(b)", "holdout", True),
+    ("99 U.S.C. § 10001(b)", "train", False),
+    ("99 U.S.C. § 10002(b)", "holdout", False),
+])
+def test_reviewed_pair_respects_governing_citation_group(reviewed_pair_with_governing_citation,
+                                                         citation, partition, blocked):
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    version, original = reviewed_pair_with_governing_citation
+    case = reviewed_pair_clone_v2(original)
+    inputs = case["preparation_inputs"]
+    body = inputs["body"]
+    admitted = list(inputs["endpoint_admissions"].values())
+    endpoint_unit_ids = {row["unit_id"] for side in ("source", "formal") for row in body[side + "_endpoints"]}
+    for entry in admitted:
+        units = entry["kwargs"]["preparation_inputs"]["declaration"]["units"]
+        definition = next(unit for unit in units if unit["kind"] == "definition")
+        assert definition["unit_id"] not in endpoint_unit_ids
+        assert definition["source_version"]["provision_id"] == "usc:us:99:10001;subsection=a"
+    manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
+    policy = splits.US_CODE_SECTION_CITATION_GROUPING_POLICY
+    alternate = splits.LegalIRSplitExample.from_sample({
+        "sample_id": "fixture:source-of-another-edition",
+        "source_text": "Fictional alternate edition describing a register of inland fishing vessels.",
+        "citation": citation,
+        "lineage_group_id": "fixture:alternate-edition-lineage",
+    }, citation_grouping_policy=policy)
+    assert alternate.citation_clusters == (splits._citation_cluster(citation, policy=policy),)
+    assert all(alternate.content_hash != splits._content_hash(unit["source_text"])
+               for entry in admitted for unit in entry["report"]["units"])
+    manifest = replace(manifest, examples=(*manifest.examples, alternate),
+        assignments={**manifest.assignments, alternate.sample_id: partition},
+        metadata={**manifest.metadata, "citation_grouping_policy": policy})
+    assert manifest.guard_result().passed  # No numerical-lane sample carries the governing citation.
+    split = manifest.to_dict()
+    split_pin = subject._digest(split)
+    inputs.update(split_manifest=split, expected_split_manifest_sha256=split_pin)
+    body["split_manifest_sha256"] = split_pin
+    split_id = body["ledger_id"] + ":split"
+    next(row for row in inputs["dependency_manifest"]["artifacts"]
+         if row["artifact_id"] == split_id)["artifact_sha256"] = split_pin
+    case["observed_artifacts"][split_id] = split_pin
+    _refresh_reviewed_pair_ledger(case, version)
+
+    args, options = reviewed_mask_arguments_v2(case)
+    report = getattr(subject, "compile_reviewed_train_relation_masks_" + version)(*args, **options)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert not any(report["current_endpoint_blockers"].values())
+    assert report["reviewed_objective_mask_ready"] is (not blocked)
+    if blocked:
+        assert "reviewed_component_source_outside_training_split" in report["objective_blockers"]
+        assert not any(map(any, report["objective_positive_mask"]))
+        assert not any(map(any, report["objective_permitted_negative_mask"]))
+
+
 def test_reviewed_v4_does_not_fall_through_legacy_pair_validation(reviewed_pair_case_v4, monkeypatch):
     def deny(*args, **kwargs):
         raise AssertionError("legacy pair validation cannot authorize V4")

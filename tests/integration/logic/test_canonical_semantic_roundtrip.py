@@ -7,7 +7,9 @@ import math
 import random
 from pathlib import Path
 
-from benchmarks.logic_pipeline.content_addressing import cid_for_dag_json
+import pytest
+
+from benchmarks.logic_pipeline.content_addressing import cid_for_bytes, cid_for_dag_json
 from benchmarks.semantic_roundtrip.contracts import CanonicalRuleIR
 from benchmarks.semantic_roundtrip.matrix import (
     load_matrix_cases,
@@ -285,3 +287,61 @@ def test_roundtrip_retains_a_source_bound_temporal_rendering_refusal() -> None:
     assert mismatched.status is OperationStatus.FAILED
     assert mismatched.error.code is CanonicalErrorCode.COMPONENT_FAILED
     assert mismatched.t1_result is None and mismatched.l2_result is None
+
+
+@pytest.mark.parametrize("boundary", ["live", "saved", "saved-with-request"])
+def test_roundtrip_requires_replayed_source_withheld_text(boundary: str) -> None:
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError, CanonicalErrorCode
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTripResult, _l2_request
+
+    source = "The agency shall file notice."
+    request = measured_parity_compiler_request(
+        source,
+        request_id="authored-independent-rendering",
+        atom_vocabulary=CanonicalAtomVocabulary(actors=["agency"], actions=["file"], objects=["notice"]),
+    )
+    ordinary = CanonicalSemanticRoundTrip().run(request)
+    assert ordinary.status is OperationStatus.SUCCESS
+    assert ordinary.t1_result.text != source
+    assert CanonicalSemanticRoundTripResult.from_dict(
+        ordinary.to_dict(), expected_request=request,
+    ).to_dict() == ordinary.to_dict()
+
+    # The copied input can have identical typed meaning. It still cannot
+    # represent this source-withheld renderer's different deterministic text.
+    copied_cid = cid_for_bytes(source.encode("utf-8"))
+    t1 = replace(ordinary.t1_result, text=source, text_cid=copied_cid, component_trace=tuple(
+        replace(trace, output_cid=copied_cid) for trace in ordinary.t1_result.component_trace
+    ))
+    if boundary == "live":
+        class CopiedInputReply(SourceWithheldCanonicalDecompiler):
+            def decompile(self, selected):
+                assert selected.request_cid == t1.request_cid
+                return t1
+
+        result = CanonicalSemanticRoundTrip(decompiler=CopiedInputReply()).run(request)
+        assert result.status is OperationStatus.FAILED
+        assert result.terminal_stage == "t1_decompile"
+        assert result.error.code is CanonicalErrorCode.COMPONENT_FAILED
+        assert result.t1_result is None and result.l2_result is None
+        return
+
+    l2 = TypedDeonticCanonicalCompiler().compile(_l2_request(request, source))
+    assert l2.status is OperationStatus.SUCCESS
+    assert l2.canonical_ir == ordinary.l2_result.canonical_ir
+    wire = ordinary.identity_payload()
+    wire["stage_results"]["t1"] = t1.to_dict()
+    wire["stage_results"]["l2"] = l2.to_dict()
+    payload = {
+        **wire,
+        "result_cid": cid_for_dag_json(wire),
+        "result_cid_codec": "dag-json",
+        "result_cid_scope": "document_without_result_cid_fields",
+    }
+    selected_request = request if boundary == "saved-with-request" else None
+    with pytest.raises(CanonicalContractError, match="independent source-withheld rendering"):
+        CanonicalSemanticRoundTripResult.from_dict(payload, expected_request=selected_request)

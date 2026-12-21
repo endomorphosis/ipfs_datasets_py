@@ -404,6 +404,9 @@ def _assess_current_endpoint(admission, admission_args, arguments, *, endpoint_v
 
 
 def _reviewed_component_crosses_training_split(endpoint_admissions, split_manifest, splits):
+    from dataclasses import replace
+    from ....processors.legal_data import uscode_identity
+
     training_splits = splits.LEGAL_IR_SPLIT_OPERATION_ALLOWED_SPLITS[splits.TRAINING_OPERATION]
     nontraining = [row for row in split_manifest["examples"]
                    if split_manifest["assignments"][row["sample_id"]] not in training_splits]
@@ -418,13 +421,25 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
     # The endpoint replay also verified exact source versions and character
     # ranges. A held-out excerpt can overlap a governing unit without
     # containing the same text or registering in either vector lane.
+    metadata = split_manifest["metadata"]
+    citation_policy = metadata.get("citation_grouping_policy")
+    nontraining_citations = {cluster for row in nontraining for cluster in row["citation_clusters"]}
     component_spans = {}
     for entry in endpoint_admissions.values():
         declaration = entry["kwargs"]["preparation_inputs"]["declaration"]
         for unit in declaration["units"]:
-            version = unit["source_version"]["record_cid"]
+            source_version = unit["source_version"]
             occurrence = unit["occurrence"]
-            component_spans.setdefault(version, []).append((occurrence["start_char"], occurrence["end_char"]))
+            component_spans.setdefault(source_version["record_cid"], []).append(
+                (occurrence["start_char"], occurrence["end_char"]))
+            # A governing unit outside the vector lanes still belongs to its
+            # enrolled citation group when the held-out text is another edition.
+            provision = source_version["provision_id"]
+            if nontraining_citations and provision.startswith("usc:"):
+                identity = uscode_identity.parse_legal_id(provision, strict_qualifiers=True)
+                citation = replace(identity, edition=None).canonical_citation
+                if splits._citation_cluster(citation, policy=citation_policy) in nontraining_citations:
+                    return True
     for row in nontraining:
         example = splits.LegalIRSplitExample.from_mapping(row)
         identity = example.source_span_identity
@@ -440,7 +455,6 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
         if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans[version]):
             return True
 
-    metadata = split_manifest["metadata"]
     # Legacy manifests have no near-duplicate policy. An identical nonempty
     # fingerprint still identifies content present in both populations.
     threshold = metadata.get("near_duplicate_jaccard_threshold", 1.0)

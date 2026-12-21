@@ -258,6 +258,14 @@ def _bound_t1_trace(result: DecompilerResult, ir_cid: str) -> bool:
     )
 
 
+def _matches_source_withheld_rendering(result: DecompilerResult, request: DecompilerRequest) -> bool:
+    """Replay the selected deterministic renderer from L1 and public configuration."""
+    if result.status is not OperationStatus.SUCCESS:
+        return True
+    replay = SourceWithheldCanonicalDecompiler().decompile(request)
+    return replay.status is OperationStatus.SUCCESS and replay.text == result.text
+
+
 def _t1_failure_error(result: DecompilerResult, ir_cid: str) -> CanonicalError:
     error = _error_from_stage(result)
     if result.component_trace:
@@ -364,10 +372,13 @@ class CanonicalSemanticRoundTripResult:
                 raise CanonicalContractError("T1 result requires a successful nonempty L1")
             t1 = self.t1_result
             ir_cid = self.l1_result.canonical_ir.ir_cid
-            if t1.request_cid != _t1_request(self.l1_result.canonical_ir, self.policy_cid).request_cid:
+            t1_request = _t1_request(self.l1_result.canonical_ir, self.policy_cid)
+            if t1.request_cid != t1_request.request_cid:
                 raise CanonicalContractError("T1 result is not bound to the source-withheld request")
             if not _bound_t1_trace(t1, ir_cid):
                 raise CanonicalContractError("T1 trace does not bind the L1 canonical IR and returned text")
+            if not _matches_source_withheld_rendering(t1, t1_request):
+                raise CanonicalContractError("T1 text differs from the independent source-withheld rendering")
             if (
                 t1.status is not OperationStatus.SUCCESS
                 and self.error != _t1_failure_error(t1, ir_cid)
@@ -767,6 +778,7 @@ class CanonicalSemanticRoundTrip:
         if (
             t1_result.request_cid != decompiler_request.request_cid
             or not _bound_t1_trace(t1_result, l1_result.canonical_ir.ir_cid)
+            or not _matches_source_withheld_rendering(t1_result, decompiler_request)
         ):
             return self._failure(
                 request,
@@ -774,7 +786,7 @@ class CanonicalSemanticRoundTrip:
                 completed_stages=("l1_compile",),
                 error=CanonicalError(
                     code=CanonicalErrorCode.COMPONENT_FAILED,
-                    message="decompiler result did not bind the selected request, canonical IR and returned text",
+                    message="decompiler result did not bind the selected request, canonical IR and source-withheld text",
                     retryable=False,
                     details={},
                 ),

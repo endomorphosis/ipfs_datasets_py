@@ -19030,3 +19030,11 @@ Unapplied partial-adjudication declarations and signed claims authenticate revie
 Source-contrast scoring replays a single exact saved CUDA checkpoint observation without requiring a pair of different checkpoint phases. It works with pristine and fitted snapshots separately. Paired retention still requires the ordered pristine-to-fitted transition. Two failures reproduced on supported saved-run fixtures, and 86 local evaluation tests passed with both the admission and evaluation changes in place.
 
 These 1,251 local software cases use authored evidence. The Title 10 pilot still needs independent legal and formal review returns and a governing-edition decision. The saved CUDA scoring tests did not launch a model, advance an optimizer or qualify a statutory holdout.
+
+### Independently replay source-withheld text and governing citation groups
+
+The canonical round trip now checks the returned text against a deterministic rendering of L1 and its frozen public configuration. A live response must pass before L2 compilation, and loading a saved result checks the same invariant. Three original cases accepted copied source wording under internally consistent trace and request commitments. The corrected tests cover both live and saved receipts, including saved replay with an independently supplied compiler request. Separate controls cover an altered quoted title and incomplete L2 compilation. All 1,137 local round-trip, decompiler, and semantic gate tests passed.
+
+Reviewed V2, V3, and V4 alignment now applies the selected citation-grouping policy to governing definitions outside the embedding lanes. A held-out excerpt from another edition of the same grouped section blocks the training objective. Three authored baseline cases reproduced the leak. The 357 local mask and declaration cases also cover same-section TRAIN data, unrelated held-out sections, and exclusion of unknown or analogical relations from the objective.
+
+The 1,494-case qualification uses authored inputs and local deterministic software paths. Independent statutory review, current native replay, and admitted model and held-out measurements each require their own evidence.
