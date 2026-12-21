@@ -1354,7 +1354,7 @@ def test_case_retention_requires_exact_validation_roster(damage):
                    validation_rows=validation, validation_observations=observations)
 
 
-@pytest.mark.parametrize("case", ("both-swap", "retained", "encode-swap", "decode-swap"))
+@pytest.mark.parametrize("case", ("both-swap", "retained", "encode-swap", "decode-swap", "train-swap", "train-retained"))
 def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, case):
     import sys
     from types import SimpleNamespace
@@ -1362,9 +1362,12 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, c
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_feedback as fb
 
     train, validation = [row()], _validation_rows()
-    precursor = train[0]
-    comparisons = [(precursor, dict.fromkeys(pr.STRATEGIES, 0.8),
-                    [pr._flip(precursor["term"], kind) for kind in ("duplicate", "modal")])]
+    train_case = case in ("train-swap", "train-retained")
+    if train_case:
+        train.append(dict(row("The Clerk shall verify the statement."), id="usc01.xml:5:0", block=5))
+    comparisons = [(record, dict.fromkeys(pr.STRATEGIES, 0.8),
+                    [pr._flip(record["term"], kind) for kind in ("duplicate", "modal")])
+                   for record in train]
     splits = []
     trained = []
 
@@ -1385,7 +1388,19 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, c
         name = model["name"]
         split = "train" if rows is train else "validation"
         result = _checkpoint_metrics(train_exact=int(name == "checked"))[split]
-        positive = int(name == "checked" and case != "retained")
+        if split == "train":
+            if train_case:
+                success = int(name == "checked" and case == "train-swap")
+                result["counts"]["both_exact"] = 1
+                result["rows"] = [_validation_observation(record, {"both_exact"} if index == success else set())
+                                  for index, record in enumerate(rows)]
+            else:
+                result["rows"] = [_validation_observation(record, {"both_exact"} if name == "checked" else set())
+                                  for record in rows]
+            return result
+        if train_case and name == "checked":
+            result["teacher_forced"]["encode"]["nats_per_token"] = 0.1
+        positive = int(name == "checked" and not train_case and case != "retained")
         directional = case in ("encode-swap", "decode-swap")
         direction = case.removesuffix("-swap") + "_exact"
         base = set() if directional else set(pr._VALIDATION_RETENTION_COUNTS)
@@ -1416,8 +1431,8 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, c
     report = pr.train_matched(None, out=output, epochs=1, partitions=object(), manifest_sha256="a" * 64,
                               report_path=tmp_path / "parent.json", report_sha256="b" * 64,
                               evidence_sha256="c" * 64)
-    assert report["selected"] == ("checked" if case == "retained" else "parent")
-    assert report["schema"] == "legal-uslm-checked-translation-update/v4"
+    assert report["selected"] == ("checked" if case in ("retained", "train-retained") else "parent")
+    assert report["schema"] == "legal-uslm-checked-translation-update/v5"
     stored = pr._pinned(output / "checked-validation.json", report["arms"]["checked"]["validation"]["sha256"])
     assert [item["id"] for item in stored["rows"]] == [record["id"] for record in validation]
     assert splits == ["train", "validation"] and trained == [0.0, 0.5]
@@ -1434,6 +1449,10 @@ def test_new_matched_report_selects_with_case_retention(tmp_path, monkeypatch, c
     pytest.param(4, "parent", True, "encode-swap", None, id="v4-refuses-encode-swap"),
     pytest.param(4, "checked", False, "decode-swap", None, id="v4-rejects-saved-decode-swap-winner"),
     pytest.param(4, "checked", True, True, None, id="v4-retains-directions"),
+    pytest.param(4, "checked", True, "train-swap", None, id="v4-replays-saved-train-swap"),
+    pytest.param(5, "checked", False, "train-swap", None, id="v5-refuses-saved-train-swap-winner"),
+    pytest.param(5, "parent", True, "train-swap", None, id="v5-replays-retained-parent"),
+    pytest.param(5, "checked", True, "train-retained", None, id="v5-replays-retained-candidate"),
     pytest.param(3, "checked", True, True, ("checked", "seconds", 101.5), id="changed-duration"),
     pytest.param(3, "checked", True, True, ("checked", "updates", 14), id="changed-update-count"),
     pytest.param(3, "checked", True, True, ("checked", "schedule_sha256", "wrong"), id="changed-schedule"),
@@ -1455,9 +1474,12 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
     }
     train = [row()]
     validation = _validation_rows()
-    precursor = train[0]
-    comparisons = [(precursor, dict.fromkeys(pr.STRATEGIES, 0.8),
-                    [pr._flip(precursor["term"], kind) for kind in ("duplicate", "modal")])]
+    train_case = preserved in ("train-swap", "train-retained")
+    if train_case:
+        train.append(dict(row("The Clerk shall verify the statement."), id="usc01.xml:5:0", block=5))
+    comparisons = [(record, dict.fromkeys(pr.STRATEGIES, 0.8),
+                    [pr._flip(record["term"], kind) for kind in ("duplicate", "modal")])
+                   for record in train]
     settings = {"epochs": 4, "seed": 1729, "learning_rate": 0.00075}
     choice_hash = fb.sha(fb.raw(pr._fit_choices(train, comparisons)))
     design = {
@@ -1465,7 +1487,8 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
         "cohort": options["manifest_sha256"], "parent": options["report_sha256"],
         "evidence": options["evidence_sha256"], "producer": fb._producer(),
         "canary_read": False, "holdout_read": False, "runtime": "fixture-runtime",
-        "weights": "parent-weights", "train": 1, "positive_proofs": 2, "negative_controls": 2,
+        "weights": "parent-weights", "train": len(train), "positive_proofs": 2 * len(train),
+        "negative_controls": 2 * len(train),
         "settings": settings, **pr.pairs._LIMITS,
     }
     arms, states, metrics = {}, {}, {}
@@ -1474,9 +1497,13 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
         arms[name] = arm = _checkpoint_metrics(train_exact=int(name == "checked"))
         counts = arm["validation"]["counts"]
         counts.update(dict.fromkeys(counts, int(not directional and (name != "checked" or version >= 3))))
-        if version == 4:
+        if version >= 4:
             counts.update(encode_exact=int(not directional or preserved == "encode-swap"),
                           decode_exact=int(not directional or preserved == "decode-swap"))
+        if train_case:
+            arm["train"]["counts"]["both_exact"] = 1
+            if name == "checked":
+                arm["validation"]["teacher_forced"]["encode"]["nats_per_token"] = 0.1
         arm.update(descriptor={"name": name, "sha256": name}, weights=name + "-weights",
                    feedback={"updates": 4, "schedule_sha256": "same-schedule"})
         states[name] = {"final_state_sha256": arm["weights"]}
@@ -1484,6 +1511,10 @@ def test_frozen_report_replays_the_pinned_development_selection_rule(
             arm[split].update(checkpoint_weights_sha256=arm["weights"],
                               teacher_forced=arm[split].get("teacher_forced", {}))
             observations = [{"id": rows[0]["id"]}]
+            if split == "train" and train_case:
+                success = int(name == "checked" and preserved == "train-swap")
+                observations = [_validation_observation(record, {"both_exact"} if index == success else set())
+                                for index, record in enumerate(rows)]
             if split == "validation" and version >= 3:
                 positive = int(name == "checked" and (directional or not preserved))
                 observations = [

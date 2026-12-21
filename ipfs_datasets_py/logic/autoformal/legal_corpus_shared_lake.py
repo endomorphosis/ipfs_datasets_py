@@ -2577,8 +2577,10 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
                 "validate_reviewed_physical_definition_realization_corpus_v1")
         globals()[physical_shared_names[0]]()
         def physical_callbacks():
-            return (getattr(physical_owner, physical_validator_name),
-                *(globals()[name] for name in physical_shared_names), contracts.load_json_bytes)
+            callbacks = (getattr(physical_owner, physical_validator_name),)
+            if source_bound:
+                callbacks += (physical_owner._replay_reviewed_physical_realization_context_v2,)
+            return (*callbacks, *(globals()[name] for name in physical_shared_names), contracts.load_json_bytes)
         physical_callback = physical_owner._release_callback_states_v3(physical_callbacks())
         physical_owner_pin = _sha(Path(physical_owner.__file__).read_bytes())
     elif expected_physical_request_sha256 is not None:
@@ -2640,98 +2642,110 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
         return getattr(physical_owner, physical_validator_name)(
             physical_request_raw, expected_request_sha256=expected_physical_request_sha256, **source_options)
 
-    fence()
-    physical_context = None
-    if physical_owner is not None:
-        physical_context = replay_physical_context()
-        fence()
-        opening_context_raw = canonical_dag_json_bytes(physical_context)
-        physical_context = contracts.load_json_bytes(opening_context_raw,
-            expected_sha256=_sha(opening_context_raw))
-        if canonical_dag_json_bytes(physical_context) != opening_context_raw:
-            _fail("physical realization context snapshot changed")
-        fence()
-        for field, expected in (("admission_sha256", expected_admission_sha256),
-                ("graph_sha256", expected_graph_sha256), ("preservation_sha256", expected_preservation_sha256),
-                ("declaration_sha256", detached["admission"]["declaration_sha256"])):
-            if physical_context[field] != expected:
-                _fail("physical request belongs to another complete realization component: " + field)
-        if physical_bridge_version == 2:
-            if (physical_context.get("instance_identity_profile") != instance_identity_profile
-                    or physical_context.get("definition_application_profile") != definition_application_profile):
-                _fail("physical context belongs to another selected realization profile")
+    def regenerate(opening_context_raw):
+        nonlocal source_pins
+        physical_context = None
+        if opening_context_raw is not None:
+            physical_context = contracts.load_json_bytes(opening_context_raw,
+                expected_sha256=_sha(opening_context_raw))
+            if canonical_dag_json_bytes(physical_context) != opening_context_raw:
+                _fail("physical realization context snapshot changed")
+            fence()
+            for field, expected in (("admission_sha256", expected_admission_sha256),
+                    ("graph_sha256", expected_graph_sha256), ("preservation_sha256", expected_preservation_sha256),
+                    ("declaration_sha256", detached["admission"]["declaration_sha256"])):
+                if physical_context[field] != expected:
+                    _fail("physical request belongs to another complete realization component: " + field)
+            if physical_bridge_version == 2:
+                if (physical_context.get("instance_identity_profile") != instance_identity_profile
+                        or physical_context.get("definition_application_profile") != definition_application_profile):
+                    _fail("physical context belongs to another selected realization profile")
+            if source_bound:
+                graph_admission = detached["graph"]["admission_record"]
+                if (physical_context.get("schema") != "legal-reviewed-source-bound-physical-realization-context/v3"
+                        or physical_context.get("bound_component_inputs_sha256") != expected_bound_component_inputs_sha256
+                        or physical_context.get("bound_component_identity") != graph_admission["bound_component_identity"]):
+                    _fail("physical context belongs to another signed source history")
+            declaration = detached["kwargs"]["preparation_inputs"]["declaration"]
+            if (physical_context["cross_references"] != declaration["cross_references"]
+                    or physical_context["ordered_unit_ids"] != [unit["unit_id"] for unit in declaration["units"]]):
+                _fail("physical request source units or reviewed dependencies differ")
+            fence()
+        validate_preservation = validate_reviewed_norm_preservation_corpus_v3
         if source_bound:
-            graph_admission = detached["graph"]["admission_record"]
-            if (physical_context.get("schema") != "legal-reviewed-source-bound-physical-realization-context/v3"
-                    or physical_context.get("bound_component_inputs_sha256") != expected_bound_component_inputs_sha256
-                    or physical_context.get("bound_component_identity") != graph_admission["bound_component_identity"]):
-                _fail("physical context belongs to another signed source history")
-        declaration = detached["kwargs"]["preparation_inputs"]["declaration"]
-        if (physical_context["cross_references"] != declaration["cross_references"]
-                or physical_context["ordered_unit_ids"] != [unit["unit_id"] for unit in declaration["units"]]):
-            _fail("physical request source units or reviewed dependencies differ")
+            validate_preservation = validate_reviewed_source_bound_norm_preservation_corpus_v4
+        checked_preservation = validate_preservation(upstream, detached["graph"], detached["admission"],
+            *detached["args"], expected_preservation_sha256=expected_preservation_sha256,
+            expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
+            toolchain=toolchain, **detached["kwargs"], **identity_options, **source_options)
         fence()
-    validate_preservation = validate_reviewed_norm_preservation_corpus_v3
-    if source_bound:
-        validate_preservation = validate_reviewed_source_bound_norm_preservation_corpus_v4
-    checked_preservation = validate_preservation(upstream, detached["graph"], detached["admission"],
-        *detached["args"], expected_preservation_sha256=expected_preservation_sha256,
-        expected_graph_sha256=expected_graph_sha256, expected_admission_sha256=expected_admission_sha256,
-        toolchain=toolchain, **detached["kwargs"], **identity_options, **source_options)
-    fence()
-    local_native_pins = None
-    if source_bound:
-        if (type(checked_preservation) is not ReviewedPreservationCorpusPreparation
-                or checked_preservation != upstream
-                or reviewed_preservation_corpus_sha256(upstream) != expected_preservation_sha256):
-            _fail("validated preservation differs from independently pinned preparation")
-        local_native_pins = _portable_preservation_local_native_pins(upstream)
-    project_options = {}
-    if source_bound:
-        admission_record = detached["graph"]["admission_record"]
-        if admission_record["bound_component_inputs_sha256"] != expected_bound_component_inputs_sha256:
-            _fail("source-bound graph differs from independent bound component pin")
-        project_options["source_binding"] = {key: admission_record[key] for key in
-            ("bound_component_identity", "bound_component_inputs_sha256")}
-        source_pins = _reviewed_bound_preservation_pins(
-            baseline_pins, detached["graph"], detached["bound_component_inputs"])
+        local_native_pins = None
+        if source_bound:
+            if (type(checked_preservation) is not ReviewedPreservationCorpusPreparation
+                    or checked_preservation != upstream
+                    or reviewed_preservation_corpus_sha256(upstream) != expected_preservation_sha256):
+                _fail("validated preservation differs from independently pinned preparation")
+            local_native_pins = _portable_preservation_local_native_pins(upstream)
+        project_options = {}
+        if source_bound:
+            admission_record = detached["graph"]["admission_record"]
+            if admission_record["bound_component_inputs_sha256"] != expected_bound_component_inputs_sha256:
+                _fail("source-bound graph differs from independent bound component pin")
+            project_options["source_binding"] = {key: admission_record[key] for key in
+                ("bound_component_identity", "bound_component_inputs_sha256")}
+            source_pins = _reviewed_bound_preservation_pins(
+                baseline_pins, detached["graph"], detached["bound_component_inputs"])
+            fence()
+        signature = inspect.signature(owners[1].assess_reviewed_norm_admission_v3)
+        bound = signature.bind(*detached["args"], **detached["kwargs"])
+        if set(bound.arguments) != set(signature.parameters):
+            _fail("complete original V3 replay inputs required for realization")
+        result = _reviewed_definition_realization_project(upstream, detached["graph"], detached["admission"],
+            bound.arguments, owners, baseline_pins if source_pins is None else source_pins,
+            commitment, expected_preservation_sha256, expected_graph_sha256,
+            expected_admission_sha256, toolchain, local_native_pins=local_native_pins,
+            **({"physical_context": physical_context, "physical_context_owner_sha256": physical_owner_pin,
+                "physical_bridge_version": physical_bridge_version} if physical_context is not None else {}),
+            **identity_options, **_reviewed_definition_application_kwargs(definition_application_profile), **project_options)
+        result_envelope = _reviewed_preservation_offered(result)
+        # Detach all buffers before another callback can retain or change the
+        # serializer's temporary containers. Strings and these tuple pairs are
+        # private immutable values; no later callback receives them.
+        frozen_manifest_json = result_envelope["manifest_json"]
+        frozen_files = tuple(tuple(pair) for pair in result_envelope["files"])
+        result_envelope = {"manifest_json": frozen_manifest_json,
+            "files": [list(pair) for pair in frozen_files]}
+        result_commitment = reviewed_preservation_corpus_sha256(result)
         fence()
-    signature = inspect.signature(owners[1].assess_reviewed_norm_admission_v3)
-    bound = signature.bind(*detached["args"], **detached["kwargs"])
-    if set(bound.arguments) != set(signature.parameters):
-        _fail("complete original V3 replay inputs required for realization")
-    result = _reviewed_definition_realization_project(upstream, detached["graph"], detached["admission"],
-        bound.arguments, owners, baseline_pins if source_pins is None else source_pins,
-        commitment, expected_preservation_sha256, expected_graph_sha256,
-        expected_admission_sha256, toolchain, local_native_pins=local_native_pins,
-        **({"physical_context": physical_context, "physical_context_owner_sha256": physical_owner_pin,
-            "physical_bridge_version": physical_bridge_version} if physical_context is not None else {}),
-        **identity_options, **_reviewed_definition_application_kwargs(definition_application_profile), **project_options)
-    result_envelope = _reviewed_preservation_offered(result)
-    # Detach all buffers before another callback can retain or change the
-    # serializer's temporary containers. Strings and these tuple pairs are
-    # private immutable values; no later callback receives them.
-    frozen_manifest_json = result_envelope["manifest_json"]
-    frozen_files = tuple(tuple(pair) for pair in result_envelope["files"])
-    result_envelope = {"manifest_json": frozen_manifest_json,
-        "files": [list(pair) for pair in frozen_files]}
-    result_commitment = reviewed_preservation_corpus_sha256(result)
+        if offered is not None and result != offered:
+            _fail("realization differs from complete current source and preservation regeneration")
+        if (reviewed_preservation_corpus_sha256(result) != result_commitment
+                or _reviewed_preservation_offered(result) != result_envelope):
+            _fail("actual realization result changed during final checks")
+        fence()
+        if _reviewed_preservation_offered(result) != result_envelope:
+            _fail("actual realization result changed at final callback boundary")
+        # Keep only the immutable result across the closing physical replay.
+        return ReviewedPreservationCorpusPreparation(frozen_manifest_json, frozen_files), local_native_pins
+
     fence()
-    if offered is not None and result != offered:
-        _fail("realization differs from complete current source and preservation regeneration")
-    if (reviewed_preservation_corpus_sha256(result) != result_commitment
-            or _reviewed_preservation_offered(result) != result_envelope):
-        _fail("actual realization result changed during final checks")
-    fence()
-    if _reviewed_preservation_offered(result) != result_envelope:
-        _fail("actual realization result changed at final callback boundary")
-    # Construct the detached return value before the LAST input/producer fence.
-    # There is no result-visible serialization or callback after that fence.
-    closed_result = ReviewedPreservationCorpusPreparation(frozen_manifest_json, frozen_files)
-    if physical_owner is not None:
-        closed_context = replay_physical_context()
-        if canonical_dag_json_bytes(closed_context) != opening_context_raw:
-            _fail("complete physical evidence generation changed during realization")
+    if source_bound and physical_owner is not None:
+        # The coordinator holds the physical descriptors while it opens the
+        # context, rebuilds the project and independently replays the source.
+        closed_result, local_native_pins = physical_owner._replay_reviewed_physical_realization_context_v2(
+            physical_request_raw, expected_request_sha256=expected_physical_request_sha256,
+            _during_replay=regenerate, **source_options)
+    else:
+        opening_context_raw = None
+        if physical_owner is not None:
+            physical_context = replay_physical_context()
+            fence()
+            opening_context_raw = canonical_dag_json_bytes(physical_context)
+        closed_result, local_native_pins = regenerate(opening_context_raw)
+        if physical_owner is not None:
+            closed_context = replay_physical_context()
+            if canonical_dag_json_bytes(closed_context) != opening_context_raw:
+                _fail("complete physical evidence generation changed during realization")
     if (local_native_pins is not None and (reviewed_preservation_corpus_sha256(upstream) != expected_preservation_sha256
             or _portable_preservation_local_native_pins(upstream) != local_native_pins)):
         _fail("portable preservation producer observations changed during realization")

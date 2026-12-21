@@ -1,5 +1,31 @@
 # Current handoff
 
+### Keep physical custody through realization and retain exact reviewed examples
+
+Source-bound V2 realization constructs the project while the coordinator
+holds the original physical files. Fresh opening and closing source and
+graph replays surround the independent upstream check and project
+construction. The local regression now requires this order and refuses
+replacement of a held law file even when the replacement has identical
+bytes. The installed-Lean repeat produced ten compiled modules and thirty
+empty axiom reports and reached original live-handle issuance. The full
+test subsequently stopped when the isolated test stage lacked
+`training_cycle_inputs.py`. The same module was restored from its exact
+published object for the separate software check of post-close source
+drift. Full installed corpus qualification and statutory review remain open.
+
+Selected split policies group canonical edition-qualified U.S. Code
+citations by section. The literal citation in older Unicode records can
+also be compared to a bare or different-year citation, including when a
+governing definition is outside the retrieval rows. Rebuild older opaque
+section-policy splits from their original citation-bearing roster before
+asserting cross-edition isolation.
+
+Matched feedback v5 preserves each training occurrence the parent
+reconstructed exactly in both directions. A candidate that swaps successful
+occurrences at equal aggregate counts is ineligible. Saved v1 through v4
+reports continue to replay under their original policies.
+
 ### Copy controlled multiword names and check their order
 
 Use `name-prose` and `name-program` in `Tools/InspectModal.lean` to make the three independently recoverable names in the “Each” grammar. Keep the source separate at inference. `name-check` returns an uncompressed proposal only after matching both sides against the original. Two reserved House examples in `Tests/Modal.lean` replay the captured compact predictions and prove their conditional readings. The model now matches both earlier proposed targets. Neither is reviewed.

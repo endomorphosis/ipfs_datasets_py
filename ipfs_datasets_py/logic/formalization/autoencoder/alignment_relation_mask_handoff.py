@@ -423,7 +423,10 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
     # containing the same text or registering in either vector lane.
     metadata = split_manifest["metadata"]
     citation_policy = metadata.get("citation_grouping_policy")
-    nontraining_citations = {cluster for row in nontraining for cluster in row["citation_clusters"]}
+    nontraining_citations = {
+        splits._retained_citation_cluster(cluster, policy=citation_policy)
+        for row in nontraining for cluster in row["citation_clusters"]
+    }
     component_spans = {}
     for entry in endpoint_admissions.values():
         declaration = entry["kwargs"]["preparation_inputs"]["declaration"]

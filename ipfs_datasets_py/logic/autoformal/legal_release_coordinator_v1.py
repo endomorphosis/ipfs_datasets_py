@@ -5321,10 +5321,21 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
     pin as separate inputs. They use the existing norm snapshot bounds rather
     than the physical wire's artifact quota.
     """
+    return _replay_reviewed_physical_realization_context_v2(request_raw,
+        expected_request_sha256=expected_request_sha256, bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
+
+
+def _replay_reviewed_physical_realization_context_v2(request_raw: bytes, *,
+        expected_request_sha256: str, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None, _during_replay=None):
+    """Run the internal realization step inside the original physical custody."""
     from . import corpus_contracts as contracts
     from . import legal_corpus_definition_use_lake_v2 as wire
     source_options = _physical_bound_source_selection(
         bound_component_inputs, expected_bound_component_inputs_sha256)
+    _need(_during_replay is None or (source_options is not None and type(_during_replay) is _types.FunctionType),
+          "one internal source-bound realization operation required")
     if source_options is not None:
         from . import corpus_norm_definition_adapter as graphs
         from . import legal_corpus_shared_lake as shared
@@ -5334,13 +5345,16 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         bound_pin = source_options["expected_bound_component_inputs_sha256"]
 
     def callbacks():
-        current = (validate_uscode_release_closure_v4, _reviewed_json_artifact_v3,
+        current = (validate_reviewed_physical_realization_context_v2,
+            _replay_reviewed_physical_realization_context_v2, validate_uscode_release_closure_v4, _reviewed_json_artifact_v3,
             wire.decode_parent_replay_value_v1, wire.encode_parent_replay_value_v1,
             contracts.seal_record, contracts.load_json_bytes, _canonical)
         if source_options is not None:
             current += (_validate_uscode_release_physical_closure, norm._snapshot,
                 graphs.validate_reviewed_source_bound_norm_graph_v4,
                 shared.validate_reviewed_source_bound_norm_preservation_corpus_v4)
+        if _during_replay is not None:
+            current += (_during_replay,)
         return current
 
     states = _release_callback_states_v3(callbacks())
@@ -5433,10 +5447,11 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
     if source_options is not None:
         opening_physical_raw = None
         detached = None
+        result = None
         closed_context = False
 
         def observe_realization_report(raw, *, closing):
-            nonlocal opening_physical_raw, detached, closed_context
+            nonlocal opening_physical_raw, detached, result, closed_context
             if closing:
                 fence()
                 _need(detached is not None and raw == opening_physical_raw,
@@ -5445,6 +5460,11 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
             else:
                 opening_physical_raw = raw
                 detached = detach(assemble(raw))
+                if _during_replay is not None:
+                    # The project owner receives immutable context bytes. Its
+                    # output remains private until the closing source replay.
+                    result = _during_replay(_canonical(detached))
+                    fence()
 
         _validate_uscode_release_physical_closure(request_raw,
             expected_request_sha256=expected_request_sha256, reviewed_version=4,
@@ -5452,7 +5472,7 @@ def validate_reviewed_physical_realization_context_v2(request_raw: bytes, *,
             _observe_realization_report=observe_realization_report)
         fence()
         _need(closed_context, "complete held physical realization context required")
-        return detached
+        return detached if _during_replay is None else result
 
     physical = validate_uscode_release_closure_v4(request_raw,
         expected_request_sha256=expected_request_sha256)

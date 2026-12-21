@@ -6337,6 +6337,151 @@ def source_bound_physical_realization_inputs(packet, *,
     return arguments, options
 
 
+
+def test_source_bound_realization_constructs_project_inside_one_fresh_physical_scope(
+        source_bound_physical_context_packet):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_norm_definition_adapter as graphs,
+        legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+
+    packet = source_bound_physical_context_packet
+    operands, options = source_bound_physical_realization_inputs(packet)
+    physical = release._validate_uscode_release_physical_closure.__code__
+    core = release._validate_uscode_release_byte_closure.__code__
+    graph = graphs.validate_reviewed_source_bound_norm_graph_v4.__code__
+    project = shared._reviewed_definition_realization_project.__code__
+    scopes, trace, core_digests, projects = {}, [], [], []
+    physical_count = 0
+
+    def enclosing_scope(frame, target):
+        while frame is not None and frame.f_code is not target:
+            frame = frame.f_back
+        return frame
+
+    def scope(frame):
+        return scopes.get(id(enclosing_scope(frame, physical)))
+
+    def entered(code, _offset):
+        nonlocal physical_count
+        frame = sys._getframe(1)
+        assert frame.f_code is code
+        if code in (physical, core):
+            assert frame.f_locals["reviewed_version"] == 4
+            assert frame.f_locals["_bound_source_options"]["expected_bound_component_inputs_sha256"] == (
+                options["expected_bound_component_inputs_sha256"])
+        if code is physical:
+            physical_count += 1
+            scopes[id(frame)] = physical_count
+            trace.append(("physical start", physical_count))
+        elif code is core:
+            trace.append(("core start", scope(frame)))
+        else:
+            assert frame.f_locals["physical_context"]["physical_request_sha256"] == packet["request_sha256"]
+            trace.append(("project start", scope(frame)))
+
+    def returned(code, _offset, value):
+        frame = sys._getframe(1)
+        assert frame.f_code is code
+        if code is physical:
+            assert value["local_source_cache_entity_bindings_verified"] is True
+            assert value["independent_reviewed_crosswalk_verified"] is True
+            trace.append(("physical finish", scopes.pop(id(frame))))
+        elif code is core:
+            assert value["local_replay_complete"] is True
+            assert value["native_receipt_replayed"] is False
+            assert value["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+            assert value["unit_ids"] == packet["request"]["expected_unit_ids"]
+            assert all(value[name + "_sha256"] == packet["request"]["pins"][name]
+                       for name in ("admission", "graph", "preservation"))
+            core_digests.append(value["request_sha256"])
+            trace.append(("core finish", scope(frame)))
+        elif code is graph:
+            assert value["record_cid"] == packet["control"]["graph"]["record_cid"]
+            trace.append(("core graph" if enclosing_scope(frame, core) else "upstream graph", scope(frame)))
+        else:
+            projects.append(value)
+            trace.append(("project finish", scope(frame)))
+
+    monitor = sys.monitoring
+    tool = next(index for index in range(6) if monitor.get_tool(index) is None)
+    start_event, return_event = monitor.events.PY_START, monitor.events.PY_RETURN
+    monitor.use_tool_id(tool, "source-bound realization physical replay scope")
+    try:
+        monitor.register_callback(tool, start_event, entered)
+        monitor.register_callback(tool, return_event, returned)
+        for code in (physical, core, project):
+            monitor.set_local_events(tool, code, start_event | return_event)
+        monitor.set_local_events(tool, graph, return_event)
+        result = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*operands, **options)
+    finally:
+        for code in (physical, core, graph, project):
+            monitor.set_local_events(tool, code, 0)
+        monitor.register_callback(tool, start_event, None)
+        monitor.register_callback(tool, return_event, None)
+        monitor.free_tool_id(tool)
+
+    assert projects == [result]
+    assert not scopes
+    assert trace == [
+        ("physical start", 1),
+        ("core start", 1), ("core graph", 1), ("core finish", 1),
+        ("upstream graph", 1), ("project start", 1), ("project finish", 1),
+        ("core start", 1), ("core graph", 1), ("core finish", 1),
+        ("physical finish", 1),
+    ], trace
+    assert len(core_digests) == 2 and core_digests[0] == core_digests[1]
+
+
+def test_source_bound_realization_refuses_equal_bytes_replacement_during_project(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+
+    fixture_root = tmp_path / "physical-realization"
+    fixture_root.mkdir()
+    packet = _source_bound_physical_context_packet(fixture_root)
+    operands, options = source_bound_physical_realization_inputs(packet)
+    law = Path(packet["request"]["physical_inputs"]["law_path"])
+    assert law.is_relative_to(fixture_root)
+    original = law.read_bytes()
+    original_stat = law.stat()
+    replacement, saved = law.with_name("equal-bytes-replacement.parquet"), law.with_name("held-law.parquet")
+    replacement.write_bytes(original)
+    assert replacement.stat().st_dev == original_stat.st_dev and replacement.stat().st_ino != original_stat.st_ino
+
+    project_code = shared._reviewed_definition_realization_project.__code__
+    observations = []
+
+    def after_project(code, _offset, value):
+        assert code is project_code and not observations
+        assert law.stat().st_ino == original_stat.st_ino
+        os.replace(law, saved)
+        os.replace(replacement, law)
+        assert law.stat().st_ino != original_stat.st_ino and law.read_bytes() == original
+        observations.append(value.manifest_json)
+
+    monitor = sys.monitoring
+    tool = next(index for index in range(6) if monitor.get_tool(index) is None)
+    event = monitor.events.PY_RETURN
+    monitor.use_tool_id(tool, "source-bound realization physical generation drift")
+    try:
+        monitor.register_callback(tool, event, after_project)
+        monitor.set_local_events(tool, project_code, event)
+        with pytest.raises(release.ReleaseCoordinatorError, match="retained physical file generation changed"):
+            shared.prepare_reviewed_physical_definition_realization_corpus_v2(*operands, **options)
+    finally:
+        monitor.set_local_events(tool, project_code, 0)
+        monitor.register_callback(tool, event, None)
+        monitor.free_tool_id(tool)
+        if saved.exists():
+            os.replace(saved, law)
+    assert len(observations) == 1
+    assert law.stat().st_ino == original_stat.st_ino and law.read_bytes() == original
+
+
 def test_retained_corpus_receipt_matches_source_bound_realization(source_bound_physical_context_packet):
     from ipfs_datasets_py.logic.autoformal import (
         legal_corpus_definition_use_native_v2 as native,

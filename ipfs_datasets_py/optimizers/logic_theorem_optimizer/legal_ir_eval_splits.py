@@ -49,6 +49,7 @@ UNICODE_CAMPAIGN_SPLIT_PROFILE: Final = "unicode-campaign-split/v1"
 UNICODE_CITATION_GROUPING_POLICY: Final = "unicode-citation/v1"
 US_CODE_SECTION_CITATION_GROUPING_POLICY: Final = "us-code-section/v2"
 _LEGACY_USC_TITLE_CLUSTER: Final = re.compile(r"usc:\d+:")
+_USC_CANONICAL_EDITION_SUFFIX: Final = re.compile(r"\s\(\[[0-9]{4}\]\)\Z")
 
 LEGAL_IR_EVAL_SPLITS: Final = (
     TRAIN_SPLIT,
@@ -295,10 +296,14 @@ def _citation_grouping_metadata(policy: str | None) -> dict[str, str]:
     return {} if policy is None else {"citation_grouping_policy": policy}
 
 
-def _citation_cluster(value: str, *, policy: str | None = None) -> str:
+def _citation_cluster(
+    value: str, *, policy: str | None = None, group_edition_qualified_usc: bool = True,
+) -> str:
     text = str(value or "").lower()
     if policy in (US_CODE_SECTION_CITATION_GROUPING_POLICY, UNICODE_CITATION_GROUPING_POLICY):
-        section = _usc_section_cluster(value)
+        citation = (_USC_CANONICAL_EDITION_SUFFIX.sub("", value.strip())
+                    if group_edition_qualified_usc else value)
+        section = _usc_section_cluster(citation)
         if section:
             return section
         if policy == UNICODE_CITATION_GROUPING_POLICY:
@@ -315,6 +320,16 @@ def _citation_cluster(value: str, *, policy: str | None = None) -> str:
     if match:
         return f"usc:{match.group(1)}:{match.group(2).rstrip('.')}"
     return re.sub(r"[^a-z0-9]+", ":", text).strip(":")
+
+
+def _retained_citation_cluster(cluster: str, *, policy: str | None) -> str:
+    # Unicode policy keeps non-ASCII labels verbatim in NFC. The ASCII
+    # fallback discarded punctuation, so its text keys cannot be recovered.
+    if policy == UNICODE_CITATION_GROUPING_POLICY and cluster.startswith("text:"):
+        label = cluster[5:]
+        if not label.isascii() and _USC_CANONICAL_EDITION_SUFFIX.search(label):
+            return _usc_section_cluster(_USC_CANONICAL_EDITION_SUFFIX.sub("", label)) or cluster
+    return cluster
 
 
 def _safe_key(value: str) -> str:
@@ -1275,6 +1290,7 @@ def validate_legal_ir_eval_splits(
     # the builder's content-based grouping at a protected split boundary.
     replayed_near_keys: dict[str, str] = {}
     metadata = resolved.metadata
+    citation_policy = metadata.get("citation_grouping_policy")
     campaign = metadata.get("ir_split_schema") == IR_SPLIT_MANIFEST_SCHEMA
     # Nonempty content-grouped builder output always carries the threshold.
     # Legacy lineage-only campaigns and metadata-free projections did not.
@@ -1322,7 +1338,9 @@ def validate_legal_ir_eval_splits(
             add_map[("derivative", f"{item.lineage_group_id}:{item.derivation_kind}")].append(
                 item.sample_id
             )
-        for cluster in item.citation_clusters:
+        clusters = dict.fromkeys(_retained_citation_cluster(cluster, policy=citation_policy)
+                                 for cluster in item.citation_clusters)
+        for cluster in clusters:
             add_map[("citation_cluster", cluster)].append(item.sample_id)
     sibling_kinds = {"paraphrase_of": "paraphrase", "theorem_id": "theorem", "notation_id": "notation"}
     for sibling, members in _sibling_groups(examples).items():
@@ -1490,10 +1508,19 @@ def authorize_legal_ir_split_use(
             citation = _string(_get(item, "citation", default=""))
             if citation:
                 cluster = _citation_cluster(citation, policy=citation_policy)
+                matching_clusters = {cluster}
+                if (citation_policy is not None and cluster.startswith("usc:")
+                        and _USC_CANONICAL_EDITION_SUFFIX.search(citation)):
+                    # A retained split may store this exact citation as an
+                    # opaque key. Include it without changing the manifest.
+                    matching_clusters.add(_citation_cluster(
+                        citation, policy=citation_policy, group_edition_qualified_usc=False))
                 sample_ids = tuple(
                     example.sample_id
                     for example in resolved.examples
-                    if cluster in example.citation_clusters
+                    if not matching_clusters.isdisjoint(
+                        _retained_citation_cluster(key, policy=citation_policy)
+                        for key in example.citation_clusters)
                 )
                 if sample_ids and protected_legacy_titles and all(
                     resolved.assignments[sid] in allowed for sid in sample_ids

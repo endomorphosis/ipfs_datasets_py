@@ -746,7 +746,8 @@ _MATCHED_UPDATE_V1 = "legal-uslm-checked-translation-update/v1"
 _MATCHED_UPDATE_V2 = "legal-uslm-checked-translation-update/v2"
 _MATCHED_UPDATE_V3 = "legal-uslm-checked-translation-update/v3"
 _MATCHED_UPDATE_V4 = "legal-uslm-checked-translation-update/v4"
-_MATCHED_CASE_RETENTION_SCHEMAS = (_MATCHED_UPDATE_V3, _MATCHED_UPDATE_V4)
+_MATCHED_UPDATE_V5 = "legal-uslm-checked-translation-update/v5"
+_MATCHED_CASE_RETENTION_SCHEMAS = (_MATCHED_UPDATE_V3, _MATCHED_UPDATE_V4, _MATCHED_UPDATE_V5)
 _MATCHED_ARM_ORDER = ("parent", "matched", "checked", "blend")
 _VALIDATION_RETENTION_COUNTS = (
     "both_exact", "force_and_full_arguments_bound", "through_prose_exact", "through_lean_exact",
@@ -758,35 +759,57 @@ def _matched_feedback_summary(training):
             if key in training}
 
 
-def _validation_successes(rows, observations, protected_counts):
-    """Reconstruct the protected metric successes for the exact validation roster."""
+def _retention_successes(rows, observations, protected_counts, split):
+    """Reconstruct protected successes on the exact ordered source roster."""
     from ...optimizers.logic_theorem_optimizer.autoencoder_paired_copy import tokenize
 
     require(isinstance(observations, list) and len(observations) == len(rows),
-            "validation retention roster differs")
+            f"{split} retention roster differs")
     successes = {key: set() for key in protected_counts}
     for row, observation in zip(rows, observations, strict=True):
         require(isinstance(observation, dict) and observation.get("id") == row["id"]
                 and observation.get("source_sha256") == row["sha256"],
-                "validation retention roster differs")
+                f"{split} retention roster differs")
         require(all(type(observation.get(key)) is bool for key in ("encode_exact", "decode_exact", "source_bound")),
-                "validation retention observation differs")
+                f"{split} retention observation differs")
         for field in ("encode_exact", "decode_exact"):
             if field in successes and observation[field]:
                 successes[field].add(row["id"])
-        if observation["encode_exact"] and observation["decode_exact"]:
+        if "both_exact" in successes and observation["encode_exact"] and observation["decode_exact"]:
             successes["both_exact"].add(row["id"])
-        if observation["source_bound"]:
+        if "force_and_full_arguments_bound" in successes and observation["source_bound"]:
             successes["force_and_full_arguments_bound"].add(row["id"])
         for field, target in (("through_prose", "term"), ("through_lean", "normalized")):
+            metric = field + "_exact"
+            if metric not in successes:
+                continue
             cycle = observation.get(field, {})
-            require(isinstance(cycle, dict), "validation retention observation differs")
+            require(isinstance(cycle, dict), f"{split} retention observation differs")
             if cycle.get("status") == "generated" and cycle.get("tokens") == tokenize(row[target]):
-                successes[field + "_exact"].add(row["id"])
+                successes[metric].add(row["id"])
     return successes
 
 
-def _select(arms, *, schema=_MATCHED_UPDATE_V2, validation_rows=None, validation_observations=None):
+def _matched_retention_sets(arms, rows, observations, *, split, protected_counts):
+    require(isinstance(rows, list) and rows
+            and all(isinstance(row, dict) and row.get("split") == split
+                    and isinstance(row.get("id"), str) and row["id"]
+                    and isinstance(row.get("sha256"), str) and row["sha256"] for row in rows)
+            and len({row["id"] for row in rows}) == len(rows)
+            and isinstance(observations, dict) and set(observations) == set(arms),
+            f"{split} retention roster differs")
+    retained = {}
+    for name, arm in arms.items():
+        successes = _retention_successes(rows, observations[name], protected_counts, split)
+        counts = arm[split]["counts"]
+        require(all(type(counts.get(key)) is int and counts[key] == len(ids)
+                    for key, ids in successes.items()), f"{split} retention counts differ from observations")
+        retained[name] = successes
+    return retained
+
+
+def _select(arms, *, schema=_MATCHED_UPDATE_V2, validation_rows=None, validation_observations=None,
+            training_rows=None, training_observations=None):
     """Rank on development data under the frozen report's selection rule."""
     def score(name):
         arm = arms[name]
@@ -807,22 +830,17 @@ def _select(arms, *, schema=_MATCHED_UPDATE_V2, validation_rows=None, validation
     case_retention = schema in _MATCHED_CASE_RETENTION_SCHEMAS
     if case_retention:
         protected_counts = _VALIDATION_RETENTION_COUNTS
-        if schema == _MATCHED_UPDATE_V4:
+        if schema in (_MATCHED_UPDATE_V4, _MATCHED_UPDATE_V5):
             protected_counts += ("encode_exact", "decode_exact")
-        require(isinstance(validation_rows, list) and validation_rows
-                and all(isinstance(row, dict) and row.get("split") == "validation"
-                        and isinstance(row.get("id"), str) and row["id"]
-                        and isinstance(row.get("sha256"), str) and row["sha256"] for row in validation_rows)
-                and len({row["id"] for row in validation_rows}) == len(validation_rows)
-                and isinstance(validation_observations, dict) and set(validation_observations) == set(order),
-                "validation retention roster differs")
-        retained = {}
-        for name in order:
-            successes = _validation_successes(validation_rows, validation_observations[name], protected_counts)
-            counts = arms[name]["validation"]["counts"]
-            require(all(type(counts.get(key)) is int and counts[key] == len(ids)
-                        for key, ids in successes.items()), "validation retention counts differ from observations")
-            retained[name] = successes
+        retained = _matched_retention_sets(
+            arms, validation_rows, validation_observations,
+            split="validation", protected_counts=protected_counts,
+        )
+    if schema == _MATCHED_UPDATE_V5:
+        trained = _matched_retention_sets(
+            arms, training_rows, training_observations,
+            split="train", protected_counts=("both_exact",),
+        )
     scores = {name: score(name) for name in order}
     if schema == _MATCHED_UPDATE_V2:
         baseline = arms["parent"]["validation"]["counts"]
@@ -835,6 +853,9 @@ def _select(arms, *, schema=_MATCHED_UPDATE_V2, validation_rows=None, validation
     elif case_retention:
         order = tuple(name for name in order if all(retained[name][key] >= retained["parent"][key]
                                                     for key in protected_counts))
+    if schema == _MATCHED_UPDATE_V5:
+        parent_training_successes = trained["parent"]["both_exact"]
+        order = tuple(name for name in order if parent_training_successes <= trained[name]["both_exact"])
     return max(order, key=scores.__getitem__)
 
 
@@ -852,7 +873,7 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
     choices = _fit_choices(train, observations)
     inputs = pairs.training_pairs(train, variant=parent["variant"])
     args = dict(parent_descriptor=parent["checkpoint"], evidence_sha256=options["evidence_sha256"])
-    design = {"schema": _MATCHED_UPDATE_V4, "weights": parent["weights"],
+    design = {"schema": _MATCHED_UPDATE_V5, "weights": parent["weights"],
               "parent": options["report_sha256"], "cohort": options["manifest_sha256"],
               "evidence": options["evidence_sha256"], "runtime": runtime, "train": len(train),
               "positive_proofs": 2*len(choices), "negative_controls": 2*len(choices),
@@ -861,7 +882,7 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
               "profiles": ["parent", "matched", "checked", "blend"], "canary_read": False,
               "holdout_read": False, "from_scratch": False, "control_order": ["duplicate", "modal"],
               "selection": ("preserve every parent validation success in each reconstruction direction, "
-                            "joint exactness, source binding and each cycle. "
+                            "joint exactness, source binding and each cycle, and every parent TRAIN jointly exact case. "
                             "Rank by train both, validation both, source binding, cycles, negative sum of NLL"),
               "provider_calls": 0, "translation_reward": "fixed reading binary native support",
               "weight_interpolation": "halfway between matched and checked, same parent",
@@ -875,7 +896,7 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
                                                   **args, out=out/"blend")
     valid = pairs.read_pairs(directory, manifest_sha256=options["manifest_sha256"],
                   partitions=options["partitions"], split="validation", operation="hparam_selection")
-    arms, validation_observations = {}, {}
+    arms, observations = {}, {"train": {}, "validation": {}}
     for name, descriptor in checkpoints.items():
         def load():
             if name == "parent":
@@ -890,11 +911,12 @@ def train_matched(directory, *, out, epochs=20, seed=1729, **options):
             path = out/(name+"-"+label+".json")
             path.write_bytes(wire(metrics))
             arm[label] = {**_summary(metrics), "sha256": file_sha(path)}
-            if label == "validation":
-                validation_observations[name] = metrics["rows"]
+            if label in observations:
+                observations[label][name] = metrics["rows"]
         arms[name] = arm
     report = {**design, "arms": arms, "selected": _select(arms, schema=design["schema"],
-              validation_rows=valid, validation_observations=validation_observations),
+              validation_rows=valid, validation_observations=observations["validation"],
+              training_rows=train, training_observations=observations["train"]),
               "design_sha256": file_sha(out/"design.json")}
     (out/"report.json").write_bytes(wire(report))
     return report
@@ -941,7 +963,9 @@ def _select_frozen(directory, *, fitted, fitted_sha256, **options):
         if name == "parent":
             return fb.aligned.load_paired_copy_continuation(desc)
         return fb.load_update(desc, parent_descriptor=parent["checkpoint"], evidence_sha256=report["evidence"])
-    validation_observations = {}
+    observations = {"validation": {}}
+    if report["schema"] == _MATCHED_UPDATE_V5:
+        observations["train"] = {}
     for name, arm in arms.items():
         model = loaded(name)
         state = model["training"]
@@ -964,11 +988,12 @@ def _select_frozen(directory, *, fitted, fitted_sha256, **options):
             metrics = pairs._arm_metrics(model, rows)
             stored = _pinned(fitted/(name+"-"+label+".json"), arm[label]["sha256"])
             _require_replayed_selection_metrics(metrics, stored, arm[label], "selection replay differs")
-            if case_retention and label == "validation":
-                validation_observations[name] = metrics["rows"]
+            if case_retention and label in observations:
+                observations[label][name] = metrics["rows"]
     if case_retention:
         require(_select(arms, schema=report["schema"], validation_rows=validation,
-                        validation_observations=validation_observations) == report["selected"],
+                        validation_observations=observations["validation"], training_rows=train,
+                        training_observations=observations.get("train")) == report["selected"],
                 "replaced selection or parent")
     return report, loaded(report["selected"]), train, validation
 

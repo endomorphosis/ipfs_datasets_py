@@ -1176,6 +1176,63 @@ def test_versioned_citation_grouping_keeps_equivalent_provisions_together(profil
     assert [(item.kind, item.key) for item in violations] == [("citation_cluster", "usc:5:552a")]
 
 
+@pytest.mark.parametrize(("policy", "archived_cluster"), [
+    ("us-code-section/v2", "text:99:u:s:c:10001:b:2024"),
+    ("unicode-citation/v1", "text:99 U.S.C. § 10001(b) ([2024])"),
+])
+def test_canonical_edition_citation_groups_the_section_and_preserves_saved_lookup(policy, archived_cluster):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import build_canonical_citation
+
+    citation = build_canonical_citation(title=99, section="10001", subsection="b", edition="2024")
+    assert citation == "99 U.S.C. § 10001(b) ([2024])"
+    new_example = LegalIRSplitExample.from_sample(_sample(
+        "edition-example", citation=citation,
+        text="Fictional clerks monitor inland vessel registers.",
+        source_document_id="edition-2024",
+    ), citation_grouping_policy=policy)
+    ordinary = LegalIRSplitExample.from_sample(_sample(
+        "ordinary-example", citation="99 U.S.C. § 10001(a)",
+        text="Archived council inspectors document unusual meter replacements.",
+        source_document_id="edition-2023",
+    ), citation_grouping_policy=policy)
+    assert new_example.citation_clusters == ordinary.citation_clusters == ("usc:99:10001",)
+    cfg = _citation_split_config(citation_grouping_policy=policy)
+    archived = replace(new_example, citation_clusters=(archived_cluster,))
+    saved = LegalIRSplitManifest(
+        examples=(archived,), assignments={archived.sample_id: TRAIN_SPLIT},
+        config_digest=cfg.digest, metadata={"citation_grouping_policy": policy},
+    )
+    serialized = saved.to_dict()
+    assert require_training_split(serialized, [{"citation": citation}]).passed
+    assert LegalIRSplitManifest.from_mapping(serialized).to_dict() == serialized
+
+    mixed = replace(saved, examples=(archived, ordinary),
+                    assignments={archived.sample_id: HOLDOUT_SPLIT, ordinary.sample_id: TRAIN_SPLIT})
+    if policy == "unicode-citation/v1":
+        for lookup in ("99 U.S.C. § 10001", "99 U.S.C. § 10001 ([2025])"):
+            assert require_training_split(serialized, [{"citation": lookup}]).passed
+        guard = mixed.guard_result()
+        assert [(v.kind, v.key) for v in guard.violations] == [("citation_cluster", "usc:99:10001")]
+        # Preserve the old manifest's passing guard alongside its unchanged
+        # historical digest. Current validation must replay the grouping.
+        mixed_payload = mixed.to_dict(include_digest=False)
+        mixed_serialized = {**mixed_payload, "split_manifest_digest": mixed.digest,
+                            "legal_ir_split_guard": saved.guard_result().to_dict()}
+        replayed = LegalIRSplitManifest.from_mapping(mixed_serialized)
+        assert replayed.to_dict(include_digest=False) == mixed_payload
+        assert replayed.digest == mixed_serialized["split_manifest_digest"]
+        for lookup in (citation, "99 U.S.C. § 10001", "99 U.S.C. § 10001 ([2025])"):
+            with pytest.raises(LegalIRSplitLeakageError):
+                require_training_split(mixed_serialized, [{"citation": lookup}])
+    else:
+        assert mixed.guard_result().passed
+        with pytest.raises(LegalIRSplitPolicyError) as error:
+            require_training_split(mixed, [{"citation": citation}])
+        assert [row["sample_id"] for row in error.value.disallowed] == [archived.sample_id]
+
+
 @pytest.mark.parametrize("narrow_protection", [False, True], ids=["default-protection", "canary-only"])
 def test_legacy_citation_grouping_refuses_ambiguous_citation_only_lookup(narrow_protection) -> None:
     samples = _cross_format_citation_samples()
