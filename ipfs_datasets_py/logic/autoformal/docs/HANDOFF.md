@@ -1,5 +1,16 @@
 # Current handoff
 
+### V5 decoder source revision checks across staging
+
+V5 decoder preparation now preserves an explicitly required current source
+revision check when reconstructing a staged component identity. Previously
+the request passed staging but the decoder omitted the checked flag during
+readback, so the component identity failed before tokenization. The default
+identity and linked proof-trust comparisons retain their existing behavior.
+The three focused local cases passed with the current TDFOL printer. The
+signed fixture does not supply independent legal approval or authorize
+cross-preparation replacement.
+
 ### Provisos, quantified operands, and holdout provenance
 
 The flat compiler now withholds rules affected by punctuated provisos or

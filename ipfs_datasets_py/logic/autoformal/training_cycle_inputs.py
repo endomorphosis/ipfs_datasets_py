@@ -835,6 +835,8 @@ def _reviewed_staged_bound_components(stage, read_artifact, consumer, *, require
                                "staged bound component report commitment or profile differs")
         identity = {name: report[name] for name in identity_fields}
         identity["bound_component_report_sha256"] = envelope["expected_report_sha256"]
+        if envelope.get("require_current_source_revision") is True:
+            identity["require_current_source_revision"] = True
         commitment = consumer.reviewed_admission_inputs_sha256(envelope)
         receipt = component["receipt"]
         require(receipt.get("bound_component_identity") == identity

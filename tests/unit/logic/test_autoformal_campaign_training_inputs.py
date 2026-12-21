@@ -3052,12 +3052,17 @@ def test_reviewed_component_decoder_rechecks_all_admissions_after_last_tokenizer
 
 
 def _reviewed_mixed_cycle_fixture(tmp_path, *, stage=True, current=None, bound_component_inputs=None,
-                                  interpretation_id="fixture:mixed-act-v1/selected-interpretation"):
+                                  interpretation_id="fixture:mixed-act-v1/selected-interpretation",
+                                  at_time_utc=None):
     from copy import deepcopy
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
     helper, admission, case, rows, consumer_options = fixtures.reviewed_public_mixed_consumer_case(current=current)
+    if at_time_utc is not None:
+        admitted = consumer_options["admission_inputs"]
+        admitted["at_time_utc"] = at_time_utc
+        consumer_options["expected_admission_inputs_sha256"] = consumer.reviewed_admission_inputs_sha256(admitted)
     config = splits.LegalIREvalSplitConfig().to_dict()
     manifest = splits.LegalIRSplitManifest(
         examples=tuple(splits.LegalIRSplitExample.from_sample(row) for row in rows),
@@ -3340,6 +3345,62 @@ def _reviewed_mixed_source_bound_cycle_fixture(tmp_path, *, stage=True):
     data.bound_component_inputs_sha256 = bound_sha
     data.interpretation_id = interpretation_id
     return data
+
+
+def test_reviewed_source_bound_v5_replays_explicit_current_source_revision(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_complete_case, _lir02_repin
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as review_fixture
+
+    source_dir = tmp_path / "signed-source"
+    source_dir.mkdir()
+    completed = _lir02_complete_case(source_dir, sources, mixed=True)
+    case, arguments = completed["case"], completed["arguments"]
+    cutoff = "2026-10-15T07:56:00Z"
+    # Keep the public source review, revision, and binding history intact.
+    # Independently author the fictional meaning review before its upstream expiry.
+    case["declaration"]["declared_at_utc"] = "2026-10-15T07:54:00Z"
+    case["declaration"]["governing_context"]["legal_as_of_utc"] = cutoff
+    for claim in case["reviews"]:
+        claim["issued_at_utc"] = "2026-10-15T07:55:00Z"
+    case["preparation"] = review_fixture.prepare(admission, case)
+    review_fixture.refresh_signed_reviews(case, admission)
+    arguments["norm_preparation_inputs"] = {
+        "declaration": case["declaration"], **review_fixture.prepare_args(case),
+    }
+    for link in arguments["unit_bindings"]:
+        link["governing_context"] = case["declaration"]["governing_context"]
+    _lir02_repin(arguments)
+
+    report = sources.prepare_bound_norm_component_v2(**arguments)
+    handoff = {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+               "preparation_inputs": arguments, "require_current_source_revision": True}
+    data = _reviewed_mixed_cycle_fixture(
+        tmp_path, stage=False, current=case, bound_component_inputs=handoff, at_time_utc=cutoff,
+        interpretation_id=case["declaration"]["interpretation_id"],
+    )
+    consumer = data.fixtures.owner
+    bound = {data.key: handoff}
+    bound_sha = consumer.reviewed_admission_inputs_sha256(bound)
+    reference = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+        data.registry, **data.options, bound_component_inputs=bound,
+        expected_bound_component_inputs_sha256=bound_sha,
+    )
+    stage = _reviewed_doc(data.registry, reference)
+    staged = stage["consumer_receipt"]["components"][0]["receipt"]
+    assert staged["bound_component_identity"]["require_current_source_revision"] is True
+    assert staged["bound_component_inputs_sha256"] == consumer.reviewed_admission_inputs_sha256(handoff)
+    prepared = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+        data.registry, **data.kwargs, stage_artifact=reference, expected_stage_sha256=reference["sha256"],
+        current_bound_component_inputs=bound, expected_bound_component_inputs_sha256=bound_sha,
+    )
+    receipt = prepared["receipt"]
+    current = receipt["current_consumer_receipt"]["components"][0]["receipt"]
+    assert current["bound_component_identity"] == staged["bound_component_identity"]
+    assert receipt["current_bound_component_inputs_sha256"] == bound_sha
+    assert receipt["training_mask"] == 0 and receipt["training_executed"] is False
 
 
 @pytest.mark.parametrize("scenario", ("disjoint", "same_section", "current_policy", "historical_policy"))
