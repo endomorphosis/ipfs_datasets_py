@@ -2934,6 +2934,12 @@ def test_fronted_period_cannot_supply_proof_ready_formula(lead, saved):
     ("before filing the report", "tail"),
     ("after receipt of the report", "tail"),
     ("once", "tail"),
+    pytest.param("Upon approval of the permit", "front", id="upon-approval-front"),
+    pytest.param("Following expiration of the permit", "front", id="following-expiration-front"),
+    pytest.param("On issuance of the order", "front", id="on-issuance-front"),
+    pytest.param("upon approval of the permit", "tail", id="upon-approval-tail"),
+    pytest.param("following expiration of the permit", "tail", id="following-expiration-tail"),
+    pytest.param("on issuance of the order", "tail-comma", id="on-issuance-delimited-tail"),
 ])
 @pytest.mark.parametrize("saved", [False, True], ids=["fresh", "saved"])
 def test_temporal_attachment_requires_evidence_before_proof(lead, placement, saved):
@@ -2941,8 +2947,11 @@ def test_temporal_attachment_requires_evidence_before_proof(lead, placement, sav
     from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
     from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
 
-    source = (f"{lead} the agency must file notice." if placement == "front"
-              else f"The agency must file notice {lead}.")
+    if placement == "front":
+        source = f"{lead} the agency must file notice."
+    else:
+        separator = ", " if placement == "tail-comma" else " "
+        source = f"The agency must file notice{separator}{lead}."
     element, = extract_normative_elements(source)
     marker = (
         "unrepresented_fronted_temporal_period" if placement == "front"
@@ -2964,6 +2973,7 @@ def test_temporal_attachment_requires_evidence_before_proof(lead, placement, sav
     "once the report is approved", "as soon as practicable",
     "until the permit expires", "during the emergency",
     "before filing the report", "after receipt of the report", "once",
+    pytest.param("following expiration of the permit", id="following-expiration-tail"),
 ])
 def test_opaque_object_cannot_hide_a_postposed_temporal_trigger(trigger):
     source = f"The clerk may retain record. The agency must file notice {trigger}. The director must send form."
@@ -3008,6 +3018,10 @@ def test_postposed_trigger_withholds_only_its_semicolon_delimited_duty():
     'The clerk must retain "Once the report is approved".',
     "The agency must appear before the court.",
     "The agency must look after the permit records.",
+    pytest.param('The clerk must retain "Upon Approval of the Permit".', id="quoted-approval"),
+    pytest.param('The clerk must retain "Following Expiration of the Permit".', id="quoted-expiration"),
+    pytest.param("The report must include a section on approval of the permit.", id="topical-on-approval"),
+    pytest.param("The board must vote on approval of the permit.", id="complement-on-approval"),
 ])
 def test_temporal_attachment_leaves_literal_and_ordinary_predicates(source):
     from ipfs_datasets_py.logic.deontic.ir import LegalNormIR

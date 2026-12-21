@@ -616,7 +616,9 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-mixed-parent-norm-response-evidence/v1",
     "legal-mixed-parent-norm-response-population/v1",
     TEMPLATE_SCHEMA,
-    # Partial adjudication authenticates custody and leaves legal choices unapplied.
+    # Partial adjudication inputs and reports only concern unapplied choices.
+    DECLARATION_SCHEMA,
+    CLAIM_SCHEMA,
     AUTHORITY_SCHEMA,
     ASSESSMENT_SCHEMA,
     "legal-norm-definition-applicability-template/v1",

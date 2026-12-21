@@ -1118,9 +1118,13 @@ def fronted_case_modal_spans(source: str) -> tuple[tuple[int, int], ...] | None:
     return tuple(scopes)
 
 
+_NOMINAL_EVENT_OF = (
+    r"(?:the\s+)?(?:receipt|approval|delivery|filing|issuance|publication|completion|expiration)\s+of"
+)
+
 _TEMPORAL_PERIOD_HEAD = (
     r"(?:during|while|pending|at\s+the\s+time\s+of|"
-    r"(?:on|upon|following)\s+(?:the\s+)?receipt\s+of|"
+    rf"(?:on|upon|following)\s+{_NOMINAL_EVENT_OF}|"
     r"(?:immediately\s+)?(?:after|before)|until|as\s+soon\s+as|once)\b"
 )
 FRONTED_TEMPORAL_PERIOD_UNREPRESENTED = "unrepresented_fronted_temporal_period"
@@ -1275,10 +1279,11 @@ def unresolved_fronted_temporal_modal_spans(
 _POSTPOSED_TEMPORAL_PERIOD = re.compile(
     r"\b(?:(?:as\s+soon\s+as|during|until|while)\b(?=\s+\S)"
     r"|once\b(?=\s+\w|\s*(?:[,;.!?]|\Z))"
-    r"|(?P<event>(?:before|after)\s+(?:(?:the\s+)?"
-    r"(?:receipt|approval|delivery|filing|issuance|publication|completion|expiration)\s+of"
+    rf"|(?P<event>(?:before|after)\s+(?:{_NOMINAL_EVENT_OF}"
     r"|filing|signing|receiving|issuing|publishing)"
-    r"|(?:upon|on|following)\s+(?:the\s+)?receipt\s+of)\b(?=\s+\S))",
+    rf"|(?:upon|following)\s+{_NOMINAL_EVENT_OF}"
+    r"|on\s+(?:the\s+)?receipt\s+of"
+    rf"|(?P<delimited_on>on)\s+{_NOMINAL_EVENT_OF})\b(?=\s+\S))",
     re.IGNORECASE,
 )
 
@@ -1326,7 +1331,12 @@ def unresolved_postposed_temporal_period_spans(
             if head is None:
                 continue
             for cue in _POSTPOSED_TEMPORAL_PERIOD.finditer(raw, head.end(), end):
-                if cue.start() not in top_level or not raw[head.end():cue.start()].strip():
+                predicate_prefix = raw[head.end():cue.start()].strip()
+                if cue.start() not in top_level or not predicate_prefix:
+                    continue
+                # Bare "on approval of" can name the object of a vote or the
+                # topic of a report. A separator distinguishes a detached cue.
+                if cue["delimited_on"] is not None and not predicate_prefix.endswith(","):
                     continue
                 start, stop = origin + cue.start(), origin + cue.end()
                 if cue["event"] is not None and any(

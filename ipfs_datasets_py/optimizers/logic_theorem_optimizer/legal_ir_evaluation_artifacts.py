@@ -2562,9 +2562,10 @@ def evaluate_reviewed_source_contrasts(artifact, pairs, *, expected_artifact_sha
     # outputs, input receipt, admission rows and full-panel scores. The same
     # pinned snapshot also supplies the examples below.
     snapshot = LegalIREvaluationArtifact.from_dict(offered)
-    replay = compare_reviewed_source_span_retention(
+    replay = _compare_reviewed_source_span_artifacts(
         snapshot, snapshot, expected_before_sha256=expected_artifact_sha256,
-        expected_after_sha256=expected_artifact_sha256,
+        expected_after_sha256=expected_artifact_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=None, single_observation_replay=True,
     )
     if replay["producer_route"] != "normal_source_producer":
         raise InvalidEvaluationArtifactError("reviewed source contrasts require a normal source-only producer")
@@ -3130,7 +3131,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                              expected_after_sha256, cache_source_epoch_profile,
                                              llama_cache_profiles, source_conditioning_family=None,
                                              matched_context_inputs=None, compact_panel=None,
-                                             rich_conditioning_inputs=None, include_paired_complete_payload_coverage=False):
+                                             rich_conditioning_inputs=None, include_paired_complete_payload_coverage=False,
+                                             single_observation_replay=False):
     import json
     from hashlib import sha256
     from ipfs_datasets_py.logic.autoformal.legal_norm_content_adjudication_v1 import REVIEWED_USES
@@ -4060,6 +4062,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     "CUDA context comparison requires source-only and complete aggregate TRAIN observations in order")
             require(prior_generation["checkpoint_selection"] == next_generation["checkpoint_selection"],
                     "CUDA context comparison requires the same checkpoint selection")
+        elif single_observation_replay:
+            # Source contrasts score one exact snapshot rather than a
+            # pristine-to-fitted transition. All per-observation checks apply.
+            require(before is after and expected_before_sha256 == expected_after_sha256 and not other_comparison,
+                    "CUDA single-observation replay requires the identical pinned checkpoint observation")
         else:
             require(phases == ("pristine", "fitted") and not other_comparison,
                     "CUDA retention requires ordered pristine and fitted checkpoint observations")

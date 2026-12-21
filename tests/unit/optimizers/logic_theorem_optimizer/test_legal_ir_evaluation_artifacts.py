@@ -4552,6 +4552,28 @@ def _cuda_saved_retention_wire(artifact, phase):
     return offered, commitment, marker, call
 
 
+@pytest.mark.parametrize("phase", ("pristine", "fitted"))
+def test_reviewed_source_contrast_replays_one_saved_cuda_checkpoint(reviewed_cuda_context_replay_panels, phase):
+    panels = reviewed_cuda_context_replay_panels
+    artifact = panels.pair[0]
+    offered, _ = _saved_cuda_context_wires(panels, phase)
+    saved = _recommit_profiled_retention(artifact, offered, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+    rows, pairs, pins = _reviewed_source_contrast_arguments(saved)
+
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="ordered pristine and fitted"):
+        _compare_reviewed_retention(saved, saved)
+
+    report = _producer_owner.evaluate_reviewed_source_contrasts(saved, pairs, **pins)
+    assert report["observation_denominator"] == 3
+    assert report["unpaired_case_ids"] == [rows[2]["id"]]
+    assert report["contrast"]["pair_denominator"] == 1
+    assert report["contrast"]["pairs"][0]["right"]["outcome"] == "abstained"
+    assert report["source_generation_input_commitment_sha256"] == saved.metadata[
+        "source_generation_input_commitment_sha256"]
+    assert report["generator_invoked_by_scorer"] is report["loaded_checkpoint_identity_verified"] is False
+    assert report["proof_authority"] is report["causal_source_dependence_established"] is False
+
+
 def test_reviewed_saved_cuda_retention_rejects_rich_marker_on_source_only_pair(reviewed_source_contrast_controls):
     artifact = reviewed_source_contrast_controls["incomplete"]
     arms = []
