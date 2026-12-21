@@ -58,6 +58,12 @@ DEFAULT_PROOF_FEEDBACK_PARTITION_SALT: Final = "legal-ir-proof-feedback/frozen/v
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+\-]*$")
 _REVIEWED_RELATIONAL_COUNTEREXAMPLE = "reviewed_relational_entailment"
+_REVIEWED_RELATIONAL_VERIFIER = "legal-relational-contrast/v1"
+_REVIEWED_RELATIONAL_REPLAY_FIELDS = frozenset({
+    "unit_id", "candidate_request_raw", "model", "expected_model_sha256", "review_args",
+    "review_inputs", "current_observations", "current_trust", "split_manifest",
+    "expected_split_manifest_sha256", "versions", "partition_policy",
+})
 _SLOT_STATES = frozenset({"absent", "empty", "multiple", "present", "single", "unknown"})
 _ROUTE_STATES = frozenset(
     {
@@ -723,8 +729,18 @@ class LegalIRProofFeedbackRecord:
                 )
 
     @property
+    def requires_reviewed_counterexample_replay(self) -> bool:
+        evidence = self.counterexample
+        return (self.obligation_type == _REVIEWED_RELATIONAL_COUNTEREXAMPLE
+                or (evidence is not None and
+                    (evidence.counterexample_type == _REVIEWED_RELATIONAL_COUNTEREXAMPLE
+                     or evidence.verifier == _REVIEWED_RELATIONAL_VERIFIER)))
+
+    @property
     def eligible_for_training(self) -> bool:
-        return self.trust_status == ProofFeedbackTrustStatus.TRUSTED
+        """Whether this row can be used without the separate reviewed replay."""
+        return (self.trust_status == ProofFeedbackTrustStatus.TRUSTED
+                and not self.requires_reviewed_counterexample_replay)
 
     @property
     def positive(self) -> bool:
@@ -780,7 +796,9 @@ class LegalIRProofFeedbackRecord:
         return {
             "record_id": self.record_id,
             "content_hash": self.content_hash,
-            "eligible_for_training": self.eligible_for_training,
+            # Preserve the v1 wire derivation and archived bytes. Runtime
+            # eligibility also depends on the selected reviewed replay.
+            "eligible_for_training": self.trust_status is ProofFeedbackTrustStatus.TRUSTED,
             "version_fingerprint": self.version_fingerprint,
             **self._content_dict(),
         }
@@ -1022,7 +1040,7 @@ class LegalIRProofFeedbackRecord:
         # with the verifier-owned payload before the record reaches a trainer.
         if "eligible_for_training" in value:
             eligible = _trust_boolean(value["eligible_for_training"], "eligible_for_training")
-            if eligible != record.eligible_for_training:
+            if eligible != (record.trust_status is ProofFeedbackTrustStatus.TRUSTED):
                 raise ProofFeedbackTrustError("eligible_for_training does not match the trust status")
         if not verify_content_address:
             return cls(**{**record.__dict__, "record_id": record.expected_record_id})
@@ -1093,6 +1111,22 @@ def _route_features(
     return availability, statuses, deterministic_trusted
 
 
+def _reviewed_counterexample_replay_commitment(replay: dict[str, Any]) -> str:
+    from ...autoformal.legal_norm_interpretation_review_v1 import _snapshot_commitment
+
+    if (type(replay) is not dict or set(replay).difference({"allow_fictional_fixture"})
+            != _REVIEWED_RELATIONAL_REPLAY_FIELDS):
+        raise ProofFeedbackError("complete selected reviewed counterexample replay is required")
+    versions, policy, args = replay["versions"], replay["partition_policy"], replay["review_args"]
+    if (type(versions) is not ProofFeedbackVersions or type(args) not in (list, tuple)
+            or (policy is not None and type(policy) is not ProofFeedbackPartitionPolicy)):
+        raise ProofFeedbackError("exact reviewed replay arguments, versions and partition are required")
+    return _snapshot_commitment(dict(
+        replay, review_args=list(args), versions=versions.to_dict(),
+        partition_policy=None if policy is None else policy.to_dict(),
+    ))
+
+
 @dataclass(frozen=True, slots=True)
 class ProofFeedbackTrainingTarget:
     """Commit to a caller-selected current target, separately from feedback.
@@ -1106,7 +1140,9 @@ class ProofFeedbackTrainingTarget:
     legal proof, artifact, protocol receipt digest and full reuse context.
     Negative feedback can select the exact current legal sample separately
     from its evidence. A historical target may still carry only its original
-    sample digest. The feedback record ID is excluded from the obligation digest.
+    sample digest. A reviewed relational counterexample also requires the
+    caller-selected inputs for rebuilding the witness and exact feedback row.
+    The feedback record ID is excluded from the obligation digest.
     """
 
     sample_id: str
@@ -1124,6 +1160,8 @@ class ProofFeedbackTrainingTarget:
     expected_legal_proof_digest: str = field(default="", kw_only=True)
     expected_proof_receipt_digest: str = field(default="", kw_only=True)
     expected_proof_context: Mapping[str, Any] | None = field(default=None, kw_only=True, repr=False)
+    reviewed_counterexample_replay: dict[str, Any] | None = field(default=None, kw_only=True, repr=False)
+    _reviewed_replay_pin: str = field(default="", init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         for name in ("sample_id", "obligation_id", "obligation_type", "legal_ir_view"):
@@ -1143,6 +1181,12 @@ class ProofFeedbackTrainingTarget:
                              or not _SHA256_RE.fullmatch(feedback_id[len(prefix):]))
         ):
             raise ProofFeedbackError("expected feedback record must be a canonical record ID")
+        if self.reviewed_counterexample_replay is not None:
+            if (self.obligation_type != _REVIEWED_RELATIONAL_COUNTEREXAMPLE
+                    or self.current_sample is None or self.legal_proof_record is not None):
+                raise ProofFeedbackError("reviewed replay requires a current relational counterexample target")
+            object.__setattr__(self, "_reviewed_replay_pin",
+                               _reviewed_counterexample_replay_commitment(self.reviewed_counterexample_replay))
         if self.legal_proof_record is None:
             if (self.expected_artifact_digest or self.expected_legal_proof_digest
                     or self.expected_proof_receipt_digest or self.expected_proof_context is not None):
@@ -1341,6 +1385,16 @@ class ProofFeedbackTrainingTarget:
         return (isinstance(toolchain, Mapping)
                 and versions.checked_lean_toolchain_sha256 == stable_digest(thaw_json(toolchain)))
 
+    def selected_reviewed_counterexample_is_current(self) -> bool:
+        """Detect edits to the independently selected replay before use."""
+        if self.reviewed_counterexample_replay is None:
+            return False
+        try:
+            return (_reviewed_counterexample_replay_commitment(self.reviewed_counterexample_replay)
+                    == self._reviewed_replay_pin)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+            return False
+
     def matches(self, record: LegalIRProofFeedbackRecord) -> bool:
         if not (
             self.expected_feedback_record_id != ""
@@ -1357,12 +1411,22 @@ class ProofFeedbackTrainingTarget:
                 or type(record.partition_policy) is not ProofFeedbackPartitionPolicy
                 or record.partition is not record.partition_policy.assign(self.sample_id)):
             return False
+        if record.requires_reviewed_counterexample_replay:
+            replay = self.reviewed_counterexample_replay
+            if (replay is None or record.training_label is not ProofFeedbackLabel.VERIFIED_COUNTEREXAMPLE
+                    or not self.selected_reviewed_counterexample_is_current()):
+                return False
+            try:
+                rebuilt = build_reviewed_relational_counterexample_feedback(self, **replay)
+                return (rebuilt.record_id == record.record_id == record.expected_record_id
+                        and self.selected_reviewed_counterexample_is_current())
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+                return False
         if not record.positive:
             if self.legal_proof_record is not None:
                 return False
             if self.current_sample is None:
-                return (record.counterexample is None
-                        or record.counterexample.counterexample_type != _REVIEWED_RELATIONAL_COUNTEREXAMPLE)
+                return True
             try:
                 return (self.selected_sample_is_current()
                         and record.record_id == record.expected_record_id)
@@ -1602,7 +1666,7 @@ def build_reviewed_relational_counterexample_feedback(
             "current_review_sha256": admission.norm_content_adjudication_sha256(current),
             "training_split_sha256": expected_split_manifest_sha256,
         }),
-        "legal-relational-contrast/v1",
+        _REVIEWED_RELATIONAL_VERIFIER,
     )
     record = LegalIRProofFeedbackRecord.create(
         obligation_id=target.obligation_id, obligation_type=target.obligation_type,

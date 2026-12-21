@@ -3966,3 +3966,53 @@ def test_current_counterexample_target_rechecked_after_other_target(samples, mon
     assert report["eligible_count"] == report["applied_count"] == len(expected)
     assert report["skipped_current_target_count"] == 2 - len(expected)
     assert model.state.applied_proof_feedback_ids == [record.record_id for record in expected]
+
+
+@pytest.mark.parametrize("reserved_marker", ["obligation", "counterexample", "verifier"])
+def test_saved_reviewed_counterexample_cannot_update_from_its_claim_alone(samples, reserved_marker):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        VerifiedCounterexampleFeedback,
+    )
+
+    sample = samples[0]
+    versions = _versions()
+    _, detached = _counterexample_target(sample, versions)
+    target = replace(
+        detached, current_sample=sample, expected_feedback_record_id="",
+        obligation_type=("reviewed_relational_entailment" if reserved_marker == "obligation"
+                         else detached.obligation_type),
+    )
+    offered = LegalIRProofFeedbackRecord.create(
+        obligation_id=target.obligation_id,
+        obligation_type=target.obligation_type,
+        legal_ir_view=target.legal_ir_view,
+        obligation_digest=target.obligation_digest,
+        semantic_family="conditional_normative",
+        counterexample=VerifiedCounterexampleFeedback(
+            "reviewed_relational_entailment" if reserved_marker == "counterexample" else "fictional_counterexample",
+            "6" * 64,
+            "legal-relational-contrast/v1" if reserved_marker == "verifier" else "fictional-witness-checker",
+        ),
+        partition_key=sample.sample_id,
+        partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
+        versions=versions,
+    )
+    wire = offered.to_json()
+    saved = LegalIRProofFeedbackRecord.from_json(wire)
+    assert saved.to_json() == wire
+    selected = replace(target, expected_feedback_record_id=saved.record_id)
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    report = model.train_proof_auxiliary_heads(
+        [saved], current_proof_targets={saved.obligation_id: selected}, expected_versions=versions,
+    )
+    assert report["eligible_count"] == report["applied_count"] == 0
+    assert model.state.to_dict() == before
+    assert model.evaluate_proof_auxiliary_heads([saved], expected_versions=versions)["eligible_count"] == 0
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import proof_feedback_ablation as ablation
+
+    with pytest.raises(ValueError, match="reviewed counterexamples cannot donate primary ablation targets"):
+        ablation._typed_view_control(model, [saved], {saved.obligation_id: selected})

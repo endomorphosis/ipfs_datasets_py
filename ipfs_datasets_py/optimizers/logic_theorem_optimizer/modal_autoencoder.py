@@ -5672,6 +5672,7 @@ class AdaptiveModalAutoencoder:
             raw_records,
             expected_fingerprint=expected_fingerprint,
             require_train_partition=True,
+            allow_reviewed_counterexample_replay=True,
         )
         # Finish caller-supplied conversions before selecting any updates.
         step = _clamp_learning_rate(learning_rate)
@@ -5696,9 +5697,16 @@ class AdaptiveModalAutoencoder:
             (record, target) for record, target in sampled
             if not record.positive or target.selected_proof_is_current()
         ]
-        current_records = [
-            record for record, target in verified
+        selected = [
+            (record, target) for record, target in verified
             if live_targets.get(record.obligation_id) is target
+        ]
+        # Recheck the reviewed packets after all live-target lookups. This
+        # catches a later selection that edits an earlier replay input.
+        current_records = [
+            record for record, target in selected
+            if not record.requires_reviewed_counterexample_replay
+            or target.selected_reviewed_counterexample_is_current()
         ]
         skipped_target_count = len(records) - len(current_records)
         records = current_records
@@ -30233,6 +30241,7 @@ def _validated_proof_feedback_records(
     *,
     expected_fingerprint: str,
     require_train_partition: bool,
+    allow_reviewed_counterexample_replay: bool = False,
 ) -> tuple[List[Any], Dict[str, int]]:
     from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
         LegalIRProofFeedbackRecord,
@@ -30264,7 +30273,11 @@ def _validated_proof_feedback_records(
         except (AttributeError, KeyError, TypeError, ValueError):
             counters["skipped_invalid_count"] += 1
             continue
-        if (not record.eligible_for_training
+        requires_replay = (
+            allow_reviewed_counterexample_replay and record.requires_reviewed_counterexample_replay
+            and record.training_label is ProofFeedbackLabel.VERIFIED_COUNTEREXAMPLE
+        )
+        if ((not record.eligible_for_training and not requires_replay)
                 or record.training_label is ProofFeedbackLabel.RECONSTRUCTION_FAILURE):
             counters["skipped_untrusted_count"] += 1
             continue

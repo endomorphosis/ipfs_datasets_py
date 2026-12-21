@@ -1,5 +1,9 @@
 # Current handoff
 
+## Require reviewed counterexample replay at auxiliary training
+
+Saved rows that claim the reviewed relational obligation, evidence type or verifier require the independently selected replay inputs at auxiliary training. The producer rebuilds the complete record with the selected review, model, split, versions and partition. The batch rechecks the replay inputs after the live target lookups. The record IDs and archived wire bytes stay stable. Context-free metrics, frozen legacy trainers and primary ablation donor selection exclude the reserved labels. The baseline applied three unsupported labels. The reconciled source passed 783 local tests, including nine new controls and one separate frozen-lineage check. The successful replay used fictional signed inputs. Independent statutory review remains pending.
+
 ## Recheck the printed title before resolving a topic reference
 
 [The Lean topic reader](guides/uscode_source_coordinates.md#follow-a-printed-topic-reference-without-assigning-legal-effect)

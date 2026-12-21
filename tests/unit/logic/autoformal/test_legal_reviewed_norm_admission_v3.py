@@ -3774,8 +3774,10 @@ def test_direct_official_multiple_governing_parents_realize_all_six_occurrences(
     "inactive", "changed-model", "unselected-candidate", "wrong-sample", "wrong-dependencies",
     "fixture-refused", "current-review-revoked", "fresh-predicate", "holdout",
     "heldout-definition", "wrong-span", "earlier-clock", "changed-current-dependency", "feedback-holdout",
+    "resealed-witness", "resealed-versions", "resealed-partition", "missing-replay",
+    "revoked-before-fit", "late-trust-change",
 ])
-def test_reviewed_finite_counterexample_replays_source_definition_and_direction(sibling, mixed_base, scenario):
+def test_reviewed_finite_counterexample_replays_source_definition_and_direction(sibling, mixed_base, scenario, tmp_path):
     from dataclasses import replace
 
     from ipfs_datasets_py.logic.integration.reasoning import legal_ir_proof_feedback as feedback
@@ -3915,18 +3917,75 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
 
     record = feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
     assert record.training_label is feedback.ProofFeedbackLabel.VERIFIED_COUNTEREXAMPLE
-    assert feedback.LegalIRProofFeedbackRecord.from_json(record.to_json()) == record
+    expected_wire = record.to_json()
+    assert record.to_dict()["eligible_for_training"] is True
+    assert record.eligible_for_training is False
     assert record.kernel_reconstruction.attempted is False
-    target = replace(target, expected_feedback_record_id=record.record_id)
-    assert record == feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
-    assert target.matches(record)
-    assert not replace(target, current_sample=None).matches(record)
+    archive = feedback.ProofFeedbackStore(tmp_path)
+    assert archive.put(record)
+    assert not archive.put(record)
+    record = archive.get(record.record_id)
+    assert record.to_json() == expected_wire
+    assert not archive.replay(trusted_only=True).records
+
+    selected = replace(target, expected_feedback_record_id=record.record_id,
+                       reviewed_counterexample_replay=inputs)
+    assert record == feedback.build_reviewed_relational_counterexample_feedback(selected, **inputs)
+    assert selected.matches(record)
+    detached = replace(selected, reviewed_counterexample_replay=None)
+    assert not detached.matches(record)
+    assert not replace(detached, current_sample=None).matches(record)
+
+    if scenario == "missing-replay":
+        selected = detached
+    elif scenario.startswith("resealed-"):
+        if scenario == "resealed-witness":
+            changed = {"counterexample": replace(record.counterexample, witness_digest="b" * 64)}
+        elif scenario == "resealed-versions":
+            changed = {"versions": replace(record.versions, compiler_version="resealed-decoder")}
+        else:
+            changed = {"partition_policy": feedback.ProofFeedbackPartitionPolicy(
+                holdout_fraction=0.0, salt="different-split")}
+        draft = replace(record, record_id="", **changed)
+        record = replace(draft, record_id=draft.expected_record_id)
+        record = feedback.LegalIRProofFeedbackRecord.from_json(record.to_json())
+        selected = replace(selected, expected_feedback_record_id=record.record_id)
+    elif scenario == "revoked-before-fit":
+        revoked = deepcopy(trust)
+        revoked["registry"]["revocation_generation"] += 1
+        revoked["registry"]["keys"][0]["revoked_at_utc"] = observations["at_time_utc"]
+        revoked["policy"]["registry_sha256"] = auth.digest(revoked["registry"])
+        revoked["expected_registry_sha256"] = auth.digest(revoked["registry"])
+        revoked["expected_policy_sha256"] = auth.digest(revoked["policy"])
+        selected = replace(selected, reviewed_counterexample_replay=dict(inputs, current_trust=revoked))
+
+    targets = {record.obligation_id: selected}
+    late_reads = []
+    if scenario == "late-trust-change":
+        assert selected.matches(record)
+
+        class Targets(dict):
+            def get(self, key, default=None):
+                late_reads.append(key)
+                trust["registry"]["keys"][0]["revoked_at_utc"] = observations["at_time_utc"]
+                return super().get(key, default)
+
+        targets = Targets(targets)
+    else:
+        assert selected.matches(record) is (scenario == "verified")
+
     auxiliary = AdaptiveModalAutoencoder(compute_device="python")
+    before = auxiliary.state.to_dict()
     update = auxiliary.train_proof_auxiliary_heads(
-        [record], current_proof_targets={record.obligation_id: target}, expected_versions=versions,
+        [record], current_proof_targets=targets, expected_versions=record.versions,
     )
-    assert update["applied_count"] == 1
-    assert auxiliary.state.applied_proof_feedback_ids == [record.record_id]
+    assert update["eligible_count"] == update["applied_count"] == int(scenario == "verified")
+    assert update["skipped_current_target_count"] == int(scenario != "verified")
+    if scenario == "verified":
+        assert auxiliary.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        assert auxiliary.state.to_dict() == before
+    assert late_reads == ([record.obligation_id] if scenario == "late-trust-change" else [])
 
 
 

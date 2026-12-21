@@ -869,6 +869,8 @@ def _typed_view_control(
         _, record, _ = _normalize_feedback(envelope)
         if record is None or record.record_id in distributions:
             raise ValueError("typed ablation requires unique typed feedback records")
+        if record.requires_reviewed_counterexample_replay:
+            raise ValueError("reviewed counterexamples cannot donate primary ablation targets")
         if type(targets.get(record.obligation_id)) is not ProofFeedbackTrainingTarget:
             raise ValueError("typed ablation requires independently selected current proof targets")
         features = build_trusted_hammer_leanstral_feature_bus(
