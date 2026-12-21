@@ -1,5 +1,23 @@
 # Current handoff
 
+## Preserve the value, unit and spelling of a sanction
+
+[Lean checks on submitted replies](guides/uscode_source_coordinates.md#check-the-effect-of-two-limits-and-recover-the-submitted-text)
+now retain the source and both formal starting points. For example,
+a 21-year sentence separates the previously observed 20-to-25-year
+substitution. The new representation lets a small local model copy
+the value independently of how English spells it.
+
+[Matched training](TRAINING_HISTORY.md#copy-a-period-without-discarding-its-unit)
+recovered all 192 new fictional cases with the length-aware objective.
+Across all five populations, 661 of 663 cycles met the exact text
+criterion. Lean checked all three claims on each retained cycle.
+Both exclusions changed capitalization. Equivalent constructors can
+still collapse to a single spelling. The 183 exposed Code spans
+contain only 19 whole input blocks. Preserve those boundaries when
+extending the antecedent to actors, mental conditions and cited law.
+No statutory judgment or training admission follows.
+
 ## Replay the retained modal theorem on a concrete interpretation
 
 An offline Lean 4.34.1 replay reproduced all eleven compiled files from

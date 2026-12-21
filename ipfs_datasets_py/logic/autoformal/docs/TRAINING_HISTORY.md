@@ -1,5 +1,72 @@
 # Training and experiment history
 
+## Copy a period without discarding its unit
+
+A prior prediction changed a 20-year ceiling to 25 years. It parsed
+and could render itself, so neither test was sufficient. A separate
+Lean comparison of 15,066 saved answers found changes to one or both
+bounds. A 21-year outcome witnesses the error in the original example.
+
+We kept width 32 and added a reversible representation of duration to
+the existing amount grouping. Both treatments used the same 83-token
+vocabulary, 22,364 parameters and paired reconstruction of the same
+144 authored examples. Each treatment had three objectives, as in
+the two-limit experiment below. The two additional objectives optimize
+expected reward over four candidates per example. Support uses checked
+agreement. Compact also penalizes proof and clause bytes. A fresh
+read of the 576 cached scores supplied the objective. We used no
+statutory training examples.
+
+The first six fits shared initialization but differed in later sample
+order between treatments. We retained them separately and did not use
+their predictions for the comparison. With independent random streams
+for shuffling and dropout, all six new CPU runs shared initial weights
+and example order through 576 Adam updates. States at 0, 288 and 576
+include the optimizer and generator states. The comparison uses one
+initialization. Different sequence lengths can affect dropout.
+
+We fixed 48 fictional groups before inference. Each changes the amount
+and either the duration value or its unit. Each group has four cells.
+Together they use 96 fresh amounts. For each cell we ran from English
+and both formal spellings, then fed each prediction back in the other
+direction. This gives six predictions per cell. Exact English includes
+case and punctuation. Either verified constructor denotes the same
+formal answer.
+
+| Objective | Representation | Exact cycles / 192 | All four exact / 48 | Limits preserved / 192 |
+|---|---|---:|---:|---:|
+| Paired | Amount | 92 | 20 | 156 |
+| Paired | Amount and period | 186 | 45 | 192 |
+| Support | Amount | 82 | 16 | 152 |
+| Support | Amount and period | 190 | 47 | 192 |
+| Compact | Amount | 100 | 18 | 178 |
+| Compact | Amount and period | 192 | 48 | 192 |
+
+All three objectives preserved the two limits with the new
+representation. This comparison supports the representation change.
+It cannot establish a general reinforcement learning advantage.
+We saw no case for a larger model in this grammar.
+
+In separate, previously exposed diagnostics, the new compact fit
+recovered 95/96 development, 95/96 test, 96/96 digit changes and
+183/183 Code spans. The amount-only compact fit recovered 124/183 of
+the Code spans. They include repeated wording and partial sentences.
+
+All 23,868 replies were scored. In a subsequent byte edit audit of the
+new compact fit, cycling from English changed two bytes in 55,690.
+Both were initial capital letters. Starting from the two formal
+spellings recovered all 111,380 English bytes. Only 661 of 1,326
+returns used the original formal spelling. No item preserved both
+spellings. The common English rendering loses that distinction.
+
+The strict writer accepted 661 complete cycles and held the other two.
+Across 42 compiled projects Lean reported empty axiom dependencies for
+1,322 definitions and 1,983 theorems. A resource deadline interrupted
+one batch. We rechecked completed groups and finished the remaining
+four separately. Changing a submitted bound, inverse or unit broke
+the proof. The proof scripts are fixed. These results concern a
+controlled sanction grammar with two upper limits.
+
 ## Two limits and two formal spellings
 
 The controlled English exercise specifies an upper fine and an upper

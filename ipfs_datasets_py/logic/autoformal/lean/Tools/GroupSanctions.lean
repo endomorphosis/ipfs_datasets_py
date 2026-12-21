@@ -1,14 +1,17 @@
-import IPFSLogic.USCode.SanctionMoney
+import IPFSLogic.USCode.SanctionDuration
 
 /- Exchange only ordered tokens. This program has no reference input.
    A failed transport emits "-" in its own slot. -/
 set_option autoImplicit false
-open IPFSLogic.USCode.Sanction.Trial.Money
+open IPFSLogic.USCode.Sanction.Trial
+open Money
 
 private def handle (mode : String) (rows : Array String) : IO (Array String) := do
-  let (a,b) ← match mode with
-    | "pack" => pure (Display.printed,Display.plain)
-    | "expand" => pure (Display.plain,Display.printed)
+  let transform : List String → Option (List String) ← match mode with
+    | "pack" => pure (transport .printed .plain)
+    | "expand" => pure (transport .plain .printed)
+    | "pack-period" => pure Duration.pack
+    | "expand-period" => pure Duration.expand
     | _ => throw (IO.userError "mode")
   let mut out := #[]
   for row in rows do
@@ -17,7 +20,7 @@ private def handle (mode : String) (rows : Array String) : IO (Array String) := 
         !t.isEmpty && t.utf8ByteSize ≤ 128 &&
         t.toList.all (fun c => c.isAlpha || c.isDigit || ",.$-".toList.contains c)) do
       throw (IO.userError "token stream")
-    match transport a b tokens with
+    match transform tokens with
     | none => out := out.push "-"
     | some next => out := out.push (String.intercalate " " next)
   return out

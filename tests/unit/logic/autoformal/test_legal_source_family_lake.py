@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3225 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 3284 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4134,6 +4134,17 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/SanctionArithmetic", "| some x => decide (x ≤ n)", "| some x => decide (x < n)"),
+    ("USCode/SanctionArithmetic", "d.dollars.isSome || d.custody.isSome", "d.dollars.isSome && d.custody.isSome"),
+    ("USCode/SanctionArithmetic", ".extra (time (s.duration + 1))", ".extra (time s.duration)"),
+    ("USCode/SanctionArithmetic", ".extra (money (s.amount + 1))", ".extra (time (s.amount + 1))"),
+    ("USCode/SanctionArithmetic", "\"imprisonmentYears\" => if unit == .years", "\"imprisonmentYears\" => if unit == .months"),
+    ("USCode/SanctionDuration", "if w then \"spelled\" else \"numeric\"", "if w then \"numeric\" else \"spelled\""),
+    ("USCode/SanctionDuration", "if surface k s = some ts then some s else none", "if surface k s = some ts then some s else some s"),
+    ("USCode/SanctionDuration", ".months n => return (w,n,.months)", ".months n => return (w,n,.days)"),
+    ("USCode/SanctionDuration", "if s.useFor then [\"for\"] else []", "if s.useFor then [] else [\"for\"]"),
+    ("USCode/SanctionDuration", "if s.comma then [\",\"] else []", "if s.comma then [] else [\",\"]"),
+    ("USCode/SanctionDuration", "return (mode == \"spelled\",n,k)", "return (mode != \"spelled\",n,k)"),
     ("USCode/SanctionPlan", ".months => Cap.months", ".months => Cap.years"),
     ("USCode/SanctionPlan", "limits money unit term upper words forTerm joiner endComma", "limits term unit money upper words forTerm joiner endComma"),
     ("USCode/SanctionPlan", ".alternatives (.dollars n) (.years t)⟩ => some ⟨n,.years,t,a⟩", ".alternatives (.dollars n) (.years t)⟩ => some ⟨t,.years,n,a⟩"),
@@ -4388,7 +4399,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3225
+    assert len(verified) == len(set(verified)) >= 3284
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
