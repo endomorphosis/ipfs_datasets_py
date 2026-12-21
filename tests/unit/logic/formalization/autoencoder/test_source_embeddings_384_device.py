@@ -19,12 +19,29 @@ def isolated_encoder_cache():
 @pytest.mark.parametrize("cuda", [False, True])
 def test_device_selection_after_cpu_validation(monkeypatch, cuda):
     events = []
+    readbacks = []
+
+    def encode(texts, **options):
+        output_option = {"convert_to_tensor": True} if cuda else {"convert_to_numpy": True}
+        assert options == dict(batch_size=producer.MAX_BATCH_SIZE, normalize_embeddings=True,
+                               show_progress_bar=False, **output_option)
+        rows = [[float(len(text))] * 384 for text in texts]
+        host_rows = SimpleNamespace(tolist=lambda: rows)
+        if not cuda:
+            return host_rows
+
+        def read_back():
+            readbacks.append(len(rows))
+            return host_rows
+
+        return SimpleNamespace(cpu=read_back)
+
     model = SimpleNamespace(
         float=lambda: events.append("float32"),
         eval=lambda: events.append("eval"),
         to=lambda device: events.append(device),
         tokenizer=lambda *args, **kwargs: {"input_ids": [1, 2]},
-        encode=lambda texts, **kwargs: SimpleNamespace(tolist=lambda: [[0.] * 384]),
+        encode=encode,
     )
     def load(path, **options):
         assert options == dict(local_files_only=True, trust_remote_code=False, device="cpu")
@@ -38,12 +55,17 @@ def test_device_selection_after_cpu_validation(monkeypatch, cuda):
         cuda=SimpleNamespace(is_available=lambda: cuda, current_device=lambda: 0),
         inference_mode=nullcontext,
     ))
-    assert len(subject.embed_texts(["The agency shall report."])[0]) == 384
+    # More than one producer batch, with a different order from length sorting.
+    lengths = [producer.MAX_BATCH_SIZE + 2, *range(1, producer.MAX_BATCH_SIZE + 2)]
+    assert subject.embed_texts(["x" * length for length in lengths]) == [
+        [float(length)] * 384 for length in lengths
+    ]
     assert events == ["load", "float32", "eval", "validate"] + (["cuda:0"] if cuda else [])
     # Warm calls reuse the model, but still verify all pinned asset hashes.
     verified = []
     monkeypatch.setattr(producer, "_snapshot_assets", lambda path: (verified.append(path) or path, []))
     assert len(subject.embed_texts(["Another report."])[0]) == 384
+    assert readbacks == ([len(lengths), 1] if cuda else [])
     assert verified == [producer.DEFAULT_SNAPSHOT_PATH]
     assert events.count("load") == 1
     model.tokenizer = lambda *args, **kwargs: {"input_ids": [1] * 513}

@@ -1,5 +1,18 @@
 # Current handoff
 
+## Read GTE embedding batches back together on CUDA
+
+Source embedding keeps normalized 384-dimensional vectors on the selected
+CUDA device across the existing forward batches and copies the ordered
+result to the host once. The CPU path uses the NumPy output contract.
+
+On the local NVIDIA GB10 with CUDA 13.0, the pinned GTE encoder produced
+bit-identical ordered vectors for authored cohorts of 19, 37, and 128
+texts. Host readbacks decreased from two, three, and eight to one per
+cohort. Median end-to-end times were comparable in these short runs.
+The existing device budget closed with zero live tensor bytes. The
+187 focused local tests passed, and this run performed inference.
+
 ### Effective-date scope and benchmark rate validity
 
 The flat compiler and proof-readiness checks keep explicit effective-date and commencement clauses attached to the governed norm. Both fresh extraction and saved-record reconstruction withhold proof readiness when the flat predicate cannot express applicability. Dotted months in effective dates keep their full source span. The source-withheld renderer refuses to hide commencement in an opaque object. Quoted literals and ordinary impact wording such as “with effect on legal rights” retain their meaning. Independent rules survive explicit partial compilation with their own source ranges.

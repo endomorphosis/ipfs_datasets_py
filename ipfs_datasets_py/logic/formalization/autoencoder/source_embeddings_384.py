@@ -73,5 +73,11 @@ def embed_texts(texts, *, snapshot_path=None):
             if len(tokens) > producer.MAX_TOKENS:
                 raise ValueError("source exceeds GTE-small's 512-token limit; chunk it before inference")
         with torch.inference_mode():
-            return model.encode(list(texts), batch_size=producer.MAX_BATCH_SIZE,
-                                convert_to_numpy=True, normalize_embeddings=True, show_progress_bar=False).tolist()
+            use_cuda = device != "cpu"
+            # Keep CUDA results resident until every batch has been encoded.
+            output_type = {"convert_to_tensor": True} if use_cuda else {"convert_to_numpy": True}
+            vectors = model.encode(list(texts), batch_size=producer.MAX_BATCH_SIZE,
+                                   normalize_embeddings=True, show_progress_bar=False, **output_type)
+            if use_cuda:
+                vectors = vectors.cpu()
+            return vectors.tolist()
