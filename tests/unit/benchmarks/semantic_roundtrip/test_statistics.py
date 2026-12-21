@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -242,6 +243,47 @@ def test_failure_is_retained_with_loss_one_and_zero_coverage() -> None:
         ]["candidate_minus_baseline"]
         == 1.0
     )
+
+
+@pytest.mark.parametrize("stale_flags", [False, True], ids=["consistent-flags", "stale-flags"])
+def test_three_case_candidate_counts_failed_round_trip_only_in_denominator(stale_flags: bool) -> None:
+    baseline = "baseline__realizer"
+    candidate = "candidate__realizer"
+    case_ids = ("eligible", "complete_only", "timeout")
+    reference = [_observation(case_id, baseline, 0, 0.0) for case_id in case_ids]
+    complete = _observation("eligible", candidate, 0, 0.0, cost=CostMetrics(estimated_cost=0.02))
+    complete_only = replace(
+        _observation("complete_only", candidate, 0, 0.0, cost=CostMetrics(estimated_cost=0.07)),
+        coordinate=_coordinate("complete_only", candidate, 0.0, eligible=False),
+    )
+    timeout = _observation(
+        "timeout", candidate, 0, 0.0, failed=True, cost=CostMetrics(estimated_cost=0.01),
+    )
+    timeout = replace(timeout, coordinate=replace(timeout.coordinate, diagnostics={
+        **timeout.coordinate.diagnostics,
+        "gates": {"full_coverage": stale_flags, "selection_eligible": stale_flags},
+    }))
+
+    report = RoundTripPairedStatistics(bootstrap_samples=20).analyze(
+        [*reference, complete, complete_only, timeout], baseline_arm_id=baseline,
+    ).to_dict()
+    arm = report["arm_summaries"][candidate]
+    coverage = arm["metrics"]["coverage"]
+    assert arm["scheduled_case_count"] == 3
+    assert arm["success_count"] == 2
+    assert arm["failure_count"] == 1
+    assert coverage["full_coverage_rate"]["mean"] == pytest.approx(2 / 3)
+    assert coverage["selection_eligible_rate"]["mean"] == pytest.approx(1 / 3)
+    assert coverage["full_coverage_rate"]["measured_case_count"] == 3
+    assert coverage["selection_eligible_rate"]["measured_case_count"] == 3
+    comparison = report["paired_comparisons"][f"{candidate}__vs__{baseline}"]
+    deltas = comparison["metrics"]["coverage"]
+    assert deltas["full_coverage_rate"]["candidate_minus_baseline"] == pytest.approx(-1 / 3)
+    assert deltas["selection_eligible_rate"]["candidate_minus_baseline"] == pytest.approx(-2 / 3)
+    assert arm["metrics"]["losses"]["end_to_end"]["mean"] == pytest.approx(1 / 3)
+    assert arm["cost_totals"]["estimated_cost"] == {
+        "total": 0.10, "measured_coordinate_count": 3, "missing_coordinate_count": 0,
+    }
 
 
 def test_model_repeat_validation_requires_five_unique_uncached_results() -> None:

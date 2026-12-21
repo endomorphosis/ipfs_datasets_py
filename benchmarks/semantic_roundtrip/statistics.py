@@ -577,8 +577,8 @@ def _record_metrics(
     coverage = {
         "success_rate": float(not failed),
         "failure_rate": float(failed),
-        "full_coverage_rate": float(bool(gates.get("full_coverage", False))),
-        "selection_eligible_rate": float(bool(gates.get("selection_eligible", False))),
+        "full_coverage_rate": float(not failed and bool(gates.get("full_coverage", False))),
+        "selection_eligible_rate": float(not failed and bool(gates.get("selection_eligible", False))),
     }
     return {
         "losses": losses,

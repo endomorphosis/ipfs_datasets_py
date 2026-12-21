@@ -6494,9 +6494,11 @@ def test_aggregate_v4_ranked_recipe_reaches_evaluator_with_genuine_component_cus
     calls=[]
     def simulated_rank(*args,**kwargs):
         calls.append((args, kwargs))
-        endpoint_order = [[ref for example in row["examples"] for ref in example["selected_endpoint_refs"]]
-                          for row in ranked]
-        return deepcopy((candidate, endpoint_order))
+        ranking_evidence = []
+        for row in ranked:
+            refs = [ref for example in row["examples"] for ref in example["selected_endpoint_refs"]]
+            ranking_evidence.append(dict(endpoint_refs=refs, ranking_weights=[1 / len(refs)] * len(refs)))
+        return deepcopy((candidate, ranking_evidence))
     monkeypatch.setattr(structured,"_build_reviewed_rich_context_candidates",simulated_rank)
     retrieval_inputs=dict(preparation_inputs=dict(endpoint_admissions=endpoint_admissions,
         split_manifest=context["split_manifest"],expected_split_manifest_sha256=ch.digest(context["split_manifest"])),

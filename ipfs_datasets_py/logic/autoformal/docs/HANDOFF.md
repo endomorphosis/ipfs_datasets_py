@@ -1,5 +1,35 @@
 # Current handoff
 
+### Preserve frozen comparison order and semantic evaluation evidence
+
+The current decoder-comparison plan now requires each corpus split to
+retain its recorded row order, including the original fit and diagnostic
+splits. Reversing the training list previously passed validation and
+changed the order used by the comparison producer. Legacy plans use the
+original validation path. Offline replay verified all 468 archived vector
+rows against four saved embedding receipts and checked the sealed target
+file by digest.
+
+Reviewed ranked context now records the weight of each selected endpoint
+in the same order as its endpoint reference. Context construction
+groups representations of the same admitted source unit. This keeps the
+order and weights of the actual retrieval visible when comparing contexts.
+
+A failed round-trip case contributes its cost and remains in the coverage
+denominator. Saved diagnostic flags from before the failure no longer
+count it as complete or selection-eligible. Source-withheld reconstruction
+also reports missing facets when the expected word occurs only inside a
+different word. These mention diagnostics remain separate from rule
+association.
+
+The fourteen physical-release checks from the earlier incomplete run now
+have passing local records over equivalent executed source roles. The
+remaining eleven cases passed on `1a72b553dbcc`, including current and
+revoked viewer replay and the original input-file refusal controls.
+
+Local qualification passed 986 distinct cases across the four changes
+and physical-release checks.
+
 ### Check source recovery and a compact proof together
 
 Start with the controlled example in `docs/guides/uscode_source_coordinates.md`. The four Lean modules from `USCode/ConditionContent` through `USCode/ConditionTraining` support an inverse from projected first-order terms, semantic counterexamples, independent wording checks and length-sensitive prices for six alternatives. See `docs/TRAINING_HISTORY.md` for the exact denominators. The best forward result on the 72 fictional test rules was 63 correct and 58 correct with an exact English return. The model restored 238 of 288 references from Lean. Only 7 of 36 role-swap pairs had both forward rules correct.

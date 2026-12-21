@@ -8,6 +8,7 @@ inverses explicit.  It never increases semantic or proof authority.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -264,7 +265,7 @@ def _unmatched_surface_explanations(
     ):
         for value in values:
             phrase = _normalized_surface(_readable_atom(value))
-            if phrase and phrase not in surface:
+            if phrase and not re.search(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", surface):
                 differences.append(
                     {
                         "facet": facet,

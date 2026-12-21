@@ -1872,6 +1872,61 @@ def test_ranked_context_retains_interleaved_endpoint_order(rich_fixture_owners, 
 
 
 @pytest.mark.parametrize("version", ("v3", "v4"))
+def test_ranked_context_preserves_endpoint_weights_in_retained_rank_order(version, monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(autocast=lambda **_: nullcontext()))
+    owner, query_owner = _load_rich_fixture_owners()
+
+    def component(**options):
+        return owner.fixtures.reviewed_pair_fixture_v3(include_definition=True, **options)
+
+    case = component() if version == "v3" else owner.fixtures.reviewed_pair_fixture_v4(fixture_factory=component)
+    indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
+        owner, case, admission_version=version)
+    joint = structured.joint
+    retriever = object.__new__(joint.ReviewedLegalJointRetriever)
+    retriever._checkpoint = {"schema": "legal-joint-retrieval-checkpoint/" + version, "training_handoff": {}}
+    args, options = _rich_call_arguments((owner, indexed, query, lane, expected, retriever), version=version)
+    rank_inputs = options["retrieval_inputs"]
+    compile_masks = getattr(owner.subject, "compile_reviewed_train_relation_masks_" + version)
+    mask_args, mask_options = owner.reviewed_mask_arguments_v2(indexed)
+    current = compile_masks(*mask_args, **mask_options)
+    endpoints = current["formal_endpoints"]
+    keys = [(ref["admission_id"], ref["unit_id"]) for ref in endpoints]
+    first, alias = next((i, j) for i, key in enumerate(keys)
+                        for j in range(i + 1, len(keys)) if key == keys[j])
+    other = next(i for i, key in enumerate(keys) if key != keys[first])
+    initial_ranks = [first, other, alias]
+    order = initial_ranks + [i for i in range(len(keys)) if i not in initial_ranks]
+    refs = [endpoints[i] for i in order]
+    weight_total = sum(range(1, len(refs) + 1))
+    weights = [n / weight_total for n in range(len(refs), 0, -1)]
+    manifest = rank_inputs["preparation_inputs"]["split_manifest"]
+    enrolled = next(row for row in manifest["examples"] if row["sample_id"] == query["split_sample_id"])
+    rank_inputs["top_k"] = len(refs)
+    ranked = dict(current_index_handoff_sha256=joint.checkpoint_digest(current),
+        checkpoint_sha256=joint.checkpoint_digest(retriever.checkpoint), model_forward_executed=False,
+        rows=[dict(id=query["id"], status="retrieved", split_sample_id=query["split_sample_id"],
+            source_sha256=hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
+            source_exposure_group=enrolled["lineage_group_id"], query_input_sha256=lane["rows"][0]["input_sha256"],
+            retrieved_endpoint_refs=refs, retrieved_ids=[ref["id"] for ref in refs], weights=weights)])
+    # Script the ranking boundary, then use the actual custody replay and adapter.
+    monkeypatch.setattr(retriever, "retrieve", lambda *_args, **_kwargs: copy.deepcopy(ranked))
+    prepare = getattr(structured, "prepare_reviewed_ranked_training_context_" + version)
+    prepared = prepare(*args, **options)
+    provenance = prepared["selection_provenance"]
+    records = provenance["selected_endpoint_refs"] if version == "v3" else provenance["query_identity_bindings"]
+    record, = records
+    assert record["endpoint_refs"] == refs
+    assert record["ranking_weights"] == weights
+    assert len(prepared["context_inputs"]["retrieval_rows"]) == 1
+    assert provenance["decoder_context_admitted"] is False
+
+
+@pytest.mark.parametrize("version", ("v3", "v4"))
 def test_ranked_context_cannot_restore_a_reference_excluded_governing_definition(
         source_bound_ranked_fixture, version):
     args, kwargs, identity = _source_bound_ranked_call(source_bound_ranked_fixture, version)

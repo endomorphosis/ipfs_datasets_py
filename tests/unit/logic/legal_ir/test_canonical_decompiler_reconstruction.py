@@ -321,16 +321,29 @@ def test_foreign_actor_mentions_cannot_satisfy_the_subject(tail: str) -> None:
     _unresolved_association(ir, changed)
 
 
-@pytest.mark.parametrize("changed", (
-    "Subagency must file notice if consent unless flood.",
-    "Agency must profile notice if consent unless flood.",
-    "Agency must file notice if nonconsent unless flood.",
-    "Agency must file notice if consent unless flooding.",
+@pytest.mark.parametrize(("changed", "missing"), (
+    ("Subagency must file notice if consent unless flood.", {"actor": "agency"}),
+    ("Agency must profile notice if consent unless flood.", {"action": "file"}),
+    ("Agency must file notice-board if consent unless flood.", {}),
+    ("Agency must file notices if consent unless flood.", {"object": "notice"}),
+    ("Agency must file notice if nonconsent unless flood.", {"condition": "consent"}),
+    ("Agency must file notice if consent unless flooding.", {"exception": "flood"}),
+    ("Agency must file notice if nonconsent unless flood, after consent.", {}),
 ))
-def test_facet_substrings_do_not_establish_frozen_rule_association(changed: str) -> None:
+def test_facet_substrings_do_not_count_as_standalone_mentions(
+    changed: str, missing: dict[str, str],
+) -> None:
     ir = CanonicalRoundTripIR((CanonicalRule("O", "agency", "file", "notice",
         conditions=("consent",), exceptions=("flood",)),))
-    _unresolved_association(ir, changed)
+    differences = detect_surface_semantic_differences(ir, changed)
+    assert [
+        row["scope"] for row in differences if row["kind"] == "unresolved_rule_association"
+    ] == ["frozen_surface_heuristic"]
+    assert {
+        row["facet"]: row["value"]
+        for row in differences
+        if row["kind"] == "dropped_facet"
+    } == missing
 
 
 def test_condition_and_exception_mentions_cannot_exchange_positions() -> None:

@@ -1438,7 +1438,10 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         "candidate_count": sum(row["status"] == "candidate_only" for row in result_rows),
         "abstention_count": sum(row["status"] == "abstained" for row in result_rows),
         "model_forward_executed": retrieval["model_forward_executed"]})
-    return result, [row.get("retrieved_endpoint_refs", []) for row in retrieval["rows"]]
+    return result, [
+        {"endpoint_refs": row.get("retrieved_endpoint_refs", []), "ranking_weights": row.get("weights", [])}
+        for row in retrieval["rows"]
+    ]
 
 
 def _validate_reviewed_rich_context_candidates(candidate, *args, expected_candidate_sha256, _admission_version="v2", **kwargs):
@@ -1575,7 +1578,8 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
     """Adapt fresh V3 ranking to the existing single-component TRAIN context.
 
     Preserve complete offered rows and exposures. Selected aliases collapse only
-    to their exact source unit, retaining all endpoint references in provenance.
+    to their exact source unit, retaining all endpoint references and their
+    weights in rank order in provenance.
     Queries use the existing split identity; original encoder/query IDs remain
     explicit. The existing context consumer replays source, review, split,
     definition closure and byte bounds before this preparation returns.
@@ -1596,7 +1600,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
     offered = frozen["example_consumer_inputs"]
     _require(type(offered) is dict and len(offered) == 1,
              "existing rich decoder context requires one complete TRAIN admission component")
-    candidate, ranked_refs = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
+    candidate, ranking_evidence = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
         retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v3",
         _allow_complete_component_custody=True)
     _require(candidate["status"] == "candidate_only" and candidate["abstention_count"] == 0
@@ -1621,7 +1625,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
     by_unit = {row["unit_id"]: row for row in rows}
     queries, selections, identities, endpoint_refs = [], [], [], []
     index_sha = reviewed_context_inputs_sha256(rows)
-    for query, ranked, refs in zip(frozen["query_rows"], candidate["rows"], ranked_refs, strict=True):
+    for query, ranked, evidence in zip(frozen["query_rows"], candidate["rows"], ranking_evidence, strict=True):
         _require(ranked["id"] == query["id"] and ranked["split_sample_id"] == query["split_sample_id"]
                  and ranked["source_sha256"] == hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
                  "ranked query source and split identity differ")
@@ -1639,7 +1643,7 @@ def prepare_reviewed_ranked_training_context_v3(retriever, query_rows, preparati
         selections.append({"id": query["split_sample_id"], "source_sha256": ranked["source_sha256"],
             "index_sha256": index_sha, "retrieved_ids": selected})
         identities.append({"query_id": query["id"], "split_sample_id": query["split_sample_id"]})
-        endpoint_refs.append({"query_id": query["id"], "endpoint_refs": refs})
+        endpoint_refs.append({"query_id": query["id"], **evidence})
     _require(len({query["id"] for query in queries}) == len(queries), "distinct query split identities required")
     context = dict(binding=binding, training_rows=rows, split_manifest=manifest, admission_inputs=admission_inputs,
         exposure_records=supplied["exposure_records"], query_rows=queries, retrieval_rows=selections, **source_replay)
@@ -1865,7 +1869,8 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
         retrieval_inputs, example_consumer_inputs):
     """Adapt fresh V4 ranking to complete per-component V3 TRAIN bindings.
 
-    This recipe retains all offered components and full governing definitions.
+    This recipe retains all offered components and full governing definitions,
+    and records endpoint references and weights in rank order in provenance.
     It grants no heldout policy, model, resource or legal authority. The actual
     evaluator must explicitly select the aggregate context profile and replay
     it against the independently frozen heldout component and live policy.
@@ -1877,7 +1882,7 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     pins = _rich_implementation("v4")
     args = tuple(frozen[key] for key in ("preparation", "registry", "policy", "reviews"))
     inputs, offered = frozen["retrieval_inputs"], frozen["example_consumer_inputs"]
-    candidate, ranked_refs = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
+    candidate, ranking_evidence = _build_reviewed_rich_context_candidates(retriever, frozen["query_rows"], *args,
         retrieval_inputs=inputs, example_consumer_inputs=offered, _admission_version="v4",
         _allow_complete_component_custody=True)
     _require(candidate["status"] == "candidate_only" and candidate["abstention_count"] == 0
@@ -1904,7 +1909,7 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     row_map = {(item["admission_id"], row["unit_id"]): row for item in components for row in item["training_rows"]}
     index_sha = bound._guard(_aggregate_training_index(components)).sha256
     queries, selections, provenance = [], [], []
-    for query, ranked, endpoint_refs in zip(frozen["query_rows"], candidate["rows"], ranked_refs, strict=True):
+    for query, ranked, evidence in zip(frozen["query_rows"], candidate["rows"], ranking_evidence, strict=True):
         _require(ranked["id"] == query["id"] and ranked["split_sample_id"] == query["split_sample_id"]
                  and ranked["source_sha256"] == hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
                  "ranked aggregate query identity differs")
@@ -1917,7 +1922,7 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
         queries.append(dict(id=query["split_sample_id"], source_text=query["source_text"]))
         selections.append(dict(id=query["split_sample_id"], source_sha256=ranked["source_sha256"],
             index_sha256=index_sha, retrieved_refs=refs))
-        provenance.append(dict(query_id=query["id"], split_sample_id=query["split_sample_id"], endpoint_refs=endpoint_refs))
+        provenance.append(dict(query_id=query["id"], split_sample_id=query["split_sample_id"], **evidence))
     context = dict(schema=AGGREGATE_CONTEXT_V4_SCHEMA, components=components, split_manifest=manifest,
         query_rows=queries, retrieval_rows=selections)
     payload = _prepare_reviewed_contexts_v4(**context,

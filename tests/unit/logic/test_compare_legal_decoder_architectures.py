@@ -309,8 +309,24 @@ def test_input_validator_rejects_missing_group_commitment_in_current_plan(tmp_pa
 def test_input_validator_rejects_authored_group_order_drift(tmp_path, monkeypatch):
     corpus, sealed, _ = validation_case(tmp_path, monkeypatch, group_plan=True, two_challenge=True)
     corpus["splits"]["challenge"].reverse()
-    with pytest.raises(ValueError, match="group row order differs from frozen plan"):
+    with pytest.raises(ValueError, match="challenge row order differs from frozen plan"):
         validator.validate_inputs(corpus, sealed)
+
+
+@pytest.mark.parametrize("group_plan", [
+    pytest.param(True, id="current-frozen-plan"),
+    pytest.param(False, id="legacy-plan"),
+])
+def test_input_validator_binds_current_frozen_training_order(tmp_path, monkeypatch, group_plan):
+    corpus, sealed, _ = validation_case(tmp_path, monkeypatch, group_plan=group_plan)
+    original = validator.validate_inputs(corpus, sealed)
+    corpus["splits"]["train"].reverse()
+
+    if group_plan:
+        with pytest.raises(ValueError, match="train row order differs from frozen plan"):
+            validator.validate_inputs(corpus, sealed)
+    else:
+        assert validator.validate_inputs(corpus, sealed) == original
 
 
 @pytest.mark.parametrize("mutation,reason", [

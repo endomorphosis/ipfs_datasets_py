@@ -75,10 +75,10 @@ def validate_inputs(corpus, challenge_targets_path):
     plan_rows = {row["id"]: row for row in plan["rows"]}
     require(len(plan_rows) == len(plan["rows"]), "duplicate identities in frozen plan")
     if group_membership_bound:
-        for split in GROUPED_SPLITS:
-            require([row["id"] for row in splits[split]] ==
+        for split, rows in splits.items():
+            require([row["id"] for row in rows] ==
                     [row["id"] for row in plan["rows"] if row["split"] == split],
-                    "authored group row order differs from frozen plan")
+                    f"{split} row order differs from frozen plan")
     all_rows = {}
     source_seen, target_seen, groups = {}, {}, {}
     for split, rows in splits.items():
