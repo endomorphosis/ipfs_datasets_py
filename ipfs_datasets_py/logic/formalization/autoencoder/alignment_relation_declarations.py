@@ -295,15 +295,17 @@ def _reviewed_context_set_sha256(context_set, endpoint_results):
     return admission.norm_content_adjudication_sha256(context_set)
 
 
-def _reviewed_split_names_source_version(document_id):
+def _canonical_reviewed_split_source_version(document_id):
+    """Return a source-version identity for comparison without changing the split."""
+    from multiformats import CID
+
     from ....utils.cid_utils import validate_cid
 
     try:
-        validate_cid(document_id, codecs=("dag-json",))
-    except ValueError:
+        return validate_cid(CID.decode(document_id).encode("base32"), codecs=("dag-json",))
+    except (ValueError, KeyError, IndexError):
         # Older split rows can still use opaque external document locators.
-        return False
-    return True
+        return None
 
 
 def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoint_admissions,
@@ -456,12 +458,13 @@ def _prepare_reviewed_relation_declaration(body, *, expected_body_sha256, endpoi
                 declares_range = span_identity.interval is not None
             # A version reference must bind the endpoint even when the other
             # version was never present in this selected admission roster.
-            if _reviewed_split_names_source_version(split_version):
+            selected_version = _canonical_reviewed_split_source_version(split_version)
+            if selected_version is not None:
                 declared_unit = next(row for row in declaration["units"] if row["unit_id"] == unit["unit_id"])
                 version = declared_unit["source_version"]["record_cid"]
                 occurrence = declared_unit["occurrence"]
-                expected_span = (version, occurrence["start_char"], occurrence["end_char"])
-                _require(split_version == version and (not declares_range or
+                expected_span = (split_version, occurrence["start_char"], occurrence["end_char"])
+                _require(selected_version == version and (not declares_range or
                     splits._example_source_interval(sample) == expected_span),
                     "split source coordinates differ from reviewed endpoint")
             split_jurisdiction = splits._safe_key(sample.jurisdiction)

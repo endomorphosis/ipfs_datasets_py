@@ -78,11 +78,11 @@ body role; this catalog does not execute that parser or validate original JSON.
 The content ID is `sha256:` plus SHA256 of compact sorted Unicode UTF8 JSON of
 `{sha256, bytes, media_type, parser_profile}`, without LF. Equal raw bytes under
 different parser profiles retain distinct content identities. Within one
-catalog construction pass, the bounded existing-record list is searched by
-fixed profile and length, then full exact byte equality. Only that equality
-allows reuse before another raw-body SHA256 call. Conflicting bytes under the
-same complete descriptor are refused. No hash-only equality or lossy text
-normalization is used.
+catalog construction pass, candidates are indexed by fixed profile and byte
+length and compared in insertion order for full exact byte equality. Only
+that equality allows reuse before another raw-body SHA256 call. Conflicting
+bytes under the same complete descriptor are refused. No hash-only equality
+or lossy text normalization is used.
 
 Catalog `records` are sorted by `content_id`. `origins` retain original bank
 order, then join, logical paired-row order and optional receipt. Each origin

@@ -443,13 +443,16 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
     for row in nontraining:
         example = splits.LegalIRSplitExample.from_mapping(row)
         identity = example.source_span_identity
-        version = identity.document_id if identity is not None else example.source_span_key.partition(":")[0]
+        document_id = identity.document_id if identity is not None else example.source_span_key.partition(":")[0]
+        version = document_id
+        if version not in component_spans:
+            version = relations._canonical_reviewed_split_source_version(document_id)
         if version not in component_spans:
             continue
         interval = splits._example_source_interval(example)
         # A document or named excerpt of this version does not establish
         # disjointness. Only a complete interval for the same version can.
-        if interval is None or interval[0] != version:
+        if interval is None or interval[0] != document_id:
             return True
         _, start, end = interval
         if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans[version]):

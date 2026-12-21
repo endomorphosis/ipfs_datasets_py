@@ -554,6 +554,89 @@ def test_validator_failure_is_persisted_on_arm(
     assert arm["validation"]["failure_type"] == "RuntimeError"
 
 
+
+def test_report_counts_observed_validator_wall_time_separately(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wall_seconds = 0.0
+    native_calls = 0
+
+    def clock() -> float:
+        return wall_seconds
+
+    def hammer(*_args: object, **_kwargs: object) -> dict:
+        nonlocal wall_seconds
+        wall_seconds += 1.0
+        return {"status": "unsupported"}
+
+    def lean(*_args: object, **_kwargs: object) -> dict:
+        nonlocal wall_seconds, native_calls
+        native_calls += 1
+        if native_calls == 1:
+            wall_seconds += 2.0
+            return {"status": "unavailable"}
+        wall_seconds += 4.0
+        raise RuntimeError("scripted validator failure")
+
+    monkeypatch.setattr(benchmark, "time", SimpleNamespace(perf_counter=clock))
+    monkeypatch.setattr(benchmark, "hammer_cvc5_equivalence", hammer)
+    monkeypatch.setattr(benchmark, "lean_exact_identity", lean)
+    ir = _case()["gold_ir"]
+    translated = {
+        "status": "success", "l1": ir, "l2": ir,
+        "timing": {"total_seconds": 1.0},
+    }
+    measured_arms = [deepcopy(translated), deepcopy(translated)]
+    for arm in measured_arms:
+        benchmark.attach_validators_safely(
+            arm, case_id="fixture", arm_id="typed_deontic", lean_path="not-invoked",
+        )
+    historical_arm = {
+        **translated,
+        "validation": {"status": "success", "lean": {"elapsed_seconds": 2.0}},
+    }
+    inapplicable_arm = {"status": "success", "l1": ir}
+    receipt = benchmark.attach_validators_safely(
+        inapplicable_arm, case_id="fixture", arm_id="typed_deontic", lean_path="not-invoked",
+    )
+    assert receipt["status"] == "not_applicable"
+    assert native_calls == 2
+
+    cases = [
+        {"arms": {"typed_deontic": arm}}
+        for arm in [*measured_arms, historical_arm, inapplicable_arm]
+    ]
+    report = {
+        "run_id": "fixture", "corpus": {"case_count": 4, "gold_rule_count": 4, "cid": "fixture"},
+        "cases": cases, "summary": benchmark.summarize_cases(cases),
+    }
+    paths = benchmark.write_report(report, tmp_path / "report")
+    saved = json.loads(Path(paths["report_path"]).read_bytes())
+    timing = saved["summary"]["typed_deontic"]["validation_timing"]
+    assert timing == {"observed_wall_seconds": 8.0, "timed_case_count": 2, "attempted_case_count": 3}
+    assert saved["cases"][0]["arms"]["typed_deontic"]["validation"]["timing"]["total_seconds"] == 3.0
+    assert saved["cases"][1]["arms"]["typed_deontic"]["validation"]["timing"]["total_seconds"] == 5.0
+    assert saved["summary"]["typed_deontic"]["mean_total_seconds"] == 1.0
+    assert saved["summary"]["typed_deontic"]["validation_failure_count"] == 1
+    assert saved["summary"]["typed_deontic"]["nonvacuous_exact_identity_count"] == 0
+    markdown = Path(paths["summary_path"]).read_text(encoding="utf-8")
+    assert "Observed validator s" in markdown
+    assert "| 8.000 | 2/3 |" in markdown
+
+
+@pytest.mark.parametrize("wall_seconds", [None, 0.0])
+def test_validation_wall_time_distinguishes_missing_from_measured_zero(
+    wall_seconds: float | None,
+) -> None:
+    validation = {"status": "success", "timing": {"total_seconds": wall_seconds}}
+    cases = [{"arms": {"typed_deontic": {"status": "success", "validation": validation}}}]
+    timing = benchmark.summarize_cases(cases)["typed_deontic"]["validation_timing"]
+
+    assert timing["observed_wall_seconds"] == wall_seconds
+    assert timing["timed_case_count"] == int(wall_seconds is not None)
+    assert timing["attempted_case_count"] == 1
+
+
 def test_validation_rejects_out_of_vocabulary_model_atoms() -> None:
     case = _case()
     candidate = {

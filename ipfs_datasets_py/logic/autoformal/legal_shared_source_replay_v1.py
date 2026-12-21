@@ -130,38 +130,41 @@ def _capture(original_banks, epochs, bounds, *, packet=None, source_request_raw=
 
 def _catalog(banks):
     records, bodies, origins, bank_rows = {}, {}, [], []
+    candidates, origin_ids = {}, set()
     calls = hashed = comparisons = compared = 0
     def add(bank_id, kind, ordinal, raw):
         nonlocal calls, hashed, comparisons, compared
         if raw is None:
             return None
-        profile = PARSER_PROFILES[kind]
+        profile, size = PARSER_PROFILES[kind], len(raw)
+        bucket = candidates.setdefault((profile, size), [])
         content_id = None
         # Only exact raw-byte equality under the same fixed profile and length
         # permits reuse. Python equality's visited CPU bytes are not measured;
         # the recorded byte count is a conservative candidate-length bound.
-        for identity, record in records.items():
-            if record["parser_profile"] == profile and record["bytes"] == len(raw):
-                comparisons += 1
-                compared += len(raw)
-                if bodies[identity] == raw:
-                    content_id = identity
-                    break
+        for identity in bucket:
+            comparisons += 1
+            compared += size
+            if bodies[identity] == raw:
+                content_id = identity
+                break
         if content_id is None:
             digest = _sha(raw)
             calls += 1
-            hashed += len(raw)
-            key = {"sha256": digest, "bytes": len(raw), "media_type": "application/json",
+            hashed += size
+            key = {"sha256": digest, "bytes": size, "media_type": "application/json",
                 "parser_profile": profile}
             content_id = "sha256:" + _sha(_wire(key))
             _need(content_id not in records, "contradictory bytes for one complete content identity")
             records[content_id], bodies[content_id] = {"content_id": content_id, **key}, raw
+            bucket.append(content_id)
         digest = records[content_id]["sha256"]
         origin_key = {"bank_id": bank_id, "kind": kind, "logical_row_ordinal": ordinal}
         origin_id = "sha256:" + _sha(_wire(origin_key))
-        _need(all(row["origin_id"] != origin_id for row in origins), "duplicate or contradictory original origin")
+        _need(origin_id not in origin_ids, "duplicate or contradictory original origin")
+        origin_ids.add(origin_id)
         origins.append({"origin_id": origin_id, **origin_key, "content_id": content_id,
-            "raw_sha256": digest, "raw_bytes": len(raw)})
+            "raw_sha256": digest, "raw_bytes": size})
         return origin_id
     for bank in banks:
         identity = bank["bank_id"]
@@ -185,22 +188,29 @@ def _catalog(banks):
 
 def _schedule(banks, epochs, catalog, bounds):
     by_origin = {row["origin_id"]: row for row in catalog["origins"]}
+    physical_by_bank = {}
+    for bank in banks:
+        by_request = [[] for _ in bank["paired_row_bytes"]]
+        for row in bank["physical_rows"]:
+            by_request[row["request_ordinal"]].append(row["physical_row_ordinal"])
+        physical_by_bank[bank["bank_id"]] = by_request
     requests, expanded = [], 0
     receipt_expanded = physical = 0
     for epoch in epochs:
         for bank, binding in zip(banks, catalog["banks"], strict=True):
+            by_request = physical_by_bank[bank["bank_id"]]
             for ordinal, paired in enumerate(binding["paired_origin_ids"]):
                 receipt = binding["producer_receipt_origin_id"]
                 refs = [binding["join_origin_id"], paired] + ([] if receipt is None else [receipt])
                 expanded += sum(by_origin[ref]["raw_bytes"] for ref in refs)
                 receipt_expanded += 0 if receipt is None else by_origin[receipt]["raw_bytes"]
                 _need(expanded <= bounds["max_expanded_reference_bytes"], "planned expanded reference byte bound exceeded")
-                physical_rows = [row["physical_row_ordinal"] for row in bank["physical_rows"] if row["request_ordinal"] == ordinal]
+                physical_rows = by_request[ordinal]
                 physical += len(physical_rows)
                 requests.append({"epoch_id": epoch["epoch_id"], "bank_id": bank["bank_id"],
                     "request_ordinal": ordinal, "join_origin_id": binding["join_origin_id"],
                     "paired_origin_id": paired, "producer_receipt_origin_id": receipt,
-                    "physical_row_ordinals": physical_rows})
+                    "physical_row_ordinals": physical_rows.copy()})
     forks = []
     for epoch in epochs:
         children = [row["epoch_id"] for row in epochs if row["parent_epoch_id"] == epoch["epoch_id"]]

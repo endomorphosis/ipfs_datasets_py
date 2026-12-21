@@ -1,3 +1,5 @@
+import pytest
+
 from ipfs_datasets_py.logic.deontic import (
     DeonticGraph,
     DeonticGraphBuilder,
@@ -52,6 +54,66 @@ def test_deontic_graph_builder_supports_findings_input():
     assert graph.summary()["total_rules"] == 1
     assert graph.summary()["modalities"]["prohibition"] == 1
     assert "auth_statute" in graph.nodes
+
+
+@pytest.mark.parametrize(
+    ("actor_active", "condition_active", "satisfied", "missing"),
+    [
+        (False, True, ["condition_approved"], ["actor_clerk"]),
+        (True, False, ["actor_clerk"], ["condition_approved"]),
+        (True, True, ["condition_approved", "actor_clerk"], []),
+    ],
+)
+def test_findings_keep_both_actor_and_condition_premises(
+    actor_active, condition_active, satisfied, missing
+):
+    graph = DeonticGraphBuilder().build_from_findings([
+        {
+            "id": "publish_notice",
+            "modality": "obligation",
+            "action": "Publish notice",
+            "actors": [
+                {"id": "actor_clerk", "label": "Designated clerk",
+                 "node_type": "actor", "active": actor_active},
+            ],
+            "conditions": [
+                {"id": "condition_approved", "label": "Publication approved",
+                 "node_type": "condition", "active": condition_active},
+            ],
+        },
+    ])
+
+    restored = DeonticGraph.from_dict(graph.to_dict())
+    assert restored.source_gap_summary()["fully_supported_rule_count"] == int(not missing)
+    assessment, = restored.assess_rules()
+    assert assessment.satisfied_sources == satisfied
+    assert assessment.missing_sources == missing
+    assert restored.rules["publish_notice"].source_ids == ["condition_approved", "actor_clerk"]
+    assert restored.get_node("actor_clerk").node_type.value == "actor"
+    assert restored.get_node("condition_approved").node_type.value == "condition"
+
+
+def test_findings_keep_explicit_sources_without_adding_fallback_premises():
+    graph = DeonticGraphBuilder().build_from_findings([
+        {
+            "id": "archive_notice",
+            "modality": "permission",
+            "action": "Archive notice",
+            "sources": [{"id": "explicit_archive_request", "active": True}],
+            "actors": [{"id": "unused_actor", "node_type": "actor"}],
+            "conditions": ["unused_condition"],
+        },
+        {
+            "id": "retain_record",
+            "action": "Retain record",
+            "conditions": ["condition_exists"],
+        },
+    ])
+
+    assert graph.rules["archive_notice"].source_ids == ["explicit_archive_request"]
+    assert graph.rules["retain_record"].source_ids == ["condition_exists"]
+    assert graph.get_node("unused_actor") is None
+    assert graph.get_node("unused_condition") is None
 
 
 def test_deontic_graph_reports_conflicts_and_source_gaps():

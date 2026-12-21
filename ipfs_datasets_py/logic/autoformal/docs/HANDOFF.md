@@ -1,5 +1,15 @@
 # Current handoff
 
+### Reviewed source boundaries, deontic premises, and replay accounting — 2026-12-21
+
+Reviewed training-mask preparation compares source-version identities across supported CID spellings. Endpoint ranges must still match the admitted occurrence. Held-out governing excerpts continue to exclude their complete reviewed component. Original split records are preserved, and unknown and analogy pairs remain outside the negative mask.
+
+Deontic graph findings retain both condition and actor premises. When explicit sources are present, those sources retain precedence. The fictional regression checks that meeting a condition cannot compensate for an unmet actor premise.
+
+Shared replay indexes candidates by parser profile and byte length and groups physical references by logical request once per construction. Exact raw-byte comparison, ordering, counters, and per-epoch physical references still agree with the earlier result. The round-trip benchmark reports validator dispatch wall time and timed-attempt coverage separately from translation. Unmeasured validator time remains unknown.
+
+The four local software suites passed 247 cases. The replay plan comparison also produced identical output on five synthetic layouts. Genuine Title 10 meaning and governing-edition review remain pending.
+
 ## Carry the typed CLI component through installed Lean
 
 The direct official-source fixture uses both the CLI binding bytes and

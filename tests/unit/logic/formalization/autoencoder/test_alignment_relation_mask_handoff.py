@@ -1113,9 +1113,11 @@ def test_reviewed_v4_train_requires_consistent_declared_split_jurisdiction(
     "structured_exact", "structured_shifted", "structured_named_numeric", "structured_opaque",
     "raw_cid", "structured_raw_cid",
     "external_version", "structured_external_version",
+    "structured_alternate_exact", "structured_alternate_shifted", "structured_alternate_external_version",
 ])
 def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pair_case_v4, mode):
     from dataclasses import replace
+    from multiformats import CID
     from ipfs_datasets_py.logic.autoformal import corpus_source as sources
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
@@ -1130,13 +1132,13 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     version = unit["source_version"]["record_cid"]
     occurrence = unit["occurrence"]
     first, last = occurrence["start_char"], occurrence["end_char"]
-    if mode in ("shifted", "structured_shifted"):
+    if mode in ("shifted", "structured_shifted", "structured_alternate_shifted"):
         first, last = first + 1, last + 1
     elif mode == "different_version":
         version = next(row["source_version"]["record_cid"] for entry in inputs["endpoint_admissions"].values()
                        for row in entry["kwargs"]["preparation_inputs"]["declaration"]["units"]
                        if row["source_version"]["record_cid"] != version)
-    elif mode in ("external_version", "structured_external_version"):
+    elif mode in ("external_version", "structured_external_version", "structured_alternate_external_version"):
         original_version = unit["source_version"]
         source_input = prepared["source_inputs"][unit["unit_id"]]
         view = original_version["extracted_view"]
@@ -1172,7 +1174,11 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
         key = "fixture:external-source-coordinate-id:20:10"
 
     identity = None
-    if mode in ("structured_exact", "structured_shifted", "structured_external_version",
+    if mode.startswith("structured_alternate_"):
+        alternate = CID.decode(version).encode("base58btc")
+        assert alternate != version
+        identity = splits.LegalIRSourceSpanIdentity(alternate, first, last)
+    elif mode in ("structured_exact", "structured_shifted", "structured_external_version",
                 "structured_opaque", "structured_raw_cid"):
         identity = splits.LegalIRSourceSpanIdentity(version, first, last)
     elif mode == "structured_named_numeric":
@@ -1195,7 +1201,8 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
          if row["artifact_id"] == split_id)["artifact_sha256"] = split_pin
     case["observed_artifacts"][split_id] = split_pin
     if mode in ("shifted", "structured_shifted", "different_version", "external_version",
-                "structured_external_version", "reversed_range", "empty_range", "nondecimal_range"):
+                "structured_external_version", "structured_alternate_external_version", "structured_alternate_shifted",
+                "reversed_range", "empty_range", "nondecimal_range"):
         try:
             _refresh_reviewed_pair_ledger(case, "v4")
         except ValueError as exc:
@@ -1225,9 +1232,12 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     "protected_dependency_named_subspan", "train_dependency_named_subspan", "unrelated_named_subspan",
     "protected_dependency_numeric_named_subspan", "train_dependency_numeric_named_subspan",
     "unrelated_numeric_named_subspan", "protected_dependency_malformed_subspan",
+    "protected_dependency_alternate_subspan", "protected_dependency_alternate_numeric_named_subspan",
+    "train_dependency_alternate_numeric_named_subspan",
 ])
 def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, version, enrollment):
     from dataclasses import replace
+    from multiformats import CID
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
     case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
@@ -1252,6 +1262,10 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         source_text = view[start:end]
         assert source_text != definition["source_text"]
         version_cid = declared_definition["source_version"]["record_cid"]
+        if "_alternate_" in enrollment:
+            alternate = CID.decode(version_cid).encode("base58btc")
+            assert alternate != version_cid
+            version_cid = alternate
         if enrollment.endswith("_named_subspan"):
             label = "named-excerpt"
             if enrollment.endswith("_numeric_named_subspan"):

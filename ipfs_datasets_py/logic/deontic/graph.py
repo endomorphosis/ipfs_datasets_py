@@ -411,6 +411,7 @@ class DeonticGraphBuilder:
         *,
         default_modality: DeonticModality = DeonticModality.OBLIGATION,
     ) -> DeonticGraph:
+        """Keep explicit sources or assemble the finding's conditions and actors."""
         rows: List[Dict[str, Any]] = []
         for index, finding in enumerate(findings):
             if not isinstance(finding, dict):
@@ -427,10 +428,10 @@ class DeonticGraphBuilder:
                     or finding.get("action")
                     or "Governed action",
                     "target_type": finding.get("target_type") or DeonticNodeType.ACTION.value,
-                    "sources": finding.get("sources")
-                    or finding.get("conditions")
-                    or finding.get("actors")
-                    or [],
+                    "sources": finding.get("sources") or [
+                        *(finding.get("conditions") or []),
+                        *(finding.get("actors") or []),
+                    ],
                     "authorities": finding.get("authorities") or [],
                     "evidence_ids": finding.get("evidence_ids") or [],
                     "confidence": finding.get("confidence", 0.0),

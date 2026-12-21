@@ -2155,6 +2155,7 @@ def attach_validators(
             "reason": "arm did not produce both L1 and L2",
         }
     safe_request = re.sub(r"[^A-Za-z0-9_.:-]", "_", f"{case_id}:{arm_id}")[:120]
+    started = time.perf_counter()
     arm["validation"] = {
         "status": "success",
         "hammer_cvc5": hammer_cvc5_equivalence(
@@ -2167,6 +2168,7 @@ def attach_validators(
             "Exact canonical rule-set identity only. Unsupported richer "
             "legal semantics are not promoted to proof claims."
         ),
+        "timing": {"total_seconds": round(time.perf_counter() - started, 9)},
     }
     return {"status": "success"}
 
@@ -2305,7 +2307,7 @@ def capability_inventory(
     return inventory
 
 
-def _observed_arm_wall_time(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def _observed_wall_times(records: Sequence[Mapping[str, Any]]) -> list[float]:
     timings: list[float] = []
     for record in records:
         # Unsupported translation can be observed after a real attempt.
@@ -2316,6 +2318,11 @@ def _observed_arm_wall_time(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         elapsed = timing.get("total_seconds") if isinstance(timing, Mapping) else None
         if type(elapsed) in (int, float) and 0 <= elapsed <= sys.float_info.max:
             timings.append(float(elapsed))
+    return timings
+
+
+def _observed_arm_wall_time(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    timings = _observed_wall_times(records)
     count = len(timings)
     return {
         "mean_total_seconds": round(statistics.mean(timings), 9) if count else None,
@@ -2410,6 +2417,14 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
     oracle_reverse_count = sum(record.get("oracle_l1") is True for record in l1_and_l2_covered)
     roundtrip_count = len(l1_and_l2_covered) - oracle_reverse_count
     lean_observations = [_saved_lean_rule_identity(record) for record in successful]
+    validation_attempts = [
+        validation
+        for record in successful
+        if isinstance(validation := record.get("validation"), Mapping)
+        and validation.get("status") in ("success", "failed")
+    ]
+    validator_timings = _observed_wall_times(validation_attempts)
+    validator_seconds = sum(validator_timings)
 
     def values(
         source: Sequence[Mapping[str, Any]],
@@ -2500,6 +2515,14 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         ),
         **_observed_arm_wall_time(records),
         "timing_scope": "arm_reported_wall_time_on_executed_cases",
+        "validation_timing": {
+            "observed_wall_seconds": (
+                round(validator_seconds, 9)
+                if validator_timings and validator_seconds <= sys.float_info.max else None
+            ),
+            "timed_case_count": len(validator_timings),
+            "attempted_case_count": len(validation_attempts),
+        },
         "copy_risk_count": sum(
             bool(record.get("source_copy", {}).get("copy_risk")) for record in successful
         ),
@@ -2572,15 +2595,23 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
         (
             "| Arm | Succeeded | Source L1 coverage | Source L1+L2 coverage | "
             "Oracle reverse coverage | Gold vs L1 | L1 vs L2 | Gold vs L2 | "
-            "Arm-reported s | Timed cases |"
+            "Arm-reported s | Timed cases | Observed validator s | Validator timed/attempted |"
         ),
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     facet_rows = []
     for arm_id, values in summary.items():
         timing_columns = (
             f"{show(values.get('mean_total_seconds'))} | {values.get('timed_case_count', 'n/a')} |"
         )
+        validation_timing = values.get("validation_timing")
+        if validation_timing is None:
+            timing_columns += " n/a | n/a |"
+        else:
+            timing_columns += (
+                f" {show(validation_timing['observed_wall_seconds'])} | "
+                f"{validation_timing['timed_case_count']}/{validation_timing['attempted_case_count']} |"
+            )
         if values.get("roundtrip_supported") is False:
             lines.append(
                 f"| {arm_id} | {values['success_count']}/"
@@ -2640,6 +2671,9 @@ def _summary_markdown(report: Mapping[str, Any]) -> str:
             "- Timing averages observed arm wall times for successful, failed, "
             "and unsupported attempts. The timed case count is the denominator. "
             "Arm timings do not provide a uniform end-to-end resource measurement.",
+            "- Validator seconds sum measured validator dispatches, including failures. "
+            "The timed/attempted count shows coverage of recorded validator attempts. "
+            "This subtotal measures wall time separately from arm timings.",
             "",
         ]
     )
