@@ -27,6 +27,7 @@ ASSESSMENT_SCHEMA = 'legal-corpus-source-application-authority-assessment/v1'
 GROUP_SCHEMA = 'legal-corpus-source-application-group/v1'
 MANIFEST_SCHEMA = 'legal-corpus-source-application-manifest/v1'
 PAGE_SCHEMA = 'legal-corpus-source-application-page/v1'
+_SINGLE_CUTOFF_PRODUCER_SHA256 = "c9bcdc4665cd3b7acbd5b0d3e0d1ebb53747aa04e7c067abc0355bcdac1892a3"
 EFFECT = 'copy_exact_declared_answer_variant_references_only'
 USE_SCOPE = 'candidate_source_context_answers'
 COMPONENTS = ('manifest', 'pages', 'records')
@@ -62,7 +63,7 @@ REPLAY_REQUIRED = _COMMON_REPLAY_REQUIRED | {'alignment_corpus_bytes', 'expected
 _OFFICIAL_REPLAY_REQUIRED = _COMMON_REPLAY_REQUIRED | {'document_inputs', 'expected_document_population_sha256',
     'occurrence_inputs', 'expected_occurrence_population_sha256',
     'pending_interpretations', 'expected_pending_interpretations_sha256'}
-REPLAY_OPTIONAL = {'source_review_limits', 'typed_response_limits', 'limits'}
+REPLAY_OPTIONAL = {'source_review_limits', 'typed_response_limits', 'limits', 'adjudication_at_time_utc'}
 
 
 def _fail(message):
@@ -381,9 +382,27 @@ def _pages(entries, bounds):
     return pages, refs
 
 
+def _current_adjudication_records(checked, replay, evaluation_time, *, stage):
+    from . import legal_graph_review as auth
+
+    retained_time = checked['manifest']['evaluation_time_utc']
+    if auth._time(evaluation_time) < auth._time(retained_time):
+        _fail(f'{stage} cutoff predates retained adjudication')
+    if evaluation_time == retained_time:
+        return checked['records']
+    # Retain the historical signed references. This assessment is only a veto
+    # over claims and selected answers that were already eligible then.
+    current = adjudication.assess_source_adjudications(
+        **dict(replay, adjudication_at_time_utc=evaluation_time))['records']
+    if [row['request_cid'] for row in current] != [row['request_cid'] for row in checked['records']]:
+        _fail('current adjudication population differs from the retained assessment')
+    return current
+
+
 def assess_source_applications(adjudication_report, application_registry, application_policy, application_groups,
         descriptor, *, expected_adjudication_manifest_sha256, expected_application_registry_sha256,
-        expected_application_policy_sha256, expected_application_group_pins, adjudication_replay_inputs, limits=None):
+        expected_application_policy_sha256, expected_application_group_pins, adjudication_replay_inputs,
+        limits=None, application_at_time_utc=None):
     """Revalidate the fixed whole upstream population, then assess genesis activation."""
     bounds = _limits(limits)
     descriptor = _descriptor(descriptor)
@@ -405,8 +424,10 @@ def assess_source_applications(adjudication_report, application_registry, applic
     checked = adjudication.validate_source_adjudications(offered, **replay)
     profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
     producer_pins = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
-    evaluation_time = replay['at_time_utc']
+    adjudication_time = checked['manifest']['evaluation_time_utc']
+    evaluation_time = adjudication_time if application_at_time_utc is None else application_at_time_utc
     evaluation = auth._time(evaluation_time)
+    current_adjudication = _current_adjudication_records(checked, replay, evaluation_time, stage='application')
     variants = {row['record_cid']:row for row in replay['typed_response_report']['answer_variants']}
     source_keys = {key['key_id']: key for key in replay['source_registry']['keys']}
     original_principals, original_dids, original_public_keys = adjudication._original_reviewer_identities(
@@ -429,7 +450,8 @@ def assess_source_applications(adjudication_report, application_registry, applic
             expected_manifest_sha256=dependency['manifest_sha256'], at_time_utc=evaluation_time,
             observed_artifact_sha256s=group['observed_artifact_sha256s'], observed_pins=group['observed_pins'], evidence_artifacts=group['evidence_artifacts'])
         blockers = []
-        if not upstream['authority_prerequisites_satisfied_under_selected_trust']:
+        if (not upstream['authority_prerequisites_satisfied_under_selected_trust']
+                or not current_adjudication[ordinal]['authority_prerequisites_satisfied_under_selected_trust']):
             blockers.append('current_original_and_adjudication_authority_prerequisites_unavailable')
         if adjudication._dependency_evidence_differs(dependency, assessment['evidence_artifact_sha256s']):
             blockers.append('application_dependency_evidence_differs')
@@ -510,7 +532,15 @@ def validate_source_applications(report, *args, **kwargs):
     replay = kwargs.get('adjudication_replay_inputs')
     official = adjudication._uses_official_preparation(replay.get('preparation') if type(replay) is dict else None)
     original_pins = _pins(official=True) if official else _pins()
-    source._equal_components(detached, expected)
+    source_time = replay['at_time_utc']
+    if (replay.get('adjudication_at_time_utc') in (None, source_time)
+            and kwargs.get('application_at_time_utc') in (None, source_time)):
+        adjudication._compare_single_cutoff_collection(detached, expected, {
+            str(Path(__file__).resolve()): _SINGLE_CUTOFF_PRODUCER_SHA256,
+            str(Path(adjudication.__file__).resolve()): adjudication._SINGLE_CUTOFF_PRODUCER_SHA256,
+        })
+    else:
+        source._equal_components(detached, expected)
     current_pins = _pins(official=True) if official else _pins()
     expected_pins = expected['manifest']['producer_pins']
     profile = base._producer_pin_profile(expected_pins)

@@ -225,10 +225,12 @@ digests and reviewer returns authenticate.
   `--selection-sha256`. The fields are
   `expected_typed_response_manifest_sha256`, `at_time_utc`,
   `expected_adjudication_registry_sha256`, `expected_adjudication_policy_sha256`
-  and `expected_adjudication_group_pins`. Select the full canonical
+  and `expected_adjudication_group_pins`, with optional
+  `adjudication_at_time_utc`. Select the full canonical
   typed response manifest hash, including its record CID. The hash
-  and UTC time must match the retained export. Generate a fresh
-  response assessment for a new evaluation time.
+  and `at_time_utc` must match the retained export. A separate
+  `adjudication_at_time_utc` must be at or after that source cutoff.
+  Omit the optional field to use the earlier stage's selected cutoff.
 - Use a new `--output` path for the adjudication assessment. Its
   `assessment_sha256` covers the saved output bytes.
 
@@ -238,6 +240,29 @@ and unauthenticated authority claims retain their assessment and return
 exit status 1. Pending groups may accompany exit status 0. The report
 records authority prerequisites for later application, with original
 contexts, deferred questions and unselected legal meaning preserved.
+
+### Replay the same records as later signatures arrive
+
+At a later adjudication cutoff, the original source assessment supplies the
+signed records and answer variants. Rechecking those claims at the later time
+must find a still-current independent legal/formal pair and a still-current
+original respondent for each selected variant. The selected trust inputs and
+dependency evidence remain pinned.
+
+With `assess-official-source-applications`, keep the adjudication's
+`adjudication_at_time_utc` when one was selected and supply the exact
+adjudication report. Set `application_at_time_utc` to evaluate application
+claims at a later explicit UTC instant. For history replay, use the same
+application cutoff on genesis inputs and `revision_at_time_utc` on a revision
+step, plus its independently pinned evaluation time. The application or
+revision keeps the signed upstream root and can withhold activation when the
+upstream authority has expired or otherwise fails revalidation. An explicitly
+supplied cutoff in a CLI selection must be a UTC timestamp with seconds.
+
+The history validator reopens the exact preceding single-cutoff producer
+profile by regenerating the complete signed lineage, including predecessor IDs.
+New assessments emit current producer pins. Calls from a different checkout
+still require a retained package-relative pin profile.
 
 ## Bounds and regeneration
 
