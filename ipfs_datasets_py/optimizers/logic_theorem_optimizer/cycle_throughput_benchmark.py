@@ -39,7 +39,7 @@ from .legal_ir_family_evaluator import (
     LEGAL_IR_EVALUATION_FAMILIES,
     canonical_legal_ir_evaluation_family,
 )
-from .runtime_telemetry import RUNTIME_PHASES, canonical_runtime_phase
+from .runtime_telemetry import RUNTIME_PHASES, RUNTIME_TELEMETRY_SCHEMA_VERSION, canonical_runtime_phase
 
 
 CYCLE_THROUGHPUT_BASELINE_SCHEMA_VERSION: Final = "legal-ir-modal-autoencoder-cycle-throughput-v1"
@@ -390,6 +390,25 @@ def _runtime_block(summary: Mapping[str, Any]) -> Mapping[str, Any]:
         if isinstance(value, Mapping):
             return value
     return {}
+
+
+def _require_distinct_collector_spans(summaries: Sequence[Mapping[str, Any]]) -> None:
+    """Prevent the same physical telemetry from contributing to another cycle."""
+    seen: set[str] = set()
+    for index, summary in enumerate(summaries):
+        history = _runtime_block(summary)
+        if history.get("schema_version") != RUNTIME_TELEMETRY_SCHEMA_VERSION:
+            continue
+        spans = history.get("spans")
+        if not isinstance(spans, Sequence) or isinstance(spans, (str, bytes, bytearray)):
+            continue  # The phase coverage check owns malformed histories.
+        identities = {
+            span["span_id"] for span in spans
+            if isinstance(span, Mapping) and type(span.get("span_id")) is str and span["span_id"]
+        }
+        if not seen.isdisjoint(identities):
+            raise BaselineEvidenceError(f"summary {index}: collector span_id is reused across summaries")
+        seen.update(identities)
 
 
 def _time_kind(phase: str, span: Optional[Mapping[str, Any]] = None) -> TimeKind:
@@ -1260,6 +1279,7 @@ def build_cycle_throughput_baseline(
                 f"summary {index} does not replay the ordered canonical sample"
             )
 
+    _require_distinct_collector_spans(summaries)
     elapsed_values = [_elapsed(summary) for summary in summaries]
     total_elapsed = sum(elapsed_values)
     sample_count = len(expected) * len(summaries)
@@ -1334,6 +1354,7 @@ def build_matched_cycle_throughput_baseline(
         raise BaselineEvidenceError(
             "matched baseline requires at least one cold and one warm summary"
         )
+    _require_distinct_collector_spans((*cold_summaries, *warm_summaries))
     expected = tuple(expected_sample_ids or _sample_ids(cold_summaries[0]))
     cold = build_cycle_throughput_baseline(
         cold_summaries,

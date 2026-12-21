@@ -934,8 +934,16 @@ def _unrepresented_action_coordination(value: object, actions: Sequence[str]) ->
 
 
 def _named_calendar_atom_key(atom: str) -> str:
-    """Treat the comma before a named date's year as presentation punctuation."""
-    return re.sub(r",\s*(?=\d{4}$)", " ", _readable_atom_key(atom))
+    """Ignore presentation differences in a calendar boundary, preserving its relation."""
+    from .canonical_source_guards import expand_abbreviated_deadline
+
+    surface = expand_abbreviated_deadline(_readable_atom_key(atom))
+    return re.sub(r",\s*(?=\d{4}$)", " ", surface)
+
+
+_NAMED_CALENDAR_KINDS = (
+    "before_date", "after_date", "by_date", "on_date", "on_or_before_date", "on_or_after_date",
+)
 
 
 def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
@@ -950,9 +958,7 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
     kind = item.get("temporal_kind") if isinstance(item, Mapping) else None
     if kind in ("unsupported_named_date", "unsupported_numeric_date"):
         return ""
-    named_date = kind in (
-        "before_date", "after_date", "by_date", "on_date", "on_or_before_date", "on_or_after_date",
-    )
+    named_date = kind in _NAMED_CALENDAR_KINDS
     atom_key = _named_calendar_atom_key if named_date else _readable_atom_key
     key = atom_key(surface)
     if named_date:
@@ -977,6 +983,40 @@ def _temporal_atom(item: object, candidates: Sequence[str]) -> str:
         (atom for atom in candidates if atom.isascii() and atom_key(atom) == key),
         default="",
     )
+
+
+def _without_duplicate_calendar_conditions(
+    data: dict[str, object], temporal_matches: Sequence[tuple[object, str]],
+) -> dict[str, object]:
+    """A leading date observed in both parser slots supplies one boundary."""
+    from .canonical_source_guards import _local_span
+
+    source = data.get("source_text")
+    if not isinstance(source, str):
+        return data
+    support = _local_span(data.get("support_span"), len(source))
+    if support is None:
+        return data
+    fields = data.get("field_spans")
+    subject = _local_span(fields.get("subject"), len(source)) if isinstance(fields, Mapping) else None
+    leading_end = subject[0] if subject and support[0] <= subject[0] < subject[1] <= support[1] else support[0]
+    dates = {}
+    for item, atom in temporal_matches:
+        if not atom or not isinstance(item, Mapping) or item.get("temporal_kind") not in _NAMED_CALENDAR_KINDS:
+            continue
+        span = _local_span(item.get("span"), len(source))
+        if span is not None and span[1] <= leading_end and item.get("raw_text") == source[slice(*span)]:
+            dates[span] = source[slice(*span)]
+    if not dates:
+        return data
+    retained = []
+    for condition in _many_values(data.get("conditions")):
+        if isinstance(condition, Mapping) and condition.get("clause_type") == "when":
+            span = _local_span(condition.get("clause_span"), len(source))
+            if span in dates and condition.get("raw_text") == dates[span]:
+                continue
+        retained.append(condition)
+    return {**data, "conditions": retained}
 
 
 def _has_opaque_minimum_duration(atom: str) -> bool:
@@ -1376,6 +1416,7 @@ def _project_legal_norms(
             )
 
         temporal_atoms = [atom for _, atom in temporal_matches]
+        data = _without_duplicate_calendar_conditions(data, temporal_matches)
         conditions, unmapped_conditions, compound_condition = _project_qualifiers(
             data.get("conditions"), vocabulary.qualifiers,
         )
@@ -1760,14 +1801,14 @@ def _project_source_legal_norms(
         # Explicit partial mode may return a rule after dropping an unmapped
         # facet. Allow a source date only when every remaining rule it governs
         # actually retained the complete qualifier.
-        qualifier = _readable_atom_key(surface.replace(",", " "))
+        qualifier = _named_calendar_atom_key(surface.replace(",", " "))
         matching_rules = []
         for item in projected:
             start, end = scoped_norm_spans.get(item.norm_index, norm_spans[item.norm_index])
             if start < scope[1] and scope[0] < end:
                 matching_rules.append(item.rule)
         return bool(matching_rules) and all(
-            any(_readable_atom_key(atom.replace(",", " ")) == qualifier
+            any(_named_calendar_atom_key(atom.replace(",", " ")) == qualifier
                 for atom in (*rule.conditions, *rule.temporal)) for rule in matching_rules
         )
 

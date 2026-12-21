@@ -54,9 +54,19 @@ _POSTPOSED_EXCLUSIVE_SCOPE_CUE = re.compile(
 )
 _NECESSITY_TAIL = r"\b(?:(?:and|but)\s+)?(?:not\s+)?only\s+then\b"
 _PROVISO_SEPARATOR = r"(?:\s*,\s*|\s+)"
-_CIVIL_MONTH = (
-    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
-    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+_CALENDAR_MONTHS = (
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+)
+_MONTH_ABBREVIATIONS = {month[:3]: month for month in _CALENDAR_MONTHS if len(month) > 3}
+_MONTH_ABBREVIATIONS["sept"] = "september"
+_ABBREVIATED_MONTH = "(?:" + "|".join(_MONTH_ABBREVIATIONS) + ")"
+_CIVIL_MONTH = "(?:" + "|".join(_CALENDAR_MONTHS) + "|" + _ABBREVIATED_MONTH + ")"
+CALENDAR_MONTH_TOKEN = rf"(?:{'|'.join(_CALENDAR_MONTHS)}|{_ABBREVIATED_MONTH}\.?)"
+CALENDAR_BOUND_RELATION = r"(?:on\s+or\s+(?:before|after)|before|after|by|on)"
+_ABBREVIATED_DEADLINE = re.compile(
+    rf"\b(?P<relation>{CALENDAR_BOUND_RELATION}\s+)(?P<month>{_ABBREVIATED_MONTH}\.?)(?=\s+[0-9])",
+    re.IGNORECASE,
 )
 _CIVIL_DAY_YEAR = r"[0-9]{1,2}(?:,\s*|\s+)[0-9]{4}"
 _CIVIL_DATE = rf"(?:[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}|{_CIVIL_MONTH}\.?\s+{_CIVIL_DAY_YEAR})"
@@ -72,6 +82,9 @@ _DOTTED_EFFECTIVE_MONTH = re.compile(
     rf"\b(?:{_EFFECTIVE_SCOPE_HEAD}|effective)\s+(?:the\s+date\s+of\s+)?"
     rf"{_CIVIL_MONTH}\.(?=\s+{_CIVIL_DAY_YEAR}(?!\w))",
     re.IGNORECASE,
+)
+_DOTTED_DEADLINE_MONTH = re.compile(
+    rf"\b{CALENDAR_BOUND_RELATION}\s+{_ABBREVIATED_MONTH}\.(?=\s+[0-9])", re.IGNORECASE,
 )
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:{_EXCLUSIVE_OPERATOR}\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
@@ -288,6 +301,31 @@ def _opaque_quoted_view(source: str) -> str:
 def has_effective_scope(source: str) -> bool:
     """Detect an explicit unquoted applicability cue in the rendered rule."""
     return re.search(rf"\b{_EFFECTIVE_SCOPE_HEAD}\b(?=\s+\S)", _opaque_quoted_view(source), re.I) is not None
+
+
+def full_calendar_month(month: str) -> str:
+    """Return the standard ASCII spelling for an observed calendar month."""
+    spelling = month.lower().removesuffix(".")
+    return _MONTH_ABBREVIATIONS.get(spelling, spelling)
+
+
+def expand_abbreviated_deadline(source: str) -> str:
+    """Normalize the month in an explicit calendar boundary without changing its relation."""
+    return _ABBREVIATED_DEADLINE.sub(
+        lambda match: match["relation"] + full_calendar_month(match["month"]),
+        source,
+    )
+
+
+def abbreviated_deadline_starts(source: object) -> tuple[int, ...]:
+    """Identify the source offsets of unquoted abbreviated calendar bounds."""
+    if not isinstance(source, str) or _ABBREVIATED_DEADLINE.search(source) is None:
+        return ()
+    return tuple(match.start() for match in _ABBREVIATED_DEADLINE.finditer(_opaque_quoted_view(source)))
+
+
+def calendar_month_number(month: str) -> int:
+    return _CALENDAR_MONTHS.index(full_calendar_month(month)) + 1
 
 
 def punctuated_exception_head_spans(source: str) -> tuple[tuple[int, int], ...]:
@@ -1190,6 +1228,13 @@ _DATE_COMMENCEMENT = r"(?:beginning|commencing|starting)(?:\s+(?:on|from))?"
 def effective_date_boundary_view(source: str) -> str:
     """Keep a dotted effective date attached without changing source offsets."""
     return _DOTTED_EFFECTIVE_MONTH.sub(lambda match: match.group()[:-1] + " ", source)
+
+
+def calendar_date_boundary_view(source: str) -> str:
+    """Keep observed calendar boundaries in their sentence without moving offsets."""
+    return _DOTTED_DEADLINE_MONTH.sub(
+        lambda match: match.group()[:-1] + " ", effective_date_boundary_view(source),
+    )
 
 
 _FRONTED_CIVIL_DATE = re.compile(

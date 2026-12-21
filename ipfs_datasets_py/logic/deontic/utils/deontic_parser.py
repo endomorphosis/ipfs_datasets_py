@@ -26,7 +26,11 @@ from ipfs_datasets_py.logic.deontic.ir import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DEADLINE_QUANTITY_PATTERN,
     FRONTED_CASE_SCOPE_UNREPRESENTED,
-    effective_date_boundary_view,
+    CALENDAR_MONTH_TOKEN,
+    calendar_date_boundary_view,
+    calendar_month_number,
+    expand_abbreviated_deadline,
+    full_calendar_month,
     fronted_case_duty_start,
     fronted_temporal_duty,
     DURATION_UNIT as _DURATION_UNIT,
@@ -167,13 +171,10 @@ _ENUM_LABEL_RE = re.compile(r"\(([A-Za-z0-9]+)\)")
 # still has to be followed by its unit. Bare "within this Union" is not a duration.
 _SPELLED_DURATION = rf"(?:{_SPELLED_SMALL})\s+{_DURATION_UNIT}"
 _DIGIT_DURATION = rf"\d+\s+{_DURATION_UNIT}"
-_CALENDAR_MONTH = (
-    r"january|february|march|april|may|june|july|august|september|october|november|december"
-)
 # Capture whole day and year tokens so an unsupported token cannot fall back
 # to an otherwise valid numeric prefix or to an omitted year.
 _NAMED_CALENDAR_DATE = (
-    rf"(?:{_CALENDAR_MONTH})\s+(?P<calendar_day>\d+)"
+    rf"(?P<calendar_month>{CALENDAR_MONTH_TOKEN})\s+(?P<calendar_day>\d+)"
     r"(?:st|nd|rd|th)?(?P<calendar_day_tail>\w*)"
     r"(?:(?:,\s*|\s+)(?P<calendar_year>\d+)(?P<calendar_year_tail>\w*))?"
 )
@@ -1561,7 +1562,7 @@ def _legal_sentence_spans(text: str) -> List[tuple[str, int, int]]:
     view, boundaries = _normalized_legal_source_view(text)
     sentences = []
     start = 0
-    syntax = effective_date_boundary_view(subject_exception_boundary_view(_opaque_quoted_view(view)))
+    syntax = calendar_date_boundary_view(subject_exception_boundary_view(_opaque_quoted_view(view)))
     stops = [match.span() for match in _SENTENCE_SPLIT_RE.finditer(syntax)]
     stops.append((len(view), len(view)))
     for end, next_start in stops:
@@ -7105,12 +7106,11 @@ def _possible_named_date(match: re.Match[str]) -> bool:
     """Reject impossible dates without inventing a year for recurring dates."""
     if not match.group(1).isascii():
         return False
-    month = match.group(1).split()[0].lower()
     # A yearless February 29 can occur. Check it against a leap year.
     try:
         date(
             int(match["calendar_year"] or "2000"),
-            _CALENDAR_MONTH.split("|").index(month) + 1,
+            calendar_month_number(match["calendar_month"]),
             int(match["calendar_day"]),
         )
     except ValueError:
@@ -7151,9 +7151,12 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                     or not _possible_named_date(match)
                 ):
                     kind = "unsupported_named_date"
-                elif kind in ("before_date", "after_date") and raw_text[:2].casefold() == "on":
-                    # The only "on" prefix in either pattern is the inclusive relation.
-                    kind = f"on_or_{kind}"
+                else:
+                    month_end = match.end("calendar_month")
+                    value = full_calendar_month(match["calendar_month"]) + sentence[month_end:value_end].lower()
+                    if kind in ("before_date", "after_date") and raw_text[:2].casefold() == "on":
+                        # The only "on" prefix in either pattern is the inclusive relation.
+                        kind = f"on_or_{kind}"
             # Preserve the deadline relation in every downstream open-vocabulary
             # atom. Normalize only its payload, leaving exact source spans and
             # raw text intact; tabs/newlines must not hide an explicit "after".
@@ -7175,7 +7178,9 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                 display = f"on {display}"
             elif temporal_kind in {"not_later_than", "no_later_than"}:
                 display = f"{temporal_kind.replace('_', ' ')} {display}"
-            if kind in ("on_or_before_date", "on_or_after_date", "unsupported_named_date", "unsupported_numeric_date"):
+            if kind in ("on_or_before_date", "on_or_after_date"):
+                display = expand_abbreviated_deadline(raw_text.lower())
+            elif kind in ("unsupported_named_date", "unsupported_numeric_date"):
                 display = raw_text.lower()
             key = (constraint_type, display, match.start(), match.end())
             if key in seen:

@@ -1,5 +1,13 @@
 # Current handoff
 
+### Abbreviated calendar deadlines and distinct throughput observations
+
+The deontic parser keeps recognized deadline month abbreviations attached to their sentence. Valid dates map to full-name typed calendar boundaries while retaining the exact original source span. Strict and inclusive relations remain distinct, impossible dates stay unsupported, and quoted titles stay literal. Two parser slots for the same exact leading date now project one temporal qualifier. Older records that retain the source must reproduce the date evidence before a proof-ready flag can be reused. The checks preserve independent semicolon-delimited rules.
+
+Throughput baselines now refuse repeated physical collector span IDs across cycle summaries and cold/warm arms. The former path counted one physical inference twice and could report a speedup from the same span. Distinct recorded spans still count separately even when normalized measurements agree.
+
+Local software qualification passed 2,179 codec cases, 347 parser and proof preparation cases, one independently staged bridge case and 152 throughput cases. The old abbreviation behavior, the draft missing date evidence and the prior throughput accounting were reproduced before correction.
+
 ## Bind decoder comparisons, reverse receipts, and proof-feedback exports
 
 The decoder build checker uses the comparison summary's current generation

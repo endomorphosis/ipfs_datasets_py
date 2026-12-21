@@ -16,6 +16,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
     NESTED_MODAL_PREDICATE_UNREPRESENTED,
     _local_span,
+    abbreviated_deadline_starts,
     fronted_case_modal_spans,
     unresolved_duration_spans,
     unresolved_fronted_temporal_modal_spans,
@@ -317,13 +318,14 @@ def duration_blockers(
                 reasons.add(reason)
     modifiers = unresolved_duration_spans(source)
     events = set(within_event_spans(source))
+    calendar_starts = set(abbreviated_deadline_starts(source))
     periods = unresolved_fronted_temporal_modal_spans(source, periods_only=True) if isinstance(source, str) else ()
     if periods is None:
         reasons.add(FRONTED_TEMPORAL_PERIOD_UNREPRESENTED)
     postposed = unresolved_postposed_temporal_period_spans(source, entries)
     if postposed is None:
         reasons.add(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED)
-    if isinstance(source, str) and (modifiers or events or periods or postposed):
+    if isinstance(source, str) and (modifiers or events or calendar_starts or periods or postposed):
         scope = verified_day_count_duty_scope(source, support_span, field_spans) or (0, len(source))
         if postposed and any(start < scope[1] and scope[0] < end for start, end in postposed):
             reasons.add(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED)
@@ -331,18 +333,19 @@ def duration_blockers(
                        if start < scope[1] and scope[0] < end)
         if periods and any(start < scope[1] and scope[0] < end for start, end in periods):
             reasons.add(FRONTED_TEMPORAL_PERIOD_UNREPRESENTED)
-        if events:
-            # The parser owns normalized quantities and excludes deadlines
-            # inside condition and exception clauses. Compare every retained
-            # copy at the exact occurrence, not just the last slot.
+        if events or calendar_starts:
+            # The parser owns normalized timing and clause exclusions.
+            # Compare every retained copy at the exact source occurrence.
             from .utils.deontic_parser import extract_temporal_constraint_details
 
             for detail in extract_temporal_constraint_details(source):
                 start, end = detail["span"]
-                if (start, end) not in events or not (start < scope[1] and scope[0] < end):
+                if not ((start, end) in events or start in calendar_starts) or not (
+                    start < scope[1] and scope[0] < end
+                ):
                     continue
                 current = [t for t in entries if _local_span(t.get("span"), len(source)) == (start, end)]
-                if not current or any(
+                if detail.get("temporal_kind") == "unsupported_named_date" or not current or any(
                     type(t.get(key)) is not type(value) or t.get(key) != value
                     for t in current for key, value in detail.items() if key != "span"
                 ):

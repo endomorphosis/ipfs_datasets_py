@@ -1066,6 +1066,161 @@ def test_named_calendar_deadline_retains_year_through_prose_round_trip(relation,
     assert round_trip.canonical_ir == result.canonical_ir
 
 
+@pytest.mark.parametrize(("relation", "short", "month", "day", "year", "fronted"), [
+    ("before", "Jan.", "january", 1, 2030, False),
+    ("before", "Jan.", "january", 1, 2030, True),
+    ("by", "Feb.", "february", 29, 2028, False),
+    ("on or before", "Sept.", "september", 4, 2030, False),
+    ("after", "Mar", "march", 1, 2030, False),
+])
+def test_abbreviated_deadline_preserves_typed_relation_and_original_span(
+    relation, short, month, day, year, fronted,
+):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CALENDAR_DATE_DECOMPILER_CONFIG
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    def sentence(month_surface):
+        boundary = f"{relation} {month_surface} {day}, {year}"
+        if fronted:
+            return f"{boundary[0].upper()}{boundary[1:]}, Company A shall submit backup report."
+        return f"Company A shall submit backup report {boundary}."
+
+    source = sentence(short)
+    element, = extract_normative_elements(source)
+    assert element["text"] == source.removesuffix(".")
+    detail, = element["temporal_constraint_details"]
+    kind = relation.replace(" ", "_") + "_date"
+    assert detail["temporal_kind"] == kind
+    start, end = detail["span"]
+    assert detail["raw_text"] == source[start:end]
+    assert detail["raw_text"].casefold() == f"{relation} {short.casefold()} {day}, {year}"
+    full_element, = extract_normative_elements(sentence(month))
+    assert LegalNormIR.from_parser_element(element).proof_ready == LegalNormIR.from_parser_element(full_element).proof_ready
+
+    atom = f"{relation.replace(' ', '_')}_{month}_{day}_{year}"
+    vocabulary = _vocabulary(qualifiers=(atom,))
+    compiler = TypedDeonticCanonicalCompiler()
+    abbreviated = compiler.compile(_request(source, vocabulary=vocabulary))
+    spelled = compiler.compile(_request(sentence(month), vocabulary=vocabulary))
+    assert abbreviated.status is OperationStatus.SUCCESS
+    assert abbreviated.canonical_ir == spelled.canonical_ir
+    assert abbreviated.canonical_ir.rules == (
+        CanonicalRule("O", "company_a", "submit", "backup_report", temporal=(atom,)),
+    )
+
+    rendered = SourceWithheldCanonicalDecompiler(profile=CALENDAR_DATE_DECOMPILER_CONFIG["profile"]).decompile(DecompilerRequest(
+        abbreviated.canonical_ir, request_id="abbreviated-deadline",
+        config=CALENDAR_DATE_DECOMPILER_CONFIG,
+    ))
+    assert rendered.status is OperationStatus.SUCCESS
+    assert f"{relation} {month} {day} {year}" in rendered.text.casefold()
+    assert compiler.compile(_request(rendered.text, vocabulary=vocabulary)).canonical_ir == abbreviated.canonical_ir
+
+
+@pytest.mark.parametrize("offered", [
+    "on_or_after_january_1_2030", "before_january_1_2030",
+    "on_or_before_february_1_2030", "on_or_before_january_1_2031",
+])
+def test_abbreviated_deadline_refuses_a_different_boundary(offered):
+    source = "Company A shall submit backup report on or before Jan. 1, 2030."
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=(offered,)))
+    )
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unmapped_temporal" for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("date", "offered"), [
+    ("Feb. 29, 2030", "by_february_29_2030"),
+    ("Jan. 1, 20300", "by_january_1_2030"),
+])
+def test_unrepresentable_abbreviated_deadline_is_not_truncated(date, offered):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+
+    source = f"Company A shall submit backup report by {date}."
+    detail, = extract_temporal_constraint_details(source)
+    assert detail["raw_text"] == f"by {date}"
+    assert detail["temporal_kind"] == "unsupported_named_date"
+    result = TypedDeonticCanonicalCompiler().compile(
+        _request(source, vocabulary=_vocabulary(qualifiers=(offered,)))
+    )
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+
+
+def test_quoted_abbreviated_deadline_remains_a_literal_object():
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    title = '"Before Jan. 1, 2030"'
+    source = f"Company A shall submit {title}."
+    vocabulary = _vocabulary(objects=(title,), qualifiers=())
+    assert not extract_temporal_constraint_details(source)
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "company_a", "submit", title),)
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, request_id="quoted-abbreviated-deadline"),
+    )
+    assert rendered.status is OperationStatus.SUCCESS and title in rendered.text
+
+
+@pytest.mark.parametrize("mutation", ["missing", "changed-direction", "invalid-date"])
+def test_saved_abbreviated_deadline_requires_bound_temporal_evidence(mutation):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = (
+        "The board may retain records by Feb. 29, 2030." if mutation == "invalid-date"
+        else "The agency must post a copy before Jan. 1, 2030."
+    )
+    element, = extract_normative_elements(source)
+    if mutation != "invalid-date":
+        original = LegalNormIR.from_parser_element(element)
+        assert build_deontic_formula_record_from_ir(original)["proof_ready"]
+    if mutation == "missing":
+        element.update(temporal_constraints=[], temporal_constraint_details=[])
+    elif mutation == "changed-direction":
+        detail, = element["temporal_constraint_details"]
+        detail["temporal_kind"] = "after_date"
+    element.update(parser_warnings=[], promotable_to_theorem=True)
+    restored = LegalNormIR.from_parser_element(element)
+    assert not restored.proof_ready
+    record = build_deontic_formula_record_from_ir(restored)
+    assert not record["proof_ready"] and "unrepresented_deadline_attachment" in record["blockers"]
+
+
+def test_abbreviated_deadline_only_applies_to_its_semicolon_delimited_rule():
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    lead = "The board may retain records; "
+    separate = CanonicalRule("P", "board", "retain", "records")
+    vocabulary = _vocabulary(
+        actors=("board", "agency"), actions=("retain", "post"),
+        objects=("records", "a copy"), qualifiers=("before_january_1_2030",),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    valid = compiler.compile(_request(
+        f"{lead}before Jan. 1, 2030, the agency must post a copy.", vocabulary=vocabulary,
+    ))
+    assert valid.status is OperationStatus.SUCCESS and not valid.unsupported_semantics
+    assert valid.canonical_ir.rules == (
+        CanonicalRule("O", "agency", "post", "a copy", temporal=("before_january_1_2030",)),
+        separate,
+    )
+    invalid = f"{lead}the agency must post a copy by Feb. 29, 2030."
+    result = compiler.compile(_request(
+        invalid, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (separate,)
+    norms = [LegalNormIR.from_parser_element(element) for element in extract_normative_elements(invalid)]
+    assert [(norm.actor, norm.proof_ready) for norm in norms] == [("board", True), ("agency", False)]
+
+
 @pytest.mark.parametrize(("relation", "other_relation"), [
     ("before", "after"), ("after", "before"), ("by", "on"), ("on", "by"),
 ])

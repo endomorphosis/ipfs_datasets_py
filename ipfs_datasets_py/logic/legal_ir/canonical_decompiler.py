@@ -54,6 +54,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     _opaque_quoted_view,
     _quoted_mask,
     _unrepresented_actor_coordination,
+    expand_abbreviated_deadline,
     has_effective_scope,
     punctuated_exception_head_spans,
     unresolved_duration_spans,
@@ -486,6 +487,13 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     if not isinstance(rule, CanonicalRule):
         raise CanonicalContractError("rule must be CanonicalRule")
 
+    # Once an abbreviated date is kept in the sentence, it must not hide in
+    # an opaque action or object instead of the typed temporal slot.
+    core = _opaque_quoted_view(" ".join(_readable_atom(getattr(rule, facet)) for facet in ("actor", "action", "object")))
+    if expand_abbreviated_deadline(core) != core:
+        raise _UnsupportedQualifierSurface(
+            "temporal", "opaque_calendar_date", message="named date requires a separate temporal atom",
+        )
     if named_calendar_dates:
         for facet in ("actor", "action", "object"):
             core_atom = _opaque_quoted_view(_readable_atom(getattr(rule, facet))).casefold().replace(" ", "_")

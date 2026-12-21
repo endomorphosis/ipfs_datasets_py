@@ -700,6 +700,54 @@ def test_cycle_cost_refuses_reused_recorded_span_identity(conflict, strict):
         build_matched_cycle_throughput_baseline([cold], [warm], strict=strict)
 
 
+def _single_inference_span_summary(cache_state):
+    import itertools
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.runtime_telemetry import ResourceSnapshot
+
+    summary = _summary(cache_state)
+    resource = summary["runtime_telemetry"]["resources"]["latest"]
+    collector = RuntimeTelemetry(
+        "fictional-cycle-replay", clock=itertools.count().__next__, resource_sample_interval_seconds=0,
+        resource_sampler=lambda **_: ResourceSnapshot(**resource),
+    )
+    span = collector.start_span("leanstral_inference", cycle=1, unit_count=1)
+    collector.finish_span(span)
+    summary["runtime_telemetry"] = collector.to_dict(latest_cycle=1)
+    return summary
+
+
+@pytest.mark.parametrize("matched", [False, True], ids=["one-cache-state", "cold-warm"])
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "diagnostic"])
+def test_cycle_cost_refuses_one_collected_span_in_two_selected_summaries(matched, strict):
+    from copy import deepcopy
+
+    warm = _single_inference_span_summary("warm")
+    copied = deepcopy(warm)
+    if matched:
+        copied["benchmark_cache_state"] = "cold"
+        copied["latest_cycle_seconds"] = 500.0
+    with pytest.raises(BaselineEvidenceError, match="collector span_id is reused across summaries"):
+        if matched:
+            build_matched_cycle_throughput_baseline([copied], [warm], strict=strict)
+        else:
+            build_cycle_throughput_baseline([warm, copied], cache_state="warm", strict=strict)
+
+
+def test_distinct_collector_spans_can_have_the_same_normalized_cycle_evidence():
+    first = _single_inference_span_summary("warm")
+    second = _single_inference_span_summary("warm")
+    first_span, = first["runtime_telemetry"]["spans"]
+    second_span, = second["runtime_telemetry"]["spans"]
+    assert first_span["span_id"] != second_span["span_id"]
+    baseline = build_cycle_throughput_baseline([first, second], cache_state="warm")
+    observed = baseline.to_dict()
+    assert len(observed["source_evidence_digests"]) == 2
+    assert len(set(observed["source_evidence_digests"])) == 1
+    assert observed["measurements"]["cycle"]["sample_count"] == 6
+    assert observed["measurements"]["lanes"]["leanstral"]["inference_seconds"] == 2.0
+
+
 @pytest.mark.parametrize("runtime_key", ["runtime_telemetry", "latest_runtime_phase_telemetry"])
 @pytest.mark.parametrize("damage", [
     "omitted", "dropped", "invalid-string", "invalid-bool", "invalid-negative",
