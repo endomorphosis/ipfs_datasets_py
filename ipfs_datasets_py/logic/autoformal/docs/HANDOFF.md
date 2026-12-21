@@ -1,5 +1,19 @@
 # Current handoff
 
+### Validate additional success rates in proof-feedback ablation
+
+Feedback trials check measured symbolic-validity, proof and reconstruction
+rates against their zero-to-one domain, including the standard flattened
+family metrics. The check covers declared family observations before
+normalization and the rates retained in saved reports. Impossible
+measurements make the trial ineligible. Explicitly missing observations
+keep the existing evidence rules.
+
+The same 14 additional fixture cases reproduced the acceptance or missing
+guard on the published reconstruction-validation base. The local ablation
+and trainer suites passed together after the correction. These checks
+cover feedback scoring and replay on authored fixtures.
+
 ### Complete graph custody with the existing source readback
 
 A source-bound graph can reopen the same verified source and signature roster after projection and its observer. Current trust and independent graph admission still run. Unsupported plans or changed providers take the full replay path. A failure of the selected readback refuses the graph. Two prior binding producer identities retain full replay.

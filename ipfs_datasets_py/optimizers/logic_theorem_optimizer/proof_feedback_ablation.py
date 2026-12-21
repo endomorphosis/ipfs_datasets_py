@@ -36,6 +36,7 @@ from .modal_autoencoder import (
     AutoencoderEvaluation,
     ModalAutoencoderTrainingState,
     LEGAL_IR_VIEW_FAMILIES,
+    LEGAL_IR_VIEW_FAMILY_METRIC_NAMES,
     _legal_ir_view_family_name,
     build_trusted_hammer_leanstral_feature_bus,
     legal_ir_view_family_metric_block,
@@ -83,8 +84,19 @@ _SOURCE_COPY_FAMILY_SUPPORT_MISMATCH: Final = "source_copy_family_support_mismat
 _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH: Final = "symbolic_validity_family_support_mismatch"
 _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH: Final = "reconstruction_family_support_mismatch"
 _INVALID_RECONSTRUCTION_GUARD: Final = "reconstruction_guardrail_evidence_invalid"
+_INVALID_SUCCESS_RATE_GUARD: Final = "success_rate_guardrail_evidence_invalid"
 _RECONSTRUCTION_RATE: Final = "reconstruction_success_rate"
 _RECONSTRUCTION_LOSS: Final = "reconstruction_loss"
+_ADDITIONAL_SUCCESS_RATES: Final = frozenset({
+    "hammer_proof_success_rate",
+    "hammer_reconstruction_success_rate",
+    "hammer_trusted_success_rate",
+    "round_trip_reconstruction_success_rate",
+    "symbolic_validity_success_rate",
+    *(f"legal_ir_view_family_{family}_{name}"
+      for family in LEGAL_IR_VIEW_FAMILIES
+      for name in LEGAL_IR_VIEW_FAMILY_METRIC_NAMES if name.endswith("_success_rate")),
+})
 
 _PRIMARY_METRIC_CANDIDATES: Final = (
     "legal_ir_view_cross_entropy_loss",
@@ -702,6 +714,7 @@ def _summarize_trial(
             {
                 "heldout_metric_regression",
                 _INVALID_RECONSTRUCTION_GUARD,
+                _INVALID_SUCCESS_RATE_GUARD,
                 _COMPILER_FAMILY_SUPPORT_MISMATCH,
                 _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH,
             }.intersection(reasons)
@@ -1048,17 +1061,28 @@ def _invalid_reconstruction_metrics(metrics: Mapping[str, Any]) -> bool:
     return False
 
 
-def _invalid_family_reconstruction_rates(families: Any) -> bool:
+def _invalid_success_rates(metrics: Mapping[str, Any]) -> bool:
+    for name in _ADDITIONAL_SUCCESS_RATES.intersection(metrics):
+        value = metrics[name]
+        if value is not None and (type(value) not in (int, float) or not 0.0 <= value <= 1.0):
+            return True
+    return False
+
+
+def _invalid_family_rates(
+    families: Any, names: Iterable[str], invalid: Callable[[Mapping[str, Any]], bool],
+) -> bool:
     if not isinstance(families, Mapping):
         return False
     for family, row in families.items():
         if _legal_ir_view_family_name(str(family)) not in LEGAL_IR_VIEW_FAMILIES or not isinstance(row, Mapping):
             continue
         observed = row.get("observed_metrics")
-        if isinstance(observed, Sequence) and not isinstance(observed, (str, bytes, bytearray)):
-            if _RECONSTRUCTION_RATE not in observed:
-                continue
-        if _invalid_reconstruction_metrics({_RECONSTRUCTION_RATE: row.get(_RECONSTRUCTION_RATE)}):
+        declared = (
+            observed if isinstance(observed, Sequence) and not isinstance(observed, (str, bytes, bytearray))
+            else row
+        )
+        if invalid({name: row[name] for name in names if name in row and name in declared}):
             return True
     return False
 
@@ -1068,11 +1092,14 @@ def _flatten_metrics(payload: Mapping[str, Any]) -> dict[str, float]:
     families = payload.get("view_family_metrics")
     if not isinstance(families, Mapping):
         families = payload.get("legal_ir_view_family_metrics")
-    invalid_reconstruction = _invalid_family_reconstruction_rates(families)
+    # Check raw observations before family normalization can floor a negative rate.
+    invalid_reconstruction = _invalid_family_rates(families, (_RECONSTRUCTION_RATE,), _invalid_reconstruction_metrics)
+    invalid_rate = _invalid_family_rates(families, _ADDITIONAL_SUCCESS_RATES, _invalid_success_rates)
     for group in (payload, payload.get("legal_ir_losses"), payload.get("flat_metrics")):
         if not isinstance(group, Mapping):
             continue
         invalid_reconstruction |= _invalid_reconstruction_metrics(group)
+        invalid_rate |= _invalid_success_rates(group)
         for key, value in group.items():
             if type(value) not in (int, float) or not math.isfinite(value):
                 continue
@@ -1082,6 +1109,8 @@ def _flatten_metrics(payload: Mapping[str, Any]) -> dict[str, float]:
             flattened[name] = float(value)
     if invalid_reconstruction:
         flattened[_INVALID_RECONSTRUCTION_GUARD] = 1.0
+    if invalid_rate:
+        flattened[_INVALID_SUCCESS_RATE_GUARD] = 1.0
     return flattened
 
 
@@ -1271,11 +1300,18 @@ def _block_reasons(
         reasons.append("reconstruction_guardrail_evidence_missing")
     if any(
         _invalid_reconstruction_metrics(row.holdout_metrics)
-        or _invalid_family_reconstruction_rates(row.view_family_metrics)
+        or _invalid_family_rates(row.view_family_metrics, (_RECONSTRUCTION_RATE,), _invalid_reconstruction_metrics)
         or row.holdout_metrics.get(_INVALID_RECONSTRUCTION_GUARD, 0.0) != 0.0
         for row in results
     ):
         reasons.append(_INVALID_RECONSTRUCTION_GUARD)
+    if any(
+        _invalid_success_rates(row.holdout_metrics)
+        or _invalid_family_rates(row.view_family_metrics, _ADDITIONAL_SUCCESS_RATES, _invalid_success_rates)
+        or row.holdout_metrics.get(_INVALID_SUCCESS_RATE_GUARD, 0.0) != 0.0
+        for row in results
+    ):
+        reasons.append(_INVALID_SUCCESS_RATE_GUARD)
     if conservative_improvement <= 0.0 or conservative_improvement < float(minimum_improvement):
         reasons.append("heldout_benefit_not_demonstrated")
     if any(
