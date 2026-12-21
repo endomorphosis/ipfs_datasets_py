@@ -2515,12 +2515,15 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
 
 
 def summarize_cases(cases: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Score each observed arm on the shared cohort of selected cases."""
     arms: dict[str, list[Mapping[str, Any]]] = {}
     for case in cases:
         for arm_id, record in case.get("arms", {}).items():
             arms.setdefault(str(arm_id), []).append(record)
     result: dict[str, Any] = {}
-    for arm_id, records in sorted(arms.items()):
+    for arm_id, observed in sorted(arms.items()):
+        # Missing observations contribute zero credit and no timing.
+        records = observed + [{} for _ in range(len(cases) - len(observed))]
         if arm_id == "symai_forward":
             successful = [record for record in records if record.get("status") == "success"]
             values = [

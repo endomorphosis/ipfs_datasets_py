@@ -337,6 +337,46 @@ def test_summary_includes_timed_failures_but_not_unavailable_placeholders(
     assert summary[score] == 0.25
 
 
+@pytest.mark.parametrize("arm_id", ["typed_deontic", "symai_forward"])
+def test_arm_summary_keeps_cases_with_no_record_for_that_arm(arm_id: str) -> None:
+    ir = _case()["gold_ir"]
+    comparison = benchmark.compare_semantic_ir(ir, ir)
+    cases = [
+        {"case_id": "success", "arms": {arm_id: {
+            "status": "success",
+            "l1": ir,
+            "l2": ir,
+            "forward_vs_gold": comparison,
+            "cycle_l1_vs_l2": comparison,
+            "end_to_end_vs_gold": comparison,
+            "gold_atom_lexical_recall": 1.0,
+            "timing": {"total_seconds": 2.0},
+        }}},
+        {"case_id": "other-arm-only", "arms": {"other": {"status": "unsupported"}}},
+        {"case_id": "not-invoked", "arms": {}},
+        {"case_id": "failed", "arms": {arm_id: {
+            "status": "failed", "timing": {"total_seconds": 4.0},
+        }}},
+    ]
+    original = deepcopy(cases)
+
+    summary = benchmark.summarize_cases(cases)[arm_id]
+
+    assert summary["case_count"] == len(cases)
+    assert summary["success_count"] == 1
+    assert summary["execution_rate"] == 0.25
+    assert summary["timed_case_count"] == 2
+    assert summary["mean_total_seconds"] == 3.0
+    if arm_id == "symai_forward":
+        assert summary["mean_gold_atom_lexical_recall"] == 0.25
+    else:
+        assert summary["full_roundtrip_coverage_count"] == 1
+        assert summary["full_roundtrip_coverage_rate"] == 0.25
+        assert summary["mean_end_to_end_semantic_score"] == 0.25
+        assert summary["mean_end_to_end_semantic_loss"] == 0.75
+    assert cases == original
+
+
 def test_timing_counts_measured_unsupported_and_zero_without_imputing_unobserved() -> None:
     records = [
         {"status": "unsupported", "timing": {"total_seconds": 2.0}},

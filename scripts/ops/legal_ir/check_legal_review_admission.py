@@ -747,6 +747,7 @@ def _assess_official_source_adjudications(argv):
     counts = report["manifest"]["counts"]
     print(json.dumps({"output": str(args.output.resolve()), "counts": counts,
                       "assessment_sha256": sha256(encoded).hexdigest(),
+                      "adjudication_manifest_sha256": sha256(canonical_dag_json_bytes(report["manifest"])).hexdigest(),
                       "source_replay_sha256": args.source_replay_sha256}))
     claims = sum(len(record["authority_assessment"]["reviews"]) for record in report["records"])
     return int(counts["authenticated_authority_claims"] != claims or any(
@@ -815,6 +816,7 @@ def _assess_official_source_applications(argv):
     counts = report["manifest"]["counts"]
     print(json.dumps({"output": str(args.output.resolve()), "counts": counts,
                       "assessment_sha256": sha256(encoded).hexdigest(),
+                      "application_manifest_sha256": sha256(canonical_dag_json_bytes(report["manifest"])).hexdigest(),
                       "adjudication_report_sha256": args.adjudication_report_sha256}))
     claims = sum(len(record["authority_assessment"]["reviews"]) for record in report["records"])
     return int(counts["authenticated_application_claims"] != claims or any(

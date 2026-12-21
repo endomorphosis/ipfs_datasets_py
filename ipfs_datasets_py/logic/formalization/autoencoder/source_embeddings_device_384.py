@@ -50,18 +50,21 @@ def _device_features(features, torch, device):
 
 class SourceEmbeddingDeviceSession384:
     """One explicitly owned local float32 encoder; close releases its tensors."""
-    def __init__(self, *, snapshot_path=None, optimized=True):
+    def __init__(self, *, snapshot_path=None, optimized=True, expected_device=None):
         if type(optimized) is not bool:
             raise ValueError("optimized must be boolean")
         import torch
-        from sentence_transformers import SentenceTransformer
         if torch.get_num_threads() != 1:
             raise ValueError("caller must reserve CPU and set torch.set_num_threads(1)")
+        self._device = ("cuda:" + str(torch.cuda.current_device())
+                        if optimized and torch.cuda.is_available() else "cpu")
+        if expected_device is not None and self._device != expected_device:
+            raise ValueError("embedding device differs from the bound Legal formula device")
+        from sentence_transformers import SentenceTransformer
+
         self._process, self._torch, self._lock = os.getpid(), torch, threading.RLock()
         self._snapshot, self._manifest = producer._snapshot_assets(
             snapshot_path or producer.DEFAULT_SNAPSHOT_PATH)
-        self._device = ("cuda:" + str(torch.cuda.current_device())
-                        if optimized and torch.cuda.is_available() else "cpu")
         self._optimized = optimized
         with torch.random.fork_rng(devices=[]):
             self._model = SentenceTransformer(str(self._snapshot), local_files_only=True,

@@ -1,5 +1,30 @@
 # Current handoff
 
+### Keep storage, evaluation, and review checkpoints reproducible
+
+The managed storage census carries lexical directory paths from enumeration.
+It still observes root and ancestor metadata at each existing check. On a
+24,160-entry local fixture, seven paired scans had median wall times of
+594 ms before and 411 ms after. Both versions made the same 201,708 path
+metadata calls in the same order and reported identical accounting. The 320
+storage and reservation tests passed. The live read-only rebind on the prior
+code reached its 30-second planning deadline with the ledger intact.
+
+The semantic round-trip benchmark uses the full selected cohort for each
+reported arm. Missing outcomes earn zero coverage or comparison credit.
+Arm wall-time averages still use measured attempts. The 66 offline benchmark
+tests include absent results for both typed LegalIR and the SyMAI arm.
+
+The Hub Legal384 loader keeps its formula head and lazily opened source
+encoder on the originally selected device. If CUDA becomes unavailable or
+the current device changes before lazy loading, the loader refuses before
+opening the source encoder. This was verified with local device controls.
+
+Adjudication and application now print the canonical manifest digest along
+with the report file digest. Use the manifest value in the following signed
+review selection. The Title 10 governing edition and signed independent
+reviews remain pending.
+
 ## Locate the provision named by a sanction
 
 [Resolve the condition attached to a sanction](guides/uscode_source_coordinates.md#resolve-the-condition-attached-to-a-sanction)

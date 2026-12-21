@@ -72,8 +72,13 @@ class DeviceLegalAutoencoder(HubAutoencoder):
         from .source_embeddings_device_384 import SourceEmbeddingDeviceSession384
         self.runtime._check()
         if self._embedding is None:
-            self._embedding = SourceEmbeddingDeviceSession384(snapshot_path=snapshot_path,
-                                                              optimized=self._optimized)
+            formula = self.runtime._session
+            expected_device = (
+                None if formula is None else formula._decoder.inference_implementation["device"]
+            )
+            self._embedding = SourceEmbeddingDeviceSession384(
+                snapshot_path=snapshot_path, optimized=self._optimized, expected_device=expected_device
+            )
         elif snapshot_path is not None and Path(snapshot_path).resolve() != self._embedding._snapshot.resolve():
             raise ValueError("resident Legal encoder requires the same pinned snapshot")
         embedded = self._embedding.infer(texts)

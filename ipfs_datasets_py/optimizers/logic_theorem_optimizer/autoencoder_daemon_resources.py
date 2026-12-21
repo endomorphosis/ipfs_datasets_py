@@ -156,7 +156,7 @@ def _root_identity(path):
     return {"path": str(path), "device": info.st_dev, "inode": info.st_ino}
 
 
-def _inventory_descendant(root, directory, *, lexical_root=None):
+def _inventory_descendant(root, directory, *, lexical_root=None, descendant_paths=None):
     """Validate a discovered directory; only a missing descendant is absent.
 
     Shared roots can contain another process's temporary trees. Their deletion
@@ -171,13 +171,17 @@ def _inventory_descendant(root, directory, *, lexical_root=None):
     info = named.stat()
     if {"path": str(named), "device": info.st_dev, "inode": info.st_ino} != root:
         raise DaemonResourceError("storage root identity changed")
-    named_parts, directory_parts = named.parts, Path(directory).parts
-    if directory_parts[:len(named_parts)] != named_parts:
-        raise DaemonResourceError("inventory descendant is outside its named root")
-    components = directory_parts[len(named_parts):]
-    current = named
-    for component in components:
-        current = current / component
+    if descendant_paths is None:
+        directory = Path(directory)
+        named_parts, directory_parts = named.parts, directory.parts
+        if directory_parts[:len(named_parts)] != named_parts:
+            raise DaemonResourceError("inventory descendant is outside its named root")
+        descendant_paths = []
+        current = named
+        for component in directory_parts[len(named_parts):]:
+            current = current / component
+            descendant_paths.append(current)
+    for current in descendant_paths:
         try:
             info = current.lstat()
         except FileNotFoundError:
@@ -186,7 +190,7 @@ def _inventory_descendant(root, directory, *, lexical_root=None):
             raise DaemonResourceError(f"symlink resource path: {current}")
         if not stat.S_ISDIR(info.st_mode):
             raise DaemonResourceError(f"non-directory resource parent: {current}")
-    return current
+    return directory
 
 
 def _inventory_entry_disappeared(root, path):
@@ -379,18 +383,19 @@ def _inventory(roots, *, strict=False, report_owned_disappearance=False):
     count, total, symlinks, special = 0, 0, 0, 0
     identities = [_root_identity(root) for root in roots]
     native_deadlines._check_resource_operation_deadline()
-    # Cache path spelling only. Every root and ancestor is freshly lstat'ed at
+    # Carry lexical ancestry from scandir. Every root and ancestor is freshly lstat'ed at
     # every previous guard boundary; no identity, size or absence is reused.
     lexical_roots = {
         root["path"]: (named, (*reversed(named.parents), named))
         for root in identities for named in (Path(root["path"]),)
     }
-    pending = [(lexical_roots[root["path"]][0], root) for root in identities]
+    pending = [(lexical_roots[root["path"]][0], root, ()) for root in identities]
     while pending:
         native_deadlines._check_resource_operation_deadline()
-        directory, root = pending.pop()
+        directory, root, descendant_paths = pending.pop()
         directory = (_safe_path(directory, directory=True) if strict
-                     else _inventory_descendant(root, directory, lexical_root=lexical_roots[root["path"]]))
+                     else _inventory_descendant(root, directory, lexical_root=lexical_roots[root["path"]],
+                                                descendant_paths=descendant_paths))
         native_deadlines._check_resource_operation_deadline()
         if directory is None:
             continue
@@ -415,7 +420,9 @@ def _inventory(roots, *, strict=False, report_owned_disappearance=False):
                         symlinks += 1
                         total += info.st_size
                     elif stat.S_ISDIR(info.st_mode):
-                        pending.append((Path(entry.path), root))
+                        child = Path(entry.path)
+                        child_paths = () if strict else (*descendant_paths, child)
+                        pending.append((child, root, child_paths))
                     elif stat.S_ISREG(info.st_mode):
                         total += info.st_size
                     else:

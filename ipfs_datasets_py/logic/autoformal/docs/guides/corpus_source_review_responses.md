@@ -232,7 +232,9 @@ digests and reviewer returns authenticate.
   `adjudication_at_time_utc` must be at or after that source cutoff.
   Omit the optional field to use the earlier stage's selected cutoff.
 - Use a new `--output` path for the adjudication assessment. Its
-  `assessment_sha256` covers the saved output bytes.
+  `assessment_sha256` covers the saved output bytes. Its
+  `adjudication_manifest_sha256` identifies the canonical manifest for the
+  application's `expected_adjudication_manifest_sha256` selection.
 
 The adjudication owner rechecks the complete source assessment and each
 signed adjudication under the selected policy. Rejected declarations
@@ -267,7 +269,10 @@ still require a retained package-relative pin profile.
 ### Assess signed official source history
 
 After `assess-official-source-applications`, save its exact application report
-and reuse its original four replay files with their file hashes. Pass the
+and reuse its original four replay files with their file hashes. The summary's
+`application_manifest_sha256` identifies the canonical manifest for
+`expected_genesis_manifest_sha256`. The `assessment_sha256` identifies the full
+saved application report bytes. Pass the
 application report as `--application-report` with its file SHA-256. Pass
 `--revision-steps` with a separately hashed `encode_parent_replay_value_v1`
 mapping whose only field is `revision_steps`. Include all signed revision

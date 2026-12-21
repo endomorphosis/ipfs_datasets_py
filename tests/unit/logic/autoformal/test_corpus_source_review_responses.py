@@ -2219,6 +2219,99 @@ def official_response_custody_command(custody, data, groups, output):
     return command
 
 
+def test_pending_official_review_cli_emits_manifest_pins_for_the_next_stage(
+        official_v2_pending_typed_data, tmp_path, monkeypatch, capsys):
+    import runpy
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_adjudication as adjudication,
+        corpus_source_application as application,
+        legal_corpus_definition_use_lake_v2 as wire,
+    )
+
+    data = official_v2_pending_typed_data
+    custody = tmp_path / "custody"
+    groups = retain_official_response_custody(custody, data, [])
+    source_replay = tmp_path / "source-replay"
+    response_command = official_response_custody_command(custody, data, groups, source_replay)
+    cli = response_command[1]
+
+    def invoke(argv):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as stopped:
+            runpy.run_path(cli, run_name="__main__")
+        streams = capsys.readouterr()
+        assert stopped.value.code == 0, streams.err
+        return json.loads(streams.out)
+
+    response_summary = invoke([*response_command[1:], "--output-format", "adjudication-source-inputs"])
+    source_raw = source_replay.read_bytes()
+    replay = wire.decode_parent_replay_value_v1(
+        source_raw, expected_payload_sha256=response_summary["output_sha256"],
+    )["source_inputs"]
+
+    def authority_inputs(owner, stage, artifact_field):
+        registry = data["registry"]
+        policy = {**data["policy"], "action": owner.ACTION, "audience": owner.AUDIENCE}
+        unsigned_groups = [{**group, artifact_field: None} for group in replay["source_review_groups"]]
+        pins = [
+            {**pin, artifact_field: None}
+            for pin in helper().group_pins(unsigned_groups)
+        ]
+        return {
+            f"{stage}_registry": registry,
+            f"{stage}_policy": policy,
+            f"{stage}_groups": unsigned_groups,
+        }, {
+            f"expected_{stage}_registry_sha256": sha(canonical(registry)),
+            f"expected_{stage}_policy_sha256": sha(canonical(policy)),
+            f"expected_{stage}_group_pins": pins,
+        }
+
+    def evaluate(stage, documents, selection):
+        output = tmp_path / (stage + "-report")
+        args = [cli, f"assess-official-source-{stage}s", "--output", str(output)]
+        for role, raw in {**documents, "selection": canonical(selection)}.items():
+            path = tmp_path / f"{stage}-{role}"
+            path.write_bytes(raw)
+            args.extend((f"--{role}", str(path), f"--{role}-sha256", sha(raw)))
+        summary = invoke(args)
+        raw = output.read_bytes()
+        assert summary["assessment_sha256"] == sha(raw)
+        return raw, json.loads(raw), summary
+
+    adjudication_inputs, adjudication_pins = authority_inputs(adjudication, "adjudication", "declaration_artifact_id")
+    selection = {**adjudication_pins, **{key: replay[key] for key in (
+        "expected_typed_response_manifest_sha256", "at_time_utc",
+    )}}
+    adjudication_documents = {"source-replay": source_raw,
+                             "adjudication-inputs": wire.encode_parent_replay_value_v1(adjudication_inputs)}
+    adjudicated_raw, adjudicated, adjudication_summary = evaluate("adjudication", adjudication_documents, selection)
+    adjudication_manifest_sha = sha(canonical(adjudicated["manifest"]))
+
+    application_inputs, application_pins = authority_inputs(application, "application", "app_artifact_id")
+    application_inputs["descriptor"] = {
+        "snapshot_id": "fixture:pending-source-snapshot",
+        "use_scope": "candidate_source_context_answers",
+        "generation": 1,
+        "previous_snapshot_manifest_ref": None,
+    }
+    _, applied, application_summary = evaluate(
+        "application",
+        {**adjudication_documents, "adjudication-report": adjudicated_raw,
+         "application-inputs": wire.encode_parent_replay_value_v1(application_inputs)},
+        {**selection, **application_pins, "expected_adjudication_manifest_sha256": adjudication_manifest_sha},
+    )
+    assert adjudication_summary["counts"]["authenticated_authority_claims"] == 0
+    assert application_summary["counts"]["activated_answer_slots"] == 0
+    assert {
+        "adjudication": adjudication_summary.get("adjudication_manifest_sha256"),
+        "application": application_summary.get("application_manifest_sha256"),
+    } == {
+        "adjudication": adjudication_manifest_sha,
+        "application": sha(canonical(applied["manifest"])),
+    }
+
+
 @pytest.mark.parametrize("case", [
     "partial", "pending", "invalid-signature", "missing-observations",
     "changed-evidence", "duplicate-group", "duplicate-response", "escaped-path", "wrong-subject",

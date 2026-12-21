@@ -1,4 +1,5 @@
 """Public loader boundary: immutable selection, integrity and real dispatch."""
+from contextlib import nullcontext
 import hashlib
 import importlib
 import json
@@ -846,6 +847,72 @@ def test_legal_one_shot_closes_its_device_session_on_inference_error(monkeypatch
     with pytest.raises(ValueError, match="inference refused"):
         legal.formalize_with_autoencoder("request", autoencoder=Session())
     assert events == [("infer", ["request"])]
+
+
+@pytest.mark.parametrize(
+    ("head_device", "cuda_available", "current_device", "optimized", "refuse"),
+    [
+        pytest.param("cuda:0", True, 1, True, True, id="current-device-changed"),
+        pytest.param("cuda:0", False, 0, True, True, id="cuda-unavailable-after-open"),
+        pytest.param("cuda:0", True, 0, True, False, id="same-cuda-device"),
+        pytest.param("cpu", False, 0, True, False, id="same-cpu-fallback"),
+        pytest.param("cpu", True, 1, False, False, id="explicit-cpu"),
+        pytest.param(None, True, 1, True, False, id="no-formula-device"),
+    ],
+)
+def test_legal_lazy_encoder_respects_open_formula_device(
+        tmp_path, monkeypatch, head_device, cuda_available, current_device, optimized, refuse):
+    from ipfs_datasets_py.logic.formalization.autoencoder import legal_device_inference_session as device
+    from ipfs_datasets_py.logic.formalization.autoencoder import source_embeddings_device_384 as embedding
+
+    events = []
+
+    class ReachedFictionalTransfer(RuntimeError):
+        pass
+
+    def transfer(destination):
+        events.append(("transfer", destination))
+        raise ReachedFictionalTransfer(destination)
+
+    def assets(_):
+        events.append(("assets",))
+        return tmp_path, ()
+
+    torch = SimpleNamespace(
+        get_num_threads=lambda: 1,
+        set_num_threads=lambda count: None,
+        random=SimpleNamespace(fork_rng=lambda **options: nullcontext()),
+        cuda=SimpleNamespace(
+            is_available=lambda: cuda_available,
+            current_device=lambda: current_device,
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(
+        SentenceTransformer=lambda *args, **kwargs: SimpleNamespace(eval=lambda: None, to=transfer),
+    ))
+    monkeypatch.setattr(device.cpu, "_blas_limits", nullcontext)
+    monkeypatch.setattr(embedding.producer, "_snapshot_assets", assets)
+    monkeypatch.setattr(embedding.producer, "_validate_model", lambda model, torch: None)
+    session = None if head_device is None else SimpleNamespace(_decoder=SimpleNamespace(
+        inference_implementation={"device": head_device},
+    ))
+    monkeypatch.setattr(device, "LegalDeviceInferenceRuntime", lambda runtime, **options: SimpleNamespace(
+        _check=lambda: None, _session=session,
+    ))
+    loaded = hub.HubAutoencoder("legal_ir", object(), {}, None)
+    wrapped = device.DeviceLegalAutoencoder(loaded, optimized=optimized)
+
+    if refuse:
+        with pytest.raises(ValueError, match="embedding device differs from the bound Legal formula device"):
+            wrapped.infer_texts(["Fictional source"])
+        assert events == []
+    else:
+        with pytest.raises(ReachedFictionalTransfer):
+            wrapped.infer_texts(["Fictional source"])
+        expected = f"cuda:{current_device}" if optimized and cuda_available else "cpu"
+        assert events == [("assets",), ("transfer", expected)]
+    assert wrapped._embedding is None
 
 
 @pytest.mark.parametrize("domain", hub.DOMAINS)
