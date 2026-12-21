@@ -3922,7 +3922,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     A matching pattern need not be useful, applicable or equivalent.
     Set compare_query_rankings=True with this profile to compare each
     query's hits with those from using other saved orders in its protected
-    split and eligible candidate set. This measures the association between
+    split and eligible candidate set. Every source exposure group must stay
+    within one protected split. This measures the association between
     references and rankings, without rerunning inference or establishing
     that a change to the input text caused a ranking to change.
     Set query_ranking_tie_bounds=True with compare_query_rankings to also
@@ -4352,10 +4353,15 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if has_judgments or prepare_judgment_template or compare_query_rankings:
         purpose = "evaluation judgment" if has_judgments or prepare_judgment_template else "query ranking control"
         query_bindings = {}
+        split_by_exposure_group = {}
         for qid in order:
             source, inputs = expected_rows[qid][:2] if replay else (query_sources[qid], query_inputs.get(qid, {}))
             need(source is not None and all(key in inputs for key in input_split_fields),
                  f"{purpose} requires a frozen protected source role for every query")
+            group = inputs["source_exposure_group"]
+            split = inputs["source_split"]
+            need(split_by_exposure_group.setdefault(group, split) == split,
+                 f"{purpose} requires one protected split per source exposure group")
             query_bindings[qid] = {"source_sha256": source, **{key: inputs[key] for key in input_split_fields}}
         sample_ids = {binding["split_sample_id"] for binding in query_bindings.values()}
         need(len(sample_ids) == len(query_bindings), f"{purpose} requires unique protected split sample IDs")
@@ -4363,12 +4369,6 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query,
                                          ranked if query_ranking_tie_bounds else None)
     if has_judgments or prepare_judgment_template:
-        split_by_exposure_group = {}
-        for binding in query_bindings.values():
-            group = binding["source_exposure_group"]
-            split = binding["source_split"]
-            need(split_by_exposure_group.setdefault(group, split) == split,
-                 "evaluation judgments require one protected split per source exposure group")
         need(all(_complete_norm_payload_shape(value) for value in bank.values()),
              "evaluation judgments require complete candidate payloads including their source and scope")
     if has_judgments:

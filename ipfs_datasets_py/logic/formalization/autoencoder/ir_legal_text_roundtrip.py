@@ -189,17 +189,36 @@ def _corpus(pin, maximum):
 
 
 
-def _matches_generated_rule(tokens, candidate):
+def _replay_generated_rule(tokens):
     """Replay lexical output without consulting the reference or loading a decoder."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.domain_384_autoencoder import _TOKEN
 
     # The source-v2 sequence limit includes both the beginning and end tokens.
     if not 1 <= len(tokens) <= 1022 or any(_TOKEN.fullmatch(token) is None for token in tokens):
-        return False
+        return None
     try:
-        return _raw(_parse("".join(tokens))) == _raw(candidate)
+        return _parse("".join(tokens))
+    except LegalTextRoundTripError:
+        return None
+
+
+def _matches_generated_rule(tokens, candidate):
+    try:
+        return _raw(_replay_generated_rule(tokens)) == _raw(candidate)
     except LegalTextRoundTripError:
         return False
+
+
+def _accepts_generated_rule(tokens):
+    """Apply the source-v2 producer's Legal rule gate to a terminated tape."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_formula_codec import _rule
+
+    parsed = _replay_generated_rule(tokens)
+    try:
+        _rule(parsed)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return False
+    return True
 
 
 def _ir_agreement(candidate, reference):
@@ -492,8 +511,10 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     when the returned bytes match the source. The built-in renderer is deterministic and has
     no learned prose head. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
-    Completed candidates must match their retained lexical tokens. A selected
-    cohort uses one declared weight digest and ablation. An independently
+    Completed candidates must match their retained lexical tokens and have no
+    producer failure reason. A reported refusal cannot contain an EOS-complete
+    rule accepted by the producer codec. A selected cohort uses one declared
+    weight digest and ablation. An independently
     selected model declaration can be supplied to bind a particular comparison
     arm. These checks bind saved fields and confer no execution authenticity.
     Optional prose recompilation passes only the selected rendered text and a
@@ -638,9 +659,14 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
                 or actual.get("reason") is not None and not _text(actual.get("reason"), 512)):
                 result["reason"] = "invalid_prediction_schema_or_source_provenance"
             elif actual.get("status") == "fail_open_invalid_output" and actual.get("candidate_ir") is None:
-                result.update(outcome="refused", reason="invalid_generation_no_ir")
+                if actual["ended"] and _accepts_generated_rule(actual["generated_tokens"]):
+                    result["reason"] = "generation_disposition_contradicts_saved_evidence"
+                else:
+                    result["reason"] = "invalid_generation_no_ir"
             elif actual.get("status") != "unqualified_candidate" or not actual["ended"] or not _rule_ir(actual.get("candidate_ir")):
                 result["reason"] = "invalid_or_incomplete_single_rule_candidate"
+            elif actual["reason"] is not None:
+                result["reason"] = "generation_disposition_contradicts_saved_evidence"
             elif not _matches_generated_rule(actual["generated_tokens"], actual["candidate_ir"]):
                 result["reason"] = "generated_tokens_do_not_bind_candidate_ir"
             else:
@@ -697,7 +723,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
             "text_only_exact": sum(not row["exact_ir"] and row["rendering"]["exact_original_utf8"] is True for row in results),
             "neither_exact": sum(not row["exact_ir"] and row["rendering"]["exact_original_utf8"] is not True for row in results)}
     provenance_ok = not (mixed_declarations or declaration_mismatch) and not any(row["reason"] in (
-        "invalid_prediction_schema_or_source_provenance", "generated_tokens_do_not_bind_candidate_ir")
+        "invalid_prediction_schema_or_source_provenance", "generated_tokens_do_not_bind_candidate_ir",
+        "generation_disposition_contradicts_saved_evidence")
         for row in results)
     edits = {}
     for name in ("character_edit", "whitespace_token_edit"):

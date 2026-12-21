@@ -191,8 +191,9 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
     identity = example.source_span_identity
     if identity is not None:
         version = identity.document_id
+        interval = identity.interval
         if version in admitted_versions:
-            return version == occurrence[0] and (identity.interval is None or identity.interval == occurrence)
+            return version == occurrence[0] and (interval is None or interval == occurrence)
     else:
         version, separator, suffix = example.source_span_key.partition(":")
         if version in admitted_versions:
@@ -206,13 +207,18 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
             version = interval[0]
         elif ":" in suffix:
             return True
+    from multiformats import CID
+
     from ipfs_datasets_py.logic.autoformal import corpus_contracts
 
     try:
-        corpus_contracts.require_cid(version, "split source version", codecs=("dag-json",))
-    except corpus_contracts.CorpusContractError:
+        # A source-version CID can have another multibase spelling. Compare
+        # the canonical identity without changing the retained split record.
+        canonical = CID.decode(version).encode("base32")
+        corpus_contracts.require_cid(canonical, "split source version", codecs=("dag-json",))
+    except (ValueError, KeyError, IndexError):
         return True
-    return False
+    return canonical == occurrence[0] and (interval is None or interval[1:] == occurrence[1:])
 
 
 @dataclass(frozen=True, slots=True, init=False)

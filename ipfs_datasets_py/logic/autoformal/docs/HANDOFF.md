@@ -19180,3 +19180,11 @@ passed. The protection covers supplied rows.
 
 The combined local qualification passed 554 tests. Independent statutory
 review and managed CUDA admission remain open.
+
+### Keep reviewed source groups and saved generation evidence bound
+
+The reviewed span consumer compares decodable alternate spellings of a source-version CID with the admitted version and checks any explicit interval. It keeps the original split bytes and preserves opaque grouping labels. The ranking scorer now validates one protected split per source exposure group before running cross-query controls. The ordinary literal ranking report retains its established scope.
+
+The saved source-v2 roundtrip scorer rejects a successful candidate carrying a failure reason and a refusal whose EOS-terminated tape is accepted by the producer codec. The refusal check reuses the lexical replay and the existing LegalIR rule codec. Honest incomplete and invalid outputs continue to contribute zero credit.
+
+The three owning software lanes passed 1,015 distinct local cases. The separate signed fictional mixed graph case compiled four modules and reported five obligations with empty axiom dependencies. Its companion control rejected a change to the selected raw source bytes. Independent Title 10 review remains pending. [Physical proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/18800aec19c9ad8bc9b5dfedb918670cde5ec0ef/experiments/local-native-mixed-reviewed-graph-6d9c8018-v1)

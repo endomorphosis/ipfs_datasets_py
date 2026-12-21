@@ -3998,7 +3998,8 @@ def test_query_ranking_control_weights_queries_equally_and_reports_singletons():
         for producer in rankings.values():
             row = deepcopy(producer["rows"][0])
             row.update(id=name, split_sample_id=name, source_sha256=str(n) * 64,
-                       source_split="validation", query_input_sha256=f"{n:064x}")
+                       source_split="validation", source_exposure_group=f"validation-group-{n}",
+                       query_input_sha256=f"{n:064x}")
             if n == 6:
                 row.update(status="abstained", retrieved_ids=[], retrieved_endpoint_refs=[],
                            eligible_rows=2, excluded_examples=[dict(id="b", reason="source_family")])
@@ -4009,6 +4010,17 @@ def test_query_ranking_control_weights_queries_equally_and_reports_singletons():
     assert control["methods"]["joint"]["1"] == dict(
         original_hits=5, other_hits=6, original_rate=1, mean_other_rate=3 / 5,
         rate_difference=2 / 5, different_prefix_pairs=2)
+
+
+def test_query_ranking_control_refuses_a_source_exposure_group_split_across_cohorts():
+    args = _pattern_queries()
+    for producer in args[1].values():
+        heldout, validation = producer["rows"]
+        assert validation["split_sample_id"] != heldout["split_sample_id"]
+        assert validation["source_sha256"] != heldout["source_sha256"]
+        validation.update(source_split="validation", source_exposure_group=heldout["source_exposure_group"])
+    with pytest.raises(ValueError, match="one protected split per source exposure group"):
+        _compare_pattern_queries(args)
 
 
 @pytest.mark.parametrize("damage", ["source_sha256", "split_sample_id", "missing", "blank", "legacy"])

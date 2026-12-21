@@ -232,7 +232,9 @@ def test_invalid_surface_candidates_are_refused_and_not_rendered(bundle, change)
     elif change == "multiple_rules": row["candidate_ir"]["rules"].append(clone(row["candidate_ir"]["rules"][0]))
     elif change == "invalid_modality": row["candidate_ir"]["rules"][0]["modality"] = "X"
     elif change == "empty_atom": row["candidate_ir"]["rules"][0]["actor"] = ""
-    elif change == "no_ir": row.update(status="fail_open_invalid_output", candidate_ir=None)
+    elif change == "no_ir":
+        row.update(status="fail_open_invalid_output", candidate_ir=None,
+                   generated_tokens=["{"], reason="invalid JSON")
     else: row["status"] = "qualified"
     calls = []
     def renderer(predicted, request_id):
@@ -432,7 +434,8 @@ def test_joint_denominator_keeps_missing_duplicate_and_refused_rows(bundle, fail
     elif failure == "duplicate":
         bundle["report"]["rows"].append(clone(bundle["report"]["rows"][1]))
     elif failure == "invalid_prediction":
-        bundle["report"]["rows"][1].update(status="fail_open_invalid_output", candidate_ir=None)
+        bundle["report"]["rows"][1].update(status="fail_open_invalid_output", candidate_ir=None,
+                                          generated_tokens=["{"], reason="invalid JSON")
 
     def renderer(predicted, request_id):
         if predicted["rules"][0]["actor"] == "clerk":
@@ -2737,6 +2740,54 @@ def test_completed_candidate_must_match_retained_generation_tokens(bundle, damag
     assert result["counts"]["refused"] == 1
     assert result["rows"][0]["reason"] == "generated_tokens_do_not_bind_candidate_ir"
     assert result["prediction_provenance_valid"] is result["valid_evaluation"] is False
+
+
+@pytest.mark.parametrize("disposition", ("refused_valid_eos", "success_with_failure_reason"))
+def test_roundtrip_refuses_contradictory_saved_generation_dispositions(bundle, disposition):
+    offered, authentic = bundle["report"]["rows"]
+    if disposition == "refused_valid_eos":
+        offered.update(status="fail_open_invalid_output", candidate_ir=None)
+    else:
+        offered["reason"] = "reported producer failure"
+    render_calls, inverse_calls = [], []
+
+    def render(candidate, request_id):
+        render_calls.append(candidate)
+        return render_first(candidate, request_id)
+
+    def recompile(text, request_id):
+        inverse_calls.append(text)
+        return _recompiled()
+
+    result = score(bundle, render_canonical=True, renderer=render,
+        recompile_rendered=True, recompiler=recompile)
+    assert render_calls == [authentic["candidate_ir"]]
+    assert inverse_calls == ["The registrar must approve the notice."]
+    assert result["counts"]["attempted"] == 2
+    assert result["counts"]["decoded"] == result["counts"]["exact_ir"] == result["counts"]["refused"] == 1
+    assert result["rows"][0]["reason"] == "generation_disposition_contradicts_saved_evidence"
+    assert result["rows"][0]["recompilation"]["status"] == "unavailable"
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is False
+
+
+@pytest.mark.parametrize("cause", ("no_eos", "invalid_json", "invalid_rule"))
+def test_roundtrip_preserves_honest_source_v2_generation_refusals(bundle, cause):
+    offered = bundle["report"]["rows"][0]
+    offered.update(status="fail_open_invalid_output", candidate_ir=None)
+    if cause == "no_eos":
+        offered["ended"] = False
+    elif cause == "invalid_json":
+        offered.update(generated_tokens=["{"], reason="invalid JSON")
+    else:
+        noncanonical = rule()
+        noncanonical["rules"][0]["conditions"] = ["b", "a"]
+        offered.update(generated_tokens=generated_tokens(noncanonical), reason="noncanonical qualifiers")
+    result = score(bundle)
+    assert result["counts"]["attempted"] == 2
+    assert result["counts"]["decoded"] == result["counts"]["exact_ir"] == result["counts"]["refused"] == 1
+    assert result["rows"][0]["reason"] == "invalid_generation_no_ir"
+    assert result["prediction_provenance_valid"] is result["valid_evaluation"] is True
+    assert result["operational_complete"] is False
 
 
 @pytest.mark.parametrize(("key", "replacement"), [("weights_sha256", "c" * 64), ("weight_ablation", "zero_decoder")])

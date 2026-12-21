@@ -1905,6 +1905,61 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
         assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
+@pytest.mark.parametrize("source_form", ("structured", "legacy_interval"))
+@pytest.mark.parametrize("selection", ("exact", "different_version", "different_interval"))
+def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, source_form, selection):
+    from dataclasses import replace
+
+    from multiformats import CID
+
+    helper, _, case, rows, options = reviewed_public_mixed_consumer_case(operation=operation)
+    helper.assert_signatures_valid(case)
+    row = rows[-1]
+    units = {unit["unit_id"]: unit for unit in case["declaration"]["units"]}
+    unit = units[row["unit_id"]]
+    version = unit["source_version"]["record_cid"]
+    occurrence = unit["occurrence"]
+    start, end = occurrence["start_char"], occurrence["end_char"]
+    if selection == "different_version":
+        version = next(item["source_version"]["record_cid"] for item in units.values()
+                       if item["source_version"]["record_cid"] != version)
+    if selection == "different_interval":
+        start, end = start + 1, end + 1
+    encoded_version = CID.decode(version).encode("base58btc")
+    assert encoded_version != version and CID.decode(encoded_version) == CID.decode(version)
+
+    identity = splits.LegalIRSourceSpanIdentity(encoded_version, start, end)
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    offered = replace(original, examples=tuple(
+        replace(example, source_span_key=identity.legacy_key,
+                source_span_identity=identity if source_form == "structured" else None)
+        if example.sample_id == row["id"] else example
+        for example in original.examples
+    ))
+    assert offered.guard_result().passed
+    manifest = offered.to_dict()
+    options.update(split_manifest=manifest, expected_split_manifest_sha256=digest(manifest))
+    calls = []
+
+    def consume():
+        binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options)
+        receipt = binding.receipt()
+        assert receipt["status"] == "ready"
+        assert receipt["rows"][-1]["occurrence_cid"] == occurrence["record_cid"]
+        assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        return owner.consume_reviewed_source_span_binding_v3(
+            binding, rows, **reviewed_validation_inputs(options), consumer=calls.append)
+
+    if selection == "exact":
+        consume()
+        assert calls == [rows]
+    else:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="split source coordinates differ"):
+            consume()
+        assert calls == []
+
+
 @pytest.mark.parametrize("offset", (0, 1))
 def test_current_signed_v3_training_requires_the_enrolled_dependency_occurrence(current_mixed_source_handoff, offset):
     from dataclasses import replace
