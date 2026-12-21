@@ -773,6 +773,81 @@ def test_hub_cache_request_is_pinned_and_offline_flag_preserved(tmp_path, monkey
     assert loaded.describe()["checkpoint"] == selection
 
 
+@pytest.mark.parametrize("loader", ["hub", "local"])
+def test_legal_checkpoint_prefer_cuda_routes_the_verified_original(tmp_path, monkeypatch, loader):
+    from ipfs_datasets_py.logic.formalization.autoencoder import legal_device_inference_session as device
+
+    checkpoint = tmp_path / "original.json"
+    checkpoint.write_text('{"trained": true}')
+    directory = tmp_path / "release"
+    manifest = hub.build_package("legal_ir", checkpoint, directory, provenance={}, validation={})
+    digest = hashlib.sha256((directory / "manifest.json").read_bytes()).hexdigest()
+    selection = {**descriptor("legal_ir"), "manifest_sha256": digest}
+    marker = object()
+    def instantiate(verified, paths):
+        assert verified == manifest and paths == {"checkpoint.json": directory / "checkpoint.json"}
+        return marker
+    monkeypatch.setattr(hub, "_instantiate", instantiate)
+    def wrap(loaded):
+        assert type(loaded) is hub.HubAutoencoder
+        assert loaded.runtime is marker and loaded.manifest == manifest
+        assert loaded.descriptor == (selection if loader == "hub" else None)
+        return "device_session"
+    monkeypatch.setattr(device, "DeviceLegalAutoencoder", wrap)
+    downloads = []
+    def download(**options):
+        downloads.append(options)
+        return str(directory / options["filename"].rsplit("/", 1)[-1])
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=download))
+    if loader == "hub":
+        from ipfs_datasets_py.logic import legal_ir
+        loaded = legal_ir.open_autoencoder(descriptor=selection, local_files_only=True, prefer_cuda=True)
+        assert len(downloads) == 2
+        assert all(call["revision"] == selection["revision"] and call["local_files_only"] for call in downloads)
+    else:
+        loaded = hub.open_local_autoencoder("legal_ir", directory, manifest_sha256=digest, prefer_cuda=True)
+        assert not downloads
+    assert loaded == "device_session"
+
+
+@pytest.mark.parametrize(("domain", "options", "message"), [
+    ("legal_ir", {"prefer_cuda": 1}, "boolean"),
+    ("legal_ir", {"prefer_cuda": True, "optimized": False}, "optimized Legal"),
+    ("intent_ir", {"prefer_cuda": True}, "optimized Legal"),
+])
+def test_invalid_legal_device_selection_precedes_checkpoint_lookup(monkeypatch, domain, options, message):
+    monkeypatch.setattr(hub, "default_descriptor", lambda _: pytest.fail("unexpected checkpoint lookup"))
+    with pytest.raises(ValueError, match=message):
+        hub.open_autoencoder(domain, **options)
+
+
+def test_legal_one_shot_closes_its_device_session_on_inference_error(monkeypatch):
+    from ipfs_datasets_py.logic.legal_ir import autoencoder as legal
+
+    events = []
+    class Session:
+        domain = "legal_ir"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            events.append(("closed", error[0]))
+
+        def infer_texts(self, texts):
+            events.append(("infer", texts))
+            raise ValueError("inference refused")
+
+    monkeypatch.setattr(legal, "open_autoencoder", lambda **options: Session())
+    with pytest.raises(ValueError, match="inference refused"):
+        legal.formalize_with_autoencoder("request", prefer_cuda=True)
+    assert events == [("infer", ["request"]), ("closed", ValueError)]
+    events.clear()
+    with pytest.raises(ValueError, match="inference refused"):
+        legal.formalize_with_autoencoder("request", autoencoder=Session())
+    assert events == [("infer", ["request"])]
+
+
 @pytest.mark.parametrize("domain", hub.DOMAINS)
 def test_ir_public_entrypoint_dispatches_its_own_domain(domain, monkeypatch):
     calls = []

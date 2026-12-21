@@ -5,7 +5,8 @@ from __future__ import annotations
 def open_autoencoder(*, optimized=True, **options):
     """Load the pinned checkpoint; use optimized=False for original inference.
 
-    Reuse the returned runtime across calls. Cold imports remain offline.
+    Pass prefer_cuda=True to reuse a context-managed session on the caller's
+    current CUDA device when available. Cold imports remain offline.
     """
     if type(optimized) is not bool:
         raise ValueError("optimized must be a boolean")
@@ -20,6 +21,9 @@ def formalize_with_autoencoder(source_text, *, autoencoder=None, **load_options)
     not silently replace the domain's deterministic compiler or invoke an LLM.
     Callers can retain their existing workflow when inference abstains.
     """
+    if autoencoder is None and load_options.get("prefer_cuda") is True:
+        with open_autoencoder(**load_options) as runtime:
+            return runtime.infer_texts([source_text])
     runtime = autoencoder if autoencoder is not None else open_autoencoder(**load_options)
     if runtime.domain != "legal_ir":
         raise ValueError("checkpoint belongs to another IR domain")

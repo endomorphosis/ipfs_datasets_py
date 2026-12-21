@@ -1,5 +1,29 @@
 # Current handoff
 
+### CUDA selection for pinned Legal384 inference
+
+Use `prefer_cuda=True` on the normal LegalIR checkpoint loader or on the
+local pinned-package loader to open the existing context-managed device session.
+Keep the caller's GPU lease and CUDA device selection active for the entire
+session. The formula head and local GTE encoder use CUDA when available, with an
+explicit CPU fallback on hosts without CUDA. The sparse modal core runs on CPU.
+The existing defaults and `optimized=False` retain their prior behavior.
+
+```python
+from ipfs_datasets_py.logic.legal_ir import open_autoencoder
+
+with open_autoencoder(prefer_cuda=True, local_files_only=True) as decoder:
+    result = decoder.infer_texts(texts, snapshot_path=approved_local_gte_snapshot)
+```
+
+Under the existing scheduler and allocator budget, the authored two-row package
+ran both stages on the NVIDIA GB10 with PyTorch 2.13.0+cu130. Both row outcomes
+matched the same checkpoint on CPU and repeated exactly on CUDA. Device
+allocation returned to zero and the lease closed. All 151 local loader and
+session tests passed, including six regression cases that failed before the
+change. The managed decoder still requires its independently selected operator
+binding. This check used an authored checkpoint and the retained GTE snapshot.
+
 ## Preserve the value, unit and spelling of a sanction
 
 [Lean checks on submitted replies](guides/uscode_source_coordinates.md#check-the-effect-of-two-limits-and-recover-the-submitted-text)

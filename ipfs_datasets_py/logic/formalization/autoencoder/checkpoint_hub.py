@@ -145,21 +145,31 @@ def _instantiate(manifest, paths):
     return load_checkpoint(paths[checkpoint].resolve(strict=True), expected_domain=manifest["domain_id"], **kwargs)
 
 
-def _loaded_autoencoder(domain, runtime, manifest, descriptor, *, optimized):
+def _validate_inference_options(domain, *, optimized, prefer_cuda):
+    _require(type(optimized) is bool, "optimized must be a boolean")
+    _require(type(prefer_cuda) is bool, "prefer_cuda must be a boolean")
+    _require(not prefer_cuda or (domain == "legal_ir" and optimized),
+             "prefer_cuda requires optimized Legal inference")
+
+
+def _loaded_autoencoder(domain, runtime, manifest, descriptor, *, optimized, prefer_cuda=False):
     loaded = HubAutoencoder(domain, runtime, manifest, descriptor)
+    if prefer_cuda:
+        from .legal_device_inference_session import DeviceLegalAutoencoder
+        return DeviceLegalAutoencoder(loaded)
     if domain == "legal_ir" and optimized:
         from .legal_inference_session import optimize_autoencoder
         loaded = optimize_autoencoder(loaded)
     return loaded
 
 
-def open_local_autoencoder(domain, directory, *, manifest_sha256, optimized=True):
-    """Load verified weights; Legal inference uses optimizations by default."""
-    _require(type(optimized) is bool, "optimized must be a boolean")
+def open_local_autoencoder(domain, directory, *, manifest_sha256, optimized=True, prefer_cuda=False):
+    """Load verified weights and optionally open the Legal inference device session."""
+    _validate_inference_options(domain, optimized=optimized, prefer_cuda=prefer_cuda)
     manifest = verify_package(directory, domain=domain, manifest_sha256=manifest_sha256)
     paths = {name: Path(directory) / name for name in manifest["files"]}
     return _loaded_autoencoder(domain, _instantiate(manifest, paths), manifest, None,
-                               optimized=optimized)
+                               optimized=optimized, prefer_cuda=prefer_cuda)
 
 
 def default_descriptor(domain):
@@ -169,9 +179,14 @@ def default_descriptor(domain):
 
 
 def open_autoencoder(domain, *, descriptor=None, cache_dir=None, local_files_only=False,
-                     optimized=True):
-    """Load the pinned release; optimized=False opts out of Legal acceleration."""
-    _require(type(optimized) is bool, "optimized must be a boolean")
+                     optimized=True, prefer_cuda=False):
+    """Load the pinned release, with an optional context-managed Legal device session.
+
+    With prefer_cuda=True, the compatible formula head and source encoder use
+    the caller's current CUDA device when available. The sparse core stays on
+    CPU. Hold the device budget and keep device selection stable until close.
+    """
+    _validate_inference_options(domain, optimized=optimized, prefer_cuda=prefer_cuda)
     selection = validate_descriptor(descriptor if descriptor is not None else default_descriptor(domain), domain=domain)
     from huggingface_hub import hf_hub_download
     def fetch(name):
@@ -185,7 +200,7 @@ def open_autoencoder(domain, *, descriptor=None, cache_dir=None, local_files_onl
         _require(len(_read(path, entry["sha256"])) == entry["bytes"], "package byte size mismatch")
         paths[name] = path
     return _loaded_autoencoder(domain, _instantiate(manifest, paths), manifest, selection,
-                               optimized=optimized)
+                               optimized=optimized, prefer_cuda=prefer_cuda)
 
 
 class HubAutoencoder:
