@@ -1,0 +1,455 @@
+import IPFSLogic.ReadingIndex
+import IPFSLogic.USCode.ConditionContent
+
+/- Read the predicate arguments of the relational translation. The
+   projection deliberately forgets packet identities, the spelling of
+   the operator and binder, and punctuation. No clause or formula is
+   available to the decoder once this projection has been made. -/
+set_option autoImplicit false
+set_option backward.match.sparseCases false
+namespace IPFSLogic.USCode.TrailingCondition.Recovery
+open Surface TDFOL
+open Controlled (Guard)
+
+inductive Argument where
+  | bound
+  | named (text : Text)
+  deriving Repr, DecidableEq
+
+inductive Field where
+  | context (phrase : Text)
+  | member (phrase : Text)
+  | action (bearer : Argument) (phrase : Text)
+  | test (bearer : Argument) (phrase : Text)
+  deriving Repr
+
+variable {Γ : List Kind} {h t : Nat}
+
+def argument : Term language Γ .object → Argument
+  | .var _ => .bound
+  | .app f _ => match (show Status.Name _ _ from f) with
+    | .referent s => .named s
+
+def fields {ks : List Kind} (p : Atom ks) (xs : Values (Term language Γ) ks) : List Field :=
+  match p with
+  | .testAt c => [.test (argument (xs _ .here)) c.test]
+  | .covers c => [.action (argument (xs _ .here)) c.stem.actionPhrase]
+  | .ordinary a => match a with
+    | .inClass who => [.member who]
+    | .applicable ctx => [.context ctx]
+    | .acts act => [.action (argument (xs _ .here)) act]
+    | .statusOf .. | .fiscalWording .. => []
+
+def extract {Γ : List Kind} {h t : Nat} : RelationalFO.Formula language Γ h t → List Field
+  | .atom a => match a with
+    | .pred p xs _ _ => fields p xs
+    | .ideal .. | .equal .. | .le .. | .lt .. | .successor .. | .clock ..
+    | .idealFor .. | .accessible .. | .happens .. | .holdsAt .. | .initiates .. | .terminates .. => []
+  | .neg p => extract p
+  | .and p q | .imp p q | .or p q | .iff p q => extract p ++ extract q
+  | .all _ p | .some _ p => extract p
+  | .allWorld p | .exWorld p | .allTime p | .exTime p => extract p
+
+def link : Cue → Guard
+  | .ifTrue | .provided => .condition
+  | .unless => .exception
+  | .onlyIf => .necessary
+
+def placement (v : View) (cue : Cue) : Guard :=
+  match v with
+  | .prerequisite => .necessary
+  | .act _ => if cue == .unless then .exception else .condition
+  | .applicability | .rule _ => link cue
+
+def polarity (v : View) (negative : Bool) : Bool :=
+  match v with
+  | .applicability => negative
+  | .rule _ | .act _ | .prerequisite => false
+
+/-- A consequent test is necessary. A negated test is an exception.
+    These markers are unique in the image of this compiler. -/
+def testOnly : Shape → Bool
+  | .test => true
+  | _ => false
+
+def covered : Shape → Bool
+  | .scope => true
+  | _ => false
+
+def combine (k l : Guard) : Guard :=
+  match k with
+  | .condition => l
+  | _ => k
+
+def direction : Shape → Guard
+  | .neg p => if testOnly p then .exception else direction p
+  | .imp p q => if testOnly q then .necessary else combine (direction p) (direction q)
+  | .meet p q => combine (direction p) (direction q)
+  | .each p | .every p | .witness p => direction p
+  | .test | .action | .scope | .applies | .member | .edge | .other => .condition
+
+def excluded : Shape → Bool
+  | .neg p => covered p || excluded p
+  | .imp p q | .meet p q => excluded p || excluded q
+  | .each p | .every p | .witness p => excluded p
+  | .test | .action | .scope | .applies | .member | .edge | .other => false
+
+def pair (who : Argument) (act premise : Text) : Guard → List Field
+  | .necessary => [.action who act, .test who premise]
+  | .condition | .exception => [.test who premise, .action who act]
+
+structure Profile where
+  view : View
+  link : Guard
+  excludes : Bool
+  ctx : Text
+  universal : Bool
+  who : Text
+  action : Text
+  test : Text
+  deriving Repr, DecidableEq
+
+def profile (c : Clause) (v : View) : Profile :=
+  ⟨v, placement v c.cue, polarity v c.stem.negative, Modal.context c.stem,
+   c.stem.binder.quantifies, c.stem.actor, c.stem.actionPhrase, c.test⟩
+
+def rawBody (c : Clause) (v : View) (x : Term language Γ .object) :=
+  RelationalFO.translate (atActor c v x) 0 0
+
+theorem actor_parts (c : Clause) (v : View) (x : Term language Γ .object) :
+    extract (rawBody c v x) =
+      pair (argument x) c.stem.actionPhrase c.test (placement v c.cue) ∧
+    direction (forgetWords (rawBody c v x)) = placement v c.cue ∧
+    excluded (forgetWords (rawBody c v x)) = polarity v c.stem.negative := by
+  -- Check the three projections together so each branch reduces the translation once.
+  have parts :
+      (extract (rawBody c v x), direction (forgetWords (rawBody c v x)),
+        excluded (forgetWords (rawBody c v x))) =
+      (pair (argument x) c.stem.actionPhrase c.test (placement v c.cue),
+        placement v c.cue, polarity v c.stem.negative) := by
+    unfold rawBody atActor
+    cases v with
+    | act k =>
+      unfold form placement
+      dsimp only
+      cases cue : (c.cue == .unless) <;> cases k <;> rfl
+    | rule k => cases c.cue <;> cases k <;> rfl
+    | prerequisite => rfl
+    | applicability => cases c.cue <;> cases c.stem.negative <;> rfl
+  exact ⟨congrArg Prod.fst parts,congrArg (fun p => p.2.1) parts,congrArg (fun p => p.2.2) parts⟩
+
+theorem not_single {x : Shape} {v : View} (h : readBody x = some v) :
+    testOnly x = false := by
+  cases x <;> first | rfl | cases h
+
+structure Projection where
+  shape : Shape
+  parts : List Field
+  deriving Repr
+
+def project (q : Relational) : Projection := ⟨forgetWords q, extract q⟩
+
+def introFields (p : Profile) : List Field :=
+  let data := fun a => pair a p.action p.test p.link
+  .context p.ctx :: (if p.universal then .member p.who :: data .bound else data (.named p.who))
+
+theorem relational_parts (c : Clause) (v : View) :
+    extract (sortRule c v) = introFields (profile c v) ∧
+    direction (forgetWords (sortRule c v)) = placement v c.cue ∧
+    excluded (forgetWords (sortRule c v)) = polarity v c.stem.negative := by
+  unfold sortRule RelationalFO.sentence statement core introFields profile
+  cases e : c.stem.binder.quantifies with
+  | false =>
+    let x := subjectTerm c.stem
+    have ⟨f,k,l⟩ := actor_parts c v x
+    have a : testOnly (forgetWords (rawBody c v x)) = false := not_single (read_actor c v x)
+    refine ⟨congrArg (List.cons (Field.context (Modal.context c.stem))) f, ?_, l⟩
+    change (if testOnly (forgetWords (rawBody c v x)) then Guard.necessary else
+      combine .condition (direction (forgetWords (rawBody c v x)))) = _
+    rw [a]
+    exact k
+  | true =>
+    let x : Term language [.object] .object := .var .here
+    have ⟨f,k,l⟩ := actor_parts c v x
+    have a : testOnly (forgetWords (rawBody c v x)) = false := not_single (read_actor c v x)
+    refine ⟨congrArg (fun fs : List Field => Field.context (Modal.context c.stem) :: Field.member c.stem.actor :: fs) f, ?_, l⟩
+    change (if testOnly (forgetWords (rawBody c v x)) then Guard.necessary else
+      combine .condition (direction (forgetWords (rawBody c v x)))) = _
+    rw [a]
+    exact k
+
+def combineFields (v : View) (k : Guard) (ex : Bool) (ctx : Text)
+    (members : Option Text) (subject object : Argument) (act premise : Text) : Option Profile :=
+  match members,subject,object with
+  | none,.named a,.named b =>
+    if a = b then some ⟨v,k,ex,ctx,false,a,act,premise⟩ else none
+  | some a,.bound,.bound => some ⟨v,k,ex,ctx,true,a,act,premise⟩
+  | _,_,_ => none
+
+def recoverFields (v : View) (k : Guard) (ex : Bool) (ctx : Text)
+    (members : Option Text) : List Field → Option Profile
+  | [.action a x,.test b y] =>
+    if k == .necessary then combineFields v k ex ctx members a b x y else none
+  | [.test b y,.action a x] =>
+    if k == .necessary then none else combineFields v k ex ctx members a b x y
+  | _ => none
+
+def decodeFields (v : View) (k : Guard) (ex : Bool) : List Field → Option Profile
+  | .context ctx :: .member a :: tail => recoverFields v k ex ctx (some a) tail
+  | .context ctx :: tail => recoverFields v k ex ctx none tail
+  | _ => none
+
+def interpret (p : Projection) : Option Profile := do
+  let v ← readView p.shape
+  decodeFields v (direction p.shape) (excluded p.shape) p.parts
+
+theorem read_fields (p : Profile) :
+    decodeFields p.view p.link p.excludes (introFields p) = some p := by
+  obtain ⟨v,k,e,ctx,u,a,b,t⟩ := p
+  cases u <;> cases k
+  all_goals first | rfl | exact ite_eq_left rfl
+
+theorem recover (c : Clause) (v : View) :
+    interpret (project (sortRule c v)) = some (profile c v) := by
+  obtain ⟨f,k,l⟩ := relational_parts c v
+  unfold interpret project
+  dsimp only
+  rw [read_view,f,k,l]
+  exact read_fields (profile c v)
+
+theorem distinct_content {c d : Clause} {v u : View}
+    (same : project (sortRule c v) = project (sortRule d u)) :
+    profile c v = profile d u := by
+  have a := congrArg interpret same
+  rw [recover,recover] at a
+  exact Option.some.inj a
+
+theorem on_list (c : Clause) (v : View) (h : v ∈ readings c) :
+    placement v c.cue = link c.cue := by
+  unfold readings at h
+  split at h
+  · cases h with
+    | head => rfl
+    | tail _ bad => cases bad
+  · rcases ReadingIndex.joined.mp h with f | g
+    · obtain ⟨k,_,rfl⟩ := ReadingIndex.map_image.mp f
+      rfl
+    · split at g
+      · rename_i e
+        split at g
+        · cases g with
+          | head => cases tag : c.cue <;> first | rfl | rw [tag] at e; cases e
+          | tail _ bad => cases bad
+        · cases g
+      · rename_i e
+        obtain ⟨k,_,rfl⟩ := ReadingIndex.map_image.mp g
+        cases tag : c.cue <;> first | rfl | rw [tag] at e; exact False.elim (e rfl)
+
+theorem contiguous {s : Text} {c : Clause} (h : forward s = some c) :
+    c.stem.interrupted = false := by
+  cases hi : c.stem.interrupted with
+  | false => rfl
+  | true =>
+    have bad : separate c.original = none := by
+      have a : c.original.interrupted = true := hi
+      unfold separate
+      rw [a]
+      rfl
+    have q := (origin h).2.1
+    rw [bad] at q
+    cases q
+
+/-- A finite residue. No field can contain a name or arbitrary text. -/
+structure Style where
+  binder : Modal.Binding
+  op : Modal.Operator
+  negative : Bool
+  comma : Bool
+  provided : Bool
+  deriving Repr, DecidableEq
+
+def style (c : Clause) : Style :=
+  ⟨c.stem.binder,c.stem.op,c.stem.negative,c.comma,c.cue == .provided⟩
+
+def wording (p : Profile) (m : Style) : Text :=
+  let cue : Cue := match p.link with
+    | .condition => if m.provided then .provided else .ifTrue
+    | .exception => .unless
+    | .necessary => .onlyIf
+  let head : Modal.Packet := ⟨[],p.ctx,m.binder,p.who,m.op,m.negative,false,p.action⟩
+  render ⟨head,m.comma,cue,p.test⟩
+
+theorem recover_text {s : Text} {c : Clause} {v : View}
+    (h : forward s = some c) (m : v ∈ readings c) :
+    wording (profile c v) (style c) = s := by
+  refine Eq.trans ?_ (fromText h).1
+  have pc := on_list c v m
+  have u := contiguous h
+  unfold wording profile style
+  rw [pc]
+  unfold Modal.Packet.actionPhrase
+  rw [u]
+  unfold render Clause.original Modal.render
+  dsimp only
+  rw [u]
+  unfold Modal.context
+  cases c.cue <;> rfl
+
+def offered (v : View) : List View → Bool
+  | [] => false
+  | h :: t => if h = v then true else offered v t
+
+theorem offered_iff (v : View) (xs : List View) : offered v xs = true ↔ v ∈ xs := by
+  induction xs with
+  | nil => constructor <;> intro h <;> cases h
+  | cons x xs ih =>
+    rw [offered]
+    split
+    · rename_i h
+      subst x
+      exact ⟨fun _ => List.Mem.head _,fun _ => rfl⟩
+    · rename_i h
+      constructor
+      · intro a
+        exact List.Mem.tail _ (ih.mp a)
+      · intro a
+        cases a with
+        | head => exact False.elim (h rfl)
+        | tail _ m => exact ih.mpr m
+
+/-- Only accept a spelling whose parse offers the requested reading.
+    Compare the extracted roles and cue placement, including the kind of
+    subject. This permits a second spelling of the same profile. -/
+def propose (p : Profile) (m : Style) : Option Clause := do
+  let c ← forward (wording p m)
+  if offered p.view (readings c) = true ∧ profile c p.view = p ∧ style c = m then some c else none
+
+def rebuild (a : Projection) (m : Style) : Option Clause := do
+  let p ← interpret a
+  propose p m
+
+theorem returned {p : Profile} {m : Style} {c : Clause} (h : propose p m = some c) :
+    forward (wording p m) = some c ∧ p.view ∈ readings c ∧
+    profile c p.view = p ∧ style c = m := by
+  unfold propose at h
+  cases hs : forward (wording p m) with
+  | none => rw [hs] at h; cases h
+  | some b =>
+    rw [hs] at h
+    change (if _ then some b else none) = some c at h
+    split at h
+    · rename_i valid
+      cases h
+      exact ⟨rfl,(offered_iff _ _).mp valid.1,valid.2⟩
+    · cases h
+
+theorem reconstruct {s : Text} {c : Clause} {v : View}
+    (h : forward s = some c) (m : v ∈ readings c) :
+    rebuild (project (sortRule c v)) (style c) = some c := by
+  unfold rebuild
+  rw [recover]
+  dsimp only [Option.bind_eq_bind, Option.bind_some]
+  unfold propose
+  rw [recover_text h m,h]
+  exact ite_eq_left ⟨(offered_iff _ _).mpr m,rfl,rfl⟩
+
+theorem exact_recovery {s : Text} {c : Clause} {v : View}
+    (h : forward s = some c) (m : v ∈ readings c) :
+    (rebuild (project (sortRule c v)) (style c)).map
+      (fun b => (render b,sortRule b v)) = some (s,sortRule c v) := by
+  rw [reconstruct h m]
+  exact congrArg (fun t => some (t,sortRule c v)) (fromText h).1
+
+theorem one_source {s t : Text} {c d : Clause} {v u : View}
+    (x : forward s = some c) (y : forward t = some d) (m : v ∈ readings c) (n : u ∈ readings d)
+    (a : project (sortRule c v) = project (sortRule d u)) (b : style c = style d) : s = t := by
+  have h := recover_text x m
+  rw [distinct_content a,b,recover_text y n] at h
+  exact h.symm
+
+/-- Nine binders including the named case, three verbs and three flags.
+    Values outside 0 to 215 are not spelling codes. -/
+def code (m : Style) : Nat :=
+  let b := match m.binder with
+    | .named => 0
+    | .each x => if x then 1 else 2
+    | .every x => if x then 3 else 4
+    | .anyOf x => if x then 5 else 6
+    | .no x => if x then 7 else 8
+  let o := match m.op with
+    | .shall => 0
+    | .must => 1
+    | .may => 2
+  b * 24 + o * 8 + (if m.negative then 4 else 0) +
+    (if m.comma then 2 else 0) + (if m.provided then 1 else 0)
+
+def decodeStyle (n : Nat) : Option Style := do
+  if n ≥ 216 then none else
+  let b ← (Modal.bindings.drop (n / 24)).head?
+  let ops : List Modal.Operator := [.shall,.must,.may]
+  let o ← (ops.drop (n / 8 % 3)).head?
+  return ⟨b,o,n / 4 % 2 == 1,n / 2 % 2 == 1,n % 2 == 1⟩
+
+theorem style_roundtrip (m : Style) :
+    decodeStyle (code m) = some m ∧ code m < 256 := by
+  obtain ⟨b,o,n,p,f⟩ := m
+  cases b with
+  | named => cases o <;> cases n <;> cases p <;> cases f <;> exact ⟨rfl, by decide⟩
+  | each x | every x | anyOf x | no x =>
+    cases x <;> cases o <;> cases n <;> cases p <;> cases f <;> exact ⟨rfl, by decide⟩
+
+/-- A deterministic wording chosen without any extra spelling code.
+    A second parse has to confirm the whole profile. -/
+def preferred (p : Profile) : Style :=
+  let upper := p.ctx.isEmpty
+  let b : Modal.Binding := if p.universal then .each upper else .named
+  match p.view with
+  | .applicability => ⟨b,.shall,p.excludes,false,false⟩
+  | .prerequisite => ⟨b,.may,false,false,false⟩
+  | .rule k | .act k => match k with
+    | .obligation => ⟨b,.shall,false,false,false⟩
+    | .permission => ⟨b,.may,false,false,false⟩
+    | .prohibition | .requiredOmission => ⟨b,.shall,true,false,false⟩
+    | .noPermission | .permitOmission => ⟨b,.may,true,false,false⟩
+    | .noDuty => ⟨.no upper,.shall,false,false,false⟩
+
+def canonical (p : Profile) : Option Clause := propose p (preferred p)
+
+theorem retained {p : Profile} {c : Clause} (h : canonical p = some c) :
+    p.view ∈ readings c ∧ interpret (project (sortRule c p.view)) = some p := by
+  obtain ⟨_,mem,same,_⟩ := returned h
+  exact ⟨mem,(recover _ _).trans (congrArg some same)⟩
+
+/-- Reconstruct both outputs from the reduced input. In particular the
+    caller cannot supply a second view to the relational compiler. -/
+def withStyle (q : Projection) (n : Nat) : Option (Text × Relational) := do
+  let p ← interpret q
+  let m ← decodeStyle n
+  let c ← propose p m
+  return (render c,sortRule c p.view)
+
+theorem complete {s : Text} {c : Clause} {v : View}
+    (h : forward s = some c) (m : v ∈ readings c) :
+    let n := code (style c)
+    n < 256 ∧ withStyle (project (sortRule c v)) n = some (s,sortRule c v) := by
+  have ⟨back,small⟩ := style_roundtrip (style c)
+  refine ⟨small,?_⟩
+  have r := reconstruct h m
+  unfold rebuild at r
+  rw [recover] at r
+  dsimp only [Option.bind_eq_bind, Option.bind_some] at r
+  unfold withStyle
+  rw [recover,back]
+  dsimp only [Option.bind_eq_bind, Option.bind_some]
+  rw [r]
+  exact congrArg (fun t => some (t,sortRule c v)) (fromText h).1
+
+theorem same_code {s t : Text} {c d : Clause} {v u : View}
+    (x : forward s = some c) (y : forward t = some d) (m : v ∈ readings c) (n : u ∈ readings d)
+    (a : project (sortRule c v) = project (sortRule d u)) (b : code (style c) = code (style d)) :
+    s = t := by
+  have k := congrArg decodeStyle b
+  rw [(style_roundtrip _).1, (style_roundtrip _).1] at k
+  exact one_source x y m n a (Option.some.inj k)
+
+end IPFSLogic.USCode.TrailingCondition.Recovery

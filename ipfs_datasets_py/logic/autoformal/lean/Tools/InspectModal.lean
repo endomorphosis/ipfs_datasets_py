@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.ConditionRecovery
 import IPFSLogic.USCode.ConditionNames
 import IPFSLogic.USCode.Modal
 import IPFSLogic.USCode.TrailingCondition
@@ -42,6 +43,70 @@ private def runOne (mode : String) (s : Text) : Text :=
     (Modal.inverse s).getD (w "open/invalidTerm")
 
 
+
+/- Keep the inverse input separate from the source. The profile carries
+   a selected formula's predicate arguments, never the M2 or TC1 packet.
+   A missing spelling code asks for normalized wording only. -/
+namespace ConditionalProfile
+open TrailingCondition TrailingCondition.Controlled
+
+private def name : View → String
+  | .rule k => "rule." ++ k.label
+  | .act k => "act." ++ k.label
+  | .applicability => "applicability"
+  | .prerequisite => "prerequisite"
+
+private def choices : List View :=
+  let ks : List Modality.Sense := [.obligation,.permission,.prohibition,
+    .requiredOmission,.noDuty,.noPermission,.permitOmission]
+  [.applicability,.prerequisite] ++ ks.map View.rule ++ ks.map View.act
+
+private def flag (x : Bool) : Text := if x then [49] else [48]
+
+private def write (p : Recovery.Profile) : Text :=
+  List.intercalate [9] [w "CP1",w (name p.view),w (Terms.link p.link),
+    flag p.excludes,flag p.universal,p.ctx,p.who,p.action,p.test]
+
+private def parse (s : Text) : Option Recovery.Profile := do
+  let [_,v,g,n,b,ctx,a,x,t] := s.splitOn 9 | none
+  let view ← single (choices.filter (fun k => w (name k) == v))
+  let cue ← Terms.readLink g
+  let p : Recovery.Profile := ⟨view,cue,n == [49],ctx,b == [49],a,x,t⟩
+  if write p == s then some p else none
+
+private def offer (c : Clause) (v : View) : Option Text := do
+  let p ← Recovery.interpret (Recovery.project (sortRule c v))
+  let row := write p
+  if row.contains 31 || parse row != some p then none else some row
+
+def projectAll (s : Text) : Option Text := do
+  let c ← forward s
+  let views := readings c
+  if views.isEmpty then return w "open/noReading"
+  return List.intercalate [31] (← views.mapM (offer c))
+
+def spelling (s : Text) : Option Text := do
+  let c ← forward s
+  if (readings c).isEmpty then return w "open/noReading"
+  return w (toString (Recovery.code (Recovery.style c)))
+
+def normalize (s : Text) : Option Text := do
+  let p ← parse s
+  let c ← Recovery.canonical p
+  return render c
+
+def restore (line : String) : Option Text := do
+  let [value,row] := line.splitOn "\x1f" | none
+  guard (value.utf8ByteSize ≤ 3)
+  let n ← value.toNat?
+  guard (toString n == value)
+  let m ← Recovery.decodeStyle n
+  let p ← parse (w row)
+  let c ← Recovery.propose p m
+  return render c
+
+end ConditionalProfile
+
 /- For the controlled exercise, use closed Latin-letter terms only.
    No executable term or proof body is read from the command line. -/
 namespace ControlledModal
@@ -50,7 +115,8 @@ open TrailingCondition.Controlled.Exercise
 
 def modes := ["condition-rule","condition-expanded","condition-inverse","condition-answer",
               "condition-read-answer","condition-grade","condition-prices","condition-trials",
-              "name-prose","name-program","expand-prose","expand-program","name-check"]
+              "name-prose","name-program","expand-prose","expand-program","name-check",
+              "condition-profile","condition-style","profile-text","profile-original"]
 
 private def label : Grade → String
   | .exactRule => "exact"
@@ -102,6 +168,9 @@ private def price (line : String) (costsOnly : Bool) : IO (Nat × Text × Text) 
 
 private def one (mode : String) (s : Text) : IO Text := do
   let value ← match mode with
+    | "condition-profile" => pure (ConditionalProfile.projectAll s)
+    | "condition-style" => pure (ConditionalProfile.spelling s)
+    | "profile-text" => pure (ConditionalProfile.normalize s)
     | "name-prose" => pure (Names.pack .prose s)
     | "name-program" => pure (Names.pack .program s)
     | "expand-prose" => pure (Names.unpack .prose s)
@@ -127,14 +196,17 @@ def batch (mode path dest : String) : IO Unit := do
   let mut previous := 0
   let mut sources : List Text := []
   let mut output := ByteArray.empty
+  let bound := if mode == "profile-original" || mode == "profile-text" then 4352 else 4096
   for line in lines do
-    unless !line.isEmpty && line.utf8ByteSize ≤ 4096 do throw (IO.userError "record")
+    unless !line.isEmpty && line.utf8ByteSize ≤ bound do throw (IO.userError "record")
     let value ← if prices then do
       let (n,x,t) ← price line (mode == "condition-prices")
       unless n > previous && !sources.contains x do throw (IO.userError "order or duplicate")
       previous := n
       sources := x :: sources
       pure t
+    else if mode == "profile-original" then
+      pure ((ConditionalProfile.restore line).getD (w "open/condition"))
     else if mode == "name-check" then do
       let [original,input,candidate] := line.splitOn "\t" | throw (IO.userError "name fields")
       unless original.utf8ByteSize ≤ 256 && input.utf8ByteSize ≤ 400 && candidate.utf8ByteSize ≤ 400 do

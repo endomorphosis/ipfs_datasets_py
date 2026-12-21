@@ -1,5 +1,25 @@
 # Current handoff
 
+## Recover trailing conditions from Lean
+
+`ConditionRecovery` extracts the actor, action and condition from the
+relational formula and checks that the two actor arguments agree.
+`ConditionComparison` states the interpretation assumptions required
+for normalized wording to carry the same meaning. See the
+[profile and spelling example](guides/uscode_source_coordinates.md#recover-english-from-a-relational-reading).
+
+Of 1,314 historical House occurrences, 1,281 offered 3,539 readings.
+The inverse recovered 2,348 readings exactly without the spelling code
+and all 3,539 with it. It receives literal predicate phrases. Keep all
+alternatives, the 33 unanswered occurrences and the original coordinates
+when measuring a decoder. No statutory reading was selected.
+
+The full local Lean audit checked 4,601 declaration names across 194
+imports. The test builds 101 modules once, reuses those objects only
+within the same run and checks every page under its original limits.
+Three changed formulas failed at their altered modules. Keep the
+unreviewed population out of supervised training.
+
 ### Validate additional success rates in proof-feedback ablation
 
 Feedback trials check measured symbolic-validity, proof and reconstruction

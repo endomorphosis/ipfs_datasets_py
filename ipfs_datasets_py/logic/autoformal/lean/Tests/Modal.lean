@@ -1,3 +1,4 @@
+import IPFSLogic.USCode.ConditionComparison
 import IPFSLogic.USCode.ConditionNames
 import IPFSLogic.USCode.RuleWitness
 import IPFSLogic.USCode.ConditionIndex
@@ -342,3 +343,42 @@ end IPFSLogic.Tests.ControlledCases
 #print axioms IPFSLogic.Tests.ControlledCases.outputB
 #print axioms IPFSLogic.Tests.ControlledCases.emittedB
 #print axioms IPFSLogic.Tests.ControlledCases.readingB
+
+namespace IPFSLogic.Tests.RecoveryCases
+open USCode USCode.Surface USCode.TrailingCondition
+open USCode.TrailingCondition.Recovery
+
+#guard forward (w "The clerk must report if it rains.") == some (notice .must)
+#guard forward (w "The clerk shall report if it rains.") == some (notice .shall)
+#guard style (notice .must) != style (notice .shall)
+#guard profile (notice .must) (.rule .obligation) == profile (notice .shall) (.rule .obligation)
+#guard canonical (profile (notice .must) (.rule .obligation)) == some (notice .shall)
+#guard forward (w "This subsection shall apply, if a permit issues.") == some (application true)
+#guard readings (application true) == [.applicability]
+#guard canonical (profile (application true) .applicability) == some (application false)
+#guard decodeStyle 216 == none
+#guard code (style (notice .must)) == 8
+#guard decodeStyle 8 == some (style (notice .must))
+#guard ((withStyle (project (sortRule (notice .must) (.act .obligation))) 8).map Prod.fst)
+  == some (w "The clerk must report if it rains.")
+#guard ((withStyle (project (sortRule (notice .must) (.act .obligation))) 16).isNone)
+#guard ((withStyle (project (sortRule (application true) .applicability)) 2).map Prod.fst)
+  == some (w "This subsection shall apply, if a permit issues.")
+#guard (decodeFields (.rule .permission) .necessary false
+  [.context [],.action (.named (w "A")) (w "go"),.test (.named (w "B")) (w "asked")]).isNone
+#guard (decodeFields (.act .obligation) .condition false
+  [.context [],.member (w "A"),.test (.named (w "A")) (w "asked"),.action .bound (w "go")]).isNone
+#guard (decodeFields .prerequisite .necessary false
+  [.context [],.member (w "A"),.test .bound (w "asked"),.action .bound (w "go")]).isNone
+#guard (decodeFields .prerequisite .necessary false
+  [.context [],.member (w "A"),.action .bound (w "go"),.test .bound (w "asked")])
+  == some ⟨.prerequisite,.necessary,false,[],true,w "A",w "go",w "asked"⟩
+
+theorem textAndFormula {s : Text} {c : Clause} {v : View} (h : forward s = some c)
+    (m : v ∈ readings c) :
+    withStyle (project (sortRule c v)) (code (style c)) = some (s,sortRule c v) :=
+  (complete h m).2
+
+end IPFSLogic.Tests.RecoveryCases
+
+#print axioms IPFSLogic.Tests.RecoveryCases.textAndFormula

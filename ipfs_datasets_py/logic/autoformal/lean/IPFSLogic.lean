@@ -192,3 +192,5 @@ import IPFSLogic.USCode.ClauseEvents
 import IPFSLogic.USCode.ClauseCredit
 import IPFSLogic.USCode.ClauseDeck
 import IPFSLogic.USCode.ConditionNames
+import IPFSLogic.USCode.ConditionRecovery
+import IPFSLogic.USCode.ConditionComparison

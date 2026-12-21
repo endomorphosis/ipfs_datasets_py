@@ -3955,6 +3955,7 @@ def _library_readback_parts(files, changed=None):
         common.add("Tests/Axioms.lean")
     if not common.issubset(files):
         raise ValueError("missing required audit input")
+    common.update(name for name in _OBJECT_PARTS if name in files)
     limit = gate.MAX_ROWS + 2
     if len(files) <= limit:
         return [tuple(files)]
@@ -3969,10 +3970,53 @@ def _library_readback_parts(files, changed=None):
     return parts
 
 
-def _library_audit_jobs(executable, files, changed=None):
+_OBJECT_PREFIX = 101
+_OBJECT_PARTS = tuple(f"ProofAudit.{i}.part" for i in range(20))
+
+
+def _compile_library_prefix(executable, files, run):
+    """Build only from the pinned inputs of this test, with no ambient object cache."""
+    original = gate.lean_logic_sources()
+    if files != original:
+        raise ValueError("library prefix needs the original pinned sources")
+    modules = [line[7:].replace(".", "/") + ".lean"
+               for line in original["IPFSLogic.lean"].splitlines() if line.startswith("import ")]
+    prefix = modules[:_OBJECT_PREFIX]
+    required = ("lakefile.toml", "lean-toolchain", "IPFSLogic.lean", "Tests/Objects.lean", *prefix)
+    req = _library_audit_request(executable, original, readback=required)
+    outputs = required + _OBJECT_PARTS
+    assert len(prefix) == _OBJECT_PREFIX and len(outputs) <= gate.MAX_ROWS + 2
+    req = replace(req, argv=(*req.argv, "pack"), output_paths=outputs,
+                  limits=replace(req.limits, max_output_files=len(outputs)))
+    result = run(req)
+    assert result.ok and not result.stderr, result.error
+    if files != original or original != gate.lean_logic_sources():
+        raise ValueError("library sources changed during object preparation")
+    observed = dict(result.output_files)
+    if not set(_OBJECT_PARTS) <= observed.keys():
+        raise ValueError("audit object segment missing")
+    objects = {key: observed.pop(key) for key in _OBJECT_PARTS}
+    assert observed == {name: original[name].encode() for name in required}
+    # Close both the total and the exact byte ranges before passing any
+    # compiler output to another fresh workspace.
+    size = sum(map(len, objects.values()))
+    assert size and result.stdout == f"packed {_OBJECT_PREFIX} modules into {size} bytes\n"
+    left = size
+    for part in objects.values():
+        if type(part) is not bytes or len(part) != min(left, _AUDIT_OUTPUT_BYTES):
+            raise ValueError("invalid object segment length")
+        left -= len(part)
+    return objects
+
+
+def _library_audit_jobs(executable, files, changed=None, *, compile_prefix=None):
     """Use existing report pages for readback. Repeat a page only when necessary."""
     original = files["Tests/Axioms.lean"]
     inputs = dict(files)
+    if compile_prefix is not None:
+        if changed is not None:
+            raise ValueError("a mutation must compile its own dependencies")
+        inputs.update(_compile_library_prefix(executable, files, compile_prefix))
     inputs["lakefile.toml"] += '\n[[lean_lib]]\nname = "ProofAudit"\n'
     if changed is not None:
         # Check the altered dependency directly and read back its original context.
@@ -3986,12 +4030,77 @@ def _library_audit_jobs(executable, files, changed=None):
         body, goals = groups[i % len(groups)]
         inputs["ProofAudit.lean"] = body
         request = _library_audit_request(executable, inputs, readback=parts[i % len(parts)], changed=changed)
+        if compile_prefix is not None:
+            request = replace(request, argv=(*request.argv, "join"))
         yield request, goals, i < len(groups)
 
 
 def _check_library_readback(request, observed):
-    expected = {name: request.input_files[name].encode() for name in request.output_paths}
+    expected = {name: body if isinstance(body, bytes) else body.encode()
+                for name, body in request.input_files.items() if name in request.output_paths}
+    assert len(expected) == len(request.output_paths)
     assert observed == expected
+
+
+def test_lean_logic_library_prefix_has_exact_custody():
+    from types import SimpleNamespace
+
+    files = gate.lean_logic_sources()
+    driver = files["Tests/Objects.lean"]
+    assert f"names.take {_OBJECT_PREFIX}" in driver
+    assert f"pieces : Nat := {len(_OBJECT_PARTS)}" in driver
+    assert f"width : Nat := {_AUDIT_OUTPUT_BYTES}" in driver
+    assert "needs.all cached.contains" in driver
+    calls = []
+    first = b"A" * _AUDIT_OUTPUT_BYTES
+    sample = {name: b"" for name in _OBJECT_PARTS}
+    sample[_OBJECT_PARTS[0]] = first
+    sample[_OBJECT_PARTS[1]] = b"B"
+
+    def prepare(q, *, missing=False, gap=False, drift=False):
+        process.BoundedToolRunner._validate_request(q)
+        assert q.argv == ("lean", "--run", "Tests/Objects.lean", "pack")
+        assert q.input_files == gate.lean_logic_sources()
+        assert len(q.output_paths) <= gate.MAX_ROWS + 2
+        assert not set(_OBJECT_PARTS) & q.input_files.keys()
+        calls.append(q)
+        result = {k: q.input_files[k].encode() for k in q.output_paths if k in files}
+        result.update(sample)
+        if drift:
+            files["IPFSLogic.lean"] += "\n"
+        if missing:
+            del result[_OBJECT_PARTS[-1]]
+        if gap:
+            result[_OBJECT_PARTS[3]] = result[_OBJECT_PARTS[1]]
+            result[_OBJECT_PARTS[1]] = b""
+        return SimpleNamespace(ok=True, stderr="", output_files=result,
+                               stdout=f"packed {_OBJECT_PREFIX} modules into {len(first)+1} bytes\n")
+
+    jobs = list(_library_audit_jobs("lake", files, compile_prefix=prepare))
+    assert len(calls) == 1
+    assert [g for _, goals, first_page in jobs if first_page for g in goals] == [
+        line.split()[-1] for line in files["Tests/Axioms.lean"].splitlines() if line.startswith("#print axioms ")]
+    for req, _, _ in jobs:
+        process.BoundedToolRunner._validate_request(req)
+        assert req.argv == ("lean", "--run", "Tests/Objects.lean", "join")
+        assert len(req.output_paths) <= gate.MAX_ROWS + 2
+        assert sample == {k: req.input_files[k] for k in sample}
+        assert sample.keys() <= set(req.output_paths)
+        returned = {k: v if k in sample else v.encode() for k, v in req.input_files.items() if k in req.output_paths}
+        _check_library_readback(req, returned)
+        returned[_OBJECT_PARTS[1]] = b"C"
+        with pytest.raises(AssertionError):
+            _check_library_readback(req, returned)
+    assert set().union(*(set(q.output_paths) for q, _, _ in jobs)) == set(files) | {"ProofAudit.lean"} | set(sample)
+    for reason, flag in (("segment missing", "missing"), ("segment length", "gap"),
+                         ("sources changed", "drift")):
+        with pytest.raises(ValueError, match=reason):
+            list(_library_audit_jobs("lake", files, compile_prefix=lambda q: prepare(q, **{flag: True})))
+    with pytest.raises(ValueError, match="original pinned"):
+        list(_library_audit_jobs("lake", files, compile_prefix=prepare))
+    with pytest.raises(ValueError, match="mutation"):
+        list(_library_audit_jobs("lake", files, "IPFSLogic/Actions.lean", compile_prefix=prepare))
+    assert len(calls) == 4
 
 
 def test_lean_logic_library_reads_back_every_pinned_input():
@@ -4102,7 +4211,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 4538 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 4601 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4160,6 +4269,9 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ConditionRecovery", "| .testAt c => [.test (argument (xs _ .here)) c.test]", "| .testAt c => [.test (argument (xs _ .here)) c.stem.actor]"),
+    ("USCode/ConditionRecovery", "| .covers c => [.action (argument (xs _ .here)) c.stem.actionPhrase]", "| .covers c => [.action (argument (xs _ .here)) c.test]"),
+    ("USCode/ConditionComparison", "| .exception => .unless", "| .exception => .ifTrue"),
     ("USCode/ConditionNames", "pack .prose s = some x ∧ names x = names y ∧ reference s = some a.reading", "pack .prose s = some x ∧ names x = names y ∧ True"),
     ("USCode/ConditionNames", "filter (restore side v) fun s => pack side s = some v", "filter (restore side v) fun _ => True"),
     ("USCode/ConditionContent", "| .ban => .prohibition", "| .ban => .obligation"),
@@ -4440,15 +4552,29 @@ def test_lean_logic_library_native_checks(module, old, new):
     source = "ProofAudit.lean"
     verified = []
     returned = set()
-    for req, goals, first in _library_audit_jobs(executable, files, path if module else None):
+    if not module:
+        # Pack and unpack only with the local Lean installation. Recheck
+        # this binary along with lean and lake after each admitted child.
+        archiver = Path(executable).with_name("leantar")
+        assert archiver.is_file() and not archiver.is_symlink()
+        binary = archiver.read_bytes()
+        assert binary.startswith(b"\x7fELF")
+        binaries[str(archiver)] = hashlib.sha256(binary).hexdigest()
+
+    def run(req):
         result = ResourceAdmittedToolRunner(cpu_slots=2, child_process_slots=2).run(req)
         assert result.native_lifecycle is not None, result.error
         assert result.native_lifecycle.leader_reaped and result.native_lifecycle.cleanup_confirmed
         assert result.workspace_cleaned and not result.output_truncated and not result.timed_out, result.error
         assert not result.resource_exhausted and not result.cancelled and not result.unavailable, result.resource_observation
+        assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
+        return result
+
+    for req, goals, first in _library_audit_jobs(executable, files, path if module else None,
+                                                 compile_prefix=None if module else run):
+        result = run(req)
         _check_library_readback(req, result.output_files)
         returned.update(result.output_files)
-        assert all(hashlib.sha256(Path(name).read_bytes()).hexdigest() == pin for name, pin in binaries.items())
         if module:
             assert not result.ok and result.returncode == 1
             assert "error: " + path + ":" in result.stdout + result.stderr
@@ -4462,9 +4588,10 @@ def test_lean_logic_library_native_checks(module, old, new):
     if module:
         assert returned == (set(files) - {"Tests/Axioms.lean"}) | {source}
         return
-    assert returned == set(files) | {source}
+    assert returned == set(files) | {source} | set(_OBJECT_PARTS)
+    assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 4538
+    assert len(verified) == len(set(verified)) >= 4601
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5164,3 +5291,29 @@ def test_lean_logic_library_reversible_names_match_checked_condition_programs():
     assert 'name == "IPFSLogic.USCode.SectionOne"' in driver
     assert "if alone name && !pending.isEmpty then break" in driver
     assert "if alone name then break" in driver
+
+
+def test_lean_logic_library_recovers_trailing_rules_from_relational_fields():
+    files = gate.lean_logic_sources()
+    modules = files["IPFSLogic.lean"].splitlines()
+    for module in ("ConditionRecovery", "ConditionComparison"):
+        assert modules.count(f"import IPFSLogic.USCode.{module}") == 1
+    checks = files["Tests/Axioms.lean"].splitlines()
+    space = "IPFSLogic.USCode.TrailingCondition.Recovery"
+    for goal in ("recover", "exact_recovery", "style_roundtrip", "same_code", "complete",
+                 "canonical_meaning", "guard_matters", "coverage_matters"):
+        assert checks.count(f"#print axioms {space}.{goal}") == 1
+    lean = Path(gate.__file__).parent / "lean"
+    client = (lean / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    for mode, fn in (("condition-profile", "projectAll"), ("condition-style", "spelling"),
+                     ("profile-text", "normalize"), ("profile-original", "restore")):
+        assert client.count(f'"{mode}"') >= 2
+        assert f"ConditionalProfile.{fn} " in client
+    controls = (lean / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert controls.count("#print axioms IPFSLogic.Tests.RecoveryCases.textAndFormula") == 1
+    assert "profile (notice .must) (.rule .obligation) == profile (notice .shall)" in controls
+    assert "canonical (profile (application true) .applicability) == some (application false)" in controls
+    driver = files["Tests/Objects.lean"]
+    assert "deps := prioritize deps" in driver
+    assert "if needs.all checked.contains then" in driver
+    assert "if pending.length >= 2 then break" in driver

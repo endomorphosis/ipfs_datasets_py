@@ -337,6 +337,81 @@ Use a fixed `ipfs_uscode` revision and split. This series uses `justicedao/ipfs_
 
 On a previously used internal development set of 152 status and 40 class occurrences, the two grammars gave 177 unique round trips and 15 competing forward readings. All 192 had a reference in the designated grammar. Across three seeds, the context edit that removed the final training error left the bidirectional operation and cut match counts unchanged at 161, 162 and 156 of 192. These measurements concern exact clause reconstruction. They do not measure the correctness of a legal interpretation or translation of the whole section.
 
+## Recover English from a relational reading
+
+`IPFSLogic/USCode/ConditionRecovery.lean` extracts the subject, action, test and leading context from predicate arguments in the relational first-order translation. Formula structure supplies the modality, test direction, placement and coverage polarity. A quantified subject must bind both the action and its test. A named subject must agree in the two occurrences. The decoder rejects incompatible fields.
+
+Run these modes with `lake env lean --run Tools/InspectModal.lean MODE INPUT OUTPUT` from the built library. Use fresh output paths, UTF-8 and NUL separators between records. Each input passage can have several proposed readings.
+
+| Mode | Input per record | Result |
+| --- | --- | --- |
+| `condition-profile` | Sentence | CP1 profiles in reading order, separated by byte 31 |
+| `condition-style` | Sentence | Decimal spelling code shared by these readings |
+| `profile-text` | One CP1 profile | Normalized English |
+| `profile-original` | Decimal code, byte 31 and one CP1 profile | English with the supplied spelling |
+
+CP1 has nine tab-separated fields in order. They are the tag, reading, guard, coverage exclusion bit, universal quantifier bit, context, subject, action and test. Context may be empty. Keep `open/condition` and `open/noReading` in your inventory. A position in a list of alternatives records a hypothesis. It grants no authority to choose it.
+
+For example, these two sentences have the same obligation profile. Their codes are 8 and 0.
+
+```text
+The clerk must report if it rains.
+The clerk shall report if it rains.
+```
+
+This example checks the first reading in both directions. It never passes the original sentence to the inverse.
+
+```sh
+d=$(mktemp -d)
+printf '%s' 'The clerk must report if it rains.' > "$d/source"
+lake env lean --run Tools/InspectModal.lean condition-profile "$d/source" "$d/choices"
+lake env lean --run Tools/InspectModal.lean condition-style "$d/source" "$d/code"
+python3 - "$d" <<'PY'
+from pathlib import Path
+import sys
+d = Path(sys.argv[1])
+row = (d / 'choices').read_bytes().split(b'\x1f')[0]
+assert row.startswith(b'CP1\trule.required\t')
+(d / 'one').write_bytes(row)
+(d / 'styled').write_bytes((d / 'code').read_bytes() + b'\x1f' + row)
+PY
+lake env lean --run Tools/InspectModal.lean profile-text "$d/one" "$d/plain"
+lake env lean --run Tools/InspectModal.lean profile-original "$d/styled" "$d/back"
+printf '%s' 'The clerk shall report if it rains.' | cmp - "$d/plain"
+cmp "$d/source" "$d/back"
+```
+
+`Recovery.complete` proves that an accepted sentence and an offered reading round-trip through the reduced formula fields plus the original code. The result includes the original sorted formula. A code can fit in one byte (0 through 215). The CLI transmits its canonical decimal spelling plus a separator. It preserves binder wording and case, the modal operator, negation, comma and the choice of “provided that”. Keep the code bound to its source. A different valid code can yield different text.
+
+A normalized proposal must parse again with the same profile and reading. In `ConditionComparison.lean`, `canonical_meaning` requires the condition predicates to agree for each bearer. For coverage readings, the coverage predicates must also agree. The two counterexamples let those predicates depend on the clause identifier and demonstrate why the premises matter.
+
+### Historical reconstruction measurement
+
+The historical House 119-102 sample had 1,314 occurrences across 50 XML members. Of these, 1,281 supplied 3,539 proposed readings. The other 33 had no reading. Forward extraction preceded two separate inverse runs. The inverses received the phrase fields, including literal predicate wording. They received neither the sentence nor its M2 or TC1 record.
+
+| Input available at reconstruction | Exact reading returns | Occurrences with at least one exact return | Occurrences with all returns exact |
+| --- | ---: | ---: | ---: |
+| CP1 | 2,348 / 3,539 | 1,039 / 1,314 | 861 / 1,314 |
+| CP1 and original code | 3,539 / 3,539 | 1,281 / 1,314 | 1,281 / 1,314 |
+
+Normalized returns required 6,602 single-character edits against 868,885 reference characters, counting every alternative. In 253 occurrences different readings produced different normalized sentences. The descriptive totals include repeated texts. Only 36 codes occurred here. Although none of the 3,383 distinct CP1 records in this sample had two original texts, the example above demonstrates that exact reconstruction in general requires more information. These checks do not measure a trained model or settle statutory scope.
+
+### Check the entire Lean library locally
+
+The positive `test_lean_logic_library_native_checks[--]` case in
+`test_legal_source_family_lake.py` uses `LEGAL_SOURCE_FAMILY_NATIVE_LAKE`
+to locate the installed Lake binary, Lean and its sibling `leantar`.
+From an empty workspace the test compiles a dependency-closed prefix of 101 modules. It reads back
+the source files and the object segments, then supplies those exact bytes
+to each remaining build. The umbrella and all report queries run against
+the same source inventory. Each build retains the 60-second, 2 GiB RAM
+and 128 MiB workspace limits. A mutation still builds its target independently
+with Lake. The segments expire with this test and are never read from a previous run.
+
+If adding imports, keep the prefix closed or adjust its boundary in
+`Tests/Objects.lean` and the owning library test together. Run the positive
+audit plus relevant mutation cases before claiming kernel coverage.
+
 ## Copy names and recheck the resulting program
 
 Use the existing `Tools/InspectModal.lean` batch interface with a mode, input file and fresh output file. Records are UTF-8, separated by a NUL and without a final separator. `USCode/ConditionNames.lean` supports a controlled spelling for the three phrases in an “Each” sentence. The two encodings are independent.
