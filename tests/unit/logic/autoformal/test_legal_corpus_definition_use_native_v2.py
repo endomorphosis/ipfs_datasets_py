@@ -8662,24 +8662,30 @@ def _prepare_source_bound_realization(fixture, *, nested, definition_application
 
 def _prepare_source_bound_realization_from_inputs(
         source_inputs, args, replay, *, nested, definition_application_profile=None,
-        preservation_producer_pin_profile=None):
+        preservation_producer_pin_profile=None, bound_component_inputs=None,
+        expected_bound_component_inputs_sha256=None):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
-    source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
+    assert (bound_component_inputs is None) == (expected_bound_component_inputs_sha256 is None)
+    if bound_component_inputs is None:
+        source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
+        bound_component_inputs = {
+            "report": source_report,
+            "expected_report_sha256": admission_owner.norm.norm_review_sha256(source_report),
+            "preparation_inputs": source_inputs,
+        }
+        expected_bound_component_inputs_sha256 = consumer.reviewed_admission_inputs_sha256(bound_component_inputs)
+    else:
+        assert bound_component_inputs["preparation_inputs"] == source_inputs
     admission = admission_owner.assess_reviewed_norm_admission_v3(*args, **replay)
     assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
-    bound_inputs = {
-        "report": source_report,
-        "expected_report_sha256": admission_owner.norm.norm_review_sha256(source_report),
-        "preparation_inputs": source_inputs,
-    }
     source_options = {
-        "bound_component_inputs": bound_inputs,
-        "expected_bound_component_inputs_sha256": consumer.reviewed_admission_inputs_sha256(bound_inputs),
+        "bound_component_inputs": bound_component_inputs,
+        "expected_bound_component_inputs_sha256": expected_bound_component_inputs_sha256,
     }
     graph_options = {"expected_admission_sha256": admission_owner.norm_content_adjudication_sha256(admission),
                      **replay}
@@ -9304,13 +9310,19 @@ def test_direct_official_source_bound_native_installed_preserves_signed_meaning(
     binding_directory.mkdir()
     binding_report = official._replay_official_mixed_binding_cli(source_inputs, custody, binding_directory)
     source_inputs = dict(source_inputs, binding_report=binding_report)
+    handoff, commitment = official._prepare_mixed_bound_component_cli(source_inputs, binding_directory)
     args, replay = official.fixture.reviewed_assessment_arguments_v2(owner, mixed)
-    case = _prepare_source_bound_realization_from_inputs(source_inputs, args, replay, nested=False)
+    case = _prepare_source_bound_realization_from_inputs(source_inputs, args, replay, nested=False,
+        bound_component_inputs=handoff, expected_bound_component_inputs_sha256=commitment)
     realization, _, graph, admission, *_ = case[0]
     manifest = realization.to_dict()
     binding_pin = source_inputs["expected_binding_manifest_sha256"]
     assert graph["admission_record"]["bound_component_identity"]["binding_manifest_sha256"] == binding_pin
     assert manifest["bound_component_identity"]["binding_manifest_sha256"] == binding_pin
+    assert graph["admission_record"]["bound_component_inputs_sha256"] == commitment
+    assert manifest["bound_component_inputs_sha256"] == commitment
+    assert all(record["training_mask"] == record["evaluation_gold_mask"] == 0
+               for record in (handoff["report"], admission, graph, manifest))
     assert admission["permitted_uses"] == ["formalization", "training", "heldout_evaluation", "proof_obligation"]
     assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
     assert len(manifest["expected_modules"]) == 10

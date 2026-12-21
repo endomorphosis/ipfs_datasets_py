@@ -1,5 +1,15 @@
 # Current handoff
 
+## Carry the typed CLI component through installed Lean
+
+The direct official-source fixture uses both the CLI binding bytes and
+the typed CLI component output. Its V4 graph and Native realization
+agree on the component input commitment. Local Lean 4.34.1 compiled ten
+modules and checked thirty conditional declarations with no axiom
+dependencies, including four definition-application obligations.
+This fictional test preserves zero training and evaluation-gold masks.
+The separate Title 10 review remains pending.
+
 ## Prepare a source-bound component from retained review files
 
 Use `check_legal_review_admission.py prepare-bound-norm-component` with
