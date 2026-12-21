@@ -736,6 +736,10 @@ def score_cases_for_role(
             _nonblank(record.get("case_id"), "score record case_id") == scheduled_id,
             f"score record case_id does not match scheduled case {scheduled_id!r}",
         )
+        _require(
+            record.get("case_cid") == case.case_cid,
+            f"score record case_cid does not match scheduled case {scheduled_id!r}",
+        )
         record["arm_id"] = arm_id
         record["evaluation_role"] = role_key
         record["cache_namespace"] = ns
@@ -914,6 +918,13 @@ def paired_case_cluster_analysis(
 
     base_cases = _score_cases_by_id(baseline_block)
     candidate_cases = _score_cases_by_id(candidate_block)
+    for case_id in sorted(base_cases.keys() & candidate_cases.keys()):
+        baseline_cid = _cid(base_cases[case_id].get("case_cid"), "baseline score case_cid")
+        _require(
+            candidate_cases[case_id].get("case_cid") == baseline_cid,
+            f"paired score case_cid differs for {case_id!r}",
+        )
+
     metrics_out: dict[str, object] = {}
     for metric in LOSS_METRICS:
         base_map = _per_case_metric_map(base_cases, metric)

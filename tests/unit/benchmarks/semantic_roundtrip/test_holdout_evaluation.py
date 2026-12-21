@@ -67,6 +67,7 @@ ROOT = Path(__file__).resolve().parents[4]
 def _score_record(
     case_id: str,
     *,
+    case_cid: str | None = None,
     forward: float = 0.0,
     cycle: float = 0.0,
     end_to_end: float | None = None,
@@ -84,7 +85,7 @@ def _score_record(
     gates["selection_eligible"] = all(gates.values())
     return {
         "arm_id": PRODUCTION_ARM_ID,
-        "case_cid": cid_for_dag_json({"case_id": case_id}),
+        "case_cid": case_cid if case_cid is not None else cid_for_dag_json({"case_id": case_id}),
         "case_id": case_id,
         "evaluation_status": status,
         "evaluation_status_reason": "success" if status == "semantic_scored" else status,
@@ -146,7 +147,7 @@ def _block_from_scores(
 def _synthetic_scorer_factory(loss_by_case: dict[str, float]):
     def _scorer(case, **_kwargs):
         loss = float(loss_by_case.get(case.case_id, 0.0))
-        return _score_record(case.case_id, forward=loss, end_to_end=loss)
+        return _score_record(case.case_id, case_cid=case.case_cid, forward=loss, end_to_end=loss)
 
     return _scorer
 
@@ -571,8 +572,8 @@ def test_one_shot_evaluation_improvement_path(tmp_path: Path) -> None:
         # First pass over cases is baseline (higher loss); second is candidate.
         call_state["n"] += 1
         if call_state["n"] <= len(cases):
-            return _score_record(case.case_id, forward=0.5, end_to_end=0.5)
-        return _score_record(case.case_id, forward=0.0, end_to_end=0.0)
+            return _score_record(case.case_id, case_cid=case.case_cid, forward=0.5, end_to_end=0.5)
+        return _score_record(case.case_id, case_cid=case.case_cid, forward=0.0, end_to_end=0.0)
 
     pilot_scores = {
         "cases": [],
@@ -615,13 +616,13 @@ def test_one_shot_evaluation_cannot_promote_on_incomplete_baseline(tmp_path: Pat
     def scorer(case):
         nonlocal baseline_calls
         if not baseline_calls:
-            return _score_record(case.case_id, forward=0.0)
+            return _score_record(case.case_id, case_cid=case.case_cid, forward=0.0)
         baseline_calls -= 1
         if case.case_id != failed_case.case_id:
-            return _score_record(case.case_id, forward=0.5)
+            return _score_record(case.case_id, case_cid=case.case_cid, forward=0.5)
         if failure == "timeout":
             return score_deterministic_case(case, constructor=TimedOutConstructor())
-        row = _score_record(case.case_id, status="unsupported", forward=1.0)
+        row = _score_record(case.case_id, case_cid=case.case_cid, status="unsupported", forward=1.0)
         if failure == "unsupported_with_eligible_flag":
             row["semantic_score_eligible"] = True
         return row
@@ -711,7 +712,7 @@ def test_score_cases_for_role_attaches_namespace_and_strips_private_keys() -> No
     cases = materialize_blind_matrix_cases()[:1]
 
     def scorer(case, **_kwargs):
-        row = _score_record(case.case_id, forward=0.0)
+        row = _score_record(case.case_id, case_cid=case.case_cid, forward=0.0)
         row["source_text"] = "SECRET"
         row["gold_ir"] = {"rules": []}
         return row
@@ -742,7 +743,7 @@ def test_one_shot_evaluation_refuses_same_count_substituted_score_ids(tmp_path: 
         nonlocal counter
         counter += 1
         loss = 0.5 if counter <= 2 else 0.0
-        return _score_record(replacements[case.case_id], forward=loss)
+        return _score_record(replacements[case.case_id], case_cid=case.case_cid, forward=loss)
 
     with pytest.raises(HoldoutEvaluationError, match="score record case_id does not match scheduled case"):
         run_one_shot_blind_evaluation(
@@ -871,3 +872,33 @@ def test_supplied_holdout_duplicate_ids_refuse_before_access(
     monkeypatch.setattr(holdout_evaluation, "grant_single_use_access", unexpected_access)
     with pytest.raises(HoldoutEvaluationError, match="duplicate case ids"):
         run_one_shot_blind_evaluation(ROOT, blind_cases=(first, conflicting_case))
+
+
+def test_role_scorer_requires_content_identity_for_scheduled_case(authored_case_id_collision) -> None:
+    from benchmarks.semantic_roundtrip.holdout_baseline import score_deterministic_case
+
+    first, _, conflicting_case = authored_case_id_collision
+    reused_score = score_deterministic_case(conflicting_case)
+    assert reused_score["evaluation_status"] == "semantic_scored"
+    assert reused_score["case_id"] == first.case_id
+    assert reused_score["case_cid"] == conflicting_case.case_cid != first.case_cid
+
+    with pytest.raises(HoldoutEvaluationError, match="score record case_cid does not match scheduled case"):
+        score_cases_for_role(
+            (first,), role="candidate", namespace="authored-reused-score",
+            scorer=lambda _: reused_score,
+        )
+
+
+def test_paired_analysis_requires_same_case_content_across_roles(authored_case_id_collision) -> None:
+    first, _, conflicting_case = authored_case_id_collision
+    baseline = score_cases_for_role((first,), role="baseline", namespace="authored-base")
+    candidate = score_cases_for_role((conflicting_case,), role="candidate", namespace="authored-candidate")
+    comparison = {"baseline_arm_id": "baseline", "candidate_arm_id": "candidate",
+                  "bootstrap_samples": 16}
+    assert all(block["cases"][0]["evaluation_status"] == "semantic_scored"
+               for block in (baseline, candidate))
+    assert baseline["cases"][0]["case_cid"] != candidate["cases"][0]["case_cid"]
+
+    with pytest.raises(HoldoutEvaluationError, match="paired score case_cid differs"):
+        paired_case_cluster_analysis(baseline, candidate, **comparison)

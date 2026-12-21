@@ -61,6 +61,72 @@ def _versions(compiler: str = "compiler-2026.07") -> ProofFeedbackVersions:
     )
 
 
+@pytest.mark.parametrize("matching", [True, False], ids=["matching", "other-source-revision"])
+def test_checked_proof_feedback_binds_sample_source_revision(matching):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        ProofFeedbackTrainingTarget,
+        ProofFeedbackTrustError,
+        proof_feedback_sample_digest,
+    )
+    from ipfs_datasets_py.logic.ir_core.claims import stable_digest
+    from tests.unit.logic.legal_ir.test_proof_cache import (
+        _bound_feedback_fixture,
+        _legal_artifact,
+        _reviewed_fixture,
+    )
+
+    sample = _reviewed_fixture(
+        sample_id="fictional-feedback-source-revision",
+        citation="Fictional Act §1",
+        section="1",
+    )
+    artifact = _legal_artifact(sample)
+    source, = artifact.source_map.sources
+    assert source.source_revision == sample.modal_ir.version
+    if not matching:
+        substituted = replace(source, source_revision="fictional-other-source-revision")
+        artifact = replace(artifact, source_map=replace(artifact.source_map, sources=(substituted,)))
+    sample, proof, obligation, context = _bound_feedback_fixture(
+        sample, "obligation:fictional-feedback-source-revision", artifact=artifact,
+    )
+    receipt, = proof.theorem_receipt_results(expected_context=context, obligation_id=obligation.obligation_id)
+    versions = replace(_versions(), checked_lean_toolchain_sha256=stable_digest(context["toolchain"]))
+    target = ProofFeedbackTrainingTarget(
+        sample_id=sample.sample_id, sample_sha256=proof_feedback_sample_digest(sample),
+        obligation_id=obligation.obligation_id, obligation_type="exception_scope", legal_ir_view="deontic.ir",
+        formal_obligation_sha256=obligation.digest, reviewed_target_sha256=context["interpretation_digest"],
+        dependency_manifest_sha256=stable_digest(dict(context["dependency_versions"])),
+        legal_proof_record=proof, current_sample=sample, expected_artifact_digest=proof.artifact_digest,
+        expected_legal_proof_digest=proof.content_digest, expected_proof_receipt_digest=receipt.digest,
+        expected_proof_context=context,
+    )
+    receipt_id = "protocol-proof-sha256:" + receipt.digest
+    partition = ProofFeedbackPartitionPolicy(holdout_fraction=0.0)
+    offered = LegalIRProofFeedbackRecord.create(
+        obligation_id=target.obligation_id, obligation_type=target.obligation_type,
+        legal_ir_view=target.legal_ir_view, semantic_family=obligation.logic_family,
+        kernel_reconstruction=KernelReconstructionFeedback(
+            status="proved", attempted=True, verified=True, checker=receipt.backend_id, receipt_id=receipt_id,
+        ),
+        repair_label="none", obligation_digest=target.obligation_digest, partition_key=target.sample_id,
+        partition_policy=partition, versions=versions,
+    )
+    saved = LegalIRProofFeedbackRecord.from_dict(offered.to_dict())
+    selected = replace(target, expected_feedback_record_id=saved.record_id)
+    assert selected.matches(saved) is matching
+    if matching:
+        assert build_legal_ir_proof_feedback_record(
+            obligation, training_target=target, versions=versions, partition_policy=partition,
+        ) == saved
+    else:
+        with pytest.raises(ProofFeedbackTrustError, match="current sample source revision"):
+            build_legal_ir_proof_feedback_record(
+                obligation, training_target=target, versions=versions, partition_policy=partition,
+            )
+
+
 def _trusted_record(**overrides) -> LegalIRProofFeedbackRecord:
     values = {
         "obligation_id": "lir-obligation-abc",

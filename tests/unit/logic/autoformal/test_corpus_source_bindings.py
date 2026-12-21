@@ -1701,7 +1701,8 @@ def _lir02_repin(arguments):
 
 def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_statute_markup="",
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
-                         predicate_prefix=None, last_region="statute", producer_pin_profile=None):
+                         predicate_prefix=None, last_region="statute", producer_pin_profile=None,
+                         source_view="normalized"):
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1809,7 +1810,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     history_report = helper().assess(history_owner, data, steps)
     records = catalog(data)
     assert len(data["preparation"]["requests"]) >= len(texts)
-    first_choice = choice(data)
+    first_choice = choice(data, view=source_view)
     version_cid = first_choice["source_version_ref"]["record_cid"]
     occurrences = []
     for text in texts:
@@ -1826,14 +1827,14 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     # the complete request population can interleave different document views.
     document_cid = first_choice["document_observation_ref"]["record_cid"]
     ordinals = [ordinal for ordinal in range(len(data["preparation"]["requests"]))
-                if choice(data, ordinal)["document_observation_ref"]["record_cid"] == document_cid][:len(texts)]
+                if choice(data, ordinal, view=source_view)["document_observation_ref"]["record_cid"] == document_cid][:len(texts)]
     assert len(ordinals) == len(texts)
     choices = []
     for ordinal, occurrence in zip(ordinals, occurrences, strict=True):
         current = current_group(history_report, ordinal)
         assert current["current_candidate_refs_eligible_under_selected_history_profile"] is True
         assert len(current["current_active_answer_variant_refs"]) == 9
-        selected = choice(data, ordinal, occurrence_cid=occurrence["record_cid"])
+        selected = choice(data, ordinal, view=source_view, occurrence_cid=occurrence["record_cid"])
         selected["applicability"].update(jurisdiction_id="fictional-jurisdiction",
                                         instrument_id=instrument_id,
                                         legal_as_of_civil_date="2026-10-15")
@@ -1848,11 +1849,14 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     for ordinal, selected in enumerate(choices):
         document_record = records[selected["document_observation_ref"]["record_cid"]]
         index = document_record["document_index"]
+        document_report = alignment_report["official_documents"][index]
+        extracted = (document_report["rendered_field_view"]["text"] if source_view == "rendered"
+                     else document_report["view_report"]["document"]["document_text"])
         source_bindings[unit_ids[ordinal]] = {
             "source_version": records[selected["source_version_ref"]["record_cid"]],
             "occurrence": records[selected["source_occurrence_ref"]["record_cid"]],
             "raw_bytes": original["document_inputs"][index]["raw_bytes"],
-            "extracted_text": alignment_report["official_documents"][index]["view_report"]["document"]["document_text"],
+            "extracted_text": extracted,
         }
     if nested:
         mixed_fixture.bind_reviewed_occurrences(case, source_bindings)
@@ -3237,28 +3241,49 @@ def test_bound_mixed_norm_graph_requires_process_evidence_separate_from_preparat
             graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **graph_options)
 
 
-@pytest.mark.parametrize("region", [
-    "statute", "statutory_notes", "editorial_notes", "source_credit", "historical_revision_notes",
+@pytest.mark.parametrize(("region", "source_view"), [
+    pytest.param("statute", "normalized", id="statute"),
+    pytest.param("statutory_notes", "normalized", id="statutory_notes"),
+    pytest.param("editorial_notes", "normalized", id="editorial_notes"),
+    pytest.param("source_credit", "normalized", id="source_credit"),
+    pytest.param("historical_revision_notes", "normalized", id="historical_revision_notes"),
+    pytest.param("editorial_notes", "rendered", id="rendered-editorial"),
+    pytest.param("statute", "rendered", id="rendered-statute"),
 ])
-def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path, region):
+def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path, region, source_view):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
     from ipfs_datasets_py.logic.autoformal import corpus_parent_alignment_adapter as alignment
     from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as mixed_fixture
 
-    case = _lir02_complete_case(tmp_path, owner, mixed=True, last_region=region)
+    case = _lir02_complete_case(tmp_path, owner, mixed=True, last_region=region, source_view=source_view)
     chosen = case["choices"][-1]
     assert chosen["declared_region_role"] == "operative_body"
     occurrence_cid = chosen["source_occurrence_ref"]["record_cid"]
     document_cid = chosen["document_observation_ref"]["record_cid"]
+    records = catalog(case["binding_data"])
+    kind = "render_fragment" if source_view == "rendered" else "block"
     (observation,) = [
-        row for row in catalog(case["binding_data"]).values()
-        if row["schema"] == alignment.OBSERVATION_SCHEMA and row["kind"] == "block"
+        row for row in records.values()
+        if row["schema"] == alignment.OBSERVATION_SCHEMA and row["kind"] == kind
         and row["source_occurrence_cid"] == occurrence_cid
         and row["related_records"]["document_record_cid"] == document_cid
     ]
-    assert observation["observations"]["region_kind"] == region
+    if source_view == "rendered":
+        document = records[document_cid]
+        assert observation["source_version_cid"] == document["related_records"]["rendered_source_version_cid"]
+        assert "region_kind" not in observation["observations"]
+        (authored_block,) = [
+            row for row in records.values()
+            if row["schema"] == alignment.OBSERVATION_SCHEMA and row["kind"] == "block"
+            and row["related_records"]["document_record_cid"] == document_cid
+            and records[row["source_occurrence_cid"]]["span_text"] == records[occurrence_cid]["span_text"]
+        ]
+        assert authored_block["observations"]["region_kind"] == region
+        assert authored_block["source_version_cid"] != observation["source_version_cid"]
+    else:
+        assert observation["observations"]["region_kind"] == region
     arguments = _lir02_arguments(case)
     reviewed_case = case["case"]
     mixed_fixture.assert_signatures_valid(reviewed_case)
@@ -3276,7 +3301,10 @@ def test_bound_mixed_norm_graph_respects_observed_source_region(owner, tmp_path,
             bound_component_inputs=bound, expected_bound_component_inputs_sha256=_lir02_commit(bound), **options,
         )
 
-    if region in {"editorial_notes", "source_credit", "historical_revision_notes"}:
+    if source_view == "rendered":
+        with pytest.raises(ValueError, match="operative source role requires the replayed normalized document regions"):
+            build()
+    elif region in {"editorial_notes", "source_credit", "historical_revision_notes"}:
         diagnostic = "operative source role conflicts with replayed block region: " + region.replace("_", " ")
         with pytest.raises(ValueError, match=diagnostic):
             build()

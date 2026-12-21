@@ -1323,8 +1323,14 @@ class ProofFeedbackTrainingTarget:
         location = us_code_sample_source_uri(
             title=sample.title, section=sample.section, sample_id=sample.sample_id
         )
-        if not any(source.source_uri == location for source in cited_sources):
+        located_sources = [source for source in cited_sources if source.source_uri == location]
+        if not located_sources:
             raise ProofFeedbackTrustError("checked obligation does not bind the current sample source location")
+        # The adapter records the modal document version on the primary
+        # sample source. Supporting source references have their own versions.
+        source_revision = str(sample.modal_ir.version or "modal-ir-v1")
+        if not any(source.source_revision == source_revision for source in located_sources):
+            raise ProofFeedbackTrustError("checked obligation does not bind the current sample source revision")
         legacy_identity = artifact.metadata.get("legacy_modal_ir_canonical_hash")
         if (legacy_identity != sample.modal_ir.canonical_hash()
                 or artifact.declaration_digest != f"sha256:{legacy_identity}"):

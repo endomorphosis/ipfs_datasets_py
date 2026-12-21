@@ -18952,3 +18952,11 @@ A modal preceded by an unpunctuated timing clause requires an explicit mapping b
 Richer evaluation now checks that the native transport identifies the selected L1 request, result and source-map receipt. A projection from a sibling run with the same source and IR cannot stand in for the selected run.
 
 The exact baseline reproduced 35 timing failures and one wrong-run evaluation acceptance. The release qualification records the composed local compiler, round-trip, modal and evaluation results. Native Lean execution, substantive statutory admission and model training were outside these runs.
+
+### Exact provenance in operative admission, proof feedback and holdout scoring
+
+Operative source preparation now requires the aligned source version to match the normalized document used to replay the documentary regions. Signed rendered coordinates can still identify review candidates. Use the normalized document to prepare an operative binding, since the rendered view has no authenticated region correspondence in this path. The two false acceptances reproduced on authored editorial and statutory fixtures. All 12 focused source tests passed, including existing normalized and direct-source cases.
+
+Positive proof feedback now includes the sample's declared ModalIR source revision in its source witness. The earlier exact formal proof still replays. The mismatched source revision can no longer turn it into eligible feedback. All 556 focused proof-feedback tests passed.
+
+Blind-holdout scoring binds a returned result to the scheduled case's content identity. Paired comparison also requires matching case content. Two distinct authored cases sharing a display ID previously counted as a complete pair and incorrectly produced a noninferiority result. All 33 holdout software tests passed. The joined release covers 601 distinct local tests and 389 exact observed roles. These tests used authored fixtures. No signed Title 10 review, governing edition, actual holdout result, Lean run or model training is supplied by this release.

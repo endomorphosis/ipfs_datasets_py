@@ -862,6 +862,11 @@ def _require_operative_source_region(choice, occurrence, catalog, version_info, 
                 version_info['raw_bytes'], expected_extracted_text=version_info['text'])
         blocks = direct_blocks[version_cid]
     else:
+        observed_document = _selected(document, catalog, 'document observation')
+        # Block ancestry uses normalized coordinates. Rendered fragments
+        # have independent coordinates with no proven region equivalence.
+        if version_cid != observed_document['related_records']['normalized_source_version_cid']:
+            _fail('operative source role requires the replayed normalized document regions')
         blocks = (record['observations'] for record in catalog['records'].values()
                   if record['schema'] == alignment.OBSERVATION_SCHEMA and record['kind'] == 'block'
                   and record['source_version_cid'] == version_cid
