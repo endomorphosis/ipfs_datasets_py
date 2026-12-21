@@ -1,5 +1,14 @@
 # Current handoff
 
+### Honor explicit empty Hammer proof selections
+
+An explicit empty obligation sequence now schedules zero proofs. Omitting the
+selection still generates obligations from the document, and a singleton runs
+only its selected obligation. Both empty forms previously generated 72
+obligations in the modeled regression. The same controls, all 27 owning cases
+and three adjacent coverage cases passed locally. These checks use modeled
+backends.
+
 ### Keep source revisions, civil dates and measured evidence bound
 
 Direct official review now treats the GovInfo package and granule as the

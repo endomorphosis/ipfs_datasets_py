@@ -333,3 +333,50 @@ def test_returned_proof_cannot_cross_documents_with_an_identical_edge(delivery, 
             runner.prove(current, obligations=[selected], premises=[])
     else:
         assert runner.prove(current, obligations=[selected], premises=[]).proved_count == 1
+
+
+@pytest.mark.parametrize("selection", ["empty-list", "empty-tuple", "automatic", "singleton"])
+def test_public_hammer_distinguishes_empty_and_omitted_obligations(monkeypatch, selection):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import generate_legal_ir_proof_obligations
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import LegalIRProofRouter
+
+    document = _document()
+    generated = generate_legal_ir_proof_obligations(document)
+    assert len(generated) > 1
+    offered, expected = {
+        "empty-list": ([], []),
+        "empty-tuple": ((), []),
+        "automatic": (None, generated),
+        "singleton": ([generated[-1]], [generated[-1]]),
+    }[selection]
+    expected_ids = [obligation.obligation_id for obligation in expected]
+
+    routed_ids = []
+    route = LegalIRProofRouter.route
+
+    def observe_route(router, obligation, *args, **kwargs):
+        routed_ids.append(obligation.obligation_id)
+        return route(router, obligation, *args, **kwargs)
+
+    monkeypatch.setattr(LegalIRProofRouter, "route", observe_route)
+    report = run_legal_ir_hammer(
+        document,
+        obligations=offered,
+        config=LegalIRHammerConfig(max_premises=64, timeout_seconds=1, parallel_workers=1),
+        backends=[_proved_backend()],
+    )
+
+    assert report.obligation_count == len(expected_ids)
+    assert routed_ids == expected_ids
+    assert [artifact.obligation_id for artifact in report.artifacts] == expected_ids
+    assert [receipt.obligation_id for receipt in report.reconstruction_receipts] == expected_ids
+    assert [result.obligation_id for result in report.route_results] == expected_ids
+    assert {record.obligation_id for record in report.translation_records} <= set(expected_ids)
+    assert report.coverage_report is not None
+    assert {
+        obligation_id for cell in report.coverage_report.matrix for obligation_id in cell.obligation_ids
+    } == set(expected_ids)
+    if not expected_ids:
+        assert report.proved_count == report.trusted_count == 0
+        assert report.proof_success_rate == report.trusted_success_rate == 0.0
+        assert not report.coverage_report.promotion_allowed

@@ -167,7 +167,11 @@ class LegalIRHammerRunner:
         start = time.time()
         resolved_obligations = [
             self._as_obligation(item)
-            for item in (obligations or generate_legal_ir_proof_obligations(sample_or_document))
+            for item in (
+                obligations
+                if obligations is not None
+                else generate_legal_ir_proof_obligations(sample_or_document)
+            )
         ]
         if self.config.max_obligations > 0:
             resolved_obligations = resolved_obligations[: self.config.max_obligations]
