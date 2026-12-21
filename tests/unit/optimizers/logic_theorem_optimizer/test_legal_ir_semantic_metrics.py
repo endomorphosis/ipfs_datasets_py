@@ -822,6 +822,44 @@ def test_retrieval_judgments_count_each_protected_sample_once(fictional_retrieva
         evaluate(*arguments, **options, judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger))
 
 
+@pytest.mark.parametrize("distinct_reference", [False, True], ids=["representation-alias", "separate-occurrence"])
+def test_retrieval_judgments_keep_exact_source_reference_observations_unique(
+        fictional_retrieval_judgments, distinct_reference):
+    owner, arguments, options, ledger, digest = fictional_retrieval_judgments
+    rankings, references, _ = arguments
+    duplicate_id = "q1-other-representation"
+    query = deepcopy(ledger["queries"][0])
+    query["id"] = duplicate_id
+    query["query_binding"]["split_sample_id"] = "heldout-other-representation"
+    ledger["queries"].append(query)
+    reference = {**deepcopy(references[0]), "id": duplicate_id}
+    if distinct_reference:
+        reference["canonical_ir"]["source_binding"]["source_version_cid"] = "source-two"
+        reference["canonical_ir"]["source_binding"]["occurrence_cid"] = "span-two"
+        reference["canonical_ir"]["definition_uses"][0]["use_occurrence_cid"] = "span-two"
+    references.append(reference)
+    for result in rankings.values():
+        duplicate = deepcopy(result["rows"][0])
+        duplicate.update(id=duplicate_id, **query["query_binding"])
+        result["rows"].append(duplicate)
+    options["expected_rankings_sha256"] = ledger["input_commitments"]["rankings"] = digest(rankings)
+    options["expected_reference_rows_sha256"] = ledger["input_commitments"]["references"] = digest(references)
+    evaluate = owner.evaluate_complete_norm_retrieval_rankings
+    judged = dict(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+                  paired_method_baseline="raw")
+
+    assert evaluate(*arguments, **options)["methods"]["raw"]["query_count"] == 3
+    if not distinct_reference:
+        with pytest.raises(ValueError, match="unique frozen source and complete reference observations"):
+            evaluate(*arguments, **options, **judged)
+        return
+
+    report = evaluate(*arguments, **options, **judged)
+    semantic = report["semantic_relevance_metrics"]
+    assert semantic["methods"]["raw"]["2"]["query_count"] == 3
+    assert semantic["paired_method_differences"]["methods"]["joint"]["2"]["query_count"] == 3
+
+
 def test_retrieval_judgments_keep_distinct_samples_in_one_exposure_group(fictional_retrieval_judgments):
     owner, arguments, options, ledger, digest = fictional_retrieval_judgments
     rankings = arguments[0]

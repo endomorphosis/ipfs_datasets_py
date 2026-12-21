@@ -1,5 +1,11 @@
 # Current handoff
 
+### Distinct judged queries and grouped metric coverage
+
+Judged complete-norm retrieval and its ledger template require each exact protected source and complete reference pair to occur once. Separate source occurrences with identical text can retain different complete reference bindings. Local qualification reproduced the alias failure and passed 70 saved-score tests.
+
+Grouped evaluation summaries retain groups with unavailable scores and report attempted, measured, and unsupported case counts together. A group with no measured cases has a null score and zero denominator. All 32 owning software tests passed, including a hand-checked weighted fictional panel and a panel with all scores unavailable.
+
 ### Check expanded role preservation and retained observations
 
 The independent finite model now keeps Object, EventFrame and TimeFrame

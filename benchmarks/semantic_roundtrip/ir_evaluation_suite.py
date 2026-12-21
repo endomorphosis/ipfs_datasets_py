@@ -1039,6 +1039,20 @@ def _summary(
 ) -> MetricSummary:
     measured = tuple(row for row in rows if row.status == METRIC_STATUS_MEASURED)
     unsupported = tuple(row for row in rows if row.status == METRIC_STATUS_UNSUPPORTED)
+    by_stratum: dict[str, list[EvaluationObservation]] = {}
+    for row in rows:
+        by_stratum.setdefault(_stratum_key(row.strata), []).append(row)
+    strata = {}
+    for key, items in sorted(by_stratum.items()):
+        scores = [(float(row.value), row.denominator) for row in items if row.status == METRIC_STATUS_MEASURED]
+        strata[key] = {
+            "attempted_case_count": len(items),
+            "denominator": sum(weight for _, weight in scores),
+            "labels": _plain(items[0].strata),
+            "sample_count": len(scores),
+            "unsupported_case_count": len(items) - len(scores),
+            "value": _round(_weighted_mean(scores)) if scores else None,
+        }
     if not measured:
         reasons = sorted({row.reason for row in unsupported if row.reason})
         return MetricSummary(
@@ -1049,6 +1063,7 @@ def _summary(
             "; ".join(reasons) or "no observation was supplied",
             attempted_case_count=len(rows),
             unsupported_case_count=len(unsupported),
+            strata=strata,
             false_neighbor_analysis=(
                 _false_neighbor_report(rows) if metric_id == N2_LATENT_SEPARATION else {}
             ),
@@ -1061,18 +1076,6 @@ def _summary(
         config=config,
         parts=(candidate_id, surface, metric_id, "summary"),
     )
-    by_stratum: dict[str, list[EvaluationObservation]] = {}
-    for row in measured:
-        by_stratum.setdefault(_stratum_key(row.strata), []).append(row)
-    strata = {
-        key: {
-            "denominator": sum(item.denominator for item in items),
-            "labels": _plain(items[0].strata),
-            "sample_count": len(items),
-            "value": _round(_weighted_mean([(float(item.value), item.denominator) for item in items])),
-        }
-        for key, items in sorted(by_stratum.items())
-    }
     definition = IR_EVALUATION_METRIC_CATALOG[metric_id]
     identity, identity_issue = (None, "")
     if definition.requires_tokenizer_comparability:

@@ -3979,8 +3979,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     ledger adds evaluation-only rank outcomes. Its input_commitments are the
     ranking, reference, candidate and supplied index/eligibility digests.
     Each ordered query binds its source digest, protected split, sample ID,
-    and source exposure group. A protected sample appears once, while
-    distinct samples in the same protected split may share an exposure group.
+    and source exposure group. Each protected sample and each exact source
+    and complete reference pair appears once. Distinct reviewed references
+    may share source text, and distinct samples in the same protected split
+    may share an exposure group.
     In addition to query-weighted
     hit rates and bounds, each cutoff reports the mean of the within-group
     rates and bounds, giving each bound source exposure group equal weight.
@@ -4416,6 +4418,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query,
                                          ranked if query_ranking_tie_bounds else None)
     if has_judgments or prepare_judgment_template:
+        observations = {(binding["source_sha256"], sha(refs[qid])) for qid, binding in query_bindings.items()}
+        need(len(observations) == len(query_bindings),
+             "evaluation judgments require unique frozen source and complete reference observations")
         need(all(_complete_norm_payload_shape(value) for value in bank.values()),
              "evaluation judgments require complete candidate payloads including their source and scope")
     if has_judgments:

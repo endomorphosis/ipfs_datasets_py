@@ -198,6 +198,57 @@ def test_false_neighbor_denominator_uses_only_examined_cases(
         assert coverage["false_neighbor_rate"] == pytest.approx(rate)
 
 
+@pytest.mark.parametrize("measured_deontic", [True, False], ids=["partial-panel", "unmeasured-panel"])
+def test_semantic_strata_account_for_unmeasured_family_and_dependency_cases(measured_deontic: bool) -> None:
+    deontic = {"family": "deontic", "source_group": "title-a", "dependency_group": "definition-a"}
+    temporal = {"family": "temporal", "source_group": "title-b", "dependency_group": "window-b"}
+    case_rows = (
+        ("d1", deontic, 0.25, 1),
+        ("d2", deontic, 0.75, 3),
+        ("d3", deontic, None, 0),
+        ("t1", temporal, None, 0),
+    )
+    rows = []
+    for case_id, labels, score, weight in case_rows:
+        rows.append(EvaluationObservation(
+            "baseline", case_id, COMPILER_SURFACE, N5_SEMANTIC_EQUIVALENCE, 0.5, strata=labels,
+        ))
+        measured = measured_deontic and score is not None
+        rows.append(EvaluationObservation(
+            "candidate", case_id, COMPILER_SURFACE, N5_SEMANTIC_EQUIVALENCE,
+            value=score if measured else None,
+            denominator=weight if measured else 0,
+            status="measured" if measured else METRIC_STATUS_UNSUPPORTED,
+            reason="" if measured else "complete semantic facet evidence unavailable",
+            strata=labels,
+        ))
+
+    report = IREvaluationSuite(config=_config(N5_SEMANTIC_EQUIVALENCE)).evaluate(
+        rows, baseline_id="baseline", candidate_ids=("candidate",),
+    )
+    summary = report.metric_summary("candidate", COMPILER_SURFACE, N5_SEMANTIC_EQUIVALENCE)
+    strata = summary.to_dict()["strata"]
+    deontic_key = "dependency_group=definition-a|family=deontic|source_group=title-a"
+    temporal_key = "dependency_group=window-b|family=temporal|source_group=title-b"
+    assert set(strata) == {deontic_key, temporal_key}
+    assert strata[deontic_key] == {
+        "labels": deontic,
+        "attempted_case_count": 3,
+        "unsupported_case_count": 1 if measured_deontic else 3,
+        "sample_count": 2 if measured_deontic else 0,
+        "denominator": 4 if measured_deontic else 0,
+        "value": 0.625 if measured_deontic else None,
+    }
+    assert strata[temporal_key] == {
+        "labels": temporal, "attempted_case_count": 1, "unsupported_case_count": 1,
+        "sample_count": 0, "denominator": 0, "value": None,
+    }
+    assert summary.attempted_case_count == 4
+    assert summary.sample_count == (2 if measured_deontic else 0)
+    assert summary.denominator == (4 if measured_deontic else 0)
+    assert summary.value == (0.625 if measured_deontic else None)
+
+
 def test_incomparable_tokenizers_never_produces_a_cross_entropy_claim() -> None:
     tokenizer_a = TokenizerIdentity("canonical", "1", "vocab-a", "norm-a", "special-a")
     tokenizer_b = TokenizerIdentity("canonical", "2", "vocab-b", "norm-a", "special-a")
