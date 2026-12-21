@@ -2164,6 +2164,49 @@ The second project recovered all 28,382 selected bytes. This is a
 check on a restricted construction. Retain preceding text and any
 linked offense, applicability or penalty rules as open dependencies.
 
+## Read a fine, custody or both
+
+In this fictional example, the limit on either measure still applies
+when the other measure is imposed.
+
+```sh
+printf '%s' 'Shall be fined not more than $1,500, or imprisoned for not more than 6 months, or both.' > example.bin
+lake env lean --run Tools/ReadSanctions.lean locate-us example.bin results.tsv
+printf '%s' "$(cut -f5-6 results.tsv)" > inverse.tsv
+lake env lean --run Tools/ReadSanctions.lean render-us inverse.tsv recovered.txt
+cmp example.bin recovered.txt
+```
+
+The proposed reading requires at least one measure. Imposing both
+requires the money and time conditions independently. For example,
+reducing the term cannot make a fine of $1,501 satisfy the proposed
+dollar cap. Single measures carry their own conditions. A fine alone
+leaves possible custody unsettled. Title references remain distinct
+propositions, with no numerical cap inferred. An effective rule, a
+covered case and the interpretation of the sanction as a duty of the
+sentencing authority all require independent support.
+
+The first four fields and stream boundaries follow `locate`. Keep
+each original coordinate. A `held` row has only two fields. For every
+accepted span, send just fields 5 and 6 to `render-us`. The fifth
+field records the capital initial, duration in words, presence of
+“for”, the separator and the final comma. The separator codes
+`o`, `c` and `s` denote “ or ”, “, ” and “, or ”. The other positions
+are bits. In the example the format is `101s1`. The controlled sentence
+carries the amounts, units, alternative structure and obligation.
+Recovering the spelling of a fragment does not resolve the rest of
+the section.
+
+The House [119-102](https://uscode.house.gov/download/119-102.html)
+check selected 1,654 of 692,662 normalized blocks by phrase and word
+filters. It found 857 readings in 696 sections across 32 XML members,
+including all 358 previously reported Title 18 spans. There were
+798 alternative forms, 48 fine forms and 11 custody forms. Of these,
+211 had an explicit dollar limit. A separately built inverse recovered
+all 66,367 bytes in the 130 whole blocks and 727 final spans. The
+remaining 797 selected blocks were held. The filter itself only tests
+a narrow vocabulary. This count cannot estimate full legal coverage.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

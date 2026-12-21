@@ -1,5 +1,15 @@
 # Current handoff
 
+## Test the amount and duration independently
+
+[Read a fine, custody or both](guides/uscode_source_coordinates.md#read-a-fine-custody-or-both)
+extends the earlier reversible reading. Of 1,654 selected source
+blocks, the reader accepts 130 whole blocks and 727 final spans.
+The inverse in a second project recovered the 66,367 accepted bytes.
+Keep both limits when both measures apply. A title reference requires
+its own evidence. The other 797 candidates, preceding conditions,
+references and legal decisions remain open.
+
 ## Check the scope of imprisonment limits
 
 [Check a disposition with two alternatives](guides/uscode_source_coordinates.md#check-a-disposition-with-two-alternatives)
