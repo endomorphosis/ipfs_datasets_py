@@ -2707,6 +2707,43 @@ def test_external_benchmark_preserves_legacy_physical_citation_range(surface, sp
     assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == int(valid) / 2
 
 
+@pytest.mark.parametrize(("redundant_coordinates", "split_error"), [
+    pytest.param({"char_start": "0", "char_end": "+17"}, None, id="agree"),
+    pytest.param({"char_start": 1}, "conflicting source span start offsets", id="conflicting-start"),
+    pytest.param({"char_end": 16}, "conflicting source span end offsets", id="conflicting-end"),
+    pytest.param({"char_start": False}, "source span offsets must be nonnegative integers", id="invalid-start"),
+    pytest.param({"char_end": True}, "source span offsets must be nonnegative integers", id="invalid-end"),
+])
+def test_external_split_checks_the_same_complete_coordinates_as_source_coverage(
+    redundant_coordinates, split_error,
+):
+    packet = _packets()[0]
+    span = {"start": 0, "end": 17, **redundant_coordinates}
+    citation = replace(packet.citations[0], span=span)
+    enrolled = replace(packet, citations=(citation,))
+    declared = enrolled.to_dict()
+    selected = ExternalLegalExpertBenchmarkPacket.from_mapping(declared)
+    assert selected.digest == declared["packet_digest"]
+    assert selected.citations[0].span == span
+
+    prediction = {**_prediction(selected), "packet_digest": selected.digest, "citations": [citation.to_dict()]}
+    report = evaluate_external_legal_expert_benchmark([selected], [prediction]).to_dict()
+    assert report["accepted"]
+    coverage = report["source_anchor_coverage"]
+    assert coverage["required_anchor_count"] == 1
+    assert coverage["reference_span_count"] == coverage["matched_anchor_count"] == int(split_error is None)
+
+    if split_error is not None:
+        with pytest.raises(ValueError, match=split_error):
+            external_benchmark_split_manifest([selected])
+    else:
+        manifest = external_benchmark_split_manifest([selected])
+        assert manifest.assignments == {selected.packet_id: EXTERNAL_TEST_SPLIT}
+        example, = manifest.examples
+        assert example.source_span_key == f"{selected.source_document_id or citation.source_id}:0:17"
+    assert selected.to_dict() == declared
+
+
 @pytest.mark.parametrize(("primary", "alias", "agrees"), [
     pytest.param({"start": 0, "end": 17}, {"start": 0, "end": 17}, True, id="identical"),
     pytest.param({"start": 0, "end": 17}, {"char_start": 0, "char_end": 17}, True, id="legacy-alias"),

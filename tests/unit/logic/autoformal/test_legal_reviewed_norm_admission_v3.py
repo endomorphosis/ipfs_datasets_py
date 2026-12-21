@@ -3833,6 +3833,56 @@ def test_direct_official_multiple_governing_parents_realize_all_six_occurrences(
                   expected_realization_sha256=expected, **realization_options)
 
 
+def _mixed_definition_for_object_norm(owner, base, *, timed):
+    from dataclasses import replace
+
+    if timed:
+        texts = [unit["occurrence"]["span_text"] for unit in base["declaration"]["units"]]
+        texts[0] = ("For this fictional Act, a covered officer means an officer appointed "
+                    "by the Board at every moment.")
+        case = fixture.reviewed_norm_fixture_v2(
+            legacy, fixture_namespace="mixed-timed-definition", source_texts=texts,
+        )
+        case["declaration"]["schema"] = owner.REVIEWED_DECLARATION_SCHEMA
+        for unit in case["declaration"]["units"]:
+            unit["relational_profile"] = relational.PROFILE
+        set_mixed_ir(case)
+    else:
+        case = cloned(base)
+    definition = case["declaration"]["units"][0]
+    request = json.loads(case["relational_inputs"][definition["unit_id"]]["request_raw"])
+    expression = ast.TypedExpression.from_dict(request["expression"])
+    event, time = (signatures.LogicSort(name) for name in ("EventFrame", "TimeFrame"))
+    signature = replace(expression.signature, sorts=(*expression.signature.sorts, event, time))
+    root = expression.root
+    if timed:
+        comparison, = root.arguments
+        head, rhs = comparison.arguments
+        officer, = rhs.arguments
+        at_time = ast.mk_predicate(
+            "fixture:timed-appointment", "AppointedByBoardAt",
+            [officer, ast.mk_variable("fixture:time-variable", "moment", time)],
+        )
+        every_time = ast.mk_forall("fixture:time-binder", [ast.Binder("moment", time)], at_time)
+        root = replace(root, arguments=(replace(comparison, arguments=(head, every_time)),))
+        signature = replace(signature, symbols=tuple(
+            signatures.declare_predicate("AppointedByBoardAt", (officer.sort, time))
+            if symbol.name == "AppointedByBoard" else symbol for symbol in signature.symbols
+        ))
+        request["argument_roles"] = [
+            {"symbol": "AppointedByBoardAt", "roles": ["officer", "moment"]}
+            if row["symbol"] == "AppointedByBoard" else row for row in request["argument_roles"]
+        ]
+    request.update(schema=relational.MIXED_REQUEST_SCHEMA, profile=relational.MIXED_PROFILE,
+                   expression=replace(expression, root=root, signature=signature, content_digest="").to_dict())
+    definition["relational_profile"] = relational.MIXED_PROFILE
+    _reviewed_dependency_fixture_report(case, definition, request, relational.prepare_mixed_relational_norm_v1,
+                                       relational.mixed_relational_norm_report_sha256)
+    case["preparation"] = prepare(owner, case)
+    refresh_signed_reviews(case, owner)
+    return case
+
+
 @pytest.mark.parametrize("scenario", [
     "verified", "reversed", "excluded-by-definition", "definition-false-in-other-world",
     "inactive", "changed-model", "unselected-candidate", "wrong-sample", "wrong-dependencies",
@@ -3843,6 +3893,8 @@ def test_direct_official_multiple_governing_parents_realize_all_six_occurrences(
     "mixed-profile-definition", "mixed-false-definition", "mixed-role-disagreement",
     "mixed-missing-time-action",
     "nested-definition", "nested-false-in-other-world", "unlinked-definition-parent",
+    "object-norm-mixed-definition", "object-norm-mixed-time-definition",
+    "object-norm-mixed-time-false-in-other-world",
 ])
 def test_reviewed_finite_counterexample_replays_source_definition_and_direction(sibling, mixed_base, scenario, tmp_path):
     from dataclasses import replace
@@ -3865,6 +3917,10 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
             fixture.reviewed_refresh_manifest_v2(case)
         case["preparation"] = prepare(sibling, case)
         refresh_signed_reviews(case, sibling)
+    mixed_definition = scenario.startswith("object-norm-mixed-")
+    timed_definition = scenario.startswith("object-norm-mixed-time-")
+    if mixed_definition:
+        case = _mixed_definition_for_object_norm(sibling, case, timed=timed_definition)
     review_args, review_inputs = fixture.reviewed_assessment_arguments_v2(sibling, case)
     checked = sibling.assess_reviewed_norm_admission_v3(*review_args, **review_inputs)
     assert checked["semantic_use_eligible"] and checked["fixture_only"]
@@ -3933,6 +3989,10 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
         )
     elif nested:
         model["atoms"]["QualifiedForAppointment"] = [[0, 0]]
+    elif timed_definition:
+        model["domains"]["TimeFrame"] = 2
+        model["atoms"].pop("AppointedByBoard")
+        model["atoms"]["AppointedByBoardAt"] = [[0, 0, moment] for moment in range(2)]
     current_registry, current_policy = deepcopy(case["registry"]), deepcopy(case["policy"])
     current_registry["generation"] += 1
     if scenario == "current-review-revoked":
@@ -4000,6 +4060,12 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
         model["atoms"]["AppointedByBoard"].append([1, 0])
         model["modal"] = {"O": [2, 2], "F": [1, 1]}
         error = "governing definition is false"
+    elif scenario == "object-norm-mixed-time-false-in-other-world":
+        model["worlds"] = 2
+        model["atoms"]["CoveredOfficer"].append([1, 0])
+        model["atoms"]["AppointedByBoardAt"].append([1, 0, 0])
+        model["modal"] = {"O": [2, 2], "F": [1, 1]}
+        error = "governing definition is false"
     elif scenario == "unlinked-definition-parent":
         error = "governing dependencies outside the finite replay profile"
     elif scenario == "inactive":
@@ -4061,7 +4127,8 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
     assert not detached.matches(record)
     assert not replace(detached, current_sample=None).matches(record)
 
-    successful_replay = scenario in {"verified", "mixed-profile-definition", "nested-definition"}
+    successful_replay = scenario in {"verified", "mixed-profile-definition", "nested-definition",
+                                     "object-norm-mixed-definition", "object-norm-mixed-time-definition"}
     if scenario == "missing-replay":
         selected = detached
     elif scenario.startswith("resealed-"):

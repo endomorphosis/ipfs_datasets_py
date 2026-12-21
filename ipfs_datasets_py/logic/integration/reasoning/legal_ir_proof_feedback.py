@@ -1536,16 +1536,16 @@ def _reviewed_governing_definitions(
     return definitions
 
 
-def _reviewed_definition_finite_request(
-    evidence: dict[str, Any], definition: dict[str, Any], reference_profile: str,
+def _reviewed_finite_request(
+    evidence: dict[str, Any], source_profile: str, source_sha256: str, comparison_profile: str,
 ) -> tuple[bytes, str]:
     """Use the same Object formula in the mixed carrier with unused new sorts."""
     from ...autoformal import legal_relational_norm_v1 as relational
     from ...syntax_core.ast import TypedExpression
     from ...syntax_core.signatures import LogicSort
 
-    if reference_profile != relational.MIXED_PROFILE or definition["relational_profile"] != relational.PROFILE:
-        return evidence["request_raw"], definition["relational_request_sha256"]
+    if comparison_profile != relational.MIXED_PROFILE or source_profile != relational.PROFILE:
+        return evidence["request_raw"], source_sha256
 
     report = evidence["report"]
     expression = TypedExpression.from_dict(report["typed_expression"])
@@ -1582,6 +1582,7 @@ def build_reviewed_relational_counterexample_feedback(
     neither a Lean check nor independently reviewed meaning for the candidate.
     """
     from ...autoformal import legal_relational_contrast as finite
+    from ...autoformal import legal_relational_norm_v1 as relational
     from ...autoformal import legal_reviewed_norm_admission_v3 as admission
     from ...formalization.autoencoder.alignment_relation_mask_handoff import (
         _reviewed_component_crosses_training_split,
@@ -1671,14 +1672,29 @@ def build_reviewed_relational_counterexample_feedback(
     definitions = _reviewed_governing_definitions(declaration, current, unit_id)
     scope = {unit_id, *definitions}
     replay = selected["review_inputs"]["preparation_inputs"]["relational_inputs"]
-    requests = {"reference": (replay[unit_id]["request_raw"], reference_sha256),
-                "candidate": (candidate_request_raw, candidate_sha256)}
-    requests.update({
-        f"definition-{index}": _reviewed_definition_finite_request(
-            replay[key], units[key], reference["relational_profile"],
+    reference_profile = reference["relational_profile"]
+    comparison_profile = (relational.MIXED_PROFILE if any(
+        units[key]["relational_profile"] == relational.MIXED_PROFILE for key in scope
+    ) else reference_profile)
+
+    def reviewed_request(key: str) -> tuple[bytes, str]:
+        row = units[key]
+        return _reviewed_finite_request(replay[key], row["relational_profile"],
+                                        row["relational_request_sha256"], comparison_profile)
+
+    candidate_request = (candidate_request_raw, candidate_sha256)
+    if comparison_profile != reference_profile:
+        # The offered reading must still validate in its original Object
+        # profile. The derived carrier request changes no selected identity.
+        candidate_report = relational.prepare_relational_norm_v1(
+            candidate_request_raw, expected_request_sha256=candidate_sha256,
         )
-        for index, key in enumerate(definitions)
-    })
+        candidate_request = _reviewed_finite_request(
+            {"request_raw": candidate_request_raw, "report": candidate_report},
+            reference_profile, candidate_sha256, comparison_profile,
+        )
+    requests = {"reference": reviewed_request(unit_id), "candidate": candidate_request}
+    requests.update({f"definition-{index}": reviewed_request(key) for index, key in enumerate(definitions)})
 
     retained_model = selected["model"]
     require(type(retained_model) is dict

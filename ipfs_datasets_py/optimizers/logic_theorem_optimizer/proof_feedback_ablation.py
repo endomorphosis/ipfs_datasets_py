@@ -78,6 +78,7 @@ _TYPED_RESEARCH_ONLY: Final = "typed_ablation_research_only"
 _COMPILER_LOSS: Final = "compiler_ir_cross_entropy_loss"
 _FAMILY_COMPILER_LOSS: Final = "ir_cross_entropy_loss"
 _COMPILER_FAMILY_SUPPORT_MISMATCH: Final = "compiler_ir_family_support_mismatch"
+_SOURCE_COPY_FAMILY_SUPPORT_MISMATCH: Final = "source_copy_family_support_mismatch"
 _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH: Final = "symbolic_validity_family_support_mismatch"
 
 _PRIMARY_METRIC_CANDIDATES: Final = (
@@ -678,6 +679,7 @@ def _summarize_trial(
         source_copy_guard_passed=(
             "source_copy_guardrail_evidence_missing" not in reasons
             and "source_copy_guardrail_regression" not in reasons
+            and _SOURCE_COPY_FAMILY_SUPPORT_MISMATCH not in reasons
         ),
         symbolic_validity_guard_passed=(
             "symbolic_validity_guardrail_evidence_missing" not in reasons
@@ -813,7 +815,9 @@ def _replay_for_update(
     ):
         return False
     if report_schema_version != PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION and (
-        not _retains_symbolic_validity_family_support(results, VERIFIED_LEANSTRAL_HAMMER_ARM)
+        _retained_safety_family_guard_reasons(
+            results, VERIFIED_LEANSTRAL_HAMMER_ARM, trial["metric_tolerance"],
+        )
         or _COMPILER_FAMILY_SUPPORT_MISMATCH in _compiler_ir_family_guard_reasons(
             results, VERIFIED_LEANSTRAL_HAMMER_ARM, trial["metric_tolerance"],
             compare_sample_counts=True, require_retained_observations=True,
@@ -1115,26 +1119,35 @@ def _matching_family_sample_counts(before: Mapping[str, Any], after: Mapping[str
     return (left is None and right is None) or (type(left) is int and type(right) is int and left == right)
 
 
-def _retains_symbolic_validity_family_support(
-    results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str,
-) -> bool:
-    """Require the candidate to retain each repeat's measured baseline families."""
-    metric = "symbolic_validity_success_rate"
+def _retained_safety_family_guard_reasons(
+    results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
+) -> tuple[str, ...]:
+    """Require comparable source-copy and symbolic validity in each retained family."""
+    checks = (
+        ("source_copy_penalty", _SOURCE_COPY_FAMILY_SUPPORT_MISMATCH, "source_copy_guardrail_regression"),
+        ("symbolic_validity_success_rate", _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH,
+         "symbolic_validity_guardrail_regression"),
+    )
 
-    def measured(row):
+    def measured(row, metric):
         value = row.get(metric)
         return metric in (row.get("observed_metrics") or ()) and type(value) in (int, float) and math.isfinite(value)
 
+    reasons = {}
     baselines = {row.repeat_index: row.view_family_metrics for row in results if row.arm == NO_FEEDBACK_ARM}
     for candidate in results:
         if candidate.arm != candidate_arm:
             continue
-        for family, baseline in baselines[candidate.repeat_index].items():
-            if measured(baseline):
-                current = candidate.view_family_metrics.get(family, {})
-                if not measured(current) or not _matching_family_sample_counts(baseline, current):
-                    return False
-    return True
+        for family, before in baselines[candidate.repeat_index].items():
+            after = candidate.view_family_metrics.get(family, {})
+            for metric, support_mismatch, regression in checks:
+                if not measured(before, metric):
+                    continue
+                if not measured(after, metric) or not _matching_family_sample_counts(before, after):
+                    reasons[support_mismatch] = None
+                elif _metric_improvement(before, after, metric) < -tolerance:
+                    reasons[regression] = None
+    return tuple(reasons)
 
 
 def _compiler_ir_family_guard_reasons(
@@ -1215,8 +1228,8 @@ def _block_reasons(
         for result in results
     ):
         reasons.append("symbolic_validity_guardrail_evidence_missing")
-    if require_retained_family_observations and not _retains_symbolic_validity_family_support(results, candidate_arm):
-        reasons.append(_SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH)
+    if require_retained_family_observations:
+        reasons.extend(_retained_safety_family_guard_reasons(results, candidate_arm, metric_tolerance))
     control_names = {NO_FEEDBACK_ARM: "no_feedback", HAMMER_ONLY_ARM: "hammer_only",
                      SHUFFLED_LABEL_CONTROL_ARM: "shuffled_control"}
     for margins in repeat_margins:

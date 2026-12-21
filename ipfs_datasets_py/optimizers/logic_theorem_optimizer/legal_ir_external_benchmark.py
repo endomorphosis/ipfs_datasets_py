@@ -519,7 +519,8 @@ class ExternalLegalExpertBenchmarkPacket:
 
     def split_sample(self) -> Mapping[str, Any]:
         primary = self.citations[0]
-        span = _mapping(primary.span)
+        # Resolve both coordinate spellings before projecting the source range.
+        _, start, end, _ = _source_span({"source_span": _mapping(primary.span)})
         return {
             "citation": primary.citation,
             "citations": [citation.citation for citation in self.citations],
@@ -527,8 +528,8 @@ class ExternalLegalExpertBenchmarkPacket:
             "sample_id": self.packet_id,
             "source": "external_test",
             "source_document_id": self.source_document_id or primary.source_id,
-            "span_end": span.get("end", span.get("char_end")),
-            "span_start": span.get("start", span.get("char_start")),
+            "span_end": end,
+            "span_start": start,
             "statute_family": self.tags[0] if self.tags else "external_expert",
             "text": self.source_text,
         }

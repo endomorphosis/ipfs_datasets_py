@@ -1,5 +1,13 @@
 # Current handoff
 
+## Preserve held-out families, governing carriers, and citation ranges
+
+Proof-feedback ablations compare source copying and symbolic validity in the same family and repeat. A missing observation, changed sample count or regression beyond the existing tolerance blocks approval even when the aggregate is unchanged. The update gate also checks archived report observations without rewriting their original forms.
+
+Finite replay can now assess an Object-only norm whose reviewed governing definition binds time. The independently checked reference and candidate run in the common mixed carrier while their original obligation, request and definition identities remain bound. A matched archived Object-only replay retained its exact record bytes. The external benchmark also validates all supplied citation coordinates before using a range to group held-out sources.
+
+The combined current source passed 1260 selected local tests. The new cases use fictional observations and source fixtures. The Title 10 pilot still needs independent statutory review.
+
 ## Replay reference proofs before applying a length penalty
 
 [Checked reference plans](guides/uscode_source_coordinates.md#train-on-a-checked-reference-in-a-fictional-directory)

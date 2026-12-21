@@ -924,7 +924,7 @@ def test_causal_ablation_rolls_back_a_mutation_during_baseline_capture(monkeypat
     assert live.state._active_state_transaction is None
 
 
-def _measured_feedback_trial(*, evaluator=_evaluator, controls=True):
+def _measured_feedback_trial(*, evaluator=_evaluator, controls=True, metric_tolerance=0.0):
     train, holdout = _samples()
     versions = _versions()
     model = AdaptiveModalAutoencoder(compute_device="python")
@@ -936,9 +936,63 @@ def _measured_feedback_trial(*, evaluator=_evaluator, controls=True):
         expected_versions=versions, metric_evaluator=evaluator,
         config=ProofFeedbackAblationConfig(
             holdout_id="fixture-split-7", minimum_improvement=0.02, repeat_count=2,
+            metric_tolerance=metric_tolerance,
         ),
     )
     return model, train, items, report
+
+
+@pytest.mark.parametrize(("metric", "guard", "reason"), (
+    ("source_copy_penalty", "source_copy_guard_passed", "source_copy_family_support_mismatch"),
+    ("symbolic_validity_success_rate", "symbolic_validity_guard_passed", "symbolic_validity_family_support_mismatch"),
+))
+@pytest.mark.parametrize("change", ("matched", "compensated", "tolerated", "dropped", "smaller"))
+def test_ablation_retains_each_measured_heldout_family(metric, guard, reason, change):
+    def observe(model, rows, arm, repeat):
+        payload = _evaluator(model, rows, arm, repeat)
+        payload.pop(metric)
+        first = {metric: 0.5, "sample_count": 4}
+        second = {metric: 0.5, "sample_count": 4}
+        if arm == VERIFIED_LEANSTRAL_HAMMER_ARM and repeat == 1:
+            if change in ("compensated", "tolerated"):
+                drift = 0.2 if change == "compensated" else 0.005
+                if metric != "source_copy_penalty":
+                    drift = -drift
+                first[metric] += drift
+                second[metric] -= drift
+            elif change == "dropped":
+                first["observed_metrics"] = []
+            elif change == "smaller":
+                first["sample_count"] = 3
+        payload["view_family_metrics"] = {"deontic": first, "decompiler": second}
+        return payload
+
+    _, train, items, report = _measured_feedback_trial(evaluator=observe, metric_tolerance=0.01)
+    assert report.heldout_improvement > 0.02
+    assert all(row.holdout_metrics[metric] == pytest.approx(0.5) for row in report.arm_results)
+
+    def permits_replay(value):
+        return _replay_for_update(
+            json.loads(json.dumps(value.to_dict())), items, {train.sample_id: train},
+            learning_rate=0.05, version_fingerprint=_versions().fingerprint,
+        )
+
+    allowed = change in ("matched", "tolerated")
+    assert getattr(report, guard) is allowed
+    assert report.production_writes_allowed is allowed
+    assert permits_replay(report) is allowed
+    assert (reason in report.block_reasons) is (change in ("dropped", "smaller"))
+    cfg = ProofFeedbackAblationConfig(holdout_id=report.holdout_id, **{
+        key: report.trial[key] for key in ("repeat_count", "minimum_improvement", "metric_tolerance", "learning_rate")
+    })
+    for schema in ("legal-ir-proof-feedback-causal-ablation-v2", "legal-ir-proof-feedback-causal-ablation-v3"):
+        historical = _summarize_trial(
+            report.arm_results, cfg, report.holdout_id, report.training_sample_ids, report.heldout_sample_ids,
+            report.baseline_state_sha256, report.trial, fixed_sample_set=True, holdout_overlap=False,
+            report_schema_version=schema,
+        )
+        assert historical.production_writes_allowed
+        assert permits_replay(historical) is allowed
 
 
 @pytest.mark.parametrize("change", [
