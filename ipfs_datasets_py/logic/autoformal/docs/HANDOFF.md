@@ -1,5 +1,25 @@
 # Current handoff
 
+## Replay reference proofs before applying a length penalty
+
+[Checked reference plans](guides/uscode_source_coordinates.md#train-on-a-checked-reference-in-a-fictional-directory)
+now distinguish a correct reading from a coincidentally correct
+destination. Twelve Lean 4.34.1 projects checked 96 fictional training
+examples. All 864 declaration reports were empty. A new process
+matched the generated projects and the two proof bodies in each
+exercise against the saved evidence. All 26 refusal controls passed,
+including mismatched rows, incorrect split and changed proofs.
+
+Only the fictional training menu was priced. Its 384 alternatives
+include 192 deliberately altered answers. Each changed answer still
+round-trips to some text. None earns credit against the original.
+The existing local training objective reproduced all four Lean scores
+per case at float32 precision. This is evidence for the training
+inputs. Evaluate free generation separately on disjoint headings and
+section numbers before making a model claim. Keep same-title
+assumptions visible. No statutory review or legal effect follows.
+
+
 ## Recheck the printed title before resolving a topic reference
 
 [The Lean topic reader](guides/uscode_source_coordinates.md#follow-a-printed-topic-reference-without-assigning-legal-effect)
