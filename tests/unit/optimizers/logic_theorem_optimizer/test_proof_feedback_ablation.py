@@ -1589,3 +1589,85 @@ def test_typed_ablation_preserves_batch_constraints(rejected):
     assert arms["verified_typed"]["applied_count"] == (1 if rejected else 2)
     assert bool(arms[SHUFFLED_LABEL_CONTROL_ARM]) is (not rejected)
     assert not report.production_weight_writes_allowed
+
+
+@pytest.mark.parametrize("change", ["unchanged", "witness", "proof", "train", "holdout", "retired", "repeat-lookup"])
+def test_typed_ablation_closes_all_live_lookups_before_final_evidence(monkeypatch, change):
+    from collections import UserDict
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import proof_feedback_ablation as ablation
+
+    train, holdout, records, targets, versions = _typed_ablation_panel()
+    first, second = (record.obligation_id for record in records)
+    previous = targets[first]
+    sample = previous.current_sample
+    # The selected witness is independently owned and can change without
+    # changing the trial's training sample.
+    witness = replace(sample, modal_ir=replace(sample.modal_ir, metadata=dict(sample.modal_ir.metadata)))
+    targets[first] = replace(previous, current_sample=witness)
+    assert targets[first].matches(records[0])
+    finalized = False
+    events = []
+    revised = []
+    summarize = ablation._summarize_trial
+
+    def finalize(*args, **kwargs):
+        nonlocal finalized
+        report = summarize(*args, **kwargs)
+        finalized = True
+        return report
+
+    backing = UserDict if change in {"proof", "holdout"} else dict
+
+    class LiveTargets(backing):
+        def get(self, key, default=None):
+            value = super().get(key, default)
+            if not finalized:
+                return value
+            events.append(key)
+            if change == "repeat-lookup" and events.count(first) == 2 and not revised:
+                revised.append(key)
+                witness.modal_ir.metadata["interpretation"] = "stale on a redundant lookup"
+            elif key == second and not revised:
+                if change == "witness":
+                    witness.modal_ir.metadata["interpretation"] = "corrected detached interpretation"
+                elif change == "proof":
+                    previous.legal_proof_record.theorem_receipts[0]["assumption_ids"].append("late assumption")
+                elif change == "train":
+                    train[0].modal_ir.metadata["interpretation"] = "corrected measured training row"
+                elif change == "holdout":
+                    holdout.modal_ir.metadata["interpretation"] = "corrected measured holdout row"
+                elif change == "retired":
+                    del self[first]
+                else:
+                    return value
+                revised.append(key)
+            return value
+
+    def evaluate(clone, samples, arm, repeat):
+        metric_arm = VERIFIED_LEANSTRAL_HAMMER_ARM if arm == "verified_typed" else arm
+        return _evaluator(clone, samples, metric_arm, repeat)
+
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    monkeypatch.setattr(ablation, "_summarize_trial", finalize)
+
+    def measure():
+        return run_proof_feedback_ablation(
+            model, train, [holdout], proof_feedback=records, current_proof_targets=LiveTargets(targets),
+            expected_versions=versions, config=ProofFeedbackAblationConfig(repeat_count=1), metric_evaluator=evaluate,
+        )
+
+    if change in {"unchanged", "repeat-lookup"}:
+        report = measure()
+        assert report.heldout_benefit and report.block_reasons == ("typed_ablation_research_only",)
+        assert not revised
+    else:
+        reason = "sample inputs changed" if change in {"train", "holdout"} else "typed ablation proof targets changed"
+        with pytest.raises(ValueError, match=reason):
+            measure()
+        assert revised == [second]
+    assert tuple(dict.fromkeys(events)) == (first, second)
+    if change == "repeat-lookup":
+        assert events == [first, second]
+    assert model.state.to_dict() == before

@@ -1,5 +1,11 @@
 # Current handoff
 
+## Close typed ablation evidence after the final target lookup
+
+The ablation now collects every live target selection before verifying the fixed training and held-out populations and rechecking the proofs used by the measured arms. It verifies retained selection identity without invoking a second provider lookup. A revised witness, changed proof assumption or changed cohort input invalidates the report. Stable selections and repeated held-out measurements retain the existing research-only evidence scope.
+
+All 800 selected local tests passed, including seven controls for the final lookup. The controls use fictional checked records and exercise both dictionary-backed and generic mappings.
+
 ## Track auxiliary proof-head updates as host work
 
 CUDA-selected models run the existing sparse auxiliary proof-head updates on the host. Their residency report identifies CPU execution and records zero CUDA kernels, transfers, and synchronizations. This path avoids empty projection admission and retains the same applied receipt IDs and checkpoint state. The projection CUDA path keeps its own reports. All 24 selected software tests passed. The separate packed implementation passed CPU tensor parity and readback-fallback controls. The baseline GB10 comparison attempt stopped at the existing scheduler’s I/O-pressure guard before acquiring a lease. Hardware parity and latency remain open.

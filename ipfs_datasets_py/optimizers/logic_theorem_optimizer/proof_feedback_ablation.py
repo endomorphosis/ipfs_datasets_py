@@ -377,6 +377,12 @@ def run_proof_feedback_ablation(
     holdout_overlap = bool(set(train_ids).intersection(holdout_ids) or train_hashes & holdout_hashes)
 
     def require_fixed_population() -> None:
+        # Resolve the whole selection before checking any evidence. A
+        # provider lookup can revise a previously observed witness or sample.
+        selected_now = {key: live_targets.get(key) for key in selected_targets}
+        entries = live_targets
+        if selected_targets and not isinstance(live_targets, dict):
+            entries = dict(live_targets)
         if (
             _cohort_source_identity(train) != train_sources
             or _cohort_source_identity(holdout) != holdout_sources
@@ -386,13 +392,14 @@ def run_proof_feedback_ablation(
             raise ValueError("ablation sample inputs changed during evaluation")
         if typed and proof_feedback_content_digest(cfg.legal_ir_targets) != evaluation_target_digest:
             raise ValueError("typed ablation evaluation targets changed during evaluation")
-        # A detached witness can be corrected without replacing its target or
-        # changing the frozen trial samples. Reuse the trainer's custody check
-        # for proof evidence already consumed by either measured arm.
-        if (any(_proof_selection_block_reason(record, target, live_targets, samples_by_id)
-                for record_id, (record, target) in positive_targets.items() if record_id in applied_typed_ids)
-                or any(live_targets.get(obligation_id) is not target
-                       for obligation_id, target in selected_targets.items())):
+        # Check consumed proofs against the captured selection. Recheck
+        # identities against the current entries without another provider lookup.
+        if (
+            any(selected_now[key] is not target for key, target in selected_targets.items())
+            or any(_proof_selection_block_reason(record, target, selected_now, samples_by_id)
+                   for record_id, (record, target) in positive_targets.items() if record_id in applied_typed_ids)
+            or any(dict.get(entries, key) is not target for key, target in selected_targets.items())
+        ):
             raise ValueError("typed ablation proof targets changed during evaluation")
 
     # Use the same observations for eligibility, every arm and later replay.
