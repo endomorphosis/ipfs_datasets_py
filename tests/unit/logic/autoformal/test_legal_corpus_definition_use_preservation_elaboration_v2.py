@@ -1247,10 +1247,30 @@ def test_checked_release_type_capture_preserves_exact_retained_provenance(releas
     "type-error", "alias-error", "original-error", "probe-module-error",
     "source-module-error", "coded-error", "coded-prefix", "foreign-error", "warning", "coded-warning",
     "json-probe-error", "json-source-error", "json-foreign-error", "json-warning",
+    "dependency-error", "coded-dependency-error", "json-dependency-error", "dependency-warning",
 ])
 def test_checked_release_type_capture_refuses_errors_in_selected_inputs(
         stream, diagnostic, no_execution):
-    case = _checked_release_type_capture_fixture("one")
+    dependency_module = "Definitions.Governing"
+    dependency_path = dependency_module.replace(".", "/") + ".lean"
+
+    def with_governing_definition(request, files, _context):
+        payload = request.to_dict()["payload"]
+        project = payload["project"]
+        sources = dict(files)
+        sources[dependency_path] = "def governingDefinition : Prop := True\n"
+        sources["PhysicalFixture.lean"] = "import " + dependency_module + "\n" + sources["PhysicalFixture.lean"]
+        sources["lakefile.toml"] = sources["lakefile.toml"].replace(
+            'roots = ["PhysicalFixture"]', 'roots = ["Definitions.Governing","PhysicalFixture"]')
+        files = tuple(sorted(sources.items()))
+        project["expected_modules"] = [dependency_module, "PhysicalFixture"]
+        project["module_imports"] = {dependency_module: [], "PhysicalFixture": [dependency_module]}
+        project["files"] = [
+            {"path": path, "bytes": len(body.encode()), "sha256": sha(body.encode())} for path, body in files
+        ]
+        return replace(request, payload=payload), files
+
+    case = _checked_release_type_capture_fixture("one", plan_transform=with_governing_definition)
     state = case["prepared"].to_dict()
     probe = state["probe_module"].replace(".", "/") + ".lean"
     source = state["source_path"]
@@ -1265,6 +1285,9 @@ def test_checked_release_type_capture_refuses_errors_in_selected_inputs(
         "coded-error": f"./{probe}:1:7: error(lean.unknownIdentifier): Unknown identifier",
         "coded-prefix": f"error(lean.unknownIdentifier): {source}:1:7: Unknown identifier",
         "coded-warning": f"{source}:2:1: warning(lean.unusedVariables): unused variable",
+        "dependency-error": f"error: ./{dependency_path}:1:0: governing definition failed",
+        "coded-dependency-error": f"./{dependency_path}:1:0: error(lean.unknownIdentifier): unknown definition",
+        "dependency-warning": f"{dependency_path}:1:0: warning: the message mentions an error:",
         "foreign-error": f"Other/{probe}:{state['type_report_line']}:0: error: unrelated input",
         "warning": f"warning: {probe}:{state['type_report_line']}:0: the message mentions an error:",
         "json-probe-error": json.dumps({
@@ -1273,6 +1296,10 @@ def test_checked_release_type_capture_refuses_errors_in_selected_inputs(
         "json-source-error": json.dumps({
             "severity": "error", "fileName": "./" + source, "pos": {"line": 1, "column": 0},
             "data": "declaration unavailable",
+        }),
+        "json-dependency-error": json.dumps({
+            "severity": "error", "fileName": "./" + dependency_path, "pos": {"line": 1, "column": 0},
+            "data": "governing definition failed",
         }),
         "json-foreign-error": json.dumps({
             "severity": "error", "fileName": "Other/" + probe, "pos": {"line": 1, "column": 0},
@@ -1288,13 +1315,30 @@ def test_checked_release_type_capture_refuses_errors_in_selected_inputs(
     options = dict(case["options"], **{f"expected_{stream}_sha256": sha(logs[stream])})
     read = elaboration_native.read_checked_release_physical_whole_norm_type_capture_v2
 
-    if diagnostic in ("foreign-error", "warning", "coded-warning", "json-foreign-error", "json-warning"):
+    if diagnostic in ("foreign-error", "warning", "coded-warning", "json-foreign-error", "json-warning",
+                      "dependency-warning"):
         observed = read(case["request"], case["files"], logs["stdout"], logs["stderr"], **options)
         assert observed["type_capture"] == canonical({case["request"].declaration_id: case["row"]})
         assert observed["provenance"]["authority"] == owner.AUTHORITY
     else:
         with pytest.raises(ValueError, match="Lean error in a selected physical elaboration input"):
             read(case["request"], case["files"], logs["stdout"], logs["stderr"], **options)
+
+
+def test_planned_physical_type_capture_checks_pinned_files_with_incomplete_module_roster(no_execution):
+    case = _checked_release_type_capture_fixture("one")
+    prepared = case["prepared"]
+    state = prepared.to_dict()
+    # Both exact source files remain in the pinned preparation.
+    state["expected_modules"] = []
+    prepared = reseal(prepared, state)
+    probe = state["probe_module"].replace(".", "/") + ".lean"
+    stdout = case["stdout"] + f"{probe}:1:0: error: probe failed to compile\n".encode()
+    with pytest.raises(ValueError, match="Lean error in a selected physical elaboration input"):
+        elaboration_native.read_planned_physical_whole_norm_type_capture_v2(
+            prepared, stdout, case["stderr"],
+            expected_preparation_sha256=preparation_pin(prepared),
+            expected_stdout_sha256=sha(stdout), expected_stderr_sha256=sha(case["stderr"]))
 
 
 @pytest.mark.parametrize("damage", ["foreign-report", "foreign-plan", "coherent-receipt", "coherent-packet",

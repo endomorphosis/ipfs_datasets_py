@@ -655,7 +655,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
     The two complete closed types can differ in raw expression identity.
     The retained observation must report kernel definitional equality, both
     constant checks, and both types' proposition status. A located Lean
-    error in either selected input invalidates the capture.
+    error in a pinned project source invalidates the capture.
     """
     from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
     from ..backends.kernel.lean import parse_lean_json_messages
@@ -713,7 +713,8 @@ def read_planned_physical_whole_norm_type_capture_v2(
     original_axiom_line, = original_lines
     probe_path = re.escape(name)
     source_path = re.escape(manifest["source_path"])
-    selected_path = re.compile(rf"(?:\./)*(?:{probe_path}|{source_path})")
+    project_paths = [re.escape(path) for path in files if path.endswith(".lean")]
+    selected_path = re.compile(r"(?:\./)*(?:" + "|".join(project_paths) + ")")
     location = selected_path.pattern + r":[0-9]+:[0-9]+:"
     severity = r"error(?:\([^()\r\n]+\))?:"
     selected_error = re.compile(rf"[ \t]*(?:{severity}[ \t]+{location}|{location}[ \t]*{severity})")

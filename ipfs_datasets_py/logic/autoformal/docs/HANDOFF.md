@@ -1,5 +1,11 @@
 # Current handoff
 
+## Check all pinned Lean files when reading retained theorem types
+
+The retained type reader now rejects a Lean error in any source file of the pinned project. This includes errors in a governing-definition dependency reported in text or JSON from either stream. The reader still requires exact theorem, alias and type observations, and accepts warnings and diagnostics from unrelated files.
+
+Six dependency-error controls failed on the previous reader. All 170 focused local software cases passed, including an incomplete module roster with the original probe file still pinned. The records remain conditional theorem-type evidence.
+
 ## Check event quantifier scope in the fictional permission
 
 The existing installed-Lean fixture holds the actors, modality, argument
