@@ -1,5 +1,29 @@
 # Current handoff
 
+### Keep benchmark references, decoder controls, and native test reporting aligned
+
+External benchmark packets now resolve a populated reference alias when its
+primary field contains only whitespace. This preserves source text, packet
+identity and citation URLs when importing an equivalent packet. Conflicting
+nonblank aliases still fail, and declared packet digests must match.
+
+The saved span-decoder comparator checks conditioning against the planned
+arm, checkpoint, intervention and generated rows before opening reference
+targets. Supplying a zero context vector keeps conditioning enabled.
+Disabling context removes the conditioning input.
+
+The existing installed Lean preservation selector collects 46 cases. Its
+JUnit verifier now expects the twelve temporal cases that were missing from
+the roster and still requires every selected case exactly once with no
+failures, errors or skips.
+
+Local qualification passed 467 external benchmark cases, 194 in-process
+promotion checks, 12 saved decoder comparison cases, nine offline JUnit
+verifier controls and 21 SmolLM2 CUDA policy checks. The policy checks
+require a matching device UUID, native BF16 and a live managed CUDA scope
+for training. These runs used existing test fixtures. The Lean checks in
+this update exercised collection and report verification.
+
 ### Saved corpus graph identity, decoder completion, and current Lean fixture
 
 Saved corpus evaluation handoffs now require each graph unit and AST record CID to identify one source unit with the expected record role. Shared interpretation records and common physical law rows remain supported. The authored negative controls reproduced the acceptance of cross-unit graph records and records reused as a different role.

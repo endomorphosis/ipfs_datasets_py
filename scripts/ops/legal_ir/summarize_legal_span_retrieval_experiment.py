@@ -91,10 +91,14 @@ def verify_completion(directory):
                 "unequal optimizer budgets")
         require(item["arm"] in plan["arms"] and item["seed"] in plan["seeds"]
                 and item["name"] == f"{item['arm']}-{item['seed']}", "head identity differs")
+        enabled, context_mode = plan["arms"][item["arm"]]
+        require(enabled is (item["arm"] != "source_only") and item["latent_enabled"] is enabled
+                and item["context_mode"] == context_mode, "head conditioning differs from planned arm")
+        require(checkpoint["config"].get("latent_enabled") is enabled, "checkpoint conditioning differs from planned arm")
         previous = initials.setdefault(item["seed"], item["initial_model_sha256"])
         require(previous == item["initial_model_sha256"], "matched arm initialization differs")
         expected_panels = {"tuning", "challenge", "oov"}
-        if item["latent_enabled"]:
+        if enabled:
             expected_panels |= {"challenge_" + control for control in plan["interventions"]}
         require(set(generation_freeze[item["name"]]) == expected_panels, "prediction panel coverage differs")
         generations[item["name"]] = {}
@@ -102,11 +106,18 @@ def verify_completion(directory):
             payload = read(generation_path(directory, item["name"], panel))
             require(digest(payload) == generation_freeze[item["name"]][panel], "frozen generation changed")
             require(payload["generation_inputs_contained_references"] is False, "query references entered generation")
+            control = panel.removeprefix("challenge_") if panel.startswith("challenge_") else "normal"
+            require(payload.get("control") == control, "generation panel control differs")
+            ablation = "disabled" if control == "disabled_context" else "none"
+            row_enabled = enabled and ablation != "disabled"
             report_rows = []
             for report in payload["reports"]:
                 require(report["target_access"] is False and report["teacher_forcing"] is False,
                         "target access during inference")
                 require(report["checkpoint_sha256"] == item["checkpoint"]["sha256"], "generation used different checkpoint")
+                require(report.get("latent_ablation") == ablation, "generation batch ablation differs")
+                require(all(row.get("latent_input_enabled") is row_enabled for row in report["rows"]),
+                        "generation row conditioning differs")
                 report_rows.extend(report["rows"])
             require(report_rows == payload["rows"], "generation envelope rows differ")
             generations[item["name"]][panel] = payload

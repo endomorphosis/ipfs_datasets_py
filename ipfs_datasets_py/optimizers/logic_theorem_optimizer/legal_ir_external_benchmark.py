@@ -142,7 +142,7 @@ def _reference_text_alias(
     if primary and alternative and primary != alternative:
         if comparison_key is None or comparison_key(primary) != comparison_key(alternative):
             raise LegalIRExternalBenchmarkError(f"conflicting benchmark reference fields {name} and {alias}")
-    return primary if raw else alternative
+    return primary or alternative
 
 
 def _reference_spans_agree(span: Any, source_span: Any) -> bool:

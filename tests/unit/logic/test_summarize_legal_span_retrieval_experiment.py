@@ -87,7 +87,7 @@ def test_unfinished_run_cannot_access_targets(tmp_path):
 
 
 @pytest.fixture
-def completed_run(tmp_path):
+def completed_run(tmp_path, request):
     def write(name, payload):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -98,21 +98,39 @@ def completed_run(tmp_path):
     plan = {"arms": arms, "seeds": [1, 2, 3], "decoder_steps": 4, "producer_pins": {},
             "interventions": ["zero_context", "rotated_context", "disabled_context"]}
     plan_ref = write("plan.json", plan)
+    discrepancy = getattr(request, "param", None)
     heads, frozen = [], {}
     for seed in plan["seeds"]:
         for arm, (enabled, mode) in arms.items():
             name = f"{arm}-{seed}"
-            checkpoint = write(name + "/checkpoint.json", {"progress": {"optimizer_steps": 4}})
-            heads.append({"name": name, "arm": arm, "seed": seed, "latent_enabled": enabled,
+            checkpoint_enabled = True if name == "source_only-1" and discrepancy == "checkpoint" else enabled
+            checkpoint = write(name + "/checkpoint.json", {
+                "progress": {"optimizer_steps": 4}, "config": {"latent_enabled": checkpoint_enabled},
+            })
+            heads.append({"name": name, "arm": arm, "seed": seed, "latent_enabled": enabled, "context_mode": mode,
                           "optimizer_steps": 4, "checkpoint": checkpoint, "initial_model_sha256": "same"})
             panels = ["challenge", "tuning", "oov"]
             if enabled:
                 panels += ["challenge_" + item for item in plan["interventions"]]
             frozen[name] = {}
             for panel in panels:
-                payload = {"generation_inputs_contained_references": False, "rows": [],
+                control = panel.removeprefix("challenge_") if panel.startswith("challenge_") else "normal"
+                ablation = "disabled" if control == "disabled_context" else "none"
+                row_enabled = enabled and ablation != "disabled"
+                if name == "source_only-1" and panel == "challenge" and discrepancy == "source-only-row":
+                    row_enabled = True
+                if name == "joint_retrieval-1" and panel == "challenge_disabled_context":
+                    if discrepancy == "disabled-row":
+                        row_enabled = True
+                    if discrepancy == "batch-control":
+                        ablation = "none"
+                    if discrepancy == "panel-control":
+                        control = "normal"
+                rows = [{"latent_input_enabled": row_enabled}]
+                payload = {"generation_inputs_contained_references": False, "rows": rows, "control": control,
                            "reports": [{"target_access": False, "teacher_forcing": False,
-                                        "checkpoint_sha256": checkpoint["sha256"], "rows": []}]}
+                                        "checkpoint_sha256": checkpoint["sha256"],
+                                        "latent_ablation": ablation, "rows": rows}]}
                 path = analysis.generation_path(tmp_path, name, panel)
                 write(str(path.relative_to(tmp_path)), payload)
                 frozen[name][panel] = analysis.digest(payload)
@@ -128,11 +146,26 @@ def test_completion_gate_checks_every_declared_generation(completed_run):
     _, _, heads, generated = analysis.verify_completion(completed_run)
     assert len(heads) == len(generated) == 12
     assert sum(len(panels) for panels in generated.values()) == 63
+    assert generated["source_only-1"]["challenge"]["rows"][0]["latent_input_enabled"] is False
+    assert generated["joint_retrieval-1"]["challenge_zero_context"]["rows"][0]["latent_input_enabled"] is True
+    assert generated["joint_retrieval-1"]["challenge_disabled_context"]["rows"][0]["latent_input_enabled"] is False
     path = completed_run / "random_retrieval-3/challenge-disabled_context-generation.json"
     payload = json.loads(path.read_text())
     payload["generation_inputs_contained_references"] = True
     path.write_text(json.dumps(payload))
     with pytest.raises(ValueError, match="generation changed"):
+        analysis.verify_completion(completed_run)
+
+
+@pytest.mark.parametrize(("completed_run", "message"), [
+    ("checkpoint", "checkpoint conditioning differs"),
+    ("source-only-row", "generation row conditioning differs"),
+    ("disabled-row", "generation row conditioning differs"),
+    ("batch-control", "generation batch ablation differs"),
+    ("panel-control", "generation panel control differs"),
+], indirect=["completed_run"])
+def test_completion_gate_rejects_misattributed_decoder_conditioning(completed_run, message):
+    with pytest.raises(ValueError, match=message):
         analysis.verify_completion(completed_run)
 
 

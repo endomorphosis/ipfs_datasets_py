@@ -2888,6 +2888,52 @@ def test_persisted_external_citation_aliases_join_split_and_scored_report(tmp_pa
     assert coverage["required_anchor_coverage"] == coverage["full_packet_coverage"] == 0.5
 
 
+@pytest.mark.parametrize("primary", [
+    pytest.param("", id="empty"),
+    pytest.param(" \t", id="whitespace"),
+    pytest.param("https://example.test/reference", id="same-url"),
+    pytest.param("https://example.test/conflicting", id="conflicting-url"),
+])
+def test_persisted_external_reference_keeps_nonblank_source_url(tmp_path, primary):
+    import json
+
+    packet = _packets()[0]
+    url = "https://example.test/reference"
+    selected = replace(packet, citations=(replace(packet.citations[0], url=url),))
+    record = selected.to_dict()
+    record["citations"][0].update(url=primary, source_url=url)
+    fixture = tmp_path / "benchmark.jsonl"
+    fixture.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+    if primary == "https://example.test/conflicting":
+        with pytest.raises(LegalIRExternalBenchmarkError, match="conflicting benchmark reference fields url and source_url"):
+            load_external_expert_benchmark_packets(fixture)
+        return
+
+    loaded, = load_external_expert_benchmark_packets(fixture)
+    assert loaded.digest == selected.digest
+    assert loaded.citations[0].url == url
+
+    evidence = loaded.citations[0].to_dict()
+    prediction = {**_prediction(loaded), "citations": [evidence]}
+    assert evaluate_external_legal_expert_benchmark([loaded], [prediction]).accepted
+
+    wrong_evidence = {**evidence, "url": "https://example.test/different"}
+    wrong = {**prediction, "citations": [wrong_evidence]}
+    rejected = evaluate_external_legal_expert_benchmark([loaded], [wrong])
+    assert not rejected.accepted
+    assert "citation_provenance_mismatch" in rejected.packet_results[0].block_reasons
+
+
+@pytest.mark.parametrize(("name", "alias"), [("source_text", "text"), ("packet_id", "id")])
+def test_external_reference_uses_populated_alias_after_whitespace(name, alias):
+    packet = _packets()[0]
+    record = packet.to_dict()
+    record[alias] = record[name]
+    record[name] = " \t"
+    assert ExternalLegalExpertBenchmarkPacket.from_mapping(record).digest == packet.digest
+
+
 @pytest.mark.parametrize(("claim_case", "matches"), [
     ("legacy-coordinates", True),
     ("direct-coordinates", True),
