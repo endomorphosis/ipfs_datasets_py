@@ -943,18 +943,24 @@ def _build_ast_preservation(preparation, replay, *,
                 and all(type(body) is bytes and bool(body) for body in artifacts.values()))
     source_readback = all(run.output_files.get(name) == body for name, body in source_files.items())
     native_runtime = bool(run.runtime is process.ToolRuntime.NATIVE
-                          and type(run.pid) is int and run.pid > 0 and not run.unavailable)
+                          and type(run.pid) is int and run.pid > 0 and run.unavailable is False)
     lifecycle = run.native_lifecycle
     process_scope = _observed_process_scope(lifecycle, run.pid, process)
     cleanup_confirmed = bool(type(lifecycle) is process.NativeToolLifecycleObservation
                              and type(lifecycle.leader) is process.NativeProcessIdentity
                              and lifecycle.leader.pid == run.pid and lifecycle.cleanup_confirmed)
     axioms, axiom_errors, axiom_passed = _axiom_observations(run.stdout, run.stderr, manifest)
-    passed = bool(run.ok and native_runtime and tuple(run.command) == command
+    completed = (
+        type(run.returncode) is int and run.returncode == 0
+        and type(run.termination_reason) is str and run.termination_reason in ("", "completed")
+        and run.timed_out is False and run.cancelled is False and run.resource_exhausted is False
+        and run.output_truncated is False and run.workspace_limit_exceeded is False
+        and run.workspace_cleaned is True and type(run.process_tree_terminated) is bool
+        and not run.error
+    )
+    passed = bool(completed and native_runtime and tuple(run.command) == command
                   and coverage and source_readback and unchanged and post_error is None
-                  and not run.output_truncated and not run.workspace_limit_exceeded
-                  and not run.resource_exhausted and run.workspace_cleaned
-                  and cleanup_confirmed and process_scope and not run.error and axiom_passed)
+                  and cleanup_confirmed and process_scope and axiom_passed)
     logs = {"stdout.txt": run.stdout.encode("utf-8"),
             "stderr.txt": run.stderr.encode("utf-8"),
             "runner-error.txt": run.error.encode("utf-8")}

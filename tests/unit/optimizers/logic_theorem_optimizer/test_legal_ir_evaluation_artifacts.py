@@ -4845,7 +4845,10 @@ def test_reviewed_saved_llama_retention_reports_observed_row_phases(reviewed_sou
                                    decode_started=phase == "decode", deadline_phase=phase)
         _record_fictional_serial_deadline_duration(offered)
     else:
-        progress["rows"][1].update(prompt_tokens=262144, prefill_tokens=262144)
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        profile = payload["configuration"]["input_profile"]
+        prompt = 262144 - (profile["max_output_tokens"] - 1)
+        progress["rows"][1].update(prompt_tokens=prompt, prefill_tokens=prompt)
     observed = _recommit_profiled_retention(artifact, offered)
     report = _compare_reviewed_retention(baseline, observed)
     assert report["row_phase_observations"] == {
@@ -4930,7 +4933,7 @@ def test_reviewed_same_input_comparison_reconciles_prompt_progress(
     "null", "schema", "missing", "reordered", "extra_field", "bool_prompt", "unbounded_prompt", "overshoot",
     "integer_decode", "partial_regular", "partial_with_output", "multiple_without_decode",
     "decode_without_output", "decode_after_first_token", "full_wrong_phase", "regular_deadline",
-    "unsupported", "failed",
+    "unsupported", "failed", "combined_capacity", "combined_capacity_at_prefill_deadline",
 ])
 def test_reviewed_saved_llama_refuses_malformed_row_phases_before_scoring(
         reviewed_source_contrast_controls, damage, monkeypatch):
@@ -4970,6 +4973,17 @@ def test_reviewed_saved_llama_refuses_malformed_row_phases_before_scoring(
         row["prompt_tokens"] = True
     elif damage == "unbounded_prompt":
         row.update(prompt_tokens=262145, prefill_tokens=262145)
+    elif damage in {"combined_capacity", "combined_capacity_at_prefill_deadline"}:
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        profile = payload["configuration"]["input_profile"]
+        prompt = 262145 - (profile["max_output_tokens"] - 1)
+        row.update(prompt_tokens=prompt, prefill_tokens=prompt)
+        if damage == "combined_capacity_at_prefill_deadline":
+            trace = call["raw_generation_outputs"][1]
+            trace["generated_token_ids"] = trace["generated_token_ids"][:1]
+            trace["reason"] = "generation_time_limit_without_eos"
+            row.update(prefill_tokens=0, decode_started=False, deadline_phase="prefill")
+            _record_fictional_serial_deadline_duration(offered)
     elif damage == "overshoot":
         row["prefill_tokens"] = row["prompt_tokens"] + 1
     elif damage == "integer_decode":

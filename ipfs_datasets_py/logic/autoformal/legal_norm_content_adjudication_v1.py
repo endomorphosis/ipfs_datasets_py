@@ -552,6 +552,10 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-corpus-source-review-comparison-evidence/v1",
     "legal-corpus-official-source-review-unit-packet/v2",
     "legal-corpus-official-source-review-packet-document/v2",
+    # These artifacts assemble context or ask for review that is still pending.
+    "legal-candidate-context-inventory/v1",
+    "legal-source-review-handoff/v1",
+    "legal-source-dossier-review-questions/v1",
     # Structural intake checks the submission's shape and source offsets.
     "legal-review-structural-admission/v1",
     "legal-review-intake-report/v1",

@@ -2897,6 +2897,43 @@ def test_pending_source_review_is_not_independent_norm_review(
     _assess_review_attachment(sibling, case, domain, attachment, raw, placement, blocker)
 
 
+@pytest.fixture(scope="module")
+def pending_source_review_handoff_documents(tmp_path_factory):
+    from tests.unit.logic.autoformal import test_legal_source_review_handoff as handoff_fixture
+
+    handoff, inventory, _ = handoff_fixture.prepared(
+        tmp_path_factory.mktemp("pending-source-review-handoff")
+    )
+    questions = handoff_fixture.owner.bind_source_dossier_review_questions(
+        handoff_fixture._dossier_view()
+    )
+    assert handoff["queue_units"] and handoff["authority"]["legal_review_completed"] is False
+    assert inventory["authority"]["authenticated_review_received"] is False
+    assert questions["all_review_obligations_pending"] is True
+    assert questions["actual_review_receipts_created"] is False
+    return {
+        "context-inventory": norm._wire(inventory),
+        "review-handoff": norm._wire(handoff),
+        "dossier-questions": norm._wire(questions),
+    }
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize("document", ("context-inventory", "review-handoff", "dossier-questions"))
+@pytest.mark.parametrize(("placement", "blocker"), (
+    ("sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("supplemental", None),
+))
+def test_pending_source_review_handoff_requires_independent_meaning_evidence(
+        sibling, v2_saved, mixed_case, pending_source_review_handoff_documents,
+        domain, document, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, document,
+                              pending_source_review_handoff_documents[document], placement, blocker)
+
+
 def test_source_review_document_roles_remain_distinct_from_process_records():
     from ipfs_datasets_py.logic.autoformal import corpus_source_adjudication as adjudications
     from ipfs_datasets_py.logic.autoformal import corpus_source_application as applications

@@ -337,13 +337,19 @@ def test_three_exact_compiler_axiom_lines_cannot_be_inferred_or_forged(base, syn
     assert_no_authority(receipt)
 
 
-def test_exact_module_position_prefixed_axiom_messages_are_accepted(base, synthetic_compiler, tmp_path):
+@pytest.mark.parametrize("termination_reason", ["", "completed"], ids=["legacy", "completed"])
+def test_exact_module_position_prefixed_axiom_messages_are_accepted(
+    base, synthetic_compiler, tmp_path, termination_reason,
+):
     data, preparation = base
     lines = []
     for name in meta(preparation)["theorems"]:
         path = name.rsplit(".", 1)[0].replace(".", "/") + ".lean"
         lines.append("info: ./" + path + ":42:0: '" + name + "' does not depend on any axioms")
-    executable, _ = synthetic_compiler(preparation, stdout="\n".join(lines) + "\n")
+    executable, _ = synthetic_compiler(
+        preparation, stdout="\n".join(lines) + "\n",
+        result_changes={"termination_reason": termination_reason},
+    )
     receipt = build(data, preparation, executable, tmp_path / "prefixed-observations")
     assert receipt["build_passed"] is True
     assert_no_authority(receipt)
@@ -352,6 +358,13 @@ def test_exact_module_position_prefixed_axiom_messages_are_accepted(base, synthe
 @pytest.mark.parametrize("field,value", [
     ("pid", None), ("pid", 0), ("pid", -1), ("pid", True),
     ("runtime", process.ToolRuntime.JVM), ("returncode", 1),
+    pytest.param("returncode", False, id="boolean-zero-status"),
+    pytest.param("returncode", 0.0, id="float-zero-status"),
+    pytest.param("termination_reason", "timeout", id="contradictory-timeout-reason"),
+    pytest.param("termination_reason", "nonzero_exit", id="contradictory-exit-reason"),
+    pytest.param("timed_out", 0, id="nonboolean-timeout-flag"),
+    pytest.param("workspace_cleaned", 1, id="nonboolean-workspace-cleaned"),
+    pytest.param("process_tree_terminated", 0, id="nonboolean-termination-intervention"),
     ("timed_out", True), ("cancelled", True), ("unavailable", True),
     ("resource_exhausted", True), ("output_truncated", True),
     ("workspace_limit_exceeded", True), ("workspace_cleaned", False),

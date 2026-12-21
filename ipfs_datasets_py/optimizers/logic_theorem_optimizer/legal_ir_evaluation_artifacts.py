@@ -2653,7 +2653,7 @@ _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON = (
     _LLAMA_ENVELOPE_COMPARISON[1], "builtin-llama-typed-record-envelope-kv/v1",
 )
 _ROW_PHASE_OBSERVATION_SCHEMA = "reviewed-bounded-prefill-row-progress/v1"
-_ROW_PHASE_MAX_PROMPT_TOKENS = 262144  # Bounded Llama's maximum admitted sequence length.
+_ROW_PHASE_MAX_SEQUENCE_TOKENS = 262144  # Upper bound on the worker's admitted sequence length.
 _SMOLLM2_CUDA_PRODUCER_PREFIX = "reviewed-decoder-smollm2-cuda-producer/v1:"
 _SOURCE_CONDITIONING_COMPARISONS = {
     "Llama": ("reviewed-decoder-source-producer-policy/v3",
@@ -2684,7 +2684,7 @@ def _check_observed_cuda_retention_scope(commitment):
         raise InvalidEvaluationArtifactError("CUDA retention device or budget is malformed")
 
 
-def _check_observed_row_phase_progress(call, *, generation_profile):
+def _check_observed_row_phase_progress(call, *, generation_profile, max_output_tokens, sequence_token_limit):
     """Check bounded Llama progress against the saved, ordered token traces."""
     if "row_phase_observation" not in call:
         return None
@@ -2702,11 +2702,16 @@ def _check_observed_row_phase_progress(call, *, generation_profile):
                 "id", "prompt_tokens", "prefill_tokens", "decode_started", "deadline_phase"}
                 or row["id"] != trace["id"]
                 or type(row["prompt_tokens"]) is not int
-                or not 1 <= row["prompt_tokens"] <= _ROW_PHASE_MAX_PROMPT_TOKENS
+                or row["prompt_tokens"] < 1
                 or type(row["prefill_tokens"]) is not int
                 or not 0 <= row["prefill_tokens"] <= row["prompt_tokens"]
                 or type(row["decode_started"]) is not bool):
             raise InvalidEvaluationArtifactError("invalid or misaligned row phase observation")
+        # The worker reserves the entire output budget before prefill. The
+        # logical output BOS is already represented by the ChatML frame.
+        if row["prompt_tokens"] + max_output_tokens - 1 > sequence_token_limit:
+            raise InvalidEvaluationArtifactError(
+                "row phase observation exceeds the complete ChatML and output position budget")
         full_prefill = row["prefill_tokens"] == row["prompt_tokens"]
         decode_started = row["decode_started"]
         emitted = len(trace["generated_token_ids"]) - 1
@@ -4020,17 +4025,13 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             if profiled_generation:
                 _check_reviewed_producer_deadlines(raw, payload["producer_callback_seconds"], seconds, scope=scope)
         row_phase = _check_observed_row_phase_progress(
-            call, generation_profile=generation["generation_profile"] if profiled_generation else None)
+            call, generation_profile=generation["generation_profile"] if profiled_generation else None,
+            max_output_tokens=profile["max_output_tokens"],
+            sequence_token_limit=8192 if cuda_llama else _ROW_PHASE_MAX_SEQUENCE_TOKENS)
         require(not fitted_llama or call.get("completed") is not True or row_phase is not None,
                 "fitted Llama retention requires bounded-prefill row observations")
         require(not pristine_llama or call.get("completed") is not True or row_phase is not None,
                 "pristine Llama retention requires bounded-prefill row observations")
-        # The managed CUDA worker reserves the full output budget before
-        # generation, even if the saved row stopped at its first token.
-        if cuda_llama and row_phase is not None:
-            require(all(row["prompt_tokens"] + profile["max_output_tokens"] - 1 <= 8192
-                        for row in row_phase["rows"]),
-                    "CUDA retention exceeds the complete ChatML and output position budget")
         normalized = {key: value for key, value in commitment.items()
                       if key not in pair and key not in checkpoint_sources and key != "assets"}
         normalized["assets"] = normalized_assets
