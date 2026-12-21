@@ -57,6 +57,7 @@ DEFAULT_PROOF_FEEDBACK_PARTITION_SALT: Final = "legal-ir-proof-feedback/frozen/v
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+\-]*$")
+_REVIEWED_RELATIONAL_COUNTEREXAMPLE = "reviewed_relational_entailment"
 _SLOT_STATES = frozenset({"absent", "empty", "multiple", "present", "single", "unknown"})
 _ROUTE_STATES = frozenset(
     {
@@ -1360,7 +1361,8 @@ class ProofFeedbackTrainingTarget:
             if self.legal_proof_record is not None:
                 return False
             if self.current_sample is None:
-                return True
+                return (record.counterexample is None
+                        or record.counterexample.counterexample_type != _REVIEWED_RELATIONAL_COUNTEREXAMPLE)
             try:
                 return (self.selected_sample_is_current()
                         and record.record_id == record.expected_record_id)
@@ -1405,6 +1407,218 @@ def _sample_identity_digest(sample: LegalSample) -> str:
         "selected_frame": sample.selected_frame,
         "modal_ir": sample.modal_ir.to_dict(),
     })
+
+
+def reviewed_relational_entailment_digest(
+    *, unit_id: str, occurrence_cid: str, reference_request_sha256: str,
+    candidate_request_sha256: str,
+) -> str:
+    """Commit to the direction and exact typed requests of a finite obligation."""
+    return proof_feedback_content_digest({
+        "schema": "legal-ir-reviewed-relational-entailment/v1",
+        "unit_id": unit_id,
+        "occurrence_cid": occurrence_cid,
+        "reference_request_sha256": reference_request_sha256,
+        "candidate_request_sha256": candidate_request_sha256,
+    })
+
+
+def _reviewed_usc_sample_location_matches(sample: LegalSample, provision_id: str) -> bool:
+    from ....processors.legal_data.uscode_identity import logical_occurrence_provision_id, parse_legal_id
+
+    try:
+        offered = logical_occurrence_provision_id(f"usc:us:{sample.title}:{sample.section}")
+        reviewed = logical_occurrence_provision_id(provision_id)
+        return offered == reviewed and sample.citation in (
+            f"{sample.title} U.S.C. {sample.section}", parse_legal_id(offered).canonical_citation,
+        )
+    except ValueError:
+        return False
+
+
+def build_reviewed_relational_counterexample_feedback(
+    target: ProofFeedbackTrainingTarget, *, unit_id: str, candidate_request_raw: bytes,
+    model: dict[str, Any], expected_model_sha256: str, review_args: Sequence[Any],
+    review_inputs: dict[str, Any], current_observations: dict[str, Any],
+    current_trust: dict[str, Any], split_manifest: dict[str, Any],
+    expected_split_manifest_sha256: str, versions: ProofFeedbackVersions,
+    partition_policy: ProofFeedbackPartitionPolicy | None = None,
+    allow_fictional_fixture: bool = False,
+) -> LegalIRProofFeedbackRecord:
+    """Replay one directional finite witness against a reviewed normative use.
+
+    The existing V3 owner replays the exact signed meaning and current trust.
+    The selected target independently pins the admission, occurrence, governing
+    dependencies, offered request, direction, and current sample. A witness
+    refutes the offered implication in one finite interpretation. It supplies
+    neither a Lean check nor independently reviewed meaning for the candidate.
+    """
+    from ...autoformal import legal_relational_contrast as finite
+    from ...autoformal import legal_reviewed_norm_admission_v3 as admission
+    from ...formalization.autoencoder.alignment_relation_mask_handoff import (
+        _reviewed_component_crosses_training_split,
+    )
+    from ....optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    def require(condition: bool, message: str) -> None:
+        if not condition:
+            raise ProofFeedbackTrustError(message)
+
+    require(type(target) is ProofFeedbackTrainingTarget
+            and target.legal_proof_record is None and target.current_sample is not None
+            and target.obligation_type == _REVIEWED_RELATIONAL_COUNTEREXAMPLE,
+            "independently selected current relational target required")
+    require(type(allow_fictional_fixture) is bool, "explicit fictional fixture selector required")
+    require(type(candidate_request_raw) is bytes and bool(candidate_request_raw),
+            "exact candidate request bytes required")
+    require(type(review_args) in (list, tuple) and len(review_args) == 4
+            and type(review_inputs) is dict and type(current_trust) is dict,
+            "complete current reviewed norm replay required")
+
+    require(type(current_observations) is dict and set(current_observations) == {
+        "at_time_utc", "observed_artifact_sha256s", "observed_pins",
+    }, "complete current reviewed observations required")
+    original = {"review_args": list(review_args), "review_inputs": review_inputs,
+                "current_observations": current_observations, "current_trust": current_trust,
+                "split_manifest": split_manifest, "model": model}
+    selected, commitment = admission.norm._snapshot(original)
+    original_inputs = selected["review_inputs"]
+    observations = selected["current_observations"]
+    checked = admission.assess_reviewed_norm_admission_v3(*selected["review_args"], **original_inputs)
+    require(checked["semantic_use_eligible"] is True
+            and admission.norm_content_adjudication_sha256(checked) == target.reviewed_target_sha256,
+            "independently selected reviewed admission differs")
+    clock = admission._auth()._time
+    require(clock(observations["at_time_utc"]) >= clock(original_inputs["at_time_utc"]),
+            "current review observation predates the selected admission")
+    _, current = admission._assess_reviewed_norm_admission_v3_with_current_trust(
+        *selected["review_args"], current_trust=selected["current_trust"],
+        **dict(original_inputs, **observations),
+    )
+    fixture = current["fixture_only"]
+    require(current["semantic_use_eligible"] is True and "training" in current["permitted_uses"]
+            and ((fixture is True and allow_fictional_fixture)
+                 or (fixture is False and current["training_mask"] == 1)),
+            "current reviewed meaning does not permit counterexample feedback")
+
+    preparation = selected["review_args"][0]
+    declaration = preparation["declaration"]
+    require(preparation["subject"]["dependency_manifest_sha256"] == target.dependency_manifest_sha256,
+            "independently selected reviewed dependencies differ")
+    units = {row["unit_id"]: row for row in declaration["units"]}
+    reference = units.get(unit_id)
+    require(reference is not None and reference["kind"] == "norm",
+            "a selected reviewed normative use is required")
+    occurrence = reference["occurrence"]
+    sample = target.current_sample
+    require(target.selected_sample_is_current() and sample.text == occurrence["span_text"]
+            and (fixture or _reviewed_usc_sample_location_matches(sample, reference["source_version"]["provision_id"])),
+            "current legal sample does not match the reviewed occurrence")
+    split = splits.LegalIRSplitManifest.from_mapping(selected["split_manifest"])
+    require(split.digest == expected_split_manifest_sha256 and split.to_dict() == selected["split_manifest"]
+            and split.protected_splits == splits.PROTECTED_LEGAL_IR_SPLITS
+            and split.partition_names == splits.LEGAL_IR_EVAL_SPLITS
+            and set(split.assignments) == {entry.sample_id for entry in split.examples},
+            "independently selected canonical split manifest differs")
+    try:
+        splits.require_training_split(split, items=[sample])
+    except splits.LegalIRSplitError as exc:
+        raise ProofFeedbackTrustError("selected sample is outside the TRAIN split") from exc
+    enrolled = next((entry for entry in split.examples if entry.sample_id == sample.sample_id), None)
+    require(enrolled is not None and enrolled.content_hash == splits._content_hash(sample.text)
+            and splits._example_source_interval(enrolled) == (
+                reference["source_version"]["record_cid"], occurrence["start_char"], occurrence["end_char"],
+            ), "TRAIN sample does not bind the reviewed occurrence")
+    require(not _reviewed_component_crosses_training_split(
+        {"selected": {"report": current, "kwargs": original_inputs}}, split.to_dict(), splits,
+    ), "reviewed component overlaps held-out source")
+
+    candidate_sha256 = hashlib.sha256(candidate_request_raw).hexdigest()
+    reference_sha256 = reference["relational_request_sha256"]
+    require(target.formal_obligation_sha256 == reviewed_relational_entailment_digest(
+        unit_id=unit_id, occurrence_cid=occurrence["record_cid"],
+        reference_request_sha256=reference_sha256, candidate_request_sha256=candidate_sha256,
+    ), "candidate or directional relational obligation differs from the selected target")
+
+    # Check governing definitions as premises on the same finite world set.
+    # Other legal dependencies need a typed replay before this route can use them.
+    definitions = sorted({item["definition_unit_id"] for item in declaration["definition_uses"]
+                          if item["use_unit_id"] == unit_id})
+    scope = {unit_id, *definitions}
+    require(1 <= len(definitions) <= 6
+            and set(reference["parent_unit_ids"]).issubset(definitions)
+            and all(not units[key]["parent_unit_ids"] for key in definitions)
+            and not any(item["from_unit_id"] in scope for item in declaration["cross_references"]),
+            "counterexample has governing dependencies outside the finite replay profile")
+    replay = selected["review_inputs"]["preparation_inputs"]["relational_inputs"]
+    requests = {"reference": (replay[unit_id]["request_raw"], reference_sha256),
+                "candidate": (candidate_request_raw, candidate_sha256)}
+    requests.update({f"definition-{index}": (replay[key]["request_raw"],
+                                            units[key]["relational_request_sha256"])
+                     for index, key in enumerate(definitions)})
+
+    retained_model = selected["model"]
+    require(type(retained_model) is dict
+            and set(retained_model) == {"case", "domains", "worlds", "at", "atoms", "modal"}
+            and type(retained_model["case"]) is str
+            and 0 < len(retained_model["case"].strip()) <= 256
+            and proof_feedback_content_digest(retained_model) == expected_model_sha256,
+            "independently selected finite model differs")
+    worlds, at = retained_model.get("worlds"), retained_model.get("at")
+    require(type(worlds) is int and 1 <= worlds <= 3 and type(at) is int and 0 <= at < worlds,
+            "bounded selected finite world required")
+    result = finite.compare_alternatives(
+        requests, [dict(retained_model, case=f"world-{index}", at=index) for index in range(worlds)],
+        subject_sha256=target.formal_obligation_sha256,
+        assumptions="The selected governing definitions hold in every finite world.",
+    )
+    # The validator above has already checked these exact request bytes.
+    # Do not let a fresh candidate predicate vary freely outside reviewed
+    # vocabulary and its replayed governing definitions.
+    allowed_symbols = {
+        symbol["name"] for key in scope
+        for symbol in replay[key]["report"]["typed_expression"]["signature"]["symbols"]
+    }
+    offered_symbols = {
+        symbol["name"] for symbol in json.loads(candidate_request_raw)["expression"]["signature"]["symbols"]
+    }
+    require(offered_symbols.issubset(allowed_symbols),
+            "candidate predicate is outside the reviewed relational vocabulary")
+    rows = result["comparison"]["observations"]
+    witness = rows[at]
+    require(all(row["values"][2:] == [True] * len(definitions) for row in rows),
+            "a governing definition is false or unmeasured in the finite model")
+    require(witness["values"][:2] == [True, False] and witness["active"][:2] == [True, True],
+            "the finite model does not refute the selected direction with both readings active")
+
+    evidence = VerifiedCounterexampleFeedback(
+        _REVIEWED_RELATIONAL_COUNTEREXAMPLE,
+        proof_feedback_content_digest({
+            "schema": "legal-ir-reviewed-finite-counterexample/v1",
+            "target": target.obligation_digest,
+            "occurrence_cid": occurrence["record_cid"],
+            "model_sha256": expected_model_sha256,
+            "finite_replay_sha256": proof_feedback_content_digest(result),
+            "current_review_sha256": admission.norm_content_adjudication_sha256(current),
+            "training_split_sha256": expected_split_manifest_sha256,
+        }),
+        "legal-relational-contrast/v1",
+    )
+    record = LegalIRProofFeedbackRecord.create(
+        obligation_id=target.obligation_id, obligation_type=target.obligation_type,
+        legal_ir_view=target.legal_ir_view, semantic_family="conditional_normative",
+        obligation_digest=target.obligation_digest, counterexample=evidence,
+        partition_key=target.sample_id, partition_policy=partition_policy, versions=versions,
+    )
+    require(record.partition is ProofFeedbackPartition.TRAIN,
+            "feedback partition differs from the reviewed TRAIN selection")
+    original["review_args"] = list(review_args)
+    require(admission.norm._snapshot_commitment(original) == commitment
+            and target.selected_sample_is_current(),
+            "selected review, model or sample changed during replay")
+    require(not target.expected_feedback_record_id or target.expected_feedback_record_id == record.record_id,
+            "counterexample differs from the independently selected feedback record")
+    return record
 
 
 def carries_typed_proof_feedback(value: Any) -> bool:
@@ -1904,6 +2118,8 @@ __all__ = [
     "ProofFeedbackTrustStatus",
     "ProofFeedbackVersions",
     "VerifiedCounterexampleFeedback",
+    "build_reviewed_relational_counterexample_feedback",
+    "reviewed_relational_entailment_digest",
     "build_legal_ir_proof_feedback_record",
     "canonical_proof_feedback_json",
     "carries_typed_proof_feedback",

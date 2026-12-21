@@ -3728,3 +3728,180 @@ def test_direct_official_multiple_governing_parents_realize_all_six_occurrences(
     with pytest.raises(ValueError, match="independent complete source-bound realization pin differs"):
         validator(changed, preserved, graph, admission, *args,
                   expected_realization_sha256=expected, **realization_options)
+
+
+@pytest.mark.parametrize("scenario", [
+    "verified", "reversed", "excluded-by-definition", "definition-false-in-other-world",
+    "inactive", "changed-model", "unselected-candidate", "wrong-sample", "wrong-dependencies",
+    "fixture-refused", "current-review-revoked", "fresh-predicate", "holdout",
+    "heldout-definition", "wrong-span", "earlier-clock", "changed-current-dependency", "feedback-holdout",
+])
+def test_reviewed_finite_counterexample_replays_source_definition_and_direction(sibling, mixed_base, scenario):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.integration.reasoning import legal_ir_proof_feedback as feedback
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import AdaptiveModalAutoencoder
+
+    case = mixed_base
+    review_args, review_inputs = fixture.reviewed_assessment_arguments_v2(sibling, case)
+    checked = sibling.assess_reviewed_norm_admission_v3(*review_args, **review_inputs)
+    assert checked["semantic_use_eligible"] and checked["fixture_only"]
+    declaration = case["declaration"]
+    reference = declaration["units"][1]
+    unit_id = reference["unit_id"]
+    occurrence = reference["occurrence"]
+    sample = build_us_code_sample(title="5", section="551-fictional", text=occurrence["span_text"])
+    builder = relational_fixture.Builder()
+    action = "UnreviewedReportAction" if scenario == "fresh-predicate" else "FilesReport"
+    candidate = relational_fixture.request_for(
+        builder,
+        builder.binary("implies", builder.atom("CoveredOfficer", "officer"),
+                       builder.binary("implies", ast.mk_not(builder.nid(), builder.atom("Excused", "officer")),
+                                      builder.modal("F", builder.atom(action, "officer")))),
+        [("CoveredOfficer", ("officer",)), ("Excused", ("officer",)), (action, ("officer",))],
+        [("officer", "forall")],
+    )
+    candidate_raw = fixture.wire(candidate)
+    target = feedback.ProofFeedbackTrainingTarget(
+        sample_id=sample.sample_id, sample_sha256=feedback.proof_feedback_sample_digest(sample),
+        obligation_id="fictional-reviewed-entailment", obligation_type="reviewed_relational_entailment",
+        legal_ir_view="deontic.ir", formal_obligation_sha256=feedback.reviewed_relational_entailment_digest(
+            unit_id=unit_id, occurrence_cid=occurrence["record_cid"],
+            reference_request_sha256=reference["relational_request_sha256"],
+            candidate_request_sha256=fixture.sha(candidate_raw),
+        ),
+        reviewed_target_sha256=norm.norm_review_sha256(checked),
+        dependency_manifest_sha256=case["preparation"]["subject"]["dependency_manifest_sha256"],
+        current_sample=sample,
+    )
+    model = {
+        "case": "board-appointment-without-an-excuse",
+        "domains": {"Object": 1},
+        "worlds": 1, "at": 0,
+        "atoms": {"CoveredOfficer": [[0, 0]], "AppointedByBoard": [[0, 0]],
+                  "Excused": [], "FilesReport": [[0, 0]]},
+        "modal": {"O": [2], "F": [1]},
+    }
+    current_registry, current_policy = deepcopy(case["registry"]), deepcopy(case["policy"])
+    current_registry["generation"] += 1
+    if scenario == "current-review-revoked":
+        current_registry["revocation_generation"] += 1
+        current_registry["keys"][0]["revoked_at_utc"] = review_inputs["at_time_utc"]
+    current_policy["registry_sha256"] = auth.digest(current_registry)
+    trust = {
+        "registry": current_registry, "policy": current_policy,
+        "expected_registry_sha256": auth.digest(current_registry),
+        "expected_policy_sha256": auth.digest(current_policy),
+    }
+    observations = {key: deepcopy(review_inputs[key]) for key in (
+        "at_time_utc", "observed_artifact_sha256s", "observed_pins",
+    )}
+    row = splits.LegalIRSplitExample(
+        sample.sample_id, splits._content_hash(sample.text),
+        source_span_key=(f"{reference['source_version']['record_cid']}:"
+                         f"{occurrence['start_char']}:{occurrence['end_char']}"),
+    )
+    rows = [row]
+    assignments = {sample.sample_id: "train"}
+    error = None
+    if scenario == "holdout":
+        assignments[sample.sample_id] = splits.HOLDOUT_SPLIT
+        error = "outside the TRAIN split"
+    elif scenario == "feedback-holdout":
+        error = "feedback partition differs"
+    elif scenario == "heldout-definition":
+        definition = declaration["units"][0]
+        rows.append(splits.LegalIRSplitExample("fictional-heldout-definition",
+                    splits._content_hash(definition["occurrence"]["span_text"])))
+        assignments[rows[-1].sample_id] = splits.HOLDOUT_SPLIT
+        error = "overlaps held-out source"
+    elif scenario == "wrong-span":
+        rows[0] = replace(row, source_span_key=f"{reference['source_version']['record_cid']}:0:1")
+        error = "TRAIN sample does not bind the reviewed occurrence"
+    elif scenario == "earlier-clock":
+        observations["at_time_utc"] = case["reviews"][0]["issued_at_utc"]
+        error = "predates the selected admission"
+    elif scenario == "changed-current-dependency":
+        observations["observed_artifact_sha256s"][declaration["component_id"]] = "f" * 64
+        error = "does not permit counterexample feedback"
+    elif scenario == "reversed":
+        model["modal"] = {"O": [1], "F": [2]}
+        error = "does not refute the selected direction"
+    elif scenario == "excluded-by-definition":
+        model["atoms"]["AppointedByBoard"] = []
+        error = "governing definition is false"
+    elif scenario == "definition-false-in-other-world":
+        model["worlds"] = 2
+        model["atoms"]["CoveredOfficer"].append([1, 0])
+        model["modal"] = {"O": [2, 2], "F": [1, 1]}
+        error = "governing definition is false"
+    elif scenario == "inactive":
+        model["atoms"]["CoveredOfficer"] = model["atoms"]["AppointedByBoard"] = []
+        error = "both readings active"
+    elif scenario == "unselected-candidate":
+        candidate_raw = case["relational_inputs"][unit_id]["request_raw"]
+        error = "directional relational obligation differs"
+    elif scenario == "wrong-sample":
+        other = build_us_code_sample(title="5", section="551-fictional", text="The Board may dismiss a clerk.")
+        target = replace(target, sample_id=other.sample_id, current_sample=other,
+                         sample_sha256=feedback.proof_feedback_sample_digest(other))
+        error = "does not match the reviewed occurrence"
+    elif scenario == "wrong-dependencies":
+        target = replace(target, dependency_manifest_sha256="e" * 64)
+        error = "reviewed dependencies differ"
+    elif scenario in ("fixture-refused", "current-review-revoked"):
+        error = "does not permit counterexample feedback"
+    elif scenario == "fresh-predicate":
+        model["atoms"]["UnreviewedReportAction"] = [[0, 0]]
+        error = "outside the reviewed relational vocabulary"
+    digest = feedback.proof_feedback_content_digest(model)
+    if scenario == "changed-model":
+        model["case"] = "offered-different-model"
+        error = "selected finite model differs"
+    versions = feedback.ProofFeedbackVersions()
+    split = splits.LegalIRSplitManifest(tuple(rows), assignments, "a" * 64)
+    inputs = dict(unit_id=unit_id, candidate_request_raw=candidate_raw, model=model,
+                  expected_model_sha256=digest, review_args=review_args, review_inputs=review_inputs,
+                  current_observations=observations, current_trust=trust, versions=versions,
+                  split_manifest=split.to_dict(), expected_split_manifest_sha256=split.digest,
+                  allow_fictional_fixture=scenario != "fixture-refused",
+                  partition_policy=feedback.ProofFeedbackPartitionPolicy(
+                      holdout_fraction=float(scenario == "feedback-holdout")))
+    if error is not None:
+        with pytest.raises(feedback.ProofFeedbackTrustError, match=error):
+            feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
+        return
+
+    record = feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
+    assert record.training_label is feedback.ProofFeedbackLabel.VERIFIED_COUNTEREXAMPLE
+    assert feedback.LegalIRProofFeedbackRecord.from_json(record.to_json()) == record
+    assert record.kernel_reconstruction.attempted is False
+    target = replace(target, expected_feedback_record_id=record.record_id)
+    assert record == feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
+    assert target.matches(record)
+    assert not replace(target, current_sample=None).matches(record)
+    auxiliary = AdaptiveModalAutoencoder(compute_device="python")
+    update = auxiliary.train_proof_auxiliary_heads(
+        [record], current_proof_targets={record.obligation_id: target}, expected_versions=versions,
+    )
+    assert update["applied_count"] == 1
+    assert auxiliary.state.applied_proof_feedback_ids == [record.record_id]
+
+
+
+def test_reviewed_finite_counterexample_sample_location_checks_identical_text():
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        _reviewed_usc_sample_location_matches,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_samples import build_us_code_sample
+
+    wording = "The Board must record each appointment."
+    selected = build_us_code_sample(title="5", section="551", text=wording)
+    other = build_us_code_sample(title="5", section="552", text=wording)
+    unrelated_cite = build_us_code_sample(title="5", section="551", citation="5 U.S.C. 552", text=wording)
+    assert selected.text == other.text == unrelated_cite.text
+    assert _reviewed_usc_sample_location_matches(selected, "usc:us:005:0551")
+    assert not _reviewed_usc_sample_location_matches(other, "usc:us:005:0551")
+    assert not _reviewed_usc_sample_location_matches(unrelated_cite, "usc:us:005:0551")

@@ -1,5 +1,9 @@
 # Current handoff
 
+## Replay a finite counterexample before offering negative feedback
+
+The reviewed relational feedback producer checks the V3 signed normative use with separately selected current trust, dependency observations and assessment time. It binds the exact sample occurrence to the TRAIN manifest and checks the reviewed component for held-out overlap. The candidate uses reviewed predicates. Governing definitions replay in every finite world. The selected world must make both readings active with the reviewed reading true and the candidate false. The source-free feedback record carries the finite replay digest and still requires independent selection of its record ID for an auxiliary update. The current-source replay passes 121 selected cases, including 19 new controls. The signed positive fixture is fictional. The Title 10 pilot still requires actual independently reviewed inputs.
+
 ## Bind counterexample feedback to the current sample
 
 LIR-22 auxiliary feedback can bind a negative target to an exact current legal sample and its parsed interpretation. The existing record and obligation identities remain stable. Before training, the owner rechecks the bound sample after matching the other records and verifies that the selected target is still present. Historical detached records retain their existing behavior. A late sample revision or retired target skips the affected row. The two owning suites passed 649 local cases, including ten new controls. The baseline failed nine of the twelve focused cases. The fixtures supply counterexamples; an independently reviewed statutory counterexample producer is still required.
