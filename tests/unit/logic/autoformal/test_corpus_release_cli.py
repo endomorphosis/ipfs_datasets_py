@@ -6138,6 +6138,79 @@ def test_source_bound_physical_context_replays_package_relative_graph(package_re
             manifest["native_producer_pins"], profile) == prepared["native_producer_pins"]
 
 
+def test_source_bound_modal_v4_replays_portable_paired_cache(tmp_path, capsys):
+    import shutil
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_occurrence_adapter as producer_pins,
+        corpus_source_bindings as bindings,
+        legal_corpus_definition_use_lake_v2 as wire,
+        legal_corpus_shared_lake as shared,
+    )
+    from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
+
+    profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    history_root = tmp_path / "history"
+    history_root.mkdir()
+    history = _reviewed_source_bound_modal_case(history_root, bindings, producer_pin_profile=profile)
+    packet = _source_bound_physical_context_packet(
+        tmp_path, modal=True, capture_archive=True, source_history_case=history,
+        preservation_producer_pin_profile=profile)
+    control = packet["control"]
+    bound = packet["source_options"]["bound_component_inputs"]
+    joined, _, _, _ = _physical_join_replay_inputs(packet)
+    for pins in (
+        history["arguments"]["binding_report"]["manifest"]["producer_pins"],
+        bound["report"]["producer_pins"], bound["report"]["norm_preparation"]["producer_pins"],
+        control["graph"]["producer_pins"], control["preparation"].to_dict()["native_producer_pins"],
+        joined["producer_pins"], *[b["payload_intake"]["source_pins"] for b in joined["paired_bundles"]],
+    ):
+        assert producer_pins._producer_pin_profile(pins) == profile
+
+    modal = shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
+    operands, options = source_bound_physical_realization_inputs(packet, definition_application_profile=modal)
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*operands, **options)
+    manifest = realization.to_dict()
+    assert manifest["support_profile"]["source_definition_premise_all_times"] is True
+    assert manifest["support_profile"]["pointwise_modal_congruence_premise_required"] is True
+    assert len(manifest["preservation_obligations"]) == 30 and len(manifest["expected_modules"]) == 10
+    assert not any(manifest["authority"].values())
+    assert len(packet["archived_tables"]) == 3
+
+    retained_request = tmp_path / "request.data"
+    retained_request.write_bytes(packet["raw"])
+    args = _portable_v4_closure_arguments(retained_request, packet["request_sha256"]) + [
+        "--replay-retained-artifacts", "--include-declared-eligibility",
+        "--bound-component-inputs-commitment-sha256", options["expected_bound_component_inputs_sha256"],
+        "--reviewed-corpus-graph-sha256", options["expected_graph_sha256"],
+        "--reviewed-corpus-graph-cid", control["graph"]["record_cid"],
+    ]
+    for label, raw in (
+        ("paired-cache-archive", wire.encode_parent_replay_value_v1(packet["archived_tables"])),
+        ("bound-component-inputs", wire.encode_parent_replay_value_v1(bound)),
+        ("current-review", canonical_dag_json_bytes(_physical_v4_review_observation_inputs(control))),
+    ):
+        path = tmp_path / (label + ".data")
+        path.write_bytes(raw)
+        args += ["--" + label, str(path), "--" + label + "-sha256", hashlib.sha256(raw).hexdigest()]
+    shutil.rmtree(tmp_path / "physical")
+    assert not packet["original_paired_root"].exists()
+    assert all(not path.exists() for path in packet["original_files"])
+
+    rc, receipt = _validate_closure_with_retained_type_cli(args, capsys)
+    assert rc == 0 and receipt["status"] == "success", receipt
+    assert receipt["physical_input_replay"] == "embedded-reviewed-artifacts"
+    assert receipt["paired_cache_replay"]["table_count"] == 3
+    assert receipt["paired_cache_replay"]["original_physical_custody_reestablished"] is False
+    closure = receipt["closure"]
+    assert closure["local_replay_complete"] is closure["fixture_only"] is True
+    assert closure["definition_application_profile"] == modal
+    assert len({row["source_occurrence_cid"] for row in closure["verified_corpus_row_bindings"]}) == 3
+    assert closure["declared_qualification"]["dimensions"]["proof"]["status"] == "pending"
+    assert closure["native_receipt_replayed"] is closure["proof_verified"] is closure["release_ready"] is False
+    assert closure["training_mask"] == closure["evaluation_gold_mask"] == 0
+
+
 @pytest.mark.parametrize("package_relative_physical_packet", [True], indirect=True, ids=["portable"])
 def test_retained_portable_join_rechecks_projection_owner_at_close(package_relative_physical_packet, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import (

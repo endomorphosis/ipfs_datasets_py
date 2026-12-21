@@ -1,5 +1,13 @@
 # Current handoff
 
+### 2026-12-21 fresh portable modal source fixture
+
+The fictional modal fixture can now select `package_relative/v1` when generating and signing a fresh source epoch. The legacy path remains the default and passed its owning regression. The new fixture prepared two modal premises, 30 obligations and ten expected modules. After removing the disposable physical input directory, the V4 source replay recovered the three paired-cache tables. A separate CLI run replayed those same retained inputs from a second byte-identical producer checkout and verified three occurrences and two distinct definition uses. The signed fixture source history remained available in both runs. The proof qualification remains pending and the training and evaluation masks remain zero.
+
+Both owning local tests passed. The separate relocated replay exited successfully. The qualification digest is `31fc6a3b7e84c63ab4a2226203acadee8fb821bcb25b50a23b8836f917d5c11f`, and the relocated receipt digest is `7e5a06817014bb9b8c4976f710cf2168c9977f11c9786130f6687c84253b5b88`. These are fictional source preparation and replay results.
+
+At the preceding production pin `713749ad828e7799a344c8105255e0321a98d1ea`, a separate 33-case fictional qualification passed reviewer and source-trust revocation, expiry, dependency drift, clock rollback, and archive mismatch controls across 236 matching roles. Its digest is `e7639abff6790c212391a6855b00c95104c94272c38314246f76947e7b40b10c`. The Title 10 kit retains its 13 verified files and 54 blank active answers. Independent signed selections and the governing edition remain pending.
+
 ### 2026-12-21 closure-attached modal body recheck and kernel refusal diagnostics
 
 The retained fictional modal corpus validated from its original physical source paths. Replaying the same signed legacy parent-occurrence corpus at a relocated path failed complete independent regeneration. The successful original-source replay bound the saved modal type to the exact norm and governing definition and produced the closure attachment `575af8753816f3838a457766232c192177008f029512a4d5090c2544ec64ff47` and body request `e300336b16f3d5690fe558b0db533f3d259ae2f678d7fd84b94d5bb2091dd007`. This replay used the historical signed source paths and the fixture review selection. It retains both quantified premises and has no statutory admission.

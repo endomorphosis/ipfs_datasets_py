@@ -3853,14 +3853,14 @@ def test_reviewed_source_bound_realization_v2_retains_conditional_both_uses(tmp_
             preservation, graph, admission, *args, **realization_options)
 
 
-def _reviewed_source_bound_modal_case(tmp_path, source_owner):
+def _reviewed_source_bound_modal_case(tmp_path, source_owner, *, producer_pin_profile=None):
     """Re-sign a fictional permission containing the selected Object heads."""
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission
     from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
     from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_arguments, _lir02_complete_case, _lir02_repin
 
-    seed = _lir02_complete_case(tmp_path, source_owner, mixed=True)
+    seed = _lir02_complete_case(tmp_path, source_owner, mixed=True, producer_pin_profile=producer_pin_profile)
     case = fixture.cloned(seed["case"])
     unit = case["declaration"]["units"][2]
     request = json.loads(case["relational_inputs"][unit["unit_id"]]["request_raw"])
@@ -3874,10 +3874,15 @@ def _reviewed_source_bound_modal_case(tmp_path, source_owner):
     wrapper["extension"]["children"] = [original]
     parent["arguments"][0] = wrapper
     incremental.reviewed_incremental_refresh_request_v3({"mixed_helper": fixture}, case, 2, request)
-    case["preparation"] = fixture.prepare(admission, case)
-    fixture.refresh_signed_reviews(case, admission)
+    if producer_pin_profile is None:
+        case["preparation"] = fixture.prepare(admission, case)
+        fixture.refresh_signed_reviews(case, admission)
+    else:
+        case = fixture.portable_mixed_case(admission, case)
     fixture.assert_signatures_valid(case)
     arguments = _lir02_arguments(seed)
+    if producer_pin_profile is not None:
+        arguments["producer_pin_profile"] = producer_pin_profile
     arguments["norm_preparation_inputs"] = {
         "declaration": case["declaration"], **fixture.fixture.reviewed_prepare_arguments_v2(case)}
     return dict(seed, arguments=_lir02_repin(arguments), case=case)
