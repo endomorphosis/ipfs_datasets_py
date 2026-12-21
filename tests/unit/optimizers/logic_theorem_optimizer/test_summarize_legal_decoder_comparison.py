@@ -185,9 +185,9 @@ def saved_comparison(tmp_path, request):
             _write(run / name / f"challenge-{control}.json", report)
             scores[name][f"challenge_{control}"] = challenge_summary
         transfer_prediction = {**prediction, "source_sha256": oov["source_sha256"],
-                               "reason": None if exact else "generation_length_limit"}
+                               "reason": None if exact else "source_encoding_rejected"}
         transfer_scores = {"count": 1, "decoded": int(exact), "abstained": int(not exact),
-                           "abstention_reasons": {} if exact else {"generation_length_limit": 1},
+                           "abstention_reasons": {} if exact else {"source_encoding_rejected": 1},
                            "semantic_accuracy": None, "reason": "no independently reviewed statutory references"}
         _write(run / name / "dataset-transfer.json", {
             "generation": generation([transfer_prediction], checkpoint_pin, "normal", arm=arm,
@@ -197,7 +197,7 @@ def saved_comparison(tmp_path, request):
         scores[name]["dataset_transfer"] = transfer_scores
         for panel, rows in panels.items():
             predictions = [{**prediction, "source_sha256": row["source_sha256"]} for row in rows]
-            predictions[1].update(status="abstained", canonical_ir=None, reason="generation_length_limit")
+            predictions[1].update(status="abstained", canonical_ir=None, reason="nonfinite_decoder_scores")
             metrics = producer.score(predictions, rows, rows)
             _write(run / name / f"{panel}.json", {
                 "generation": generation(predictions, checkpoint_pin, "normal", arm=arm,
@@ -235,18 +235,24 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     observed = report["other_panel_recorded_metrics"]["source_facets-13"]["heldout"]
     assert (observed["count"], observed["decoded"], observed["abstained"], observed["exact"]) == (2, 1, 1, 1)
     assert observed["exact_fraction"] == 0.5
-    assert observed["incomplete_generation_count"] == 1
-    assert observed["abstention_reasons"] == {"generation_length_limit": 1}
+    assert observed["incomplete_generation_count"] == 0
+    assert observed["abstention_reasons"] == {"nonfinite_decoder_scores": 1}
     assert report["dataset_transfer"]["existing_latent"]["semantic_accuracy"] is None
     transfer = report["dataset_transfer"]["source_ce-13"]
     assert (transfer["count"], transfer["decoded"], transfer["abstained"]) == (1, 0, 1)
-    assert transfer["abstention_reasons"] == {"generation_length_limit": 1}
+    assert transfer["abstention_reasons"] == {"source_encoding_rejected": 1}
     assert transfer["semantic_accuracy"] is None
     assert report["latent_sensitivity"]["hybrid_ce-13"]["disabled_latent"]["control_metrics"]["count"] == 2
     assert report["statutory_semantic_accuracy_verified"] is False
 
 
-def test_frozen_challenge_distinguishes_incomplete_generation_from_rejected_output(saved_comparison):
+def test_archived_frozen_challenge_distinguishes_reported_length_limit_from_rejection(saved_comparison):
+    plan_path, summary_path = (saved_comparison / "plan.json", saved_comparison / "summary.json")
+    plan, summary = _read(plan_path), _read(summary_path)
+    plan["schema"] = summary["schema"] = comparison.LEGACY_PRODUCER_SCHEMA
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    _write(summary_path, summary)
+
     name = "source_ce-13"
     path = saved_comparison / name / "challenge.json"
     report = _read(path)
@@ -508,18 +514,20 @@ def test_frozen_comparison_refuses_completed_trace_reported_as_abstention(saved_
         comparison.summarize(saved_comparison)
 
 
-def test_saved_abstention_trace_retains_incomplete_rejected_and_historical_rows(saved_comparison):
+def test_saved_abstention_trace_retains_other_abstentions_and_historical_rows(saved_comparison):
     plan = _read(saved_comparison / "plan.json")
-    codec = _read(Path(plan["source_checkpoint"]["path"]))["codec"]
-    row = _read(saved_comparison / "existing_source/challenge.json")["generation"]["rows"][0]
+    codec = _read(Path(plan["latent_package"]["path"]))["formula_checkpoint"]["codec"]
+    row = _read(saved_comparison / "existing_latent/challenge.json")["generation"]["rows"][0]
     complete = row["generated_token_ids"]
+    action_prefix = complete[:6]
+    assert len(legal_formula_codec.allowed_token_ids(codec, action_prefix)) > 1
     rejected = [legal_formula_codec.TARGET_BOS, legal_formula_codec.TARGET_EOS]
     with pytest.raises(legal_formula_codec.CodecError):
         legal_formula_codec.decode_target(codec, rejected)
     abstained = {"status": "abstained", "canonical_ir": None}
     comparison._validate_saved_token_traces([
         {**abstained, "reason": "zero_output_head"},
-        {**abstained, "reason": "generation_length_limit", "generated_token_ids": complete[:-1]},
+        {**abstained, "reason": "ambiguous_decoder_scores", "generated_token_ids": action_prefix},
         {**abstained, "reason": "generated_ir_rejected", "generated_token_ids": rejected},
     ], codec, require_decoded_tokens=True)
     comparison._validate_saved_token_traces(
@@ -1311,7 +1319,7 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     assert legacy["prepared_fitting_inputs_verified"] is False
     assert legacy["prepared_evaluation_inputs_verified"] is False
     assert legacy["challenge_count"] == 2
-    assert legacy["dataset_transfer"]["source_ce-13"]["abstention_reasons"] == {"generation_length_limit": 1}
+    assert legacy["dataset_transfer"]["source_ce-13"]["abstention_reasons"] == {"source_encoding_rejected": 1}
     assert legacy["frozen_checkpoints_verified_before_reference_access"] is True
 
 
@@ -1322,7 +1330,10 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     pytest.param("generated_ir_rejected", "interior_and_terminal_eos", False, id="rejection-with-interior-eos"),
     pytest.param("generation_length_limit", "foreign_vocabulary_unterminated", False, id="length-limit-with-foreign-token"),
     pytest.param("generated_ir_rejected", "foreign_vocabulary_eos", False, id="rejection-with-foreign-token"),
-    pytest.param("generation_length_limit", "unterminated", True, id="observed-length-limit"),
+    pytest.param("generation_length_limit", "unterminated", False, id="length-limit-before-token-budget"),
+    pytest.param("generation_length_limit", "invalid_full_budget", False, id="length-limit-with-invalid-full-budget-trace"),
+    pytest.param("generation_length_limit", "unrecorded", False, id="length-limit-trace-unavailable"),
+    pytest.param("ambiguous_decoder_scores", "ambiguous_action", True, id="other-abstention-before-token-budget"),
     pytest.param("generated_ir_rejected", "rejected_eos", True, id="observed-eos-rejection"),
     pytest.param("generated_ir_rejected", "unrecorded", True, id="hybrid-rejection-trace-unavailable"),
 ])
@@ -1340,12 +1351,17 @@ def test_frozen_comparison_replays_abstention_reason_against_terminal_tokens(
         assert complete[-1] == eos and eos not in complete[:-1]
         plan = _read(saved_comparison / "plan.json")
         checkpoint = _read(Path(plan["latent_package"]["path"]))["formula_checkpoint"]
-        vocabulary_end = len(checkpoint["codec"]["target_vocabulary"])
+        codec = checkpoint["codec"]
+        vocabulary_end = len(codec["target_vocabulary"])
+        if trace == "ambiguous_action":
+            assert len(legal_formula_codec.allowed_token_ids(codec, complete[:6])) > 1
         row["generated_token_ids"] = {
             "rejected_eos": [bos, eos],
             "interior_eos": [bos, eos, complete[1]],
             "interior_and_terminal_eos": [bos, eos, complete[1], eos],
             "unterminated": complete[:-1],
+            "ambiguous_action": complete[:6],
+            "invalid_full_budget": [bos] * legal_formula_codec.MAX_TARGET_TOKENS,
             "foreign_vocabulary_unterminated": [bos, vocabulary_end],
             "foreign_vocabulary_eos": [bos, vocabulary_end, eos],
         }[trace]
@@ -1362,11 +1378,16 @@ def test_frozen_comparison_replays_abstention_reason_against_terminal_tokens(
     entry["scores"][panel] = {key: value for key, value in report["metrics"].items() if key != "rows"}
     _write(summary_path, summary)
 
-    # Historical rows with an unavailable terminal contract remain readable.
+    # Historical rows retain descriptive accounting without producer-terminal replay.
     comparison._validate_saved_token_traces([row], codec=None, require_decoded_tokens=False)
     if not accepted:
-        error = ("saved generation token trace has IDs outside its checkpoint vocabulary"
-                 if trace.startswith("foreign_vocabulary_") else "saved abstention reason differs from terminal tokens")
+        errors = {
+            "foreign_vocabulary_unterminated": "saved generation token trace has IDs outside its checkpoint vocabulary",
+            "foreign_vocabulary_eos": "saved generation token trace has IDs outside its checkpoint vocabulary",
+            "invalid_full_budget": "saved length-limit token trace violates its checkpoint grammar",
+            "unrecorded": "saved generation token trace missing",
+        }
+        error = errors.get(trace, "saved abstention reason differs from terminal tokens")
         with pytest.raises(ValueError, match=error):
             comparison.summarize(saved_comparison)
     else:

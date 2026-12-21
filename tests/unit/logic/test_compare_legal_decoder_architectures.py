@@ -753,7 +753,7 @@ def test_comparison_build_refuses_unbound_generation_before_preparation(tmp_path
 def test_comparison_build_retains_the_reported_incomplete_generation_count(tmp_path, monkeypatch):
     from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
 
-    args, directory, models = build_comparison_case(tmp_path)
+    args, directory, models = build_comparison_case(tmp_path, comparison.LEGACY_SCHEMA)
     names = ("existing_source", "existing_latent")
     reasons = ("generation_length_limit", "source_encoding_rejected")
     for name, reason in zip(names, reasons, strict=True):
@@ -762,10 +762,7 @@ def test_comparison_build_retains_the_reported_incomplete_generation_count(tmp_p
         generation = payload["generation"]
         row = generation["rows"][0]
         row.update(status="abstained", canonical_ir=None, reason=reason)
-        row.pop("generated_token_ids")
-        batch = generation["reports"][0]
-        batch["rows"][0] = copy.deepcopy(row)
-        batch.update(decoded_count=0, status="abstained")
+        generation["reports"][0]["rows"][0] = copy.deepcopy(row)
         path.write_text(json.dumps(payload))
     prepared, builds = record_comparison_preparation(monkeypatch)
 
@@ -780,6 +777,30 @@ def test_comparison_build_retains_the_reported_incomplete_generation_count(tmp_p
         assert model["exclusion_counts"] == {"decoder_abstained": 1}
     assert len(prepared) == len(models) - len(names)
     assert builds == []
+
+
+def test_current_comparison_build_refuses_length_limit_without_a_trace_before_preparation(tmp_path, monkeypatch):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    path = directory / "hybrid_ce-7" / "challenge.json"
+    payload = comparison.read(path)
+    generation = payload["generation"]
+    row = generation["rows"][0]
+    row.update(status="abstained", canonical_ir=None, reason="generation_length_limit")
+    del row["generated_token_ids"]
+    batch = generation["reports"][0]
+    batch["rows"][0] = copy.deepcopy(row)
+    batch.update(decoded_count=0, status="abstained")
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match="saved generation token trace missing"):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
 
 
 @pytest.mark.parametrize(("schema", "relocate"), [

@@ -1,5 +1,18 @@
 # Current handoff
 
+### Verify decoder length-limit reports against the saved token trace
+
+Current comparison receipts require a length-limit trace that exhausts the
+token budget, has no EOS and follows the pinned decoder grammar. The
+output checker performs the same validation before candidate preparation.
+Legacy receipts retain their recorded counts, and current abstentions
+with other reasons keep their existing evidence rules.
+
+The local tests reproduced three false summary acceptances and one
+downstream acceptance before the correction. Both owning suites passed
+233 local cases after the correction. They exercised saved fixture
+receipts without launching model inference or Lean.
+
 ### Validate reconstruction measurements in proof feedback
 
 Proof-feedback ablation and saved-evidence replay require nonnegative reconstruction loss and measured reconstruction rates between zero and one. Invalid measured values leave the trial ineligible. All 135 owning tests passed, including zero-valued and historical controls.

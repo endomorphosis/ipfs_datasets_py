@@ -350,8 +350,10 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
     for row in rows:
         require(type(row) is dict, "saved generation row must be an object")
         decoded = row.get("status") == "decoded"
+        reason = row.get("reason")
         if "generated_token_ids" not in row:
-            require(not decoded or not require_decoded_tokens, "saved generation token trace missing")
+            require(not require_decoded_tokens or (not decoded and reason != "generation_length_limit"),
+                    "saved generation token trace missing")
             continue
         tokens = row["generated_token_ids"]
         require(type(tokens) is list and 1 <= len(tokens) <= legal_formula_codec.MAX_TARGET_TOKENS
@@ -376,11 +378,15 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
                 require(replayed == row.get("canonical_ir"),
                         "saved generation token trace differs from the recorded canonical IR")
         if not decoded and require_decoded_tokens:
-            # The maintained decoders stop on the first EOS. A length limit
-            # occurs before EOS, and a rejected decode occurs only after it.
-            reason = row.get("reason")
+            # A length-limit receipt exhausts the budget along the checkpoint
+            # grammar. The maintained decoders stop at the first EOS.
             if reason == "generation_length_limit":
-                require(eos not in tokens, "saved abstention reason differs from terminal tokens")
+                require(codec is not None and len(tokens) == legal_formula_codec.MAX_TARGET_TOKENS
+                        and eos not in tokens, "saved abstention reason differs from terminal tokens")
+                try:
+                    legal_formula_codec.allowed_token_ids(codec, tokens)
+                except legal_formula_codec.CodecError as error:
+                    raise ValueError("saved length-limit token trace violates its checkpoint grammar") from error
             elif reason == "generated_ir_rejected":
                 require(ends_at_eos and eos not in tokens[:-1],
                         "saved abstention reason differs from terminal tokens")
