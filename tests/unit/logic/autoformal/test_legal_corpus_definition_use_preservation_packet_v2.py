@@ -403,6 +403,19 @@ def test_self_resealed_claims_preserve_failure_and_no_authority_boundary(base, n
         read(base, files, repin=True)
 
 
+@pytest.mark.parametrize("reason", ["", "completed", "timeout", "nonzero_exit"])
+def test_retained_packet_requires_successful_native_termination(base, no_execution, reason):
+    def edit(receipt):
+        receipt["native_observations"]["termination_reason"] = reason
+
+    files = changed_receipt(base, edit)
+    if reason in ("", "completed"):
+        read(base, files, repin=True)
+    else:
+        with pytest.raises(ValueError, match="historical native termination"):
+            read(base, files, repin=True)
+
+
 def test_resealed_packet_rejects_conflicting_version_banner(base, no_execution):
     def edit(receipt):
         receipt["native_observations"]["version_probes"]["lean"]["stdout"] += authored_version_banner("lean", "4.34.2")
@@ -831,6 +844,18 @@ def test_parent_norm_packet_resealed_receipt_claims_refuse(
     files = _parent_norm_packet_edit_receipt(parent_norm_packet_base, edit)
     with pytest.raises(ValueError):
         _parent_norm_packet_read(parent_norm_packet_base, files, repin=True)
+
+
+@pytest.mark.parametrize("reason", ["", "completed", "timeout", "nonzero_exit"])
+def test_retained_parent_norm_packet_requires_successful_native_termination(
+        parent_norm_packet_base, parent_norm_packet_no_execution, reason):
+    base = parent_norm_packet_base
+    files = _parent_norm_packet_edit_receipt(base, lambda receipt: receipt.update(termination_reason=reason))
+    if reason in ("", "completed"):
+        _parent_norm_packet_read(base, files, repin=True)
+    else:
+        with pytest.raises(ValueError, match="historical native termination"):
+            _parent_norm_packet_read(base, files, repin=True)
 
 
 def test_resealed_parent_norm_packet_rejects_conflicting_version_banner(

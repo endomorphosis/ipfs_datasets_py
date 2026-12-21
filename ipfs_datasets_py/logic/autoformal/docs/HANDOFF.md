@@ -1,5 +1,31 @@
 # Current handoff
 
+### Keep retained proof receipts and scope contrasts tied to their evidence
+
+The retained definition-use and parent-norm packet readers now require a
+successful native termination reason. Both readers still support saved
+receipts with the legacy empty reason. Four negative controls reproduced
+acceptance of explicit failure reasons before the change.
+
+The scope-retention audit now ties each contrast ID and case group to its
+authored source occurrences. The old audit accepted swapped labels even
+when the source bodies and their opposite scope readings stayed intact.
+The checked exposure schedules still record the same 400 updates per arm.
+
+Forty-five ordinary tests passed, including the packet readers, the
+scope-retention audit, source-bound admission, and three physical V4 CLI
+replays. Those CLI cases exercised current trust, principal revocation,
+and a transport digest mismatch. The broader CLI selection reached its
+time limit before producing a complete test record.
+
+At `84ff46726445`, installed Lean 4.34.1 verified the fictional definition
+and two distinct source occurrences after the release coordinator changed.
+The project produced ten compiled modules, thirty empty-axiom dependency
+reports and eighteen concrete declaration checks. The expired revision was
+refused, and the managed validation parent closed cleanly. The [native
+witness](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/e7861215dc38737a7f330497cdf5ebdd398a6da3/experiments/20261221-legalir-native-two-use-expiry-84ff4672-v1) preserves the executed sources and compiled files at
+that revision. The Title 10 review forms still await independent returns.
+
 ### Validate explicit viewer release points across the package
 
 The physical release validator now checks the release point on every viewer

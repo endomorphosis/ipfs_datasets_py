@@ -235,7 +235,8 @@ def verify_scope_pairs(rows,pairs,expected):
     require(len(rows)==len(lookup)==2*expected and len(pairs)==expected,'complete scope contrast inventory required')
     keys={'pair_id','case_group','independent_id','nested_id','local_clause_body_sha256'}
     for pair in pairs:
-        require(set(pair)==keys and pair['case_group'] not in cases,'closed unique scope contrast case required')
+        require(set(pair)==keys and type(pair['case_group']) is str and pair['case_group'] not in cases,
+                'closed unique scope contrast case required')
         a,b=pair['independent_id'],pair['nested_id']
         require(a!=b and a in lookup and b in lookup and not {a,b}&used,'duplicate or missing scope pair identity')
         positive,negative=lookup[a],lookup[b]
@@ -262,7 +263,15 @@ def verify_scope_pairs(rows,pairs,expected):
         for row in (positive,negative):
             require(row['source_sha256']==boundary.text_sha(row['source_text']) and not boundary.UNSUPPORTED.search(row['source_text']),
                 'scope source hash differs or contrasts are solved by frozen surface guard')
-        used.update((a,b));cases.add(pair['case_group'])
+        # Retained schedules name each contrast by its authored pair identity.
+        case_group=pair['case_group']
+        panel,separator,case_number=case_group.rpartition('-case-')
+        occurrence_prefix=f'{panel}-{case_number}'
+        require(separator and pair['pair_id']==case_group+'-contrast'
+                and a==f"{occurrence_prefix}-independent-{positive['source_sha256'][:16]}"
+                and b==f"{occurrence_prefix}-nested-{negative['source_sha256'][:16]}",
+                'scope pair identity differs from authored occurrences')
+        used.update((a,b));cases.add(case_group)
     require(used==set(lookup),'scope pairs dropped sources')
     return {'documents':2*expected,'pairs':expected,'cases':sorted(cases),'same_local_bodies_with_different_scope_labels':True}
 

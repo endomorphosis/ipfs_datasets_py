@@ -392,8 +392,9 @@ def _runtime_observations(observation, files, binaries, toolchain, *, fields=_OB
           "retained native qualification errors present")
     _need(type(observation["elapsed_seconds"]) in (int, float)
           and math.isfinite(observation["elapsed_seconds"]) and observation["elapsed_seconds"] >= 0
-          and type(observation["termination_reason"]) is str and len(observation["termination_reason"]) <= 256,
-          "bounded historical native duration/termination observations required")
+          and type(observation["termination_reason"]) is str
+          and observation["termination_reason"] in ("", "completed"),
+          "successful historical native termination and finite duration required")
     _historical_lifecycle(observation["native_lifecycle"], observation["pid"])
     _keys(observation["version_probes"], {"lake", "lean"}, "retained native version probes")
     from .legal_pilot_lake import _installed_version_matches
@@ -957,8 +958,8 @@ def _parent_norm_packet_runtime_observations(receipt, files, binaries, toolchain
           "retained parent norm qualification errors present")
     _need(type(receipt["elapsed_seconds"]) in (int, float) and math.isfinite(receipt["elapsed_seconds"])
           and receipt["elapsed_seconds"] >= 0 and type(receipt["termination_reason"]) is str
-          and len(receipt["termination_reason"]) <= 256,
-          "bounded historical native duration/termination observations required")
+          and receipt["termination_reason"] in ("", "completed"),
+          "successful historical native termination and finite duration required")
     _historical_lifecycle(receipt["native_lifecycle"], receipt["pid"])
     _keys(receipt["version_probes"], {"lake", "lean"}, "retained native version probes")
     from .legal_pilot_lake import _installed_version_matches

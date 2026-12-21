@@ -244,6 +244,25 @@ def test_independent_scope_pair_keeps_repeated_body_and_opposite_labels():
     assert q.verify_scope_pairs(rows,pairs,1)['same_local_bodies_with_different_scope_labels'] is True
 
 
+@pytest.mark.parametrize('change', ['swapped_pair_ids', 'swapped_case_groups', 'swapped_case_and_pair_ids'])
+def test_independent_scope_pair_binds_case_and_pair_ids_to_occurrences(change):
+    from scripts.ops.legal_ir import prepare_legal_scope_retention_corpus as corpus
+
+    first_rows, first, _ = corpus.make_pair('train', 7)
+    second_rows, second, _ = corpus.make_pair('train', 8)
+    rows = [*first_rows, *second_rows]
+    assert q.verify_scope_pairs(rows, [first, second], 2)['cases'] == [
+        'scope-train-case-007', 'scope-train-case-008',
+    ]
+    if change != 'swapped_pair_ids':
+        first['case_group'], second['case_group'] = second['case_group'], first['case_group']
+    if change != 'swapped_case_groups':
+        first['pair_id'], second['pair_id'] = second['pair_id'], first['pair_id']
+
+    with pytest.raises(ValueError, match='scope pair identity differs from authored occurrences'):
+        q.verify_scope_pairs(rows, [first, second], 2)
+
+
 @pytest.mark.parametrize('change',['body','third_body','duplicate_occurrence','hash','same_labels','nested_flat_target','source_hash','missing'])
 def test_scope_pair_meaning_or_attachment_mutations_rejected_after_repaired_source_hash(change):
     rows,pairs=scope_pair_fixture();left,right=rows
