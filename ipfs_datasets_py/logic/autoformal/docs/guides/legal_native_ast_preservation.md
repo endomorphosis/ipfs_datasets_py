@@ -48,9 +48,16 @@ predicate arguments is independent of the trace clock.
 
 The witness reconstructs the exact temporal enum and evaluates it
 independently of the emitter's clock helper. The prepared fragment retains
-modal order, binder sorts and argument order. Explicit time bounds and
-binary temporal operators still require a different sorted preservation
-profile. These kernel obligations start from an authored typed formula.
+modal order, binder sorts and argument order.
+
+The sorted route also handles the unannotated binary operators `U`, `W`,
+`S` and `R`. Strong until requires the right operand at a future or
+current endpoint, with the left operand at each tick before that endpoint.
+Weak until also permits the left operand to hold forever. Since looks for
+a past or current endpoint with the left operand through the current tick.
+Release is the dual of strong until. Operand order is part of the checked
+AST. Explicit time bounds still require a different preservation profile.
+These kernel obligations start from an authored typed formula.
 
 ### Mixed source and renderer preservation
 

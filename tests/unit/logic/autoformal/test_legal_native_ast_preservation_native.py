@@ -1024,14 +1024,19 @@ _SORTED_NEXT_FORMULAS = tuple(
     "forall officer:Agent, due:Time. Approved(officer, due) -> " + consequent
     for consequent, _, _ in _FIXTURE._SORTED_NEXT_CASES
 )
+_SORTED_BINARY_FORMULAS = {
+    operator: _FIXTURE._SORTED_BINARY_TEMPORAL_FORMULA.format(op=operator)
+    for operator, _, _ in _FIXTURE._SORTED_BINARY_TEMPORAL_CASES
+}
 
 
 @pytest.mark.parametrize(
     "formula", _FIXTURE.SORTED_NATIVE_FORMULAS + _SORTED_NEXT_FORMULAS
-    + _FIXTURE._SORTED_UNBOUNDED_TEMPORAL_FORMULAS,
+    + _FIXTURE._SORTED_UNBOUNDED_TEMPORAL_FORMULAS + tuple(_SORTED_BINARY_FORMULAS.values()),
     ids=("deadline", "event-permission", "four-carriers",
          "next-under-duty", "next-outside-duty", "next-inclusive-boundary",
-         "always-under-duty", "eventually-outside-permission"),
+         "always-under-duty", "eventually-outside-permission",
+         "until-under-duty", "weak-until-under-duty", "since-under-duty", "release-under-duty"),
 )
 def test_installed_lean_sorted_native_preservation(formula, tmp_path):
     executable, binaries = _installed_lean_campaign_binaries()
@@ -1941,6 +1946,7 @@ def _run_installed_preservation_mutation(files, instance, executable, binaries):
 
 @pytest.mark.parametrize("mutation", [
     "quantifier", "modality", "argument_order", "same_clock", "always_as_eventually", "eventually_as_always",
+    "until_as_weak_until", "since_as_until", "release_as_until",
 ])
 def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_path):
     executable, binaries = _installed_lean_campaign_binaries()
@@ -1948,6 +1954,9 @@ def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_pat
         "same_clock": _SORTED_NEXT_FORMULAS[0],
         "always_as_eventually": _FIXTURE._SORTED_UNBOUNDED_TEMPORAL_FORMULAS[0],
         "eventually_as_always": _FIXTURE._SORTED_UNBOUNDED_TEMPORAL_FORMULAS[1],
+        "until_as_weak_until": _SORTED_BINARY_FORMULAS["U"],
+        "since_as_until": _SORTED_BINARY_FORMULAS["S"],
+        "release_as_until": _SORTED_BINARY_FORMULAS["R"],
     }
     formula = temporal_formulas.get(mutation, _FIXTURE.SORTED_NATIVE_FORMULAS[0])
     data = _FIXTURE.sorted_native_data(formula)
@@ -1965,6 +1974,9 @@ def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_pat
         "same_clock": ("nextTime ", "id "),
         "always_as_eventually": ("alwaysTime ", "eventuallyTime "),
         "eventually_as_always": ("eventuallyTime ", "alwaysTime "),
+        "until_as_weak_until": ("untilTime ", "weakUntilTime "),
+        "since_as_until": ("sinceTime ", "untilTime "),
+        "release_as_until": ("releaseTime ", "untilTime "),
     }[mutation]
     assert lowering.count(before) == 1
     files[instance] = lowering.replace(before, after, 1) + boundary + witness
@@ -1981,6 +1993,72 @@ def test_installed_lean_rejects_sorted_native_meaning_mutation(mutation, tmp_pat
         assert suffix + "' does not depend on any axioms" in log
     assert "denotation_matches_native' does not depend on any axioms" not in log
     (tmp_path / "sorted-mutation.log").write_text(log, encoding="utf-8")
+
+
+def test_installed_lean_distinguishes_until_without_an_endpoint(tmp_path):
+    executable, binaries = _installed_lean_campaign_binaries()
+    weak = _FIXTURE.prepare(_FIXTURE.sorted_native_data(_SORTED_BINARY_FORMULAS["W"]))
+    strong = _FIXTURE.prepare(_FIXTURE.sorted_native_data(_SORTED_BINARY_FORMULAS["U"]))
+    strong_instance = meta(strong)["expected_modules"][2].replace(".", "/") + ".lean"
+    prefix = "def typedNativeAst : SortedNativeFormula := "
+    strong_witness = next(
+        line.removeprefix(prefix) for line in dict(strong.files)[strong_instance].splitlines()
+        if line.startswith(prefix)
+    )
+
+    module = meta(weak)["expected_modules"][2]
+    instance = module.replace(".", "/") + ".lean"
+    files = dict(weak.files)
+    ending = f"end {module}\n"
+    assert files[instance].endswith(ending)
+    fixture = f"\ndef strongWitness : SortedNativeFormula := {strong_witness}\n" + """
+def neverLifted : Interpretation (SortedWitnessEntity Unit Unit Unit Unit) Unit where
+  agent := fun _ => ()
+  cognitive := fun _ _ body tick => body tick
+  constant := fun _ => .inl ()
+  function := fun _ _ => .inl ()
+  atom := fun name _ _ => if name == "Retain" then True else False
+  modal := fun _ _ _ body tick => body tick
+  frame := fun _ _ _ => False
+  frameScalar := fun _ _ => .inl ()
+  member := fun _ _ => False
+  subclass := fun _ _ => False
+
+theorem weak_until_without_endpoint : formula_0 neverLifted 0 := by
+  intro officer deadline
+  right
+  intro tick start
+  exact True.intro
+#print axioms weak_until_without_endpoint
+
+theorem strong_until_requires_endpoint :
+    ¬ sortedNativeDenote neverLifted strongWitness emptyEnvironment 0 := by
+  intro obligation
+  obtain ⟨_, _, lifted, _⟩ := obligation () ()
+  exact lifted
+#print axioms strong_until_requires_endpoint
+"""
+    files[instance] = files[instance].removesuffix(ending) + fixture + ending
+    command = (str(executable), "--offline", "--no-cache", "build", "legal")
+    run = process.BoundedToolRunner().run(process.ToolRunRequest(
+        argv=command, input_files=files, output_paths=(instance,),
+        owned_process_observation=True,
+        environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "1"},
+        limits=process.ToolRunLimits(
+            timeout_seconds=12, cpu_seconds=12, resident_memory_bytes=2 * 1024**3,
+            max_output_bytes=native.MAX_CAPTURE_BYTES, max_input_bytes=native.MAX_PROJECT_BYTES,
+            max_workspace_bytes=128 * native.MAX_RECORD_BYTES, max_output_files=1,
+        ),
+    ))
+    log = run.stdout + "\n" + run.stderr
+    (tmp_path / "until-without-endpoint.log").write_text(log, encoding="utf-8")
+    assert run.runtime is process.ToolRuntime.NATIVE and run.command == command
+    assert run.returncode == 0 and run.workspace_cleaned and not run.error, log
+    assert native._observed_process_scope(run.native_lifecycle, run.pid, process)
+    assert run.native_lifecycle.cleanup_confirmed and native._binary_recheck(binaries)
+    assert run.output_files == {instance: files[instance].encode("utf-8")}
+    for theorem in ("weak_until_without_endpoint", "strong_until_requires_endpoint"):
+        assert f"'{module}.{theorem}' does not depend on any axioms" in log
 
 
 def assert_installed_counted_collision_mutation_fails(preparation, executable, binaries, output):

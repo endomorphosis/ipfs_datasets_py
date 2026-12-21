@@ -1,5 +1,19 @@
 # Current handoff
 
+## Preserve binary temporal distinctions in many-sorted TDFOL
+
+The sorted native route now carries strong until, weak until, since and
+release through both the original Lean lowering and an independent
+denotation. It keeps the left and right operands, binder sorts and enclosing
+deontic operators in their original order.
+
+The four formulas reproduced a preparation refusal before the extension.
+The installed Lean run checked all four new forms and a retained always
+case. Three substitutions confined to the lowering failed at the denotation
+theorem. A separate authored trace with no release event distinguishes
+strong until from weak until. The ordinary preparation suite passed all
+386 cases.
+
 ### Archived withdrawal reasons during decoder readmission
 
 Reviewed decoder input preparation rechecks pinned historical withdrawal reasons before returning a readmission. The signed fictional baseline accepted a replacement introduced after the initial reason read. The final closure now refuses that replacement while preserving existing readmission and continuation behavior. All 24 selected local cases passed, including V5 withdrawal ancestry.

@@ -443,6 +443,7 @@ SORTED_RELATIONAL_CARRIER = '''abbrev SortedRelationalEntity (Object EventFrame 
 NATIVE_TDFOL_SORTS = ('Object', 'Agent', 'Event', 'Time')
 NATIVE_SORTED_TDFOL_PROFILE = 'tdfol-variables-four-sort-deontic/v1'
 NATIVE_SORTED_TDFOL_TEMPORAL = ('X', '□', '◊')
+NATIVE_SORTED_TDFOL_BINARY_TEMPORAL = ('U', 'W', 'S', 'R')
 
 
 def _native_sorted_tdfol_document(native_ast):
@@ -502,6 +503,16 @@ def _native_sorted_tdfol_document(native_ast):
                     'unannotated native sorted unary temporal operator required')
             return {'node_type': kind, 'operator': {'value': operator['value']}, 'time_bound': None,
                     'formula': visit(node['formula'], scope, depth + 1)}
+        if kind == 'BinaryTemporalFormula':
+            operator = node.get('operator')
+            require(set(node) == {'node_type', 'operator', 'left', 'right'}
+                    and type(operator) is dict and set(operator) == {'enum', 'value'}
+                    and operator['enum'] == 'TemporalOperator'
+                    and operator['value'] in NATIVE_SORTED_TDFOL_BINARY_TEMPORAL,
+                    'unannotated native sorted binary temporal operator required')
+            return {'node_type': kind, 'operator': {'value': operator['value']},
+                    'left': visit(node['left'], scope, depth + 1),
+                    'right': visit(node['right'], scope, depth + 1)}
         raise UnsupportedNativeLean('unsupported native sorted formula: ' + kind)
 
     root = visit(native_ast, {}, 0)
@@ -667,6 +678,11 @@ class SortedFormulaRenderer(FormulaRenderer):
                     and node['operator']['value'] in NATIVE_SORTED_TDFOL_TEMPORAL
                     and node['time_bound'] is None,
                     'closed_sorted_unary_temporal_operator_required')
+        elif kind == 'BinaryTemporalFormula' and self.sorts == NATIVE_TDFOL_SORTS:
+            require(set(node) == {'node_type', 'operator', 'left', 'right'}
+                    and type(node['operator']) is dict and set(node['operator']) == {'value'}
+                    and node['operator']['value'] in NATIVE_SORTED_TDFOL_BINARY_TEMPORAL,
+                    'closed_sorted_binary_temporal_operator_required')
         else:
             raise UnsupportedNativeLean('unsupported_sorted_formula:'+kind)
         # Every child re-enters this strict profile through self.formula/term.

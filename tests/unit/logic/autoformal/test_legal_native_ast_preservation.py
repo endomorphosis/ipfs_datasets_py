@@ -178,10 +178,60 @@ def test_sorted_native_unbounded_temporal_preserves_clock_and_modal_scope(formul
     assert validate(data, preparation) == preparation
 
 
-def test_sorted_native_refuses_binary_temporal_operators():
-    formula = "forall officer:Agent, due:Time. O((File(officer, due) U Approved(officer, due)))"
-    with pytest.raises(ValueError, match="unsupported native sorted formula: BinaryTemporalFormula"):
-        sorted_native_data(formula)
+_SORTED_BINARY_TEMPORAL_FORMULA = (
+    "forall officer:Agent, deadline:Time. "
+    "O((Retain(officer, deadline:Time) {op} P(Lifted(deadline:Time, officer:Agent))))"
+)
+_SORTED_BINARY_TEMPORAL_CASES = (
+    ("U", "until", "untilTime"),
+    ("W", "weakUntil", "weakUntilTime"),
+    ("S", "since", "sinceTime"),
+    ("R", "release", "releaseTime"),
+)
+
+
+@pytest.mark.parametrize(("operator", "witness", "lowering"), _SORTED_BINARY_TEMPORAL_CASES,
+                         ids=("until", "weak-until", "since", "release"))
+def test_sorted_native_binary_temporal_preserves_operands(operator, witness, lowering):
+    data = sorted_native_data(_SORTED_BINARY_TEMPORAL_FORMULA.format(op=operator))
+    fragment = data["fragment"]
+    preparation = prepare(data)
+    report = manifest(preparation)
+    instance = dict(preparation.files)[report["expected_modules"][2].replace(".", "/") + ".lean"]
+    assert fragment["lowering_details"]["predicate_sorts"] == {
+        "Retain": ["Agent", "Time"], "Lifted": ["Time", "Agent"],
+    }
+    assert f'(i.modal "deontic:O" [] none ({lowering} ' in fragment["lean_body"]
+    assert fragment["lean_body"] in instance
+    assert (f'(.modal "O" (.{witness} '
+            '(.predicate "Retain" [("officer", none), ("deadline", some .time)]) '
+            '(.modal "P" (.predicate "Lifted" [("deadline", some .time), '
+            '("officer", some .agent)]))))') in instance
+    assert "BinaryTemporalFormula" in report["support_profile"]["formula_nodes"]
+    assert operator in report["support_profile"]["operators"]
+    assert validate(data, preparation) == preparation
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ("annotation", "sorted native binary temporal"),
+    ("operator", "full native AST differs"),
+    ("operand_order", "full native AST differs"),
+])
+def test_sorted_native_binary_temporal_refuses_resealed_change(change, message):
+    data = sorted_native_data(_SORTED_BINARY_TEMPORAL_FORMULA.format(op="U"))
+
+    def mutate(ast):
+        temporal = ast["formula"]["formula"]["formula"]
+        assert temporal["node_type"] == "BinaryTemporalFormula"
+        if change == "annotation":
+            temporal["time_bound"] = 1
+        elif change == "operator":
+            temporal["operator"]["value"] = "W"
+        else:
+            temporal["left"], temporal["right"] = temporal["right"], temporal["left"]
+
+    with pytest.raises(ValueError, match=message):
+        prepare(change_ast(data, mutate))
 
 
 @pytest.mark.parametrize("changed", ["annotation", "clock_scope"])

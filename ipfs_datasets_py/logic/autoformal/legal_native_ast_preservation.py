@@ -541,9 +541,10 @@ def prepare_native_ast_preservation(fragment_raw: bytes, *,
             "terms": ["ordered_bound_Predicate_argument_Variable"] if sorted_native
                      else ["unary_Predicate_argument_Variable"],
             "formula_nodes": ["Predicate", "UnaryFormula", "BinaryFormula", "QuantifiedFormula"]
-                             + (["DeonticFormula", "TemporalFormula"] if sorted_native else []),
+                             + (["DeonticFormula", "TemporalFormula", "BinaryTemporalFormula"] if sorted_native else []),
             "operators": ["¬", "∧", "∨", "→", "↔"]
-                         + (["O", "P", "F", *_SORTED_TEMPORAL_WITNESS] if sorted_native else []),
+                         + (["O", "P", "F", *_SORTED_TEMPORAL_WITNESS, *_SORTED_BINARY_TEMPORAL_WITNESS]
+                            if sorted_native else []),
             "quantifiers": ["∀", "∃"] if sorted_native else ["∀"],
             "closed_only": True, "named_lexical_shadowing": not sorted_native,
             "ordered_children_preserved": True, "duplicate_subformulas_preserved": True,
@@ -732,6 +733,7 @@ def _lean_list(values):
 
 
 _SORTED_TEMPORAL_WITNESS = {"X": "next", "□": "always", "◊": "eventually"}
+_SORTED_BINARY_TEMPORAL_WITNESS = {"U": "until", "W": "weakUntil", "S": "since", "R": "release"}
 
 
 def _relational_native_syntax(value, *, sorted_native=False):
@@ -827,6 +829,11 @@ def _relational_native_syntax(value, *, sorted_native=False):
             _need(node["time_bound"] is None, "unannotated sorted native unary temporal operator required")
             return "(." + _SORTED_TEMPORAL_WITNESS[operator] + " " + visit(
                 node["formula"], environment, depth + 1) + ")"
+        if sorted_native and kind == "BinaryTemporalFormula":
+            _keys(node, {"node_type", "operator", "left", "right"}, "sorted native binary temporal")
+            operator = _enum(node["operator"], "TemporalOperator", _SORTED_BINARY_TEMPORAL_WITNESS)
+            return "(." + _SORTED_BINARY_TEMPORAL_WITNESS[operator] + " " + visit(
+                node["left"], environment, depth + 1) + " " + visit(node["right"], environment, depth + 1) + ")"
         raise ValueError("unsupported relational native preservation constructor: " + str(kind))
 
     typed = visit(value, {}, 0)
@@ -860,6 +867,10 @@ inductive SortedNativeFormula where
   | next (body : SortedNativeFormula)
   | always (body : SortedNativeFormula)
   | eventually (body : SortedNativeFormula)
+  | until (left right : SortedNativeFormula)
+  | weakUntil (left right : SortedNativeFormula)
+  | since (left right : SortedNativeFormula)
+  | release (left right : SortedNativeFormula)
 
 def sortedTermValue (term : NativeWitnessTerm) : NativeValue :=
   .object [("name", .string term.1), ("node_type", .string "Variable"),
@@ -871,6 +882,10 @@ def sortedQuantifierValue (operator name : String) (sort : NativeBinderSort)
     (body : NativeValue) : NativeValue :=
   .object [("formula", body), ("node_type", .string "QuantifiedFormula"),
     ("quantifier", enumValue "Quantifier" operator), ("variable", sortedTermValue (name, some sort))]
+
+def sortedBinaryTemporalValue (operator : String) (left right : NativeValue) : NativeValue :=
+  .object [("left", left), ("node_type", .string "BinaryTemporalFormula"),
+    ("operator", enumValue "TemporalOperator" operator), ("right", right)]
 
 def sortedNativeValue : SortedNativeFormula → NativeValue
   | .predicate name terms => .object [("arguments", .array (terms.map sortedTermValue)),
@@ -892,6 +907,10 @@ def sortedNativeValue : SortedNativeFormula → NativeValue
       ("operator", enumValue "TemporalOperator" "□"), ("time_bound", .null)]
   | .eventually body => .object [("formula", sortedNativeValue body), ("node_type", .string "TemporalFormula"),
       ("operator", enumValue "TemporalOperator" "◊"), ("time_bound", .null)]
+  | .until left right => sortedBinaryTemporalValue "U" (sortedNativeValue left) (sortedNativeValue right)
+  | .weakUntil left right => sortedBinaryTemporalValue "W" (sortedNativeValue left) (sortedNativeValue right)
+  | .since left right => sortedBinaryTemporalValue "S" (sortedNativeValue left) (sortedNativeValue right)
+  | .release left right => sortedBinaryTemporalValue "R" (sortedNativeValue left) (sortedNativeValue right)
 
 def nativeWitnessSort (scope : List (String × NativeBinderSort)) (name : String) :
     Option NativeBinderSort :=
@@ -904,6 +923,8 @@ def sortedNativeClosed (scope : List (String × NativeBinderSort)) : SortedNativ
       | some sort => term.2.isNone || term.2 == some sort)
   | .negation body | .next body | .always body | .eventually body => sortedNativeClosed scope body
   | .conjunction left right | .disjunction left right | .implication left right | .equivalence left right =>
+      sortedNativeClosed scope left && sortedNativeClosed scope right
+  | .until left right | .weakUntil left right | .since left right | .release left right =>
       sortedNativeClosed scope left && sortedNativeClosed scope right
   | .universal name sort body | .existential name sort body =>
       (nativeWitnessSort scope name).isNone && sortedNativeClosed ((name, sort) :: scope) body
@@ -926,6 +947,9 @@ def sortedWitnessTag {Object Agent Event Time : Type} (sort : NativeBinderSort) 
   | .agent => fun value => .inr (.inr (.inl value))
   | .event => fun value => .inr (.inr (.inr (.inl value)))
   | .time => fun value => .inr (.inr (.inr (.inr value)))
+
+def sortedWitnessUntil (left right : Nat → Prop) (t : Nat) : Prop :=
+  ∃ endpoint, t ≤ endpoint ∧ right endpoint ∧ ∀ tick, t ≤ tick → tick < endpoint → left tick
 
 def sortedNativeDenote {Object Agent Event Time : Type}
     (i : Interpretation (SortedWitnessEntity Object Agent Event Time) Unit) :
@@ -956,6 +980,19 @@ def sortedNativeDenote {Object Agent Event Time : Type}
   | .next body, environment, t => sortedNativeDenote i body environment (t + 1)
   | .always body, environment, t => ∀ u, t ≤ u → sortedNativeDenote i body environment u
   | .eventually body, environment, t => ∃ u, t ≤ u ∧ sortedNativeDenote i body environment u
+  | .until left right, environment, t =>
+      sortedWitnessUntil (fun tick => sortedNativeDenote i left environment tick)
+        (fun tick => sortedNativeDenote i right environment tick) t
+  | .weakUntil left right, environment, t =>
+      sortedWitnessUntil (fun tick => sortedNativeDenote i left environment tick)
+        (fun tick => sortedNativeDenote i right environment tick) t
+      ∨ ∀ tick, t ≤ tick → sortedNativeDenote i left environment tick
+  | .since left right, environment, t =>
+      ∃ endpoint, endpoint ≤ t ∧ sortedNativeDenote i right environment endpoint
+        ∧ ∀ tick, endpoint < tick → tick ≤ t → sortedNativeDenote i left environment tick
+  | .release left right, environment, t =>
+      ¬ sortedWitnessUntil (fun tick => ¬ sortedNativeDenote i left environment tick)
+        (fun tick => ¬ sortedNativeDenote i right environment tick) t
 '''
 
 
