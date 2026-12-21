@@ -30,6 +30,7 @@ from . import corpus_source_review_responses as responses
 
 _SELF_PATH = Path(__file__).resolve()
 _SELF_PIN = hashlib.sha256(_SELF_PATH.read_bytes()).hexdigest()
+_HISTORY_CUTOFF_BINDING_PRODUCER_SHA256 = "9d93c553273e66e8e511f91cc699eacc6744fa080aabd783ee9cde3eea611095"
 
 PROFILE = 'signed-candidate-structured-source-binding-declarations/v1'
 OFFICIAL_PROFILE = 'signed-candidate-direct-official-source-binding-declarations/v1'
@@ -285,13 +286,14 @@ def _preflight_all(history_report, replay, registry, policy, groups, pins, bound
     history_bounds = history._limits(replay.get('limits'))
     genesis, steps = replay['genesis_inputs'], replay['revision_steps']
     if (type(genesis) is not dict or not history.GENESIS_REQUIRED <= set(genesis)
-            or set(genesis) - history.GENESIS_REQUIRED - {'limits'} or type(steps) is not list
+            or set(genesis) - history.GENESIS_REQUIRED - {'limits', 'application_at_time_utc'} or type(steps) is not list
             or len(steps) + 1 > history_bounds['max_epochs']):
         _fail('complete bounded fixed genesis and revision inputs required')
     total = history._preflight_epoch(genesis, genesis['application_groups'], genesis['expected_application_group_pins'], application._limits(genesis.get('limits')))
     population = len(genesis['adjudication_replay_inputs']['preparation']['requests'])
     for step in steps:
-        if type(step) is not dict or not history.STEP_REQUIRED <= set(step) or set(step) - history.STEP_REQUIRED - {'limits'}:
+        if (type(step) is not dict or not history.STEP_REQUIRED <= set(step)
+                or set(step) - history.STEP_REQUIRED - {'limits', 'revision_at_time_utc'}):
             _fail('closed complete fixed revision step required')
         projected = history._project(step['revision_groups'], step['expected_revision_group_pins'])
         total += history._preflight_epoch(step, *projected, application._limits(step.get('limits')))
@@ -505,9 +507,31 @@ def _assess_binding_reviews(subject, dependency, group, registry, policy, *,
         evidence_artifacts=group['evidence_artifacts'])
 
 
+def _retained_revision_eligibility(checked, replay, at_time_utc):
+    """Re-evaluate the selected leaf as a veto on its retained candidate references."""
+    current_id = replay['current_epoch_id']
+    records = checked['records']
+    active = {row['request_cid']: row['current_active_answer_variant_refs'] for row in records
+              if row['epoch_id'] == current_id and row['current_candidate_refs_eligible_under_selected_history_profile']}
+    if not active:
+        return set()
+    step = _current_inputs(replay)
+    epochs = {row['epoch_id']: row for row in checked['epoch_manifests']}
+    parent_id = epochs[current_id]['previous_epoch_id']
+    # Validated history only exposes active revision refs on a single lineage.
+    parent = {'manifest': epochs[parent_id]['snapshot_manifest_record'],
+              'records': [row['snapshot_group_record'] for row in records if row['epoch_id'] == parent_id]}
+    projection = history._project(step['revision_groups'], step['expected_revision_group_pins'])
+    refreshed = history._assess_revision({**step, 'revision_at_time_utc': at_time_utc}, parent, projection,
+        history._original_actors([replay['genesis_inputs'], *replay['revision_steps']]))
+    return {row['request_cid'] for row in refreshed['records']
+            if row['source_answer_snapshot_activated_under_selected_profile']
+            and active.get(row['request_cid']) == row['activated_answer_variant_refs']}
+
+
 def assess_source_bindings(history_report, history_replay_inputs, binding_registry, binding_policy, binding_groups, *,
         expected_history_manifest_sha256, expected_binding_registry_sha256, expected_binding_policy_sha256,
-        expected_binding_group_pins, limits=None):
+        expected_binding_group_pins, limits=None, binding_at_time_utc=None):
     """Replay complete history once; authenticate only declared candidate tuples."""
     bounds = _limits(limits)
     for digest in (expected_history_manifest_sha256, expected_binding_registry_sha256, expected_binding_policy_sha256):
@@ -516,7 +540,11 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
         binding_registry, binding_policy, binding_groups, expected_binding_group_pins, bounds)
     from . import legal_graph_review as auth
     auth._id(replay['current_epoch_id'], 'current candidate binding epoch ID')
-    evaluation = auth._time(replay['at_time_utc'])
+    history_time = auth._time(replay['at_time_utc'])
+    evaluation_time = replay['at_time_utc'] if binding_at_time_utc is None else binding_at_time_utc
+    evaluation = auth._time(evaluation_time)
+    if evaluation < history_time:
+        _fail('source binding cutoff predates the selected history evaluation')
     registry = application._trust(registry, expected_binding_registry_sha256)
     policy = application._trust(policy, expected_binding_policy_sha256)
     auth._trust(registry, policy, expected_binding_registry_sha256, expected_binding_policy_sha256, action=ACTION, audience=AUDIENCE)
@@ -529,6 +557,9 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
     _check_resource_operation_deadline()
     checked = history.validate_source_history(offered, **replay)
     _check_resource_operation_deadline()
+    current_eligible = None
+    if evaluation > history_time:
+        current_eligible = _retained_revision_eligibility(checked, replay, evaluation_time)
     profile = base._producer_pin_profile(checked['manifest']['producer_pins'])
     producers = base._scope_producer_pins(original_pins, profile, owner_file=__file__)
     current_inputs = _current_inputs(replay)
@@ -552,10 +583,12 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
         assessment = _assess_binding_reviews(subject, dependency, group, registry, policy,
             expected_registry_sha256=expected_binding_registry_sha256,
             expected_policy_sha256=expected_binding_policy_sha256, expected_reviews_sha256=pin['reviews_sha256'],
-            at_time_utc=replay['at_time_utc'])
+            at_time_utc=evaluation_time)
         blockers = []
         if not current['current_candidate_refs_eligible_under_selected_history_profile']:
             blockers.append('current_history_candidate_prerequisites_unavailable')
+        elif current_eligible is not None and request['record_cid'] not in current_eligible:
+            blockers.append('selected_current_history_authority_not_current_at_binding')
         if adjudication._dependency_evidence_differs(dependency, assessment['evidence_artifact_sha256s']):
             blockers.append('binding_dependency_evidence_differs')
         if any(claim['principal_id'] in principals for claim in group['reviews']):
@@ -603,7 +636,7 @@ def assess_source_bindings(history_report, history_replay_inputs, binding_regist
         binding_registry_sha256=expected_binding_registry_sha256, binding_policy_sha256=expected_binding_policy_sha256,
         binding_group_pins=[{('binding_artifact_id' if key == 'app_artifact_id' else key): value
             for key, value in pin.items()} for pin in projected[1]],
-        evaluation_time_utc=replay['at_time_utc'], producer_pins=producers,
+        evaluation_time_utc=evaluation_time, producer_pins=producers,
         page_refs=page_refs, counts={'groups': len(records), 'pages': len(pages), 'binding_bodies': bodies,
             'authenticated_binding_claims': authenticated, 'declared_structured_bindings': active,
             'declared_active_answer_slots': active * 9, 'blocked_groups': len(records) - active,
@@ -655,13 +688,26 @@ def validate_source_bindings(report, *args, **kwargs):
         checked[key] = rows[0] if key == 'manifest' else rows
     retained_history = history._detach({key: report[target] for key, target in HISTORY_COMPONENTS.items()}, history.DEFAULT_LIMITS)
     checked.update({target: retained_history[key] for key, target in HISTORY_COMPONENTS.items()})
+    expected_pins = expected['manifest']['producer_pins']
+    profile = base._producer_pin_profile(expected_pins)
+    cutoff_pins = base._scope_producer_pins({
+        **original_pins, str(_SELF_PATH): _HISTORY_CUTOFF_BINDING_PRODUCER_SHA256,
+    }, profile, owner_file=__file__)
+    replay = args[1] if len(args) > 1 else kwargs['history_replay_inputs']
+    if (checked['manifest']['producer_pins'] == cutoff_pins
+            and kwargs.get('binding_at_time_utc') in (None, replay['at_time_utc'])
+            and 'application_at_time_utc' not in replay['genesis_inputs']
+            and all('revision_at_time_utc' not in step for step in replay['revision_steps'])):
+        # The preceding implementation evaluated binding at history time.
+        # Its producer pin changes only the binding manifest, not its groups
+        # or the replayed history. Compare every component before returning it.
+        fields = {key: value for key, value in expected['manifest'].items() if key not in {'record_cid', 'cid_scope'}}
+        expected['manifest'] = contracts.seal_record({**fields, 'producer_pins': cutoff_pins})
     for key in COMPONENTS:
         left = [checked[key]] if key.endswith('manifest') else checked[key]
         right = [expected[key]] if key.endswith('manifest') else expected[key]
         if len(left) != len(right) or any(canonical_dag_json_bytes(a) != canonical_dag_json_bytes(b) for a, b in zip(left, right, strict=True)):
             _fail('source binding report differs from complete independent regeneration')
-    expected_pins = expected['manifest']['producer_pins']
-    profile = base._producer_pin_profile(expected_pins)
     if ((_pins(official=True) if official else _pins()) != original_pins
             or base._scope_producer_pins(original_pins, profile, owner_file=__file__) != expected_pins):
         _fail('source binding producers changed during validation')
@@ -915,7 +961,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
         'expected_binding_group_pins'}
     if (type(binding_replay_inputs) is not dict
             or not replay_fields <= set(binding_replay_inputs)
-            or set(binding_replay_inputs) - replay_fields - {'limits'}):
+            or set(binding_replay_inputs) - replay_fields - {'limits', 'binding_at_time_utc'}):
         _fail('complete closed current binding replay inputs required')
     for digest in (expected_binding_manifest_sha256, expected_unit_bindings_sha256,
                    expected_norm_preparation_inputs_sha256):
@@ -1149,17 +1195,18 @@ def _require_current_binding_reviews(checked, preparation_inputs, at_time_utc, *
     replay = preparation_inputs['binding_replay_inputs']
     history_replay = replay['history_replay_inputs']
     assessment_time = auth._time(at_time_utc)
-    history_time = auth._time(history_replay['at_time_utc'])
-    if assessment_time < history_time:
-        _fail('admission assessment predates selected source history evaluation')
-    same_time = assessment_time == history_time
+    binding = preparation_inputs['binding_report']
+    binding_time = auth._time(binding['manifest']['evaluation_time_utc'])
+    if assessment_time < binding_time:
+        _fail('admission assessment predates selected source binding evaluation')
+    same_time = assessment_time == binding_time
     if same_time and not trust_observations:
         return
 
-    # The selected history retains its own time. Reassess only the source
-    # binding claims used by this component, under the same pinned trust.
+    # The exact retained history was checked at binding. Later admissions
+    # reassess the binding claims used by this component.
     current = _current_inputs(history_replay)['adjudication_replay_inputs']['preparation']
-    ordinals = {row['request_cid']: row['queue_ordinal'] for row in preparation_inputs['binding_report']['records']}
+    ordinals = {row['request_cid']: row['queue_ordinal'] for row in binding['records']}
     claims = []
     for context in checked['context_bindings']:
         ordinal = ordinals[context['request_cid']]
@@ -1476,12 +1523,16 @@ def _final_source_signature_slots(checked, binding_replay_inputs):
     history_manifest = checked["history_manifest"]
     epochs = [(replay["genesis_epoch_id"], "genesis", replay["genesis_inputs"])]
     epochs.extend((step["epoch_id"], "revision", step) for step in replay["revision_steps"])
+    binding_time = binding_replay_inputs.get('binding_at_time_utc')
+    if binding_time is None:
+        binding_time = replay['at_time_utc']
     _require_final_readback(len({epoch_id for epoch_id, _, _ in epochs}) == len(epochs)
              and history_manifest["schema"] == history.MANIFEST_SCHEMA
              and history_manifest["population_complete_for_supplied_history"] is True
              and history_manifest["genesis_epoch_id"] == replay["genesis_epoch_id"]
              and history_manifest["current_epoch_id"] == manifest["current_epoch_id"] == replay["current_epoch_id"]
-             and history_manifest["evaluation_time_utc"] == manifest["evaluation_time_utc"] == replay["at_time_utc"])
+             and history_manifest["evaluation_time_utc"] == replay["at_time_utc"]
+             and manifest["evaluation_time_utc"] == binding_time)
     history_records = checked["history_records"]
     epoch_manifests = checked["history_epoch_manifests"]
     _require_final_readback(type(history_records) is list and type(epoch_manifests) is list
@@ -1503,13 +1554,17 @@ def _final_source_signature_slots(checked, binding_replay_inputs):
         subjects = original["preparation"]["subjects"]
         count = len(requests)
         at_time_utc = original["at_time_utc"]
+        adjudication_time = original.get('adjudication_at_time_utc')
+        if adjudication_time is None:
+            adjudication_time = at_time_utc
+        snapshot_time = history._epoch_cutoff(epoch, 'application_at_time_utc' if is_genesis else 'revision_at_time_utc')
         snapshot_manifest = epoch_manifest["snapshot_manifest_record"]
         _require_final_readback(count > 0 and count == history_manifest["counts"]["groups_per_epoch"]
                  and epoch_manifest["schema"] == history.EPOCH_SCHEMA
                  and epoch_manifest["epoch_id"] == epoch_id and epoch_manifest["kind"] == kind
                  and snapshot_manifest["schema"] == manifest_schema
                  and snapshot_manifest["population_complete"] is True
-                 and snapshot_manifest["evaluation_time_utc"] == at_time_utc
+                 and snapshot_manifest["evaluation_time_utc"] == snapshot_time
                  and snapshot_manifest["counts"]["groups"] == count)
         population = history_records[offset:offset + count]
         _require_final_readback(len(population) == count)
@@ -1539,13 +1594,13 @@ def _final_source_signature_slots(checked, binding_replay_inputs):
             adjudication, original["adjudication_registry"], original["adjudication_policy"],
             original["expected_adjudication_registry_sha256"], original["expected_adjudication_policy_sha256"],
             original["adjudication_groups"], original["expected_adjudication_group_pins"],
-            adjudications, requests, subjects, at_time_utc, assessment_field="authority_assessment",
+            adjudications, requests, subjects, adjudication_time, assessment_field="authority_assessment",
             record_schema=adjudication.GROUP_SCHEMA))
         slots.extend(_final_stage_signature_slots(
             snapshot_owner, epoch[f"{prefix}_registry"], epoch[f"{prefix}_policy"],
             epoch[f"expected_{prefix}_registry_sha256"], epoch[f"expected_{prefix}_policy_sha256"],
             epoch[f"{prefix}_groups"], epoch[f"expected_{prefix}_group_pins"],
-            snapshots, requests, subjects, at_time_utc, assessment_field="authority_assessment",
+            snapshots, requests, subjects, snapshot_time, assessment_field="authority_assessment",
             record_schema=snapshot_schema))
         if epoch_id == replay["current_epoch_id"]:
             current = (requests, subjects, population)
@@ -1561,7 +1616,7 @@ def _final_source_signature_slots(checked, binding_replay_inputs):
         None, binding_replay_inputs["binding_registry"], binding_replay_inputs["binding_policy"],
         binding_replay_inputs["expected_binding_registry_sha256"], binding_replay_inputs["expected_binding_policy_sha256"],
         binding_replay_inputs["binding_groups"], binding_replay_inputs["expected_binding_group_pins"],
-        checked["records"], requests, subjects, replay["at_time_utc"], assessment_field="authority_assessment",
+        checked["records"], requests, subjects, binding_time, assessment_field="authority_assessment",
         record_schema=GROUP_SCHEMA))
     return tuple(slots)
 

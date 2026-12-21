@@ -3392,3 +3392,181 @@ def test_retained_bound_source_opening_fingerprint_has_no_encoder_callback(owner
 
     monkeypatch.setattr(norm.correspondence_owner, '_wire', forbidden)
     assert owner._opening_content_fingerprint(projection, readback) == expected
+
+@pytest.fixture(scope="module")
+def staggered_official_application(tmp_path_factory):
+    fixture = helper()
+    data = fixture.helper().portable_source_application_case(
+        tmp_path_factory.mktemp("staggered-official-binding"), official=True,
+    )
+    data["genesis_report"] = fixture.helper().assess(
+        genesis_owner, data, application_at_time_utc="2026-10-14T09:30:00Z",
+    )
+    return data
+
+
+def staggered_official_binding_case(
+    owner, data, *, declared, issued, revision_expiry=None,
+):
+    fixture = helper()
+    revision_time = "2026-10-14T10:30:00Z"
+    step = fixture.revision_step(
+        history_owner, data, declared="2026-10-14T10:00:00Z",
+        issued="2026-10-14T10:15:00Z",
+    )
+    step["revision_at_time_utc"] = revision_time
+    if revision_expiry is not None:
+        for review in step["revision_groups"][0]["reviews"]:
+            review["expires_at_utc"] = revision_expiry
+        fixture.refresh_step(step, data["application_signers"])
+
+    replay = replay_inputs(data, [step], at_time_utc=revision_time)
+    replay["genesis_inputs"] = fixture.genesis_inputs(
+        data, application_at_time_utc="2026-10-14T09:30:00Z",
+    )
+    history = history_owner.assess_source_history(**replay)
+    assert history["manifest"]["counts"]["current_eligible_answer_slots"] == 9
+    assert history["manifest"]["evaluation_time_utc"] == revision_time
+    assert fixture.epoch_report(history, fixture.GENESIS_ID) == data["genesis_report"]
+    assert len(current_group(history)["current_active_answer_variant_refs"]) == 9
+
+    selected = official_binding_choice(data)
+    signed = signed_case(owner, data, history, selected=selected)
+    body = author(owner, signed, history, selected=selected, declared_at_utc=declared)
+    signed["binding_groups"][0] = sign_group(owner, signed, body, issued=issued)
+    return signed, step, history, replay, body
+
+
+@pytest.mark.parametrize("revision_expiry", [None, "2026-10-14T11:00:00Z"],
+                         ids=["current-revision", "expired-revision"])
+def test_official_binding_rechecks_selected_revision_at_independent_later_cutoff(
+    owner, staggered_official_application, revision_expiry,
+):
+    binding_time = "2026-10-14T11:30:00Z"
+    data, step, history, replay, body = staggered_official_binding_case(
+        owner, staggered_official_application, declared="2026-10-14T11:10:00Z",
+        issued="2026-10-14T11:20:00Z", revision_expiry=revision_expiry,
+    )
+    original_history_bytes = canonical_dag_json_bytes(history)
+    retained = current_group(history)
+    signed_group = data["binding_groups"][0]
+    artifact_id = signed_group["binding_artifact_id"]
+    signed_artifact_ref = {
+        "artifact_id": artifact_id,
+        "sha256": sha(signed_group["evidence_artifacts"][artifact_id]),
+    }
+    for population in (data["groups"], data["adjudication_groups"], data["binding_groups"]):
+        assert len(population[0]["reviews"]) == 2
+        assert all(
+            review["issued_at_utc"] <= binding_time < review["expires_at_utc"]
+            for review in population[0]["reviews"]
+        )
+
+    report = assess(owner, data, history, [step], replay=replay, binding_at_time_utc=binding_time)
+    row = report["records"][0]
+    counts = report["manifest"]["counts"]
+    assert report["manifest"]["evaluation_time_utc"] == binding_time
+    assert report["manifest"]["history_counts"]["current_eligible_answer_slots"] == 9
+    assert report["manifest"]["history_manifest_ref"] == ref(history["manifest"])
+    assert canonical_dag_json_bytes(history) == original_history_bytes
+    for name, value in history.items():
+        assert report["history_" + name] == value
+    assert row["original_current_history_group_record"] == retained
+    assert row["binding_declaration_record"] == body
+    assert row["binding_declaration_artifact_ref"] == signed_artifact_ref
+    assert body["current_history_group_ref"] == ref(retained)
+    assert body["selected_answer_variant_refs"] == retained["current_active_answer_variant_refs"]
+    assert row["authority_assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert counts["authenticated_binding_claims"] == 2
+
+    current = revision_expiry is None
+    assert row["structured_source_binding_declared_under_selected_profile"] is current
+    assert ("selected_current_history_authority_not_current_at_binding" in row["binding_blockers"]) is not current
+    assert row["declared_binding_refs"] == ([ref(body)] if current else [])
+    assert counts["declared_structured_bindings"] == int(current)
+    assert counts["declared_active_answer_slots"] == (9 if current else 0)
+    assert counts["physical_governing_bindings_applied"] == 0
+    assert_narrow(owner, report)
+    assert owner.validate_source_bindings(
+        report, history, replay, data["binding_registry"], data["binding_policy"], data["binding_groups"],
+        **assess_arguments(data, history), binding_at_time_utc=binding_time,
+    ) == report
+
+
+def test_official_binding_refuses_cutoff_before_retained_history(owner, staggered_official_application):
+    cutoff = "2026-10-14T10:29:59Z"
+    data, step, history, replay, body = staggered_official_binding_case(
+        owner, staggered_official_application, declared="2026-10-14T10:20:00Z",
+        issued="2026-10-14T10:25:00Z",
+    )
+    assert body["declared_at_utc"] < cutoff < history["manifest"]["evaluation_time_utc"]
+    assert all(claim["issued_at_utc"] < cutoff for claim in data["binding_groups"][0]["reviews"])
+    with pytest.raises(contracts.CorpusContractError, match="(?i)(history|cutoff|evaluation)"):
+        assess(owner, data, history, [step], replay=replay, binding_at_time_utc=cutoff)
+
+
+def test_official_binding_keeps_history_cutoff_when_no_binding_cutoff_is_selected(
+    owner, staggered_official_application,
+):
+    data, step, history, replay, body = staggered_official_binding_case(
+        owner, staggered_official_application, declared="2026-10-14T10:20:00Z",
+        issued="2026-10-14T10:25:00Z",
+    )
+    report = assess(owner, data, history, [step], replay=replay)
+    assert report["manifest"]["evaluation_time_utc"] == history["manifest"]["evaluation_time_utc"]
+    assert report["history_manifest"] == history["manifest"]
+    assert report["records"][0]["declared_binding_refs"] == [ref(body)]
+    assert report["manifest"]["counts"]["declared_active_answer_slots"] == 9
+    assert_narrow(owner, report)
+
+def test_downstream_admission_cannot_predate_the_retained_binding_cutoff(owner, staggered_official_application):
+    binding_time = "2026-10-14T11:30:00Z"
+    data, step, history, replay, _ = staggered_official_binding_case(
+        owner, staggered_official_application, declared="2026-10-14T11:10:00Z",
+        issued="2026-10-14T11:20:00Z",
+    )
+    kwargs = {
+        "history_report": history,
+        "history_replay_inputs": replay,
+        "binding_registry": data["binding_registry"],
+        "binding_policy": data["binding_policy"],
+        "binding_groups": data["binding_groups"],
+        **assess_arguments(data, history),
+        "binding_at_time_utc": binding_time,
+    }
+    report = owner.assess_source_bindings(**kwargs)
+    assert owner.validate_source_bindings(report, **kwargs) == report
+    selection = {"context_bindings": [{"request_cid": report["records"][0]["request_cid"]}]}
+    retained = {"binding_replay_inputs": kwargs, "binding_report": report}
+    with pytest.raises(contracts.CorpusContractError, match="predates selected source binding evaluation"):
+        owner._require_current_binding_reviews(
+            selection, retained, "2026-10-14T11:29:59Z", trust_observations=(),
+        )
+    owner._require_current_binding_reviews(
+        selection, retained, "2026-10-14T11:30:01Z", trust_observations=(),
+    )
+
+
+def test_official_binding_reopens_exact_immediate_predecessor_same_clock_report(
+    owner, official_binding_history, official_signed_binding, monkeypatch,
+):
+    _, step, history = official_binding_history
+    owner_path = str(Path(owner.__file__).resolve())
+    predecessor_sha256 = "9d93c553273e66e8e511f91cc699eacc6744fa080aabd783ee9cde3eea611095"
+    original_pins = owner._pins
+    with monkeypatch.context() as historical:
+        historical.setattr(owner, "_pins", lambda **options: {
+            **original_pins(**options), owner_path: predecessor_sha256,
+        })
+        offered = assess(owner, official_signed_binding, history, [step])
+    assert offered["manifest"]["producer_pins"][owner_path] == predecessor_sha256
+    assert offered["manifest"]["counts"]["declared_active_answer_slots"] == 9
+    expected = canonical_dag_json_bytes(offered)
+    reopened = validate(owner, offered, official_signed_binding, history, [step])
+    assert reopened == offered and canonical_dag_json_bytes(reopened) == expected
+
+    tampered = deepcopy(offered)
+    tampered["manifest"]["producer_pins"][owner_path] = "0" * 64
+    tampered["manifest"] = reseal(tampered["manifest"])
+    with pytest.raises(contracts.CorpusContractError, match="complete independent regeneration"):
+        validate(owner, tampered, official_signed_binding, history, [step])

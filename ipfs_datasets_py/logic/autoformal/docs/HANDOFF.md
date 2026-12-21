@@ -1,5 +1,23 @@
 # Current handoff
 
+## Carry a reviewed source history into signed candidate bindings
+
+The official review CLI now takes the retained history report, the original
+replay files, and an independently pinned population of binding groups.
+A later binding cutoff can authenticate newly issued binding claims. It
+rechecks the selected revision's upstream authority while retaining the exact
+signed history and answer references. Earlier cutoffs are refused. Expired
+revision authority left nine historical answer references in the fictional
+test report and yielded zero binding references.
+
+The downstream admission check respects the retained binding cutoff and
+continues to verify the current binding claims under its selected trust.
+The preceding same-clock binding producer profile can be reopened with exact
+comparison of every retained component. See the
+[source review response guide](guides/corpus_source_review_responses.md)
+for the file and inner manifest pins. The Title 10 pilot still awaits
+independent signed statutory reviews and a governing-edition decision.
+
 ### Keep storage, evaluation, and review checkpoints reproducible
 
 The managed storage census carries lexical directory paths from enumeration.

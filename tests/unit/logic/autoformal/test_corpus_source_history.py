@@ -2156,3 +2156,133 @@ def test_official_source_history_cli_replays_the_application_output(
         assert all("fresh_revision_authorization_required_for_current_history_use" in
                    row["current_eligibility_blockers"] for row in report["records"])
     assert_narrow_history(owner, report)
+
+
+@pytest.fixture(scope="module")
+def official_binding_cli_files(official_history_cli_files, tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_history as history
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    repo, cli, env, arguments, source_selection, data, step = official_history_cli_files
+    directory = tmp_path_factory.mktemp("official-binding-cli")
+    history_time = step["revision_at_time_utc"]
+    replay = {
+        "genesis_report": data["genesis_report"],
+        "genesis_inputs": genesis_inputs(data, application_at_time_utc=source_selection["application_at_time_utc"]),
+        "revision_steps": [step],
+        **assessment_arguments(data, [step], at_time_utc=history_time),
+    }
+    selection = dict(source_selection, history_at_time_utc=history_time)
+    selection.update({key: replay[key] for key in (
+        "genesis_epoch_id", "current_epoch_id", "expected_genesis_manifest_sha256", "expected_revision_step_pins",
+    )})
+    revision_raw = wire.encode_parent_replay_value_v1({"revision_steps": [step]})
+    revision_path = directory / "revision-steps"
+    revision_path.write_bytes(revision_raw)
+    arguments = [*arguments, "--revision-steps", str(revision_path), "--revision-steps-sha256", sha(revision_raw)]
+    selected_raw = canonical(selection)
+    selected_path = directory / "history-selection"
+    selected_path.write_bytes(selected_raw)
+    output = directory / "history-report"
+    result = subprocess.run([
+        sys.executable, str(cli), "assess-official-source-history", *arguments,
+        "--selection", str(selected_path), "--selection-sha256", sha(selected_raw),
+        "--output", str(output),
+    ], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    expected_history = history.assess_source_history(**replay)
+    assert output.read_bytes() == canonical_dag_json_bytes(expected_history)
+    return repo, cli, env, arguments, selection, data, replay, output, expected_history
+
+
+@pytest.mark.parametrize(("case", "diagnostic"), [
+    ("signed", None),
+    ("later-signed", None),
+    ("expired-at-later-cutoff", None),
+    ("pending", None),
+    ("invalid-signature", None),
+    ("rejected-declaration", None),
+    ("changed-history-file-pin", "history_report record bytes differ"),
+    ("wrong-history-root", "independently selected complete candidate history root differs"),
+    ("malformed-binding-inputs", "official source binding inputs"),
+    ("invalid-binding-clock", "explicit UTC seconds required"),
+    ("retrograde-binding-clock", "source binding cutoff predates the selected history evaluation"),
+])
+def test_official_source_bindings_cli_consumes_exact_retained_history(
+        official_binding_cli_files, tmp_path, case, diagnostic):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as binding
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    repo, cli, env, arguments, source_selection, data, replay, history_path, history = official_binding_cli_files
+    spec = importlib.util.spec_from_file_location(
+        "authored_binding_for_history_cli_tests", Path(__file__).with_name("test_corpus_source_bindings.py"),
+    )
+    assert spec is not None and spec.loader is not None
+    fixture = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fixture)
+    choice = fixture.official_binding_choice(data)
+    signed = fixture.signed_case(binding, data, history, selected=choice)
+    declared_at = "2026-10-14T11:15:00Z" if case == "later-signed" else replay["at_time_utc"]
+    expires = "2026-10-14T10:59:00Z" if case == "expired-at-later-cutoff" else None
+    body = fixture.author(binding, signed, history, selected=choice, declared_at_utc=declared_at)
+    signed["binding_groups"][0] = fixture.sign_group(binding, signed, body, issued=declared_at, expires=expires)
+    group = signed["binding_groups"][0]
+    if case == "pending":
+        group.update(reviews=[], binding_artifact_id=None, evidence_artifacts={})
+    if case == "invalid-signature":
+        group["reviews"][0]["signature"] = "A" * 86
+    if case == "rejected-declaration":
+        group["evidence_artifacts"][group["binding_artifact_id"]] = b"{}"
+    clock = {"binding_at_time_utc": "2026-10-14T11:30:00Z"} if case in {
+        "later-signed", "expired-at-later-cutoff",
+    } else {}
+    pins = fixture.assess_arguments(signed, history, **clock)
+    selection = {**source_selection, **pins}
+    if case == "wrong-history-root":
+        selection["expected_history_manifest_sha256"] = "0" * 64
+    if case == "invalid-binding-clock":
+        selection["binding_at_time_utc"] = None
+    if case == "retrograde-binding-clock":
+        selection["binding_at_time_utc"] = "2026-10-14T10:29:00Z"
+    selected_path = tmp_path / "binding-selection"
+    selected_raw = canonical(selection)
+    selected_path.write_bytes(selected_raw)
+    inputs = {key: signed[key] for key in ("binding_registry", "binding_policy", "binding_groups")}
+    raw = wire.encode_parent_replay_value_v1(
+        {**inputs, "unexpected": True} if case == "malformed-binding-inputs" else inputs,
+    )
+    input_path = tmp_path / "binding-inputs"
+    input_path.write_bytes(raw)
+    history_pin = "0" * 64 if case == "changed-history-file-pin" else sha(history_path.read_bytes())
+    output = tmp_path / "binding-report"
+    result = subprocess.run([
+        sys.executable, str(cli), "assess-official-source-bindings", *arguments,
+        "--history-report", str(history_path), "--history-report-sha256", history_pin,
+        "--binding-inputs", str(input_path), "--binding-inputs-sha256", sha(raw),
+        "--selection", str(selected_path), "--selection-sha256", sha(selected_raw),
+        "--output", str(output),
+    ], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+    if diagnostic is not None:
+        assert result.returncode == 1, result.stderr
+        assert not output.exists()
+        assert diagnostic in result.stderr, result.stderr
+        return
+    assert result.returncode == int(case in {
+        "invalid-signature", "rejected-declaration", "expired-at-later-cutoff",
+    }), result.stderr
+    expected = binding.assess_source_bindings(history, replay, **inputs, **pins)
+    assert output.read_bytes() == canonical_dag_json_bytes(expected)
+    summary = json.loads(result.stdout)
+    assert summary["assessment_sha256"] == sha(output.read_bytes())
+    assert summary["binding_manifest_sha256"] == sha(canonical_dag_json_bytes(expected["manifest"]))
+    assert summary["counts"] == expected["manifest"]["counts"]
+    assert summary["counts"]["declared_structured_bindings"] == int(case in {"signed", "later-signed"})
+    assert summary["counts"]["physical_governing_bindings_applied"] == 0
+    assert expected["history_manifest"] == history["manifest"]
+    assert expected["manifest"]["evaluation_time_utc"] == clock.get("binding_at_time_utc", replay["at_time_utc"])
+    if case == "invalid-signature":
+        assert expected["records"][0]["authority_assessment"]["authenticated_evidence_count"] == 1
+    if case == "rejected-declaration":
+        assert expected["records"][0]["binding_content_status"] == "rejected"
+    if case not in {"signed", "later-signed"}:
+        assert expected["records"][0]["declared_binding_refs"] == []
