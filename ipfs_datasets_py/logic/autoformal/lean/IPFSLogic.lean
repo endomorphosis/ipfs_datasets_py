@@ -126,3 +126,5 @@ import IPFSLogic.ProvisionInverse
 import IPFSLogic.ProvisionProse
 import IPFSLogic.ConditionProgram
 import IPFSLogic.ProvisionWorkflow
+import IPFSLogic.USCode.Dictionary
+import IPFSLogic.USCode.SectionOne
