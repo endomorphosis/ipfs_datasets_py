@@ -2692,25 +2692,60 @@ def test_bound_cache_rejects_stringified_translation_fields(tmp_path, field, val
     )
 
 
+@pytest.mark.parametrize("matches", [True, False])
+def test_bound_cache_checks_the_declared_translation_output_against_the_checked_source(tmp_path, matches):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    artifact, original_receipt, original, context = _bound_fixture()
+    claim = IRClaim.from_dict(original["claim"])
+    request = BackendRequest.from_dict(original["request"])
+    payload = request.payload.to_dict()
+    source = payload["lean"]
+    translation = {
+        "translation_id": "translation:fictional-proof-cache",
+        "translation_digest": stable_digest({"fictional_translation": "selected"}),
+        "source_family": "software_verification",
+        "target_family": "lean4",
+        "fidelity": "exact",
+        "generated_source_digest": lean.content_digest(source if matches else source.rstrip()),
+    }
+    request = replace(request, payload={**payload, "translation": translation})
+    # Construct the wire form to exercise replay of older fictional evidence.
+    # The request and receipt declare the same translation output digest.
+    kernel = _fictional_kernel_receipt(request).to_dict()
+    kernel["translation"] = dict(translation)
+    kernel["translation"]["metadata"] = {
+        "generated_source_digest": kernel["translation"].pop("generated_source_digest"),
+    }
+    del kernel["receipt_id"]
+    kernel["receipt_id"] = "lean-kernel-receipt:" + stable_digest(kernel)
+    _check_translation_replay(
+        tmp_path, artifact, original_receipt, original, context, claim, request, kernel,
+        agrees=matches, mismatch_cause="generated_source_digest",
+    )
+
+
 def _check_translation_replay(
     tmp_path, artifact, original_receipt, original, context, claim, request, kernel, agrees,
+    *, mismatch_cause=None,
 ):
+    kernel_wire = kernel if isinstance(kernel, dict) else kernel.to_dict()
     attempt = replace(BackendAttempt.from_dict(original["attempt"]),
         request_digest=request.digest,
-        output_digest=stable_digest({"authored_kernel_fixture": kernel.to_dict()}))
+        output_digest=stable_digest({"authored_kernel_fixture": kernel_wire}))
     original_result = ProofResult.from_dict(original["result"])
     result = ProofResult.for_attempt(
         request, attempt,
         result_id=original_result.result_id,
         authority=replace(original_result.authority, scope_digest=request.digest),
         status=ResultStatus.PROVED,
-        payload={"kernel_receipt": kernel.to_dict(), "fixture_only": True},
+        payload={"kernel_receipt": kernel_wire, "fixture_only": True},
     )
     receipt = ProofReceipt.issue(
         claim, request, attempt, result,
         receipt_id=original_receipt.receipt_id, verifier=original_receipt.verifier,
     )
-    assert receipt.request_digest == kernel.request_digest == request.digest
+    assert receipt.request_digest == kernel_wire["request_digest"] == request.digest
     evidence = dict(claim=claim, request=request, attempt=attempt, result=result, context=context)
     binding_wire = {
         **original, "receipt_digest": receipt.digest, **{
@@ -2722,10 +2757,13 @@ def _check_translation_replay(
                   theorem_receipts=(receipt,))
 
     if not agrees:
-        with pytest.raises(LegalProofIntegrityError, match="translation"):
+        with pytest.raises(LegalProofIntegrityError, match=None if mismatch_cause else "translation") as issue:
             build_legal_proof_binding(artifact, receipt, **evidence)
-        with pytest.raises(LegalProofIntegrityError, match="translation"):
+        with pytest.raises(LegalProofIntegrityError, match=None if mismatch_cause else "translation") as write:
             cache.put(artifact, proof_bindings=(binding_wire,), **fields)
+        if mismatch_cause:
+            assert mismatch_cause in str(issue.value.__cause__)
+            assert mismatch_cause in str(write.value.__cause__)
         assert not cache.cids()
         return
 

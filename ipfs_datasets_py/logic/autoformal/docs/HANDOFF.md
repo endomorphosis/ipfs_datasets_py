@@ -18730,3 +18730,15 @@ The canonical compiler preserves the complete date qualifier or withholds the af
 An explicit legal-ir-outputs digest now controls proof-artifact build binding. Unrelated output digests and manifest summary metadata cannot override it. Legacy manifests without the named digest keep their existing binding. Six prior false acceptances now refuse, and the combined proof suites pass 333 local tests.
 
 Saved bounded Llama row progress must agree with the emitted tokens. Prefill emits the first token and a successful incremental decode emits another. A one-token stop therefore cannot count as incremental decode. The model-free evaluation suite passes 91 local tests. Replaying the retained comparison outputs preserves the saved metrics.
+
+### Exact Lean source, review-use masks, split groups, and runtime cost
+
+An explicit generated Lean source digest must match the exact source checked by the kernel. The request rejects a mismatch before probing Lean. Current accepted proof receipts enforce the same binding during cache replay. Five baseline failures reproduce the incorrect acceptance. Older envelopes can still omit the optional digest.
+
+Reviewed V3 consumer receipts expose the mask for the requested operation. Training carries only the training mask, held-out scoring carries only the gold mask, and hyperparameter selection carries neither. The signed permission inventory and V2 receipt behavior are preserved.
+
+Legacy split manifests with retained identical nonempty token fingerprints now block cross-split copies of source variants, including when their saved group labels are missing or separate. Explicit similarity thresholds and existing exact-content diagnostics are preserved.
+
+The matched-cycle benchmark rejects a reused recorded span identity in both strict and diagnostic mode. Copied timing can otherwise inflate the phase and fallback inference totals. The controls exercise the real collector with fictional timing and resource samples.
+
+The joined local software qualification has 2,489 distinct passing cases. 10 kernel-suite cases remain explicitly skipped under the selected local scope. The Title 10 statutory review remains pending.

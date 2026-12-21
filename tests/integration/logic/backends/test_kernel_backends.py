@@ -1910,7 +1910,7 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the restored proof address and collection type checks: e7f0543fd6c3cbc111c022b612dad01e9c575d04d9074564213fbce00fdcba1d
 # Before the persisted proof index interface controls: ab2f93531416ca807e934925be38238ba87d703a9c998c5e51fba57b82316bdf
 # Before the bound Lean result diagnostics controls: b5d92dc7dfa471142feb1a8c5636bcaaf7e796c65fda05ad170d12c0d10cc4a0
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "33968432b37797989acf678a5c60577e629bb3cd39f616495a905a1380bdf50e"
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "78836835ba6faca5c4e1e1867c9346805755003e0278c0b89f0149b7b3632780"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -3751,6 +3751,69 @@ def test_lean_translation_fields_preserve_text_defaults_and_typed_metadata():
         "source_family": "software_verification", "target_family": "lean4", "fidelity": "exact",
         "metadata": {"details": {"count": 1, "enabled": False, "labels": [None]}},
     })
+
+
+@pytest.mark.parametrize("digest_kind", ["omitted", "exact", "changed-source", "null", "integer"])
+def test_lean_translation_generated_source_matches_the_checked_source(digest_kind):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    source = "theorem wanted : True := True.intro\n"
+    translation = _translation("lean4")
+    if digest_kind != "omitted":
+        translation["generated_source_digest"] = {
+            "exact": lean.content_digest(source),
+            "changed-source": lean.content_digest(source.rstrip()),
+            "null": None,
+            "integer": int("1" * 64),
+        }[digest_kind]
+    runner, calls = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    probes = []
+
+    def observe_native():
+        probes.append("capability")
+        return _available_native("lean", "fixture")
+
+    backend = LeanKernelBackend(
+        runner=runner, native_probe=observe_native, native_identity_probe=_fictional_native_identity,
+    )
+    request = _request(
+        family="lean4", encoding="lean4", source=source, translation=translation,
+        expected_declaration="wanted", expected_proposition="True",
+    )
+    if digest_kind not in {"omitted", "exact"}:
+        with pytest.raises(LeanKernelError, match="generated_source_digest"):
+            backend.run(request)
+        assert not probes and not calls
+        return
+
+    outcome = backend.run(request)
+    assert outcome.receipt.accepted and len(calls) == 1
+    assert outcome.receipt.submitted_source == source
+    assert LeanKernelReceipt.from_dict(outcome.receipt.to_dict()) == outcome.receipt
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_lean_receipt_generated_source_digest_matches_its_submitted_source(matches):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    outcome, _, _ = _bound_lean_outcome()
+    wire = outcome.receipt.to_dict()
+    translation = _translation("lean4")
+    source_for_digest = wire["submitted_source"]
+    if not matches:
+        source_for_digest = source_for_digest.rstrip()
+    wire["translation"] = {
+        **translation, "metadata": {"generated_source_digest": lean.content_digest(source_for_digest)},
+    }
+    # Re-issue a fictional receipt ID to exercise the relationship between
+    # the declared translation output and this receipt's actual source.
+    del wire["receipt_id"]
+    wire["receipt_id"] = "lean-kernel-receipt:" + stable_digest(wire)
+    if matches:
+        assert LeanKernelReceipt.from_dict(wire).to_dict() == wire
+    else:
+        with pytest.raises(LeanKernelError, match="generated_source_digest"):
+            LeanKernelReceipt.from_dict(wire)
 
 
 @pytest.mark.parametrize(("target_family", "supported"), [

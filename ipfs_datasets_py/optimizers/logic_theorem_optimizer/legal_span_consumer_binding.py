@@ -784,6 +784,15 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     if has_source_trust:
         identity["bound_component_inputs_with_current_trust_sha256"] = bound_inputs_sha
     identity_guard = _guard(identity)
+    # V3 binds one operation and its split. Component permission for another
+    # use stays in permitted_uses and grants no mask to these rows. V2 keeps
+    # its original receipt semantics for historical replay.
+    training_mask = report.get("training_mask", 0)
+    evaluation_gold_mask = report.get("evaluation_gold_mask", 0)
+    if blocked or heldout or (_admission_version == "v3" and operation != splits.TRAINING_OPERATION):
+        training_mask = 0
+    if blocked or (_admission_version == "v3" and not heldout):
+        evaluation_gold_mask = 0
     receipt = {"schema": schema, "profile": profile, "operation": operation,
         "target_codec": target_codec, "status": "blocked" if blockers else "ready",
         "row_count": len(records), "ready_row_count": len(records) - blocked,
@@ -796,8 +805,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         "provenance_kind": report["provenance_kind"], "permitted_uses": report["permitted_uses"],
         "semantic_admission_replayed": True, "semantic_use_eligible": report["semantic_use_eligible"],
         "fictional_fixture_allowed": allow_fictional_fixture,
-        "training_mask": 0 if blocked else report.get("training_mask", 0),
-        "evaluation_gold_mask": 0 if blocked else report.get("evaluation_gold_mask", 0),
+        "training_mask": training_mask, "evaluation_gold_mask": evaluation_gold_mask,
         "proof_authority": False, "lean_corpus_authority": False, "corpus_admitted": False,
         "training_executed": False, "implementation": implementation,
         "exposure_declaration_only": True,
@@ -807,9 +815,6 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         receipt["bound_component_identity"] = bound_identity
         receipt["bound_component_inputs_sha256"] = bound_inputs_sha
     if heldout:
-        # This callback purpose never grants a training operation, even when
-        # the separately replayed review also permits a training use.
-        receipt["training_mask"] = 0
         receipt["heldout_evaluation"] = _reviewed_heldout_component(
             report, admission_copy, rows_copy, manifest, expected_split_manifest_sha256, heldout_evaluation_purpose)
     receipt_raw = _preflight(receipt)

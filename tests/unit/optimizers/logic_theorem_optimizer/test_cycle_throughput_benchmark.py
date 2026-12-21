@@ -621,6 +621,38 @@ def test_cycle_cost_completeness_respects_real_collector_span_coverage(history):
         assert diagnostic["completeness"]["missing_measurements"]
 
 
+@pytest.mark.parametrize("conflict", [False, True], ids=["copied", "conflicting"])
+@pytest.mark.parametrize("strict", [True, False], ids=["strict", "diagnostic"])
+def test_cycle_cost_refuses_reused_recorded_span_identity(conflict, strict):
+    import itertools
+    from copy import deepcopy
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.runtime_telemetry import ResourceSnapshot
+
+    cold, warm = _summary("cold"), _summary("warm")
+    resource = warm["runtime_telemetry"]["resources"]["latest"]
+    telemetry = RuntimeTelemetry("fictional-duplicate-span", clock=itertools.count().__next__,
+        resource_sample_interval_seconds=0, resource_sampler=lambda **_: ResourceSnapshot(**resource))
+    span = telemetry.start_span("leanstral_inference", cycle=1, unit_count=1)
+    telemetry.finish_span(span)
+    warm["runtime_telemetry"] = history = telemetry.to_dict(latest_cycle=1)
+    original, = history["spans"]
+    baseline = build_matched_cycle_throughput_baseline([cold], [warm])
+    lane = baseline.warm.measurements["lanes"]["leanstral"]
+    assert lane["inference_seconds_observed"] and lane["inference_seconds"] == 1.0
+
+    duplicate = deepcopy(original)
+    if conflict:
+        duplicate["duration_seconds"] += 7.0
+    history["spans"].append(duplicate)
+    history["span_count"] += 1
+    history["retained_span_count"] += 1
+    # Repeating a physical span would alter both phase and fallback lane cost.
+    # Even diagnostic mode must refuse ambiguous time rather than sum copies.
+    with pytest.raises(BaselineEvidenceError, match="reuses a recorded span_id"):
+        build_matched_cycle_throughput_baseline([cold], [warm], strict=strict)
+
+
 @pytest.mark.parametrize("runtime_key", ["runtime_telemetry", "latest_runtime_phase_telemetry"])
 @pytest.mark.parametrize("damage", [
     "omitted", "dropped", "invalid-string", "invalid-bool", "invalid-negative",

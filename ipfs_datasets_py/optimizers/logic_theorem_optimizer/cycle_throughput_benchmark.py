@@ -458,6 +458,14 @@ def _span_coverage_gaps(history: Mapping[str, Any], index: int) -> Iterable[str]
     if not isinstance(spans, Sequence) or isinstance(spans, (str, bytes, bytearray)):
         yield f"{prefix}.spans"
         return
+    # A collector assigns one identity per span. Reusing an identity
+    # can double-count elapsed work even when the reported counts match.
+    identities = [
+        span["span_id"] for span in spans
+        if isinstance(span, Mapping) and type(span.get("span_id")) is str and span["span_id"]
+    ]
+    if len(identities) != len(set(identities)):
+        raise BaselineEvidenceError(f"{prefix}.spans reuses a recorded span_id")
     if "retained_span_count" in counters and counters["retained_span_count"] != len(spans):
         yield f"{prefix}.retained_span_count"
     total = len(spans) + counters.get("omitted_span_count", 0)

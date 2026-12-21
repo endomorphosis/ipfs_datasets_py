@@ -470,6 +470,8 @@ class LeanKernelReceipt:
                                 else (LEAN_KERNEL_VERIFICATION_PROFILE,))
             if type(profile) is not str or profile not in allowed_profiles:
                 raise LeanKernelError("accepted receipts require the current explicit verification profile")
+            if self.translation is not None and not _archived_profile:
+                _check_generated_source_digest(self.translation, self.theorem_digest)
             if not _archived_profile and self.authority_disposition is LeanAuthorityDisposition.DOWNGRADE:
                 raise LeanKernelError("accepted receipts cannot carry a downgrade disposition")
             if self.diagnostics and not _archived_profile:
@@ -1896,6 +1898,12 @@ def _same_translation_binding(
     return stable_digest(checked.to_dict()) == stable_digest(requested.to_dict())
 
 
+def _check_generated_source_digest(translation: KernelTranslationBinding, source_digest: str) -> None:
+    metadata = translation.metadata
+    if "generated_source_digest" in metadata and metadata["generated_source_digest"] != source_digest:
+        raise LeanKernelError("translation generated_source_digest differs from the exact Lean source")
+
+
 def _payload_source(request: BackendRequest) -> tuple[str, str, KernelTranslationBinding | None]:
     payload = request.payload.to_dict()
     # Aliases name the same exact submitted bytes, not competing candidates.
@@ -1958,6 +1966,7 @@ def _payload_source(request: BackendRequest) -> tuple[str, str, KernelTranslatio
         )
         if translation.target_family not in {"lean", "lean4"}:
             raise LeanKernelError("Lean translation target_family must be lean or lean4")
+        _check_generated_source_digest(translation, content_digest(normalized))
     return normalized, source_format, translation
 
 

@@ -1201,6 +1201,35 @@ def test_reviewed_v3_public_full_nine_field_mixed_targets_reach_same_binding_cla
     helper.assert_signatures_valid(current)
 
 
+@pytest.mark.parametrize("operation, expected_masks", [
+    ("training", (1, 0)),
+    ("hparam_selection", (0, 0)),
+    ("heldout_evaluation", (0, 1)),
+])
+def test_reviewed_v3_receipt_masks_follow_the_selected_operation(monkeypatch, operation, expected_masks):
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=operation)
+    assess = owner._reviewed_assessment_for_version
+
+    def assess_with_nonzero_component_masks(inputs, version):
+        # Model a nonzero-mask admission interface on the ordinary fictional
+        # replay. No signed declaration or fixture eligibility is changed.
+        report = assess(inputs, version)
+        assert report["semantic_use_eligible"] and report["fixture_only"]
+        assert {"training", "heldout_evaluation", operation} <= set(report["permitted_uses"])
+        return {**report, "training_mask": 1, "evaluation_gold_mask": 1}
+
+    monkeypatch.setattr(owner, "_reviewed_assessment_for_version", assess_with_nonzero_component_masks)
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options)
+    receipt = binding.receipt()
+    assert receipt["status"] == "ready"
+    assert (receipt["training_mask"], receipt["evaluation_gold_mask"]) == expected_masks
+    replay = reviewed_validation_inputs(options)
+    assert owner.validate_reviewed_source_span_consumer_binding_v3(binding, rows, **replay) == receipt
+    calls = []
+    owner.consume_reviewed_source_span_binding_v3(binding, rows, **replay, consumer=calls.append)
+    assert calls == [rows]
+
+
 @pytest.mark.parametrize("version", ("v2", "v3"))
 @pytest.mark.parametrize("phase", ("entry", "exit", "new-binding"))
 def test_reviewed_consumer_replay_requires_the_bound_signed_review_population(version, phase):

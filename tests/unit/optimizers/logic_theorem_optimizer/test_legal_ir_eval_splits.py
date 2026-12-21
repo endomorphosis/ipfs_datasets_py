@@ -1633,6 +1633,42 @@ def test_split_guard_replays_saved_near_duplicate_fingerprints(saved_keys: str) 
         require_training_split(payload, items=[{"sample_id": "train-near"}])
 
 
+@pytest.mark.parametrize("saved_keys", ["omitted", "separated"])
+@pytest.mark.parametrize("same_fingerprint", [True, False], ids=["source-copy", "different-source"])
+def test_legacy_split_replays_exact_retained_fingerprint_groups(saved_keys, same_fingerprint):
+    train_text = "The clerk shall file notice with the public registrar before Monday."
+    heldout_text = train_text[:-1] + "!" if same_fingerprint else train_text.replace("Monday", "Tuesday")
+    manifest = LegalIRSplitManifest(
+        examples=tuple(LegalIRSplitExample.from_sample({"sample_id": key, "text": text})
+                       for key, text in (("training", train_text), ("evaluation", heldout_text))),
+        assignments={"training": TRAIN_SPLIT, "evaluation": HOLDOUT_SPLIT},
+        config_digest="legacy-with-retained-token-fingerprints",
+    )
+    payload = manifest.to_dict(include_digest=False)
+    assert "near_duplicate_jaccard_threshold" not in payload["metadata"]
+    for row in payload["examples"]:
+        if saved_keys == "omitted":
+            row.pop("near_duplicate_key")
+        else:
+            row["near_duplicate_key"] = "saved:" + row["sample_id"]
+    first, second = manifest.examples
+    assert first.content_hash != second.content_hash
+    assert (first.token_fingerprint == second.token_fingerprint) is same_fingerprint
+    result = validate_legal_ir_eval_splits(payload)
+    if same_fingerprint:
+        assert not result.passed
+        violation, = result.violations
+        assert violation.kind == "near_duplicate"
+        assert violation.sample_ids_by_split == {
+            HOLDOUT_SPLIT: ("evaluation",), TRAIN_SPLIT: ("training",),
+        }
+        with pytest.raises(LegalIRSplitLeakageError):
+            require_training_split(payload, items=[{"sample_id": "training"}])
+    else:
+        assert result.passed
+        require_training_split(payload, items=[{"sample_id": "training"}])
+
+
 @pytest.mark.parametrize("profile", [
     "generic", "campaign-fallback", "dependency-grouped-campaign-split/v1", "unicode-campaign-split/v1",
 ])

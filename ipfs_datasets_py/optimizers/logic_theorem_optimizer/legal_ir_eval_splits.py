@@ -1281,13 +1281,27 @@ def validate_legal_ir_eval_splits(
     grouped = "campaign_split_profile" in metadata or (
         any(not item.lineage_group_id for item in examples) if campaign else "seed" in metadata
     )
-    if "near_duplicate_jaccard_threshold" in metadata or (examples and grouped):
+    declared_grouping = "near_duplicate_jaccard_threshold" in metadata or (examples and grouped)
+    fingerprint_splits = {assignments[item.sample_id] for item in examples if item.token_fingerprint}
+    can_cross = len(fingerprint_splits) > 1 and bool(fingerprint_splits & protected)
+    if declared_grouping:
         threshold = metadata.get("near_duplicate_jaccard_threshold")
         if type(threshold) not in (int, float) or not 0 < threshold <= 1:
             raise ValueError("near_duplicate_jaccard_threshold must be a finite number in (0, 1]")
-        fingerprint_splits = {assignments[item.sample_id] for item in examples if item.token_fingerprint}
-        if len(fingerprint_splits) > 1 and fingerprint_splits & protected:
+        if can_cross:
             replayed_near_keys = _near_duplicate_clusters(examples, threshold)
+    elif can_cross:
+        # Legacy manifests have no similarity threshold. Identical nonempty
+        # fingerprints still catch variants of the same source across splits.
+        # Leave exact-content collisions to the existing content diagnostic.
+        fingerprint_groups: dict[frozenset[str], list[LegalIRSplitExample]] = defaultdict(list)
+        for item in examples:
+            if item.token_fingerprint:
+                fingerprint_groups[frozenset(item.token_fingerprint)].append(item)
+        for members in fingerprint_groups.values():
+            if len({item.content_hash for item in members}) > 1:
+                ids = sorted(item.sample_id for item in members)
+                add("near_duplicate", "near:" + _digest(ids)[:16], ids)
 
     add_map: dict[tuple[str, str], list[str]] = defaultdict(list)
     for item in examples:
