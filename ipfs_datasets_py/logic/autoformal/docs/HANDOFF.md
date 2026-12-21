@@ -1,5 +1,30 @@
 # Current handoff
 
+## Replay the retained modal theorem on a concrete interpretation
+
+An offline Lean 4.34.1 replay reproduced all eleven compiled files from
+the retained physical type capture and the exact elaborated proposition
+for the selected fictional corpus occurrence. The companion theorem
+`wholeNormEveryTick` applies that declaration for every natural-number
+tick in the fixture interpretation. The kernel checked its imported
+proof body and confirmed that the application passes the separately
+proved source-definition and modal-congruence premises.
+
+The expression check refused a different corpus declaration and an
+indirect theorem with the same proposition. The kernel rejected a
+changed interpretation with the old proof and a proof term with the
+premises exchanged. Five selected declarations had empty axiom reports.
+The validation lease and native workspace closed. The captured corpus
+theorem still quantifies over its premises. Its proof status remains
+pending and the fixture has zero training and evaluation eligibility.
+The independent Title 10 interpretation and review remain pending.
+
+The [immutable fixture package](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/21ee6809ec34ad660e747e453193d1d040dcdaba/experiments/20261221-retained-modal-concrete-application-v1)
+contains the exact Lean sources, compiled modules and observation.
+All thirty files passed byte readback. A second native run rebuilt the
+same application using only the published `source` directory, the
+pinned toolchain, and `lake --offline --no-cache build legal`.
+
 ## Reduce CUDA readbacks in reviewed V4 retrieval training
 
 The admitted V4 fit reads the CUDA loss once per update and checks
