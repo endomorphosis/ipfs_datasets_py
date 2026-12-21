@@ -13,6 +13,7 @@ from ipfs_datasets_py.logic.integration.reasoning.hammer import (
     HammerBackendStatus,
     HammerGoal,
     HammerPipeline,
+    HammerPremise,
     HammerVerification,
 )
 from ipfs_datasets_py.logic.integration.reasoning.legal_ir_hammer import (
@@ -170,6 +171,48 @@ def test_hammer_guidance_requires_the_returned_proof_to_match_the_selected_oblig
         receipt, = report.reconstruction_receipts
         assert receipt.obligation_id == checked.obligation_id
         assert receipt.input_formula_id == checked.formula_id
+
+
+@pytest.mark.parametrize("delivery", ["router", "pipeline"])
+@pytest.mark.parametrize("changed", [False, True])
+def test_hammer_guidance_preserves_the_admitted_proof_premises(delivery, changed):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_obligations import generate_legal_ir_proof_obligations
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import LegalIRProofRouter, ProofRoutingPolicy
+
+    document = _document()
+    obligation = next(item for item in generate_legal_ir_proof_obligations(document)
+                      if item.kind == "modal_well_formedness")
+    admitted = HammerPremise("selected", "well_formed_formula(f1)")
+    pipeline = HammerPipeline(backends=[_proved_backend()])
+
+    def selected_premises(premises):
+        chosen, = premises
+        if changed:
+            chosen = replace(chosen, statement="well_formed_formula(f2)")
+        return [chosen]
+
+    if delivery == "router":
+        router = LegalIRProofRouter(
+            pipeline, policy=ProofRoutingPolicy(enabled_routes=("smt_atp_portfolio",)),
+        )
+
+        def produce_route(selected_obligation, goal, premises, **kwargs):
+            return router.route(selected_obligation, goal, selected_premises(premises), **kwargs)
+
+        options = {"proof_router": SimpleNamespace(pipeline=pipeline, route=produce_route)}
+    else:
+        def produce_proof(goal, premises):
+            return pipeline.prove(goal, selected_premises(premises))
+
+        options = {"pipeline": SimpleNamespace(backends=[], prove=produce_proof)}
+    runner = LegalIRHammerRunner(config=LegalIRHammerConfig(staged_routing=False), **options)
+    if changed:
+        with pytest.raises(ValueError, match="proof.*premise"):
+            runner.prove(document, obligations=[obligation], premises=[admitted])
+    else:
+        report = runner.prove(document, obligations=[obligation], premises=[admitted])
+        assert report.proved_count == report.trusted_count == 1
+        assert report.artifacts[0].selected_premises == [admitted.name]
 
 
 @pytest.mark.parametrize("conflicting", [False, True], ids=["annotation", "foreign-proof-ids"])

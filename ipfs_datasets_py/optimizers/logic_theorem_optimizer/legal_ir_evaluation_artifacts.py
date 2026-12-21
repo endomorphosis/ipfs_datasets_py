@@ -3451,6 +3451,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     previous, prior_payload, prior_config, prior_observation = capture(before, expected_before_sha256)
     current, next_payload, next_config, next_observation = capture(after, expected_after_sha256)
     observed_decodings: dict[tuple[str, str], str | None] = {}
+    observed_checkpoint_manifests = {}
 
     def normal_source_observation(offered, payload, config):
         metadata = offered["metadata"]
@@ -3809,6 +3810,15 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and type(assets) is list and 1 <= len(assets) <= 64 and all(artifact_reference(value) for value in assets)
                 and len({value["path"] for value in assets}) == len(assets),
                 "normal retention requires the exact declared checkpoint pair and assets")
+        if checkpoint_selection is not None and "checkpoint_manifest_sha256" in checkpoint_selection:
+            # Copies may move, but a pinned manifest cannot describe different
+            # state bytes or checkpoint lineage in another comparison arm.
+            manifest_sha256 = checkpoint_selection["checkpoint_manifest_sha256"]
+            state_contents = {role: (ref["sha256"], ref["bytes"]) for role, ref in pair.items()}
+            selected_checkpoint = (checkpoint_selection, state_contents)
+            require(observed_checkpoint_manifests.setdefault(manifest_sha256, selected_checkpoint)
+                    == selected_checkpoint,
+                    "one checkpoint manifest cannot describe a different selection or state pair")
         if fitted_llama or pristine_llama:
             optimizer_limit = commitment.get("optimizer_state_byte_limit", 512 * 1024**2)
             checkpoint_phase = "fitted" if fitted_llama else "pristine"

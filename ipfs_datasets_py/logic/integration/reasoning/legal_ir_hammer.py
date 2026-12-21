@@ -48,6 +48,8 @@ from .legal_ir_proof_router import (
     ProofTrustLevel,
     _native_goal_identity,
     _require_matching_goal,
+    _require_matching_premises,
+    _selected_proof_premises,
 )
 
 
@@ -181,6 +183,7 @@ class LegalIRHammerRunner:
         )
         premise_security = sanitize_hammer_premises(resolved_premises)
         resolved_premises = list(premise_security.accepted)
+        expected_premises = _selected_proof_premises(resolved_premises)
         if self.proof_router is not None:
             pipeline = self.proof_router.pipeline
         elif self.pipeline is not None:
@@ -255,6 +258,7 @@ class LegalIRHammerRunner:
                 obligation, result.goal,
                 expected_native_goal=selected_goal if result.reconstruction is not None else None,
             )
+            _require_matching_premises(result, expected_premises)
             if route_result is not None:
                 if (
                     route_result.obligation_id != obligation.obligation_id

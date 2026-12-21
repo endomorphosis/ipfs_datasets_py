@@ -18809,3 +18809,13 @@ V3 and V4 physical release qualification records may supplement a meaning review
 Round-trip benchmark replay checks literal successful Lean exits against both exact rule lists and the original checked source CID. Exact nonvacuous identity also checks rule multiplicity. Offline replay preserves 20 recorded successful exits and seven nonvacuous identities across 39 original Lean observations.
 
 The composed release qualifies 3,224 distinct local software cases. The Title 10 pilot still awaits independent legal review.
+
+### Bind routed premises, OLRC source regions, and saved checkpoint states
+
+Proof routing and guidance validate each selected premise against the admitted population. The name, statement and provenance must agree. The translation and reconstruction must use selected premises.
+
+Bound components replay the exact character data of retained OLRC XML fragments and reject selected text that intersects documentary fields or status-marked XML inside the fragment. This is a local check on the retained fragment. Full archive ancestry and the source's legal applicability require separate evidence.
+
+Saved retention comparisons require one checkpoint selection and one model and optimizer byte identity per V2 manifest. The same bytes can be stored at different paths, and existing V1 receipts retain their original format.
+
+The release qualifies 567 distinct local software cases. A separate replay regenerated all six blank Title 10 templates byte-for-byte and refused blank returns, wrong preparation hashes and packets from the other cohort. Title 10 still awaits independently authenticated legal review and a governing-edition decision.

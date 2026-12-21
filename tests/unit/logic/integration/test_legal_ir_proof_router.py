@@ -869,6 +869,64 @@ def test_portfolio_cannot_relabel_a_proof_during_reconstruction(change):
     assert seen == ([obligation.statement] if change in {"none", "during_reconstruction"} else [])
 
 
+@pytest.mark.parametrize("change", [
+    "none", "reweighted", "changed-statement", "added-premise", "changed-metadata",
+    "translated-premise", "during-reconstruction", "reported-dependency",
+])
+def test_router_preserves_the_selected_proof_premise_population(change):
+    obligation = _obligation()
+    premise, = _premises()
+    premise.metadata["source"] = {"edition": "fictional-1"}
+    unused = HammerPremise("unused", "available(other)")
+    pipeline = HammerPipeline(backends=[_proved_backend()], verify_reconstruction=False)
+    seen = []
+
+    def portfolio(request):
+        supplied, _ = request.premises
+        chosen = [supplied]
+        if change == "reweighted":
+            chosen = [replace(supplied, weight=2.0)]
+        elif change == "changed-statement":
+            chosen = [replace(supplied, statement="well_formed_formula(f2)")]
+        elif change == "added-premise":
+            chosen.append(HammerPremise("other", "available(unselected)"))
+        elif change == "changed-metadata":
+            supplied.metadata["source"]["edition"] = "fictional-2"
+        result = pipeline.prove(request.goal, chosen)
+        if change == "translated-premise":
+            result.translations["smt-lib"].selected_premises.append(
+                HammerPremise("other", "available(unselected)"),
+            )
+        return result
+
+    def reconstruct(request):
+        result = request.prior_hammer_result
+        selected, = result.premise_selection.selected
+        seen.append(selected.name)
+        if change == "during-reconstruction":
+            selected.statement = "well_formed_formula(f2)"
+        elif change == "reported-dependency":
+            result.reconstruction.used_premises.append("unused")
+        return True
+
+    router = LegalIRProofRouter(
+        pipeline,
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        route_runners={"smt_atp_portfolio": portfolio, "native_lean_reconstruction": reconstruct},
+    )
+    if change in {"none", "reweighted"}:
+        assert router.route(obligation, _goal(obligation), [premise, unused]).trust_satisfied
+    else:
+        with pytest.raises(ValueError, match="proof.*premise"):
+            router.route(obligation, _goal(obligation), [premise, unused])
+    assert seen == (
+        [premise.name] if change in {"none", "reweighted", "during-reconstruction", "reported-dependency"} else []
+    )
+
+
 @pytest.mark.parametrize("change", ["none", "remove_hash", "replace_hash", "triple_index"])
 def test_graph_route_retains_selected_document_across_callbacks(change):
     original, other, selected = _document_bound_graph_pair()

@@ -32,6 +32,7 @@ from .hammer import (
     HammerResult,
     HammerStatus,
     PremiseSelection,
+    _as_premise,
 )
 from .legal_ir_obligations import (
     LegalIRProofObligation,
@@ -39,6 +40,7 @@ from .legal_ir_obligations import (
     _require_graph_document_hashes,
     _selected_graph_document_hashes,
 )
+from .legal_ir_premise_security import _stable_hash
 
 
 LEGAL_IR_PROOF_ROUTER_SCHEMA_VERSION = "legal-ir-proof-router-v1"
@@ -363,6 +365,41 @@ def _require_matching_goal(
         raise ValueError("returned proof does not match the selected obligation's native goal")
 
 
+def _proof_premise_digest(premise: HammerPremise) -> str:
+    return _stable_hash({
+        "name": premise.name,
+        "statement": premise.statement,
+        "metadata": premise.metadata,
+    })
+
+
+def _selected_proof_premises(
+    premises: Sequence[HammerPremise | Mapping[str, Any] | str],
+) -> frozenset[str]:
+    """Capture both premise statements and solver/provenance metadata before callbacks."""
+    return frozenset(
+        _proof_premise_digest(_as_premise(premise, index))
+        for index, premise in enumerate(premises, start=1)
+    )
+
+
+def _require_matching_premises(result: HammerResult, expected: frozenset[str]) -> None:
+    selected = result.premise_selection.selected
+    selected_digests = {_proof_premise_digest(premise) for premise in selected}
+    if not selected_digests.issubset(expected):
+        raise ValueError("returned proof selects a premise outside the supplied population")
+    if any(
+        _proof_premise_digest(premise) not in selected_digests
+        for translation in result.translations.values()
+        for premise in translation.selected_premises
+    ):
+        raise ValueError("returned proof translation uses a premise outside its selection")
+    if result.reconstruction is not None and not set(result.reconstruction.used_premises).issubset(
+        premise.name for premise in selected
+    ):
+        raise ValueError("returned proof reconstruction names a premise outside its selection")
+
+
 class LegalIRProofRouter:
     """Route a Legal IR obligation through monotonically more costly checks."""
 
@@ -395,6 +432,7 @@ class LegalIRProofRouter:
         formula_id = obligation.formula_id or ""
         if goal.statement != statement:
             raise ValueError("proof goal does not match the selected obligation statement")
+        expected_premises = _selected_proof_premises(premises)
         started = self._clock()
         # Capture the selected document and edge independently of route callbacks.
         obligation = replace(obligation, metadata=dict(obligation.metadata))
@@ -408,6 +446,10 @@ class LegalIRProofRouter:
 
         def check_goal(candidate: HammerGoal) -> None:
             _require_matching_goal(obligation, candidate, expected_native_goal=expected_native_goal)
+
+        def check_result(result: HammerResult) -> None:
+            check_goal(result.goal)
+            _require_matching_premises(result, expected_premises)
 
         check_goal(goal)
         total_deadline = started + self.policy.total_timeout_seconds
@@ -459,7 +501,7 @@ class LegalIRProofRouter:
                 continue
 
             if portfolio_result is not None:
-                check_goal(portfolio_result.goal)
+                check_result(portfolio_result)
             request = ProofRouteRequest(
                 obligation=replace(obligation, metadata=dict(obligation.metadata)),
                 goal=replace(goal, metadata=dict(goal.metadata)),
@@ -489,9 +531,9 @@ class LegalIRProofRouter:
             # input as well as any returned proof before recording success.
             check_goal(request.goal)
             if portfolio_result is not None:
-                check_goal(portfolio_result.goal)
+                check_result(portfolio_result)
             if outcome.hammer_result is not None:
-                check_goal(outcome.hammer_result.goal)
+                check_result(outcome.hammer_result)
             route_finished = self._clock()
             elapsed = max(0.0, route_finished - route_started)
             post_cancellation = self._cancellation_reason(
@@ -578,7 +620,7 @@ class LegalIRProofRouter:
         if status == ProofRouteStatus.PROVED and final_hammer.goal.statement != statement:
             raise ValueError("proved goal changed during routing")
         _require_graph_document_hashes(graph_document_hashes, sample_or_document)
-        check_goal(final_hammer.goal)
+        check_result(final_hammer)
         final_hammer.metadata.update(route_metadata)
         return LegalIRProofRouteResult(
             obligation_id=obligation.obligation_id,

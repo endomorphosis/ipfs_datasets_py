@@ -4566,6 +4566,54 @@ def test_reviewed_saved_cuda_retention_compares_exact_checkpoint_lineage(request
     assert report["heldout_generalization_established"] is report["proof_authority"] is False
 
 
+@pytest.mark.parametrize("damage", [
+    "different-model-digest", "different-model-size", "different-optimizer-digest",
+    "different-optimizer-size", "distinct-manifests", "same-bytes-relocated", "legacy-marker",
+])
+def test_reviewed_retention_checkpoint_manifest_identifies_one_state_pair(
+        reviewed_source_contrast_controls, damage, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    left, left_policy, _, _ = _cuda_saved_retention_wire(artifact, "pristine")
+    right, right_policy, right_marker, _ = _cuda_saved_retention_wire(artifact, "pristine")
+    for policy in (left_policy, right_policy):
+        for field in (*_CUDA_SAVED_SCOPE_FIELDS, "checkpoint_job_sha256", "optimizer_state_byte_limit"):
+            del policy[field]
+    prefix = "reviewed-decoder-profiled-producer/v1:"
+    if damage == "legacy-marker":
+        right_marker["schema"] = "reviewed-source-generation-checkpoint-selection/v1"
+        del right_marker["checkpoint_manifest_sha256"]
+        del right_marker["checkpoint_parent_manifest_sha256"]
+    else:
+        role = "optimizer_checkpoint" if "optimizer" in damage else "model_checkpoint"
+        descriptor = right_policy[role]
+        previous = deepcopy(descriptor)
+        if damage == "same-bytes-relocated":
+            descriptor["path"] = "fictional-relocated-model"
+        elif damage.endswith("-size"):
+            descriptor["bytes"] += 1
+        else:
+            descriptor["sha256"] = "8" * 64
+        right_policy["assets"] = [descriptor if item["path"] == previous["path"] else item
+                                  for item in right_policy["assets"]]
+        if role == "model_checkpoint":
+            config = right["compiler_artifact"]["reviewed_source_span_producer_evaluation"]["configuration"]
+            config["checkpoint_declarations"]["decoder"]["sha256"] = descriptor["sha256"]
+        if damage == "distinct-manifests":
+            right_marker["checkpoint_manifest_sha256"] = "e" * 64
+
+    before = _recommit_profiled_retention(artifact, left, prefix=prefix)
+    after = _recommit_profiled_retention(artifact, right, prefix=prefix)
+    if damage.startswith("different-"):
+        monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                            lambda *_: pytest.fail("conflicting checkpoint manifest reached retained scoring"))
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="checkpoint manifest.*state pair"):
+            _compare_reviewed_retention(before, after)
+    else:
+        assert _compare_reviewed_retention(before, after)["denominator"] == 3
+
+
 @pytest.mark.parametrize("total_positions", (8192, 8193), ids=("at-limit", "over-limit"))
 def test_reviewed_saved_cuda_retention_checks_matched_source_only_position_budget(
         reviewed_cuda_context_replay_panels, total_positions, monkeypatch):

@@ -3350,6 +3350,70 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
         assert report["semantic_use_eligible"] is False
 
 
+@pytest.mark.parametrize("region", ["body", "notes", "heading", "status-marked", "mixed-scope", "wrong-view"])
+def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, region):
+    from html import escape
+    from xml.etree import ElementTree
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+
+    units = mixed_case["declaration"]["units"]
+    chosen = {}
+    namespace = "http://xml.house.gov/schemas/uslm/1.0"
+    for index, unit in enumerate(units):
+        identifier = f"/us/usc/t10/s{99001 + index}"
+        text = unit["occurrence"]["span_text"]
+        target = escape(text)
+        if index < 2 or region in ("body", "wrong-view"):
+            markup = f"<content>{target}</content><notes><note>Fictional commentary.</note></notes>"
+        elif region == "notes":
+            markup = f"<content>Fictional statute.</content><notes><note>{target}</note></notes>"
+        elif region == "heading":
+            markup = f"<heading>{target}</heading><content>Fictional statute.</content>"
+        elif region == "mixed-scope":
+            lead, tail = escape(text[:10]), escape(text[10:])
+            markup = f"<content>{lead}<quotedContent>{tail}</quotedContent></content>"
+        else:
+            markup = f'<content status="repealed">{target}</content>'
+        # OLRC materialization retains the section bytes, whose default
+        # namespace can come from the original document's root.
+        raw = f'<section identifier="{identifier}">{markup}</section>'.encode()
+        document = ElementTree.fromstring(f'<main xmlns="{namespace}">'.encode() + raw + b"</main>")
+        extracted = "".join(document.itertext())
+        if index == 2 and region == "wrong-view":
+            extracted = extracted.replace("Fictional commentary.", "Different commentary.")
+        start = extracted.index(text)
+        end = start + len(text)
+        pins = {"expected_raw_sha256": fixture.sha(raw), "expected_extracted_sha256": fixture.sha(extracted.encode())}
+        version = sources.build_source_version(
+            source_id=f"fixture:olrc-uslm:{index}", release_id="olrc:us/pl/118/45",
+            edition="OLRC release point us/pl/118/45", provision_id=identifier,
+            raw_bytes=raw, extracted_text=extracted, extraction_profile="olrc-uslm-character-data/v1",
+            normalization_profile="identity/v1", media_type="application/xml", **pins)
+        occurrence = sources.build_source_occurrence(version, extracted_text=extracted,
+            start_char=start, end_char=end, start_utf8=len(extracted[:start].encode()),
+            end_utf8=len(extracted[:end].encode()), **pins)
+        chosen[unit["unit_id"]] = {"source_version": version, "occurrence": occurrence,
+                                   "raw_bytes": raw, "extracted_text": extracted}
+    bind_reviewed_occurrences(mixed_case, chosen)
+    mixed_case["declaration"]["governing_context"]["governing_edition"] = units[0]["source_version"]["edition"]
+    mixed_case["preparation"] = prepare(sibling, mixed_case)
+    refresh_signed_reviews(mixed_case, sibling)
+    assert_signatures_valid(mixed_case)
+    inputs = _build_official_bound_mixed_case(mixed_case)
+    selected = inputs["binding_report"]["records"][2]
+    assert selected["structured_source_binding_declared_under_selected_profile"] is True
+    assert selected["binding_declaration_record"]["choice"]["declared_region_role"] == "operative_body"
+    if region == "body":
+        bound = bindings.prepare_bound_norm_component_v2(**inputs)
+        assert len(bound["context_bindings"]) == 3 and bound["semantic_use_eligible"] is False
+    else:
+        message = ("USLM character data differs from selected source view" if region == "wrong-view"
+                   else "operative source role conflicts with replayed USLM body")
+        with pytest.raises(ValueError, match=message):
+            bindings.prepare_bound_norm_component_v2(**inputs)
+
+
 @pytest.mark.parametrize("matching", [True, False], ids=["exact-parent", "unrelated-occurrence"])
 def test_official_nested_definition_resolution_matches_typed_parent(sibling, mixed_case, matching):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings

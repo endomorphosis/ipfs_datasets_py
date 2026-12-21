@@ -775,7 +775,59 @@ def _observed_nonoperative_region(block):
     return None
 
 
-def _require_operative_source_region(choice, occurrence, catalog, version_info, direct_blocks):
+def _replay_olrc_documentary_characters(raw, text):
+    """Replay the materialized USLM fragment's text and explicit documentary ancestry."""
+    from xml.parsers import expat
+
+    namespace = 'http://xml.house.gov/schemas/uslm/1.0'
+    prefix = namespace + ' '
+    documentary = {prefix + tag for tag in ('note', 'notes', 'quotedContent', 'sourceCredit')}
+    section_labels = {prefix + tag for tag in ('num', 'heading')}
+    provision_tags = {prefix + tag for tag in ('section', 'courtRule')}
+    parser = expat.ParserCreate(encoding='UTF-8', namespace_separator=' ')
+    stack = []
+    provisions = position = 0
+    excluded = bytearray(len(text))
+
+    def start(name, attributes):
+        nonlocal provisions
+        depth = len(stack)
+        if depth == 1:
+            provisions += 1
+            if provisions != 1 or name not in provision_tags:
+                _fail('one complete USLM provision fragment required')
+        stack.append(
+            (stack[-1] if stack else False) or 'status' in attributes
+            or name in documentary or (depth == 2 and name in section_labels)
+        )
+
+    def data(chunk):
+        nonlocal position
+        if len(stack) < 2 or not text.startswith(chunk, position):
+            _fail('USLM character data differs from selected source view')
+        end = position + len(chunk)
+        if stack[-1]:
+            excluded[position:end] = b'\x01' * len(chunk)
+        position = end
+
+    # The archived section fragment can inherit its USLM and XHTML namespace
+    # declarations from the original document. This wrapper contributes no text.
+    wrapper = f'<fragment xmlns="{namespace}" xmlns:xhtml="http://www.w3.org/1999/xhtml">'.encode('ascii')
+    parser.StartElementHandler = start
+    parser.EndElementHandler = lambda _name: stack.pop()
+    parser.CharacterDataHandler = data
+    try:
+        parser.Parse(wrapper, False)
+        parser.Parse(raw, False)
+        parser.Parse(b'</fragment>', True)
+    except expat.ExpatError as error:
+        raise contracts.CorpusContractError('invalid selected USLM provision fragment') from error
+    if provisions != 1 or position != len(text):
+        _fail('USLM character data differs from selected source view')
+    return excluded
+
+
+def _require_operative_source_region(choice, occurrence, catalog, version_info, direct_blocks, olrc_documentary):
     """Reject nonoperative blocks observed in the exact selected coordinate view."""
     document = choice.get('document_observation_ref')
     version_cid = occurrence['source_version_cid']
@@ -784,6 +836,15 @@ def _require_operative_source_region(choice, occurrence, catalog, version_info, 
 
         version = version_info['version']
         view = version['extracted_view']
+        if view['extraction_profile'] == 'olrc-uslm-character-data/v1':
+            if view['normalization_profile'] != 'identity/v1':
+                _fail('OLRC USLM character data requires the identity normalization profile')
+            if version_cid not in olrc_documentary:
+                olrc_documentary[version_cid] = _replay_olrc_documentary_characters(
+                    version_info['raw_bytes'], version_info['text'])
+            if olrc_documentary[version_cid].find(b'\x01', occurrence['start_char'], occurrence['end_char']) != -1:
+                _fail('declared operative source role conflicts with replayed USLM body')
+            return
         if (version['raw_artifact']['media_type'] != 'text/html'
                 or view['extraction_profile'] not in (views.PARSER_PROFILE, views.DOCUMENT_SCHEMA)
                 or view['normalization_profile'] != views.NORMALIZATION_PROFILE):
@@ -892,6 +953,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
             component_records[cid] = record
     context_bindings = []
     direct_blocks = {}
+    olrc_documentary = {}
     unit_occurrences = {unit['unit_id']: unit['occurrence']['record_cid'] for unit in units}
     for link, unit, prepared_unit in zip(links, units, prepared['units'], strict=True):
         contracts.require_keys(link, {'unit_id', 'request_cid', 'binding_declaration_ref',
@@ -922,7 +984,7 @@ def _prepare_bound_norm_component(binding_report, *, binding_replay_inputs,
                 or context['instrument_id'] != choice['applicability']['instrument_id']
                 or context['governing_edition'] != unit['source_version']['edition']):
             _fail('explicit applicability context, edition or declared civil legal date differs')
-        _require_operative_source_region(choice, unit['occurrence'], catalog, info, direct_blocks)
+        _require_operative_source_region(choice, unit['occurrence'], catalog, info, direct_blocks, olrc_documentary)
         known = admission.validate_complete_norm_known_input_v1(
             known_source_binding={'source_version_cid': unit['source_version']['record_cid'],
                 'occurrence_cid': unit['occurrence']['record_cid'],
