@@ -1823,3 +1823,49 @@ def test_bad_paired_download_cannot_replace_or_traverse(tmp_path,fault):
         hub.fetch_paired_files(index,out=out,sha256=sha,profile="ghost" if fault=="profile" else "ground",
                                download=lambda **kwargs:cached)
     assert not list(out.rglob("*")) and not (tmp_path/"escape").exists()
+
+
+@pytest.mark.parametrize("route", ["owned-cuda", "supplied", "omitted"])
+def test_legal_one_shot_routes_snapshot_to_inference_only(monkeypatch, tmp_path, route):
+    from ipfs_datasets_py.logic.legal_ir import autoencoder as legal
+
+    events = []
+    candidate = {"candidate": True}
+    snapshot = tmp_path / "retained-gte"
+
+    class Session:
+        domain = "legal_ir"
+
+        def __enter__(self):
+            events.append(("enter",))
+            return self
+
+        def __exit__(self, error_type, error, traceback):
+            events.append(("exit", error_type))
+
+        def infer_texts(self, texts, **options):
+            events.append(("infer", texts, options))
+            return candidate
+
+    session = Session()
+
+    def open_session(*, local_files_only, prefer_cuda=False):
+        events.append(("open", local_files_only, prefer_cuda))
+        return session
+
+    monkeypatch.setattr(legal, "open_autoencoder", open_session)
+    if route == "owned-cuda":
+        result = legal.formalize_with_autoencoder(
+            "request", local_files_only=True, prefer_cuda=True, snapshot_path=snapshot,
+        )
+        expected = [("open", True, True), ("enter",),
+                    ("infer", ["request"], {"snapshot_path": snapshot}), ("exit", None)]
+    elif route == "supplied":
+        result = legal.formalize_with_autoencoder("request", autoencoder=session, snapshot_path=snapshot)
+        expected = [("infer", ["request"], {"snapshot_path": snapshot})]
+    else:
+        result = legal.formalize_with_autoencoder("request", local_files_only=True)
+        expected = [("open", True, False), ("infer", ["request"], {})]
+
+    assert result is candidate
+    assert events == expected

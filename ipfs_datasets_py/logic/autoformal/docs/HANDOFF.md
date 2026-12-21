@@ -1,5 +1,22 @@
 # Current handoff
 
+## Use retained GTE snapshots in the LegalIR CUDA API
+
+`formalize_with_autoencoder(..., prefer_cuda=True, snapshot_path=...)` now
+passes the local GTE snapshot to inference while keeping checkpoint-loader
+options separate. The same snapshot argument works for a supplied session.
+Run under the existing device budget with a CUDA-enabled PyTorch
+interpreter. The compatible embedding and formula stages use CUDA;
+the sparse core and Lean verification use the CPU.
+
+All 160 focused tests passed locally. In two authored fixture cases, an
+NVIDIA GB10 executed the GTE encoder and formula decoder on `cuda:0`
+and returned the same canonical outcomes as the explicit CPU session.
+GPU custody closed with zero allocated tensor bytes. The archived October
+public development checkpoint still fails its producer-source identity check
+against current code and requires its matching producer or a validated
+rebind before it can be used here. No model was fitted or released.
+
 ### Separate source accounting and review
 
 See [Check editions and clause boundaries](guides/uscode_source_coordinates.md#check-editions-and-clause-boundaries) for the 0.12 Lean modules and runnable examples. Use the named source, member, record and exact byte interval to join a reading. When several readings survive, preserve each one. A kernel check answers a question about those formulas under their stated premises. The U.S. Code and Constitution projections still need substantive review.
