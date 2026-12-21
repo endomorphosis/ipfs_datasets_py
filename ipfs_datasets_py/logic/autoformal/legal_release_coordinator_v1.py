@@ -5355,7 +5355,7 @@ def _replay_reviewed_physical_realization_context_v2(request_raw: bytes, *,
             wire.decode_parent_replay_value_v1, wire.encode_parent_replay_value_v1,
             contracts.seal_record, contracts.load_json_bytes, _canonical)
         if source_options is not None:
-            current += (_validate_uscode_release_physical_closure, norm._snapshot,
+            current += (_validate_uscode_release_physical_closure, norm._snapshot, norm._snapshot_commitment,
                 graphs.validate_reviewed_source_bound_norm_graph_v4,
                 shared.validate_reviewed_source_bound_norm_preservation_corpus_v4)
         if _during_replay is not None:
@@ -5368,8 +5368,10 @@ def _replay_reviewed_physical_realization_context_v2(request_raw: bytes, *,
         _release_v4_policy()
         _release_callback_fence_v3(callbacks(), states)
         if source_options is not None:
-            _need(norm._snapshot(bound_component_inputs)[1] == bound_pin
-                  and norm._snapshot(bound_snapshot)[1] == bound_pin,
+            # Both inputs are already detached or caller-owned. Recompute the exact
+            # commitment without allocating another copy at each custody fence.
+            _need(norm._snapshot_commitment(bound_component_inputs) == bound_pin
+                  and norm._snapshot_commitment(bound_snapshot) == bound_pin,
                   "bound component inputs changed during physical realization context validation")
 
     fence()

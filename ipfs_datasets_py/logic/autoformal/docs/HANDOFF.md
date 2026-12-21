@@ -1,5 +1,14 @@
 # Current handoff
 
+### Recheck physical source commitments without discarded copies
+
+The held physical realization now recomputes the same complete commitment at
+each custody fence without allocating an unused detached input tree. The
+initial detached proposal, owner checks and final physical descriptor checks
+still run. The current local trace observed 14 complete commitment checks.
+The owning replay and three custody controls passed, and the opening and
+closing reports matched byte for byte. This is a source-only qualification.
+
 ### 2026-12-21 source-withheld LegalIR reconstruction check
 
 The built-in LegalIR-to-prose scorer now refuses to render a predicted atom that literally contains the complete original multiword source row. It retains the forward IR, lexical replay and selected-row denominators. An unrelated quoted semantic value still renders, and caller-provided rendering remains a separately attributed path. This check covers an exact whole-source string in one atom. Shorter copying, encoded copying and caller behavior remain outside its result.
