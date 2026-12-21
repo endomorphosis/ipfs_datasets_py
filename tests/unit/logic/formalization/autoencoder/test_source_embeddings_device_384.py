@@ -95,3 +95,66 @@ def test_pinned_half_precision_encoder_weights_are_promoted_before_validation(mo
             assert session.describe()["dtype"] == "float32"
     finally:
         torch.set_num_threads(previous)
+
+
+@pytest.mark.parametrize("include_types", [False, True])
+@pytest.mark.parametrize("mutate", [False, True])
+def test_forward_token_readback_batches_complete_padded_features(monkeypatch, include_types, mutate):
+    import threading
+
+    class Model:
+        after_forward = False
+
+        @staticmethod
+        def tokenizer(text, **options):
+            inputs = [1, 2] if text == "first" else [3]
+            result = {"input_ids": inputs, "attention_mask": [1] * len(inputs)}
+            if include_types:
+                result["token_type_ids"] = [0] * len(inputs)
+            return result
+
+        def tokenize(self, rows):
+            assert rows == ["first", "second"]
+            features = {
+                "input_ids": torch.tensor([[1, 2], [3, 0]]),
+                "attention_mask": torch.tensor([[1, 1], [1, 0]]),
+                "modality": "text",
+            }
+            if include_types:
+                features["token_type_ids"] = torch.zeros((2, 2), dtype=torch.long)
+            return features
+
+        def __call__(self, features):
+            self.after_forward = True
+            if mutate:
+                field = "token_type_ids" if include_types else "input_ids"
+                features[field][1, 0] = 8
+            result = torch.zeros((2, 384), dtype=torch.float32)
+            result[:, 0] = 1
+            return {"sentence_embedding": result}
+
+    session = object.__new__(SourceEmbeddingDeviceSession384)
+    session._model = Model()
+    session._torch = torch
+    session._device = "cpu"
+    session._lock = threading.RLock()
+    monkeypatch.setattr(session, "_check", lambda: None)
+    monkeypatch.setattr(session, "_description", lambda: {"device": "cpu"})
+    cpu = torch.Tensor.cpu
+    batch_reads = []
+
+    def observe_cpu(tensor):
+        if session._model.after_forward and tensor.dtype == torch.long and tensor.ndim == 2:
+            batch_reads.append(tuple(tensor.shape))
+        return cpu(tensor)
+
+    monkeypatch.setattr(torch.Tensor, "cpu", observe_cpu)
+    if mutate:
+        with pytest.raises(ValueError, match="embedding forward changed actual token inputs"):
+            session.infer(["first", "second"])
+    else:
+        result = session.infer(["first", "second"])
+        assert [tokens["input_ids"] for tokens in result["tokens"]] == [[1, 2], [3]]
+        assert [row[0] for row in result["vectors"]] == [1.0, 1.0]
+        assert result["actual_forward_batches"][0]["rows"] == 2
+    assert batch_reads == [(2, 2)] * (3 if include_types else 2)

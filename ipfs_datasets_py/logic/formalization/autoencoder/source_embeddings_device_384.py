@@ -25,6 +25,7 @@ def _source_sha256():
 
 _SOURCE_AT_IMPORT = _source_sha256()
 _PRODUCER_AT_IMPORT = hashlib.sha256(Path(producer.__file__).read_bytes()).hexdigest()
+_TOKEN_FIELDS = ("input_ids", "attention_mask", "token_type_ids")
 
 
 def _device_features(features, torch, device):
@@ -32,7 +33,7 @@ def _device_features(features, torch, device):
     # marker. Preserve that exact marker; arbitrary non-tensor inputs are not
     # accepted or treated as device evidence.
     if (not {"input_ids", "attention_mask"} <= set(features)
-            or set(features) - {"input_ids", "attention_mask", "token_type_ids", "modality"}
+            or set(features) - {*_TOKEN_FIELDS, "modality"}
             or ("modality" in features and features["modality"] != "text")):
         raise ValueError("closed text-only embedding features required")
     result = {}
@@ -46,6 +47,19 @@ def _device_features(features, torch, device):
             if str(result[name].device) != device:
                 raise ValueError("embedding inputs moved to a foreign device")
     return result
+
+
+def _read_forward_tokens(features, rows, torch):
+    # Avoid synchronizing with CUDA separately for every token field of each row.
+    host = {}
+    for name in _TOKEN_FIELDS:
+        if name in features:
+            value = features[name]
+            if (not isinstance(value, torch.Tensor) or value.ndim != 2
+                    or value.shape[0] < rows or not 1 <= value.shape[1] <= producer.MAX_TOKENS):
+                raise producer.EmbeddingRuntimeError("malformed forward token tensors")
+            host[name] = value[:rows].detach().cpu()
+    return [producer._captured_tokens(host, row) for row in range(rows)]
 
 
 class SourceEmbeddingDeviceSession384:
@@ -137,7 +151,7 @@ class SourceEmbeddingDeviceSession384:
                         or tuple(output.shape) != (len(part), 384)
                         or not bool(torch.isfinite(output).all())):
                     raise ValueError("actual embedding forward returned invalid device/dtype/shape/values")
-                if [producer._captured_tokens(features, row) for row in range(len(part))] != captures:
+                if _read_forward_tokens(features, len(part), torch) != captures:
                     raise ValueError("embedding forward changed actual token inputs")
                 norms = torch.linalg.vector_norm(output, dim=1)
                 if not bool(torch.all(torch.abs(norms - 1.) <= 2e-5)):
