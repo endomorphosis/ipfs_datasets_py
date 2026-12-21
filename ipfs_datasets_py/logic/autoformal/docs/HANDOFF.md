@@ -1,5 +1,21 @@
 # Current handoff
 
+## Restore CUDA inference for pinned GTE-small
+
+Legal384's resident encoder now widens the pinned float16 GTE-small
+weights to float32 before strict validation and device transfer. This
+matches the existing embedding producer and preserves integer buffers.
+Select the existing CUDA-capable PyTorch environment and request
+`prefer_cuda=True` with an admitted device budget. The sparse core and
+Lean proof checking use the CPU.
+
+The real snapshot and the new regression reproduced the load failure.
+All 177 current local cases passed. An offline NVIDIA GB10 run moved both
+the source encoder and formula head to CUDA. It matched two CPU fixture
+outputs and released the GPU reservation with zero allocated tensor bytes.
+The managed decoder fit still needs storage admission. This run used an
+authored test checkpoint and produced no trained-model release.
+
 ### Honor the clock through storage reconciliation
 
 Storage reconciliation now checks the existing productive deadline after

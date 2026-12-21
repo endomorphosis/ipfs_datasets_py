@@ -889,7 +889,8 @@ def test_legal_lazy_encoder_respects_open_formula_device(
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(
-        SentenceTransformer=lambda *args, **kwargs: SimpleNamespace(eval=lambda: None, to=transfer),
+        SentenceTransformer=lambda *args, **kwargs: SimpleNamespace(
+            float=lambda: events.append(("float32",)), eval=lambda: None, to=transfer),
     ))
     monkeypatch.setattr(device.cpu, "_blas_limits", nullcontext)
     monkeypatch.setattr(embedding.producer, "_snapshot_assets", assets)
@@ -911,7 +912,7 @@ def test_legal_lazy_encoder_respects_open_formula_device(
         with pytest.raises(ReachedFictionalTransfer):
             wrapped.infer_texts(["Fictional source"])
         expected = f"cuda:{current_device}" if optimized and cuda_available else "cpu"
-        assert events == [("assets",), ("transfer", expected)]
+        assert events == [("assets",), ("float32",), ("transfer", expected)]
     assert wrapped._embedding is None
 
 

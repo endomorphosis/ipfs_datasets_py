@@ -45,3 +45,53 @@ def test_foreign_features_cannot_be_counted_as_native_device_inputs(change):
         features["input_ids"] = [[1, 2]]
     with pytest.raises(ValueError, match="features|native tensors"):
         _device_features(features, torch, "cpu")
+
+
+def test_pinned_half_precision_encoder_weights_are_promoted_before_validation(monkeypatch, tmp_path):
+    """The pinned GTE-small snapshot stores half-precision model tensors."""
+    import sys
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.formalization.autoencoder import source_embeddings_device_384
+
+    stored = torch.tensor([0.5, -0.125], dtype=torch.float16)
+    token_ids = torch.tensor([0, 1], dtype=torch.long)
+
+    class Transformer(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = torch.nn.Parameter(stored.clone())
+            self.register_buffer("position_ids", token_ids.clone())
+
+    class Pooling(torch.nn.Module):
+        pooling_mode = "mean"
+
+    class Normalize(torch.nn.Module):
+        pass
+
+    for cls in (Transformer, Pooling, Normalize):
+        cls.__module__ = "sentence_transformers.models"
+
+    class LocalModel(torch.nn.Sequential):
+        max_seq_length = 512
+        tokenizer = SimpleNamespace(model_max_length=512, padding_side="right")
+
+        def get_sentence_embedding_dimension(self):
+            return 384
+
+    def loader(path, *, local_files_only, trust_remote_code, device):
+        assert (path, local_files_only, trust_remote_code, device) == (str(tmp_path), True, False, "cpu")
+        return LocalModel(Transformer(), Pooling(), Normalize())
+
+    monkeypatch.setitem(sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=loader))
+    monkeypatch.setattr(source_embeddings_device_384.producer, "_snapshot_assets", lambda _: (tmp_path, []))
+    previous = torch.get_num_threads()
+    torch.set_num_threads(1)
+    try:
+        with SourceEmbeddingDeviceSession384(snapshot_path=tmp_path, optimized=False) as session:
+            state = session._model.state_dict()
+            torch.testing.assert_close(state["0.weight"], stored.float())
+            torch.testing.assert_close(state["0.position_ids"], token_ids)
+            assert session.describe()["dtype"] == "float32"
+    finally:
+        torch.set_num_threads(previous)

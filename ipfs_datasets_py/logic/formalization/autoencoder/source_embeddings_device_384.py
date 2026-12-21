@@ -69,6 +69,8 @@ class SourceEmbeddingDeviceSession384:
         with torch.random.fork_rng(devices=[]):
             self._model = SentenceTransformer(str(self._snapshot), local_files_only=True,
                                               trust_remote_code=False, device="cpu")
+        # The pinned checkpoint stores float16 weights; this session executes in float32.
+        self._model.float()
         self._model.eval()
         producer._validate_model(self._model, torch)
         self._model.to(self._device)
