@@ -2704,8 +2704,10 @@ def _check_observed_row_phase_progress(call, *, generation_profile):
         decode_started = row["decode_started"]
         emitted = len(trace["generated_token_ids"]) - 1
         deadline = trace["reason"] == "generation_time_limit_without_eos"
+        # Prefill emits the first token. Every successful incremental decode
+        # forward emits another token before the producer saves a row.
         if ((not full_prefill and (emitted or decode_started or not deadline))
-                or (decode_started and not emitted) or (emitted >= 2 and not decode_started)):
+                or decode_started != (emitted >= 2)):
             raise InvalidEvaluationArtifactError("row phase observation contradicts saved generation progress")
         expected_phase = None
         if deadline:

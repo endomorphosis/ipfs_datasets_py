@@ -334,6 +334,62 @@ def _manifest_with_source_map(artifact):
     )
 
 
+@pytest.mark.parametrize("consumer", ["validate", "proof-export"])
+@pytest.mark.parametrize(
+    ("evidence", "accepted"),
+    [
+        ("exact", True),
+        ("legacy-metadata", True),
+        ("conflicting-metadata", False),
+        ("unrelated-matching-output", False),
+        ("conflicting-named-outputs", False),
+    ],
+)
+def test_proof_consumer_requires_explicit_legal_ir_output_binding(consumer, evidence, accepted):
+    original = _artifact()
+    expected = original.legal_ir_output_sha256
+    other = _stable_hash({"deontic": {"rule_ids": []}})
+    extra = ()
+    if evidence in {"unrelated-matching-output", "conflicting-named-outputs"}:
+        extra = (LegalIRBuildDigest(
+            artifact_id=("legal-ir-outputs" if evidence == "conflicting-named-outputs" else "proof-trace"),
+            role="output",
+            sha256=expected,
+        ),)
+    manifest = _manifest(expected if evidence in {"exact", "legacy-metadata"} else other, *extra)
+    if evidence == "legacy-metadata":
+        # Older manifest writers give the output a project-specific name.
+        manifest = replace(manifest, output_digests=(replace(
+            manifest.output_digests[0], artifact_id="legacy-output",
+        ),))
+    elif evidence == "conflicting-metadata":
+        manifest = replace(manifest, metadata={"legal_ir_output_sha256": expected})
+    artifact = replace(
+        original,
+        build_manifest=manifest,
+        build_manifest_sha256="",
+        verification_policy=replace(
+            original.verification_policy,
+            expected_build_manifest_sha256=manifest.manifest_sha256(),
+            expected_legal_ir_output_sha256=expected,
+        ),
+        package_sha256="",
+    )
+
+    if consumer == "proof-export":
+        result = export_legal_ir_interchange(
+            artifact.canonical_json(), "proof",
+        ).payload["evidence"]["validation"]
+    else:
+        result = validate_legal_ir_proof_carrying_artifact(artifact.to_dict()).to_dict()
+
+    assert result["valid"] is accepted
+    if not accepted:
+        assert {item["code"] for item in result["diagnostics"]} == {
+            "build_manifest_output_binding_missing",
+        }
+
+
 @pytest.mark.parametrize("change", ["unchanged", "document-text", "span-range"])
 def test_proof_consumer_honors_pinned_manifest_source_map(change):
     original = _artifact()

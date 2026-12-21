@@ -18718,3 +18718,11 @@ context and conditioning comparisons can have different prompt sizes.
 Older receipts retain unknown phase evidence. The independently pinned
 managed envelope pair still replays on the same three held-out frames
 of 457, 468 and 461 positions.
+
+### Date scope, named proof output, and saved decode progress
+
+The canonical compiler preserves the complete date qualifier or withholds the affected rule. The guard covers fronted dates after a conjunction, dates without a trailing comma, bounded date ranges, and parenthesized date qualifiers. Quoted titles remain literal. Eight reproductions identify the previous scope loss. The compiler and reconstruction suites pass 2,238 local tests.
+
+An explicit legal-ir-outputs digest now controls proof-artifact build binding. Unrelated output digests and manifest summary metadata cannot override it. Legacy manifests without the named digest keep their existing binding. Six prior false acceptances now refuse, and the combined proof suites pass 333 local tests.
+
+Saved bounded Llama row progress must agree with the emitted tokens. Prefill emits the first token and a successful incremental decode emits another. A one-token stop therefore cannot count as incremental decode. The model-free evaluation suite passes 91 local tests. Replaying the retained comparison outputs preserves the saved metrics.

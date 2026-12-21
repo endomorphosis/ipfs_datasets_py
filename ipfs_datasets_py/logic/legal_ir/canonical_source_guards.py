@@ -1046,15 +1046,19 @@ _FRONTED_TEMPORAL_ANCHOR = re.compile(
 
 
 _DATE_COMMENCEMENT = r"(?:beginning|commencing|starting)(?:\s+(?:on|from))?"
+_CIVIL_DATE = (
+    r"(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"
+    r"[0-9]{1,2}(?:,\s*|\s+)[0-9]{4})"
+)
 _FRONTED_CIVIL_DATE = re.compile(
-    r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*"
+    r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*(?:(?:and|but)[^\S\r\n]+)?"
     rf"(?P<cue>(?P<effective>effective(?:\s+(?:as\s+of|from|through|on|{_DATE_COMMENCEMENT}))?)|"
     rf"{_DATE_COMMENCEMENT}|(?:on\s+or\s+)?(?:before|after)|as\s+of|from(?:\s+and\s+after)?|on|through|until)\s+"
     r"(?:the\s+date\s+of\s+)?"
-    r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2}|"
-    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
-    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"
-    r"[0-9]{1,2}(?:,\s*|\s+)[0-9]{4})\s*,\s*",
+    rf"(?P<date_scope>{_CIVIL_DATE}(?:\s+(?:through|until|to)\s+{_CIVIL_DATE})?"
+    r"(?:[^\S\r\n]+\([^()\r\n]{1,80}\))?)(?:\s*[,:]\s*|\s+)",
     re.IGNORECASE,
 )
 
@@ -1105,7 +1109,7 @@ def unresolved_fronted_temporal_modal_spans(
                     and raw[operative.end():end].strip()):
                 scope = (sentence_start + start, sentence_start + end)
                 if (cue["effective"] is None and preserves_civil_date is not None
-                        and preserves_civil_date(scope, raw[start:cue.end("date")])):
+                        and preserves_civil_date(scope, raw[start:cue.end("date_scope")])):
                     continue
                 if len(scopes) == MAX_DIAGNOSTICS:
                     return None

@@ -4723,7 +4723,7 @@ def test_reviewed_saved_cuda_retention_rejects_resealed_incompatible_inputs(
 
 
 @pytest.mark.parametrize(("phase", "emitted"), [
-    ("prefill", 0), ("after_prefill", 0), ("after_prefill", 1), ("decode", 1), ("decode", 2), (None, None),
+    ("prefill", 0), ("after_prefill", 0), ("after_prefill", 1), ("decode", 2), (None, None),
 ])
 def test_reviewed_saved_llama_retention_reports_observed_row_phases(reviewed_source_contrast_controls, phase, emitted):
     artifact = reviewed_source_contrast_controls["incomplete"]
@@ -4824,7 +4824,8 @@ def test_reviewed_same_input_comparison_reconciles_prompt_progress(
 @pytest.mark.parametrize("damage", [
     "null", "schema", "missing", "reordered", "extra_field", "bool_prompt", "unbounded_prompt", "overshoot",
     "integer_decode", "partial_regular", "partial_with_output", "multiple_without_decode",
-    "decode_without_output", "full_wrong_phase", "regular_deadline", "unsupported", "failed",
+    "decode_without_output", "decode_after_first_token", "full_wrong_phase", "regular_deadline",
+    "unsupported", "failed",
 ])
 def test_reviewed_saved_llama_refuses_malformed_row_phases_before_scoring(
         reviewed_source_contrast_controls, damage, monkeypatch):
@@ -4843,6 +4844,12 @@ def test_reviewed_saved_llama_refuses_malformed_row_phases_before_scoring(
         trace["reason"] = "generation_time_limit_without_eos"
         row.update(decode_started=damage == "decode_without_output",
                    prefill_tokens=3840 if damage == "partial_with_output" else 4179, deadline_phase="prefill")
+        _record_fictional_serial_deadline_duration(offered)
+    elif damage == "decode_after_first_token":
+        trace = call["raw_generation_outputs"][1]
+        trace["generated_token_ids"] = trace["generated_token_ids"][:2]
+        trace["reason"] = "generation_time_limit_without_eos"
+        row.update(decode_started=True, deadline_phase="decode")
         _record_fictional_serial_deadline_duration(offered)
     elif damage == "null":
         call["row_phase_observation"] = None

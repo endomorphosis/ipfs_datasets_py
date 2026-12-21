@@ -1748,6 +1748,15 @@ def _failure_reasons(
 
 
 def _manifest_binds_output(manifest: LegalIRBuildManifest, output_sha256: str) -> bool:
+    # The named output takes precedence over historical summary digests.
+    # Conflicting entries for that output cannot establish its identity.
+    legal_ir_digests = {
+        entry.sha256 for entry in manifest.output_digests
+        if entry.artifact_id == "legal-ir-outputs"
+    }
+    if legal_ir_digests:
+        return legal_ir_digests == {output_sha256}
+
     if manifest.output_digest == output_sha256:
         return True
     for digest in manifest.output_digests:
