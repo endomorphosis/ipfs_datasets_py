@@ -2032,7 +2032,13 @@ class ProofFeedbackReplay:
             "schema_version": self.schema_version,
         }
         if include_records:
-            payload["records"] = [record.to_dict() for record in self.records]
+            records = []
+            for record in self.records:
+                serialized = record.to_dict()
+                # A retained record may expose mutable mappings after creation.
+                LegalIRProofFeedbackRecord.from_dict(serialized)
+                records.append(serialized)
+            payload["records"] = records
         return payload
 
 

@@ -1584,3 +1584,20 @@ def test_durable_feedback_readers_reject_conflicting_training_status(tmp_path, r
             store.replay()
         else:
             load_proof_feedback_jsonl(path)
+
+
+@pytest.mark.parametrize("changed", [False, True], ids=["unchanged", "replay-owned-row-changed"])
+def test_feedback_replay_serialization_preserves_checked_record_identity(changed):
+    original = _trusted_record()
+    replay = ProofFeedbackReplay.create([original])
+    if changed:
+        replay.records[0].semantic_slots["exception"] = "absent"
+        assert original.semantic_slots["exception"] == "present"
+        assert replay.records[0].record_id != replay.records[0].expected_record_id
+        with pytest.raises(ProofFeedbackIntegrityError, match="record_id"):
+            replay.to_dict(include_records=True)
+        return
+
+    report = replay.to_dict(include_records=True)
+    assert report == {**replay.to_dict(), "records": [original.to_dict()]}
+    assert [LegalIRProofFeedbackRecord.from_dict(row) for row in report["records"]] == [original]

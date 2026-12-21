@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 import inspect
 
 import pytest
@@ -13,10 +14,12 @@ from ipfs_datasets_py.logic.bridge.translation import (
     TranslationPreservationClass,
 )
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+    CALENDAR_DATE_DECOMPILER_CONFIG,
     CanonicalContractError,
     CanonicalRoundTripIR,
     CanonicalRule,
     DecompilerRequest,
+    DecompilerResult,
     OperationStatus,
 )
 from ipfs_datasets_py.logic.bridge.decompiler import (
@@ -99,6 +102,74 @@ def test_style_paraphrase_receipt_does_not_claim_fidelity() -> None:
     assert receipt.fidelity_claim is FidelityClaim.NONE
     assert "recompilation" in " ".join(receipt.declared_loss)
     assert paraphrase_translation_receipt(request, result).receipt_cid == receipt.receipt_cid
+
+
+@pytest.mark.parametrize(
+    "variation", ("other_ir", "other_request", "no_trace", "substituted_output")
+)
+def test_style_paraphrase_receipt_requires_the_selected_result(variation: str) -> None:
+    request = _request()
+    realizer = SourceWithheldCanonicalDecompiler()
+    original = realizer.decompile(request)
+    other_request = DecompilerRequest(
+        CanonicalRoundTripIR((CanonicalRule("P", "court", "reject", "notice"),)),
+        request_id=request.request_id,
+    )
+    other_result = realizer.decompile(other_request)
+    assert original.status is other_result.status is OperationStatus.SUCCESS
+    assert original.text_cid != other_result.text_cid
+
+    receipt = paraphrase_translation_receipt(request, original)
+    reloaded = DecompilerResult.from_dict(original.to_dict())
+    assert paraphrase_translation_receipt(request, reloaded).receipt_cid == receipt.receipt_cid
+    assert receipt.source_cid == request.canonical_ir.ir_cid
+    assert receipt.target_cid == original.text_cid
+    assert receipt.details["decompiler_identity_cid"] == CANONICAL_DECOMPILER_IDENTITY_CID
+
+    if variation == "other_ir":
+        invalid = other_result
+    elif variation == "other_request":
+        invalid = realizer.decompile(replace(request, request_id="another-run"))
+        assert invalid.text_cid == original.text_cid
+    elif variation == "no_trace":
+        invalid = replace(original, component_trace=())
+    else:
+        invalid = replace(
+            original,
+            text=other_result.text,
+            text_cid=other_result.text_cid,
+            component_trace=(
+                replace(original.component_trace[0], output_cid=other_result.text_cid),
+            ),
+        )
+        assert invalid.request_cid == request.request_cid
+        assert invalid.component_trace[0].input_cid == request.canonical_ir.ir_cid
+    with pytest.raises(CanonicalContractError, match="paraphrase receipt requires"):
+        paraphrase_translation_receipt(request, invalid)
+
+
+def test_style_paraphrase_receipt_names_calendar_realizer() -> None:
+    request = DecompilerRequest(
+        CanonicalRoundTripIR((
+            CanonicalRule("O", "agency", "file", "notice", temporal=("by_july_1_2027",)),
+        )),
+        request_id="calendar-paraphrase",
+        config=CALENDAR_DATE_DECOMPILER_CONFIG,
+    )
+    realizer = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    result = realizer.decompile(request)
+    assert result.status is OperationStatus.SUCCESS
+
+    receipt = paraphrase_translation_receipt(request, result)
+    assert receipt.details["realizer"] == realizer.identity
+    assert receipt.details["decompiler_identity_cid"] == cid_for_dag_json({
+        **decompiler_identity_payload(),
+        "config_cid": request.config_cid,
+        "realizer": realizer.identity,
+        "rendering_spec_cid": request.rendering_spec_cid,
+    })
+    assert receipt.details["decompiler_identity_cid"] != CANONICAL_DECOMPILER_IDENTITY_CID
+    assert receipt.fidelity_claim is FidelityClaim.NONE
 
 
 def test_controlled_reconstruction_is_a_candidate_until_the_gate() -> None:

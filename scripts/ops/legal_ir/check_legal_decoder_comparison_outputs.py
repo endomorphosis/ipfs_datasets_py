@@ -2,8 +2,9 @@
 """Build comparison predictions using generated structure and source bindings.
 
 Preflight joins the saved generation to the frozen checkpoint and ordered
-challenge inputs before selection. Current comparisons replay saved tokens
-with the frozen checkpoint codec. Historical v1 retains its receipt checks.
+challenge inputs before selection. Current comparisons check batch receipts
+and replay saved tokens with the frozen checkpoint codec. Historical v1
+retains its receipt checks.
 Selection uses no canonical references or semantic scores. Every challenge
 row is accounted for, and the exact
 ``lake build legal`` gate receives only the supported, unqualified deontic
@@ -167,7 +168,7 @@ def _generation_status(row):
     return status
 
 
-def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension):
+def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension, current_receipt):
     """Verify saved decoder receipts and the exact ordered rows submitted for builds."""
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import INFERENCE_SCHEMAS, digest
 
@@ -203,6 +204,11 @@ def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimens
                     and all(type(value) in (int, float) for value in vector)
                     and digest(vector) == row.get("latent_sha256"),
                     "generation vector differs from prepared challenge input")
+    if current_receipt:
+        from scripts.ops.legal_ir.summarize_legal_decoder_comparison import _validate_current_generation_batch
+
+        for report in reports:
+            _validate_current_generation_batch(report, report["rows"], schema)
     return rows
 
 
@@ -262,7 +268,7 @@ def select_candidates(source_rows, generated_rows, *, toolchain):
 def run(args):
     from ipfs_datasets_py.logic.autoformal.legal_pilot_lake import MAX_ROWS, build_legal_pilot
     from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
-    from scripts.ops.legal_ir.compare_legal_decoder_architectures import evaluation_panel_pins
+    from scripts.ops.legal_ir.compare_legal_decoder_architectures import SCHEMA as comparison_schema, evaluation_panel_pins
     from scripts.ops.legal_ir.summarize_legal_decoder_comparison import _validate_saved_token_traces
     run_directory = Path(args.run_directory).resolve()
     output = Path(args.output_directory).resolve()
@@ -280,6 +286,7 @@ def run(args):
     checkpoints, codecs, plan, package_path = _comparison_checkpoints(
         run_directory, summary, getattr(args, "latent_package", None), pins, prepared_sha256=prepared_sha256,
         source_checkpoint_path=getattr(args, "source_checkpoint", None))
+    current_receipt = plan["schema"] == comparison_schema
     source_rows = prepared["challenge"]
     dimension = plan["latent_contract"]["dimension"]
     require(type(dimension) is int and dimension == 384, "comparison latent dimension differs")
@@ -301,7 +308,8 @@ def run(args):
             predictions_path, expected_sha256=panel_pins[name]["challenge"] if panel_pins else None,
             label="challenge output")
         rows = _generation_rows(predictions.get("generation"), source_rows, kind=kind,
-                                checkpoint_sha256=checkpoint_sha256, dimension=dimension)
+                                checkpoint_sha256=checkpoint_sha256, dimension=dimension,
+                                current_receipt=current_receipt)
         if name in codecs:
             _validate_saved_token_traces(rows, codecs[name], require_decoded_tokens=True)
         generations.append((name, checkpoint_sha256, rows))

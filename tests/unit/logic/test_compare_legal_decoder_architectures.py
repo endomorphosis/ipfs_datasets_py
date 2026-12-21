@@ -454,6 +454,8 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
             "target_access": False,
             "teacher_forcing": False,
         }
+        if current:
+            producer.update(training_executed=False, decoded_count=1, status="decoded")
         if kind == "hybrid":
             producer["latent_ablation"] = "none"
         comparison.write(folder / "challenge.json", {"generation": {
@@ -552,6 +554,47 @@ def test_current_comparison_build_replays_frozen_token_traces_before_preparation
         checker.run(args)
 
     assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize(("model", "field", "value", "reason"), [
+    ("existing_source", "training_executed", True, "explicit inference-only flag"),
+    ("existing_latent", "training_executed", None, "explicit inference-only flag"),
+    ("hybrid_ce-7", "decoded_count", 0, "batch disposition differs"),
+    ("existing_latent", "decoded_count", True, "batch disposition differs"),
+    ("existing_source", "status", "partial", "batch disposition differs"),
+], ids=["training", "missing-training", "wrong-count", "bool-count", "wrong-status"])
+def test_current_comparison_build_checks_batch_receipts_before_compiler(
+        tmp_path, monkeypatch, model, field, value, reason):
+    from ipfs_datasets_py.logic.autoformal import legal_pilot_lake
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    path = directory / model / "challenge.json"
+    payload = comparison.read(path)
+    batch = payload["generation"]["reports"][0]
+    if value is None:
+        del batch[field]
+    else:
+        batch[field] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    prepared, compiled = [], []
+
+    def prepare(rows, **kwargs):
+        prepared.extend(rows)
+        return SimpleNamespace(to_dict=lambda: {"all_candidates_supported": True})
+
+    def compile_candidate(rows, **kwargs):
+        compiled.extend(rows)
+        pytest.fail("invalid generation batch reached the compiler sentinel")
+
+    monkeypatch.setattr(legal_pilot_lake, "prepare_legal_pilot", prepare)
+    monkeypatch.setattr(legal_pilot_lake, "build_legal_pilot", compile_candidate)
+
+    with pytest.raises(ValueError, match=reason):
+        checker.run(args)
+
+    assert prepared == compiled == []
     assert not Path(args.output_directory).exists()
 
 
@@ -704,7 +747,9 @@ def test_comparison_build_retains_the_reported_incomplete_generation_count(tmp_p
         row = generation["rows"][0]
         row.update(status="abstained", canonical_ir=None, reason=reason)
         row.pop("generated_token_ids")
-        generation["reports"][0]["rows"][0] = copy.deepcopy(row)
+        batch = generation["reports"][0]
+        batch["rows"][0] = copy.deepcopy(row)
+        batch.update(decoded_count=0, status="abstained")
         path.write_text(json.dumps(payload))
     prepared, builds = record_comparison_preparation(monkeypatch)
 

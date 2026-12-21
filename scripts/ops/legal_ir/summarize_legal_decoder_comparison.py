@@ -386,6 +386,19 @@ def _validate_saved_token_traces(rows, codec, *, require_decoded_tokens):
                         "saved abstention reason differs from terminal tokens")
 
 
+def _validate_current_generation_batch(batch, rows, expected_schema):
+    require(batch.get("schema") == expected_schema, "saved generation batch decoder schema differs")
+    require(batch.get("training_executed") is False,
+            "saved generation batch reports training or lacks an explicit inference-only flag")
+    require(all(type(row) is dict and row.get("status") in ("decoded", "abstained") for row in rows),
+            "saved generation batch row disposition differs")
+    decoded = sum(row["status"] == "decoded" for row in rows)
+    disposition = "decoded" if decoded == len(rows) else "partial" if decoded else "abstained"
+    require(type(batch.get("decoded_count")) is int and batch["decoded_count"] == decoded
+            and batch.get("status") == disposition,
+            "saved generation batch disposition differs from its rows")
+
+
 def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, latent_enabled,
                      checkpoint_codec=_UNPINNED, current_receipt=False):
     generation = report["generation"]
@@ -409,16 +422,7 @@ def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, l
         require(type(batch_rows) is list and 1 <= len(batch_rows) <= 128,
                 "saved generation batch rows required")
         if current_receipt:
-            require(batch.get("schema") == expected_schema, "saved generation batch decoder schema differs")
-            require(batch.get("training_executed") is False,
-                    "saved generation batch reports training or lacks an explicit inference-only flag")
-            require(all(type(row) is dict and row.get("status") in ("decoded", "abstained")
-                        for row in batch_rows), "saved generation batch row disposition differs")
-            decoded = sum(row["status"] == "decoded" for row in batch_rows)
-            disposition = "decoded" if decoded == len(batch_rows) else "partial" if decoded else "abstained"
-            require(type(batch.get("decoded_count")) is int and batch["decoded_count"] == decoded
-                    and batch.get("status") == disposition,
-                    "saved generation batch disposition differs from its rows")
+            _validate_current_generation_batch(batch, batch_rows, expected_schema)
         if latent_enabled is not None:
             require(batch.get("latent_ablation") == expected_ablation,
                     "saved hybrid batch latent ablation differs")

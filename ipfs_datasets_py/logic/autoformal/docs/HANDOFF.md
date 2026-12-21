@@ -1,5 +1,31 @@
 # Current handoff
 
+## Bind decoder comparisons, reverse receipts, and proof-feedback exports
+
+The decoder build checker uses the comparison summary's current generation
+validator. It refuses a batch before construction when the inference-only
+claim is missing, the receipt reports training, or the decoded count or status
+disagrees with its rows. Historical v1 receipts use their original
+validation route.
+
+The reverse receipt checks the exact request CID, then replays the selected
+deterministic renderer to compare the text and complete component trace.
+Matching default-profile receipts retain their content identity.
+Calendar-profile receipts identify their own renderer and configuration.
+Semantic fidelity still requires the independent recompilation and comparison
+gate.
+
+Proof-feedback replay revalidates each serialized row before exporting the
+full report. A changed retained row raises an integrity error before it can
+be emitted under its original record ID. Valid records and metadata-only
+reports retain their wire format.
+
+The three changes passed 1,339 local tests together, including the preserved
+round-trip and historical receipt controls. Separate baselines reproduced
+five malformed generation batches, five paraphrase receipt regressions, and
+one mutated feedback row. These are software qualification cases. Statutory
+meaning, proof admission, and model quality require their own evidence.
+
 ## Read GTE embedding batches back together on CUDA
 
 Source embedding keeps normalized 384-dimensional vectors on the selected

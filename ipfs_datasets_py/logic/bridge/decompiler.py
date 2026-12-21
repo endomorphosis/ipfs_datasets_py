@@ -160,10 +160,28 @@ def paraphrase_translation_receipt(
     request: DecompilerRequest,
     result: DecompilerResult,
 ) -> TranslationReceipt:
-    """Classify the measured source-withheld paraphraser without claiming fidelity."""
+    """Classify the selected source-withheld paraphrase without claiming fidelity."""
 
-    if result.status is not OperationStatus.SUCCESS or result.text_cid is None:
+    if not isinstance(request, DecompilerRequest):
+        raise CanonicalContractError("paraphrase receipt requires a decompiler request")
+    if (
+        not isinstance(result, DecompilerResult)
+        or result.status is not OperationStatus.SUCCESS
+        or result.text_cid is None
+    ):
         raise CanonicalContractError("paraphrase receipt requires a successful decompiler result")
+    if result.request_cid != request.request_cid:
+        raise CanonicalContractError("paraphrase receipt requires a result for the selected request")
+    # Recompute the output and complete trace from the selected IR and profile.
+    realizer = SourceWithheldCanonicalDecompiler(profile=request.profile)
+    if result != realizer.decompile(request):
+        raise CanonicalContractError("paraphrase receipt requires the selected renderer's output and trace")
+    identity = decompiler_identity_payload()
+    identity.update(
+        config_cid=request.config_cid,
+        realizer=realizer.identity,
+        rendering_spec_cid=request.rendering_spec_cid,
+    )
     return issue_translation_receipt(
         direction_id="A4-CNL-001",
         reconstruction_mode=ReconstructionMode.STYLE_PARAPHRASE,
@@ -180,8 +198,8 @@ def paraphrase_translation_receipt(
             "fidelity_requires_recompilation_and_semantic_comparison",
         ),
         details={
-            "decompiler_identity_cid": CANONICAL_DECOMPILER_IDENTITY_CID,
-            "realizer": SELECTED_REALIZER_INTERFACE,
+            "decompiler_identity_cid": cid_for_dag_json(identity),
+            "realizer": realizer.identity,
             "source_withheld": True,
         },
     )
