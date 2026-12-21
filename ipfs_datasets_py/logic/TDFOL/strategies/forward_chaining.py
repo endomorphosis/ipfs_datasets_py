@@ -8,6 +8,7 @@ the goal formula is proved or no further progress can be made.
 
 import logging
 import time
+from collections import defaultdict
 from typing import List, Set
 
 from .base import ProverStrategy, StrategyType, ProofStep
@@ -104,31 +105,12 @@ class ForwardChainingStrategy(ProverStrategy):
         timeout_ms = min(timeout_ms, 2000)
         start_time = time.time()
 
-        # Initialize derived collection with axioms and theorems
-        # Use a list to avoid hash issues with TDFOL formulas that contain list attributes
-        all_formulas = list(kb.axioms) + list(kb.theorems)
-        derived_list: List[Formula] = list(all_formulas)
-        derived_strs: Set[str] = {str(f) for f in derived_list}
+        # Structural equality retains term sorts and supports unhashable formulas.
+        derived_list = kb.get_all_formulas()
         proof_steps: List[ProofStep] = []
 
-        def _in_derived(f: Formula) -> bool:
-            """Check membership using string representation (handles unhashable formulas)."""
-            try:
-                return f in derived_list or str(f) in derived_strs
-            except Exception:
-                return any(str(f) == str(x) for x in derived_list)
-
-        def _add_to_derived(f: Formula) -> bool:
-            """Add formula to derived if not already present. Returns True if added."""
-            f_str = str(f)
-            if f_str not in derived_strs:
-                derived_list.append(f)
-                derived_strs.add(f_str)
-                return True
-            return False
-
         # Check if goal is already in derived
-        if _in_derived(formula):
+        if formula in derived_list:
             return ProofResult(
                 status=ProofStatus.PROVED,
                 formula=formula,
@@ -152,7 +134,7 @@ class ForwardChainingStrategy(ProverStrategy):
                 )
 
             # Check if goal is derived
-            if _in_derived(formula):
+            if formula in derived_list:
                 return ProofResult(
                     status=ProofStatus.PROVED,
                     formula=formula,
@@ -170,9 +152,7 @@ class ForwardChainingStrategy(ProverStrategy):
             if not new_formulas:
                 break
 
-            # Add new formulas to derived collection
-            for f in new_formulas:
-                _add_to_derived(f)
+            derived_list.extend(new_formulas)
 
         # Goal not derived
         return ProofResult(
@@ -217,15 +197,20 @@ class ForwardChainingStrategy(ProverStrategy):
         import time as _time
 
         new_formulas: List[Formula] = []
-        derived_strs: Set[str] = {str(f) for f in derived}
+        # Use display text only to narrow the structural equality check.
+        seen_by_text = defaultdict(list)
+        for formula in derived:
+            seen_by_text[str(formula)].append(formula)
         # Hard cap: never generate more than 200 new formulas per iteration
         _MAX_NEW = 200
 
-        def _not_in_derived(f: Formula) -> bool:
-            try:
-                return str(f) not in derived_strs
-            except Exception:
-                return True
+        def _add_if_new(formula: Formula) -> bool:
+            bucket = seen_by_text[str(formula)]
+            if formula in bucket:
+                return False
+            bucket.append(formula)
+            new_formulas.append(formula)
+            return True
 
         # Try each formula with each rule
         for current_formula in list(derived):
@@ -243,9 +228,7 @@ class ForwardChainingStrategy(ProverStrategy):
                     if hasattr(rule, "can_apply"):
                         if rule.can_apply(current_formula):
                             new_formula = rule.apply(current_formula)
-                            if _not_in_derived(new_formula):
-                                new_formulas.append(new_formula)
-                                derived_strs.add(str(new_formula))
+                            if _add_if_new(new_formula):
                                 proof_steps.append(
                                     ProofStep(
                                         formula=new_formula,
@@ -267,9 +250,7 @@ class ForwardChainingStrategy(ProverStrategy):
                             if hasattr(rule, "can_apply"):
                                 if rule.can_apply(current_formula, other_formula):
                                     new_formula = rule.apply(current_formula, other_formula)
-                                    if _not_in_derived(new_formula):
-                                        new_formulas.append(new_formula)
-                                        derived_strs.add(str(new_formula))
+                                    if _add_if_new(new_formula):
                                         proof_steps.append(
                                             ProofStep(
                                                 formula=new_formula,

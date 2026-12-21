@@ -1623,3 +1623,129 @@ class TestAdditionalCoverage:
 
         # THEN should be proved
         assert result.is_proved()
+
+
+@pytest.fixture
+def local_proof_cache(monkeypatch):
+    from ipfs_datasets_py.logic.common import proof_cache
+
+    cache = proof_cache.ProofCache()
+    monkeypatch.setattr(proof_cache, "get_global_cache", lambda: cache)
+    return cache
+
+
+class _NoFurtherProofs:
+    name = "test: direct knowledge-base proof only"
+
+    def prove(self, goal, kb, timeout_ms):
+        return ProofResult(status=ProofStatus.UNKNOWN, formula=goal, method=self.name)
+
+
+def test_tdfol_proof_cache_distinguishes_same_spelling_sorted_goals(local_proof_cache):
+    agent_goal = Predicate("Reviewed", (Variable("subject", Sort.AGENT),))
+    event_goal = Predicate("Reviewed", (Variable("subject", Sort.EVENT),))
+    assert agent_goal != event_goal and str(agent_goal) == str(event_goal)
+    kb = TDFOLKnowledgeBase(axioms=[agent_goal])
+    cold = TDFOLProver(kb, enable_cache=False)
+    expected = cold.prove(event_goal)
+    prover = TDFOLProver(kb)
+    assert prover.prove(agent_goal).method == "axiom_lookup"
+
+    result = prover.prove(event_goal)
+
+    assert result.formula == expected.formula == event_goal
+    assert (result.status, result.method) == (expected.status, expected.method)
+
+
+@pytest.mark.parametrize("changed_premise", ["agent", "context"])
+def test_tdfol_proof_cache_binds_modal_premises(local_proof_cache, changed_premise):
+    by_clerk = DeonticFormula(
+        DeonticOperator.OBLIGATION, Predicate("Notify", ()), Variable("clerk", Sort.AGENT), "reporting"
+    )
+    new_agent = Variable("reviewer", Sort.AGENT) if changed_premise == "agent" else by_clerk.agent
+    new_context = "appeal" if changed_premise == "context" else by_clerk.context
+    replacement = DeonticFormula(by_clerk.operator, by_clerk.formula, new_agent, new_context)
+    assert by_clerk != replacement and str(by_clerk) == str(replacement)
+    kb = TDFOLKnowledgeBase(axioms=[by_clerk])
+    prover = TDFOLProver(kb)
+    assert prover.prove(by_clerk).method == "axiom_lookup"
+    kb.axioms[:] = [replacement]
+    cold = TDFOLProver(kb, enable_cache=False)
+    assert cold.prove(by_clerk).status is ProofStatus.UNKNOWN
+
+    assert prover.prove(by_clerk).status is ProofStatus.UNKNOWN
+
+
+def test_tdfol_proof_cache_keeps_axioms_and_theorems_separate(local_proof_cache):
+    goal = Predicate("Completed", ())
+    kb = TDFOLKnowledgeBase(axioms=[goal])
+    prover = TDFOLProver(kb)
+    assert prover.prove(goal).method == "axiom_lookup"
+    kb.axioms.clear()
+    kb.theorems.append(goal)
+
+    result = prover.prove(goal)
+
+    assert result.method == "theorem_lookup"
+    assert result.is_proved()
+
+
+def test_tdfol_proof_cache_reuses_equal_typed_inputs(local_proof_cache):
+    goal = Predicate("Reviewed", (Variable("subject", Sort.AGENT),))
+    kb = TDFOLKnowledgeBase(axioms=[goal])
+    prover = TDFOLProver(kb)
+    first = prover.prove(goal)
+    assert first.is_proved()
+    equivalent_goal = Predicate("Reviewed", (Variable("subject", Sort.AGENT),))
+
+    assert prover.prove(equivalent_goal) is first
+    assert local_proof_cache.get_stats()["hits"] == 1
+
+
+def test_tdfol_proof_cache_preserves_legacy_entries_without_using_their_text_key(local_proof_cache):
+    agent_goal = Predicate("Reviewed", (Variable("subject", Sort.AGENT),))
+    event_goal = Predicate("Reviewed", (Variable("subject", Sort.EVENT),))
+    kb = TDFOLKnowledgeBase(axioms=[agent_goal])
+    cold = TDFOLProver(kb, enable_cache=False)
+    historical = cold.prove(agent_goal)
+    expected = cold.prove(event_goal)
+    assert historical.is_proved()
+    local_proof_cache.set(agent_goal, historical, kb.axioms)
+
+    prover = TDFOLProver(kb)
+    result = prover.prove(event_goal)
+    assert result.formula == expected.formula == event_goal
+    assert (result.status, result.method) == (expected.status, expected.method)
+    assert local_proof_cache.get(agent_goal, kb.axioms) is historical
+
+
+def test_tdfol_proof_cache_does_not_override_the_selected_custom_strategy(local_proof_cache):
+    premise, goal = Predicate("Filed", ()), Predicate("Eligible", ())
+    kb = TDFOLKnowledgeBase(axioms=[premise, create_implication(premise, goal)])
+    default = TDFOLProver(kb)
+    assert default.prove(goal).is_proved()
+
+    custom = TDFOLProver(kb, strategy=_NoFurtherProofs())
+    result = custom.prove(goal)
+
+    assert result.status is ProofStatus.UNKNOWN
+    assert result.method == _NoFurtherProofs.name
+
+
+def test_tdfol_proof_cache_does_not_publish_a_custom_strategy_result(local_proof_cache):
+    fact = Predicate("Reviewed", ())
+
+    class _SelectedFacts:
+        name = "test: separately selected facts"
+
+        def prove(self, goal, kb, timeout_ms):
+            assert goal == fact
+            return ProofResult(status=ProofStatus.PROVED, formula=goal, method=self.name)
+
+    kb = TDFOLKnowledgeBase()
+    custom = TDFOLProver(kb, strategy=_SelectedFacts())
+    assert custom.prove(fact).is_proved()
+
+    result = TDFOLProver(kb).prove(fact)
+
+    assert result.status is ProofStatus.UNKNOWN

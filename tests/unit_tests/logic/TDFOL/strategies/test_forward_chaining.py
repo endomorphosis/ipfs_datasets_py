@@ -5,6 +5,7 @@ This module tests the forward chaining proof strategy implementation.
 """
 
 import pytest
+from ipfs_datasets_py.logic.TDFOL.tdfol_prover import ProofStatus, TDFOLProver
 from ipfs_datasets_py.logic.TDFOL.strategies.forward_chaining import ForwardChainingStrategy
 from ipfs_datasets_py.logic.TDFOL.strategies.base import StrategyType
 from ipfs_datasets_py.logic.TDFOL import (
@@ -16,7 +17,7 @@ from ipfs_datasets_py.logic.TDFOL import (
     LogicOperator,
     create_implication,
 )
-from ipfs_datasets_py.logic.TDFOL.tdfol_prover import ProofStatus
+from ipfs_datasets_py.logic.TDFOL.tdfol_core import Sort
 
 
 class TestForwardChainingInitialization:
@@ -111,6 +112,34 @@ class TestForwardChainingProve:
         # THEN it should be proved immediately
         assert result.status == ProofStatus.PROVED
         assert result.formula == formula
+
+    def test_default_prover_keeps_same_spelling_sorts_distinct_without_cache(self):
+        agent = Predicate("Recognized", (Constant("item", Sort.AGENT),))
+        event = Predicate("Recognized", (Constant("item", Sort.EVENT),))
+        assert str(agent) == str(event) and agent != event
+        prover = TDFOLProver(TDFOLKnowledgeBase(axioms=[agent]), enable_cache=False)
+
+        result = prover.prove(event)
+
+        assert result.method == "Forward Chaining"
+        assert result.status in (ProofStatus.UNKNOWN, ProofStatus.TIMEOUT)
+
+    def test_forward_chaining_retains_inferred_formula_despite_same_printed_premise(self):
+        from ipfs_datasets_py.logic.TDFOL.inference_rules.propositional import (
+            ConjunctionEliminationLeftRule,
+        )
+
+        agent = Predicate("Recognized", (Constant("item", Sort.AGENT),))
+        event = Predicate("Recognized", (Constant("item", Sort.EVENT),))
+        conjunction = BinaryFormula(LogicOperator.AND, event, Predicate("Recorded", ()))
+        strategy = ForwardChainingStrategy(rules=[ConjunctionEliminationLeftRule()])
+
+        result = strategy.prove(event, TDFOLKnowledgeBase(axioms=[agent, conjunction]))
+
+        assert result.status == ProofStatus.PROVED
+        assert [step.formula for step in result.proof_steps] == [event]
+        assert result.proof_steps[0].rule_name == "ConjunctionEliminationLeft"
+        assert result.proof_steps[0].premises == [conjunction]
 
     def test_prove_simple_derivation(self):
         """Test proving with simple rule application."""
@@ -261,8 +290,7 @@ class TestForwardChainingApplyRules:
         derived = {Predicate("P", ())}
         proof_steps = []
 
-        # WHEN applying rules (frontier == derived for this unit test)
-        new_formulas = strategy._apply_rules(derived, derived, proof_steps)
+        new_formulas = strategy._apply_rules(derived, proof_steps)
 
         # THEN no new formulas should be derived
         assert len(new_formulas) == 0
@@ -274,8 +302,7 @@ class TestForwardChainingApplyRules:
         derived = set()
         proof_steps = []
 
-        # WHEN applying rules (frontier == derived for this unit test)
-        new_formulas = strategy._apply_rules(derived, derived, proof_steps)
+        new_formulas = strategy._apply_rules(derived, proof_steps)
 
         # THEN no new formulas
         assert len(new_formulas) == 0

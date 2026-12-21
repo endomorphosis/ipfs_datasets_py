@@ -490,11 +490,24 @@ class TDFOLProver:
                 message="Cannot prove None: goal formula must not be None",
             )
 
-        # Check cache first (O(1) lookup)
-        # Cache key includes both axioms AND theorems to avoid cross-KB collisions
-        _kb_context = list(self.kb.axioms) + list(self.kb.theorems)
-        if self.proof_cache is not None:
-            cached_result = self.proof_cache.get(goal, _kb_context)
+        # Explicit strategies have no shared cache identity for their configuration.
+        cache = self.proof_cache if self.strategy is None else None
+        if cache is not None:
+            axioms = list(self.kb.axioms)
+            theorems = list(self.kb.theorems)
+            # Compact formula strings omit term sorts and modal annotations.
+            # The native dataclasses' repr includes those fields and node types.
+            cache_scope = {
+                "axioms": axioms + theorems,
+                "prover_config": {
+                    "tdfol_context": {
+                        "goal": repr(goal),
+                        "axioms": [repr(axiom) for axiom in axioms],
+                        "theorems": [repr(theorem) for theorem in theorems],
+                    }
+                },
+            }
+            cached_result = cache.get(goal, **cache_scope)
             if cached_result is not None:
                 logger.debug(f"Cache hit for formula: {goal}")
                 return cached_result
@@ -509,8 +522,8 @@ class TDFOLProver:
                 method="axiom_lookup",
             )
             # Cache the result
-            if self.proof_cache is not None:
-                self.proof_cache.set(goal, result, _kb_context)
+            if cache is not None:
+                cache.set(goal, result, **cache_scope)
             return result
 
         if goal in self.kb.theorems:
@@ -522,8 +535,8 @@ class TDFOLProver:
                 method="theorem_lookup",
             )
             # Cache the result
-            if self.proof_cache is not None:
-                self.proof_cache.set(goal, result, _kb_context)
+            if cache is not None:
+                cache.set(goal, result, **cache_scope)
             return result
 
         # Use strategy pattern if available
@@ -548,8 +561,8 @@ class TDFOLProver:
             result = strategy.prove(goal, self.kb, strategy_timeout_ms)
 
             # Cache successful proof
-            if result.is_proved() and self.proof_cache is not None:
-                self.proof_cache.set(goal, result, _kb_context)
+            if result.is_proved() and cache is not None:
+                cache.set(goal, result, **cache_scope)
 
             return result
 

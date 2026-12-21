@@ -1,5 +1,11 @@
 # Current handoff
 
+### Typed proof-cache identity and forward chaining
+
+Default TDFOL proof-cache entries bind the typed goal, term sorts, modal agents and contexts, and the separate axiom and theorem roles. Explicit custom strategies bypass shared cache entries because their configuration has no shared identity. Existing generic text entries remain available to their original callers. Forward chaining compares structural formulas when recognizing goals and deduplicating derivations. A cache-disabled run reproduced a false Event proof from a same-spelled Agent premise. A second regression reproduced suppression of the distinct Event inference. Both now pass.
+
+Local checks passed 2,068 LegalIR codec and source-guard cases, 103 TDFOL prover cases, and 18 forward-chaining cases. Four optional ShadowProver cases were skipped. Two obsolete test-only calls now match the existing helper signature and preserve their assertions. The compiler and prover suites were rerun after the peer proof-cache expiry and reverse-rendering changes. These checks exercised the ordinary Python paths.
+
 ## Check always and eventually in many-sorted TDFOL
 
 The existing many-sorted TDFOL route now keeps unannotated always and
