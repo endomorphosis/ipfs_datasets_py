@@ -1,5 +1,9 @@
 # Current handoff
 
+## Track auxiliary proof-head updates as host work
+
+CUDA-selected models run the existing sparse auxiliary proof-head updates on the host. Their residency report identifies CPU execution and records zero CUDA kernels, transfers, and synchronizations. This path avoids empty projection admission and retains the same applied receipt IDs and checkpoint state. The projection CUDA path keeps its own reports. All 24 selected software tests passed. The separate packed implementation passed CPU tensor parity and readback-fallback controls. The baseline GB10 comparison attempt stopped at the existing scheduler’s I/O-pressure guard before acquiring a lease. Hardware parity and latency remain open.
+
 ## Recheck proof-feedback custody at the update boundary
 
 The auxiliary trainer rechecks selected samples, proof integrity, reviewed replay commitments and target identity after caller lookups. It stops the prepared batch if the current version pin changed. The primary trainer verifies the target and evidence inside the existing transaction before committing either head update or recording applied IDs. Supported controls keep unchanged targets and content-equivalent training samples eligible. These checks cover synchronous mutations observed through lookup and mapping materialization.

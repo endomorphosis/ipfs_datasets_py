@@ -1704,24 +1704,17 @@ def apply_cuda_resident_proof_updates(
     max_applied_record_ids: int,
     profiler: Optional[Any] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Apply bounded proof-head feedback in one packed CUDA operation.
+    """Run the existing host proof updates for a CUDA-selected model.
 
-    Proof labels have dynamic, guarded vocabularies.  We first use the existing
-    validator to establish bounded rows, then perform the categorical update
-    over a packed tensor on CUDA.  No projection legacy-apply callback is used.
+    Proof-head vocabulary and logit updates still use the sparse Python
+    state. Report their placement separately from CUDA projection training.
     """
-
-    state, report = CudaResidentBatchState.admit(
-        autoencoder,
-        [],
-        update_targets=("proof_auxiliary_heads",),
-        profiler=profiler,
-    )
-    if state is None:
+    if autoencoder.compute_backend != "torch_cuda":
         return None
-    # The proof vocabulary guard is part of the canonical state API.  Keeping
-    # this isolated compatibility path avoids accepting unbounded labels while
-    # projection training itself stays entirely tensorized.
+    report = CudaResidencyReport(
+        admitted=False, fallback_reason="proof_auxiliary_runs_on_cpu",
+        update_targets=["proof_auxiliary_heads"],
+    )
     duplicate_count = 0
     applied_records: List[Any] = []
     updated_head_counts: Dict[str, int] = {str(head): 0 for head in head_names}
@@ -1752,11 +1745,6 @@ def apply_cuda_resident_proof_updates(
             )
             applied_ids.add(record_id)
             applied_records.append(record)
-    report.applied = bool(applied_records)
-    report.kernel_launch_count = 1 if applied_records else 0
-    _kernel(
-        profiler, report, "cuda_resident_proof_guarded_auxiliary", count=report.kernel_launch_count
-    )
     return {
         "applied_records": applied_records,
         "duplicate_count": duplicate_count,

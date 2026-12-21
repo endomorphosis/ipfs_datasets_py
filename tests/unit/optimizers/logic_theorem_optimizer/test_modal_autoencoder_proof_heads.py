@@ -517,3 +517,32 @@ def test_negative_proof_feedback_uses_selected_sample_partition(current_proof_sa
         assert autoencoder.state.applied_proof_feedback_ids == [record.record_id]
     else:
         assert autoencoder.state.to_dict() == before
+
+
+def test_cuda_configured_model_reports_host_proof_head_updates(current_proof_sample, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_autoencoder_cuda as cuda
+
+    versions = _versions()
+    record, target = _bound_record(current_proof_sample, "host-telemetry", versions=versions)
+    reference = AdaptiveModalAutoencoder(compute_device="python")
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    model.compute_backend = "torch_cuda"
+    admission_attempts = []
+
+    def pretend_device_admission(*args, **kwargs):
+        admission_attempts.append(True)
+        return object(), cuda.CudaResidencyReport(admitted=True, update_targets=["proof_auxiliary_heads"])
+
+    monkeypatch.setattr(cuda.CudaResidentBatchState, "admit", pretend_device_admission)
+    options = {"current_proof_targets": {record.obligation_id: target}, "expected_versions": versions}
+    expected = reference.train_proof_auxiliary_heads([record], **options)
+    actual = model.train_proof_auxiliary_heads([record], **options)
+
+    assert actual == expected and actual["applied_count"] == 1
+    assert model.state.to_dict() == reference.state.to_dict()
+    report = model._cuda_residency_reports[-1]
+    assert report["update_targets"] == ["proof_auxiliary_heads"]
+    assert report["fallback_reason"] == "proof_auxiliary_runs_on_cpu"
+    assert not report["admitted"] and not report["applied"]
+    assert report["kernel_launch_count"] == report["transfer_count"] == report["synchronization_count"] == 0
+    assert not admission_attempts
