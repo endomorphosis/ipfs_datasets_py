@@ -214,12 +214,14 @@ def _validate_construction(value):
                  and premise_request.allow_explicit_partial is False and dict(premise_request.config) == {},
                  "context source or frozen vocabulary differs")
     native = value["roundtrip"]["native_result"]
+    l1 = None
     _require(type(value["roundtrip"]) is dict and set(value["roundtrip"]) == {"status", "native_result", "rendered_text", "reparsed_ir", "exact_ir", "generated_vs_reparsed", "success_means", "source_fidelity_established"}
              and value["roundtrip"]["success_means"] == "stage_completion_only"
              and value["roundtrip"]["source_fidelity_established"] is False, "roundtrip evidence scope differs")
     if native is not None:
         result = CanonicalSemanticRoundTripResult.from_dict(native, expected_request=request)
-        candidate = result.l1_result.canonical_ir.to_dict() if result.l1_result is not None and result.l1_result.canonical_ir is not None else None
+        l1 = result.l1_result
+        candidate = l1.canonical_ir.to_dict() if l1 is not None and l1.canonical_ir is not None else None
         reparsed = result.l2_result.canonical_ir.to_dict() if result.l2_result is not None and result.l2_result.canonical_ir is not None else None
         rendered = result.t1_result.text if result.t1_result is not None else None
         _require(value["canonical_ir"] == candidate and value["roundtrip"]["reparsed_ir"] == reparsed
@@ -246,6 +248,12 @@ def _validate_construction(value):
         _require(projection.get("scope") == "typed_bridge_transport_with_disclosed_gaps"
                  and projection.get("artifact_sha256") == _digest(projection["artifact"]), "native bridge artifact digest or scope differs")
         bridge = CanonicalTypedBridge.from_dict(projection["artifact"])
+        metadata = projection["artifact"]["metadata"]
+        _require(l1 is not None
+                 and metadata.get("compiler_result_cid") == l1.result_cid
+                 and metadata.get("request_cid") == l1.request_cid
+                 and _raw(metadata.get("source_map_receipt")) == _raw(l1.source_map_receipt()),
+                 "native bridge differs from selected L1 compiler result")
         _require(bridge.bridge_cid == projection["bridge_cid"]
                  and bridge.family_identity.to_dict() == projection["family_identity"]
                  and bridge.views["canonical_roundtrip_ir"].to_dict()["payload"] == value["canonical_ir"]
