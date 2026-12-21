@@ -477,6 +477,32 @@ def test_explicit_durability_and_no_child_identity_switch(setup):
 
 
 @pytest.mark.skipif(sys.platform!="linux",reason="Linux process-group accounting")
+def test_batch_group_usage_counts_each_live_group_separately(monkeypatch):
+    children = [{"pid": 100, "birth": "301"}, {"pid": 200, "birth": "302"}]
+    process_rows = {
+        100: {"birth": "301", "group_pid": 100, "state": "S", "rss_bytes": 4096},
+        101: {"birth": "401", "group_pid": 100, "state": "R", "rss_bytes": 8192},
+        102: {"birth": "402", "group_pid": 100, "state": "Z", "rss_bytes": 16384},
+        201: {"birth": "501", "group_pid": 200, "state": "S", "rss_bytes": 20480},
+        301: {"birth": "601", "group_pid": 300, "state": "S", "rss_bytes": 24576},
+    }
+    listdir = resources.os.listdir
+
+    def list_entries(path):
+        if path == "/proc":
+            return [*map(str, process_rows), "999999", "self"]
+        return listdir(path)
+
+    monkeypatch.setattr(resources.os, "listdir", list_entries)
+    monkeypatch.setattr(resources, "_process", process_rows.get)
+
+    assert resources._group_usages(children) == {
+        100: {"available": True, "live_processes": 2, "rss_bytes": 12288},
+        200: {"available": True, "live_processes": 1, "rss_bytes": 20480},
+    }
+
+
+@pytest.mark.skipif(sys.platform!="linux",reason="Linux process-group accounting")
 @pytest.mark.parametrize("comm", [None, b"fixture)\xff"], ids=["ordinary-name", "opaque-name"])
 def test_real_child_group_rss_and_release_after_exit(setup, comm):
     factory,roots,_,_=setup

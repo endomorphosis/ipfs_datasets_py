@@ -417,6 +417,82 @@ def test_retained_lean_counts_match_the_checked_rule_lists(
     assert summary["nonvacuous_exact_identity_count"] == identity
 
 
+@pytest.mark.parametrize(("damage", "equivalent_count"), [
+    ("current", 1),
+    ("reordered", 1),
+    ("receipt_without_optional_evidence", 1),
+    ("stale_rule_lists", 0),
+    ("changed_attempt_inputs", 0),
+    ("wrong_multiplicity", 0),
+    ("empty_promoted", 0),
+    ("contrary_verdict", 0),
+    ("unavailable", 0),
+    ("unknown_validator", 0),
+    ("unrelated_query", 0),
+    ("truthy_flags", 0),
+    ("unbound_translation", 0),
+    ("missing_attempt", 0),
+])
+def test_retained_hammer_equivalence_counts_only_matching_rule_multisets(
+    tmp_path: Path, damage: str, equivalent_count: int,
+) -> None:
+    left = deepcopy(_case()["gold_ir"])
+    left["rules"].append({**left["rules"][0], "actor": "court"})
+    right = deepcopy(left)
+    if damage == "reordered":
+        right["rules"].reverse()
+    elif damage == "wrong_multiplicity":
+        right["rules"].append(deepcopy(right["rules"][0]))
+    elif damage == "empty_promoted":
+        left = right = {"rules": []}
+
+    receipt = {
+        "status": "success", "validator": "hammer_solver_portfolio/cvc5",
+        "query": "exists_counterexample_to_rule_set_equivalence",
+        "solver_verdict": "unsat", "solver_set_equivalent": True,
+        "multiplicity_equal": True, "nonvacuous": True, "equivalent": True,
+        "left_rule_cids": benchmark._rule_cids(left),
+        "right_rule_cids": benchmark._rule_cids(right),
+        "translation_cid": benchmark.cid_for_dag_json({"fixture": "translation"}),
+        "attempt_cid": benchmark.cid_for_dag_json({"fixture": "attempt"}),
+        "evidence_cid": benchmark.cid_for_dag_json({"fixture": "evidence"}),
+    }
+    if damage == "receipt_without_optional_evidence":
+        receipt["evidence_cid"] = None
+    elif damage == "stale_rule_lists":
+        other = deepcopy(left)
+        other["rules"][0]["actor"] = "clerk"
+        receipt["left_rule_cids"] = receipt["right_rule_cids"] = benchmark._rule_cids(other)
+    elif damage == "changed_attempt_inputs":
+        right["rules"][0]["actor"] = "clerk"
+    elif damage == "contrary_verdict":
+        receipt["solver_verdict"] = "sat"
+    elif damage == "unavailable":
+        receipt["status"] = "unavailable"
+    elif damage == "unknown_validator":
+        receipt["validator"] = "not-cvc5"
+    elif damage == "unrelated_query":
+        receipt["query"] = "different_check"
+    elif damage == "truthy_flags":
+        receipt.update(equivalent="false", solver_set_equivalent="true")
+    elif damage == "unbound_translation":
+        receipt["translation_cid"] = "asserted"
+    elif damage == "missing_attempt":
+        del receipt["attempt_cid"]
+
+    arm = {"status": "success", "l1": left, "l2": right,
+           "validation": {"hammer_cvc5": receipt}}
+    cases = [{"case_id": "fixture", "arms": {"retained": arm}}]
+    report = {
+        "run_id": "fixture", "corpus": {"case_count": 1, "gold_rule_count": 2, "cid": "fixture"},
+        "cases": cases, "summary": benchmark.summarize_cases(cases),
+    }
+    outputs = benchmark.write_report(report, tmp_path / "artifacts")
+    saved = json.loads(Path(outputs["report_path"]).read_bytes())
+    assert saved["summary"]["retained"]["hammer_equivalent_count"] == equivalent_count
+    assert saved["cases"][0]["arms"]["retained"]["validation"]["hammer_cvc5"] == receipt
+
+
 def test_validator_failure_is_persisted_on_arm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

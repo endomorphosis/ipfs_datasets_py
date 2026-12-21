@@ -317,14 +317,93 @@ def test_genuine_native_prior_child_metadata_is_preserved_and_group_checked(case
     case["data"]["reservations"]["1" * 32]["prior_children"] = [historical]
     reseal(case)
     checked = []
-    def group(child):
-        checked.append(copy.deepcopy(child))
-        assert child == {"pid": historical["pid"], "birth": historical["birth"]}
-        return {"available": True, "live_processes": 0, "rss_bytes": 0}
-    monkeypatch.setattr(resources, "_group_usage", group)
+    def groups(children):
+        children = list(children)
+        checked.extend(copy.deepcopy(children))
+        assert children == [{"pid": historical["pid"], "birth": historical["birth"]}]
+        return {historical["pid"]: {"available": True, "live_processes": 0, "rss_bytes": 0}}
+    monkeypatch.setattr(resources, "_group_usages", groups)
     call(case, apply=True, backup_path=case["backup"])
     assert len(checked) >= 2
     assert json.loads(case["ledger"].read_bytes())["reservations"]["1" * 32]["prior_children"] == [historical]
+
+
+def test_retirement_checks_share_one_fresh_process_scan_per_fence(case, monkeypatch):
+    retained = case["data"]["reservations"]["1" * 32]
+    retained["child"] = {"pid": 99_999_981, "birth": "101"}
+    retained["prior_children"] = [
+        {"pid": pid, "birth": str(pid), "group_observed_dead_at": 12.5}
+        for pid in (99_999_982, 99_999_983)
+    ]
+    reseal(case)
+    observed = []
+    listdir = resources.os.listdir
+    def list_entries(path):
+        if path == "/proc":
+            observed.append(path)
+            return ["7", "8", "self"]
+        return listdir(path)
+    monkeypatch.setattr(resources.os, "listdir", list_entries)
+    monkeypatch.setattr(resources, "_process", lambda pid: None)
+    before = case["ledger"].read_bytes()
+    result = call(case)
+    assert result["fresh_global_inventory_count"] == 2
+    assert case["ledger"].read_bytes() == before
+    assert len(observed) == 4
+
+
+def test_retirement_refuses_orphan_when_final_process_scan_finds_it(case, monkeypatch):
+    child_pid = 99_999_981
+    case["data"]["reservations"]["1" * 32]["child"] = {"pid": child_pid, "birth": "101"}
+    reseal(case)
+    observed = []
+    listdir = resources.os.listdir
+
+    def list_entries(path):
+        if path == "/proc":
+            observed.append(path)
+            return ["8"]
+        return listdir(path)
+
+    def process(pid):
+        if pid == 8:
+            return {"group_pid": child_pid, "state": "S" if len(observed) == 4 else "Z", "rss_bytes": 4096}
+        return None
+
+    monkeypatch.setattr(resources.os, "listdir", list_entries)
+    monkeypatch.setattr(resources, "_process", process)
+    before = case["ledger"].read_bytes()
+    with pytest.raises(capacity.StorageCapacityExpansionError, match="original_group_present"):
+        call(case)
+    assert len(observed) == 4
+    assert case["ledger"].read_bytes() == before
+
+
+def test_retirement_refuses_child_pid_reused_during_process_scan(case, monkeypatch):
+    child_pid = 99_999_981
+    case["data"]["reservations"]["1" * 32]["child"] = {"pid": child_pid, "birth": "101"}
+    reseal(case)
+    scan_started = False
+    listdir = resources.os.listdir
+
+    def list_entries(path):
+        nonlocal scan_started
+        if path == "/proc":
+            scan_started = True
+            return [str(child_pid)]
+        return listdir(path)
+
+    def process(pid):
+        if scan_started and pid == child_pid:
+            return {"birth": "102", "group_pid": 7, "state": "S", "rss_bytes": 4096}
+        return None
+
+    monkeypatch.setattr(resources.os, "listdir", list_entries)
+    monkeypatch.setattr(resources, "_process", process)
+    before = case["ledger"].read_bytes()
+    with pytest.raises(resources.DaemonResourceError, match="child PID was reused"):
+        call(case, apply=True, backup_path=case["backup"])
+    assert case["ledger"].read_bytes() == before and not case["backup"].exists()
 
 
 @pytest.mark.parametrize("timestamp", [True, -1, "1234"])
@@ -449,12 +528,12 @@ def test_live_or_reused_recorded_child_group_refuses(case, monkeypatch, reused):
     child = {"pid": 99_999_990, "birth": "123"}
     case["data"]["reservations"]["1" * 32]["child"] = child
     reseal(case)
-    def group(value):
-        assert value == child
+    def groups(children):
+        assert list(children) == [child]
         if reused:
             raise resources.DaemonResourceError("child PID was reused")
-        return {"available": True, "live_processes": 1, "rss_bytes": 0}
-    monkeypatch.setattr(resources, "_group_usage", group)
+        return {child["pid"]: {"available": True, "live_processes": 1, "rss_bytes": 0}}
+    monkeypatch.setattr(resources, "_group_usages", groups)
     with pytest.raises(resources.DaemonResourceError):
         call(case, apply=True, backup_path=case["backup"])
     assert not case["backup"].exists()

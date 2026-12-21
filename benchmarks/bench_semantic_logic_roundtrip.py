@@ -48,6 +48,7 @@ from benchmarks.logic_pipeline.content_addressing import (  # noqa: E402
     canonical_dag_json_bytes,
     cid_for_bytes,
     cid_for_dag_json,
+    validate_cid,
 )
 
 
@@ -2322,6 +2323,45 @@ def _observed_arm_wall_time(records: Sequence[Mapping[str, Any]]) -> dict[str, A
     }
 
 
+def _saved_rule_cids(record: Mapping[str, Any]) -> tuple[list[str], list[str]] | None:
+    left, right = record.get("l1"), record.get("l2")
+    if any(not isinstance(ir, Mapping) or type(ir.get("rules")) is not list
+           or not all(isinstance(rule, Mapping) for rule in ir["rules"]) for ir in (left, right)):
+        return None
+    try:
+        return _rule_cids(left), _rule_cids(right)
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _saved_hammer_rule_equivalence(record: Mapping[str, Any]) -> bool:
+    """Check agreement with the saved cvc5 receipt without rerunning a solver."""
+    validation = record.get("validation")
+    check = validation.get("hammer_cvc5") if isinstance(validation, Mapping) else None
+    if (not isinstance(check, Mapping) or check.get("status") != "success"
+            or check.get("validator") != "hammer_solver_portfolio/cvc5"
+            or check.get("query") != "exists_counterexample_to_rule_set_equivalence"
+            or check.get("solver_verdict") != "unsat"
+            or any(check.get(flag) is not True for flag in (
+                "solver_set_equivalent", "nonvacuous", "multiplicity_equal", "equivalent"))):
+        return False
+    rule_cids = _saved_rule_cids(record)
+    if rule_cids is None:
+        return False
+    left, right = rule_cids
+    if (not left or left != right or check.get("left_rule_cids") != left
+            or check.get("right_rule_cids") != right):
+        return False
+    try:
+        validate_cid(check.get("translation_cid"), codecs=("dag-json",))
+        validate_cid(check.get("attempt_cid"), codecs=("dag-json",))
+        if check.get("evidence_cid") is not None:
+            validate_cid(check["evidence_cid"], codecs=("dag-json",))
+    except ValueError:
+        return False
+    return True
+
+
 def _saved_lean_rule_identity(record: Mapping[str, Any]) -> tuple[bool, bool]:
     """Reconcile a recorded exit with the exact rule-list obligation."""
     validation = record.get("validation")
@@ -2332,12 +2372,11 @@ def _saved_lean_rule_identity(record: Mapping[str, Any]) -> tuple[bool, bool]:
             or check.get("kernel_accepted") is not True
             or type(check.get("return_code")) is not int or check["return_code"] != 0):
         return False, False
-    left, right = record.get("l1"), record.get("l2")
-    if any(not isinstance(ir, Mapping) or type(ir.get("rules")) is not list
-           or not all(isinstance(rule, Mapping) for rule in ir["rules"]) for ir in (left, right)):
+    rule_cids = _saved_rule_cids(record)
+    if rule_cids is None:
         return False, False
+    left_ids, right_ids = rule_cids
     try:
-        left_ids, right_ids = _rule_cids(left), _rule_cids(right)
         source = _lean_rule_identity_source(left_ids, right_ids)
     except (TypeError, ValueError, RecursionError):
         return False, False
@@ -2464,10 +2503,7 @@ def _aggregate_standard_arm(records: Sequence[Mapping[str, Any]]) -> dict[str, A
         "copy_risk_count": sum(
             bool(record.get("source_copy", {}).get("copy_risk")) for record in successful
         ),
-        "hammer_equivalent_count": sum(
-            bool(record.get("validation", {}).get("hammer_cvc5", {}).get("equivalent"))
-            for record in successful
-        ),
+        "hammer_equivalent_count": sum(_saved_hammer_rule_equivalence(record) for record in successful),
         "raw_lean_kernel_accepted_count": sum(accepted for accepted, _ in lean_observations),
         "nonvacuous_exact_identity_count": sum(identity for _, identity in lean_observations),
         "validation_failure_count": sum(

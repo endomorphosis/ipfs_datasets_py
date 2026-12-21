@@ -19258,3 +19258,19 @@ External benchmark replay checks that a reported counterexample overlap is attai
 The separate installed-Lean run passed six cases on the selected authored fixtures. Two original builds produced eight compiled modules and ten reports with empty axiom dependencies. The six altered cases failed compilation at the selected checks. [Native preservation archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/094a7bbb0315340ce28c7754e202fbfced9c5940/experiments/local-native-preservation-mutation-matrix-8f5fbb04-v1)
 
 Title 10 statutory review remains pending.
+
+### Bound storage process scans and saved benchmark equivalence
+
+The idle-only storage planner checks all retained child groups in one fresh
+process scan at each of its four existing verification steps. It still
+refuses live owners and child groups, checks PID birth identity, and performs
+both filesystem inventories. The change preserves resource limits and
+reservation accounting. All 320 local storage and resource tests passed. A
+separate read-only check on the live host stopped at the idle guard while two
+owners held leases. Live timing and managed CUDA training remain open.
+
+Saved Hammer/cvc5 benchmark equivalence counts require a successful UNSAT
+receipt for the exact nonempty rule sets being scored. Eleven local controls
+reproduced false credit. All 64 owning tests passed, and offline replay of the
+retained pilot preserved its seven historically counted equivalences. The
+replay establishes saved-report consistency within this scope.

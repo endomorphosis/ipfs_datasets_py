@@ -301,8 +301,8 @@ def _retired(ledger):
                 groups[key] = {"pid": child["pid"], "birth": child["birth"]}
     for owner in sorted(owners):
         _need(resources._process(owner) is None, "storage_capacity_original_owner_present")
-    for key in sorted(groups):
-        usage = resources._group_usage(groups[key])
+    observations = resources._group_usages(groups[key] for key in sorted(groups))
+    for usage in observations.values():
         _need(usage.get("available") is True and usage["live_processes"] == 0,
               "storage_capacity_original_group_present")
 

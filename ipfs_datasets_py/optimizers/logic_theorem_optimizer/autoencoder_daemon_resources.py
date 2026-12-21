@@ -450,25 +450,44 @@ def _process(pid):
             "rss_bytes": int(fields[21]) * os.sysconf("SC_PAGE_SIZE")}
 
 
-def _group_usage(child):
-    if child is None:
-        return {"available": True, "live_processes": 0, "rss_bytes": 0}
+def _group_usages(children):
+    """Fresh observations of requested Linux child groups from one /proc scan."""
+    births = {}
+    for child in children:
+        births.setdefault(child["pid"], set()).add(child["birth"])
+    if not births:
+        return {}
     if not Path("/proc/self/stat").is_file():
         raise DaemonResourceError("Linux /proc is required for child group accounting")
-    leader = _process(child["pid"])
-    if leader is not None and leader["birth"] != child["birth"]:
-        raise DaemonResourceError("child PID was reused")
-    live, rss = 0, 0
+
+    def check_leader(pid, process):
+        if process is not None and pid in births and births[pid] != {process["birth"]}:
+            raise DaemonResourceError("child PID was reused")
+
+    for pid in births:
+        check_leader(pid, _process(pid))
+    totals = {pid: {"available": True, "live_processes": 0, "rss_bytes": 0} for pid in births}
     entries = os.listdir("/proc")
     if len(entries) > 100_000:
         raise DaemonResourceError("process inventory bound exceeded")
     for name in entries:
         if name.isdecimal():
-            process = _process(int(name))
-            if process is not None and process["group_pid"] == child["pid"] and process["state"] != "Z":
-                live += 1
-                rss += process["rss_bytes"]
-    return {"available": True, "live_processes": live, "rss_bytes": rss}
+            pid = int(name)
+            process = _process(pid)
+            if process is None:
+                continue
+            check_leader(pid, process)
+            group = totals.get(process["group_pid"])
+            if group is not None and process["state"] != "Z":
+                group["live_processes"] += 1
+                group["rss_bytes"] += process["rss_bytes"]
+    return totals
+
+
+def _group_usage(child):
+    if child is None:
+        return {"available": True, "live_processes": 0, "rss_bytes": 0}
+    return _group_usages((child,))[child["pid"]]
 
 
 def _json_pairs(pairs):
