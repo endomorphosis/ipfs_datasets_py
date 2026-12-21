@@ -975,10 +975,12 @@ def _identity(rows: Sequence[EvaluationObservation], explicit: Optional[Tokenize
 
 
 def _false_neighbor_report(rows: Sequence[EvaluationObservation]) -> Mapping[str, Any]:
-    if not any(item.false_neighbor_analysis_performed for item in rows):
+    """Count retained false-neighbor records per examined case."""
+    examined = [row for row in rows if row.false_neighbor_analysis_performed]
+    if not examined:
         return MappingProxyType(
             {
-                "denominator": len(rows),
+                "denominator": 0,
                 "false_neighbor_count": 0,
                 "reason": "false-neighbour analysis was not supplied",
                 "records": (),
@@ -986,18 +988,17 @@ def _false_neighbor_report(rows: Sequence[EvaluationObservation]) -> Mapping[str
             }
         )
     records: dict[tuple[str, str, str, Optional[float]], FalseNeighborEvidence] = {}
-    for row in rows:
+    for row in examined:
         for item in row.false_neighbors:
             records[(item.sample_id, item.neighbor_id, item.reason, item.similarity)] = item
     rendered = tuple(item.to_dict() for _, item in sorted(records.items(), key=lambda pair: repr(pair[0])))
-    denominator = len(rows)
     return MappingProxyType(
         {
-            "denominator": denominator,
+            "denominator": len(examined),
             "false_neighbor_count": len(rendered),
-            "false_neighbor_rate": 0.0 if denominator == 0 else len(rendered) / denominator,
+            "false_neighbor_rate": len(rendered) / len(examined),
             "records": rendered,
-            "status": METRIC_STATUS_MEASURED,
+            "status": METRIC_STATUS_MEASURED if len(examined) == len(rows) else METRIC_STATUS_PARTIAL,
         }
     )
 
@@ -1092,7 +1093,7 @@ def _summary(
         strata,
         identity,
         identity_issue,
-        _false_neighbor_report(measured) if metric_id == N2_LATENT_SEPARATION else {},
+        _false_neighbor_report(rows) if metric_id == N2_LATENT_SEPARATION else {},
         _proof_receipt_report(measured) if metric_id == N6_PROOF_REPLAY_RATE else {},
     )
 

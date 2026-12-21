@@ -1,5 +1,31 @@
 # Current handoff
 
+### Check expanded role preservation and retained observations
+
+The independent finite model now keeps Object, EventFrame and TimeFrame
+values separate when they carry the same payload. The fictional modal
+example distinguishes the correct event and time argument order from the
+exchanged order. Its test also checks that the original request and the
+exchanged renderer fail the independent comparison.
+
+Learned feedback now attaches a separate snapshot to each repair batch.
+Editing a nested observation or its producer details cannot rewrite guidance
+on another batch. The local DuckDB integration sealed the feedback as a hint
+and retained the earlier failing compiler replay.
+
+The false-neighbor report now uses the number of examined cases as its
+denominator. A case explicitly checked clean counts toward coverage, and an
+unexamined case leaves it partial. The record remains usable when the
+separate latent score is unavailable. All 559 selected local software and
+integration cases passed.
+
+Installed Lean 4.34.1 checked the fictional source-bound modal expansion at
+`3170fd11cd1a`. The baseline produced ten compiled modules and thirty
+empty-axiom reports. Separate changes to an expanded predicate's role and
+declaration sort failed at its expansion proof. The managed validation
+parent released cleanly. [Modal proof bundle](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7d4e99b20f16d9fad64c91f343743aca872b31b5/experiments/20261221-legalir-modal-expanded-role-3170fd11-v1). The statutory
+pilot still awaits independent signed review.
+
 ### Preserve frozen comparison order and semantic evaluation evidence
 
 The current decoder-comparison plan now requires each corpus split to

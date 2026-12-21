@@ -641,7 +641,7 @@ def _mixed_renderer_truth(node, domains, atoms, modal, environment=None, ambient
 def _mixed_atoms(amount, *, later_amount=None, seen=None):
     """One authored guard tuple; purposes stay uninterpreted fixture facts."""
     def atoms(name, arguments, ambient):
-        values = tuple(value for _, value in arguments)
+        values = tuple(value for _, (_, value) in arguments)
         if seen is not None:
             seen.append((name, values, ambient))
         if name in {"President", "CorpsEngineers", "DistrictColumbia"}:
@@ -657,6 +657,9 @@ def _mixed_atoms(amount, *, later_amount=None, seen=None):
 
 
 def _mixed_both_truths(row, domains, atoms, modal):
+    # Model the disjoint native carriers even when Python payloads compare equal.
+    tagged_domains = {sort: tuple((sort, value) for value in values) for sort, values in domains.items()}
+
     def labelled_atoms(ledger):
         roles = {entry["symbol"]: entry["roles"] for entry in ledger}
 
@@ -666,9 +669,9 @@ def _mixed_both_truths(row, domains, atoms, modal):
         return evaluate
 
     request, report = row["request"], row["report"]
-    original = _mixed_typed_truth(request["expression"]["root"], domains,
+    original = _mixed_typed_truth(request["expression"]["root"], tagged_domains,
         labelled_atoms(request["argument_roles"]), modal)
-    projected = _mixed_renderer_truth(report["renderer_ast"]["root"], domains,
+    projected = _mixed_renderer_truth(report["renderer_ast"]["root"], tagged_domains,
         labelled_atoms(report["argument_roles"]), modal)
     assert original == projected
     return original
@@ -690,12 +693,13 @@ def test_mixed_finite_truth_distinguishes_reordered_roles_without_reordering_ter
     assert original["argument_roles"] != reordered["argument_roles"]
 
     domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("time",)}
-    expected = {"actor": 0, "recipient": 1, "origin": 0, "destination": 1}
+    expected = {"actor": ("Object", 0), "recipient": ("Object", 1),
+                "origin": ("Object", 0), "destination": ("Object", 1)}
 
     def atoms(symbol, arguments, ambient):
         if symbol != "Move":
             value = 0 if symbol in {"Actor", "Origin"} else 1
-            return arguments == (("subject", value),)
+            return arguments == (("subject", ("Object", value)),)
         return dict(arguments) == expected
 
     def permitted(operator, body, ambient):
@@ -1553,7 +1557,7 @@ def test_mixed_cap_permission_counts_each_event_time_pair(mixed_retained_reports
         def atoms(symbol, arguments, world):
             if symbol != "Member":
                 return fallback(symbol, arguments, world)
-            person, event, time = (value for _, value in arguments)
+            person, event, time = (value for _, (_, value) in arguments)
             members = local_members if world == 0 else modal_members
             return person in members[event, time]
 

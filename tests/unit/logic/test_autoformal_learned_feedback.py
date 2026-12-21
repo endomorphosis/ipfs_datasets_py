@@ -1,6 +1,7 @@
 """Hints from real learned APIs must not become symbolic truth or validation."""
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -88,6 +89,28 @@ def test_attached_hints_cannot_change_compiler_agreement_or_source_captures():
     assert result["agrees"] is False and result["rows"][0]["agrees"] is False
     assert result["rows"][0]["capture"] == agreement["rows"][0]["capture"]
     assert "learned_guidance" not in agreement["rows"][0]
+
+
+@pytest.mark.parametrize("edit", ["saved_report", "first_attachment"])
+def test_attached_guidance_keeps_independent_feedback_snapshots(edit):
+    agreement, report = feedback_case()
+    model_identity = "sha256:" + "a" * 64
+    first = attach_guidance(agreement, report, model_identity)["rows"][0]["learned_guidance"]
+    second = attach_guidance(agreement, report, model_identity)["rows"][0]["learned_guidance"]
+    original_report, original_guidance = deepcopy(report), deepcopy(first)
+
+    updated = report if edit == "saved_report" else first
+    observation = updated["observations"][0] if edit == "saved_report" else updated["observation"]
+    updated["code_hashes"]["parser"] = "d" * 64
+    updated["code_changed_since_training"].append("parser")
+    observation["family_distribution"].update(deontic=0.5, temporal=0.5)
+    observation["source_derived_feature_groups"]["compiler_contract"][0] = "updated diagnostic"
+
+    if edit == "saved_report":
+        assert first == original_guidance
+    else:
+        assert report == original_report
+    assert second == original_guidance
 
 
 @pytest.mark.parametrize("mutation", ["source", "model", "memory", "promotion", "duplicate", "missing"])

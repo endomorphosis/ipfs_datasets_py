@@ -6,6 +6,7 @@ rule-derived ontology triples as learned decoder outputs.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict
 import hashlib
 import json
@@ -206,7 +207,7 @@ def observe_checkpoint(receipt_path: Path, expected_sha256: str, *, record_ids=N
 
 
 def attach_guidance(agreement: dict, report: dict, model_identity: str) -> dict:
-    """Attach model hints without changing compiler agreement or replay targets."""
+    """Attach independent model hints while preserving compiler agreement and replay targets."""
     if (report.get("schema") != SCHEMA or report.get("training_selection_only") is not True
             or report.get("sample_memory_used") is not False
             or report.get("state_changed") is not False
@@ -230,12 +231,13 @@ def attach_guidance(agreement: dict, report: dict, model_identity: str) -> dict:
             raise ValueError("feedback source differs from compiler observation")
         if any(hint.get(key) is not False for key in ("sample_memory_used", "counts_as_validation", "symbolic_decoder_output")):
             raise ValueError("feedback observation claims unsupported authority")
-        rows.append({**row, "learned_guidance": {
+        guidance = deepcopy({
             "candidate_sha256": report["candidate"]["sha256"],
             "worker_receipt_sha256": report["worker_receipt_sha256"],
             "code_hashes": report["code_hashes"],
             "code_changed_since_training": report["code_changed_since_training"],
             "observation": hint,
             "counts_as_validation": False,
-        }})
+        })
+        rows.append({**row, "learned_guidance": guidance})
     return {**agreement, "rows": rows}

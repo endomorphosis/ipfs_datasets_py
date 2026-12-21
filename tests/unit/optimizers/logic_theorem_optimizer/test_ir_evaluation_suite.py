@@ -136,7 +136,9 @@ def test_report_has_separate_n_cells_denominators_strata_and_false_neighbor_evid
     )
     assert latent.denominator == 16
     assert latent.confidence_interval is not None
-    assert latent.false_neighbor_analysis["status"] == "measured"
+    assert latent.false_neighbor_analysis["status"] == "partial"
+    assert latent.false_neighbor_analysis["denominator"] == 1
+    assert latent.false_neighbor_analysis["false_neighbor_rate"] == 1.0
     assert latent.false_neighbor_analysis["false_neighbor_count"] == 1
     assert latent.false_neighbor_analysis["records"][0]["neighbor_id"] == "nearby-wrong-case"
     assert "split=calibration|jurisdiction=federal" not in latent.strata
@@ -146,6 +148,54 @@ def test_report_has_separate_n_cells_denominators_strata_and_false_neighbor_evid
     assert payload["n_metric_reports"]["candidate"][COMPILER_SURFACE]["N8"][
         N8_OOD_ACCEPTANCE
     ]["strata"]["jurisdiction=state|split=ood"]["denominator"] == 15
+
+
+@pytest.mark.parametrize(
+    ("examined", "score_missing", "denominator", "rate", "status"),
+    [
+        ((True, True, True), False, 3, 1 / 3, "measured"),
+        ((True, True, False), False, 2, 1 / 2, "partial"),
+        ((True, True, False), True, 2, 1 / 2, "partial"),
+        ((False, True, False), False, 1, 0.0, "partial"),
+        ((False, False, False), False, 0, None, "unsupported"),
+    ],
+    ids=["all-examined", "one-unexamined", "score-unavailable", "examined-clean", "none-examined"],
+)
+def test_false_neighbor_denominator_uses_only_examined_cases(
+    examined, score_missing, denominator, rate, status,
+) -> None:
+    rows = _paired(N2_LATENT_SEPARATION, 0.5, 0.75, count=3)
+    rows = [row for row in rows if row.candidate_id == "baseline"]
+    for index, checked in enumerate(examined):
+        case_id = f"case-{index}"
+        missing = score_missing and index == 0
+        evidence = (
+            (FalseNeighborEvidence(case_id, "wrong-neighbor", "different_rule"),)
+            if checked and index == 0 else ()
+        )
+        rows.append(EvaluationObservation(
+            "candidate", case_id, COMPILER_SURFACE, N2_LATENT_SEPARATION,
+            value=None if missing else 0.75,
+            status=METRIC_STATUS_UNSUPPORTED if missing else "measured",
+            reason="latent score unavailable" if missing else "",
+            false_neighbors=evidence, false_neighbor_analysis_performed=checked,
+        ))
+
+    report = IREvaluationSuite(config=_config(N2_LATENT_SEPARATION)).evaluate(
+        rows, baseline_id="baseline", candidate_ids=("candidate",),
+    )
+    latent = report.metric_summary("candidate", COMPILER_SURFACE, N2_LATENT_SEPARATION)
+    assert latent.attempted_case_count == 3
+    assert latent.sample_count == (2 if score_missing else 3)
+    assert latent.value == pytest.approx(0.75)
+    coverage = latent.false_neighbor_analysis
+    assert coverage["denominator"] == denominator
+    assert coverage["status"] == status
+    assert coverage["false_neighbor_count"] == int(examined[0])
+    if rate is None:
+        assert "false_neighbor_rate" not in coverage
+    else:
+        assert coverage["false_neighbor_rate"] == pytest.approx(rate)
 
 
 def test_incomparable_tokenizers_never_produces_a_cross_entropy_claim() -> None:

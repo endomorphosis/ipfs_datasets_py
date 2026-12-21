@@ -1601,6 +1601,14 @@ def _mixed_sorted_request(fixtures, *, mode="grammar", modal="O", altered=False)
         condition = b.binary("and", atom("Guard", "x"), ast.mk_not(b.nid(), atom("Excepted", "x")))
         equality = b.binary("or", eq("x", "y"), b.binary("and", eq("event", "event"), eq("moment", "moment")))
         body = b.binary("implies", condition, b.modal(modal, b.binary("iff", atom("Link", "x", "y"), equality)))
+    elif mode == "frame_order":
+        frames = ("moment", "event") if altered else ("event", "moment")
+        arguments = ("x", *frames)
+        declarations = [
+            ("RecordDetail", tuple(names[name] for name in arguments), ("actor", "event", "time")),
+        ]
+        quantified = [("x", "forall")]
+        body = b.modal("P", atom("RecordDetail", *arguments))
     elif mode == "actor_order":
         body = atom("Link", *( ("y", "x") if altered else ("x", "y") ))
     elif mode == "quantifier_order":
@@ -1760,6 +1768,40 @@ def test_mixed_preservation_retains_independent_semantic_countermodels(mixed_pre
     assert observed == ([False, True] if facet == "actor_order" else [True, False])
 
 
+def test_mixed_preservation_distinguishes_frame_sorts_with_equal_payloads(mixed_preservation_fixtures):
+    fixtures = mixed_preservation_fixtures
+    original, exchanged = [
+        _mixed_preservation_capture(fixtures, _mixed_sorted_request(
+            fixtures, mode="frame_order", altered=altered))
+        for altered in (False, True)
+    ]
+    for row in (original, exchanged):
+        prepared = _prepare_mixed_preservation(row)
+        assert _validate_mixed_preservation(row, prepared) == prepared
+    assert original["report"]["lean_body"] != exchanged["report"]["lean_body"]
+    assert original["request"]["argument_roles"] == exchanged["request"]["argument_roles"]
+
+    domains = {"Object": (0,), "EventFrame": (0,), "TimeFrame": (0,)}
+    expected = (("actor", ("Object", 0)), ("event", ("EventFrame", 0)), ("time", ("TimeFrame", 0)))
+
+    def atoms(name, arguments, ambient):
+        assert name == "RecordDetail"
+        return arguments == expected
+
+    def modal(operator, body, ambient):
+        assert operator == "P"
+        return body(ambient)
+
+    assert [
+        fixtures._mixed_both_truths(row, domains, atoms, modal)
+        for row in (original, exchanged)
+    ] == [True, False]
+    with pytest.raises(AssertionError):
+        fixtures._mixed_both_truths(
+            {"request": original["request"], "report": exchanged["report"]}, domains, atoms, modal,
+        )
+
+
 @pytest.fixture(scope="module")
 def mixed_retained_preservation_reports(mixed_preservation_fixtures, tmp_path_factory):
     # Retain the existing fixture's seven real DATA writes and exact packet pin.
@@ -1797,15 +1839,15 @@ def test_mixed_preservation_checks_retained_detail_roles_independently(
     assert '⟨"Detail", ["detailing_authority", "detailed_personnel", "detail_frame", "time_index"]⟩' in files[instance_path]
 
     domains = {"Object": (0, 1), "EventFrame": ("event",), "TimeFrame": ("slice",)}
-    expected = {"detailing_authority": 0, "detailed_personnel": 1,
-                "detail_frame": "event", "time_index": "slice"}
+    expected = {"detailing_authority": ("Object", 0), "detailed_personnel": ("Object", 1),
+                "detail_frame": ("EventFrame", "event"), "time_index": ("TimeFrame", "slice")}
     default_atoms = fixtures._mixed_atoms(0)
 
     def atoms(name, arguments, ambient):
         if name == "Detail":
             return dict(arguments) == expected
         if name == "Member":
-            return dict(arguments)["counted_personnel"] == 1
+            return dict(arguments)["counted_personnel"] == ("Object", 1)
         return default_atoms(name, arguments, ambient)
 
     def permission(operator, body, ambient):
