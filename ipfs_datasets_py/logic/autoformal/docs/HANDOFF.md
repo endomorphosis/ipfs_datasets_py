@@ -1,5 +1,15 @@
 # Current handoff
 
+### Check citations on full legacy viewer rows
+
+Physical V4 release replay checks that a full viewer row agrees with
+its legal ID even when the row omits a schema tag. Conflicting titles,
+sections, and editions are refused. Matching legacy citations and
+minimal viewer projections keep their existing representation.
+
+Three fictional Parquet conflicts reproduced the earlier acceptance.
+All 40 focused local release cases passed after the fix.
+
 ### Check the translated goal statement during proof reuse
 
 Proof-carrying LegalIR verifies a supplied translation goal digest

@@ -441,7 +441,7 @@ def _require_hf_reviewed_graph_v4(release, descriptors, reviewed_graph, *, revie
 
 def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=None,
         expected_official_source_url=None, require_schema_version=True):
-    """Check published source evidence and the citation fields of versioned rows."""
+    """Check published source evidence and citation coherence."""
     from dataclasses import replace
     from ...processors.legal_data import uscode_identity as identity_owner
     from ...processors.legal_data.uscode_release_schema import CorpusRecord, SCHEMA_VERSION, VerificationResult
@@ -451,22 +451,24 @@ def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=No
     _need(not canonical_schema or body.get("schema_version") == SCHEMA_VERSION, error + " schema version")
     try:
         record = CorpusRecord.from_mapping(body)
-        identity_matches = True
-        if canonical_schema:
-            identity = identity_owner.parse_legal_id(record.legal_id)
-            title = identity_owner.normalize_title(record.title)
-            section = identity_owner.normalize_section_token(record.section)
-            qualifiers = {
-                name: body[field]
-                for name, field in (("subsection", "subsection"), ("appendix", "appendix"),
-                    ("note", "note"), ("granule", "granule_id"), ("edition", "edition"),
-                    ("schedule", "schedule"), ("kind", "kind"))
-                if body.get(field) is not None
-            }
-            declared_identity = replace(identity, **qualifiers)
-            identity_matches = (identity.legal_id == body["legal_id"] and identity.jurisdiction == "us"
-                                and title == identity.title and section == identity.section
-                                and declared_identity.legal_id == identity.legal_id)
+        # Legacy records already satisfy the release schema's case-insensitive
+        # prefix check. Canonical spelling remains a requirement of tagged rows.
+        legal_id = record.legal_id if canonical_schema else "usc:" + record.legal_id[4:]
+        identity = identity_owner.parse_legal_id(legal_id)
+        title = identity_owner.normalize_title(record.title)
+        section = identity_owner.normalize_section_token(record.section)
+        qualifiers = {
+            name: body[field]
+            for name, field in (("subsection", "subsection"), ("appendix", "appendix"),
+                ("note", "note"), ("granule", "granule_id"), ("edition", "edition"),
+                ("schedule", "schedule"), ("kind", "kind"))
+            if body.get(field) is not None
+        }
+        declared_identity = replace(identity, **qualifiers)
+        identity_matches = ((not canonical_schema or identity.legal_id == body["legal_id"])
+                            and identity.jurisdiction == "us"
+                            and title == identity.title and section == identity.section
+                            and declared_identity.legal_id == identity.legal_id)
     except (ValueError, TypeError, AttributeError) as exc:
         raise ReleaseCoordinatorError(error + " shape or identity") from exc
     _need(identity_matches, error + " legal identity")

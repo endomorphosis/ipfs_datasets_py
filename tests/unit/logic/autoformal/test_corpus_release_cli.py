@@ -1309,6 +1309,18 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 extra["release_point"] = "us/pl/117/263"
             elif variant == "wrong-identity":
                 extra["title"] = "41"
+            elif variant == "normalized-legacy-citation":
+                del extra["schema_version"]
+                extra["legal_id"] = "USC:US:042:0999999"
+            elif variant in ("wrong-title-missing-schema", "wrong-section-missing-schema",
+                             "wrong-qualifier-missing-schema"):
+                del extra["schema_version"]
+                field, value = {
+                    "wrong-title-missing-schema": ("title", "41"),
+                    "wrong-section-missing-schema": ("section", "999998"),
+                    "wrong-qualifier-missing-schema": ("edition", "different-edition"),
+                }[variant]
+                extra[field] = value
             elif variant == "unverified":
                 extra["verification_result"] = "failed"
             elif variant == "foreign-schema":
@@ -7284,6 +7296,10 @@ def test_physical_v4_viewer_corpus_may_include_unselected_sources(physical_closu
     ("wrong-identity", "published row legal identity"),
     ("unverified", "published row source verification is not verified"),
     ("missing-schema", None),
+    ("normalized-legacy-citation", None),
+    ("wrong-title-missing-schema", "published row legal identity"),
+    ("wrong-section-missing-schema", "published row legal identity"),
+    ("wrong-qualifier-missing-schema", "published row legal identity"),
     ("unverified-missing-schema", "published row source verification is not verified"),
     ("missing-schema-and-verification", "invalid published row shape or identity"),
     ("missing-schema-and-checksum", "invalid published row shape or identity"),
