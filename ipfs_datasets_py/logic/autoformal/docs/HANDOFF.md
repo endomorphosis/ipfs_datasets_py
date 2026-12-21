@@ -1,5 +1,16 @@
 # Current handoff
 
+### Wait for the existing backup outbox owner
+
+The scheduled backup waits briefly on the same outbox lock before
+reading the registry and requests. A busy queue is reported as
+deferred when the wait expires. A replacement lock still fails,
+and a retry after release checks the same receipt before publishing.
+
+Five local contention cases reproduced the update failure. All 145
+backup tests passed, including registry changes during the wait and
+one verified receipt after publication to a local Git fixture.
+
 ### Check citations on full legacy viewer rows
 
 Physical V4 release replay checks that a full viewer row agrees with

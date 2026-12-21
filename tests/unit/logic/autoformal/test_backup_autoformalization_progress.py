@@ -1244,3 +1244,60 @@ def test_preview_does_not_wait_even_with_host_budget(
         assert app.main() is True
     assert "publisher is active" in capsys.readouterr().out
     assert not receipt.exists() and local_git(remote, "rev-parse", "main") == base
+
+
+@pytest.mark.parametrize("event", ["release", "registry-update", "deadline", "immediate", "replaced"])
+def test_scheduled_backup_waits_for_the_existing_outbox_owner(
+        local_publication, tmp_path, monkeypatch, capsys, event):
+    app, work, remote, base, repos = local_publication
+    job = dict(selected(work), kind="github", base=base)
+    receipt = _outbox_job(tmp_path, monkeypatch, app, repos, job)
+    queue = tmp_path / "queue"
+    request = queue / "ready" / "one.json"
+    raw = request.read_bytes()
+    lock = queue / "publication.lock"
+    registry = queue / "repositories.json"
+    if event == "registry-update":
+        registry.write_text("{}")
+    elapsed = [0.0]
+    delays = []
+
+    def pause(delay):
+        assert 0 < delay <= 0.5
+        elapsed[0] += delay
+        delays.append(delay)
+        if event == "deadline":
+            return
+        if event == "registry-update":
+            registry.write_text(json.dumps(repos))
+        if event == "replaced":
+            lock.unlink()
+            lock.touch()
+        fcntl.flock(owner, fcntl.LOCK_UN)
+
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: elapsed[0], sleep=pause))
+    monkeypatch.setenv("BACKUP_OUTBOX_LOCK_WAIT_SECONDS", "0" if event == "immediate" else "1")
+    with lock.open("a+b") as owner:
+        fcntl.flock(owner, fcntl.LOCK_EX)
+        result = app.main()
+        output = capsys.readouterr().out
+        if event in {"release", "registry-update"}:
+            assert result is False
+            assert len(delays) == 1
+            assert json.loads(receipt.read_bytes())["remote_commit"] == job["commit"]
+            assert local_git(remote, "rev-parse", "main") == job["commit"]
+        else:
+            assert result is (event == "replaced")
+            assert not receipt.exists()
+            assert local_git(remote, "rev-parse", "main") == base
+            if event == "replaced":
+                assert "outbox lock changed" in output
+            else:
+                assert "outbox deferred" in output
+                assert elapsed[0] == (1.0 if event == "deadline" else 0.0)
+    assert request.read_bytes() == raw
+    assert app.main() is False
+    saved = receipt.read_bytes()
+    assert json.loads(saved)["remote_commit"] == job["commit"]
+    monkeypatch.setattr(app, "github", lambda *args, **kwargs: pytest.fail("duplicate publication"))
+    assert app.main() is False and receipt.read_bytes() == saved

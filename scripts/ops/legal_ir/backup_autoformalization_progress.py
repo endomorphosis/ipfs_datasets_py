@@ -138,6 +138,30 @@ def gitlinks(repository, commit):
             for row, path in (record.split("\t", 1),) if row.startswith("160000 commit ")}
 
 
+def _acquire_publication_lock(fd, path, info, *, wait_until, changed_message):
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            remaining = 0 if wait_until is None else wait_until - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.5, remaining))
+            if time.monotonic() >= wait_until:
+                return False
+            acquired = False
+        else:
+            acquired = True
+        try:
+            same_path = os.path.samestat(info, path.lstat())
+        except FileNotFoundError as error:
+            raise Deferred(changed_message) from error
+        if not same_path:
+            raise Deferred(changed_message)
+        if acquired:
+            return True
+
+
 @contextmanager
 def github_lock(path, *, wait_until=None):
     """Share the existing writer's inode, never manufacture a second lock."""
@@ -149,21 +173,9 @@ def github_lock(path, *, wait_until=None):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise Deferred("expected a regular GitHub publication lock")
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as error:
-                remaining = 0 if wait_until is None else wait_until - time.monotonic()
-                if remaining <= 0:
-                    raise Deferred("the existing GitHub publisher is active") from error
-                time.sleep(min(0.5, remaining))
-                if time.monotonic() >= wait_until:
-                    raise Deferred("the existing GitHub publisher is active") from error
-            if not os.path.samestat(info, path.lstat()):
-                raise Deferred("the shared GitHub publication lock changed")
-        if not os.path.samestat(info, path.lstat()):
-            raise Deferred("the shared GitHub publication lock changed")
+        if not _acquire_publication_lock(fd, path, info, wait_until=wait_until,
+                                         changed_message="the shared GitHub publication lock changed"):
+            raise Deferred("the existing GitHub publisher is active")
         yield
     finally:
         os.close(fd)
@@ -626,16 +638,36 @@ def main():
     parser.add_argument("--github-lock-wait-seconds", type=int,
                         default=os.environ.get("BACKUP_GITHUB_LOCK_WAIT_SECONDS", "0"),
                         help="one 0-120 second window to wait for the GitHub writer during execution")
+    parser.add_argument("--outbox-lock-wait-seconds", type=int,
+                        default=os.environ.get("BACKUP_OUTBOX_LOCK_WAIT_SECONDS", "60"),
+                        help="one 0-120 second window to wait for the same outbox during execution")
     args = parser.parse_args()
     if not 0 <= args.github_lock_wait_seconds <= 120:
         parser.error("--github-lock-wait-seconds must be between 0 and 120")
+    if not 0 <= args.outbox_lock_wait_seconds <= 120:
+        parser.error("--outbox-lock-wait-seconds must be between 0 and 120")
     state = args.state.resolve(strict=True)
-    registry = read_request(state / "repositories.json")
-    repositories = json.loads(registry, object_pairs_hook=_unique_object)
     wait_until = None
     failures = 0
-    with (state / "publication.lock").open("a+b") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    outbox_path = state / "publication.lock"
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(outbox_path, flags, 0o600), "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            print("backup held: expected a regular outbox lock", flush=True)
+            return True
+        deadline = time.monotonic() + args.outbox_lock_wait_seconds if args.execute else None
+        try:
+            acquired = _acquire_publication_lock(lock.fileno(), outbox_path, info,
+                                                  wait_until=deadline, changed_message="outbox lock changed")
+        except Deferred as error:
+            print("backup held:", error, flush=True)
+            return True
+        if not acquired:
+            print("outbox deferred: another backup owns the queue", flush=True)
+            return False
+        registry = read_request(state / "repositories.json")
+        repositories = json.loads(registry, object_pairs_hook=_unique_object)
         for request in sorted((state / "ready").glob("*.json")):
             try:
                 raw = read_request(request)
