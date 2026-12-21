@@ -3673,12 +3673,14 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
         need(len(staged_components) == len(current_receipt["components"]),
              "source-bound continuation endpoint component population differs" if source_bound
              else "continuation endpoint reviewed component population differs from staged components")
+        endpoint_assessments, endpoint_split_guards = {}, {}
         for stored, offered in zip(staged_components, current_receipt["components"], strict=True):
             selected = offered["receipt"]
             same_staged_component = (
                 offered["component_id"] == stored["component_id"]
                 and offered["row_ids"] == stored["row_ids"]
-                and offered["component_split_guard"] == stored["component_split_guard"]
+                and _reviewed_wire(offered["component_split_guard"])
+                    == _reviewed_wire(stored["component_split_guard"])
                 and selected.get("declaration_sha256") == stored["receipt"].get("declaration_sha256"))
             if source_bound:
                 need(same_staged_component
@@ -3689,6 +3691,15 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
             else:
                 need(same_staged_component,
                      "continuation endpoint reviewed component differs from staged component")
+            assessment_sha = selected.get("admission_assessment_sha256")
+            _reviewed_sha(assessment_sha)
+            endpoint_assessments[offered["component_id"]] = assessment_sha
+            endpoint_split_guards[offered["component_id"]] = offered["component_split_guard"]
+        # These binding fields summarize the endpoint evaluation, which may
+        # have been refreshed since the stage was prepared.
+        need(_reviewed_wire(binding.get("admission_assessment_sha256")) == _reviewed_wire(endpoint_assessments)
+             and _reviewed_wire(binding.get("component_split_guard")) == _reviewed_wire(endpoint_split_guards),
+             "continuation endpoint review projections differ from current component receipts")
         commitments = binding.get("row_commitments")
         need(type(commitments) is list and len(commitments) == len(rows),
              "continuation binding full row commitments are required")

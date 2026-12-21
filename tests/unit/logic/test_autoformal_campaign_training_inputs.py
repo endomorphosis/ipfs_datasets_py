@@ -5371,6 +5371,77 @@ def test_reviewed_v5_ancestry_matches_retained_row_preparation(_source_bound_ret
     assert data.registry.stage_calls == writes
 
 
+@pytest.mark.parametrize(("endpoint", "field"), [
+    (None, None),
+    ("parent", "admission_assessment_sha256"),
+    ("current", "admission_assessment_sha256"),
+    ("parent", "component_split_guard"),
+    ("current", "component_split_guard"),
+])
+def test_reviewed_v5_ancestry_binds_endpoint_review_projections(
+        _source_bound_retained_row_ancestry, endpoint, field):
+    data, original, pins = _source_bound_retained_row_ancestry
+    options = data.deepcopy(original)
+    verify = inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5
+    writes = data.registry.stage_calls
+    if endpoint is None:
+        proof = verify(data.registry, **options, expected_source_sha256=pins)
+        assert proof["successor_stage"] == options["stage_artifact"]
+    else:
+        binding = options[f"{endpoint}_training_binding"]
+        components = binding["current_consumer_receipt"]["components"]
+        component = components[0]
+        component_id = component["component_id"]
+        if field == "admission_assessment_sha256":
+            assert binding[field][component_id] == component["receipt"][field]
+            binding[field][component_id] = "d" * 64
+        else:
+            assert binding[field][component_id] == component[field]
+            assert component[field]["corpus_wide_dependency_isolation_proved"] is False
+            binding[field][component_id] = {
+                **binding[field][component_id],
+                "corpus_wide_dependency_isolation_proved": True,
+            }
+            assert binding[field][component_id] != component[field]
+        options[f"expected_{endpoint}_training_binding_sha256"] = data.fixtures.digest(binding)
+        with pytest.raises(ValueError, match="continuation endpoint review projections differ"):
+            verify(data.registry, **options, expected_source_sha256=pins)
+    assert data.registry.stage_calls == writes
+
+
+@pytest.mark.parametrize("field", ["admission_assessment_sha256", "component_split_guard"])
+def test_reviewed_v5_ancestry_requires_endpoint_review_projections(_source_bound_retained_row_ancestry, field):
+    data, original, pins = _source_bound_retained_row_ancestry
+    options = data.deepcopy(original)
+    for endpoint in ("parent", "current"):
+        binding = options[f"{endpoint}_training_binding"]
+        del binding[field]
+        options[f"expected_{endpoint}_training_binding_sha256"] = data.fixtures.digest(binding)
+    writes = data.registry.stage_calls
+    with pytest.raises(ValueError, match="continuation endpoint review projections differ"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
+            data.registry, **options, expected_source_sha256=pins)
+    assert data.registry.stage_calls == writes
+
+
+def test_reviewed_v5_ancestry_requires_exact_staged_split_guard(_source_bound_retained_row_ancestry):
+    data, original, pins = _source_bound_retained_row_ancestry
+    options = data.deepcopy(original)
+    binding = options["current_training_binding"]
+    component = binding["current_consumer_receipt"]["components"][0]
+    guard = component["component_split_guard"]
+    assert guard["corpus_wide_dependency_isolation_proved"] is False
+    changed = {**guard, "corpus_wide_dependency_isolation_proved": 0}
+    component["component_split_guard"] = changed
+    binding["component_split_guard"][component["component_id"]] = changed
+    options["expected_current_training_binding_sha256"] = data.fixtures.digest(binding)
+    writes = data.registry.stage_calls
+    with pytest.raises(ValueError, match="endpoint component differs from staged transport or split"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
+            data.registry, **options, expected_source_sha256=pins)
+    assert data.registry.stage_calls == writes
+
+
 def test_reviewed_v5_ancestry_replays_bootstrap_enrollment(_source_bound_retained_row_ancestry, tmp_path):
     data, original, pins = _source_bound_retained_row_ancestry
     options = data.deepcopy(original)
@@ -5558,6 +5629,7 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
 @pytest.mark.parametrize("changed_endpoint", [
     None, "parent", "current", "staged", "intermediate", "intermediate-row-order",
     "missing-parent-pin", "missing-current-pin", "retained-target-tokens", "bootstrap-enrollment",
+    "admission-assessment-projection", "component-guard-projection",
 ])
 def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_endpoint):
     data = _reviewed_mixed_cycle_fixture(tmp_path)
@@ -5569,6 +5641,28 @@ def test_reviewed_v4_ancestry_retains_original_proof_shape(tmp_path, changed_end
     current_receipt = inputs.prepare_reviewed_mixed_decoder_training_inputs_v4(data.registry,
         **dict(data.kwargs, stage_artifact=current, expected_stage_sha256=current["sha256"]))["receipt"]
     args = _reviewed_stage_ancestry_kwargs(data, original, (current, current_receipt))
+    if changed_endpoint in {"admission-assessment-projection", "component-guard-projection"}:
+        binding = args["current_training_binding"]
+        component = binding["current_consumer_receipt"]["components"][0]
+        component_id = component["component_id"]
+        if changed_endpoint == "admission-assessment-projection":
+            assert (binding["admission_assessment_sha256"][component_id]
+                    == component["receipt"]["admission_assessment_sha256"])
+            binding["admission_assessment_sha256"][component_id] = "d" * 64
+        else:
+            assert binding["component_split_guard"][component_id] == component["component_split_guard"]
+            assert component["component_split_guard"]["corpus_wide_dependency_isolation_proved"] is False
+            binding["component_split_guard"][component_id] = {
+                **binding["component_split_guard"][component_id],
+                "corpus_wide_dependency_isolation_proved": True,
+            }
+            assert binding["component_split_guard"][component_id] != component["component_split_guard"]
+        args["expected_current_training_binding_sha256"] = data.fixtures.digest(binding)
+        writes = data.registry.stage_calls
+        with pytest.raises(ValueError, match="continuation endpoint review projections differ"):
+            inputs.prepare_reviewed_mixed_decoder_continuation_v4(data.registry, **args)
+        assert data.registry.stage_calls == writes
+        return
     if changed_endpoint == "bootstrap-enrollment":
         _omit_archived_bootstrap_enrollment(data, args, first, tmp_path)
         writes = data.registry.stage_calls

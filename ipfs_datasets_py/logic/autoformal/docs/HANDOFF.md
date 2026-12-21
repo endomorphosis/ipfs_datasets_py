@@ -18974,3 +18974,9 @@ Operative source preparation now requires the aligned source version to match th
 Positive proof feedback now includes the sample's declared ModalIR source revision in its source witness. The earlier exact formal proof still replays. The mismatched source revision can no longer turn it into eligible feedback. All 556 focused proof-feedback tests passed.
 
 Blind-holdout scoring binds a returned result to the scheduled case's content identity. Paired comparison also requires matching case content. Two distinct authored cases sharing a display ID previously counted as a complete pair and incorrectly produced a noninferiority result. All 33 holdout software tests passed. The joined release covers 601 distinct local tests and 389 exact observed roles. These tests used authored fixtures. No signed Title 10 review, governing edition, actual holdout result, Lean run or model training is supplied by this release.
+
+### V4 and V5 continuation review commitments
+
+Continuation ancestry now checks the outer admission-assessment digests and split guards against each endpoint's checked current component receipts. Each endpoint can carry a freshly evaluated assessment. The nested split guard still has to match its own staged component byte for byte. Missing paired projections and type changes in split evidence are refused before returning an ancestry proof. Existing V4 and source-bound V5 receipt formats and checkpoint references are preserved.
+
+The isolated pre-change controls accepted six inconsistent outer projections. The corrected candidate passed 59 local cases spanning V4 and V5 ancestry, retained preparation, correction, withdrawal and fresh readmission. These tests use authored review and typed-IR fixtures. The receipts carry no new statutory review, weight update, numerical checkpoint migration or corpus admission.
