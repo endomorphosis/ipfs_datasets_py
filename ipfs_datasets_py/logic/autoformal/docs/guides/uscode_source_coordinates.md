@@ -2363,6 +2363,134 @@ first term and the two bounds when both sanctions apply. This proves
 a conditional reading of the selected span. It leaves the trigger,
 cross-references, amendments and legal applicability open.
 
+## Resolve the condition attached to a sanction
+
+In release 119-102, the same complete sentence at three locations in
+Title 26 section 9012 names “paragraph (1)”. Its printed target depends
+on whether the sentence occurs in subsection (c), (d) or (e). The three
+candidate addresses end in `/c/1`, `/d/1` and `/e/1`. Use the
+containing provision when resolving the reference.
+
+[SanctionBreach](../../lean/IPFSLogic/USCode/SanctionBreach.lean)
+retains the subject, any *knowingly* or *willfully* modifier, whether
+the reference names the provisions of the target, the exact address,
+the comma and the disposition. The conservative reader requires a
+complete supported sentence. An attempt, exception, second target or
+compound mental requirement can make it abstain.
+
+### Run a fictional case
+
+Build the Lean library, then use a fresh directory for inputs and
+outputs. Run the following from the Lean package. The node numbers
+and document below are fictional.
+
+```sh
+reader=Tools/ReadSanctions.lean
+dir=$(mktemp -d)
+text='Whoever knowingly violates paragraph (1) shall be imprisoned not more than 10 days.'
+printf '%s' "$text" > "$dir/source"
+lake env lean --run "$reader" breach-us "$dir/source" "$dir/analysis"
+cut -f3- "$dir/analysis" | tr -d '\n' > "$dir/reading"
+lake env lean --run "$reader" render-breach "$dir/reading" "$dir/reverse"
+cmp "$dir/source" "$dir/reverse"
+{
+  printf 'fixture\n'
+  printf '7\t12\t12\t9\tsection\t42\t/us/usc/t7/s42\t1\n'
+  printf '7\t16\t12\t12\tsubsection\tc\t/us/usc/t7/s42/c\t1\n'
+  printf '7\t17\t12\t16\tparagraph\t1\t/us/usc/t7/s42/c/1\t1\n'
+  printf '7\t18\t12\t16\tparagraph\t2\t/us/usc/t7/s42/c/2\t1\n\n'
+  printf '7\t100\t7\t12 16 18\t%s\tplain\n\n' "$text"
+  printf 'fixture\t7\t100\texplicit\t'
+  cat "$dir/reading"
+} > "$dir/table"
+lake env lean --run "$reader" locate-breach "$dir/table" "$dir/addresses"
+lake env lean --run "$reader" project-breach "$dir/table" "$dir/Passage.lean"
+lake env lean "$dir/Passage.lean"
+```
+
+The result names node 17 in member 7. The formal input to the
+inverse consists of four tab-separated fields. They are the comma
+bit, the disposition style, the trigger fields and the controlled
+consequence. The forward direction takes NUL-separated blocks and
+outputs the zero-based input position and either `held` or
+`conditional` followed by those four fields. Keep all positions.
+The inverse takes only the four fields with newlines between records.
+
+Both address modes read three tables separated by blank lines.
+Use tabs between fields and omit the final newline.
+
+1. Start with one edition line. Then give one row per structural node
+   with member number, node number, section node, parent node, kind,
+   subdivision value, full identifier and an unflagged bit. Keep all
+   colliding nodes, including flagged ones. The source exporter is
+   responsible for the integrity and completeness of this projection.
+2. Give the independently observed passages with member number, block
+   number, title number, path of space-separated node numbers, text
+   and markup. Markup is `plain`, `uncertain`, or five separate fields
+   containing `ref`, start, exclusive stop, printed text and identifier.
+   The offsets are zero-based UTF-8 byte positions in the block.
+3. Give each query with edition, member, block, policy and the four
+   fields of the reading. Use `explicit` by default. For a bare section
+   number only, `same-title` permits an additional scope hypothesis.
+
+Keep the original manifest and assignment of member and block numbers.
+[SanctionAddress](../../lean/IPFSLogic/USCode/SanctionAddress.lean)
+checks parentage, node types, labels, supplied markup and both source
+and destination uniqueness within this input. The frame method
+`destination` requires a single match even for repeated identical rows.
+An unknown or ambiguous destination stays on hold. A truncated or
+syntactically invalid stream can fail the entire batch.
+
+The limit is 2 MiB with up to 4,096 nodes and 512 passages or queries.
+Project mode takes at most 128 queries and a restricted printable ASCII
+alphabet with tabs and newlines as separators. It requires a candidate
+for every query. Split the result at NUL into separate Lean source files
+with up to eight cases each and compile each file against the same
+library. The theorem in each case rechecks a local projection of both
+paths. Retain the original full lookup and its bindings to the actual
+source. A directory proof about one projection cannot establish that a
+second index is complete.
+
+### Interpret the proposed rule
+
+[SanctionBreachMeaning](../../lean/IPFSLogic/USCode/SanctionBreachMeaning.lean)
+distinguishes the person, official, case, event and legal classification.
+An occurrence alone does not establish a violation. Pass an explicit
+reading of *knowingly* to distinguish knowledge of the conduct from
+knowledge of the violation. Willfulness needs its own interpretation.
+The two-world examples separate these readings and demonstrate why
+an official’s ideal alternatives matter. The TDFOL and DCEC formulas
+agree under a shared ideal relation for the competent authority.
+
+[SanctionEvidence](../../lean/IPFSLogic/USCode/SanctionEvidence.lean)
+takes observations for a single hearing. Its `consequenceAt` theorem
+uses an address checked by the frame model, a positive step in a TLA
+trace of the Datalog solver, reliable observations at that case and
+time, a temporal obligation and an ideal alternative. It yields the
+corresponding conditional constraint. Processing may stutter.
+A missing classification blocks a positive answer. Nothing in the
+theorem supplies a norm, proves a case fact or authorizes a penalty.
+
+An independent three-valued calculation matched all 26,244 combinations
+of eight observations and four modifier or knowledge readings. The
+tabled solver also agreed on 76 selected inputs. In a separate test
+Lean rejected all eight changes to the proposed rule or location,
+including a changed numeric limit, dropped mental requirement and
+shifted link offset. These checks use supplied case observations.
+
+In a diagnostic of 1,654 blocks, this grammar recovered 43 complete
+sentences across 36 sections in 13 source members. The 36 distinct
+wordings included four that each pointed to more than one location.
+Of the 43 readings, 27 had no explicit modifier, nine used *willfully*
+and seven used *knowingly*. All 5,350 input bytes were recovered from
+the readings alone. A separate comparison against 1,612 projected
+structural nodes found 40 explicit destinations, including one
+cross-title reference. Three required the same-title assumption.
+The 43 generated cases had 430 empty axiom reports, including 172
+definitions. These are structural results for a narrow conditional
+reading. No external legal judgment or applicability decision was
+part of the experiment.
+
 ## Bind ground projections to the original sentence
 
 The ground projection reader recomputes the UTF-8 digest of every source,

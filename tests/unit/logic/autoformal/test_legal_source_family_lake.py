@@ -4076,7 +4076,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 3542 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 3685 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4134,6 +4134,16 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/SanctionBreach", "\"knowingly\" :: xs => (.knowingly,xs)", "\"knowingly\" :: xs => (.unmarked,xs)"),
+    ("USCode/SanctionBreach", "guard (tail.isEmpty || tail == [\"of\",\"this\",\"section\"])", "guard tail.isEmpty"),
+    ("USCode/SanctionBreachMeaning", ".cognitive .knowledge actor (match s with", ".cognitive .knowledge officer (match s with"),
+    ("USCode/SanctionBreachMeaning", ".norm .obligation officer (embed (selection", ".norm .obligation actor (embed (selection"),
+    ("USCode/SanctionBreachMeaning", "| .violation => embed (atom (.violates j) actor))", "| .violation => event j)"),
+    ("USCode/SanctionAddress", "p.parent == n.place.ordinal", "true"),
+    ("USCode/SanctionAddress", "p.kind == kind", "true"),
+    ("USCode/SanctionAddress", "if flag then x.base else x.subsection.getD x.base", "x.base"),
+    ("USCode/SanctionEvidence", "| .fact \"classified\" => x.classified", "| .fact \"classified\" => x.occurred"),
+    ("USCode/SanctionEvidence", "| .violation => positive \"knows-breach\"", "| .violation => positive \"knows-act\""),
     ("USCode/SanctionArithmetic", "| some x => decide (x ≤ n)", "| some x => decide (x < n)"),
     ("USCode/SanctionArithmetic", "d.dollars.isSome || d.custody.isSome", "d.dollars.isSome && d.custody.isSome"),
     ("USCode/SanctionArithmetic", ".extra (time (s.duration + 1))", ".extra (time s.duration)"),
@@ -4399,7 +4409,7 @@ def test_lean_logic_library_native_checks(module, old, new):
         return
     assert returned == set(files) | {source}
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 3542
+    assert len(verified) == len(set(verified)) >= 3685
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

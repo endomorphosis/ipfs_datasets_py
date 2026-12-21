@@ -1,5 +1,18 @@
 # Current handoff
 
+## Locate the provision named by a sanction
+
+[Resolve the condition attached to a sanction](guides/uscode_source_coordinates.md#resolve-the-condition-attached-to-a-sanction)
+shows how to read, reverse, locate and check a single provision in Lean.
+Keep the block and subdivision path with the reading. Identical text can
+refer to distinct paragraphs. Of 43 complete sentences in this release
+119-102 diagnostic, 40 yielded destinations under the explicit policy.
+Three required a same-title hypothesis. The DCEC and TDFOL checks keep
+an actor’s knowledge of the conduct distinct from knowledge of its
+classification. The solver requires evidence for the classification
+even when it has evidence of the act. Statutory interpretation, case
+facts and applicability remain open.
+
 ## Assess a signed source revision from the saved application report
 
 The official review CLI now accepts the exact application report and original
