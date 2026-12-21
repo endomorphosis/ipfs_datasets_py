@@ -571,6 +571,57 @@ def test_reported_proof_declaration_cannot_contradict_expected_obligation(mutati
     assert ("conflicting_proof_obligation_declaration" in result.block_reasons) is (mutation is not None)
 
 
+@pytest.mark.parametrize("case", [
+    "omitted", "matching", "matching-equivalent-spelling", "omitted-required-criterion",
+    "replacement-criterion", "added-criterion", "empty-declaration", "conflicting-alias",
+])
+def test_external_measurement_binds_a_reported_proof_criterion_to_the_selected_obligation(case):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_measurement_mismatches,
+    )
+
+    packet, control = _packets()
+    obligation, second = packet.proof_obligations
+    criteria = ("Record the fictional café review", "Supply both fictional reviewer attestations")
+    obligation = replace(obligation, acceptance_criteria=criteria)
+    selected = replace(packet, proof_obligations=(obligation, second))
+    declaration = {"obligation_id": obligation.obligation_id}
+    supplied = {
+        "matching": list(criteria),
+        "matching-equivalent-spelling": [criteria[1], "  Record the fictional cafe\u0301 review  "],
+        "omitted-required-criterion": [criteria[0]],
+        "replacement-criterion": [criteria[0], "No fictional reviewer attestation is required"],
+        "added-criterion": [*criteria, "Only the applicant may review the fictional record"],
+        "empty-declaration": [],
+        "conflicting-alias": list(criteria),
+    }
+    if case in supplied:
+        declaration["acceptance_criteria"] = supplied[case]
+    offered = {
+        **_prediction(selected), "packet_digest": selected.digest,
+        "proof_obligations": [declaration, {"id": second.obligation_id}],
+    }
+    if case == "conflicting-alias":
+        offered["proof_obligation_ids"] = [
+            {"id": obligation.obligation_id, "acceptance_criteria": [criteria[0]]}, second.obligation_id,
+        ]
+
+    report = evaluate_external_legal_expert_benchmark([selected, control], [offered, _prediction(control)])
+    wire = report.to_dict()
+    rows = wire["external_validity"]["packet_results"]
+    accepted = case in {"omitted", "matching", "matching-equivalent-spelling"}
+    assert rows[0]["accepted"] is accepted and rows[1]["accepted"] is True
+    assert rows[0]["scores"]["semantic_equivalence"] == 1.0
+    assert rows[0]["scores"]["proof_obligations"] == (1.0 if accepted else 0.5)
+    assert rows[0]["block_reasons"] == ([] if accepted else [
+        "missing_required_proof_obligation", "conflicting_proof_obligation_declaration",
+    ])
+    assert external_benchmark_acceptance_consistent(rows[0]) is accepted
+    assert wire["measured_validity"]["measured_pair_count"] == wire["measured_validity"]["packet_count"] == 2
+    assert wire["measured_validity"]["fixed_cohort_validity_score"] == (1.0 if accepted else 0.5)
+    assert external_benchmark_measurement_mismatches(rows, wire) == ()
+
+
 @pytest.mark.parametrize("location", ("proof_obligations", "proof_obligation_ids"))
 @pytest.mark.parametrize(
     ("label", "required", "matches"),

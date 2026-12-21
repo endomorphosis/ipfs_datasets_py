@@ -1291,6 +1291,18 @@ def _proof_declaration_conflicts(
                     return True
             except LegalIRExternalBenchmarkError:
                 return True
+    if "acceptance_criteria" in declared:
+        criteria = declared["acceptance_criteria"]
+        if type(criteria) is str:
+            criteria = [criteria]
+        if type(criteria) is not list or any(type(item) is not str or not item.strip() for item in criteria):
+            return True
+        reported_criteria = {unicodedata.normalize("NFC", item.strip()) for item in criteria}
+        expected_criteria = {
+            unicodedata.normalize("NFC", item.strip()) for item in expected.acceptance_criteria
+        }
+        if reported_criteria != expected_criteria:
+            return True
     return False
 
 

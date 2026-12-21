@@ -18,8 +18,9 @@ particular, the decompiler request is constructed afresh from L1; it cannot
 see the original source, source map, compiler provenance, or caller request.
 
 The integrated result retains the three public stage results and content
-identities, but never retains the originating source text.  Its strict wire
-decoder recomputes every nested result CID and the outer result CID.
+identities, but never retains the originating source text. Its strict wire
+decoder recomputes the result CIDs and, with an independently supplied
+request, replays successful compiler stages.
 """
 
 from __future__ import annotations
@@ -188,10 +189,19 @@ def _l2_request(request: CompilerRequest, text: str) -> CompilerRequest:
     )
 
 
-def _bound_compiler_result(result: CompilerResult, request: CompilerRequest) -> bool:
-    return result.request_cid == request.request_cid and _consistent_compiler_result(
+def _bound_compiler_result(
+    result: CompilerResult, request: CompilerRequest, *, replay_success: bool = True,
+) -> bool:
+    if result.request_cid != request.request_cid or not _consistent_compiler_result(
         result, request.source_cid, request.policy_cid, request.source_text,
-    )
+    ):
+        return False
+    if not replay_success or result.status is not OperationStatus.SUCCESS:
+        return True
+    # Request and trace identities alone do not establish which IR, source
+    # map and disclosures the measured compiler produces for this text.
+    expected = TypedDeonticCanonicalCompiler().compile(request)
+    return expected.status is OperationStatus.SUCCESS and expected.result_cid == result.result_cid
 
 
 def _matches_compiler_source_map(result: CompilerResult) -> bool:
@@ -508,7 +518,7 @@ class CanonicalSemanticRoundTripResult:
     def from_dict(
         cls, value: object, *, expected_request: CompilerRequest | None = None,
     ) -> "CanonicalSemanticRoundTripResult":
-        """Decode the receipt and match the compiler requests when independently supplied."""
+        """Decode the receipt and replay successful compilation given the original request."""
 
         if not isinstance(value, Mapping):
             raise CanonicalContractError("roundtrip result must be an object")
@@ -596,14 +606,14 @@ class CanonicalSemanticRoundTripResult:
             ):
                 raise CanonicalContractError("roundtrip result is not bound to the selected compiler request")
             if result.l1_result is not None and not _bound_compiler_result(result.l1_result, expected_request):
-                raise CanonicalContractError("L1 result is not bound to the selected compiler request")
+                raise CanonicalContractError("L1 result differs from the selected request or independent compiler replay")
             if result.l2_result is not None:
                 t1 = result.t1_result
                 if (
                     t1 is None or t1.text is None
                     or not _bound_compiler_result(result.l2_result, _l2_request(expected_request, t1.text))
                 ):
-                    raise CanonicalContractError("L2 result is not bound to the selected compiler request")
+                    raise CanonicalContractError("L2 result differs from the selected request or independent compiler replay")
         return result
 
 
@@ -737,15 +747,18 @@ class CanonicalSemanticRoundTrip:
                 error=component_error,
             )
 
+        # The built-in compiler already replayed the requested text. Replies
+        # from other implementations still require the built-in comparison.
+        replay_success = type(self._compiler) is not TypedDeonticCanonicalCompiler
         l1_result = self._compiler.compile(request)
-        if not _bound_compiler_result(l1_result, request):
+        if not _bound_compiler_result(l1_result, request, replay_success=replay_success):
             return self._failure(
                 request,
                 terminal_stage="l1_compile",
                 completed_stages=(),
                 error=CanonicalError(
                     code=CanonicalErrorCode.COMPONENT_FAILED,
-                    message="L1 result did not bind the selected compiler request and source",
+                    message="L1 result differs from the selected request or independent compiler replay",
                 ),
             )
         if l1_result.status is not OperationStatus.SUCCESS:
@@ -819,14 +832,14 @@ class CanonicalSemanticRoundTrip:
 
         l2_request = _l2_request(request, t1_result.text)
         l2_result = self._compiler.compile(l2_request)
-        if not _bound_compiler_result(l2_result, l2_request):
+        if not _bound_compiler_result(l2_result, l2_request, replay_success=replay_success):
             return self._failure(
                 request,
                 terminal_stage="l2_compile",
                 completed_stages=("l1_compile", "t1_decompile"),
                 error=CanonicalError(
                     code=CanonicalErrorCode.COMPONENT_FAILED,
-                    message="L2 result did not bind the selected compiler request and realized text",
+                    message="L2 result differs from the selected request or independent compiler replay",
                 ),
                 l1_result=l1_result,
                 t1_result=t1_result,

@@ -345,3 +345,74 @@ def test_roundtrip_requires_replayed_source_withheld_text(boundary: str) -> None
     selected_request = request if boundary == "saved-with-request" else None
     with pytest.raises(CanonicalContractError, match="independent source-withheld rendering"):
         CanonicalSemanticRoundTripResult.from_dict(payload, expected_request=selected_request)
+
+
+@pytest.mark.parametrize("boundary", ["live", "saved"])
+@pytest.mark.parametrize("stage", ["l1_compile", "l2_compile"])
+def test_roundtrip_requires_replayed_compiler_success(boundary: str, stage: str) -> None:
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalContractError, CanonicalErrorCode
+    from ipfs_datasets_py.logic.legal_ir.canonical_roundtrip import CanonicalSemanticRoundTripResult
+
+    request = measured_parity_compiler_request(
+        "The agency shall file notice.",
+        request_id="authored-independent-compiler-replay",
+        atom_vocabulary=CanonicalAtomVocabulary(actors=["agency"], actions=["file", "keep"], objects=["notice"]),
+    )
+    orchestrator = CanonicalSemanticRoundTrip()
+    ordinary = orchestrator.run(request)
+    assert ordinary.status is OperationStatus.SUCCESS
+    assert CanonicalSemanticRoundTripResult.from_dict(
+        ordinary.to_dict(), expected_request=request,
+    ).to_dict() == ordinary.to_dict()
+
+    if stage == "l1_compile":
+        alternate = orchestrator.run(replace(request, source_text="The agency shall keep notice."))
+        assert alternate.status is OperationStatus.SUCCESS
+        assert alternate.l1_result.canonical_ir != ordinary.l1_result.canonical_ir
+        assert alternate.l1_result.canonical_ir == alternate.l2_result.canonical_ir
+        unbound = alternate.l1_result
+        source = replace(
+            unbound,
+            request_cid=request.request_cid,
+            provenance={**unbound.provenance, "request_cid": request.request_cid, "source_cid": request.source_cid},
+            source_map=tuple(replace(span, source_cid=request.source_cid) for span in unbound.source_map),
+            component_trace=tuple(replace(trace, input_cid=request.request_cid) for trace in unbound.component_trace),
+        )
+        wire = alternate.identity_payload()
+        wire.update(request_cid=request.request_cid, source_cid=request.source_cid)
+        wire["stage_results"]["l1"] = source.to_dict()
+    else:
+        unbound = ordinary.l2_result
+        first, *rest = unbound.source_map
+        moved = replace(first, start=0, end=1)
+        assert moved != first
+        source = replace(unbound, source_map=(moved, *rest))
+        wire = ordinary.identity_payload()
+        wire["stage_results"]["l2"] = source.to_dict()
+
+    if boundary == "live":
+        class AlternateCompiler(TypedDeonticCanonicalCompiler):
+            def compile(self, selected):
+                if selected.request_cid == source.request_cid:
+                    return source
+                return super().compile(selected)
+
+        refused = CanonicalSemanticRoundTrip(compiler=AlternateCompiler()).run(request)
+        assert refused.status is OperationStatus.FAILED
+        assert refused.terminal_stage == stage
+        assert refused.error.code is CanonicalErrorCode.COMPONENT_FAILED
+        assert refused.l2_result is None
+        return
+
+    payload = {
+        **wire,
+        "result_cid": cid_for_dag_json(wire),
+        "result_cid_codec": "dag-json",
+        "result_cid_scope": "document_without_result_cid_fields",
+    }
+    assert CanonicalSemanticRoundTripResult.from_dict(payload).to_dict() == payload
+    with pytest.raises(CanonicalContractError, match="independent compiler replay"):
+        CanonicalSemanticRoundTripResult.from_dict(payload, expected_request=request)

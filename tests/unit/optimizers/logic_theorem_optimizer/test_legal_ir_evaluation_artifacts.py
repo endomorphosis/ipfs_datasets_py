@@ -4124,6 +4124,10 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
     pytest.param("9999b-9999d", "9999e-9999f", False, id="lettered-bound-disjoint"),
     pytest.param("9998a-2", "9998a", False, id="lettered-bound-legacy-hyphen-token"),
     pytest.param("9998-2", "9998", False, id="numeric-hyphenated-section"),
+    pytest.param("9998-10000", "9999a-2(b)", True, id="compound-interior-train-range"),
+    pytest.param("9999.1(b)", "9998-10000", True, id="compound-interior-holdout-range"),
+    pytest.param("9998-10000", "10001a-2(b)", False, id="compound-interior-exterior-control"),
+    pytest.param("9998-10000", "10000a-2(b)", False, id="compound-interior-boundary-control"),
 ])
 def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(
         version, train_provision, holdout_provision, overlap):

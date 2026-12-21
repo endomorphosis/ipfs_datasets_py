@@ -343,6 +343,7 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         subdivisions = {}
         numbered_sections = {}
         section_ranges = {}
+        compound_numbers = {}
         for *_, provision in identities:
             if not provision.startswith("usc:"):
                 continue
@@ -378,28 +379,40 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
             if section_number is not None:
                 position = section_order(*section_number.groups())
                 numbered_sections.setdefault(namespace, set()).add((position, position))
+            elif range_match is None or start > end:
+                # Compound labels have a numeric prefix, but no established
+                # order within that prefix. Only test strict range interiors.
+                number = int(re.match(r"[0-9]+", base).group())
+                compound_numbers.setdefault(namespace, set()).add(number)
             if subsection:
                 path += f"({subsection})"
             key = replace(identity, section=base, subsection=None, kind="section").legal_id
             subdivisions.setdefault(key, set()).add(path)
-        return exact, subdivisions, numbered_sections, section_ranges
+        return exact, subdivisions, numbered_sections, section_ranges, compound_numbers
 
-    def overlap_with_ranges(ranges, sections):
+    def overlap_with_ranges(ranges, sections, compound_numbers):
         return any(
             start <= other_end and other_start <= end
             for namespace in ranges.keys() & sections.keys()
             for start, end in ranges[namespace]
             for other_start, other_end in sections[namespace]
+        ) or any(
+            start[0] < number < end[0]
+            for namespace in ranges.keys() & compound_numbers.keys()
+            for start, end in ranges[namespace]
+            for number in compound_numbers[namespace]
         )
 
-    training_exact, training_paths, training_numbered, training_ranges = usc_provisions_without_edition(training_sources)
-    heldout_exact, heldout_paths, heldout_numbered, heldout_ranges = usc_provisions_without_edition(heldout_sources)
+    training_exact, training_paths, training_numbered, training_ranges, training_compounds = (
+        usc_provisions_without_edition(training_sources))
+    heldout_exact, heldout_paths, heldout_numbered, heldout_ranges, heldout_compounds = (
+        usc_provisions_without_edition(heldout_sources))
     require(training_exact.isdisjoint(heldout_exact) and not any(
                 left.startswith(right) or right.startswith(left)
                 for key in training_paths.keys() & heldout_paths.keys()
                 for left in training_paths[key] for right in heldout_paths[key])
-            and not overlap_with_ranges(training_ranges, heldout_numbered)
-            and not overlap_with_ranges(heldout_ranges, training_numbered),
+            and not overlap_with_ranges(training_ranges, heldout_numbered, heldout_compounds)
+            and not overlap_with_ranges(heldout_ranges, training_numbered, training_compounds),
              "heldout and TRAIN share a reviewed U.S. Code provision across editions or releases")
     # Different raw encodings and nonoverlapping spans can still belong to
     # the same reviewed document. Keep the complete extracted view together.

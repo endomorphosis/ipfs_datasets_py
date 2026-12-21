@@ -19097,3 +19097,29 @@ V2 reviewed consumption now checks a structured split occurrence against its aut
 False-neighborhood rates now divide by the directed neighbor pairs whose two semantic classes are known. The ranking still describes the original nearest neighbors. Missing classes produce an unmeasured rate when no pair can be compared. The original denominator diluted labeled disagreements in a mixed population and reported zero for an unmeasured population. The evaluation suite uses authored labeled and unlabeled vectors. The composed local qualification passed 1,204 tests, with 35 numerical runtime cases skipped.
 
 These are local software checks. The Title 10 pilot still awaits independent reviews and a governing-edition decision.
+
+### Replay compiler stages and check held-out evidence
+
+The measured legal round trip compares successful compiler replies with the
+built-in deterministic compiler when an injected implementation supplies the
+reply or the caller independently supplies the original request for saved
+replay. Four controls reproduced acceptance of a different action or a
+shifted source map. The current compiler, reconstruction, and schema suites
+passed 2,083 local cases. Source-free reads still check the receipt and
+source-withheld rendering. Verified correspondence to the original text
+requires the independently supplied request.
+
+Reviewed rich retrieval now withholds a compound section label when its
+numeric prefix falls strictly inside a reviewed range in the other cohort.
+Standalone identities remain distinct, and the exact endpoint comparison
+keeps its existing handling. Four signed fictional controls reproduced
+cross-edition overlap. All 70 V2 and V3 cases and four V4 controls passed.
+
+External benchmark scoring checks proof acceptance criteria explicitly
+declared for a selected obligation against the authored criteria. A
+conflict removes the affected proof credit while retaining the case and its
+independently measured IR score in the fixed cohort. Five baseline controls
+earned incorrect proof credit. All 458 benchmark cases passed after the fix.
+
+The combined qualification passed 2,615 local software cases. The Title 10
+pilot still awaits independent review and a governing-edition decision.
