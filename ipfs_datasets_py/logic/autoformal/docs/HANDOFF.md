@@ -1,5 +1,17 @@
 # Current handoff
 
+### Require an operative region in the physical V4 release review
+
+After checking source bytes and exact coordinates, the public dual-view
+release coordinator applies the same region classification as source
+admission. A reviewed quote in source credit, editorial notes, revision
+history or a section heading cannot establish an operative occurrence.
+
+The signed fictional source-credit fixture reached release validation
+before the change. The two matched controls and all 24 focused local
+cases passed after the correction, including physical HTML and Parquet
+replay. The independent statutory pilot review remains pending.
+
 ## Replay provision evidence in Lean
 
 [Evaluate conditions with incomplete evidence](guides/uscode_source_coordinates.md#evaluate-conditions-with-incomplete-evidence)

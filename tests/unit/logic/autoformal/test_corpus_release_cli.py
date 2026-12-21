@@ -556,7 +556,8 @@ def _physical_wire(value):
                       ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonoperative_text=""):
+def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonoperative_text="",
+        source_credit_occurrence=False):
     from html import escape
 
     from ipfs_datasets_py.logic.autoformal import (
@@ -568,18 +569,21 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
 
     legal_id = "usc:us:999:" + section
     layout = f"<div>{escape(nonoperative_text)}</div>" if nonoperative_text else ""
+    operative = "The office shall retain its inventory." if source_credit_occurrence else quote
+    credit = f'<p class="source-credit">{escape(quote)}</p>' if source_credit_occurrence else ""
     raw = ('<html><head><meta charset="utf-8"><title>Fictional title</title></head><body>'
            '<span style="font-size:10pt">Édition metadata</span><br>'
            '<!-- field-start:head -->' + f'<h3 class="section-head">§{section} Fictional section</h3>'
            '<!-- field-end:head --><!-- field-start:statute -->'
-           + f'<p class="statutory-body">{escape(quote)}</p>'
-           '<!-- field-end:statute -->' + layout + '</body></html>').encode("utf-8")
+           + f'<p class="statutory-body">{escape(operative)}</p>'
+           '<!-- field-end:statute -->' + credit + layout + '</body></html>').encode("utf-8")
     trusted = inputs(raw, legal_id=legal_id)
     descriptor = trusted["descriptor"]
     review_document = review_views.extract_document(raw, url=descriptor["url"],
         edition=descriptor["edition"], legal_id=legal_id)
     reviewed_text = review_document["document_text"]
-    assert reviewed_text == quote
+    assert reviewed_text == ("\n".join((operative, quote)) if source_credit_occurrence else quote)
+    start = reviewed_text.index(quote)
     raw_sha = trusted["expected_raw_sha256"]
     reviewed_sha = hashlib.sha256(reviewed_text.encode("utf-8")).hexdigest()
     version = source.build_source_version(source_id=descriptor["url"],
@@ -589,7 +593,7 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
         normalization_profile=review_views.NORMALIZATION_PROFILE, media_type="text/html")
     occurrence = source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
         extracted_text=reviewed_text, expected_extracted_sha256=reviewed_sha,
-        start_char=0, end_char=len(reviewed_text), start_utf8=0,
+        start_char=start, end_char=start + len(quote), start_utf8=len(reviewed_text[:start].encode("utf-8")),
         end_utf8=len(reviewed_text.encode("utf-8")))
     report = physical_views.prepare_official_document_view(raw, **trusted)
     report_sha = physical_views.document_view_report_sha256(report)
@@ -659,7 +663,7 @@ def _source_history_physical_document(case):
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
-        source_history_case=None):
+        source_history_case=None, source_credit_unit_ordinal=None):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -722,7 +726,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             identity = declaration["units"][index]["unit_id"]
         if official_dual_view:
             dual = _fictional_dual_view_document(text, unit_id=identity, section=section,
-                release_id=instrument, nonoperative_text=nonoperative_text)
+                release_id=instrument, nonoperative_text=nonoperative_text,
+                source_credit_occurrence=index == source_credit_unit_ordinal)
             dual_documents.append(dual)
             units.append(dual["unit"])
             laws.append(dual["law"])
@@ -819,7 +824,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 
     observations = []
     for index, span in enumerate(spans):
-        if (nonoperative_text or source_history_case is not None) and not overlapping_units(index):
+        if (nonoperative_text or source_history_case is not None or source_credit_unit_ordinal is not None) and not overlapping_units(index):
             continue
         reference = span_cache._coordinate_wire(
             span_cache._coordinate_reference(coordinates, spans, coordinate_pin, index),
@@ -1659,7 +1664,7 @@ def test_physical_closure_late_equal_byte_entity_replacement_cannot_change_held_
 # V3 successors use the same physical owners and independently signed fiction.
 # Authored compiler observations exercise contracts, never actual Lean/parent proof.
 def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None,
-        official_dual_view=False, nonoperative_text=""):
+        official_dual_view=False, nonoperative_text="", source_credit_unit_ordinal=None):
     texts = [
         "For this fictional Act, a covered officer means an officer appointed by the Board. Café.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
@@ -1667,7 +1672,7 @@ def _mixed_physical_material(directory, *, provision_ids=None, source_release_id
     ]
     return _physical_source_material(directory, source_texts=texts, provision_ids=provision_ids,
         source_release_ids=source_release_ids, official_dual_view=official_dual_view,
-        nonoperative_text=nonoperative_text)
+        nonoperative_text=nonoperative_text, source_credit_unit_ordinal=source_credit_unit_ordinal)
 
 
 @pytest.fixture(scope="module")
@@ -11814,3 +11819,29 @@ def test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin(
         assert receipt["closure"]["retained_checked_corpus_occurrences"]["record"] == occurrences
     else:
         assert "checked_occurrences_replay" not in receipt
+
+
+def test_physical_v4_refuses_exact_reviewed_occurrence_inside_source_credit(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_official_document_views as views,
+        legal_release_coordinator_v1 as release,
+    )
+
+    material = _mixed_physical_material(tmp_path / "documentary-credit",
+        official_dual_view=True, source_credit_unit_ordinal=1)
+    selected = material["dual_documents"][1]
+    source, pins, selector = (selected[key] for key in ("source_binding", "official_view", "selector"))
+    raw = source["raw_bytes"]
+    report = views.prepare_official_document_view(
+        raw, descriptor=pins["descriptor"], expected_descriptor_sha256=pins["descriptor_sha256"],
+        expected_raw_sha256=selected["law"]["raw_html_sha256"], expected_raw_bytes=len(raw),
+        limits=pins["limits"])
+    assert views.document_view_report_sha256(report) == pins["report_sha256"]
+    assert selector["text"] == source["occurrence"]["span_text"]
+    regions = views.occurrence_region_intersections(report, selector)
+    assert [block["region_kind"] for block in regions["blocks"]] == ["source_credit"]
+
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    with pytest.raises(release.ReleaseCoordinatorError, match="source credit"):
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"])

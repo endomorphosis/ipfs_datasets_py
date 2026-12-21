@@ -1573,7 +1573,7 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
             regenerated, reviewed_text = _official_alignment_corpus._comparison_source_version(raw, descriptor, report)
             _need(_canonical(regenerated) == _canonical(version), "normalized official source version differs")
             _need(reviewed_text == extracted_text, "original normalized reviewed HTML extraction differs")
-    physical_views.occurrence_region_intersections(report, selector)
+    regions = physical_views.occurrence_region_intersections(report, selector)
     _need(selector["text"] == occurrence["span_text"] and selector["text_sha256"] == occurrence["span_sha256"],
           "physical occurrence text differs from the reviewed source occurrence")
     if reviewed_html:
@@ -1587,6 +1587,10 @@ def _official_physical_selector(unit, source, document, expected, selector, revi
     if normalized_official:
         _need(all(occurrence[key] == value for key, value in coordinates.items()),
               "normalized reviewed occurrence geometry differs")
+    for block in regions["blocks"]:
+        region = _physical_source_bindings._observed_nonoperative_region(block)
+        if region is not None:
+            raise ReleaseCoordinatorError("reviewed physical occurrence intersects " + region.replace("_", " "))
     if view_key is not None and not reused:
         prepared_view[:] = view_key, report
     return coordinates
@@ -5614,6 +5618,7 @@ from . import meta_ontology as _joined_meta_owner_v1
 from . import legal_parent_parquet_pages as _retained_law_pages
 from . import legal_statutory_context as _review_html_views
 from . import legal_official_document_views as _physical_html_views
+from . import corpus_source_bindings as _physical_source_bindings
 from . import corpus_parent_alignment_adapter as _official_alignment_corpus
 from . import legal_corpus_shared_lake as _source_bound_preservation
 from . import corpus_norm_definition_adapter as _source_bound_graph
@@ -5660,7 +5665,8 @@ def _source_bound_admission_replay_fence():
         _SOURCE_BOUND_ADMISSION_REPLAY_STATES)
 
 _DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views,
-    _official_alignment_corpus, _official_alignment_corpus.base, _official_alignment_corpus.source)
+    _official_alignment_corpus, _official_alignment_corpus.base, _official_alignment_corpus.source,
+    _physical_source_bindings)
 
 
 def _dual_view_callbacks():
@@ -5672,7 +5678,7 @@ def _dual_view_callbacks():
         _retained_law_pages.preflight_parent_pages,
         _retained_law_pages.read_selected_parent_rows, _review_html_views.extract_document,
         _physical_html_views.prepare_official_document_view, _physical_html_views.document_view_report_sha256,
-        _physical_html_views.occurrence_region_intersections,
+        _physical_html_views.occurrence_region_intersections, _physical_source_bindings._observed_nonoperative_region,
         _official_alignment_corpus._comparison_source_version, _official_alignment_corpus._sha,
         _official_alignment_corpus.base._plain, _official_alignment_corpus.source.build_source_version)
 
@@ -5713,6 +5719,7 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "_joined_entity_owner_v1", "_joined_sentence_owner_v1", "_joined_byte_owner_v1",
         "_joined_meta_owner_v1", "_JOIN_RELEASE_OWNER_MODULES_V1", "_DUAL_VIEW_OWNER_MODULES",
         "_DUAL_VIEW_CALLBACK_STATES", "_retained_law_pages", "_review_html_views", "_physical_html_views",
+        "_physical_source_bindings",
         "_official_alignment_corpus", "_source_bound_preservation", "_source_bound_graph",
         "_source_bound_admission", "_SOURCE_BOUND_ADMISSION_REPLAY_CODE", "_SOURCE_BOUND_ADMISSION_REPLAY_STATES",
         "_JOIN_RELEASE_BINDING_HELPER_V1", "_JOIN_RELEASE_REGISTRY_HELPER_V1",
