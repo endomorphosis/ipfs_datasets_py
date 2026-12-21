@@ -1,5 +1,9 @@
 # Current handoff
 
+## Bind counterexample feedback to the current sample
+
+LIR-22 auxiliary feedback can bind a negative target to an exact current legal sample and its parsed interpretation. The existing record and obligation identities remain stable. Before training, the owner rechecks the bound sample after matching the other records and verifies that the selected target is still present. Historical detached records retain their existing behavior. A late sample revision or retired target skips the affected row. The two owning suites passed 649 local cases, including ten new controls. The baseline failed nine of the twelve focused cases. The fixtures supply counterexamples; an independently reviewed statutory counterexample producer is still required.
+
 ### Packed training CUDA metric readback
 
 Packed projection training reads the seven FP32 losses and both gradient norms together before updating parameters. The optimizer step retains its integer readback. On an NVIDIA GB10 with PyTorch 2.13.0+cu130, 12 matched batches had identical losses, gradient norms, and final packed parameters, with scalar readback synchronizations reduced from three to two per batch. Five CUDA tests and eight CPU compatibility tests passed. A separate authored V4 retrieval fixture completed three CUDA optimizer steps and verified portable checkpoint replay. The validation leases were released. The managed decoder awaits its validation binding.

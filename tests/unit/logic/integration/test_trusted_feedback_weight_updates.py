@@ -3841,3 +3841,128 @@ def test_proof_auxiliary_training_reconciles_version_pins(samples, selection):
         assert encoder.state.applied_proof_feedback_ids == [record.record_id]
         assert encoder.state.proof_feedback_version_fingerprint == previous.fingerprint
         assert encoder.state.to_dict() != before
+
+
+def _counterexample_target(sample, versions, *, obligation_id="fictional-counterexample"):
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import (
+        VerifiedCounterexampleFeedback,
+    )
+
+    _, target = _unattested_current_feedback_fixture(sample, versions)
+    target = replace(target, obligation_id=obligation_id, expected_feedback_record_id="")
+    record = LegalIRProofFeedbackRecord.create(
+        obligation_id=target.obligation_id,
+        obligation_type=target.obligation_type,
+        legal_ir_view=target.legal_ir_view,
+        obligation_digest=target.obligation_digest,
+        semantic_family="conditional_normative",
+        counterexample=VerifiedCounterexampleFeedback(
+            "fictional_counterexample", "a" * 64, "fixture-witness-checker",
+        ),
+        partition_key=sample.sample_id,
+        partition_policy=ProofFeedbackPartitionPolicy(holdout_fraction=0.0),
+        versions=versions,
+    )
+    return record, replace(target, expected_feedback_record_id=record.record_id)
+
+
+@pytest.mark.parametrize("change", ["unchanged", "modal-ir", "normalized-text"])
+def test_current_counterexample_target_matches_exact_live_sample(samples, change):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    sample = deepcopy(samples[0])
+    versions = _versions()
+    record, detached = _counterexample_target(sample, versions)
+    target = replace(detached, current_sample=sample)
+    assert target.obligation_digest == detached.obligation_digest
+    assert target.matches(record)
+    if change == "modal-ir":
+        sample.modal_ir.metadata["interpretation"] = "different-interpretation"
+    elif change == "normalized-text":
+        object.__setattr__(sample, "normalized_text", "inconsistent normalized wording")
+
+    current = change == "unchanged"
+    assert target.matches(record) is current
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    before = model.state.to_dict()
+    report = model.train_proof_auxiliary_heads(
+        [record], current_proof_targets={target.obligation_id: target}, expected_versions=versions,
+    )
+    assert report["eligible_count"] == report["applied_count"] == int(current)
+    assert report["skipped_current_target_count"] == int(not current)
+    if current:
+        detached_model = AdaptiveModalAutoencoder(compute_device="python")
+        detached_report = detached_model.train_proof_auxiliary_heads(
+            [record], current_proof_targets={detached.obligation_id: detached}, expected_versions=versions,
+        )
+        assert detached_report["applied_count"] == 1
+        assert report["head_update_counts"] == detached_report["head_update_counts"]
+        assert model.state.to_dict() == detached_model.state.to_dict()
+        assert model.state.applied_proof_feedback_ids == [record.record_id]
+    else:
+        assert model.state.to_dict() == before
+
+
+@pytest.mark.parametrize("change", ["wrong-id", "different-source", "wrong-type", "incomplete-proof"])
+def test_current_counterexample_target_rejects_invalid_sample_selection(samples, change):
+    from copy import deepcopy
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import ProofFeedbackError
+
+    sample = deepcopy(samples[0])
+    _, target = _counterexample_target(sample, _versions())
+    if change == "wrong-id":
+        selected = replace(sample, sample_id="different-sample-id")
+    elif change == "different-source":
+        selected = replace(samples[1], sample_id=sample.sample_id)
+    elif change == "wrong-type":
+        selected = sample.to_dict()
+    else:
+        with pytest.raises(ProofFeedbackError, match="complete legal proof selection"):
+            replace(target, current_sample=sample, expected_proof_receipt_digest="a" * 64)
+        return
+
+    with pytest.raises(ProofFeedbackError, match="current legal sample"):
+        replace(target, current_sample=selected)
+
+
+@pytest.mark.parametrize("change", ["unchanged", "earlier-sample-changed", "earlier-target-retired"])
+def test_current_counterexample_target_rechecked_after_other_target(samples, monkeypatch, change):
+    from copy import deepcopy
+    from dataclasses import replace
+
+    versions = _versions()
+    pairs = []
+    for suffix, original in enumerate(samples):
+        sample = deepcopy(original)
+        record, detached = _counterexample_target(sample, versions, obligation_id=f"counterexample-{suffix}")
+        pairs.append((record, replace(detached, current_sample=sample)))
+    pairs.sort(key=lambda pair: pair[0].record_id)
+    (first_record, first), (second_record, second) = pairs
+    targets = {first.obligation_id: first, second.obligation_id: second}
+    original_matches = ProofFeedbackTrainingTarget.matches
+    checks = []
+
+    def matches(target, record):
+        answer = original_matches(target, record)
+        assert answer
+        checks.append(target.obligation_id)
+        if target is second:
+            if change == "earlier-sample-changed":
+                first.current_sample.modal_ir.metadata["interpretation"] = "other-interpretation"
+            elif change == "earlier-target-retired":
+                del targets[first.obligation_id]
+        return answer
+
+    monkeypatch.setattr(ProofFeedbackTrainingTarget, "matches", matches)
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    report = model.train_proof_auxiliary_heads(
+        [second_record, first_record], current_proof_targets=targets, expected_versions=versions,
+    )
+    assert checks == [first.obligation_id, second.obligation_id]
+    expected = [first_record, second_record] if change == "unchanged" else [second_record]
+    assert report["eligible_count"] == report["applied_count"] == len(expected)
+    assert report["skipped_current_target_count"] == 2 - len(expected)
+    assert model.state.applied_proof_feedback_ids == [record.record_id for record in expected]

@@ -1103,7 +1103,9 @@ class ProofFeedbackTrainingTarget:
     record identity may commit an obligation before projection, but cannot
     select an update. For a positive label the caller also selects the bound
     legal proof, artifact, protocol receipt digest and full reuse context.
-    The feedback record ID is excluded from the obligation digest.
+    Negative feedback can select the exact current legal sample separately
+    from its evidence. A historical target may still carry only its original
+    sample digest. The feedback record ID is excluded from the obligation digest.
     """
 
     sample_id: str
@@ -1142,9 +1144,16 @@ class ProofFeedbackTrainingTarget:
             raise ProofFeedbackError("expected feedback record must be a canonical record ID")
         if self.legal_proof_record is None:
             if (self.expected_artifact_digest or self.expected_legal_proof_digest
-                    or self.expected_proof_receipt_digest or self.expected_proof_context is not None
-                    or self.current_sample is not None):
+                    or self.expected_proof_receipt_digest or self.expected_proof_context is not None):
                 raise ProofFeedbackError("complete legal proof selection is required")
+            sample = self.current_sample
+            if sample is not None:
+                try:
+                    sample_digest = proof_feedback_sample_digest(sample)
+                except (AttributeError, TypeError, ValueError, RecursionError) as exc:
+                    raise ProofFeedbackError("an exact current legal sample is required") from exc
+                if sample.sample_id != self.sample_id or sample_digest != self.sample_sha256:
+                    raise ProofFeedbackError("current legal sample differs from the selected sample")
             return
         from ...ir_core.claims import ClaimValidationError, FrozenMap
 
@@ -1295,14 +1304,16 @@ class ProofFeedbackTrainingTarget:
         )
 
     def selected_sample_is_current(self) -> bool:
-        """Recheck the mutable source and parsed sample after a positive match."""
-        if self.current_sample is None:
+        """Recheck the mutable source and parsed sample after a match."""
+        sample = self.current_sample
+        if sample is None:
             return False
         try:
             # Validation already read the embedding. Re-read only the bound
             # fields so a later row cannot re-enter that unrelated iterator.
-            return _sample_identity_digest(self.current_sample) == self.sample_sha256
-        except (TypeError, ValueError):
+            return (sample.normalized_text == sample.modal_ir.normalized_text
+                    and _sample_identity_digest(sample) == self.sample_sha256)
+        except (AttributeError, TypeError, ValueError, RecursionError):
             return False
 
     def selected_proof_is_current(self) -> bool:
@@ -1346,7 +1357,15 @@ class ProofFeedbackTrainingTarget:
                 or record.partition is not record.partition_policy.assign(self.sample_id)):
             return False
         if not record.positive:
-            return self.legal_proof_record is None
+            if self.legal_proof_record is not None:
+                return False
+            if self.current_sample is None:
+                return True
+            try:
+                return (self.selected_sample_is_current()
+                        and record.record_id == record.expected_record_id)
+            except (AttributeError, TypeError, ValueError, RecursionError):
+                return False
         if not self._checked_toolchain_matches(record.versions):
             return False
         try:

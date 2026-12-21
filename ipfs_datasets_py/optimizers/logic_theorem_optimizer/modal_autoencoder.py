@@ -5686,10 +5686,11 @@ class AdaptiveModalAutoencoder:
         # A later target can change an earlier sample or proof. Complete all
         # sample reads before rechecking proof integrity. Read the current
         # selection last so neither read can leave a retired target eligible.
-        # Counterexamples have no selected proof.
+        # Historical negative targets can carry a detached sample digest.
         sampled = [
             (record, target) for record, target in matched
-            if not record.positive or target.selected_sample_is_current()
+            if (not record.positive and target.current_sample is None)
+            or target.selected_sample_is_current()
         ]
         verified = [
             (record, target) for record, target in sampled
