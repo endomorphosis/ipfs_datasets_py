@@ -1,5 +1,34 @@
 # Current handoff
 
+### Replay six fictional occurrences from a second producer checkout
+
+The package-relative preparation fixture keeps the signed source history,
+reviewed admission, graph, paired intake and upstream Lean preservation
+bound to producer paths relative to the installed package and their exact
+hashes. A second checkout uses the existing owner to regenerate a local
+Lean realization from those same upstream inputs. The six ordered units,
+the source crosswalk, and the complete Lean statements agree after mapping
+the local generated namespace. The regenerated realization carries its own
+absolute producer pins and a separate digest.
+
+This fixture exercises preparation and preserves both source-occurrence
+and checked-corpus refusal controls. The original-path fixture continues
+to test absolute producer bindings. Both variants keep training and
+evaluation eligibility at zero.
+
+At `8585433793e0`, the original-path fixture also completed an installed
+Lean 4.34.1 run under the existing scheduler. The native observer joined
+all six ordered corpus rows to 13 compiled modules and 54 conditional
+obligations with empty axiom dependency reports. The archive preserves
+the explicit premises and fixture scope.
+[Checked corpus and exact replay inputs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/3f18b8a8f2b1e63aa13c22377f358e090c735e11/experiments/20261222-fictional-six-checked-corpus-7c798b99104a)
+
+Retained replay reopened the exact law, paired cache and signed source
+history from saved bytes. It refused the wrong archive digest and swapped
+occurrence identities. Separate training and held-out consumer handoffs
+returned all six checked rows under their fixture selections, with zero
+eligibility masks.
+
 ### Bind the numbered Lean type checks to their corpus entries
 
 The retained plain physical projection now uses the existing whole-project

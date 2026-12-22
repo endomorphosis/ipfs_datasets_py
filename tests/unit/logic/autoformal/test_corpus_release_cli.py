@@ -7189,21 +7189,26 @@ def test_retained_corpus_receipt_matches_source_bound_realization(source_bound_p
             release._require_retained_corpus_manifest_binding(manifest, {**receipt, key: value})
 
 
-def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, record_property):
+@pytest.mark.parametrize("portable", [False, True], ids=["local", "portable"])
+def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, record_property, portable):
     from copy import deepcopy
 
     from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_occurrence_adapter as producer_pins,
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_corpus_shared_lake as shared, legal_release_coordinator_v1 as release,
     )
     from tests.unit.logic.autoformal import test_corpus_source_bindings as source_fixture
 
+    pin_profile = producer_pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1 if portable else None
     history = tmp_path / "history"
     history.mkdir()
     seed = source_fixture._lir02_complete_case(
         history, bindings, mixed=True, six_occurrences=True,
-        fixture_namespace="physical-six-occurrence-fixture", section=73,
+        fixture_namespace="physical-six-occurrence-fixture", section=73, producer_pin_profile=pin_profile,
     )
+    if portable:
+        seed["arguments"]["producer_pin_profile"] = pin_profile
     enrolled = seed["case"]["declaration"]["units"]
     selected = [(unit["unit_id"], unit["source_version"]["record_cid"],
                  unit["occurrence"]["record_cid"]) for unit in enrolled]
@@ -7214,7 +7219,7 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
     profile = shared.REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
     packet = _source_bound_physical_context_packet(
         tmp_path, capture_archive=True, source_history_case=seed, six_occurrences=True,
-        definition_application_profile=profile,
+        definition_application_profile=profile, preservation_producer_pin_profile=pin_profile,
     )
     arguments, options = source_bound_physical_realization_inputs(packet, definition_application_profile=profile)
     assert packet["request"]["native"] is None
@@ -7238,6 +7243,23 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
     assert context["native_execution_performed"] is context["proof_verified"] is context["release_ready"] is False
 
     control = packet["control"]
+    if portable:
+        bound = options["bound_component_inputs"]["report"]
+        upstream = control["preparation"].to_dict()
+        joined, _, _, _ = _physical_join_replay_inputs(packet)
+        for pins in (
+            seed["arguments"]["binding_report"]["manifest"]["producer_pins"],
+            bound["producer_pins"], bound["norm_preparation"]["producer_pins"],
+            control["admission"]["producer_pins"], control["graph"]["producer_pins"],
+            upstream["producer_pins"], upstream["native_producer_pins"], joined["producer_pins"],
+            *(bundle["payload_intake"]["source_pins"] for bundle in joined["paired_bundles"]),
+        ):
+            assert producer_pins._producer_pin_profile(pins) == pin_profile
+        for field in ("producer_pins", "native_producer_pins"):
+            assert manifest[field] and all(Path(path).is_absolute() for path in manifest[field])
+        assert producer_pins._scope_producer_pins(
+            manifest["native_producer_pins"], pin_profile) == upstream["native_producer_pins"]
+
     realization_sha256 = shared.reviewed_preservation_corpus_sha256(realization)
     replay_inputs = {
         "request_raw": packet["raw"],
@@ -7312,7 +7334,7 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
         "bound_component_inputs_sha256": context["bound_component_inputs_sha256"],
         "realization_sha256": realization_sha256,
         "preparation_replay": {"path": str(replay_path), "bytes": len(replay_raw), "sha256": replay_sha256},
-        "preparation_only": True, "proof_status": manifest["proof_status"],
+        "preparation_only": True, "proof_status": manifest["proof_status"], "producer_pin_profile": pin_profile,
     }, sort_keys=True))
 
 
