@@ -1722,6 +1722,43 @@ opaque, skips stacked cues in the action or endpoint, and makes no claim
 that any offered interpretation is legally appropriate. In particular,
 a delay in taking effect may require a separate interpretation.
 
+### Check a generated module for the same occurrence
+
+Continue in the same directory after the comparison above. Supply one
+distinct decimal rank per record, preserving the order of the two input
+files. A zero rank is valid. A second spelling such as `00` is refused.
+Use a fresh destination for each module.
+
+```bash
+printf '7\n' > "$work/ranks"
+lake env lean --run Tools/EmitModal.lean until "$work/text" "$work/program" \
+    "$work/ranks" "$work/UntilExample.lean"
+lake env lean "$work/UntilExample.lean"
+```
+
+Inspect `IPFSLogic.USCode.UntilCases.u7`. Its `period` separates the action
+from the endpoint. The `spelling` proof reconstructs the input octets
+from those fields. The `complete`, `coding`, `count` and `enumerated`
+proofs retain the ordered readings and account for exactly the formulas
+constructed from them. The executable guards independently compare both
+UTF-8 literals, the parser result and the inverse. For this example,
+require 15 distinct empty axiom reports, including all definitions.
+
+Count candidate readings and distinct formulas separately. For example,
+`conduct.forbidden` and `conduct.requiredOmission` both require absence
+of the action throughout the interval in ideal histories. Forbidding
+one continuous positive run would allow an interrupted run that this
+requirement excludes. Preserve the two labels when replaying a review.
+
+The `interpretation` theorem relates each offered formula to the same
+meaning in TDFOL, DCEC and relational first-order logic, for arbitrary
+models, histories and instants. The inverse theorem takes a successful
+reader result as a premise. The `occurrence` theorem also checks the
+relationship between membership and the actual slice of a supplied
+source. Keep a versioned map from each rank to its source, interval
+and input digest. A rank alone establishes neither provenance nor
+which reading governs. Use shorter batches for large passages.
+
 ## Read a condition after a modal
 
 Consider “Each worker may file only if service ends.” The worker, act of filing, and end of service play different roles. A permission can require prior satisfaction of a condition. The end of service alone does not grant permission. In this example the available readings constrain permission at the point of evaluation or require the implication from filing to the condition in every ideal history. Neither asserts that filing happened.

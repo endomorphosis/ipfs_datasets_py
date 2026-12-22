@@ -248,6 +248,25 @@ consistent archive with exchanged operative entry IDs. The projections keep
 zero proof authority, training and evaluation gold masks. Independent
 statutory review and governing-edition selection remain open.
 
+## Check generated Lean for each stopping event
+
+For LIR-07, LIR-12 and LIR-23, follow the [period emission example](guides/uscode_source_coordinates.md#check-a-generated-module-for-the-same-occurrence).
+`EmitModal.lean until` validates the exact source and TU1 record before
+it emits any declarations. The installed library test exercises two
+distinct endings, refuses swapped programs and duplicate ranks, and
+checks both emitted namespaces.
+
+On the [retained House 119-102 translations](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/c971b5c3b135157c68362c120b0b232a224c6e27/releases/20261222-ipfslogic-temporal-scope-cd86bd1a/translation)
+the 349 accepted occurrences generated 32 Lean modules. The installed
+checker verified 5,235 distinct declarations with no reported axiom
+dependencies. The 4,476 reading entries include 268 pairs in 67 occurrences
+where two labels for sustained omission yield the same formula.
+Keep both labels and avoid counting them as independent formulas. Spelling, program construction, enumeration
+and denotation have proofs. The parser checks are executable guards.
+A prototype that reduced the entire parser in the kernel exceeded
+the memory cap on long inputs. No adjudication, statutory acceptance
+or model reward follows from the result.
+
 ## Distinguish the stopping event from the act
 
 For LIR-07, LIR-12 and LIR-23, the Lean `TrailingCondition.Until`

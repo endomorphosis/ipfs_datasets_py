@@ -4793,6 +4793,117 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
     assert len(verified) == len(set(verified)) >= 6063
+    _exercise_until_emitter(executable, run)
+
+
+_PERIOD_DECLARATIONS = (
+    "wordsIn", "program", "period", "choices", "formulas", "count", "enumerated",
+    "spelling", "coding", "bound", "complete", "roundTrip", "references", "occurrence", "interpretation",
+)
+
+
+def test_temporal_emitter_audits_every_generated_declaration():
+    import re
+
+    path = Path(gate.__file__).parent / "lean" / "Tools" / "EmitModal.lean"
+    client = path.read_text(encoding="utf-8")
+    assert 'args.head? == some "until"' in client
+    start = client.index("\nnamespace UntilCases\n")
+    body = client[start:client.index("\nend UntilCases\n", start)]
+    generated = re.findall(r'^\s*"(?:def|theorem) (\w+)\b', body, re.MULTILINE)
+    names = re.findall(r'"(\w+)"', body.split("let audit := [", 1)[1].split("]", 1)[0])
+    assert tuple(names) == _PERIOD_DECLARATIONS
+    assert sorted(generated) == sorted(names) == sorted(set(names))
+    assert "theorem spelling : render period = wordsIn := rfl" in body
+    assert "#guard check wordsIn program == some period" in body
+    assert "#guard inverse program == some wordsIn" in body
+    assert not re.search(r"\b(?:sorry|admit|axiom|native_decide)\b", body)
+
+
+def _exercise_until_emitter(executable, run):
+    """Check the current client, altered inputs, emitted code and every printed name."""
+    import re
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_lake as corpus
+
+    source = "ProofAudit.lean"
+    client = Path(gate.__file__).parent / "lean" / "Tools" / "EmitModal.lean"
+    emitter = client.read_bytes()
+    files = gate.lean_logic_sources()
+    base = {k: files[k] for k in ("lakefile.toml", "lean-toolchain", "Tests/Objects.lean")}
+
+    def collect(text):
+        for module in re.findall(r"^import (IPFSLogic[.\w]+)$", text, re.MULTILINE):
+            key = module.replace(".", "/") + ".lean"
+            if key not in base:
+                base[key] = files[key]
+                collect(files[key])
+
+    collect(emitter.decode() + "\nimport IPFSLogic.USCode.ConditionIndex\n")
+    names = [k[:-5].replace("/", ".") for k in base if k.startswith("IPFSLogic/")]
+    assert 0 < len(names) <= _OBJECT_PREFIX
+    base["IPFSLogic.lean"] = "".join("import " + n + "\n" for n in names)
+
+    def check(inputs, packed=None, extra=()):
+        outputs = (*inputs, *_OBJECT_PARTS, *extra)
+        assert len(outputs) <= gate.MAX_ROWS + 2
+        req = _library_audit_request(executable, inputs)
+        mode = "pack" if packed is None else "join"
+        req = replace(req, argv=(*req.argv, mode), stdin=packed, output_paths=outputs,
+                      limits=replace(req.limits, max_output_files=len(outputs)))
+        result = run(req)
+        assert result.ok and not result.stderr, (result.stdout, result.stderr)
+        assert "warning:" not in result.stdout and "error:" not in result.stdout
+        assert files == gate.lean_logic_sources() and emitter == client.read_bytes()
+        observed = dict(result.output_files)
+        assert set(observed) == set(outputs)
+        for key, value in inputs.items():
+            assert observed[key] == (value if isinstance(value, bytes) else value.encode())
+        parts = b"".join(observed[k] for k in _OBJECT_PARTS)
+        if packed is None:
+            assert parts and result.stdout == f"packed {len(names)} modules into {len(parts)} bytes\n"
+        else:
+            assert parts == packed
+        for i, k in enumerate(_OBJECT_PARTS):
+            assert observed[k] == parts[i * _AUDIT_OUTPUT_BYTES:(i + 1) * _AUDIT_OUTPUT_BYTES]
+        return parts, result
+
+    packed, _ = check(base)
+    # Both programs are well formed. The source determines which one matches.
+    controls = r"""
+private def mustFail (args : List String) (message : String) : IO Unit := do
+  let failed ← try
+    main args
+    pure false
+  catch ex =>
+    if ex.toString != message then throw ex
+    pure true
+  unless failed do throw (IO.userError "unexpected successful emission")
+
+#eval show IO Unit from do
+  let f := fun s => (TrailingCondition.Until.parse (w s)).map TrailingCondition.Until.write
+  let some a := f "The clerk may retain a copy until the board acts." | throw (IO.userError "first")
+  let some b := f "The clerk may retain a copy until the board meets." | throw (IO.userError "second")
+  let text := fun (t : Text) => String.fromUTF8! ⟨(t.map Nat.toUInt8).toArray⟩
+  IO.FS.writeFile "programs" (text a ++ "\x00" ++ text b)
+  IO.FS.writeFile "swapped" (text b ++ "\x00" ++ text a)
+  mustFail ["until","sentences","swapped","keys","Result.lean"] "until source or program"
+  mustFail ["until","sentences","programs","duplicates","Result.lean"] "duplicate or invalid rank"
+  main ["until","sentences","programs","keys","Result.lean"]
+"""
+    sentences = b"The clerk may retain a copy until the board acts.\0The clerk may retain a copy until the board meets."
+    request = {**base, source: emitter + controls.encode(), "sentences": sentences, "keys": "7\n2\n", "duplicates": "7\n7\n"}
+    _, generated = check(request, packed, ("programs", "swapped", "Result.lean"))
+    assert generated.stdout.strip() == "complete"
+    terms = generated.output_files["programs"].split(b"\0")
+    assert len(set(terms)) == len(terms) == 2
+    assert generated.output_files["swapped"] == b"\0".join(reversed(terms))
+    program = generated.output_files["Result.lean"]
+    goals = [f"IPFSLogic.USCode.UntilCases.u{i}.{n}" for i in [7, 2] for n in _PERIOD_DECLARATIONS]
+    assert [s[14:] for s in program.decode().splitlines() if s.startswith("#print axioms ")] == goals
+    _, result = check({**base, source: program}, packed)
+    observed, problems, clean = corpus._empty_axiom_observations(
+        result.stdout, result.stderr, goals, source_overrides=dict.fromkeys(goals, source))
+    assert clean and not problems and set(observed) == set(goals), (problems, result.stdout)
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():

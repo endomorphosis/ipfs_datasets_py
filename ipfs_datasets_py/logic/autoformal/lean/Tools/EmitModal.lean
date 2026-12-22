@@ -356,13 +356,116 @@ def build (training : Bool) (path dest : String) : IO Unit := do
   IO.println s!"checked grammar {rows.length} training={training}"
 
 end ConditionalExercise
+
+namespace UntilCases
+open TrailingCondition.Until
+
+def root := "IPFSLogic.USCode.UntilCases"
+def start := String.intercalate "\n" [
+  "import IPFSLogic.USCode.ConditionIndex", "",
+  "set_option autoImplicit false", "set_option maxRecDepth 8192",
+  "set_option maxHeartbeats 800000", "namespace " ++ root,
+  "open Surface TrailingCondition.Until", ""]
+
+private def choiceName (r : Reading) : String :=
+  let stop := match r.interval.reach with
+    | .required => ".required"
+    | .optional => ".optional"
+  let edge := match r.interval.edge with
+    | .before => ".before"
+    | .through => ".through"
+  let scope := match r.scope with
+    | .rule k => ".rule " ++ senseName k
+    | .conduct k => ".conduct " ++ senseName k
+    | .availability => ".availability"
+  "⟨⟨" ++ stop ++ "," ++ edge ++ "⟩," ++ scope ++ "⟩"
+
+/- Reduce the printed values to literal octets before elaborating proofs.
+   Definitional equality then compares the source against the fields directly.
+   The two UTF-8 strings remain separate executable cross-checks. -/
+private def packetIn (r : Packet) : String :=
+  let parts := [toString r.preceding, toString r.condition, binderName r.binder,
+    toString r.actor, opName r.op, toString r.negative, toString r.interrupted, toString r.payload]
+  "⟨" ++ String.intercalate ", " parts ++ "⟩"
+
+private def encoding (t : Text) : IO String := do
+  let parts := t.splitOn 9
+  unless parts.length == 13 && List.intercalate [9] parts == t do
+    throw (IO.userError "until fields")
+  let front := ["w \"TU1\"", "words (choices.map label)"] ++ ((parts.drop 2).take 2).map toString
+  let flat := "List.intercalate [9] [" ++ String.intercalate ", " ((parts.drop 4).map toString) ++ "]"
+  return "List.intercalate [9] [" ++ String.intercalate ", " (front ++ [flat]) ++ "]"
+
+/-- The emitted file binds both literals, the full printed structure and every
+    alternative. Rank distinguishes repeated wording. Neither a source anchor
+    nor a legal interpretation is inferred from that rank. -/
+def declarations (name : String) (s t : Text) : IO (String × List String) := do
+  let some p := check s t | throw (IO.userError "until source or program")
+  unless read t == some p && TrailingCondition.Until.inverse t == some s do throw (IO.userError "until inverse")
+  let record := "⟨" ++ packetIn p.stem ++ ", " ++ toString p.comma ++ ", " ++
+    toString p.endpoint ++ "⟩"
+  let full := String.intercalate ", " ((readings p).map choiceName)
+  let wire ← encoding t
+  let body := String.intercalate "\n" [
+    "", "namespace " ++ name,
+    "def period : Period := " ++ record,
+    "def choices : List Reading := [" ++ full ++ "]",
+    "def wordsIn : Text := " ++ toString s,
+    "def program : Text := " ++ wire,
+    "#guard wordsIn == " ++ (← quoted s),
+    "#guard program == " ++ (← quoted t),
+    "#guard check wordsIn program == some period",
+    "#guard inverse program == some wordsIn",
+    "def formulas : List (TDFOL.Sentence signature) := choices.map (statement period)",
+    "theorem complete : readings period = choices := by decide +kernel",
+    "theorem count : formulas.length = " ++ toString (readings p).length ++ " := rfl",
+    "theorem enumerated (f : TDFOL.Sentence signature) :",
+    "    f ∈ formulas ↔ ∃ v, v ∈ readings period ∧ statement period v = f := by",
+    "  rw [complete]",
+    "  exact ReadingIndex.map_image",
+    "theorem spelling : render period = wordsIn := rfl",
+    "theorem coding : write period = program := by",
+    "  unfold write",
+    "  rw [complete]",
+    "  rfl",
+    "theorem bound : check wordsIn program = some period ↔ read program = some period :=",
+    "  ⟨fun h => (exactReturn h).2.1, fun h => check_iff.mpr ⟨spelling ▸ (fromCode h).1,coding⟩⟩",
+    "theorem roundTrip (h : read program = some period) : inverse program = some wordsIn ∧ read program = some period ∧",
+    "    Modal.forward wordsIn = some period.original ∧",
+    "    Modal.forward (Modal.render period.stem) = some period.stem := exactReturn (bound.mpr h)",
+    "theorem references (ok : read program = some period) : ∀ a ∈ sites period, atSite period a :=",
+    "  fun _ h => printed (check_iff.mp (bound.mpr ok)).1 h",
+    "theorem occurrence (ok : read program = some period) (d : StatuteIndex.Source) (p : Passage.Place) (v : Reading) :",
+    "    ⟨p,⟨period,v⟩⟩ ∈ book d p wordsIn program ↔",
+    "      StatuteIndex.Contains d p wordsIn ∧ v ∈ choices :=",
+    "  ⟨fun h => ⟨(recorded.mp h).1, complete ▸ (recorded.mp h).2.2.2⟩,",
+    "    fun h => recorded.mpr ⟨h.1,rfl,bound.mpr ok,complete.symm ▸ h.2⟩⟩",
+    "theorem interpretation {W : Type} (e : Evaluation W) (v : Reading)",
+    "    (member : v ∈ choices) (x : W) (n : Nat) :",
+    "    statement period v ∈ formulas ∧",
+    "    (TDFOL.holds (model e) TDFOL.empty (statement period v) x n ↔ meaning e period v x n) ∧",
+    "    (DCEC.denotes (TDFOL.extensionForProof (model e)) TDFOL.empty",
+    "      (DCEC.embed (statement period v)) x n ↔ meaning e period v x n) ∧",
+    "    (RelationalFO.holds (RelationalFO.reduct (TDFOL.extensionForProof (model e))) TDFOL.empty",
+    "      (RelationalFO.unit x) (RelationalFO.unit n) (RelationalFO.sentence (statement period v)) ↔",
+    "      meaning e period v x n) :=",
+    "  ⟨ReadingIndex.map_image.mpr ⟨v,member,rfl⟩, toSorted e period v x n,",
+    "    embeddedSemantics e period v x n, sortedSemantics e period v x n⟩",
+    "end " ++ name, ""]
+  let audit := ["wordsIn","program","period","choices","formulas","count","enumerated","spelling","coding","bound","complete","roundTrip",
+    "references","occurrence","interpretation"]
+  return (body,audit.map (fun k => name ++ "." ++ k))
+
+end UntilCases
+
 def main (args : List String) : IO Unit := do
   if let [kind,path,dest] := args then
     if kind == "condition-exercises" || kind == "condition-attempts" then
       return ← ConditionalExercise.build (kind == "condition-exercises") path dest
   let cited := args.length == 5 && args.head? == some "cited-conditions"
+  let timed := args.length == 5 && args.head? == some "until"
   let guards := cited || (args.length == 5 && args.head? == some "conditions")
-  let [src, terms, order, dest] := (if guards then args.drop 1 else args) |
+  let [src, terms, order, dest] := (if guards || timed then args.drop 1 else args) |
     throw (IO.userError "sentences terms ranks output")
   let sentences ← readRows src
   let codes ← readRows terms
@@ -370,17 +473,21 @@ def main (args : List String) : IO Unit := do
   unless !keys.isEmpty && keys.length == sentences.length && keys.length == codes.length do
     throw (IO.userError "count")
   let mut seen : List Nat := []
-  let prefixName := if guards then conditionNS else ns
+  let prefixName := if timed then UntilCases.root else if guards then conditionNS else ns
   let extra := if cited then "import IPFSLogic.USCode.CitedCondition\n" else ""
-  let mut blocks := #[extra ++ (if guards then conditionHeader else header)]
+  let introText := if guards then conditionHeader else header
+  let mut blocks := #[if timed then UntilCases.start else extra ++ introText]
   let mut audit := #["\nend " ++ prefixName ++ "\n\n"]
   for k in keys, s in sentences, t in codes do
     let some n := k.toNat? | throw (IO.userError "rank")
     if k != toString n || seen.contains n then throw (IO.userError "duplicate or invalid rank")
     seen := n :: seen
-    let (decl,names) ← if guards then conditional ("c" ++ k) s t cited else one ("m" ++ k) s t
+    let (decl,names) ← if timed then UntilCases.declarations ("u" ++ k) s t
+      else if guards then conditional ("c" ++ k) s t cited else one ("m" ++ k) s t
     blocks := blocks.push decl
     for name in names do
       audit := audit.push ("#print axioms " ++ prefixName ++ "." ++ name ++ "\n")
-  IO.FS.writeFile dest (String.join blocks.toList ++ String.join audit.toList)
+  let output := String.join blocks.toList ++ String.join audit.toList
+  if timed then IO.FS.withFile dest .writeNew fun f => f.putStr output
+  else IO.FS.writeFile dest output
   IO.println "complete"
