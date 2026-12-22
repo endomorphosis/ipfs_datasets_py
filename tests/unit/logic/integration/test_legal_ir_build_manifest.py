@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -236,6 +237,48 @@ def test_manifest_round_trips_and_replay_command_verifies_output(tmp_path) -> No
             path,
             expected_output_digest="0" * 64,
         )
+
+
+@pytest.mark.parametrize("outputs", (None, {"compiled": {"content": "example"}}))
+def test_output_descriptors_must_match_build_digest(tmp_path, outputs):
+    manifest = build_legal_ir_build_manifest(
+        sources={"doc": {"text": SOURCE_TEXT}},
+        compiler_commit="abcdef0123456789",
+        pass_run=_pass_run(),
+        outputs=outputs,
+    )
+    path = tmp_path / "manifest.json"
+    save_legal_ir_build_manifest(manifest, path)
+    assert verify_legal_ir_build_manifest(path, expected_output_digest=manifest.output_digest).valid
+
+    entry = replace(manifest.output_digests[0], path="unexpected.json")
+    inconsistent = replace(manifest, output_digests=(entry,))
+    assert not validate_legal_ir_build_manifest(inconsistent).valid
+
+
+@pytest.mark.parametrize("output_form", ("no-pass", "implicit", "explicit"))
+def test_archived_output_bindings_keep_original_wire_format(tmp_path, output_form):
+    current = build_legal_ir_build_manifest(
+        sources={"doc": {"text": SOURCE_TEXT}},
+        compiler_commit="abcdef0123456789",
+        pass_run=None if output_form == "no-pass" else _pass_run(),
+        outputs=None if output_form == "implicit" else {"compiled": {"content": "example"}},
+    )
+    archived = replace(current, metadata={})
+    path = tmp_path / "archived-manifest.json"
+    save_legal_ir_build_manifest(archived, path)
+    loaded = load_legal_ir_build_manifest(path)
+    assert loaded.to_dict() == archived.to_dict()
+    assert current.build_id == archived.build_id
+
+    if output_form == "explicit":
+        diagnostics = loaded.validate().diagnostics
+        assert [item.code for item in diagnostics] == ["output_digest_unverifiable"]
+        assert not diagnostics[0].error
+        with pytest.raises(LegalIRBuildManifestError, match="output_digest_unverifiable"):
+            verify_legal_ir_build_manifest(path, expected_output_digest=current.output_digest)
+    else:
+        assert verify_legal_ir_build_manifest(path, expected_output_digest=current.output_digest).valid
 
 
 @pytest.mark.parametrize(("changed", "diagnostic"), (

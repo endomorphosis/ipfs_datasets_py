@@ -727,7 +727,11 @@ def validate_legal_ir_proof_carrying_artifact(
 
     diagnostics: list[LegalIRProofArtifactDiagnostic] = list(value.diagnostics)
     diagnostics.extend(_validate_artifact_envelope(value, active_policy))
-    diagnostics.extend(_validate_build_manifest(value, active_policy))
+    diagnostics.extend(_validate_build_manifest(
+        value,
+        active_policy,
+        consumer_supplied_manifest_pin=bool(expected_build_manifest_sha256 or policy is not None),
+    ))
     diagnostics.extend(_validate_source_map(value, active_policy))
     diagnostics.extend(_validate_component_schemas(value, active_policy))
     diagnostics.extend(_validate_cross_references(value, active_policy))
@@ -864,6 +868,8 @@ def _validate_artifact_envelope(
 def _validate_build_manifest(
     value: LegalIRProofCarryingArtifact,
     policy: LegalIRProofVerificationPolicy,
+    *,
+    consumer_supplied_manifest_pin: bool,
 ) -> tuple[LegalIRProofArtifactDiagnostic, ...]:
     diagnostics: list[LegalIRProofArtifactDiagnostic] = []
     manifest = value.build_manifest
@@ -892,6 +898,7 @@ def _validate_build_manifest(
             )
         )
     expected = policy.expected_build_manifest_sha256
+    independently_pinned = consumer_supplied_manifest_pin and expected == computed_manifest_sha
     if expected and expected != computed_manifest_sha:
         diagnostics.append(
             _diagnostic(
@@ -922,10 +929,17 @@ def _validate_build_manifest(
                 metadata={"compiler_commit": manifest.compiler_commit},
             )
         )
-    if policy.require_valid_build_manifest:
-        build_validation = validate_legal_ir_build_manifest(manifest)
+    if policy.require_valid_build_manifest or policy.require_build_output_binding:
+        build_validation = validate_legal_ir_build_manifest(
+            manifest,
+            require_output_digest=policy.require_build_output_binding and not independently_pinned,
+        )
         for diagnostic in build_validation.diagnostics:
-            if diagnostic.error:
+            if diagnostic.error and (
+                policy.require_valid_build_manifest
+                or diagnostic.field_path == "output_digest"
+                or diagnostic.code == "pass_final_digest_invalid"
+            ):
                 diagnostics.append(
                     _diagnostic(
                         "invalid_build_manifest",
@@ -937,6 +951,7 @@ def _validate_build_manifest(
     if policy.require_build_output_binding and not _manifest_binds_output(
         manifest,
         value.legal_ir_output_sha256,
+        allow_legacy_metadata=independently_pinned,
     ):
         diagnostics.append(
             _diagnostic(
@@ -1810,7 +1825,9 @@ def _failure_reasons(
     return tuple(_unique(reasons))
 
 
-def _manifest_binds_output(manifest: LegalIRBuildManifest, output_sha256: str) -> bool:
+def _manifest_binds_output(
+    manifest: LegalIRBuildManifest, output_sha256: str, *, allow_legacy_metadata: bool,
+) -> bool:
     # The named output takes precedence over historical summary digests.
     # Conflicting entries for that output cannot establish its identity.
     legal_ir_digests = {
@@ -1827,8 +1844,8 @@ def _manifest_binds_output(manifest: LegalIRBuildManifest, output_sha256: str) -
             return True
         if str(digest.metadata.get("legal_ir_output_sha256") or "") == output_sha256:
             return True
-    metadata = _mapping(manifest.metadata)
-    return output_sha256 in {
+    metadata = manifest.metadata
+    return allow_legacy_metadata and output_sha256 in {
         str(metadata.get("legal_ir_output_sha256") or ""),
         str(metadata.get("output_sha256") or ""),
     }

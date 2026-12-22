@@ -170,7 +170,12 @@ def _guidance(
     )
 
 
-def _manifest(output_sha256: str, *additional_outputs: LegalIRBuildDigest):
+def _manifest(
+    output_sha256: str,
+    *additional_outputs: LegalIRBuildDigest,
+    output_artifact_id: str = "legal-ir-outputs",
+    pass_run=None,
+):
     return build_legal_ir_build_manifest(
         sources={
             "doc-proof-carrying": {
@@ -180,6 +185,7 @@ def _manifest(output_sha256: str, *additional_outputs: LegalIRBuildDigest):
             }
         },
         compiler_commit="compiler-commit-proof-carrying",
+        pass_run=pass_run,
         passes=(
             LegalIRPassSpec(
                 pass_id="legal_ir.test_emit",
@@ -193,7 +199,7 @@ def _manifest(output_sha256: str, *additional_outputs: LegalIRBuildDigest):
         proof_tools={"lean": {"tool": "lean", "version": "4.12.0"}, "z3": "4.13.3"},
         outputs=(
             LegalIRBuildDigest(
-                artifact_id="legal-ir-outputs",
+                artifact_id=output_artifact_id,
                 sha256=output_sha256,
                 role="output",
                 schema_version=LEGAL_IR_PROOF_CARRYING_ARTIFACT_SCHEMA_VERSION,
@@ -345,6 +351,7 @@ def _manifest_with_source_map(artifact):
         ("exact", True),
         ("legacy-metadata", True),
         ("conflicting-metadata", False),
+        ("metadata-only", False),
         ("unrelated-matching-output", False),
         ("conflicting-named-outputs", False),
     ],
@@ -360,14 +367,15 @@ def test_proof_consumer_requires_explicit_legal_ir_output_binding(consumer, evid
             role="output",
             sha256=expected,
         ),)
-    manifest = _manifest(expected if evidence in {"exact", "legacy-metadata"} else other, *extra)
-    if evidence == "legacy-metadata":
-        # Older manifest writers give the output a project-specific name.
-        manifest = replace(manifest, output_digests=(replace(
-            manifest.output_digests[0], artifact_id="legacy-output",
-        ),))
-    elif evidence == "conflicting-metadata":
-        manifest = replace(manifest, metadata={"legal_ir_output_sha256": expected})
+    manifest = _manifest(
+        expected if evidence in {"exact", "legacy-metadata"} else other,
+        *extra,
+        output_artifact_id=(
+            "legacy-output" if evidence in {"legacy-metadata", "metadata-only"} else "legal-ir-outputs"
+        ),
+    )
+    if evidence in {"conflicting-metadata", "metadata-only"}:
+        manifest = replace(manifest, metadata={**manifest.metadata, "legal_ir_output_sha256": expected})
     artifact = replace(
         original,
         build_manifest=manifest,
@@ -392,6 +400,32 @@ def test_proof_consumer_requires_explicit_legal_ir_output_binding(consumer, evid
         assert {item["code"] for item in result["diagnostics"]} == {
             "build_manifest_output_binding_missing",
         }
+
+
+def test_archived_build_outputs_require_a_consumer_manifest_pin():
+    original = _artifact()
+    manifest = _manifest(
+        original.legal_ir_output_sha256,
+        pass_run={"final_digest": _stable_hash("final pass state")},
+    )
+    archived = replace(manifest, metadata={})
+    pin = archived.manifest_sha256()
+    artifact = replace(
+        original,
+        build_manifest=archived,
+        build_manifest_sha256="",
+        verification_policy=replace(original.verification_policy, expected_build_manifest_sha256=pin),
+        package_sha256="",
+    )
+    result = validate_legal_ir_proof_carrying_artifact(artifact)
+    assert not result.valid
+    assert {item.code for item in result.diagnostics} == {"invalid_build_manifest"}
+    assert validate_legal_ir_proof_carrying_artifact(
+        artifact, expected_build_manifest_sha256=pin,
+    ).valid
+    assert validate_legal_ir_proof_carrying_artifact(
+        artifact, policy=artifact.verification_policy,
+    ).valid
 
 
 @pytest.mark.parametrize("change", ["unchanged", "document-text", "span-range"])

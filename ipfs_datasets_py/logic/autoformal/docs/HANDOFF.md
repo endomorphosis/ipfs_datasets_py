@@ -1,5 +1,19 @@
 # Current handoff
 
+### Build manifest output verification
+
+New LegalIR build manifests retain the final pass digest needed to verify
+their exact output descriptors. The build ID and output digest formulas are
+unchanged. Existing manifests preserve their serialized form. Archived output
+descriptors can be verified when their original aggregate can be recomputed.
+When explicit archived outputs lack the required pass digest, proof-artifact
+verification requires a matching manifest digest supplied by the consumer.
+
+Local qualification passed 311 unique tests across build manifests, proof
+artifacts, compiler API, interchange and pass-manager replay. The two new
+descriptor consistency controls failed against the published preimage before
+passing with the correction. Qualification covers software fixtures.
+
 ### LIR-20 and LIR-22 · Reuse verified evidence during worker guards
 
 The aggregate TRAIN guard still reads current inputs and binding receipts on

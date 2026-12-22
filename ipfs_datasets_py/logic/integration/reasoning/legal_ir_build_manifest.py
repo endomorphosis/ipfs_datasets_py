@@ -41,6 +41,7 @@ DEFAULT_LEGAL_IR_BUILD_MANIFEST_PATH: Final = "legal-ir-build-manifest.json"
 LEGAL_IR_BUILD_REPLAY_MODULE: Final = (
     "ipfs_datasets_py.logic.integration.reasoning.legal_ir_build_manifest"
 )
+_OUTPUT_PASS_FINAL_DIGEST_KEY: Final = "build_output_pass_final_digest"
 
 
 class LegalIRBuildManifestError(ValueError):
@@ -376,6 +377,26 @@ def _build_identifier(
     return f"legal-ir-build-{digest[:16]}"
 
 
+def _build_output_digest(
+    outputs: Sequence[LegalIRBuildDigest], pass_final_digest: str,
+) -> str:
+    return _stable_hash(
+        {
+            "output_digests": [item.to_dict() for item in outputs],
+            "pass_final_digest": pass_final_digest,
+        }
+    )
+
+
+def _pass_output_digest(pass_final_digest: str) -> LegalIRBuildDigest:
+    return LegalIRBuildDigest(
+        artifact_id="legal-ir-pass-output-state",
+        role="output",
+        sha256=pass_final_digest,
+        metadata={"source": "pass_run.final_digest"},
+    )
+
+
 def build_legal_ir_build_manifest(
     *,
     sources: Mapping[str, Any] | Sequence[Any],
@@ -402,14 +423,7 @@ def build_legal_ir_build_manifest(
     pass_final_digest = str(pass_run_payload.get("final_digest") or "")
     pass_replay_digest = str(pass_run_payload.get("replay_digest") or "")
     if not output_digests and pass_final_digest:
-        output_digests = (
-            LegalIRBuildDigest(
-                artifact_id="legal-ir-pass-output-state",
-                role="output",
-                sha256=pass_final_digest,
-                metadata={"source": "pass_run.final_digest"},
-            ),
-        )
+        output_digests = (_pass_output_digest(pass_final_digest),)
 
     pass_graph = _pass_graph(passes)
     schema_versions = _schema_versions(
@@ -431,12 +445,7 @@ def build_legal_ir_build_manifest(
         runtime_configuration=normalized_runtime,
         pass_graph_sha256=pass_graph.get("pass_graph_sha256"),
     )
-    output_digest = _stable_hash(
-        {
-            "output_digests": [item.to_dict() for item in output_digests],
-            "pass_final_digest": pass_final_digest,
-        }
-    )
+    output_digest = _build_output_digest(output_digests, pass_final_digest)
     build_id = _build_identifier(
         compiler_commit=commit,
         input_digest=input_digest,
@@ -464,7 +473,7 @@ def build_legal_ir_build_manifest(
         pass_replay_digest=pass_replay_digest,
         deterministic_replay_command=replay_argv,
         replay_command=" ".join(replay_argv),
-        metadata=dict(metadata or {}),
+        metadata={**(metadata or {}), _OUTPUT_PASS_FINAL_DIGEST_KEY: pass_final_digest},
     )
     validation = manifest.validate()
     if not validation.valid:
@@ -507,8 +516,10 @@ def legal_ir_build_manifest(
 
 def validate_legal_ir_build_manifest(
     manifest: LegalIRBuildManifest | Mapping[str, Any],
+    *,
+    require_output_digest: bool = False,
 ) -> LegalIRBuildManifestValidationResult:
-    """Validate that a manifest has the fields required for deterministic replay."""
+    """Validate a manifest, optionally requiring a reproducible output digest."""
 
     value = (
         manifest
@@ -623,6 +634,10 @@ def validate_legal_ir_build_manifest(
                 "output_digest",
             )
         )
+    else:
+        output_error = _validate_build_output_digest(value, required=require_output_digest)
+        if output_error is not None:
+            diagnostics.append(output_error)
     pass_replay_digest_valid = not value.pass_replay_digest or _SHA256_HEX(value.pass_replay_digest)
     if not pass_replay_digest_valid:
         diagnostics.append(
@@ -677,12 +692,53 @@ def validate_legal_ir_build_manifest(
     )
 
 
+def _validate_build_output_digest(
+    manifest: LegalIRBuildManifest, *, required: bool,
+) -> LegalIRBuildDiagnostic | None:
+    outputs = manifest.output_digests
+    if _OUTPUT_PASS_FINAL_DIGEST_KEY in manifest.metadata:
+        final = manifest.metadata[_OUTPUT_PASS_FINAL_DIGEST_KEY]
+        if not isinstance(final, str) or (final and not _normalize_sha256(final)):
+            return _diagnostic(
+                "pass_final_digest_invalid",
+                "Pass final digest must be empty or contain a SHA-256 digest.",
+                f"metadata.{_OUTPUT_PASS_FINAL_DIGEST_KEY}",
+            )
+        if _build_output_digest(outputs, final) == manifest.output_digest:
+            return None
+    else:
+        # Older manifests omitted the final pass digest. The original
+        # aggregate can still verify the empty and implicit output forms.
+        if _build_output_digest(outputs, "") == manifest.output_digest:
+            return None
+        if len(outputs) == 1 and outputs[0] == _pass_output_digest(outputs[0].sha256):
+            if _build_output_digest(outputs, outputs[0].sha256) == manifest.output_digest:
+                return None
+        if outputs:
+            return _diagnostic(
+                "output_digest_unverifiable",
+                "The archived manifest lacks the final pass digest needed to verify its outputs.",
+                "output_digest",
+                severity=(
+                    LegalIRBuildDiagnosticSeverity.ERROR.value
+                    if required else LegalIRBuildDiagnosticSeverity.WARNING.value
+                ),
+            )
+    return _diagnostic(
+        "output_digest_mismatch",
+        "Build output digest differs from the recorded output bindings.",
+        "output_digest",
+    )
+
+
 def assert_legal_ir_build_manifest_valid(
     manifest: LegalIRBuildManifest | Mapping[str, Any],
+    *,
+    require_output_digest: bool = False,
 ) -> LegalIRBuildManifestValidationResult:
     """Validate a build manifest and raise on error diagnostics."""
 
-    result = validate_legal_ir_build_manifest(manifest)
+    result = validate_legal_ir_build_manifest(manifest, require_output_digest=require_output_digest)
     if not result.valid:
         raise LegalIRBuildManifestError(_format_diagnostics(result.diagnostics))
     return result
@@ -774,9 +830,10 @@ def verify_legal_ir_build_manifest(
     *,
     expected_output_digest: str = "",
 ) -> LegalIRBuildManifestValidationResult:
-    """Load and validate a manifest, checking the expected output digest if given."""
+    """Verify the persisted output bindings and compare any expected output digest."""
 
-    manifest = load_legal_ir_build_manifest(path, validate=True)
+    manifest = load_legal_ir_build_manifest(path, validate=False)
+    result = assert_legal_ir_build_manifest_valid(manifest, require_output_digest=True)
     if expected_output_digest:
         expected = _normalize_sha256(expected_output_digest)
         if manifest.output_digest != expected:
@@ -786,7 +843,7 @@ def verify_legal_ir_build_manifest(
                     f"expected {expected}, got {manifest.output_digest}"
                 )
             )
-    return manifest.validate()
+    return result
 
 
 def _artifact_digests(
