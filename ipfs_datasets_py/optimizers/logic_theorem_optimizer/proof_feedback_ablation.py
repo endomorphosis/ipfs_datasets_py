@@ -1270,19 +1270,26 @@ def _has_measured_empty_family(results: Sequence[ProofFeedbackAblationArmResult]
     return False
 
 
-def _matching_family_sample_counts(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
-    # Historical observations may omit the count in both arms.
+def _matching_family_sample_counts(
+    before: Mapping[str, Any], after: Mapping[str, Any], *, check_declared_artifacts: bool = False,
+) -> bool:
     left, right = before.get("sample_count"), after.get("sample_count")
-    if type(left) is int and type(right) is int and left == right == 0:
+    unreported_samples = left is None and right is None
+    zero_samples = type(left) is int and type(right) is int and left == right == 0
+    # Historical summaries may omit both sample counts. For update admission,
+    # any explicit artifact counts still supply evidence about support.
+    if zero_samples or (
+        check_declared_artifacts and unreported_samples and ("artifact_count" in before or "artifact_count" in after)
+    ):
         left, right = before.get("artifact_count"), after.get("artifact_count")
         return type(left) is int and type(right) is int and left == right and left > 0
-    return (left is None and right is None) or (type(left) is int and type(right) is int and left == right)
+    return unreported_samples or (type(left) is int and type(right) is int and left == right)
 
 
 def _retained_safety_family_guard_reasons(
     results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
 ) -> tuple[str, ...]:
-    """Require comparable source-copy, validity and reconstruction in retained families."""
+    """Match retained safety measurements across the candidate and controls."""
     checks = (
         ("source_copy_penalty", _SOURCE_COPY_FAMILY_SUPPORT_MISMATCH, "source_copy_guardrail_regression"),
         ("symbolic_validity_success_rate", _SYMBOLIC_VALIDITY_FAMILY_SUPPORT_MISMATCH,
@@ -1297,17 +1304,19 @@ def _retained_safety_family_guard_reasons(
 
     reasons = {}
     baselines = {row.repeat_index: row.view_family_metrics for row in results if row.arm == NO_FEEDBACK_ARM}
-    for candidate in results:
-        if candidate.arm != candidate_arm:
+    for outcome in results:
+        if outcome.arm == NO_FEEDBACK_ARM:
             continue
-        for family, before in baselines[candidate.repeat_index].items():
-            after = candidate.view_family_metrics.get(family, {})
+        for family, before in baselines[outcome.repeat_index].items():
+            after = outcome.view_family_metrics.get(family, {})
             for metric, support_mismatch, regression in checks:
                 if not measured(before, metric):
                     continue
-                if not measured(after, metric) or not _matching_family_sample_counts(before, after):
+                if not measured(after, metric) or not _matching_family_sample_counts(
+                    before, after, check_declared_artifacts=True,
+                ):
                     reasons[support_mismatch] = None
-                elif _metric_improvement(before, after, metric) < -tolerance:
+                elif outcome.arm == candidate_arm and _metric_improvement(before, after, metric) < -tolerance:
                     reasons[regression] = None
     return tuple(reasons)
 
@@ -1316,7 +1325,7 @@ def _compiler_ir_family_guard_reasons(
     results: Sequence[ProofFeedbackAblationArmResult], candidate_arm: str, tolerance: float,
     *, compare_sample_counts: bool, require_retained_observations: bool,
 ) -> tuple[str, ...]:
-    """Compare observed compiler loss within each repeat and held-out family."""
+    """Match compiler support and check candidate loss for each retained family."""
     baselines = {row.repeat_index: row.view_family_metrics for row in results if row.arm == NO_FEEDBACK_ARM}
     metric = _FAMILY_COMPILER_LOSS
 
@@ -1327,13 +1336,16 @@ def _compiler_ir_family_guard_reasons(
         )
 
     reasons = []
-    for candidate in results:
-        if candidate.arm != candidate_arm:
+    for outcome in results:
+        is_candidate = outcome.arm == candidate_arm
+        # Keep historical report summaries candidate-only. Current reporting
+        # and legacy admission both require support in the full comparison.
+        if outcome.arm == NO_FEEDBACK_ARM or (not require_retained_observations and not is_candidate):
             continue
-        baseline = baselines[candidate.repeat_index]
+        baseline = baselines[outcome.repeat_index]
         for family in LEGAL_IR_VIEW_FAMILIES:
             before = baseline.get(family, {})
-            after = candidate.view_family_metrics.get(family, {})
+            after = outcome.view_family_metrics.get(family, {})
             if not measured(before):
                 continue
             if not measured(after):
@@ -1342,7 +1354,7 @@ def _compiler_ir_family_guard_reasons(
                 continue
             if compare_sample_counts and not _matching_family_sample_counts(before, after):
                 reasons.append(_COMPILER_FAMILY_SUPPORT_MISMATCH)
-            elif before[metric] - after[metric] < -tolerance:
+            elif is_candidate and before[metric] - after[metric] < -tolerance:
                 reasons.append("heldout_metric_regression")
     return tuple(dict.fromkeys(reasons))
 

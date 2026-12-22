@@ -1,5 +1,20 @@
 # Current handoff
 
+## Compare proof-feedback arms on matched evidence
+
+Proof-feedback write admission checks the observed support for each retained
+family in each repeat. The verified arm, Hammer-only control and shuffled
+control must match the no-feedback support for source-copy, symbolic validity,
+reconstruction and compiler-loss comparisons. A direct aggregate compiler
+measurement remains visible even when missing or smaller family support blocks
+admission. Quality regression checks apply to the verified arm.
+
+Historical v2/v3 summaries keep their original format. Replay for a new update
+uses explicit artifact counts when those reports omit sample counts. Four
+new mismatched-control fixtures and six legacy replay variants reproduced
+incorrect approval. The combined 669 local ablation and trainer tests passed on
+controlled fixtures.
+
 ### Bind reviewed source excerpts and held-out measurements to their inputs
 
 Reviewed training masks corroborate a same-version held-out interval against

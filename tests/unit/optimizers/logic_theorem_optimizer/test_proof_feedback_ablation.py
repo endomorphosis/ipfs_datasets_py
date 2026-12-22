@@ -336,6 +336,7 @@ def test_saved_ablation_requires_more_than_a_proof_only_primary_gain(primary):
 
 @pytest.mark.parametrize("case", [
     "dropped-family", "changed-count", "missing-count", "mixed-origin", "matched", "direct", "direct-loses-family",
+    "direct-hammer-count-change", "direct-shuffled-family-missing",
 ])
 def test_saved_compiler_primary_requires_comparable_family_support(case):
     train = {"sample_id": "training", "source_text": "An agency must file a notice."}
@@ -359,7 +360,9 @@ def test_saved_compiler_primary_requires_comparable_family_support(case):
         "metric_tolerance": cfg.metric_tolerance,
     }
 
-    def observe(_model, _rows, arm, _repeat):
+    direct_cases = {"direct", "direct-loses-family", "direct-hammer-count-change", "direct-shuffled-family-missing"}
+
+    def observe(_model, _rows, arm, repeat):
         candidate = arm == VERIFIED_LEANSTRAL_HAMMER_ARM
         families = {
             "deontic": {"ir_cross_entropy_loss": 0.2, "sample_count": 2},
@@ -371,13 +374,17 @@ def test_saved_compiler_primary_requires_comparable_family_support(case):
             }
             if case == "missing-count":
                 del families["decompiler"]["sample_count"]
+        if repeat == 1 and case == "direct-hammer-count-change" and arm == HAMMER_ONLY_ARM:
+            families["decompiler"]["sample_count"] = 1
+        if repeat == 1 and case == "direct-shuffled-family-missing" and arm == SHUFFLED_LABEL_CONTROL_ARM:
+            del families["decompiler"]
         metrics = {
             "source_copy_penalty": 0.0,
             "symbolic_validity_success_rate": 1.0,
             "reconstruction_success_rate": 0.95,
             "view_family_metrics": families,
         }
-        if case in {"direct", "direct-loses-family"} or candidate and case == "mixed-origin":
+        if case in direct_cases or candidate and case == "mixed-origin":
             metrics[cfg.primary_metric] = 0.3 if candidate else 0.5
         return metrics
 
@@ -407,17 +414,17 @@ def test_saved_compiler_primary_requires_comparable_family_support(case):
     assert report.production_writes_allowed is allowed
     # A measured overall benefit remains visible even when retaining
     # previously measured family coverage blocks approval.
-    comparable = allowed or case == "direct-loses-family"
+    comparable = allowed or case in direct_cases
     assert report.heldout_benefit is comparable
     assert report.heldout_improvement == pytest.approx(0.2 if comparable else 0.0)
     assert (cfg.primary_metric in report.metric_deltas) is comparable
     assert ("compiler_ir_primary_support_mismatch" in report.block_reasons) is not comparable
     assert len(report.repeat_control_margins) == (cfg.repeat_count if comparable else 0)
-    if case == "direct-loses-family":
+    if case in direct_cases - {"direct"}:
         assert report.block_reasons == ("compiler_ir_family_support_mismatch",)
     saved = json.loads(json.dumps(report.to_dict()))
     for row in saved["arm_results"]:
-        direct = case in {"direct", "direct-loses-family"} or (
+        direct = case in direct_cases or (
             case == "mixed-origin" and row["arm"] == VERIFIED_LEANSTRAL_HAMMER_ARM
         )
         assert row["compiler_loss_origin"] == ("direct" if direct else "family_mean")
@@ -426,7 +433,7 @@ def test_saved_compiler_primary_requires_comparable_family_support(case):
         version_fingerprint=versions.fingerprint,
     ) is allowed
 
-    if case == "direct-loses-family":
+    if case in direct_cases - {"direct"}:
         historical = _summarize_trial(
             results, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
             fixed_sample_set=True, holdout_overlap=False,
@@ -2037,15 +2044,17 @@ def test_ablation_excludes_observations_from_empty_heldout_families(support):
         assert replay(historical) is allowed
 
 
-@pytest.mark.parametrize("candidate_artifacts,allowed", [(2, True), (1, False), (0, False)])
-def test_ablation_uses_artifact_support_for_hammer_family_observations(candidate_artifacts, allowed):
+@pytest.mark.parametrize("changed_arm", [VERIFIED_LEANSTRAL_HAMMER_ARM, HAMMER_ONLY_ARM,
+                                        SHUFFLED_LABEL_CONTROL_ARM])
+@pytest.mark.parametrize("artifacts,allowed", [(2, True), (1, False), (0, False)])
+def test_ablation_uses_artifact_support_for_hammer_family_observations(changed_arm, artifacts, allowed):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_autoencoder import legal_ir_view_family_metric_block
 
     family = "deontic"
 
     def observe(model, rows, arm, repeat):
         payload = _evaluator(model, rows, arm, repeat)
-        count = candidate_artifacts if arm == VERIFIED_LEANSTRAL_HAMMER_ARM and repeat == 1 else 2
+        count = artifacts if arm == changed_arm and repeat == 1 else 2
         artifact_metrics = {
             "artifact_count": count,
             "hammer_proof_success_rate": 0.5,
@@ -2064,12 +2073,53 @@ def test_ablation_uses_artifact_support_for_hammer_family_observations(candidate
         return payload
 
     _, train, items, report = _measured_feedback_trial(evaluator=observe)
-    saved = json.loads(json.dumps(report.to_dict(), allow_nan=False))
+    assert report.heldout_improvement > report.minimum_improvement
     assert report.production_writes_allowed is allowed
-    assert _replay_for_update(
-        saved, items, {train.sample_id: train}, learning_rate=0.05,
-        version_fingerprint=_versions().fingerprint,
-    ) is allowed
+    if artifacts == 1:
+        assert "source_copy_family_support_mismatch" in report.block_reasons
+        assert "symbolic_validity_family_support_mismatch" in report.block_reasons
+        assert "reconstruction_family_support_mismatch" in report.block_reasons
+    cfg = ProofFeedbackAblationConfig(holdout_id=report.holdout_id, **{
+        key: report.trial[key] for key in
+        ("repeat_count", "minimum_improvement", "metric_tolerance", "learning_rate")
+    })
+    for schema in ("legal-ir-proof-feedback-causal-ablation-v2", "legal-ir-proof-feedback-causal-ablation-v3",
+                   PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION):
+        versioned = _summarize_trial(
+            report.arm_results, cfg, report.holdout_id, report.training_sample_ids, report.heldout_sample_ids,
+            report.baseline_state_sha256, report.trial, fixed_sample_set=True, holdout_overlap=False,
+            report_schema_version=schema,
+        )
+        if schema != PROOF_FEEDBACK_ABLATION_REPORT_SCHEMA_VERSION:
+            # Previously serialized control results remain readable. Current
+            # write admission must still require matched evidence.
+            assert versioned.production_writes_allowed
+        saved = json.loads(json.dumps(versioned.to_dict(), allow_nan=False))
+        assert _replay_for_update(
+            saved, items, {train.sample_id: train}, learning_rate=0.05,
+            version_fingerprint=_versions().fingerprint,
+        ) is allowed
+
+    # Some historical artifact-only reports declared artifact_count before
+    # they recorded sample_count. Preserve their wire and use known support
+    # when deciding if they still qualify for updates.
+    rows_without_sample_counts = []
+    for row in report.arm_results:
+        families = dict(row.view_family_metrics)
+        families[family] = {key: value for key, value in families[family].items() if key != "sample_count"}
+        rows_without_sample_counts.append(replace(row, view_family_metrics=families))
+    for schema in ("legal-ir-proof-feedback-causal-ablation-v2", "legal-ir-proof-feedback-causal-ablation-v3"):
+        historical = _summarize_trial(
+            rows_without_sample_counts, cfg, report.holdout_id, report.training_sample_ids,
+            report.heldout_sample_ids, report.baseline_state_sha256, report.trial,
+            fixed_sample_set=True, holdout_overlap=False, report_schema_version=schema,
+        )
+        assert historical.production_writes_allowed
+        assert _replay_for_update(
+            json.loads(json.dumps(historical.to_dict(), allow_nan=False)),
+            items, {train.sample_id: train}, learning_rate=0.05,
+            version_fingerprint=_versions().fingerprint,
+        ) is allowed
     for row in report.arm_results:
         assert row.view_family_metrics[family]["sample_count"] == 0
         assert row.view_family_metrics[family]["artifact_count"] > 0 or not allowed
