@@ -2718,6 +2718,10 @@ def _check_reviewed_producer_train_annotation(
     ("bare-canonical-heldout", "source_version_cid"),
     ("bare-alternate-heldout", "occurrence_cid"),
     ("ipfs-uri-alternate-heldout", "source_version_cid"),
+    ("quoted-proquint-heldout", "source_version_cid"),
+    ("ipfs-uri-proquint-heldout", "source_version_cid"),
+    ("bare-proquint-heldout", "occurrence_cid"),
+    ("ipfs-uri-proquint-unrelated", "source_version_cid"),
     ("bare-unrelated", "source_version_cid"),
     ("unrelated", "source_version_cid"),
 ])
@@ -2734,7 +2738,10 @@ def test_reviewed_producer_screens_alternate_heldout_content_address(monkeypatch
     selected = (components["train"]["declaration"]["units"][-1]["source_version"]["record_cid"]
                 if unrelated else target)
     canonical = locator in ("canonical-heldout", "bare-canonical-heldout")
-    offered = selected if canonical else CID.decode(selected).encode("base58btc")
+    encoding = "proquint" if "proquint" in locator else "base58btc"
+    offered = selected if canonical else CID.decode(selected).encode(encoding)
+    if encoding == "proquint":
+        assert offered.startswith("pro-") and "-" in offered[4:]
     assert (CID.decode(offered) == CID.decode(target)) is not unrelated
     assert (offered == target) is canonical
     note = ("Clerk wrote \"unfinished " if locator == "alternate-after-prose-quote"

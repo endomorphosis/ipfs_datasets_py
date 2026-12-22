@@ -1249,6 +1249,41 @@ def test_external_benchmark_requires_current_declared_packet_digest() -> None:
             )
 
 
+@pytest.mark.parametrize("observation", ("id-only", "old-revision", "matched", "absent", "incomplete"))
+def test_strict_external_benchmark_binds_prediction_revision(observation):
+    from dataclasses import replace
+
+    original = _packets()[0]
+    current = replace(original, source_document_id=f"{original.source_document_id}:revised")
+    prediction = _prediction(original)
+    policy = "legal-ir-external-benchmark-prediction-revision/v1"
+
+    if observation in ("id-only", "old-revision"):
+        assert evaluate_external_legal_expert_benchmark([current], prediction).accepted
+        if observation == "old-revision":
+            prediction["packet_digest"] = original.digest
+        with pytest.raises(LegalIRExternalBenchmarkError, match="prediction packet digest"):
+            evaluate_external_legal_expert_benchmark([current], prediction, prediction_revision_policy=policy)
+        return
+
+    prediction["packet_digest"] = current.digest
+    if observation == "incomplete":
+        prediction["outcome"] = "incomplete"
+    offered = [] if observation == "absent" else [prediction]
+    result = evaluate_external_legal_expert_benchmark([current], offered, prediction_revision_policy=policy)
+    payload = result.to_dict()
+    row, = payload["external_validity"]["packet_results"]
+    assert row["selected_packet_digest"] == current.digest
+    assert row["prediction_packet_digest"] == (None if observation == "absent" else current.digest)
+    assert payload["prediction_revision_coverage"] == {
+        "schema_version": policy, "packet_count": 1,
+        "revision_bound_prediction_count": int(observation != "absent"),
+        "missing_prediction_count": int(observation == "absent"),
+    }
+    assert result.promotion_selection()["prediction_revision_policy"] == policy
+    assert result.accepted is (observation == "matched")
+
+
 @pytest.mark.parametrize(
     "mutation", ("source-document", "source-text", "reference-ir", "null-pin", "wrong-pin"),
 )

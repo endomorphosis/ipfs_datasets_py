@@ -304,7 +304,7 @@ def test_external_validity_cli_writes_decision_and_report(tmp_path: Path) -> Non
 
 def _actual_external_benchmark_report(
     selection="complete", *, return_producer=False, reading_suffix="", omitted_prediction=False,
-    bind_first_source_anchor=False,
+    bind_first_source_anchor=False, prediction_revision_policy=None,
 ):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
         evaluate_external_legal_expert_benchmark,
@@ -337,7 +337,8 @@ def _actual_external_benchmark_report(
         predictions[0]["citations"] = [citation.to_dict() for citation in packets[0].citations]
     if omitted_prediction:
         predictions = predictions[1:]
-    producer = evaluate_external_legal_expert_benchmark(packets, predictions)
+    options = {} if prediction_revision_policy is None else {"prediction_revision_policy": prediction_revision_policy}
+    producer = evaluate_external_legal_expert_benchmark(packets, predictions, **options)
     return producer if return_producer else producer.to_dict()
 
 
@@ -1089,6 +1090,85 @@ def test_external_benchmark_selects_original_result_rows_independently():
     report["external_validity"]["packet_results"].reverse()
     assert _result_pin(report) != expected["packet_results_digest"]
     assert selector == producer.promotion_selection()
+
+
+@pytest.mark.parametrize("consumer", ("promotion", "compiler_replay"))
+def test_benchmark_refuses_claimed_revision_coverage_without_result_observations(consumer):
+    report = _actual_external_benchmark_report()
+    packet = _complete_evidence()
+    packet["evidence"]["external_benchmark_scores"] = _bind(report)
+    assert external_validity_promotion_gate(packet).accepted
+    report["prediction_revision_coverage"] = {
+        "schema_version": "legal-ir-external-benchmark-prediction-revision/v1",
+        "packet_count": 2, "revision_bound_prediction_count": 2, "missing_prediction_count": 0,
+    }
+    packet["evidence"]["external_benchmark_scores"] = _bind(report)
+    result = (external_validity_promotion_gate(packet) if consumer == "promotion" else
+              _compiler_population_replay({"external_validity_evidence": packet}))
+    assert not result.accepted
+    assert "external_benchmark_scores:prediction_revision_coverage_mismatch" in result.failures
+
+
+@pytest.mark.parametrize("binding", ("matched", "wrong-prediction", "reordered", "wrong-totals", "legacy-report"))
+@pytest.mark.parametrize("consumer", ("promotion", "compiler_replay"))
+def test_benchmark_replays_independently_selected_prediction_revision_policy(binding, consumer):
+    policy = "legal-ir-external-benchmark-prediction-revision/v1"
+    producer = _actual_external_benchmark_report(return_producer=True, prediction_revision_policy=policy)
+    report = producer.to_dict()
+    selection = producer.promotion_selection()
+    assert selection["prediction_revision_policy"] == policy
+
+    rows = report["external_validity"]["packet_results"]
+    if binding == "wrong-prediction":
+        rows[0]["prediction_packet_digest"] = rows[1]["selected_packet_digest"]
+    elif binding == "reordered":
+        first, second = (row["selected_packet_digest"] for row in rows)
+        for row, other in zip(rows, (second, first), strict=True):
+            row.update(selected_packet_digest=other, prediction_packet_digest=other)
+    elif binding == "wrong-totals":
+        report["prediction_revision_coverage"]["revision_bound_prediction_count"] = True
+    elif binding == "legacy-report":
+        report = _actual_external_benchmark_report()
+    # Keep the independent benchmark and policy. Re-pinning result rows alone
+    # must not reconcile an inconsistent or unavailable revision observation.
+    selection["packet_results_digest"] = _result_pin(report)
+    raw = _complete_evidence()
+    raw["evidence"]["external_benchmark_scores"] = _bind(report)
+    if consumer == "promotion":
+        raw["expected_external_benchmark"] = selection
+        result = external_validity_promotion_gate(raw)
+    else:
+        result = _compiler_population_replay({
+            "external_validity_evidence": raw, "expected_external_benchmark": selection,
+        })
+    assert result.accepted is (binding == "matched"), result.failures
+    details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert details["selected_results_reconciled"] is True
+    assert details["selected_prediction_revision_policy_reconciled"] is (binding == "matched")
+    if binding != "matched":
+        assert "external_benchmark_scores:selected_prediction_revision_policy_mismatch" in result.failures
+    if binding not in ("matched", "legacy-report"):
+        assert "external_benchmark_scores:prediction_revision_coverage_mismatch" in result.failures
+
+
+@pytest.mark.parametrize("current", (True, False))
+def test_compiler_replay_preserves_the_nested_prediction_revision_policy(current):
+    policy = "legal-ir-external-benchmark-prediction-revision/v1"
+    selected = _actual_external_benchmark_report(return_producer=True, prediction_revision_policy=policy)
+    saved = selected.to_dict() if current else _actual_external_benchmark_report()
+    evidence = _complete_evidence()
+    evidence["evidence"]["external_benchmark_scores"] = _bind(saved)
+    selection = selected.promotion_selection()
+    selection["packet_results_digest"] = _result_pin(saved)
+    result = _compiler_population_replay({
+        "expected_external_benchmark": _compiler_population_expected(),
+        "external_validity_evidence": evidence,
+        "evidence": {"external_validity": {"expected_external_benchmark": selection}},
+    })
+    assert result.accepted is current
+    details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert details["selected_prediction_revision_policy_reconciled"] is current
+    assert ("external_benchmark_scores:selected_prediction_revision_policy_mismatch" in result.failures) is not current
 
 
 def test_benchmark_gate_keeps_equal_score_outputs_distinct_with_an_independent_selection():

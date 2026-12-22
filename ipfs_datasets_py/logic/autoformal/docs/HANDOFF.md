@@ -1,5 +1,34 @@
 # Current handoff
 
+### Bind external benchmark predictions to selected packet revisions
+
+The external evaluator accepts the explicit
+`legal-ir-external-benchmark-prediction-revision/v1` policy. Every supplied
+prediction must declare the selected packet digest. Missing predictions stay
+in the cohort. The saved report keeps both revisions beside the prediction
+commitment and counts bound and missing outputs. Promotion and compiler replay
+check that the ordered revisions reconstruct the benchmark digest and replay
+the coverage before accepting a selected policy. Earlier reports retain their
+original format. This records declared revision binding for saved observations.
+Model, checkpoint, and inference-context provenance need their own evidence.
+
+### Check signed source identity for legacy numeric spans
+
+Recognized source IDs on older numeric span keys now resolve to the signed
+version and its exact interval. The consumer rejects a wrong document, shifted
+coordinates, and ambiguous IDs. Opaque labels keep their existing handling.
+A corrected fictional V2 fixture supplies the required source ID. All 24
+historical fixture failures cleared with the original product and only that
+fixture correction.
+
+### Normalize proquint source locators before held-out context filtering
+
+The existing rich retrieval guard recognizes supported proquint content
+identifiers in bare text and IPFS URI annotations. It uses the existing content
+identifier normalization before comparing protected source versions and
+occurrences. Same-cohort controls preserve disjoint locators and ordinary
+prose.
+
 ### Refuse conflicting benchmark family alternatives
 
 The external benchmark reconciles alternative-family declarations before

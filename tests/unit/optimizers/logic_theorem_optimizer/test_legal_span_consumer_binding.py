@@ -580,7 +580,8 @@ def reviewed_case(monkeypatch, *, operation="training", provenance="fictional_fi
     monkeypatch.setattr(owner, "_reviewed_admission_owner", lambda: fake)
     replay = {"preparation": {"declaration": {"units": [{
                   "unit_id": rows[0]["unit_id"],
-                  "source_version": {"record_cid": "fixture-reviewed-source-version"},
+                  "source_version": {"record_cid": "fixture-reviewed-source-version",
+                                     "source_id": "fixture:reviewed-source"},
                   "occurrence": {"start_char": 0, "end_char": len(rows[0]["source_text"])},
               }]}}, "expected_preparation_sha256": "e" * 64,
               "expected_registry_sha256": "b" * 64, "expected_policy_sha256": "c" * 64,
@@ -1994,7 +1995,17 @@ def test_signed_v3_unranged_source_id_binds_reviewed_split_document(operation, s
         operation, selection, span_form=span_form)
 
 
-def _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(operation, selection, *, span_form):
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
+@pytest.mark.parametrize("selection", (
+    "exact", "shifted", "other_source_id", "opaque_group", "shared_source_id", "shared_exact_version",
+))
+def test_signed_v3_legacy_numeric_source_id_binds_reviewed_split_occurrence(operation, selection):
+    _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
+        operation, selection, span_form="range", structured=False)
+
+
+def _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
+        operation, selection, *, span_form, structured=True):
     from dataclasses import replace
 
     from ipfs_datasets_py.logic.autoformal import corpus_source
@@ -2048,7 +2059,8 @@ def _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(opera
         identity = splits.LegalIRSourceSpanIdentity(source_id)
     original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
     offered = replace(original, examples=tuple(
-        replace(example, source_span_key=identity.legacy_key, source_span_identity=identity)
+        replace(example, source_span_key=identity.legacy_key,
+                source_span_identity=identity if structured else None)
         if example.sample_id == rows[-1]["id"] else example for example in original.examples
     ))
     assert offered.guard_result().passed

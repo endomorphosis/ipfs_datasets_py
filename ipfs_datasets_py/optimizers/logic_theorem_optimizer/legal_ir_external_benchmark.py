@@ -53,6 +53,7 @@ LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION: Final = "legal-ir-external-be
 LEGAL_IR_EXTERNAL_BENCHMARK_MEASURED_VALIDITY_SCHEMA_VERSION: Final = (
     "legal-ir-external-benchmark-measured-validity/v1"
 )
+EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY: Final = "legal-ir-external-benchmark-prediction-revision/v1"
 _LEGACY_SEMANTIC_FACET_COVERAGE_SCHEMA: Final = "legal-ir-external-benchmark-semantic-facet-coverage/v1"
 _SEMANTIC_FACET_COVERAGE_SCHEMA: Final = "legal-ir-external-benchmark-semantic-facet-coverage/v2"
 EXTERNAL_BENCHMARK_HARD_GUARDRAIL: Final = "external_benchmark_never_training_data"
@@ -620,6 +621,8 @@ class ExternalBenchmarkPacketResult:
     # Empty is the legacy constructor's unspecified commitment. An evaluated
     # packet with no prediction records an explicit null.
     prediction_digest: str | None = ""
+    selected_packet_digest: str | None = None
+    prediction_packet_digest: str | None = None
 
     @property
     def minimum_score(self) -> float:
@@ -637,6 +640,9 @@ class ExternalBenchmarkPacketResult:
         }
         if self.prediction_digest != "":
             payload["prediction_digest"] = self.prediction_digest
+        if self.selected_packet_digest is not None:
+            payload.update(selected_packet_digest=self.selected_packet_digest,
+                           prediction_packet_digest=self.prediction_packet_digest)
         if self.source_anchor_counts is not None:
             payload["source_anchor_counts"] = asdict(self.source_anchor_counts)
         return payload
@@ -651,6 +657,7 @@ class ExternalBenchmarkReport:
     internal_canary_metrics: Mapping[str, Any] = field(default_factory=dict)
     schema_version: str = LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION
     missing_prediction_packet_ids: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
+    prediction_revision_policy: str | None = None
 
     @property
     def accepted(self) -> bool:
@@ -671,12 +678,16 @@ class ExternalBenchmarkReport:
     def promotion_selection(self) -> dict[str, Any]:
         """Capture on the trusted producer side, separately from the submitted report."""
         rows, digest = capture_external_benchmark_results([row.to_dict() for row in self.packet_results])
+        if self.prediction_revision_policy is not None:
+            _prediction_revision_coverage(rows, self.benchmark_digest)
         return {
             "benchmark_digest": self.benchmark_digest,
             "packet_ids": [row["packet_id"] for row in rows],
             "packet_results_digest": digest,
             **({"semantic_facet_coverage_schema": _SEMANTIC_FACET_COVERAGE_SCHEMA}
                if all("prediction_digest" in row for row in rows) else {}),
+            **({"prediction_revision_policy": self.prediction_revision_policy}
+               if self.prediction_revision_policy is not None else {}),
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -696,6 +707,8 @@ class ExternalBenchmarkReport:
                if all("prediction_digest" in row for row in packet_rows) else {}),
             "generation_dispositions": _generation_dispositions(packet_rows, self.missing_prediction_packet_ids),
             "source_anchor_coverage": _source_anchor_coverage(packet_rows),
+            **({"prediction_revision_coverage": _prediction_revision_coverage(packet_rows, self.benchmark_digest)}
+               if self.prediction_revision_policy is not None else {}),
             "hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
             "internal_canary_metrics": _json_value(self.internal_canary_metrics),
             "schema_version": self.schema_version,
@@ -788,15 +801,23 @@ def evaluate_external_legal_expert_benchmark(
     predictions: Mapping[str, Any] | Sequence[Mapping[str, Any]],
     *,
     internal_canary_metrics: Mapping[str, Any] | None = None,
+    prediction_revision_policy: str | None = None,
 ) -> ExternalBenchmarkReport:
     """Score the fixed population with at most one bound output per packet.
 
     Missing outputs stay in the denominator. Unbound rows or outputs for an
     unselected packet are errors. Selected packets are detached before input
     callbacks. Every score uses the same captured prediction. Changes to the
-    caller's selected references are checked before returning a report.
+    caller's selected references are checked before returning a report. The
+    revision policy requires each supplied prediction to carry the selected
+    packet digest. Missing predictions remain in the cohort.
     """
 
+    if prediction_revision_policy is not None and (
+        type(prediction_revision_policy) is not str
+        or prediction_revision_policy != EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY
+    ):
+        raise LegalIRExternalBenchmarkPolicyError("unsupported prediction revision policy")
     selected = tuple(packets)
     packet_ids = {packet.packet_id for packet in selected}
     if len(packet_ids) != len(selected):
@@ -818,13 +839,16 @@ def evaluate_external_legal_expert_benchmark(
     if any(packet_id not in packet_ids for packet_id in by_packet):
         raise LegalIRExternalBenchmarkError("prediction is outside the selected benchmark population")
     results = tuple(
-        _evaluate_packet(packet, by_packet.get(packet.packet_id)) for packet in resolved
+        _evaluate_packet(packet, by_packet.get(packet.packet_id),
+                         selected_packet_digest=digest if prediction_revision_policy is not None else None)
+        for packet, digest in zip(resolved, selected_digests, strict=True)
     )
     report = ExternalBenchmarkReport(
         packet_results=results,
         benchmark_digest="sha256:" + _stable_digest(list(selected_digests)),
         internal_canary_metrics=_json_value(dict(internal_canary_metrics or {})),
         missing_prediction_packet_ids=frozenset(packet_ids.difference(by_packet)),
+        prediction_revision_policy=prediction_revision_policy,
     )
     # Canary mappings can also execute caller code. Materialize them before
     # checking the selected references for the last time.
@@ -979,12 +1003,15 @@ def _prediction_did_not_complete(row: Mapping[str, Any]) -> bool:
 def _evaluate_packet(
     packet: ExternalLegalExpertBenchmarkPacket,
     prediction: Mapping[str, Any] | None,
+    *,
+    selected_packet_digest: str | None = None,
 ) -> ExternalBenchmarkPacketResult:
     missing_prediction = prediction is None
     if missing_prediction:
         prediction = {}
-    if "packet_digest" in prediction and (
-        type(prediction["packet_digest"]) is not str or prediction["packet_digest"] != packet.digest
+    declared_digest = prediction.get("packet_digest")
+    if ("packet_digest" in prediction or (selected_packet_digest is not None and not missing_prediction)) and (
+        type(declared_digest) is not str or declared_digest != (selected_packet_digest or packet.digest)
     ):
         raise LegalIRExternalBenchmarkError(
             "prediction packet digest does not match the selected benchmark packet"
@@ -1010,6 +1037,8 @@ def _evaluate_packet(
             detail={"prediction_disposition": disposition},
             source_anchor_counts=source_anchor_counts,
             prediction_digest=prediction_digest,
+            selected_packet_digest=selected_packet_digest,
+            prediction_packet_digest=declared_digest if selected_packet_digest is not None else None,
         )
 
     candidate_ir = prediction.get("candidate_ir")
@@ -1058,6 +1087,8 @@ def _evaluate_packet(
         },
         source_anchor_counts=source_anchor_counts,
         prediction_digest=prediction_digest,
+        selected_packet_digest=selected_packet_digest,
+        prediction_packet_digest=declared_digest if selected_packet_digest is not None else None,
     )
 
 
@@ -1884,12 +1915,42 @@ def _same_measurement_summary(observed: Any, expected: Any) -> bool:
     return type(observed) is type(expected) and observed == expected
 
 
-def replay_external_benchmark_measurements(
-    rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any],
-) -> tuple[tuple[str, ...], str | None]:
-    """Return mismatched summaries and the facet schema verified on the same replay."""
+def _prediction_revision_coverage(rows: Sequence[Mapping[str, Any]], benchmark_digest: Any) -> dict[str, Any]:
+    """Join the ordered selected revisions and output observations retained by the scorer."""
+    selected = []
+    missing_count = 0
+    for row in rows:
+        digest = row.get("selected_packet_digest")
+        if (type(digest) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None
+                or "prediction_digest" not in row or "prediction_packet_digest" not in row):
+            raise LegalIRExternalBenchmarkError("incomplete benchmark prediction revision evidence")
+        selected.append(digest)
+        output = row["prediction_digest"]
+        declared = row["prediction_packet_digest"]
+        if output is None:
+            if declared is not None:
+                raise LegalIRExternalBenchmarkError("missing prediction cannot declare a packet revision")
+            missing_count += 1
+        elif (type(output) is not str or re.fullmatch(r"sha256:[0-9a-f]{64}", output) is None
+              or type(declared) is not str or declared != digest):
+            raise LegalIRExternalBenchmarkError("prediction revision differs from selected packet")
+    if type(benchmark_digest) is not str or benchmark_digest != "sha256:" + _stable_digest(selected):
+        raise LegalIRExternalBenchmarkError("selected prediction revisions differ from benchmark digest")
+    return {
+        "schema_version": EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+        "packet_count": len(rows),
+        "revision_bound_prediction_count": len(rows) - missing_count,
+        "missing_prediction_count": missing_count,
+    }
+
+
+def replay_external_benchmark_evidence(
+    rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any], *, benchmark_digest: Any,
+) -> tuple[tuple[str, ...], str | None, dict[str, Any] | None]:
+    """Replay measurements and any selected-revision observations on the captured result rows."""
     mismatches = []
     verified_facet_schema = None
+    verified_revision_coverage = None
     complete_commitments = all("prediction_digest" in row for row in rows)
     facet_schema = _mapping(report.get("semantic_facet_coverage")).get("schema_version")
     # Historical rows do not distinguish an omitted prediction from an
@@ -1937,7 +1998,28 @@ def replay_external_benchmark_measurements(
             matches = False
         if not matches:
             mismatches.append("source_anchor_coverage")
-    return tuple(mismatches), verified_facet_schema
+    revision_field = "prediction_revision_coverage"
+    if revision_field in report or any("selected_packet_digest" in row or "prediction_packet_digest" in row for row in rows):
+        try:
+            observed = _snapshot_prediction(report.get(revision_field), persisted=True)
+            coverage = _prediction_revision_coverage(rows, benchmark_digest)
+            if _same_measurement_summary(observed, coverage):
+                verified_revision_coverage = coverage
+        except (KeyError, TypeError, ValueError, RecursionError, OverflowError):
+            pass
+        if verified_revision_coverage is None:
+            mismatches.append(revision_field)
+    return tuple(mismatches), verified_facet_schema, verified_revision_coverage
+
+
+def replay_external_benchmark_measurements(
+    rows: Sequence[Mapping[str, Any]], report: Mapping[str, Any],
+) -> tuple[tuple[str, ...], str | None]:
+    """Return mismatched summaries and the facet schema verified on the same replay."""
+    mismatches, facet_schema, _ = replay_external_benchmark_evidence(
+        rows, report, benchmark_digest=report.get("benchmark_digest"),
+    )
+    return mismatches, facet_schema
 
 
 def external_benchmark_measurement_mismatches(
@@ -1949,6 +2031,7 @@ def external_benchmark_measurement_mismatches(
 
 __all__ = [
     "EXTERNAL_BENCHMARK_HARD_GUARDRAIL",
+    "EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY",
     "EXTERNAL_EVALUATION_OPERATION",
     "LEGAL_IR_EXTERNAL_BENCHMARK_MEASURED_VALIDITY_SCHEMA_VERSION",
     "LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION",
@@ -1967,6 +2050,7 @@ __all__ = [
     "external_benchmark_measurement_mismatches",
     "external_benchmark_split_manifest",
     "load_external_expert_benchmark_packets",
+    "replay_external_benchmark_evidence",
     "replay_external_benchmark_measurements",
     "require_external_benchmark_evaluation_only",
 ]

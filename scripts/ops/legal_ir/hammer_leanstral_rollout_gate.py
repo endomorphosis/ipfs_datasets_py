@@ -2126,6 +2126,8 @@ def external_validity_promotion_gate(
     to the selected benchmark digest and ordered packet IDs. The optional
     packet_results_digest also binds the producer's original ordered observations.
     A selected semantic facet schema fixes the accounting used to replay them.
+    A selected prediction revision policy requires the row-level revision
+    observations and their cohort summary.
     """
 
     cfg = config or ExternalValidityPromotionConfig()
@@ -2518,6 +2520,8 @@ def _compiler_system_external_validity_result(
             details["selected_results_reconciled"] = False
         if "external_benchmark_scores:selected_semantic_facet_coverage_schema_mismatch" in failures:
             details["selected_semantic_facet_coverage_schema_reconciled"] = False
+        if "external_benchmark_scores:selected_prediction_revision_policy_mismatch" in failures:
+            details["selected_prediction_revision_policy_reconciled"] = False
         if any(reason.startswith("external_benchmark_scores:selected_population_") for reason in failures):
             details["selected_population_reconciled"] = False
         if replay_required:
@@ -2552,8 +2556,12 @@ def _compiler_system_external_validity_result(
             details = result.metrics["evidence_domains"].get("external_benchmark_scores", {})
             failures = []
             for expectation in expectations[1:]:
-                extra_failures, _ = _external_benchmark_population_failures(expectation, details)
+                extra_failures, observed_selection = _external_benchmark_population_failures(expectation, details)
                 failures.extend(extra_failures)
+                if "expected_prediction_revision_policy" in observed_selection:
+                    details["expected_prediction_revision_policy"] = observed_selection["expected_prediction_revision_policy"]
+                    details["selected_prediction_revision_policy_reconciled"] = observed_selection[
+                        "selected_prediction_revision_policy_reconciled"]
             if failures:
                 result = refuse_population(result, failures)
         replayed.append(result)
@@ -2578,7 +2586,11 @@ def _compiler_system_external_validity_result(
     population_failures = [
         failure for failure in failures
         if failure.startswith("external_benchmark_scores:selected_population_")
-        or failure == "external_benchmark_scores:selected_results_mismatch"
+        or failure in {
+            "external_benchmark_scores:selected_results_mismatch",
+            "external_benchmark_scores:selected_semantic_facet_coverage_schema_mismatch",
+            "external_benchmark_scores:selected_prediction_revision_policy_mismatch",
+        }
     ]
     if population_failures:
         selected = refuse_population(selected, population_failures)
@@ -3594,8 +3606,19 @@ def _external_benchmark_population_failures(
     population_keys = {"benchmark_digest", "packet_ids"}
     result_keys = population_keys | {"packet_results_digest"}
     facet_key = "semantic_facet_coverage_schema"
-    if not isinstance(expected, Mapping) or set(expected) not in (population_keys, result_keys, result_keys | {facet_key}):
+    revision_key = "prediction_revision_policy"
+    measurement_keys = result_keys | {facet_key}
+    if not isinstance(expected, Mapping) or set(expected) not in (
+        population_keys, result_keys, measurement_keys, measurement_keys | {revision_key},
+    ):
         return invalid, details
+    revision_policy = expected.get(revision_key)
+    if revision_key in expected:
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+            EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+        )
+        if type(revision_policy) is not str or revision_policy != EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY:
+            return invalid, details
     result_pin = expected.get("packet_results_digest")
     if "packet_results_digest" in expected and (type(result_pin) is not str or not _valid_digest_ref(result_pin)):
         return invalid, details
@@ -3635,6 +3658,12 @@ def _external_benchmark_population_failures(
                        selected_semantic_facet_coverage_schema_reconciled=agreement)
         if not agreement:
             failures.append("external_benchmark_scores:selected_semantic_facet_coverage_schema_mismatch")
+    if revision_policy is not None:
+        agreement = observed.get("verified_prediction_revision_policy") == revision_policy
+        details.update(expected_prediction_revision_policy=revision_policy,
+                       selected_prediction_revision_policy_reconciled=agreement)
+        if not agreement:
+            failures.append("external_benchmark_scores:selected_prediction_revision_policy_mismatch")
     return failures, details
 
 
@@ -3662,10 +3691,11 @@ def _external_benchmark_failures(
         "packet_results" in external
         or "benchmark_digest" in packet
         or "source_anchor_coverage" in packet
+        or "prediction_revision_coverage" in packet
     ):
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
             capture_external_benchmark_results,
-            replay_external_benchmark_measurements,
+            replay_external_benchmark_evidence,
         )
         try:
             rows, rows_digest = capture_external_benchmark_results(external.get("packet_results"))
@@ -3701,9 +3731,14 @@ def _external_benchmark_failures(
                 failures.append("external_benchmark_scores:accepted_without_measured_reference")
             if inconsistent:
                 failures.append("external_benchmark_scores:inconsistent_accepted_packet")
-            measurement_mismatches, facet_schema = replay_external_benchmark_measurements(rows, packet)
+            measurement_mismatches, facet_schema, revision_coverage = replay_external_benchmark_evidence(
+                rows, packet, benchmark_digest=observation["reported_benchmark_digest"],
+            )
             if facet_schema is not None:
                 observation["verified_semantic_facet_coverage_schema"] = facet_schema
+            if revision_coverage is not None:
+                observation["verified_prediction_revision_policy"] = revision_coverage["schema_version"]
+                observation["verified_prediction_revision_coverage"] = revision_coverage
             failures.extend(f"external_benchmark_scores:{name}_mismatch" for name in measurement_mismatches)
     hard_guardrail = str(packet.get("hard_guardrail") or "").strip()
     separate = packet.get("separate_from_internal_canary_metrics")

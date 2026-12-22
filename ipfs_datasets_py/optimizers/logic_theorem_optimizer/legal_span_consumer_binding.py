@@ -218,15 +218,20 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, v
                     return False
                 canonical, = versions
     else:
+        interval = splits._source_interval(example.source_span_key)
+        if interval is not None:
+            document = interval[0]
+            versions = versions_by_source_id.get(document)
+            if versions is not None and _reviewed_split_source_version(document) is None:
+                return len(versions) == 1 and occurrence[0] in versions and interval[1:] == occurrence[1:]
         if canonical in admitted_versions:
             # An alternate spelling of a known source version has the same
             # legacy range rules as its canonical spelling.
             if canonical != occurrence[0]:
                 return False
             if separator and (not suffix or ":" in suffix):
-                return splits._source_interval(example.source_span_key) == (version, *occurrence[1:])
+                return interval == (version, *occurrence[1:])
             return True
-        interval = splits._source_interval(example.source_span_key)
         if interval is not None and interval[0] != version:
             canonical = _reviewed_split_source_version(interval[0])
         elif interval is None and ":" in suffix:
