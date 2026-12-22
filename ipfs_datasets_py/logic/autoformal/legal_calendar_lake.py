@@ -6,9 +6,14 @@ The original unqualified gate and its evidence remain unchanged.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
 
 from . import legal_pilot_lake as old
 from . import legal_canonical_calendar as bridge
@@ -20,6 +25,9 @@ from ..legal_ir import canonical_contracts as contracts
 
 SCHEMA = "legal-explicit-calendar-lake/v1"
 PROFILE = "canonical-explicit-calendar/v1"
+REVIEWED_BUILD_SCHEMA = "legal-reviewed-paired-calendar-build/v1"
+_COMPILED_PREFIX = ".lake/build/lib/lean/"
+_REVIEWED_MEMORY_MB = 2048
 MAX_ROWS = old.MAX_ROWS
 _json, _sha = old._json, old._sha
 _LAKEFILE = ('name = "legal_calendar"\nversion = "0.1.0"\n\n'
@@ -195,6 +203,224 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
                 stream.write(body)
     return QualifiedReceipt(_json(receipt))
 
+def _reviewed_build_inputs(paired_graph, calendar_preparation, occurrence_receipt, review_inputs,
+                           expected_assessment_sha256):
+    from . import legal_graph_review as review
+    from . import legal_source_graph_proposals as proposals
+
+    graph = deepcopy(paired_graph)
+    assessed = proposals.assess_paired_deadline_graph_reviews(
+        graph, deepcopy(calendar_preparation), deepcopy(occurrence_receipt), **deepcopy(review_inputs))
+    if assessed["assessment_sha256"] != expected_assessment_sha256:
+        raise ValueError("paired deadline assessment differs from the independent pin")
+    if assessed["paired_review_prerequisites_satisfied_under_selected_trust"] is not True:
+        raise ValueError("paired deadline review prerequisites failed: " + ", ".join(assessed["blockers"]))
+    evidence_id = graph["calendar_evidence_id"]
+    evidence = graph["evidence_documents"][evidence_id]
+    preparation = prepare_qualified_legal([evidence["calendar_input"]], toolchain=evidence["toolchain"])
+    manifest = preparation.to_dict()
+    if not manifest["all_candidates_supported"] or manifest["file_sha256"] != evidence["file_sha256"]:
+        raise ValueError("compiler input differs from the reviewed calendar evidence")
+    binding = {
+        "subject_sha256": assessed["subject_sha256"],
+        "graph_sha256": graph["subject"]["graph_sha256"],
+        "dependency_manifest_sha256": graph["subject"]["dependency_manifest_sha256"],
+        "assessment_sha256": expected_assessment_sha256,
+        "selected_trust_sha256": assessed["current_trust"]["input_sha256"],
+        "selected_evaluation_time_utc": assessed["current_trust"]["evaluation_time_utc"],
+        "calendar_evidence_id": evidence_id,
+        "calendar_evidence_sha256": review.digest(evidence),
+        "occurrence_receipt_sha256": evidence["occurrence_receipt_sha256"],
+        "declaration_sha256": evidence["declaration_sha256"],
+        "toolchain": manifest["toolchain"],
+        "inputs_sha256": manifest["input_sha256"],
+        "project_file_sha256": manifest["file_sha256"],
+    }
+    return preparation, binding, assessed["authority"]
+
+
+def _compiled_paths(preparation):
+    return tuple(name.removesuffix(".lean") + ".olean" for name, _ in preparation.files
+                 if name.endswith(".lean"))
+
+
+def _check_compiler_pins(executable, expected):
+    if (executable.name != "lake" or type(expected) is not dict or set(expected) != {"lake", "lean"}
+            or any(type(pin) is not str or re.fullmatch("[0-9a-f]{64}", pin) is None
+                   for pin in expected.values())):
+        raise ValueError("installed Lake and Lean with independent compiler SHA256 pins required")
+    paths = (executable, executable.with_name("lean"))
+    if any(path.is_symlink() or not path.is_file() or _sha(path.read_bytes()) != expected[path.name]
+           for path in paths):
+        raise ValueError("selected compiler bytes differ from their independent pins")
+    return {str(path): expected[path.name] for path in paths}
+
+
+def _file_observations(files):
+    return {name: {"sha256": _sha(raw), "bytes": len(raw)} for name, raw in sorted(files.items())}
+
+
+def _read_reviewed_build(directory, preparation):
+    """Read the exact retained project, compiled population and receipt together."""
+    from . import legal_corpus_lake as corpus
+
+    corpus._check_directories(directory)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        corpus._check_directories(directory, fd)
+        groups = {"project": set(dict(preparation.files)), "compiled": set(_compiled_paths(preparation)),
+                  "receipt": {"build-receipt.json"}}
+        directory_stat = corpus._stable_stat(os.fstat(fd))
+        with os.scandir(fd) as entries:
+            names = set()
+            for entry in entries:
+                if entry.name not in groups:
+                    raise ValueError("unexpected reviewed calendar archive member")
+                names.add(entry.name)
+        if names != set(groups):
+            raise ValueError("missing reviewed calendar archive member")
+        snapshots, stats = {}, {}
+        for group, names in groups.items():
+            snapshots[group], stats[group] = corpus._read_files(group, names, parent_fd=fd, capture_stats=True)
+        if (corpus._stable_stat(os.fstat(fd)) != directory_stat
+                or not all(corpus._file_group_stats_match(group, stats[group], parent_fd=fd) for group in groups)):
+            raise ValueError("reviewed calendar archive changed while reading")
+        corpus._check_directories(directory, fd)
+        return snapshots["project"], snapshots["compiled"], snapshots["receipt"]["build-receipt.json"]
+    finally:
+        os.close(fd)
+
+
+def _persist_reviewed_build(output, preparation, sources, compiled, receipt):
+    from . import legal_corpus_lake as corpus
+    from . import legal_corpus_shared_lake as archive
+    from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as transport
+
+    corpus._check_directories(output.parent)
+    parent = output.parent.stat()
+    if os.path.lexists(output):
+        raise ValueError("fresh output_directory required")
+    with TemporaryDirectory(prefix=".reviewed-calendar-", dir=output.parent) as workspace:
+        staged = Path(workspace) / "archive"
+        staged.mkdir(mode=0o700)
+        archive._write_compiled(staged / "project", sources)
+        archive._write_compiled(staged / "compiled", compiled)
+        archive._write_compiled(staged / "receipt", {"build-receipt.json": receipt})
+        if _read_reviewed_build(staged, preparation) != (sources, compiled, receipt):
+            raise ValueError("retained reviewed calendar archive differs from executed bytes")
+        transport._fsync_directory(staged)
+        corpus._check_directories(output.parent)
+        current = output.parent.stat()
+        if (current.st_dev, current.st_ino) != (parent.st_dev, parent.st_ino):
+            raise ValueError("reviewed calendar archive parent changed during staging")
+        transport._noreplace(staged, output)
+        transport._fsync_directory(output.parent)
+
+
+def build_reviewed_paired_deadline_legal(paired_graph, calendar_preparation, occurrence_receipt, *,
+        review_inputs, expected_assessment_sha256, lake_executable, expected_compiler_sha256,
+        parent_lease, output_directory, timeout_seconds=60, cancellation=None):
+    """Replay the selected review and compile its exact calendar under a borrowed lease.
+
+    The retained archive reports scoped compilation. The supplied trust snapshot
+    and successful native execution confer no legal or proof authority.
+    """
+    from . import legal_corpus_lake as corpus
+    from .legal_native_ast_preservation_native import _observed_process_scope
+    from ..backends import resource_admission
+    from ..backends.kernel.lean import _lean_error_diagnostics
+
+    if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 60:
+        raise ValueError("timeout_seconds must be in (0, 60]")
+    preparation, binding, authority = _reviewed_build_inputs(
+        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256)
+    output = corpus._path(output_directory)
+    corpus._check_directories(output.parent)
+    if os.path.lexists(output):
+        raise ValueError("fresh output_directory required")
+    executable = Path(lake_executable).expanduser().absolute()
+    compiler_pins = deepcopy(expected_compiler_sha256)
+    binaries = _check_compiler_pins(executable, compiler_pins)
+    toolchain = binding["toolchain"]
+    sources = {name: source.encode("utf-8") for name, source in preparation.files}
+    outputs = {path: _COMPILED_PREFIX + path for path in _compiled_paths(preparation)}
+    command = (str(executable), "--offline", "--no-cache", "build", "legal")
+    request = process.ToolRunRequest(
+        argv=command, input_files=sources, output_paths=(*sources, *outputs.values()),
+        environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
+        owned_process_observation=True,
+        limits=process.ToolRunLimits(timeout_seconds=timeout_seconds, cpu_seconds=timeout_seconds,
+            resident_memory_bytes=_REVIEWED_MEMORY_MB << 20, max_workspace_bytes=128 << 20,
+            max_output_bytes=1 << 20, max_input_bytes=8 << 20, max_output_files=len(sources) + len(outputs)),
+    )
+    with contextmanager(resource_admission._hold_native_validation_child)(
+        parent_lease, memory_mb=_REVIEWED_MEMORY_MB, timeout_seconds=timeout_seconds,
+        request_id="legal-reviewed-paired-calendar:" + expected_assessment_sha256, cancellation=cancellation,
+    ) as (child_lease, stop):
+        _check_compiler_pins(executable, compiler_pins)
+        _, observed_binaries, probes = old._installed_toolchain(
+            executable, toolchain, admitted_probe_memory_bytes=768 << 20, cancellation=stop)
+        _check_compiler_pins(executable, compiler_pins)
+        if observed_binaries != binaries:
+            raise ValueError("selected compiler bytes changed during version probes")
+        result = process.BoundedToolRunner().run(request, cancellation=stop)
+
+    coverage, complete = old._check_build_observation(result, command, request.output_paths)
+    source_exact = all(result.output_files.get(path) == body for path, body in sources.items())
+    compiled = {path: result.output_files[member] for path, member in outputs.items()
+                if member in result.output_files}
+    lifecycle = result.native_lifecycle
+    clean = (_observed_process_scope(lifecycle, result.pid, process)
+             and lifecycle.cleanup_confirmed and result.workspace_cleaned)
+    fresh = _reviewed_build_inputs(
+        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256)
+    if fresh != (preparation, binding, authority):
+        raise ValueError("reviewed compiler input changed during execution")
+    _check_compiler_pins(executable, compiler_pins)
+    diagnostics = _lean_error_diagnostics(result.stdout, result.stderr)
+    passed = complete and source_exact and clean and not diagnostics
+    observation = {
+        "schema": REVIEWED_BUILD_SCHEMA, "binding": binding, "authority": authority,
+        "build_passed": passed, "output_coverage": coverage, "executed_sources_match": source_exact,
+        "compiled_files": _file_observations(compiled), "version_probes": probes,
+        "binary_sha256": binaries, "command": list(result.command), "returncode": result.returncode,
+        "stdout": result.stdout, "stderr": result.stderr, "error": result.error,
+        "error_diagnostics": list(diagnostics), "native_child_released": True,
+        "native_child_lease_id": child_lease.lease_id, "validation_parent_lease_id": parent_lease.lease_id,
+        "native_lifecycle": lifecycle.to_dict() if lifecycle is not None else None,
+    }
+    receipt = QualifiedReceipt(_json(observation))
+    if passed:
+        _persist_reviewed_build(
+            output, preparation, sources, compiled, (receipt.receipt_json + "\n").encode("utf-8"))
+    return receipt
+
+
+def load_reviewed_paired_deadline_build(output_directory, paired_graph, calendar_preparation,
+        occurrence_receipt, *, review_inputs, expected_assessment_sha256, expected_receipt_sha256):
+    """Verify retained bytes and replay the independently pinned historical assessment.
+
+    The original time and trust snapshot must be selected for exact replay.
+    This operation supplies no evidence about subsequent trust or revocations.
+    """
+    from . import legal_corpus_lake as corpus
+
+    preparation, binding, authority = _reviewed_build_inputs(
+        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256)
+    project, compiled, raw = _read_reviewed_build(corpus._path(output_directory), preparation)
+    if _sha(raw) != expected_receipt_sha256:
+        raise ValueError("retained reviewed calendar receipt bytes differ from the independent pin")
+    receipt = json.loads(raw)
+    if (receipt["schema"] != REVIEWED_BUILD_SCHEMA or receipt["build_passed"] is not True
+            or receipt["binding"] != binding or receipt["authority"] != authority):
+        raise ValueError("retained calendar build does not match the selected reviewed input")
+    if project != {name: source.encode("utf-8") for name, source in preparation.files}:
+        raise ValueError("retained project files differ from the reviewed compiler input")
+    if not all(compiled.values()) or _file_observations(compiled) != receipt["compiled_files"]:
+        raise ValueError("retained compiled files differ from the selected receipt")
+    return QualifiedReceipt(_json(receipt))
+
 
 __all__ = ["prepare_qualified_legal", "validate_preparation", "build_qualified_legal",
+           "build_reviewed_paired_deadline_legal", "load_reviewed_paired_deadline_build",
            "QualifiedPreparation", "QualifiedReceipt", "PROFILE", "SCHEMA", "MAX_ROWS"]

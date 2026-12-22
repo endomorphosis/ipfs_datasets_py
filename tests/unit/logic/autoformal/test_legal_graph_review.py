@@ -190,18 +190,23 @@ def _paired_signed_case(case, *, temporal_citation="exact", additional_dependenc
     return prepared, calendar, receipt, inputs
 
 
-def _assess_paired(case, bundle, *, current_registry=None):
-    from ipfs_datasets_py.logic.autoformal import legal_source_graph_proposals as proposals
-
-    prepared, calendar, receipt, inputs = bundle
+def _paired_review_inputs(case, bundle, *, current_registry=None):
+    inputs = bundle[3]
     registry = current_registry if current_registry is not None else deepcopy(case["registry"])
     policy = {**case["policy"], "registry_sha256": review.digest(registry)}
     current = {"registry": registry, "policy": policy,
                "expected_registry_sha256": review.digest(registry), "expected_policy_sha256": review.digest(policy)}
     _, options = arguments(case)
     options.pop("expected_manifest_sha256")
-    return proposals.assess_paired_deadline_graph_reviews(prepared, calendar, receipt, case["registry"], case["policy"],
-        case["reviews"], preparation_inputs=inputs, current_trust=current, **options)
+    return dict(registry=case["registry"], policy=case["policy"], reviews=case["reviews"],
+                preparation_inputs=inputs, current_trust=current, **options)
+
+
+def _assess_paired(case, bundle, *, current_registry=None):
+    from ipfs_datasets_py.logic.autoformal import legal_source_graph_proposals as proposals
+
+    return proposals.assess_paired_deadline_graph_reviews(
+        *bundle[:3], **_paired_review_inputs(case, bundle, current_registry=current_registry))
 
 
 def test_paired_deadline_graph_uses_original_spans_and_actual_temporal_review(case):
@@ -811,3 +816,120 @@ def test_graph_replay_rejects_missing_identity_before_dependency_lookup(case):
     options = dict(case["builder"], expected_graph_sha256=review.digest(graph))
     with pytest.raises(ValueError):
         review.build_review_subject(graph, case["packet"], case["manifest"], **options)
+
+
+@pytest.mark.parametrize("blocked", ["citation", "revocation", "assessment", "compiler", "parent"])
+def test_reviewed_paired_calendar_build_refuses_before_native_effects(case, tmp_path, monkeypatch, blocked):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceConfigurationError
+
+    bundle = _paired_signed_case(case, temporal_citation="other_body" if blocked == "citation" else "exact")
+    registry = None
+    if blocked == "revocation":
+        registry = deepcopy(case["registry"])
+        registry["revocation_generation"] += 1
+        registry["keys"][0]["revoked_at_utc"] = NOW
+    review_inputs = _paired_review_inputs(case, bundle, current_registry=registry)
+    assessment = _assess_paired(case, bundle, current_registry=registry)["assessment_sha256"]
+    if blocked == "assessment":
+        assessment = "0" * 64
+    lake = tmp_path / "lake"
+    lake.write_bytes(b"fictional bytes; never executed")
+    (tmp_path / "lean").write_bytes(b"fictional sibling; never executed")
+    pins = {name: hashlib.sha256((tmp_path / name).read_bytes()).hexdigest()
+            for name in ("lake", "lean")}
+    if blocked == "compiler":
+        pins["lean"] = "0" * 64
+
+    def refuse_native(*args, **kwargs):
+        pytest.fail("the blocked build must never probe or call Lake")
+
+    monkeypatch.setattr(gate.old, "_installed_toolchain", refuse_native)
+    monkeypatch.setattr(gate.process.BoundedToolRunner, "run", refuse_native)
+    output = tmp_path / "archive"
+    expected = {
+        "citation": "paired deadline review prerequisites",
+        "revocation": "current_trust_key_revoked",
+        "assessment": "paired deadline assessment",
+        "compiler": "selected compiler bytes",
+        "parent": "live same-process parent lease",
+    }
+    error = ResourceConfigurationError if blocked == "parent" else ValueError
+    with pytest.raises(error, match=expected[blocked]):
+        gate.build_reviewed_paired_deadline_legal(
+            *bundle[:3], review_inputs=review_inputs, expected_assessment_sha256=assessment,
+            lake_executable=lake, expected_compiler_sha256=pins, parent_lease=None,
+            output_directory=output,
+        )
+    assert not output.exists()
+
+
+def test_real_lake_builds_and_rechecks_retained_reviewed_paired_calendar(case, tmp_path, request):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+
+    if not request.config.pluginmanager.has_plugin("reviewed_calendar_native"):
+        pytest.skip("select an existing native parent and independently pinned compiler")
+    lake, pins, lease = request.getfixturevalue("reviewed_calendar_native_binding")
+    workspace = tmp_path / "paired-calendar"
+    bundle = _paired_signed_case(case)
+    options = dict(review_inputs=_paired_review_inputs(case, bundle),
+                   expected_assessment_sha256=_assess_paired(case, bundle)["assessment_sha256"])
+    result = gate.build_reviewed_paired_deadline_legal(
+        *bundle[:3], **options, lake_executable=lake, expected_compiler_sha256=pins,
+        parent_lease=lease, output_directory=workspace)
+    observation = result.to_dict()
+    assert observation["build_passed"] is observation["native_lifecycle"]["cleanup_confirmed"] is True
+    assert observation["native_child_released"] is True
+    assert observation["validation_parent_lease_id"] == lease.lease_id
+    assert observation["native_child_lease_id"] != lease.lease_id
+    assert observation["authority"] and all(value is False for value in observation["authority"].values())
+    assert len(observation["compiled_files"]) == 3
+    assert observation["binding"]["assessment_sha256"] == options["expected_assessment_sha256"]
+    receipt_path = workspace / "receipt" / "build-receipt.json"
+    receipt_pin = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
+    assert gate.load_reviewed_paired_deadline_build(
+        workspace, *bundle[:3], **options, expected_receipt_sha256=receipt_pin) == result
+
+    retention = tmp_path / "unchanged-build"
+    workspace.rename(retention)
+    from shutil import copytree
+    copytree(retention, workspace)
+    artifact = workspace / "compiled" / "LegalCalendar.olean"
+    raw = artifact.read_bytes()
+    artifact.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    with pytest.raises(ValueError, match="compiled files differ"):
+        gate.load_reviewed_paired_deadline_build(
+            workspace, *bundle[:3], **options, expected_receipt_sha256=receipt_pin)
+    with pytest.raises(ValueError, match="receipt bytes differ"):
+        gate.load_reviewed_paired_deadline_build(
+            retention, *bundle[:3], **options, expected_receipt_sha256="0" * 64)
+
+
+
+def test_reviewed_paired_calendar_archive_failed_stage_keeps_destination_available(case, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as archive
+
+    bundle = _paired_signed_case(case)
+    project, _, _ = gate._reviewed_build_inputs(
+        *bundle[:3], _paired_review_inputs(case, bundle), _assess_paired(case, bundle)["assessment_sha256"])
+    sources = {name: body.encode() for name, body in project.files}
+    compiled = {name: b"fixture bytes" for name in gate._compiled_paths(project)}
+    original_write = archive._write_compiled
+    output = tmp_path / "archive"
+
+    def fail_once(directory, members):
+        if directory.name == "compiled":
+            raise OSError("injected archive write failure")
+        original_write(directory, members)
+
+    with monkeypatch.context() as scope:
+        scope.setattr(archive, "_write_compiled", fail_once)
+        with pytest.raises(OSError, match="injected archive write failure"):
+            gate._persist_reviewed_build(output, project, sources, compiled, b"fixture receipt")
+    assert list(tmp_path.iterdir()) == []
+    gate._persist_reviewed_build(output, project, sources, compiled, b"fixture receipt")
+    with pytest.raises(ValueError, match="fresh output_directory"):
+        gate._persist_reviewed_build(output, project, sources, compiled, b"replacement receipt")
+    assert gate._read_reviewed_build(output, project) == (sources, compiled, b"fixture receipt")
+    assert list(tmp_path.iterdir()) == [output]

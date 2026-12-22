@@ -1,5 +1,25 @@
 # Current handoff
 
+## Reviewed paired deadlines through the Lean calendar build
+
+`build_reviewed_paired_deadline_legal` replays the source and occurrence
+binding, the paired deadline interpretation, both signed review roles, and
+the caller's independently selected trust snapshot. The selected assessment
+hash must match. The builder regenerates Lean project files from the exact
+calendar entry cited by the reviewed graph. Its Lake and Lean probes and
+offline build run under the existing validation child lease. The archive
+retains the executed project, all three observed compiled modules, and the
+receipt with source, graph, assessment, compiler, and custody pins. A failed
+staging write leaves the destination available for a retry.
+
+`load_reviewed_paired_deadline_build` checks the exact retained archive
+against the independent receipt hash and original assessment. A later review
+or revocation needs its own trust assessment. Local verification passed 601
+software cases and one managed Lean 4.34.1 fixture. The fixture included
+refusal of an altered compiled artifact and verified cleanup. This evidence
+uses fictional source and fixture signatures. Independent statutory review,
+legal admission, and semantic proof remain pending.
+
 ## Review the exact source and calendar evidence for paired deadlines
 
 The source graph proposer can replay a paired civil deadline preparation
