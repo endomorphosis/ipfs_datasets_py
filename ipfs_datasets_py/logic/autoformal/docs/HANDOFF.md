@@ -1,5 +1,32 @@
 # Current handoff
 
+### Keep whole-norm proofs within the existing project budget
+
+Whole-norm definition expansion retains the original proof bytes when they
+fit. If the original would exceed the remaining byte limit, the compiler
+now emits one occurrence of each child proof and applies the same limit to
+that compact proof. The quantifier order, typed occurrence paths, governing
+definition premise and explicit modal premise remain part of the check.
+
+The 16-quantifier fictional case previously stopped at the byte check.
+It now compiles with pinned Lean 4.34.1 and the bounded offline runner.
+All ten compiled modules and thirty conditional theorems were accounted
+for, with empty axiom reports. A separate Lean check of the compact modal
+and Boolean congruence term also reported no axioms. Twelve fitting source
+proofs were byte-identical. Of 38 selected software cases, 37 passed and
+the stale recursive-definition expectation failed on both versions. The
+separate pre-admission recursion refusal still passed.
+
+### Restore the literal-pinned local decoder inputs
+
+The ten missing public cache objects are restored at their exact digests,
+including the pinned GTE-small snapshot and the corpus Parquet bytes.
+The existing validation-input mirror initialized with all 23 inputs. Its
+user service completed a follow-up check with zero unresolved inputs and
+made no replacements. This restores data availability. The CUDA decoder
+still needs its operator resource binding, and Title 10 still needs
+independent statutory review.
+
 ### Require unambiguous legal IDs in released viewer rows
 
 The V4 release validator now applies the same strict U.S. Code qualifier

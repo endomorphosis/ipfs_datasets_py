@@ -3494,17 +3494,18 @@ def _reviewed_definition_application_proof(original, expanded, paths, *,
     A head leaf uses the exact independently denoted source definition.
     Unchanged subtrees use Iff.rfl. An opted-in modal step applies the
     explicit pointwise congruence premise at the original operator and time.
+    Prefer the historical proof text when it fits. Otherwise use a single
+    occurrence of each child proof and apply the same byte bound.
     """
     selected = dict.fromkeys(paths, hypothesis) if hypotheses_by_path is None else hypotheses_by_path
     counter = 0
+    compact = False
     max_bytes = joint_owner.MAX_PROJECT_BYTES if max_bytes is None else max_bytes
 
     def proof_parts(*parts):
-        # A connective can use the same child in both directions. Account for
-        # both copies before emitting either, while retaining only references.
+        # Only the references are stored, even when a legacy plan counts a
+        # child twice. Do not allocate a buffer before choosing a bounded plan.
         size = sum(len(part.encode("utf-8")) if type(part) is str else part[0] for part in parts)
-        if size > max_bytes:
-            _fail("whole-norm definition application proof exceeds the remaining project byte bound")
         return size, parts
 
     def visit(before, after, path, environment, time):
@@ -3537,6 +3538,9 @@ def _reviewed_definition_application_proof(original, expanded, paths, *,
             variable = "bound" + str(counter); counter += 1
             child = visit(before["arguments"][0], after["arguments"][0], path + "/arguments/0",
                 {**environment, before["binders"][0]["name"]: variable}, time)
+            if compact:
+                congruence = "forall_congr'" if kind == "forall" else "exists_congr"
+                return proof_parts("(" + congruence + " (fun " + variable + " => ", child, "))")
             if kind == "forall":
                 return proof_parts("(Iff.intro (fun h " + variable + " => (", child,
                     ").mp (h " + variable + ")) (fun h " + variable + " => (", child,
@@ -3545,12 +3549,23 @@ def _reviewed_definition_application_proof(original, expanded, paths, *,
                 ").mp h⟩) (fun ⟨" + variable + ", h⟩ => ⟨" + variable + ", (", child, ").mpr h⟩))")
         if kind == "not":
             child = visit(before["arguments"][0], after["arguments"][0], path + "/arguments/0", environment, time)
+            if compact:
+                return proof_parts("(not_congr ", child, ")")
             return proof_parts("(Iff.intro (fun h value => h ((", child,
                 ").mpr value)) (fun h value => h ((", child, ").mp value)))")
         if kind not in ("and", "or", "implies", "iff"):
             _fail("only selected heads and original nonmodal logical constructors may change")
         left = visit(before["arguments"][0], after["arguments"][0], path + "/arguments/0", environment, time)
         right = visit(before["arguments"][1], after["arguments"][1], path + "/arguments/1", environment, time)
+        if compact:
+            if kind == "iff":
+                return proof_parts(
+                    "(let leftEquivalence : _ ↔ _ := ", left,
+                    "; let rightEquivalence : _ ↔ _ := ", right,
+                    "; Iff.intro (fun h => Iff.trans (Iff.symm leftEquivalence) (Iff.trans h rightEquivalence))"
+                    " (fun h => Iff.trans leftEquivalence (Iff.trans h (Iff.symm rightEquivalence))))")
+            congruence = {"and": "and_congr", "or": "or_congr", "implies": "imp_congr"}[kind]
+            return proof_parts("(" + congruence + " ", left, " ", right, ")")
         if kind == "and":
             return proof_parts("(Iff.intro (fun h => ⟨(", left, ").mp h.1, (", right,
                 ").mp h.2⟩) (fun h => ⟨(", left, ").mpr h.1, (", right, ").mpr h.2⟩))")
@@ -3573,6 +3588,13 @@ def _reviewed_definition_application_proof(original, expanded, paths, *,
                 emit(part, output)
 
     plan = visit(original, expanded, "/root", {}, "t")
+    if plan[0] > max_bytes:
+        # Bounded inputs can be planned a second time without allocating the
+        # expanded legacy text or changing any previously emitted bytes.
+        compact, counter = True, 0
+        plan = visit(original, expanded, "/root", {}, "t")
+    if plan[0] > max_bytes:
+        _fail("whole-norm definition application proof exceeds the remaining project byte bound")
     with StringIO() as output:
         emit(plan, output)
         return output.getvalue()

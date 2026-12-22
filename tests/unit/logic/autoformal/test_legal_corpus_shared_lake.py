@@ -2700,8 +2700,19 @@ def reviewed_definition_realization_fresh_case(control, change):
     """Fresh signatures on deliberately fictional AST changes, never real law."""
     mh, owner = control["mixed_helper"], control["owner"]
     case = mh.cloned(control["case"])
-    unit = case["declaration"]["units"][2 if change == "opaque-head" else 0]
-    if change == "opaque-head":
+    unit = case["declaration"]["units"][2 if change in {"opaque-head", "deep-quantifiers"} else 0]
+    if change == "deep-quantifiers":
+        request = json.loads(case["relational_inputs"][unit["unit_id"]]["request_raw"])
+        root = request["expression"]["root"]
+        original = root
+        for index in reversed(range(16)):
+            root = {**original, "node_id": f"fixture:deep:quantifier:{index}",
+                    "kind": "exists" if index % 2 else "forall",
+                    "binders": [{**original["binders"][0], "name": f"extra{index}"}],
+                    "arguments": [root]}
+        request["expression"]["root"] = root
+        reviewed_preservation_refresh_expression_v2(request)
+    elif change == "opaque-head":
         request = json.loads(case["relational_inputs"][unit["unit_id"]]["request_raw"])
         parent = request["expression"]["root"]
         for _ in range(3): parent = parent["arguments"][0]
@@ -3328,6 +3339,13 @@ def test_whole_norm_proof_refuses_before_rendering_past_project_budget(monkeypat
     monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", size)
     assert shared._reviewed_definition_application_proof(original, expanded, [path]) == proof
     monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", size - 1)
+    compact = shared._reviewed_definition_application_proof(original, expanded, [path])
+    assert compact.count("(hSourceDefinition bound0)") == 1
+    compact_size = len(compact.encode("utf-8"))
+    assert compact_size < size
+    monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", compact_size)
+    assert shared._reviewed_definition_application_proof(original, expanded, [path]) == compact
+    monkeypatch.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", compact_size - 1)
 
     def refuse_emission():
         pytest.fail("over-budget proof reached the output buffer")
@@ -3335,6 +3353,54 @@ def test_whole_norm_proof_refuses_before_rendering_past_project_budget(monkeypat
     monkeypatch.setattr(shared, "StringIO", refuse_emission, raising=False)
     with pytest.raises(contracts.CorpusContractError, match="definition application proof exceeds"):
         shared._reviewed_definition_application_proof(original, expanded, [path])
+
+
+def test_whole_norm_definition_application_prepares_deep_typed_quantifier_chain(
+        reviewed_definition_realization_control):
+    control = reviewed_definition_realization_fresh_case(
+        reviewed_definition_realization_control, "deep-quantifiers")
+    offered = reviewed_definition_realization_prepare(
+        control, definition_application_profile="whole-norm-definition-expansion/v1")
+    assert reviewed_definition_application_validate_v1(control, offered) == offered
+    manifest = offered.to_dict()
+    original = json.loads(manifest["definition_applications"][1]["original_typed_expression"])["root"]
+    for index in range(16):
+        assert original["binders"][0]["name"] == f"extra{index}"
+        original = original["arguments"][0]
+    source = dict(offered.files)[manifest["expected_modules"][-2].replace(".", "/") + ".lean"]
+    assert "forall_congr' (fun bound0 =>" in source
+    assert "exists_congr (fun bound1 =>" in source
+    assert sum(len(text.encode("utf-8")) for _, text in offered.files) < shared.joint_owner.MAX_PROJECT_BYTES
+    assert manifest["proof_status"] == "not_executed"
+
+
+def test_whole_norm_compact_proof_retains_the_exact_modal_operator_and_constructive_connectives():
+    original_leaf = {"kind": "predicate", "symbol": "Covered", "arguments": [{"symbol": "x"}]}
+    other = {"kind": "predicate", "symbol": "Exempt", "arguments": [{"symbol": "x"}]}
+    connectives = ("not", "and", "or", "implies", "iff")
+
+    def wrap(leaf):
+        for kind in connectives:
+            leaf = {"kind": kind, "node_id": kind, "binders": [],
+                    "arguments": [leaf] if kind == "not" else [leaf, other]}
+        modal = {"kind": "extension", "node_id": "modal", "binders": [],
+                 "extension": {"payload": {"letter": "P"}, "children": [leaf]}}
+        return {"kind": "forall", "node_id": "outer", "binders": [{"name": "x"}],
+                "arguments": [modal]}
+
+    original = wrap(original_leaf)
+    expanded = wrap({**original_leaf, "symbol": "Registered"})
+    target = "/root/arguments/0/extension/children/0" + "/arguments/0" * len(connectives)
+    legacy = shared._reviewed_definition_application_proof(original, expanded, [target], modal=True)
+    equivalence = "(hSourceDefinition modalTime1 bound0)"
+    assert legacy.count(equivalence) == 2**(len(connectives) + 1)
+    compact = shared._reviewed_definition_application_proof(original, expanded, [target], modal=True,
+        max_bytes=len(legacy.encode("utf-8")) - 1)
+    assert compact.count(equivalence) == 1
+    assert '(hModalCongruence "deontic:P" _ _ t (fun modalTime1 =>' in compact
+    assert all(op in compact for op in ("not_congr ", "and_congr ", "or_congr ", "imp_congr "))
+    assert "let leftEquivalence : _ ↔ _ :=" in compact and "Iff.trans" in compact
+    assert "iff_congr" not in compact and "propext" not in compact
 
 
 def test_whole_norm_application_counts_both_reviewed_expansions_in_one_budget(
@@ -3354,8 +3420,15 @@ def test_whole_norm_application_counts_both_reviewed_expansions_in_one_budget(
 
     size = len(emitted.encode("utf-8"))
     assert shared._reviewed_definition_application_lean(*args, max_bytes=size) == (emitted, names, bindings)
+    compact, compact_names, compact_bindings = shared._reviewed_definition_application_lean(
+        *args, max_bytes=size - 1)
+    assert (compact_names, compact_bindings) == (names, bindings)
+    compact_size = len(compact.encode("utf-8"))
+    assert compact_size < size
+    assert shared._reviewed_definition_application_lean(*args, max_bytes=compact_size) == (
+        compact, names, bindings)
     with pytest.raises(contracts.CorpusContractError, match="definition application proof exceeds"):
-        shared._reviewed_definition_application_lean(*args, max_bytes=size - 1)
+        shared._reviewed_definition_application_lean(*args, max_bytes=compact_size - 1)
 
 
 @pytest.mark.parametrize("change", ["negated-body", "repeated-body"])

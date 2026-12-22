@@ -4936,6 +4936,40 @@ def test_whole_norm_native_same_process_default_application_default_keeps_comple
 
 # Capture-only helper diagnostics reuse a fresh authenticated V3 native packet.
 # Nonempty dependencies are diagnostic results and are never accepted proof.
+def test_whole_norm_deep_quantifier_fallback_compiles_with_installed_lean(
+        bound_norm_installed_lake, reviewed_native_control_v3, tmp_path, record_physical_build):
+    executable, binary_pins = bound_norm_installed_lake
+    helper = reviewed_native_control_v3["shared_helper"]
+    control = helper.reviewed_definition_realization_fresh_case(reviewed_native_control_v3, "deep-quantifiers")
+    shared = control["shared"]
+    preservation = control["preparation"]
+    application = {"definition_application_profile": "whole-norm-definition-expansion/v1"}
+    prepared = helper.reviewed_definition_realization_prepare(control, **application)
+    manifest = prepared.to_dict()
+    module_path = manifest["expected_modules"][-2].replace(".", "/") + ".lean"
+    source = dict(prepared.files)[module_path]
+    assert "forall_congr' (fun bound0 =>" in source and "exists_congr (fun bound1 =>" in source
+
+    output = tmp_path / "actual-whole-norm-deep-quantifiers"
+    receipt = native.build_reviewed_definition_realization_native_v1(
+        prepared, preservation, control["graph"], control["admission"], *control["args"],
+        expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(prepared),
+        expected_preservation_sha256=shared.reviewed_preservation_corpus_sha256(preservation),
+        expected_graph_sha256=control["graph_sha"], expected_admission_sha256=control["admission_sha"],
+        toolchain=TOOLCHAIN, lake_executable=str(executable), output_directory=output,
+        timeout_seconds=60, **application, **control["kwargs"],
+    )
+    assert receipt["build_passed"] is True, receipt
+    assert receipt["binary_sha256"] == binary_pins
+    assert receipt["conditional_theorems"] == manifest["preservation_obligations"]
+    assert set(receipt["theorem_axiom_dependencies"]) == set(manifest["preservation_obligations"])
+    assert len(receipt["theorem_axiom_dependencies"]) == 30
+    assert all(not dependencies for dependencies in receipt["theorem_axiom_dependencies"].values())
+    assert not any(receipt["authority"].values())
+    assert (output / "executed-inputs" / module_path).read_bytes() == source.encode("utf-8")
+    record_physical_build(sha((output / "build-receipt.json").read_bytes()))
+
+
 def test_whole_norm_definition_application_installed_lean_reports_exact_helper_axiom_dependencies(
         reviewed_live_actual_packet_v3, tmp_path):
     import re
