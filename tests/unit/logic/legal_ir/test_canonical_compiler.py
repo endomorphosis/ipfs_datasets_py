@@ -4300,6 +4300,8 @@ def test_alternative_deadlines_cannot_compile_as_a_conjunction(phrase, allow_par
     "within 10 days, or within 3 days",
     "within 10 days, whichever deadline is earlier",
     "within 10 days of detection, whichever deadline is earlier",
+    "within 10 days after application or 5 days after hearing, whichever is earlier",
+    "within 10 days after application, or 5 days after hearing, whichever is earlier",
 ])
 def test_alternative_deadlines_do_not_remove_an_independent_duty(phrase):
     source = f"The agency must file notice {phrase}; Company A shall submit backup report."

@@ -1,5 +1,7 @@
 """Tests for deterministic IR-to-formula generation."""
 
+import pytest
+
 from ipfs_datasets_py.logic.deontic.formula_builder import (
     build_deontic_formula_from_ir,
     build_deontic_formula_record_from_ir,
@@ -4211,6 +4213,127 @@ def test_parser_and_formula_capture_whichever_is_later_deadline():
         "Deadline30DaysAfterApplicationOr10DaysAfterInspectionWhicheverIsLater(x) "
         "→ CompleteReview(x)))"
     )
+
+
+@pytest.mark.parametrize("selector", ["earlier", "later"])
+def test_compared_deadline_preserves_both_anchors_and_offsets_after_parser_reload(selector):
+    import json
+
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+
+    clause = (
+        "within 10 business days after admission or within 4 calendar weeks after publication, "
+        f"whichever is {selector}"
+    )
+    source = f"The Clerk shall retain exhibits; The Director shall issue a permit {clause}."
+    first, second = extract_normative_elements(source)
+    assert first["temporal_constraint_details"] == []
+    norm = LegalNormIR.from_parser_element(second)
+    restored = LegalNormIR.from_parser_element(json.loads(json.dumps(second)))
+    record, = restored.temporal_constraints
+    assert record == norm.temporal_constraints[0]
+    assert record["temporal_kind"] == f"whichever_is_{selector}"
+    assert record["selector"] == selector
+    assert record["raw_text"] == clause
+    assert record["quantity"] is None
+    assert record["anchor"] == ""
+    assert restored.source_text[slice(*record["span"])] == clause
+    assert restored.source_text[slice(*record["selector_span"])] == f"whichever is {selector}"
+    observed, = extract_temporal_constraint_details("État 🏛: " + clause)
+    assert observed["span"] == [8, 8 + len(clause)]
+    for member, (count, unit, calendar, event) in zip(record["alternatives"], (
+        (10, "day", "business", "admission"),
+        (4, "week", "calendar", "publication"),
+    ), strict=True):
+        assert (member["quantity"], member["unit"], member["calendar"], member["anchor_event"]) == (
+            count, unit, calendar, event,
+        )
+        assert member["direction"] == "after"
+        assert restored.source_text[slice(*member["span"])] == member["raw_text"]
+        assert restored.source_text[slice(*member["anchor_span"])] == event
+    result = build_deontic_formula_record_from_ir(restored)
+    export = result["formula"]
+    assert export.count("Deadline") == 1
+    stamp = f"Deadline10BusinessDaysAfterAdmissionOr4CalendarWeeksAfterPublicationWhicheverIs{selector.title()}"
+    assert stamp in export
+    assert result["proof_ready"] is False
+    assert "unrepresented_deadline_attachment" in result["blockers"]
+
+
+def test_compared_deadline_blocks_source_withheld_typed_formula_readiness():
+    from dataclasses import replace
+
+    element, = extract_normative_elements("The Director shall issue a permit.")
+    norm = LegalNormIR.from_parser_element(element)
+    assert build_deontic_formula_record_from_ir(norm)["proof_ready"] is True
+    comparison = {
+        "type": "deadline", "temporal_kind": "whichever_is_earlier", "selector": "earlier",
+        "alternatives": [
+            {"quantity": 10, "unit": "days", "anchor_event": "application", "anchor_relation": "after"},
+            {"quantity": 5, "unit": "days", "anchor_event": "hearing", "anchor_relation": "after"},
+        ],
+    }
+    legacy = {name: value for name, value in comparison.items() if name != "temporal_kind"}
+    without_selector = {name: value for name, value in legacy.items() if name != "selector"}
+    for detail in (comparison, legacy, without_selector):
+        retained = replace(norm, source_text="", temporal_constraints=[detail])
+        result = build_deontic_formula_record_from_ir(retained)
+        assert result["proof_ready"] is False
+        assert result["requires_validation"] is True
+        assert "unrepresented_deadline_attachment" in result["blockers"]
+
+
+@pytest.mark.parametrize("phrase", [
+    "within 10 days after application or 5 days after hearing or 3 days after notice, whichever is earlier",
+    "within 3 days after notice or within 10 days after application or 5 days after hearing, whichever is earlier",
+    "within 10 days after application or 5 days after hearing (weekends excluded), whichever is earlier",
+    "within 10 days after application or 5 days after hearing, whichever is earlier for overseas applicants",
+    "within 10 days after application, whichever is earlier",
+    "within 10 days after application and within 5 days after hearing, whichever is later",
+    "within 10 days after    or 5 days after hearing, whichever is earlier",
+    "within 10 days after - or 5 days after hearing, whichever is earlier",
+    "within 10 days after application or 5 days after hearing weekends excluded, whichever is earlier",
+])
+def test_incomplete_or_scoped_deadline_comparison_has_no_structured_operands(phrase):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+
+    source = f"The Director shall issue a permit {phrase}."
+    details = extract_temporal_constraint_details(source)
+    assert any(item["temporal_kind"] == "unsupported_deadline_attachment" for item in details)
+    assert all("alternatives" not in item and "selector" not in item for item in details)
+
+
+@pytest.mark.parametrize(("intro", "slot"), [("unless", "exception"), ("if", "condition")])
+def test_compared_deadline_in_qualifier_stays_in_excluded_temporal_inventory(intro, slot):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_inventory
+
+    source = (
+        f"The Director shall inspect the premises {intro} the Clerk acts "
+        "within 10 days after application, or 5 days after hearing, whichever is earlier."
+    )
+    inventory = extract_temporal_constraint_inventory(source)
+    assert inventory["retained"] == []
+    excluded, = inventory["excluded"]
+    assert excluded["detail"]["selector"] == "earlier"
+    assert excluded["containers"][0]["kind"] == slot
+    assert excluded["detail"]["alternatives"][1]["anchor_event"] == "hearing"
+    element, = extract_normative_elements(source)
+    qualifier, = element[f"{slot}_details"]
+    assert qualifier["raw_text"].endswith(", whichever is earlier")
+    assert element["text"][slice(*qualifier["span"])] == qualifier["raw_text"]
+    assert not parser_element_to_formula_record(element)["proof_ready"]
+
+
+def test_compared_deadline_keeps_quoted_event_names_without_parsing_quoted_instructions():
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_temporal_constraint_details
+
+    text = 'within 10 days after "Application and Review" or 5 days after hearing, whichever is earlier'
+    deadline, = extract_temporal_constraint_details(f"The Director shall issue a permit {text}.")
+    first, second = deadline["alternatives"]
+    assert first["anchor_event"] == '"application and review"'
+    assert second["anchor_event"] == "hearing"
+    quoted_instruction = f'The Director shall archive the text “{text}”.'
+    assert extract_temporal_constraint_details(quoted_instruction) == []
 
 
 def test_parser_and_formula_capture_not_more_than_deadline():

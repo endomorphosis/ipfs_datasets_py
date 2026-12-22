@@ -474,6 +474,9 @@ DEADLINE_QUANTITY_PATTERN = (
 )
 _DEADLINE_QUANTITY = re.compile(DEADLINE_QUANTITY_PATTERN, re.IGNORECASE)
 _DEADLINE_COORDINATION = re.compile(r"\b(and|or)\s+\Z", re.IGNORECASE)
+_INHERITED_DEADLINE_ALTERNATIVE = re.compile(
+    rf"\s*,\s*or\s+{_DURATION_AMOUNT}\s+{DURATION_UNIT}\b", re.IGNORECASE,
+)
 _DIRECTED_DEADLINE = r"\s+(?:after|from|before)\s+"
 _DEADLINE_TRIGGER_TAIL = re.compile(r"\s+(?:after|from|before|of|following)\s+[^,.;!?]+", re.IGNORECASE)
 _DEADLINE_SELECTOR = re.compile(
@@ -554,10 +557,14 @@ def _deadline_coordination_groups(syntax: str, cues: list[re.Match[str]]):
         next_start = cues[index + 1].start() if index + 1 < len(cues) else len(syntax)
         boundary = _DEADLINE_BOUNDARY.search(syntax, cue.end(), next_start)
         limit = boundary.start() if boundary else next_start
+        member_end = _deadline_member_end(syntax, cue, limit)
+        inherited = _INHERITED_DEADLINE_ALTERNATIVE.match(syntax, member_end, limit)
         selector = _DEADLINE_SELECTOR.search(syntax, cue.end(), limit)
         if selector:
             separator = _deadline_separator_start(syntax, cue.end(), selector.start())
-            if _deadline_member_end(syntax, cue, separator) != separator:
+            if _deadline_member_end(syntax, cue, separator) != separator and (
+                inherited is None or inherited.end() > separator
+            ):
                 selector = None
         join = None
         if not selector and not boundary and index + 1 < len(cues):
@@ -567,12 +574,17 @@ def _deadline_coordination_groups(syntax: str, cues: list[re.Match[str]]):
                 if _deadline_member_end(syntax, cue, separator) != separator:
                     join = None
 
-        end = separator if selector or join else _deadline_member_end(syntax, cue, limit)
+        end = separator if selector or join else member_end
         members.append((cue, end))
         if join:
             alternative = alternative or join[1].lower() == "or"
             continue
-        if selector or len(members) > 1:
+        if inherited:
+            # A comma plus a bare duration inherits the first deadline's
+            # operator. Only the richer parser can retain a typed choice.
+            inherited_end = cue.end() + len(syntax[cue.end():limit].rstrip())
+            yield members, selector.end() if selector else inherited_end, True
+        elif selector or len(members) > 1:
             yield members, selector.end() if selector else end, alternative or selector is not None
         members = []
         alternative = False
