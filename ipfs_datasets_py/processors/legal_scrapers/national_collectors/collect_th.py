@@ -66,6 +66,7 @@ def setup():
 def pdf_to_text(raw: bytes) -> str:
     if not raw or raw[:4] != b"%PDF":
         return ""
+    text = ""
     try:
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=True) as tmp:
             tmp.write(raw)
@@ -75,10 +76,26 @@ def pdf_to_text(raw: bytes) -> str:
                 check=False, capture_output=True, timeout=240,
             )
         if proc.returncode == 0 and proc.stdout:
-            return proc.stdout.decode("utf-8", "replace").strip()
+            text = proc.stdout.decode("utf-8", "replace").strip()
     except Exception as exc:
         log.warning("pdftotext failed: %s", exc)
-    return ""
+    if len(text) >= MIN_TEXT:
+        return text
+    # OCR fall-through (pass 2, 2026-11-04): scanned gazette PDFs have no
+    # usable text layer (pass 1 logged 258 empty_text failures). Shared
+    # pdf_extract_lib OCRs via tesseract; tha+eng uses the workspace
+    # tessroot (tha added 2026-11-04) when ~/workspace/tools/bin leads PATH.
+    try:
+        import pdf_extract_lib
+
+        ocr_text, _method, _pages = pdf_extract_lib.extract_pdf_text(
+            raw, ocr_lang="tha+eng"
+        )
+        if len(ocr_text) > len(text):
+            text = ocr_text
+    except Exception as exc:
+        log.warning("ocr fall-through failed: %s", exc)
+    return text
 
 
 def split_th(text: str, law_id: str, source_url: str, date: Optional[str]) -> list[dict]:

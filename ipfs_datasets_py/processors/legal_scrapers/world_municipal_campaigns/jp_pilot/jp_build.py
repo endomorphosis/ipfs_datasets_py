@@ -122,7 +122,12 @@ class Fetcher:
 
 
 def decode(raw):
-    for enc in ("utf-8", "shift_jis", "euc_jp"):
+    # cp932 extends shift_jis with the NEC/IBM extension range these
+    # Windows-era pages (e.g. Kumamoto) actually use. Trying strict
+    # shift_jis first let cp932-only bytes fall through to euc_jp, which
+    # can decode them without error into the wrong characters (silent
+    # mojibake); cp932 must win for those bytes.
+    for enc in ("utf-8", "cp932", "euc_jp"):
         try:
             return raw.decode(enc)
         except UnicodeDecodeError:

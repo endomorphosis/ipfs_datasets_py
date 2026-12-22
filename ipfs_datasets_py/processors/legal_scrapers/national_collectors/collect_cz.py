@@ -3,7 +3,10 @@
 from __future__ import annotations
 import gzip, json, logging, os, re, sys, time
 from pathlib import Path
-import ijson
+try:
+    import ijson
+except ModuleNotFoundError:  # streaming parser is preferred, not required
+    ijson = None
 import requests
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import *
@@ -22,6 +25,22 @@ FILES = {
 }
 log = logging.getLogger("cz")
 FRAG_RE = re.compile(r"/frag_(\d+)\b")
+
+
+def iter_items(fh):
+    """Yield the dump's položky items, streaming when ijson is available.
+
+    ijson was imported unconditionally but is in no requirements file, so
+    this was the only national collector that would not even import in the
+    scraping venv (verified 2026-12-21: 241/242 collectors import, cz
+    raised ModuleNotFoundError). The stdlib fallback loads the whole dump
+    into memory — correct, just heavier on the fragments file.
+    """
+    if ijson is not None:
+        yield from ijson.items(fh, "položky.item")
+    else:
+        log.warning("ijson not installed; loading dump into memory")
+        yield from json.load(fh).get("položky") or []
 
 
 def setup():
@@ -68,7 +87,7 @@ def download(fn: str) -> Path:
 def load_acts(path: Path) -> list[dict]:
     items = []
     with gzip.open(path, "rb") as fh:
-        for obj in ijson.items(fh, "položky.item"):
+        for obj in iter_items(fh):
             iri = obj.get("iri") or obj.get("akt-iri")
             if not iri:
                 continue
@@ -97,7 +116,7 @@ def load_wording_frags(path: Path, wanted: set[str]) -> dict[str, list[int]]:
     out: dict[str, list[int]] = {}
     n = 0
     with gzip.open(path, "rb") as fh:
-        for obj in ijson.items(fh, "položky.item"):
+        for obj in iter_items(fh):
             iri = obj.get("iri")
             n += 1
             if n % 20000 == 0:
@@ -120,7 +139,7 @@ def load_fragment_texts(path: Path, needed: set[int]) -> dict[int, str]:
     texts: dict[int, str] = {}
     n = 0
     with gzip.open(path, "rb") as fh:
-        for obj in ijson.items(fh, "položky.item"):
+        for obj in iter_items(fh):
             n += 1
             if n % 100000 == 0:
                 log.info("fragments scanned %s kept=%s", n, len(texts))

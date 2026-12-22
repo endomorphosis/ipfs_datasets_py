@@ -25,7 +25,10 @@ def discover():
         url = url.split("#")[0]
         if not url.startswith("http"):
             url = urljoin("https://www.sluzbenilist.me/", url)
-        if url in seen or any(x in url.lower() for x in (".css", ".js", "/login", "facebook", "twitter")):
+        if url in seen or any(x in url.lower() for x in (
+            ".css", ".js", "/login", "facebook", "twitter",
+            ".ico", ".png", ".jpg", ".jpeg", ".gif", ".svg",
+            ".woff", ".woff2", ".ttf", ".eot")):
             return
         ident = re.sub(r"^https?://[^/]+/", "", url).replace("/", "-")[:160]
         seen.add(url)

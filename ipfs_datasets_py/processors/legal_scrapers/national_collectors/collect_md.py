@@ -22,7 +22,9 @@ _HF_TOKEN_PATH = _ipfs_Path(_ipfs_os.environ.get("HF_TOKEN_PATH", str(_ipfs_Path
 import logging
 import os
 import re
+import struct
 import sys
+import unicodedata
 import time
 import zipfile
 import io
@@ -108,64 +110,259 @@ def _looks_like_law(text: str) -> bool:
     return sum(1 for k in keys if k in low) >= 2
 
 
+# --------------------------------------------------------------------------
+# Word .doc extraction — corrected 2026-12-19, ported back from the
+# Brazil SAPL network package (run_br_sapl.py), which had vendored this
+# module's original doc_to_text() with the 2026-11-10 decoding fix.
+#
+# The original decoded the OLE WordDocument stream as UTF-16LE only and
+# kept printable runs >= 24 chars. That is right for uncompressed
+# (UTF-16LE) pieces but WRONG for 8-bit-compressed pieces (FIB piece
+# table, fc bit 30 set, bytes in the file codepage): decoding those
+# bytes as UTF-16LE pairs adjacent characters into CJK codepoints —
+# mojibake that is long and "printable", so it sails through naive
+# length gates (measured on the 33 Araxá SAPL .docs: ~14k chars,
+# ~3% Latin letters). The correction:
+#   1. parses the FIB piece table (CLX/PlcPcd in the table stream) —
+#      the authoritative character range — decoding each piece by its
+#      own encoding flag (file codepage for compressed pieces,
+#      UTF-16LE else); compressed pieces are tried as both cp1250
+#      (Romanian ăâîşţ) and cp1252, scored below;
+#   2. also builds whole-stream decodings (cp1250, cp1252, UTF-16LE
+#      printable runs) as fallback candidates;
+#   3. scores candidates by Latin-script share of alphabetic
+#      characters, tie-broken by Romanian legal-marker hits and
+#      length; a readable piece-table candidate always wins over a
+#      stream candidate (it is the document's real text range, with
+#      no stream metadata junk);
+#   4. HARD GUARD: if no candidate reaches DOC_MIN_LATIN_SHARE
+#      (0.85) Latin letters, extraction FAILS (returns '') —
+#      mojibake must never reach a dataset row.
+# The DOCX zip/XML path is unchanged.
+# --------------------------------------------------------------------------
+DOC_MIN_LATIN_SHARE = 0.85    # mojibake guard for .doc extraction
+_DOC_MARKERS = ("LEGE", "ARTICOLUL", "ART.", "PARLAMENT",
+                "MONITORUL OFICIAL", "HOTĂRÂRE", "HOTARIRE",
+                "REPUBLICII MOLDOVA", "CODUL")
+
+
+def _printable_runs(text: str, min_len: int = 24) -> str:
+    """Printable runs >= min_len (the original run filter)."""
+    parts: list[str] = []
+    cur: list[str] = []
+    for ch in text:
+        if ch.isprintable() or ch in "\n\r\t":
+            cur.append(ch)
+        else:
+            if len(cur) >= min_len:
+                parts.append("".join(cur))
+            cur = []
+    if len(cur) >= min_len:
+        parts.append("".join(cur))
+    return "\n".join(parts)
+
+
+def _latin_share(text: str) -> float:
+    """Share of alphabetic characters that are Latin-script."""
+    alpha = latin = 0
+    for ch in text:
+        if ch.isalpha():
+            alpha += 1
+            if unicodedata.name(ch, "").startswith("LATIN"):
+                latin += 1
+    return (latin / alpha) if alpha else 0.0
+
+
+def _doc_marker_hits(text: str) -> int:
+    up = (text or "").upper()
+    return sum(up.count(m) for m in _DOC_MARKERS)
+
+
+def _pick_readable(candidates: dict[str, str], prefer: str = ""):
+    """Pick the most readable candidate. Returns (name, text, detail);
+    text is None when no candidate passes the Latin-share guard.
+    `prefer` names the candidate matching the document's FIB language
+    ID; it breaks share/marker ties (cp1250 vs cp1252 diacritics)."""
+    scored = {name: (_latin_share(text), _doc_marker_hits(text),
+                     len(text))
+              for name, text in candidates.items() if text}
+    if not scored:
+        return None, None, {"error": "no extraction candidates"}
+    eligible = {n: s for n, s in scored.items()
+                if s[0] >= DOC_MIN_LATIN_SHARE}
+    if not eligible:
+        name = max(scored, key=lambda n: scored[n])
+        share = scored[name][0]
+        return name, None, {
+            "method": name, "latin_share": round(share, 4),
+            "error": (f"best candidate {name!r} has Latin letter "
+                      f"share {share:.3f} < {DOC_MIN_LATIN_SHARE} "
+                      f"(mojibake guard)")}
+    piece = {n: s for n, s in eligible.items()
+             if n.startswith("piece_table")}
+    pool = piece or eligible
+    # Within the pool, markers decide before raw length (cp1250 vs
+    # cp1252 differ in diacritics, hence marker hits, not share);
+    # share is bucketed coarsely because cp1252's º/ª ordinal
+    # indicators are not LATIN-named and would otherwise lose to a
+    # cp1250 decoding of the same bytes on a technicality.
+    name = max(pool, key=lambda n: (round(pool[n][0], 1), pool[n][1],
+                                    n == prefer, pool[n][2]))
+    share, markers, chars = scored[name]
+    detail = {"method": name, "latin_share": round(share, 4),
+              "marker_hits": markers, "chars": chars}
+    return name, candidates[name], detail
+
+
+def _u16(buf: bytes, off: int) -> int:
+    return struct.unpack_from("<H", buf, off)[0]
+
+
+def _u32(buf: bytes, off: int) -> int:
+    return struct.unpack_from("<I", buf, off)[0]
+
+
+def _ole_piece_text(ole, codepage: str) -> str:
+    """FIB piece-table extraction: the document's real character
+    range, each piece decoded by its own encoding flag. Compressed
+    (8-bit) pieces decode as `codepage`; the rest as UTF-16LE."""
+    wd = ole.openstream("WordDocument").read()
+    flags = _u16(wd, 10)
+    tbl_name = "1Table" if (flags & 0x0200) else "0Table"
+    if not ole.exists(tbl_name):
+        tbl_name = "1Table" if ole.exists("1Table") else "0Table"
+    tbl = ole.openstream(tbl_name).read()
+    csw = _u16(wd, 32)
+    off = 34 + 2 * csw
+    cslw = _u16(wd, off)
+    off += 2 + 4 * cslw
+    cb_rg = _u16(wd, off)
+    off += 2
+    if cb_rg <= 33:
+        raise ValueError("FIB has no fcClx/lcbClx pair")
+    fc_clx = _u32(wd, off + 8 * 33)
+    lcb_clx = _u32(wd, off + 8 * 33 + 4)
+    clx = tbl[fc_clx:fc_clx + lcb_clx]
+    pcdt = None
+    i = 0
+    while i < len(clx):
+        tag = clx[i]
+        if tag == 1:                       # Prc: skip
+            i += 3 + _u16(clx, i + 1)
+        elif tag == 2:                     # Pcdt
+            size = _u32(clx, i + 1)
+            pcdt = clx[i + 5:i + 5 + size]
+            break
+        else:
+            raise ValueError(f"bad CLX tag {tag}")
+    if pcdt is None:
+        raise ValueError("no Pcdt in CLX")
+    n_pieces = (len(pcdt) - 4) // 12       # PlcPcd: 4*(n+1) CPs + 8n PCDs
+    cps = [_u32(pcdt, 4 * i) for i in range(n_pieces + 1)]
+    pcd_off = 4 * (n_pieces + 1)
+    parts: list[str] = []
+    for j in range(n_pieces):
+        fc_raw = _u32(pcdt, pcd_off + 8 * j + 2)
+        n_chars = cps[j + 1] - cps[j]
+        if n_chars <= 0:
+            continue
+        if fc_raw & 0x40000000:            # compressed: 8-bit, fc is 2*off
+            start = (fc_raw & 0x3FFFFFFF) // 2
+            parts.append(wd[start:start + n_chars].decode(codepage,
+                                                          "replace"))
+        else:                              # uncompressed: UTF-16LE
+            start = fc_raw & 0x3FFFFFFF
+            parts.append(wd[start:start + 2 * n_chars].decode(
+                "utf-16le", "replace"))
+    return "\n".join(parts)
+
+
+def _clean_word_text(text: str) -> str:
+    """Drop field/control chars, collapse spaced-out titles
+    ('L E G E'), normalize whitespace."""
+    text = "".join(ch for ch in text
+                   if ch in "\n\r\t" or ord(ch) >= 32)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(
+        r"(?m)^(?:[A-Za-zăâîșțĂÂÎȘȚşţŞŢ]\s){3,}[A-Za-zăâîșțĂÂÎȘȚşţŞŢ]\s*$",
+        lambda m: m.group(0).replace(" ", ""), text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def extract_doc_detailed(raw: bytes) -> tuple[str, dict]:
+    """Extract text from a legacy OLE .doc. Returns (text, detail);
+    text is '' when extraction failed or the guard rejected it."""
+    if not raw or len(raw) < 64:
+        return "", {"reason": "doc_extract_failed",
+                    "error": "file too small to be a .doc"}
+    if raw[:4] != b"\xd0\xcf\x11\xe0":
+        return "", {"reason": "doc_extract_failed",
+                    "error": "missing OLE magic (not a legacy .doc)"}
+    try:
+        import olefile
+    except ImportError:
+        log.info("olefile missing; pip install olefile")
+        return "", {"reason": "doc_extract_failed",
+                    "error": "olefile not installed"}
+    try:
+        ole = olefile.OleFileIO(io.BytesIO(raw))
+        if not ole.exists("WordDocument"):
+            return "", {"reason": "doc_extract_failed",
+                        "error": "no WordDocument stream in OLE file"}
+        stream = ole.openstream("WordDocument").read()
+        # FIB language ID (offset 6): Romanian/Moldovan documents use
+        # cp1250 for compressed pieces; most others cp1252.
+        lid = _u16(stream, 6) if len(stream) >= 8 else 0
+        prefer = ("piece_table_cp1250" if lid in (0x0418, 0x0818)
+                  else "piece_table_cp1252")
+        candidates: dict[str, str] = {}
+        for cp in ("cp1250", "cp1252"):
+            try:
+                candidates[f"piece_table_{cp}"] = _ole_piece_text(ole, cp)
+            except Exception:
+                pass  # fall back to the stream candidates below
+        candidates["stream_cp1250"] = _printable_runs(
+            stream.decode("cp1250", "ignore"))
+        candidates["stream_cp1252"] = _printable_runs(
+            stream.decode("cp1252", "ignore"))
+        candidates["stream_utf16le"] = _printable_runs(
+            stream.decode("utf-16le", "ignore"))
+    except Exception as exc:
+        log.info("doc ole extract fail: %s", exc)
+        return "", {"reason": "doc_extract_failed",
+                    "error": f"OLE parse: {type(exc).__name__}: {exc}"}
+    name, text, detail = _pick_readable(candidates, prefer=prefer)
+    if text is None:
+        detail["reason"] = "doc_extract_unreadable"
+        log.info("doc extract rejected: %s", detail.get("error"))
+        return "", detail
+    return _clean_word_text(text), detail
+
+
 def doc_to_text(raw: bytes) -> str:
-    """Extract text from legacy .doc (OLE) or .docx; best-effort without antiword."""
+    """Extract text from legacy .doc (OLE) or .docx; best-effort
+    without antiword. Returns '' when extraction fails or the
+    mojibake guard rejects the text."""
     if not raw or len(raw) < 64:
         return ""
     # DOCX
     if raw[:2] == b"PK":
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                name = "word/document.xml"
-                if name not in zf.namelist():
+                if "word/document.xml" not in zf.namelist():
                     return ""
-                xml = zf.read(name).decode("utf-8", "replace")
+                xml = zf.read("word/document.xml").decode("utf-8",
+                                                          "replace")
                 xml = re.sub(r"</w:p>", "\n", xml)
                 xml = re.sub(r"<[^>]+>", "", xml)
                 return re.sub(r"\n{3,}", "\n\n", xml).strip()
         except Exception as exc:
             log.info("docx extract fail: %s", exc)
             return ""
-    # OLE Word .doc
-    if raw[:4] != b"\xd0\xcf\x11\xe0":
-        return ""
-    try:
-        import olefile
-    except ImportError:
-        log.info("olefile missing; pip install olefile")
-        return ""
-    try:
-        ole = olefile.OleFileIO(io.BytesIO(raw))
-        if not ole.exists("WordDocument"):
-            return ""
-        stream = ole.openstream("WordDocument").read()
-        # UTF-16LE printable runs
-        t16 = stream.decode("utf-16le", "ignore")
-        parts: list[str] = []
-        cur: list[str] = []
-        for ch in t16:
-            if ch.isprintable() or ch in "\n\r\t":
-                cur.append(ch)
-            else:
-                if len(cur) >= 24:
-                    parts.append("".join(cur))
-                cur = []
-        if len(cur) >= 24:
-            parts.append("".join(cur))
-        text = "\n".join(parts)
-        # Collapse spaced-out titles like "L E G E"
-        text = re.sub(
-            r"(?m)^(?:[A-Za-zăâîșțĂÂÎȘȚşţŞŢ]\s){3,}[A-Za-zăâîșțĂÂÎȘȚşţŞŢ]\s*$",
-            lambda m: m.group(0).replace(" ", ""),
-            text,
-        )
-        text = re.sub(r"[ \t]+\n", "\n", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        return text.strip()
-    except Exception as exc:
-        log.info("doc ole extract fail: %s", exc)
-        return ""
-
+    text, _detail = extract_doc_detailed(raw)
+    return text
 
 def _ident_from_url(url: str) -> str:
     path = unquote(urlsplit(url).path)

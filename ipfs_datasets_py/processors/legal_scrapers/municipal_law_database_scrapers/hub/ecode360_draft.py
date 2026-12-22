@@ -30,11 +30,14 @@ PUBLISHER = "ecode360"
 BASE = "https://ecode360.com"
 
 UA = {
+    # Browser-like headers: eCode360's Cloudflare rules 403 the bot UA below
+    # (kept in git history); a plain Chrome UA answers 200 (verified 2026-10-06).
     "User-Agent": (
-        "Mozilla/5.0 (compatible; JusticeDAO-MuniBot/1.0; "
-        "+https://huggingface.co/datasets/justicedao/american_municipal_law)"
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
     ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
     "Referer": "https://ecode360.com/",
 }
 

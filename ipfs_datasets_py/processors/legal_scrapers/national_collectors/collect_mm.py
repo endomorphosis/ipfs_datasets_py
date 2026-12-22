@@ -22,6 +22,12 @@ from urllib.parse import urljoin
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import *
 import archive_fallbacks as af
+from pdf_extract_lib import extract_pdf_text
+
+
+def pdf_bytes_to_text(raw: bytes) -> str:
+    text, _how, _pages = extract_pdf_text(raw, enable_ocr=False)
+    return text
 
 CC, COUNTRY, SOURCE_TYPE = "mm", "Myanmar", "moi_laws"
 LICENSE = (

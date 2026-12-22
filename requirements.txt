@@ -55,6 +55,7 @@ flake8>=6.0.0,<8.0.0
 pyarrow>=23.0.1,<26.0.0; python_version < '3.14'
 datasets>=4.5.0,<5.0.0
 dill>=0.4.0,<0.4.1
+ijson>=3.2.0 # streaming JSON for national_collectors/collect_cz.py e-Sbírka dumps
 jsonschema>=4.0.0,<5.0.0
 jsonpatch>=1.33
 pydantic>=2.0.0,<3.0.0
