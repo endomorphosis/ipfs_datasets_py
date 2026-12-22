@@ -1,5 +1,11 @@
 # Current handoff
 
+### Audit which reading receives credit
+
+[Check each reading before scoring it](guides/uscode_source_coordinates.md#check-each-reading-before-scoring-it) walks through a phrase where the same three letters can enter two scans. Use the full occurrence list, retain the original, and require an unopposed review before relying on a particular interpretation. A clock interval still needs a trigger and a choice of calendar.
+
+For the Constitution experiment, keep the two directional assignments separate. A global optimum assumes fixed menus and multiplicities. Compare independent predictions on the wider menu with the fixed lexical baseline before increasing the learner size. The signed planes for the separate clause study retain failed heads. Recompute the current producer input hashes before interpreting any stored result. Updating a source binding does not move a past checkpoint to the new implementation.
+
 ### LIR-22 and LIR-23 · Check both directions of a conditional prediction
 
 Use the [conditional CPU profile](guides/uscode_source_coordinates.md#run-the-paired-conditional-checkpoints-on-cpu)

@@ -1,5 +1,35 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check each reading before scoring it
+
+In the fictional passage “A shall not later than 18 months after B pay.” a word scan finds “shall not” starting at byte 2. A time scan independently finds “not later than 18 months after” starting at byte 8. If both readings negate the act, a deadline can turn into a prohibition even when the two scans preserve all the English bytes.
+
+IPFSLogic 0.20 keeps both observations. `USCode.TimedWeave` tries PT1 first. The PX1 case stores the clause tape once and binds every quantity to the recovered passage. `USCode.NegationUse` checks the entire list for collisions. In this example it allocates the shared word to the comparison, leaving the affirmative modal for that reading. Two colliding points, a displaced comparison or an incompatible spelling prevent that allocation. A different duration cannot borrow the same split. See `Tests/Weave.lean` and `Tests/Allocation.lean` for the exact wire and counterexamples.
+
+### Inspect the alternatives locally
+
+In a private workspace with the library built, use fresh output names. These commands use one NUL-terminated UTF-8 record per passage. Positions are zero-based byte offsets. The last three commands read just the term.
+
+```sh
+printf 'A shall not later than 18 months after B pay.\0' > passage.bin
+lake env lean --run Tools/InspectCrossed.lean encode passage.bin terms.bin
+lake env lean --run Tools/InspectCrossed.lean decode terms.bin restored.bin
+lake env lean --run Tools/InspectCrossed.lean index terms.bin index.bin
+lake env lean --run Tools/InspectAllocations.lean roles terms.bin roles.bin
+cmp passage.bin restored.bin
+```
+
+Keep a separate source table. Include the document, edition, paragraph, exact bytes and occurrence number. An empty record on encoding means this grammar did not produce a time plan. Preserve its place and source text. In the GraphRAG comparison, the input version is `justicedao/ipfs_uscode` at `91ca1838853ac82d7a12dd4ab47d9686f47667f9` with content digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. The separate constitutional passages use their own sources. The recovery check on 541,565 inputs found 40,438 time-bearing passages under this grammar. All 21,458,238 bytes in those passages were recovered. This leaves 501,127 input positions without a time plan.
+
+### Decide what the evidence permits
+
+- Use `USCode.WindowAllocation` and `USCode.AllocatedRule` to condition a branch on the selected quantity and position. Keep unresolved clocks, negative subjects and alternative scopes explicit. Repeated alternatives need distinct occurrence keys. `ExclusiveReview` checks active and current records against the same key. A conflicting current review suspends use even if the earlier record remains active. A monotone derivation may still record both proposals.
+- Check both directions and the proof evidence before comparing lengths. `USCode.AllocationCredit` proves separate strict penalties for redundant proof and repeated clause costs on accepted readings. A shorter missing clause must never earn that preference. `Tools/InspectAllocationCredit.lean` and `Tests/AllocationPrice.lean` exercise the finite cases.
+- Keep the raw cue, its allocated role, its possible links and the inverse in separate heads. `Tools/InspectPriority.lean` and `Tools/InspectAllocationWeights.lean` compare integer representations at common scales. A strict threshold certificate covers masks satisfying its hypotheses. A finite panel only tests its listed rows. Preserve refused heads and the original checkpoint hashes.
+- For an inventory with multiplicities, `Tools/SolveAssignments.lean` solves an integer cost problem. `AssignmentAudit` checks feasibility, optimality and uniqueness at the level of named choices. In `Tests/Transport.lean` a cheap independent decision would use the same scarce option twice. Interchanging identical copies need not change the named choice.
+
+The [two-direction Constitution experiment](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/408d2b298f63244b434a042d6a2c9d107deb2bd3/experiments/20261222-ipfs-uscode-constitution-assignment-gb10-v2) supplied a fixed inventory. Its best global assignment recovered all 251 pairs. With independent ordinary predictions, tied models recovered 33 to 35 of the 45 previously used development pairs on the wider menu, compared with 43 for the lexical baseline. These results leave generation outside the menu, selection of controlling authority, and correspondence to legal meaning open.
+
 ## Keep a deadline attached to the right clause
 
 Consider the fictional sentence “A may file within two days after R.” The word “may” admits more than one candidate in the clause grammar. “Within” and “after” both matter even though the duration grammar groups the entire phrase into one interval. A reader that replaces the interval and silently drops its internal markers can reproduce the English text while changing the available readings.

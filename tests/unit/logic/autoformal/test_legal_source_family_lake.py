@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5370 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5634 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4698,7 +4698,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5370
+    assert len(verified) == len(set(verified)) >= 5634
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5775,3 +5775,67 @@ def test_lean_logic_library_locates_citations_before_comparing_markup():
     assert "verifyAt late == .unsupported" in controls
     assert "verifyAt late {mention with offset := 45} == .single item.place" in controls
     assert 'locate "42 U.S.C. 4(1)(2"' in controls
+
+
+def test_lean_logic_library_audits_complete_allocations_and_assignments():
+    """Check that the library exports the proof interfaces used by the six tools."""
+    import re
+    import tomllib
+
+    root = Path(gate.__file__).parent / "lean"
+    data = gate.lean_logic_sources()
+    imports = data["IPFSLogic.lean"].splitlines()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 20, 0)
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    assert len(audit) == len(set(audit))
+    clients = {
+        "USCode.TimedWeave": {"paired", "preserve", "refuses_loss"},
+        "USCode.ComparisonWeights": {"bounds", "dominance", "prefers_phrase"},
+        "ExclusiveReview": {"contested", "withdrawn", "same_choice"},
+        "USCode.NegationUse": {"not_consumed_twice", "alternatives"},
+        "USCode.WindowAllocation": {"recover", "allocated_once", "missing_clock"},
+        "USCode.AllocatedRule": {"accepted", "frame", "faithful", "to_event"},
+        "USCode.AllocationDeck": {"recorded", "specification", "unresolved"},
+        "USCode.AllocationCredit": {"bilateral", "stale", "no_free_shortcut", "retains_open",
+                                    "proof_penalty", "clause_penalty"},
+        "USCode.AllocationWeights": {"decision", "transfer", "separates"},
+        "USCode.AllocationAlphabet": {"exact_size", "strict_winner", "outside"},
+        "Assignment": {"accounting", "minimum", "forced", "capacity"},
+        "AssignmentAudit": {"attains", "classification", "minimum_cost", "no_lost_copy"},
+    }
+    for suffix, expected in clients.items():
+        ns = f"IPFSLogic.{suffix}"
+        path = ns.replace(".", "/") + ".lean"
+        assert imports.count(f"import {ns}") == 1
+        src = data[path]
+        assert (root / path).read_bytes() == src.encode()
+        declarations = set(re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE))
+        assert expected <= declarations
+        assert all(f"{ns}.{name}" in audit for name in declarations)
+
+    for name, cases in {
+        "Weave": {"internal", "outside", "shorter"},
+        "Allocation": {"cannot_reuse", "keep_negative_subject", "mixed", "unresolved"},
+        "AllocationPrice": {"empty_alternatives", "cheaper", "zero_base"},
+        "Calibration": {"signed_required", "tie_misses", "missing_fallback", "alias"},
+        "Transport": {"omit_first", "lostCopy", "falseUnique", "noSecond", "ambiguous"},
+    }.items():
+        source = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        declarations = re.findall(r"^theorem ([\w.]+)", source, re.MULTILINE)
+        queries = re.findall(r"^#print axioms ([\w.]+)$", source, re.MULTILINE)
+        assert cases <= set(declarations)
+        assert len(queries) == len(set(queries)) == len(declarations)
+        assert [key.rsplit(".", 1)[-1] for key in queries] == declarations
+
+    for name, client in {
+        "InspectCrossed": "USCode.TimedWeave",
+        "InspectPriority": "USCode.ComparisonWeights",
+        "InspectAllocations": "USCode.AllocationDeck",
+        "InspectAllocationCredit": "USCode.AllocationCredit",
+        "InspectAllocationWeights": "USCode.AllocationAlphabet",
+        "SolveAssignments": "AssignmentAudit",
+    }.items():
+        tool = (root / "Tools" / (name + ".lean")).read_text(encoding="utf-8")
+        assert f"import IPFSLogic.{client}" in tool.splitlines()
+        assert tool.count("def main ") == 1

@@ -223,3 +223,15 @@ import IPFSLogic.USCode.WindowReading
 import IPFSLogic.USCode.TimedTape
 import IPFSLogic.USCode.TimedJoin
 import IPFSLogic.USCode.TimedCredit
+import IPFSLogic.USCode.TimedWeave
+import IPFSLogic.USCode.ComparisonWeights
+import IPFSLogic.ExclusiveReview
+import IPFSLogic.USCode.NegationUse
+import IPFSLogic.USCode.WindowAllocation
+import IPFSLogic.USCode.AllocatedRule
+import IPFSLogic.USCode.AllocationDeck
+import IPFSLogic.USCode.AllocationCredit
+import IPFSLogic.USCode.AllocationWeights
+import IPFSLogic.USCode.AllocationAlphabet
+import IPFSLogic.Assignment
+import IPFSLogic.AssignmentAudit
