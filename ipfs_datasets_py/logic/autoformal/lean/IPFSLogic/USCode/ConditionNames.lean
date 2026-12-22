@@ -764,45 +764,61 @@ structure Submission where
   proof : Text
   deriving DecidableEq
 
-def direct := w "replay (by decide)"
 def fetched := w "replay hit"
-def helper := w "by decide"
 def qualifiedName := w "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family."
 
-def spellings (t : Text) : List Submission :=
-  [⟨t,fetched⟩, ⟨t,direct⟩, ⟨qualifiedName ++ t,fetched⟩, ⟨qualifiedName ++ t,direct⟩]
+/-- The caller chooses a protocol before matching the observed scripts.
+    A cached hit must name the same helper even though the use site is
+    spelled the same way under both protocols. -/
+inductive Reduction where
+  | ordinary
+  | kernel
+  deriving DecidableEq
+
+namespace Reduction
+
+def helper : Reduction → Text
+  | .ordinary => w "by decide"
+  | .kernel => w "by decide +kernel"
+
+def direct : Reduction → Text
+  | .ordinary => w "replay (by decide)"
+  | .kernel => w "replay (by decide +kernel)"
+
+def spellings (method : Reduction) (t : Text) : List Submission :=
+  [⟨t,fetched⟩, ⟨t,method.direct⟩, ⟨qualifiedName ++ t,fetched⟩, ⟨qualifiedName ++ t,method.direct⟩]
 
 /-- UTF-8 byte costs for one proposition. Common declarations are shared.
     Without an exact warm hit, reusing the proof requires providing the
     body of the local helper. Its declaration header is not counted. -/
-def cost (warm : Bool) (offer : Submission) : Cost :=
-  let extra := if warm || offer.proof != fetched then 0 else helper.length
+def cost (method : Reduction) (warm : Bool) (offer : Submission) : Cost :=
+  let extra := if warm || offer.proof != fetched then 0 else method.helper.length
   ⟨offer.proof.length + extra, offer.clause.length⟩
 
-def best (warm : Bool) (t : Text) : Cost :=
-  cost warm ⟨t, if warm then fetched else direct⟩
+def best (method : Reduction) (warm : Bool) (t : Text) : Cost :=
+  method.cost warm ⟨t, if warm then fetched else method.direct⟩
 
-def prices (warm : Bool) (t : Text) :=
-  (spellings t).map fun v => compact (best warm t) (cost warm v)
+def prices (method : Reduction) (warm : Bool) (t : Text) :=
+  (method.spellings t).map fun v => compact (method.best warm t) (method.cost warm v)
 
-def award (training : Bool) (fixed observed : Cycle) (cache : Option Cycle)
+def award (method : Reduction) (training : Bool) (fixed observed : Cycle) (cache : Option Cycle)
     (seen : List Submission) : Option (List Fraction) :=
-  if training = true ∧ fixed.binding ≠ [] ∧ fixed.derivation = helper ∧ fixed = observed ∧
+  if training = true ∧ fixed.binding ≠ [] ∧ fixed.derivation = method.helper ∧ fixed = observed ∧
       (cache = none ∨ cache = some fixed) ∧
-      0 < fixed.program.length ∧ seen = spellings fixed.program ∧
+      0 < fixed.program.length ∧ seen = method.spellings fixed.program ∧
       (check fixed.source fixed.input fixed.program fixed.returned).isSome = true then
-    some (prices cache.isSome fixed.program)
+    some (method.prices cache.isSome fixed.program)
   else none
 
-variable {training : Bool} {x y : Cycle} {cache : Option Cycle}
+variable {method : Reduction} {training : Bool} {x y : Cycle} {cache : Option Cycle}
   {seen : List Submission} {rs : List Fraction}
 
-theorem paid (h : award training x y cache seen = some rs) :
-    training = true ∧ x.binding ≠ [] ∧ x.derivation = helper ∧ x = y ∧
+theorem paid (h : method.award training x y cache seen = some rs) :
+    training = true ∧ x.binding ≠ [] ∧ x.derivation = method.helper ∧ x = y ∧
     (cache = none ∨ cache = some x) ∧
-    0 < x.program.length ∧ seen = spellings x.program ∧
+    0 < x.program.length ∧ seen = method.spellings x.program ∧
     (∃ c, check x.source x.input x.program x.returned = some c) ∧
-    rs = prices cache.isSome x.program := by
+    rs = method.prices cache.isSome x.program := by
   unfold award at h
   split at h
   · rename_i ok
@@ -813,7 +829,7 @@ theorem paid (h : award training x y cache seen = some rs) :
     | some _ => exact ⟨_,rfl⟩
   · contradiction
 
-theorem correspondence (h : award training x y cache seen = some rs) :
+theorem correspondence (h : method.award training x y cache seen = some rs) :
     y.input = y.returned ∧ lexical x.source = some y.input ∧
     target x.source = some y.program ∧ inverse y.program = some x.source ∧
     expand y.returned = some x.source := by
@@ -822,9 +838,9 @@ theorem correspondence (h : award training x y cache seen = some rs) :
   obtain ⟨_,a,b,c,d,e,_⟩ := checked ok
   exact ⟨c,a,b,e,d⟩
 
-theorem stale {k : Cycle} (mismatch : k ≠ x) :
-    award training x y (some k) seen = none := by
-  cases h : award training x y (some k) seen with
+theorem stale (method : Reduction) {k : Cycle} (mismatch : k ≠ x) :
+    method.award training x y (some k) seen = none := by
+  cases h : method.award training x y (some k) seen with
   | none => rfl
   | some _ =>
     obtain ⟨_,_,_,_,hit,_⟩ := paid h
@@ -832,19 +848,30 @@ theorem stale {k : Cycle} (mismatch : k ≠ x) :
     | inl b => contradiction
     | inr b => exact False.elim (mismatch (Option.some.inj b))
 
-theorem refuse (bad : training ≠ true ∨ x ≠ y ∨ seen ≠ spellings x.program) :
-    award training x y cache seen = none := by
-  cases h : award training x y cache seen with
+theorem refuse (method : Reduction) (bad : training ≠ true ∨ x ≠ y ∨ seen ≠ method.spellings x.program) :
+    method.award training x y cache seen = none := by
+  cases h : method.award training x y cache seen with
   | none => rfl
   | some _ =>
     obtain ⟨tr,_,_,same,_,_,all,_⟩ := paid h
     exact False.elim (bad.elim (· tr) (fun a => a.elim (· same) (· all)))
 
-/-- Reordering the charge for the helper is observable. In particular,
-    a policy trained on warm calls cannot claim the same cold minimum. -/
-theorem proof_order (t : Text) :
-    (cost true ⟨t,fetched⟩).proof = 10 ∧ (cost false ⟨t,fetched⟩).proof = 19 ∧
-    (cost true ⟨t,direct⟩).proof = 18 ∧ (cost false ⟨t,direct⟩).proof = 18 := by
+/-- An accepted observation fixes the reduction method uniquely. -/
+theorem exclusive {other : Reduction} {zs : List Submission} {qs : List Fraction}
+    (a : method.award training x y cache seen = some rs)
+    (b : other.award training x y cache zs = some qs) :
+    method = other := by
+  have same := (paid a).2.2.1.symm.trans (paid b).2.2.1
+  cases method <;> cases other
+  · rfl
+  · exact False.elim ((by decide : helper .ordinary ≠ helper .kernel) same)
+  · exact False.elim ((by decide : helper .kernel ≠ helper .ordinary) same)
+  · rfl
+
+theorem kernel_cost (t : Text) :
+    (cost .kernel true ⟨t,fetched⟩).proof = 10 ∧ (cost .kernel false ⟨t,fetched⟩).proof = 27 ∧
+    (cost .kernel true ⟨t,direct .kernel⟩).proof = 26 ∧
+    (cost .kernel false ⟨t,direct .kernel⟩).proof = 26 := by
   exact ⟨rfl,rfl,rfl,rfl⟩
 
 private theorem bigger (t : Text) : t.length < (qualifiedName ++ t).length := by
@@ -854,6 +881,88 @@ private theorem bigger (t : Text) : t.length < (qualifiedName ++ t).length := by
     | cons _ _ ih => exact congrArg Nat.succ ih
   rw [grow]
   exact Nat.lt_add_of_pos_right (by decide)
+
+theorem cheaper (method : Reduction) (warm : Bool) (t : Text) (nz : 0 < t.length) :
+    let p := if warm then fetched else method.direct
+    let q := if warm then method.direct else fetched
+    let b := method.best warm t
+    let u := compact b b
+    let r := compact b (method.cost warm ⟨t,q⟩)
+    let s := compact b (method.cost warm ⟨qualifiedName ++ t,p⟩)
+    let v := compact b (method.cost warm ⟨qualifiedName ++ t,q⟩)
+    0 < u.numerator ∧ u.numerator = u.denominator ∧
+    u.numerator = r.numerator ∧ u.numerator = s.numerator ∧ u.numerator = v.numerator ∧
+    u.denominator < r.denominator ∧ u.denominator < s.denominator ∧
+    r.denominator < v.denominator ∧ s.denominator < v.denominator := by
+  let p := if warm then fetched else method.direct
+  let q := if warm then method.direct else fetched
+  let b := method.best warm t
+  let r := method.cost warm ⟨t,q⟩
+  let s := method.cost warm ⟨qualifiedName ++ t,p⟩
+  let v := method.cost warm ⟨qualifiedName ++ t,q⟩
+  have pos : b.positive := by
+    refine ⟨?_,nz⟩
+    cases method <;> cases warm
+    · exact (show 0 < 18 by decide)
+    · exact (show 0 < 10 by decide)
+    · exact (show 0 < 26 by decide)
+    · exact (show 0 < 10 by decide)
+  have lp : b.proof < r.proof := by
+    cases method <;> cases warm
+    · exact (show 18 < 19 by decide)
+    · exact (show 10 < 18 by decide)
+    · exact (show 26 < 27 by decide)
+    · exact (show 10 < 26 by decide)
+  have lc := bigger t
+  exact ⟨(Reward.unit_bound pos ⟨Nat.le_refl _,Nat.le_refl _⟩).1,
+    rfl,rfl,rfl,rfl,
+    (Reward.longer_proof (v := b) (w := r) pos lp (Nat.le_refl _)).2,
+    (Reward.longer_clause (v := b) (w := s) pos (Nat.le_refl _) lc).2,
+    (Reward.longer_clause (v := r) (w := v) pos (Nat.le_refl _) lc).2,
+    (Reward.longer_proof (v := s) (w := v) pos lp (Nat.le_refl _)).2⟩
+
+end Reduction
+
+-- Preserve the original API and require the original helper here.
+abbrev helper := Reduction.helper .ordinary
+abbrev direct := Reduction.direct .ordinary
+abbrev spellings := Reduction.spellings .ordinary
+abbrev cost := Reduction.cost .ordinary
+abbrev best := Reduction.best .ordinary
+abbrev prices := Reduction.prices .ordinary
+abbrev award := Reduction.award .ordinary
+
+variable {training : Bool} {x y : Cycle} {cache : Option Cycle}
+  {seen : List Submission} {rs : List Fraction}
+
+theorem paid (h : award training x y cache seen = some rs) :
+    training = true ∧ x.binding ≠ [] ∧ x.derivation = helper ∧ x = y ∧
+    (cache = none ∨ cache = some x) ∧
+    0 < x.program.length ∧ seen = spellings x.program ∧
+    (∃ c, check x.source x.input x.program x.returned = some c) ∧
+    rs = prices cache.isSome x.program :=
+  Reduction.paid (method := .ordinary) h
+
+theorem correspondence (h : award training x y cache seen = some rs) :
+    y.input = y.returned ∧ lexical x.source = some y.input ∧
+    target x.source = some y.program ∧ inverse y.program = some x.source ∧
+    expand y.returned = some x.source :=
+  Reduction.correspondence (method := .ordinary) h
+
+theorem stale {k : Cycle} (mismatch : k ≠ x) :
+    award training x y (some k) seen = none :=
+  Reduction.stale .ordinary mismatch
+
+theorem refuse (bad : training ≠ true ∨ x ≠ y ∨ seen ≠ spellings x.program) :
+    award training x y cache seen = none :=
+  Reduction.refuse .ordinary bad
+
+/-- Reordering the charge for the helper is observable. In particular,
+    a policy trained on warm calls cannot claim the same cold minimum. -/
+theorem proof_order (t : Text) :
+    (cost true ⟨t,fetched⟩).proof = 10 ∧ (cost false ⟨t,fetched⟩).proof = 19 ∧
+    (cost true ⟨t,direct⟩).proof = 18 ∧ (cost false ⟨t,direct⟩).proof = 18 := by
+  exact ⟨rfl,rfl,rfl,rfl⟩
 
 theorem cheaper (warm : Bool) (t : Text) (nz : 0 < t.length) :
     let p := if warm then fetched else direct
@@ -866,29 +975,8 @@ theorem cheaper (warm : Bool) (t : Text) (nz : 0 < t.length) :
     0 < u.numerator ∧ u.numerator = u.denominator ∧
     u.numerator = r.numerator ∧ u.numerator = s.numerator ∧ u.numerator = v.numerator ∧
     u.denominator < r.denominator ∧ u.denominator < s.denominator ∧
-    r.denominator < v.denominator ∧ s.denominator < v.denominator := by
-  let p := if warm then fetched else direct
-  let q := if warm then direct else fetched
-  let b := best warm t
-  let r := cost warm ⟨t,q⟩
-  let s := cost warm ⟨qualifiedName ++ t,p⟩
-  let v := cost warm ⟨qualifiedName ++ t,q⟩
-  have pos : b.positive := by
-    refine ⟨?_,nz⟩
-    cases warm
-    · exact (show 0 < 18 by decide)
-    · exact (show 0 < 10 by decide)
-  have lp : b.proof < r.proof := by
-    cases warm
-    · exact (show 18 < 19 by decide)
-    · exact (show 10 < 18 by decide)
-  have lc := bigger t
-  exact ⟨(Reward.unit_bound pos ⟨Nat.le_refl _,Nat.le_refl _⟩).1,
-    rfl,rfl,rfl,rfl,
-    (Reward.longer_proof (v := b) (w := r) pos lp (Nat.le_refl _)).2,
-    (Reward.longer_clause (v := b) (w := s) pos (Nat.le_refl _) lc).2,
-    (Reward.longer_clause (v := r) (w := v) pos (Nat.le_refl _) lc).2,
-    (Reward.longer_proof (v := s) (w := v) pos lp (Nat.le_refl _)).2⟩
+    r.denominator < v.denominator ∧ s.denominator < v.denominator :=
+  Reduction.cheaper .ordinary warm t nz
 
 section
 private def wordsIn := w "The clerk may serve a notice only if the file is complete."
@@ -909,6 +997,21 @@ private def scripts := spellings termIn
   (award true empty empty none scripts).isNone
 #guard (award true row row none scripts.reverse).isNone
 #guard (award true row row none (scripts.drop 1)).isNone
+
+private def withKernel := { row with derivation := Reduction.helper .kernel }
+private def extended := Reduction.spellings .kernel termIn
+
+#guard Reduction.award .kernel true withKernel withKernel none extended ==
+  some (Reduction.prices .kernel false termIn)
+#guard Reduction.award .kernel true withKernel withKernel (some withKernel) extended ==
+  some (Reduction.prices .kernel true termIn)
+#guard (Reduction.award .kernel true withKernel withKernel (some row) extended).isNone
+#guard (Reduction.award .kernel true row row none extended).isNone
+#guard (Reduction.award .kernel true withKernel withKernel none scripts).isNone
+#guard (Reduction.award .kernel false withKernel withKernel none extended).isNone
+#guard (award true withKernel withKernel none scripts).isNone
+#guard (award true row row none extended).isNone
+#guard (award true row row (some withKernel) scripts).isNone
 end
 
 end Feedback

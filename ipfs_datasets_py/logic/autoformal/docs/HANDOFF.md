@@ -1,5 +1,19 @@
 # Current handoff
 
+## Verified proof costs for conditional training errors
+
+Lean can now price `by decide +kernel` under a separate explicit
+[protocol](guides/uscode_source_coordinates.md). Keep the original
+`family-prices` for ordinary proofs. A warm cache entry must match the
+whole cycle, including the helper that the compiler checked.
+
+For the 14 failed forward predictions on the 864 fictional training
+sentences, Lean checked all 14 repairs and ruled out both alternatives per
+sentence. The [training record](TRAINING_HISTORY.md) separates model errors,
+resource refusals and the scores. The next comparison should use the same
+donor, ordinary replay and independent evaluation cases for both the
+supervised and proof-guided updates. Statutory interpretation stays pending.
+
 ## Numbered physical fixture in pinned Lean validation
 
 The physical replay matrix includes a separate numbered fictional corpus

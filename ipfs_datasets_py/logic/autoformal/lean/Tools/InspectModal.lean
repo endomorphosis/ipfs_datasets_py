@@ -160,7 +160,7 @@ def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-ori
               "condition-read-answer","condition-compact","condition-observed",
               "condition-grade","condition-prices","condition-trials",
               "condition-cycle-prices","condition-cycle-trials",
-              "family-slots","family-expand","family-term","family-inverse","family-check","family-select","family-prices",
+              "family-slots","family-expand","family-term","family-inverse","family-check","family-select","family-prices","family-kernel-prices",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
               "profiles-text","profiles-original","profiles-check"]
@@ -237,7 +237,7 @@ private def cycleItem (fields : List String) : IO (Nat × Names.Family.Feedback.
   unless n > 0 && rank == toString n do throw (IO.userError "rank")
   return (n,⟨w (rank ++ ":" ++ digest), w s, w x, w y, w z, w h⟩)
 
-private def familyPrice (line : String) : IO (Nat × Text × Text) := do
+private def familyPrice (kernel : Bool) (line : String) : IO (Nat × Text × Text) := do
   let fields := line.splitOn "\t"
   let (n,x) ← cycleItem (fields.take 9)
   let (_,y) ← cycleItem ((fields.drop 9).take 9)
@@ -250,8 +250,11 @@ private def familyPrice (line : String) : IO (Nat × Text × Text) := do
     | _ => throw (IO.userError "unknown cache mode")
   let [a,p,b,q,c,r,d,t] := tail.drop (if cache.isSome then 9 else 0)
     | throw (IO.userError "expected four family comparisons")
-  let some values := Names.Family.Feedback.award true x y cache
-      [⟨w a,w p⟩,⟨w b,w q⟩,⟨w c,w r⟩,⟨w d,w t⟩]
+  let seen : List Names.Family.Feedback.Submission :=
+    [⟨w a,w p⟩,⟨w b,w q⟩,⟨w c,w r⟩,⟨w d,w t⟩]
+  let result := if kernel then Names.Family.Feedback.Reduction.award .kernel true x y cache seen
+    else Names.Family.Feedback.award true x y cache seen
+  let some values := result
     | throw (IO.userError "unmatched family cycle or comparison")
   let costs := values.map fun f => toString f.numerator ++ "/" ++ toString f.denominator
   return (n,x.source,w (String.intercalate "\t" (toString n :: costs)))
@@ -325,7 +328,8 @@ def batch (mode path dest : String) : IO Unit := do
   let lines := s.splitOn "\x00"
   let cycle := mode == "condition-cycle-prices" || mode == "condition-cycle-trials"
   let costsOnly := mode == "condition-prices" || mode == "condition-cycle-prices"
-  let familyCosts := mode == "family-prices"
+  let kernel := mode == "family-kernel-prices"
+  let familyCosts := mode == "family-prices" || kernel
   let prices := cycle || costsOnly || mode == "condition-trials" || familyCosts
   unless lines.length ≤ (if prices then 256 else 8192) do throw (IO.userError "too many inputs")
   let mut previous := 0
@@ -341,7 +345,7 @@ def batch (mode path dest : String) : IO Unit := do
   for line in lines do
     unless !line.isEmpty && line.utf8ByteSize ≤ bound do throw (IO.userError "record")
     let value ← if prices then do
-      let (n,x,t) ← if familyCosts then familyPrice line else price line costsOnly cycle
+      let (n,x,t) ← if familyCosts then familyPrice kernel line else price line costsOnly cycle
       unless n > previous && !sources.contains x do throw (IO.userError "order or duplicate")
       previous := n
       sources := x :: sources

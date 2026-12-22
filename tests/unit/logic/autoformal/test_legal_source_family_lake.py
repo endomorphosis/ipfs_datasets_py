@@ -4433,9 +4433,12 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/ConditionNames", "readSlots x = some c ∧ readSlots z = some c", "readSlots x = some c ∧ readSlots x = some c"),
     ("USCode/ConditionNames", "let choices ← names.mapM viewOf", "let choices ← names.reverse.mapM viewOf"),
     ("USCode/ConditionNames", "training = true ∧ fixed.binding ≠ []", "True ∧ fixed.binding ≠ []"),
-    ("USCode/ConditionNames", "fixed.derivation = helper ∧ fixed = observed", "True ∧ fixed = observed"),
+    ("USCode/ConditionNames", "fixed.derivation = method.helper ∧ fixed = observed", "True ∧ fixed = observed"),
     ("USCode/ConditionNames", "cache = none ∨ cache = some fixed", "cache = none ∨ cache.isSome = true"),
-    ("USCode/ConditionNames", "seen = spellings fixed.program", "seen.length = (spellings fixed.program).length"),
+    ("USCode/ConditionNames", "seen = method.spellings fixed.program", "seen.length = (method.spellings fixed.program).length"),
+    ("USCode/ConditionNames", "| .kernel => w \"by decide +kernel\"", "| .kernel => w \"by decide\""),
+    ("USCode/ConditionNames", "| .kernel => w \"replay (by decide +kernel)\"", "| .kernel => w \"replay (by decide)\""),
+    ("USCode/ConditionNames", "then 0 else method.helper.length", "then 0 else 9"),
     ("USCode/ConditionNames", "check fixed.source fixed.input fixed.program fixed.returned", "check fixed.source fixed.input fixed.program fixed.input"),
     ("USCode/ConditionNames", "warm || offer.proof != fetched", "warm || offer.proof == fetched"),
     ("USCode/ConditionTraining", "inverseCode shorter = some returned", "inverseCode shorter = some s"),
@@ -5390,16 +5393,34 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
 
 
+def test_lean_logic_prices_bind_kernel_reduction_and_cache_cost():
+    files = gate.lean_logic_sources()
+    code = files["IPFSLogic/USCode/ConditionNames.lean"]
+    reader = (Path(gate.__file__).parent / "lean" / "Tools" / "InspectModal.lean").read_text(encoding="utf-8")
+    assert 'mode == "family-kernel-prices"' in reader
+    assert "Names.Family.Feedback.Reduction.award .kernel true x y cache" in reader
+    assert 'fixed.derivation = method.helper ∧ fixed = observed' in code
+    assert 'seen = method.spellings fixed.program' in code
+    assert 'if warm || offer.proof != fetched then 0 else method.helper.length' in code
+    assert '| .kernel => w "by decide +kernel"' in code
+    assert '| .kernel => w "replay (by decide +kernel)"' in code
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Feedback.Reduction"
+    checks = files["Tests/Axioms.lean"].splitlines()
+    for name in ("direct", "helper", "spellings", "cost", "best", "prices", "award", "paid",
+                 "correspondence", "stale", "refuse", "exclusive", "kernel_cost", "cheaper"):
+        assert checks.count(f"#print axioms {scope}.{name}") == 1
+
+
 def test_lean_logic_prices_bind_actual_proof_and_return():
     files = gate.lean_logic_sources()
     code = files["IPFSLogic/USCode/ConditionNames.lean"]
-    assert "fixed.derivation = helper ∧ fixed = observed" in code
+    assert "fixed.derivation = method.helper ∧ fixed = observed" in code
     assert "cache = none ∨ cache = some fixed" in code
-    assert "seen = spellings fixed.program" in code
+    assert "seen = method.spellings fixed.program" in code
     assert "(check fixed.source fixed.input fixed.program fixed.returned).isSome" in code
     assert "award true wrong wrong (some wrong) scripts" in code
     assert "award false row row none scripts" in code
-    assert "if warm || offer.proof != fetched then 0 else helper.length" in code
+    assert "if warm || offer.proof != fetched then 0 else method.helper.length" in code
     checks = files["Tests/Axioms.lean"].splitlines()
     scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Feedback"
     for goal in ("spellings", "cost", "best", "prices", "award", "paid", "correspondence",

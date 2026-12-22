@@ -1300,6 +1300,20 @@ the helper header are outside this measurement. The cheapest checked pair
 scores one. Lengthening either component strictly reduces the score.
 For a failed translation the caller must withhold reward altogether.
 
+Choose `family-kernel-prices` when the independently observed helper uses
+`by decide +kernel`. Use the same fields and order. In every occurrence of
+the nine fields use this exact helper. In both inline pairs send
+`replay (by decide +kernel)`. This costs 26 bytes. Reuse costs 10 bytes
+when warm or 27 when cold, including the 17-byte helper body. Never shorten
+the evidence string to fit the other command.
+
+`Names.Family.Feedback.Reduction.exclusive` proves that one fixed cycle
+can qualify under at most one of these methods. `Reduction.cheaper` proves
+the strict length penalties under either method. Compare the four spellings
+within a single method and keep the methods separate in the evidence.
+If an execution hits a resource limit, retain that failure. A separate
+successful execution must provide its own checked record.
+
 Keep the distinction between the model's return and Lean's reconstruction
 from the proposed term. A decoder that echoes the input slots while emitting
 the wrong reading list has failed. See [the selector comparison](../TRAINING_HISTORY.md#routing-conditional-phrases-with-checked-feedback).

@@ -1,5 +1,35 @@
 # Training and experiment history
 
+## What the copy model got wrong on its own conditional examples
+
+We reopened the 19,066-parameter explicit model at update 576 and ran
+both directions without teacher forcing or slot transfer. All 864
+fictional TRAIN sentences returned their original slots. Only 850
+produced the exact forward program. All 14 mistakes involved `only if`.
+Six assigned a duty or prohibition where the text concerned applicability.
+Eight added a prohibition to the pair of readings for `No … must`.
+
+For each mistake we kept the actual prediction, the reference and one
+further changed program. On the retained Lean sources at `8d84e075`,
+Lean 4.34.1 checked the 14 reference cycles and proved that the 28
+alternatives fail the same check. The 28 successful pages produced
+378 empty axiom reports for 297 distinct declarations. Three earlier
+ordinary reduction attempts reached the process memory limit at FIT789.
+They provide no checks. Separate submissions used `by decide +kernel`
+for the final seven groups within the same limit.
+
+The prior reader could score only the first seven. With a separate
+method for kernel reduction, the two readers now return all 112 fractions
+(14 sentences, two cache states, four spellings). They agree with the
+independent byte counts. The original seven warm results stayed byte
+identical. Eleven altered inputs were refused. The score assumes the
+caller has already pinned the right evidence and cache state. These are
+controlled program checks on existing training data. There were no new
+optimizer steps or statutory review decisions in this comparison.
+
+The [prior public archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/60c718bc7e71aa2a6a0459553e086817678ef872/releases/20261222-ipfslogic-cited-programs-8d84e075)
+preserves the cited-condition sources and their original check results.
+
 ## Checking conditional programs with printed references
 
 We rejoined historical OLRC release 119-102 by XML member, block and
