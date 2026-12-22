@@ -1408,10 +1408,13 @@ jobs:
         expected = [("tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2", name)
                     for name in sys.argv[1:]]
         observed = [(case.get("classname"), case.get("name")) for case in cases]
+        suites = [node for node in root.iter() if node.tag in {"testsuite", "testsuites"}]
         if (len(expected) != (2 if shard == "3" else 1) or observed != expected
                 or any(node.tag in {"failure", "error", "skipped"} for node in root.iter())
-                or any(node.get(field, "0") != "0" for node in root.iter()
-                       if node.tag in {"testsuite", "testsuites"} for field in ("failures", "errors", "skipped"))):
+                or any(suite.get(field, "0") != "0" for suite in suites
+                       for field in ("failures", "errors", "skipped"))
+                or any("tests" in suite.attrib and suite.get("tests") != str(len(list(suite.iter("testcase"))))
+                       for suite in suites)):
             raise SystemExit("expected each selected installed Lean replay case to pass exactly once")
 
         def read_selected_file(path, cap):

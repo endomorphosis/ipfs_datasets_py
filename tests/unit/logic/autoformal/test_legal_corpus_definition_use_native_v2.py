@@ -7320,7 +7320,8 @@ def _check_reviewed_physical_native_plan_and_live_handle(
 @pytest.mark.parametrize("shard,change", [
     *[("3", change) for change in (
         "none", "official", "signed", "missing", "duplicate", "swapped", "suite_error",
-        "changed-output", "missing-output", "symlink-output", "oversize-output", "nonfixture",
+        "zero-tests", "oversize-tests", "malformed-tests", "aggregate-zero-tests",
+        "separate-suites", "wrong-separate-total", "changed-output", "missing-output", "symlink-output", "oversize-output", "nonfixture",
         "unexpected-role", "changed-source-custody", "missing-source-custody-pin",
     )],
     *[("8", change) for change in (
@@ -7537,8 +7538,13 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
 
     xml = ET.Element("testsuites")
     suite = ET.SubElement(xml, "testsuite", tests=str(len(cases)), failures="0", errors="0", skipped="0")
+    invalid_totals = {"zero-tests": "0", "oversize-tests": "3", "malformed-tests": "2.0"}
     if change == "suite_error":
         suite.set("errors", "1")
+    if change in invalid_totals:
+        suite.set("tests", invalid_totals[change])
+    if change == "aggregate-zero-tests":
+        xml.set("tests", "0")
     for index, label in enumerate(cases):
         case = ET.SubElement(suite, "testcase", name=label,
                              classname="tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2")
@@ -7565,6 +7571,14 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             ):
                 if field != "graph_cid" or change != "missing-graph-pin":
                     ET.SubElement(props, "property", name=property_name, value=checked_corpus_ids[field])
+    if change in {"separate-suites", "wrong-separate-total"}:
+        xml.remove(suite)
+        xml.set("tests", str(len(cases)))
+        for index, case in enumerate(suite):
+            separated = ET.SubElement(xml, "testsuite", name=f"selected-{index}", tests="1")
+            separated.append(case)
+        if change == "wrong-separate-total":
+            xml[0].set("tests", "2")
     ET.ElementTree(xml).write(tmp_path / "physical-native-replay-junit.xml", encoding="utf-8")
     environment = {"PHYSICAL_REPLAY_SHARD": shard}
     python_options = ["-I", "-S", "-B"]
@@ -7579,7 +7593,7 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     official = tmp_path / "physical-native-replay-build-receipt.json"
     signed = tmp_path / "physical-native-direct-signed-build-receipt.json"
     packet_root = tmp_path / "physical-native-replay-packets"
-    if change == "none":
+    if change in {"none", "separate-suites"}:
         assert result.returncode == 0, result.stderr
         if shard == "8":
             assert official.read_bytes() == payloads["whole"]
@@ -7601,7 +7615,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                      "wrong-numbered-provision", "shared-numbered-entry", "shared-numbered-version"} else
                  "checked corpus archive" if shard == "9" else
                  "checked source custody" if change in {"changed-source-custody", "missing-source-custody-pin"} else
-                 "each selected installed Lean" if change == "suite_error" else
+                 "each selected installed Lean" if change in invalid_totals or change in {
+                     "suite_error", "aggregate-zero-tests", "wrong-separate-total"} else
                  "checked build receipt" if change in {"official", "signed", "missing", "duplicate", "swapped"}
                  else "selected fixture packet")
         assert error in result.stderr, result.stderr

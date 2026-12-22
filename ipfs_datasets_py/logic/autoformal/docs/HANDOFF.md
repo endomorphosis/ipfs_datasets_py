@@ -1,5 +1,15 @@
 # Current handoff
 
+### Verify physical Lean replay JUnit totals before retaining outputs
+
+The physical replay collector reconciles the declared totals of each test
+suite and its aggregate with the actual selected cases. It retains valid
+separate suites and refuses inconsistent reports before exporting artifacts.
+All 46 collector tests passed locally with the current release coordinator.
+The exact collector also preserved every file in the retained 98-file
+genuine numbered packet and the 75-file authored split-suite packet.
+These checks replayed saved evidence without invoking Lean.
+
 ### Check saved bounded-prefill progress against the original prompt
 
 The profiled Llama readback now reconstructs each recorded ChatML prompt
