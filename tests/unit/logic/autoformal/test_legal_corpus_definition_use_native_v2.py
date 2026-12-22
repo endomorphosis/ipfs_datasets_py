@@ -10946,3 +10946,87 @@ def test_physical_multi_parent_requires_whole_project_and_sdk_parent(
         test_physical_multi_use_refuses_planned_selection_before_replay(
             entry, inputs, monkeypatch, tmp_path,
         )
+
+
+def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
+        bound_norm_installed_lake, tmp_path_factory, tmp_path, request, record_physical_build):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from tests.unit.logic.autoformal import test_corpus_release_cli as crosswalk
+
+    executable, binary_pins = bound_norm_installed_lake
+    source = crosswalk.numbered_fictional_dual_use_packet.__wrapped__(tmp_path_factory)
+    arguments, options = crosswalk.source_bound_physical_realization_inputs(source)
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    manifest = realization.to_dict()
+    options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(realization)
+    output = tmp_path / "actual-numbered-fictional-dual-use"
+    try:
+        parent = request.getfixturevalue("numbered_fictional_validation_parent")
+    except pytest.FixtureLookupError:
+        parent = None
+    handle = native.build_verified_reviewed_physical_definition_realization_native_v2(
+        realization, *arguments, **options, lake_executable=str(executable), output_directory=output,
+        timeout_seconds=60, parent_lease=parent)
+    packet = reviewed_live_success_packet_v2(output)
+    raw = dict(packet)["build-receipt.json"]
+    receipt = json.loads(raw)
+    graph = arguments[1]
+    graph_pin = (options["expected_graph_sha256"], graph["record_cid"])
+    review = _source_bound_release_review_options(options)
+    artifacts = {name: sha(body) for name, body in packet if name.startswith("compiled/")}
+    result = release.observe_reviewed_source_bound_native_corpus_v1(
+        handle, packet, realization, *arguments, **options, current_review=review,
+        expected_receipt_sha256=sha(raw),
+        expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet),
+        expected_binary_sha256=binary_pins, expected_compiled_artifact_sha256s=artifacts,
+        expected_reviewed_corpus_graph=graph_pin, retain_checked_corpus_archive=True)
+
+    checked = result["checked_whole_project_observation"]
+    assert receipt["binary_sha256"] == binary_pins
+    assert len(receipt["compiled_modules"]) == len(artifacts) == 10
+    assert set(receipt["compiled_modules"]) == set(manifest["expected_modules"])
+    assert len(checked["obligations"]) == len(manifest["preservation_obligations"]) == 30
+    assert {row["declaration"] for row in checked["obligations"]} == set(manifest["preservation_obligations"])
+    assert all(row["axiom_dependencies"] == [] for row in checked["obligations"])
+    assert checked["native_execution_authenticated"] is True
+    assert checked["proof_receipt_issued"] is checked["proof_authority"] is False
+    corpus = result["checked_corpus_occurrences"]
+    assert corpus["graph_cid"] == graph["record_cid"]
+    assert corpus["current_review_observation_cid"] == result["current_review_observation"]["record_cid"]
+    assert corpus["checked_whole_project_observation_cid"] == checked["record_cid"]
+    assert corpus["fixture_only"] is corpus["source_definition_premise_required"] is True
+    assert corpus["proof_authority"] is corpus["admitted"] is corpus["release_ready"] is False
+    assert corpus["training_mask"] == corpus["evaluation_gold_mask"] == 0
+    assert [row["kind"] for row in corpus["rows"]] == ["definition", "norm", "norm"]
+    rows = [row["corpus_row"] for row in corpus["rows"]]
+    assert [row["legal_id"] for row in rows] == ["usc:us:10:101", "usc:us:10:7213", "usc:us:10:7214"]
+    for field in ("entry_cid", "source_version_cid", "source_occurrence_cid"):
+        assert len({row[field] for row in rows}) == 3
+    for row, unit in zip(rows, manifest["units"], strict=True):
+        assert all(row[key] == unit[key] for key in (
+            "unit_id", "source_version_cid", "source_occurrence_cid", "document_revision"))
+
+    archive = result["retained_checked_corpus_archive_raw"]
+    archive_sha = result["expected_retained_checked_corpus_archive_sha256"]
+    retained_input = wire.decode_parent_replay_value_v1(archive, expected_payload_sha256=archive_sha)
+    replay = release.validate_uscode_release_closure_v4(
+        source["raw"], expected_request_sha256=source["request_sha256"], current_review=review,
+        expected_reviewed_corpus_graph=graph_pin, **source["source_options"],
+        retained_checked_corpus_archive=retained_input)
+    retained = replay["retained_checked_corpus_occurrences"]
+    assert retained["record"] == corpus
+    assert retained["native_execution_performed"] is retained["proof_authority"] is False
+    assert replay["admitted"] is replay["proof_verified"] is False
+    corpus_raw = canonical(corpus)
+    (tmp_path / "checked-corpus-occurrences.json").write_bytes(corpus_raw)
+    (tmp_path / "checked-corpus-archive.data").write_bytes(archive)
+    record_physical_build(sha(raw))
+    request.node.user_properties.extend((
+        ("physical_checked_corpus_sha256", sha(corpus_raw)),
+        ("physical_checked_archive_sha256", archive_sha),
+        ("physical_checked_graph_cid", graph["record_cid"]),
+        ("physical_checked_review_cid", result["current_review_observation"]["record_cid"]),
+        ("physical_checked_project_cid", checked["record_cid"]),
+    ))

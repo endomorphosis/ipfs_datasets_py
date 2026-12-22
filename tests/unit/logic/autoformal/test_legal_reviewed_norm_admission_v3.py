@@ -1092,7 +1092,7 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
                                   definition_context_purpose="governing definition",
                                   retain_definition_background=False, include_all_definition_context=False,
                                   definition_context_already_declared=False, nested_definition_occurrence=None,
-                                  nested_governing_occurrences=()):
+                                  nested_governing_occurrences=(), additional_governing_context_units=()):
     arguments = source_fixture.official_occurrence_case()
     scope_document = arguments["document_inputs"][0]
     scope_only = arguments["occurrence_inputs"][0]
@@ -1118,7 +1118,7 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
                 for cid in nested_governing_occurrences)
             if nested_definition_occurrence is not None:
                 original.update(availability="required_unavailable", missing_requirements=["definition"])
-        if ordinal == 1:
+        if ordinal == 1 or unit["unit_id"] in additional_governing_context_units:
             original_ref = dict(scope_ref, purpose="definition") if retain_definition_background else scope_ref
             original.update(availability="required_unavailable", context_references=[original_ref],
                             missing_requirements=[definition_context_purpose])
@@ -1131,7 +1131,7 @@ def _official_bound_source_inputs(case, source_fixture, *, unrelated_definition_
                 availability="declared_context", reason="An authored definition context is supplied.",
                 context_references=[scope_ref, {"record_cid": nested_definition_occurrence,
                     "record_kind": "source_occurrence", "purpose": "definition"}])
-        if ordinal == 1:
+        if ordinal == 1 or unit["unit_id"] in additional_governing_context_units:
             definition_cid = (scope_ref["record_cid"] if unrelated_definition_context
                               else units[0]["occurrence"]["record_cid"])
             definition_ids = [definition_cid]
@@ -1159,7 +1159,8 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
                                     producer_pin_profile=None, definition_context_purpose="governing definition",
                                     retain_definition_background=False, include_all_definition_context=False,
                                     definition_context_already_declared=False, nested_definition_occurrence=None,
-                                    nested_governing_occurrences=(), revision_expires_at_utc=None):
+                                    nested_governing_occurrences=(), revision_expires_at_utc=None,
+                                    additional_governing_context_units=()):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from tests.unit.logic.autoformal import test_corpus_source_bindings as binding_fixture
 
@@ -1175,7 +1176,8 @@ def _build_official_bound_mixed_case(mixed_base, *, source_assessment_time=None,
         include_all_definition_context=include_all_definition_context,
         definition_context_already_declared=definition_context_already_declared,
         nested_definition_occurrence=nested_definition_occurrence,
-        nested_governing_occurrences=nested_governing_occurrences)
+        nested_governing_occurrences=nested_governing_occurrences,
+        additional_governing_context_units=additional_governing_context_units)
     prep, registry, policy, groups, options, _ = source_fixture.official_pending_assessment(
         binding_fixture.source_owner, {**source_args, "producer_pin_profile": producer_pin_profile})
     data = typed_fixture.official_v2_signed_typed_data.__wrapped__(dict(data={"arguments": source_args},
@@ -5052,3 +5054,43 @@ def test_bound_component_wire_classification_preserves_unrelated_typed_reports(o
     assert legacy._is_review_input(encode("legal-bound-norm-component-preparation/v1"), set())
     assert legacy._is_review_input(encode("legal-bound-norm-component-preparation/v2"), set())
     assert not legacy._is_review_input(encode("fixture:independent-review-process/v1"), set())
+
+
+def _numbered_fictional_governing_source_case(case, owner):
+    """Put distinct fictional provisions into the existing three-section pilot shape."""
+    from html import escape
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_alignment_adapter as alignment, legal_official_document_views as views,
+    )
+    from tests.unit.logic.autoformal import test_legal_official_document_views as markup
+
+    chosen, documents = {}, []
+    for unit, section in zip(case["declaration"]["units"], ("101", "7213", "7214"), strict=True):
+        text = unit["occurrence"]["span_text"]
+        raw = markup.html(heading=f"§{section}. Fictional engineering provision",
+                          statute=f"<p>{escape(text)}</p>").encode("utf-8")
+        trusted = markup.inputs(raw, legal_id=f"usc:us:10:{section}")
+        report = views.prepare_official_document_view(raw, **trusted)
+        version, extracted = alignment._comparison_source_version(raw, trusted["descriptor"], report)
+        report_sha = views.document_view_report_sha256(report)
+        selector, = views.exact_view_occurrences(report, raw, expected_report_sha256=report_sha,
+                                                  text=text, **trusted)
+        occurrence = sources.build_source_occurrence(version,
+            expected_raw_sha256=version["raw_artifact"]["sha256"],
+            expected_extracted_sha256=version["extracted_view"]["sha256"], extracted_text=extracted,
+            start_char=selector["char_start"], end_char=selector["char_end"],
+            start_utf8=selector["utf8_byte_start"], end_utf8=selector["utf8_byte_end"])
+        chosen[unit["unit_id"]] = dict(source_version=version, occurrence=occurrence,
+                                      raw_bytes=raw, extracted_text=extracted)
+        documents.append({**trusted, "raw_bytes": raw, "view_report": report,
+                          "expected_view_report_sha256": report_sha})
+    bind_reviewed_occurrences(case, chosen)
+    case["declaration"]["governing_context"]["governing_edition"] = "2024"
+    case["preparation"] = prepare(owner, case)
+    refresh_signed_reviews(case, owner)
+    assert_signatures_valid(case)
+    _, _, permission = case["declaration"]["units"]
+    arguments = _build_official_bound_mixed_case(case,
+        additional_governing_context_units=(permission["unit_id"],))
+    return dict(case=case, arguments=arguments, physical_documents=documents)

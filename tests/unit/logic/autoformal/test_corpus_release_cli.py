@@ -761,8 +761,8 @@ def _fictional_dual_view_document(quote, *, unit_id, section, release_id, nonope
         selector=selector, shifted=shifted)
 
 
-def _source_history_physical_document(case):
-    """Project the original normalized document and its exact signed-unit occurrences."""
+def _source_history_physical_documents(case):
+    """Project each original document and its exact signed-unit occurrences."""
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_official_document_views as views,
     )
@@ -770,36 +770,46 @@ def _source_history_physical_document(case):
     arguments = case["arguments"]
     preparation = arguments["norm_preparation_inputs"]
     units = preparation["declaration"]["units"]
-    assert len({unit["source_version"]["record_cid"] for unit in units}) == 1
-    source = preparation["source_inputs"][units[0]["unit_id"]]
-    raw, text = source["raw_bytes"], source["extracted_text"]
-    assert all(inputs == source for inputs in preparation["source_inputs"].values())
-    current = bindings._current_inputs(arguments["binding_replay_inputs"]["history_replay_inputs"])
-    documents = current["adjudication_replay_inputs"]["alignment_replay_inputs"]["document_inputs"]
-    original, = [row for row in documents if row["expected_raw_sha256"] == hashlib.sha256(raw).hexdigest()]
-    assert original["raw_bytes"] == raw
-    trusted = {key: original[key] for key in
-               ("descriptor", "expected_descriptor_sha256", "expected_raw_sha256", "expected_raw_bytes")}
-    trusted["limits"] = original["view_report"]["limits"]
-    report = views.prepare_official_document_view(raw, **trusted)
-    assert report == original["view_report"] and report["document"]["document_text"] == text
-    descriptor = trusted["descriptor"]
-    title, section = descriptor["legal_id"].split(":")[-2:]
-    law = dict(legal_id=descriptor["legal_id"], title=title, section=section,
-        law_name="Entirely fictional provision", source_url=descriptor["url"],
-        raw_html_sha256=trusted["expected_raw_sha256"],
-        cohort_id=preparation["declaration"]["governing_context"]["instrument_id"], text=text)
-    report_sha = original["expected_view_report_sha256"]
-    selectors = []
+    documents = case.get("physical_documents")
+    if documents is None:
+        current = bindings._current_inputs(arguments["binding_replay_inputs"]["history_replay_inputs"])
+        documents = current["adjudication_replay_inputs"]["alignment_replay_inputs"]["document_inputs"]
+    laws, official_views, selectors, ordinals = [], [], [], []
+    by_version = {}
     for unit in units:
+        version = unit["source_version"]
+        source = preparation["source_inputs"][unit["unit_id"]]
+        raw, text = source["raw_bytes"], source["extracted_text"]
+        if version["record_cid"] not in by_version:
+            raw_digest = hashlib.sha256(raw).hexdigest()
+            original, = [row for row in documents if row["expected_raw_sha256"] == raw_digest
+                         and row["descriptor"]["legal_id"] == version["provision_id"]]
+            assert original["raw_bytes"] == raw and raw_digest == version["raw_artifact"]["sha256"]
+            trusted = {key: original[key] for key in
+                       ("descriptor", "expected_descriptor_sha256", "expected_raw_sha256", "expected_raw_bytes")}
+            trusted["limits"] = original["view_report"]["limits"]
+            report = views.prepare_official_document_view(raw, **trusted)
+            assert report == original["view_report"] and report["document"]["document_text"] == text
+            descriptor = trusted["descriptor"]
+            title, section = descriptor["legal_id"].split(":")[-2:]
+            ordinal = len(laws)
+            laws.append(dict(legal_id=descriptor["legal_id"], title=title, section=section,
+                law_name="Entirely fictional provision", source_url=descriptor["url"], raw_html_sha256=raw_digest,
+                cohort_id=preparation["declaration"]["governing_context"]["instrument_id"], text=text))
+            report_sha = original["expected_view_report_sha256"]
+            official_views.append(dict(descriptor=descriptor, descriptor_sha256=trusted["expected_descriptor_sha256"],
+                                       report_sha256=report_sha, limits=report["limits"]))
+            by_version[version["record_cid"]] = ordinal, source, report, report_sha, trusted
+        ordinal, original_source, report, report_sha, trusted = by_version[version["record_cid"]]
+        assert source == original_source
         expected = unit["occurrence"]
         selector, = [row for row in views.exact_view_occurrences(report, raw,
             expected_report_sha256=report_sha, text=expected["span_text"], **trusted)
             if (row["char_start"], row["char_end"], row["utf8_byte_start"], row["utf8_byte_end"]) ==
                (expected["start_char"], expected["end_char"], expected["start_utf8"], expected["end_utf8"])]
+        ordinals.append(ordinal)
         selectors.append(selector)
-    return law, dict(descriptor=descriptor, descriptor_sha256=trusted["expected_descriptor_sha256"],
-                     report_sha256=report_sha, limits=report["limits"]), selectors
+    return laws, official_views, selectors, ordinals
 
 
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
@@ -855,12 +865,11 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     dual_documents = []
     if source_history_case is not None:
         assert nested_case is None
-        law, official_view, physical_occurrences = _source_history_physical_document(source_history_case)
+        laws, official_views, physical_occurrences, unit_document_ordinals = _source_history_physical_documents(
+            source_history_case)
         units = declaration["units"]
-        laws = [law]
-        law_texts = [law["text"]]
-        unit_document_ordinals = [0] * len(units)
-        dual_documents = [dict(official_view=official_view)]
+        law_texts = [law["text"] for law in laws]
+        dual_documents = [dict(official_view=view) for view in official_views]
     for index, text in enumerate(law_texts if source_history_case is None else []):
         section = str(index + 1)
         identity = instrument + "/unit-" + section
@@ -13006,3 +13015,82 @@ def _assert_portable_history_producer(receipt, selected, shared, request_raw, hi
         evaluation._check_saved_physical_corpus_handoff(
             {"receipt": forged, "sha256": hashlib.sha256(canonical_dag_json_bytes(forged)).hexdigest()},
             payload["admission_before"], rows)
+
+
+@pytest.fixture(scope="module")
+def numbered_fictional_dual_use_packet(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as owner
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    root = tmp_path_factory.mktemp("numbered-fictional-dual-use")
+    authored = fixture.mixed_base.__wrapped__(owner, root)
+    seed = fixture._numbered_fictional_governing_source_case(authored, owner)
+    return _source_bound_physical_context_packet(root, source_history_case=seed)
+
+
+def test_numbered_fictional_dual_use_joins_exact_physical_rows_and_governing_context(numbered_fictional_dual_use_packet):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    packet = numbered_fictional_dual_use_packet
+    control = packet["control"]
+    bound = packet["source_options"]["bound_component_inputs"]
+    prepared = bound["report"]
+    signed_records = bound["preparation_inputs"]["binding_report"]["records"]
+    definition, first, second = control["case"]["declaration"]["units"]
+    expected = definition["occurrence"]["record_cid"]
+    for context, unit, signed in zip(
+            prepared["context_bindings"][1:], (first, second), signed_records[1:3], strict=True):
+        assert context["unit_id"] == unit["unit_id"]
+        assert context["original_context_availability"] == "required_unavailable"
+        governing, = [ref for ref in context["supplied_context_declaration"]["context_references"]
+                      if ref["purpose"] == "governing definition"]
+        assert governing["record_cid"] == expected and governing["record_kind"] == "source_occurrence"
+        assert signed["binding_declaration_record"]["choice"]["resolved_context_ref"]["record_cid"] == (
+            context["supplied_context_declaration"]["record_cid"])
+    assert len({row["supplied_context_declaration"]["record_cid"]
+                for row in prepared["context_bindings"][1:]}) == 2
+    graph = control["graph"]
+    assert graph["counts"]["definitions"] == 1 and graph["counts"]["definition_uses"] == 2
+    assert {use["use_occurrence_cid"] for use in graph["definition_use_records"]} == {
+        first["occurrence"]["record_cid"], second["occurrence"]["record_cid"]}
+    assert {use["definition_unit_id"] for use in graph["definition_use_records"]} == {definition["unit_id"]}
+    report = release.validate_uscode_release_closure_v4(
+        packet["raw"], expected_request_sha256=packet["request_sha256"],
+        current_review=_physical_v4_review_observation_inputs(control),
+        expected_reviewed_corpus_graph=(control["graph_sha"], graph["record_cid"]),
+        **packet["source_options"])
+    rows = report["verified_corpus_row_bindings"]
+    assert [row["legal_id"] for row in rows] == ["usc:us:10:101", "usc:us:10:7213", "usc:us:10:7214"]
+    assert len({row["entry_cid"] for row in rows}) == len({row["source_occurrence_cid"] for row in rows}) == 3
+    assert report["fixture_only"] and report["local_replay_complete"]
+    assert report["admitted"] is report["proof_verified"] is False
+
+    arguments, options = source_bound_physical_realization_inputs(packet)
+    realization = control["shared"].prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    manifest = realization.to_dict()
+    assert [row["unit_id"] for row in manifest["definition_applications"]] == [first["unit_id"], second["unit_id"]]
+    assert len(manifest["preservation_obligations"]) == 30
+    assert manifest["preparation_only"] and not any(manifest["authority"].values())
+
+
+def test_numbered_fictional_second_use_refuses_substituted_governing_occurrence(numbered_fictional_dual_use_packet):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source, corpus_source_bindings as sources
+
+    packet = numbered_fictional_dual_use_packet
+    _, first, second = packet["control"]["case"]["declaration"]["units"]
+    preparation = deepcopy(packet["source_options"]["bound_component_inputs"]["preparation_inputs"])
+    link = preparation["unit_bindings"][2]
+    assert link["unit_id"] == second["unit_id"]
+    context = link["context_declaration"]
+    references = context["context_references"]
+    governing, = [ref for ref in references if ref["purpose"] == "governing definition"]
+    governing["record_cid"] = first["occurrence"]["record_cid"]
+    link["context_declaration"] = corpus_source.build_context_declaration(
+        second["occurrence"], expected_occurrence_cid=second["occurrence"]["record_cid"],
+        availability=context["availability"], reason=context["reason"], context_references=references)
+    preparation["expected_unit_bindings_sha256"] = sources.bound_norm_component_inputs_sha256(
+        preparation["unit_bindings"])
+    with pytest.raises(ValueError, match="official context resolution differs from signed declaration"):
+        sources.prepare_bound_norm_component_v2(**preparation)

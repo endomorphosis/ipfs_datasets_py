@@ -1,5 +1,25 @@
 # Current handoff
 
+## Direct-official source history with two physical uses
+
+Physical V4 replay selects the producer pins for the bound component's actual
+source-history profile. Direct official markup and file-backed aligned
+history each keep their existing exact opening and closing producer checks.
+
+The numbered fictional fixture uses three distinct signed source occurrences
+and physical rows. The §7213 and §7214 analogues independently resolve their
+required context to the same §101 analogue. Changing the second reference
+while retaining the signed resolution is rejected. Local qualification
+covered twelve ordinary cases and one managed installed-Lean case. The
+latter checked ten modules and thirty conditional obligations with empty axiom
+reports, then replayed the retained checked-corpus archive without invoking
+Lean again. The checked rows have distinct entry identities, a required
+source-definition premise, and zero training and evaluation-gold masks.
+
+This fixture exercises engineering review, graph, and conditional proof
+custody. The real Title 10 edition, review decisions, and corpus admission
+remain pending.
+
 ## Checking model predictions that contain printed references
 
 The Lean conditional checker now recovers the location of each printed

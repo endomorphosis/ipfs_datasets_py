@@ -1776,12 +1776,6 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 else _validate_uscode_release_byte_closure_v3)
 
     core_validator = selected_core()
-    bound_source_pins = None
-    if _bound_source_options is not None:
-        from . import corpus_parent_occurrence_adapter as producer_profiles, corpus_source_bindings as sources
-
-        bound_source_pins = sources._pins()
-
     # Selected reviewed owners retain their own opening and closing pins.
     def physical_owner_snapshot():
         result = {}
@@ -1816,7 +1810,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             _release_callback_fence_v3(retained_callbacks, _DUAL_VIEW_CALLBACK_STATES)
             callbacks += retained_callbacks
         if bound_source_pins is not None:
-            callbacks += (sources._pins, sources.history._pins,
+            callbacks += (sources._bound_norm_input_producer_pins, sources._bound_norm_source_pins,
+                          sources._replay_is_official, sources._pins, sources.history._pins,
                           sources.validate_bound_norm_component_for_admission_v1)
         return callbacks
 
@@ -1831,7 +1826,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         if reviewed_version in (3, 4):
             _release_callback_fence_v3(current, physical_callback_states)
         if bound_source_pins is not None:
-            _need(sources._pins() == bound_source_pins,
+            _need(sources._bound_norm_input_producer_pins(source_preparation) == bound_source_pins,
                   "bound source producer generation changed during complete replay")
         if parent_context is not None:
             _release_callback_fence_v3((_release_original_parent_context_v3,
@@ -1881,6 +1876,16 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         _need(reviewed_version == 4, "official dual-view crosswalk requires V4")
         parent_pages, review_views, physical_views = _retained_law_pages, _review_html_views, _physical_html_views
         extra_roles.add("retained_law")
+    bound_source_pins = None
+    if _bound_source_options is not None:
+        from . import corpus_parent_occurrence_adapter as producer_profiles, corpus_source_bindings as sources
+
+        try:
+            source_preparation = _bound_source_options["bound_component_inputs"]["preparation_inputs"]
+            bound_source_pins = sources._bound_norm_input_producer_pins(source_preparation)
+        except (TypeError, KeyError, IndexError) as error:
+            raise ReleaseCoordinatorError("complete bound source producer replay inputs required") from error
+
     physical_generation = physical_owner_snapshot()
     physical_callbacks = selected_physical_callbacks()
     physical_callback_states = (_release_callback_states_v3(physical_callbacks) if reviewed_version in (3, 4) else None)
