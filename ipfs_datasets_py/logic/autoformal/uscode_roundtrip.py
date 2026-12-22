@@ -19963,7 +19963,15 @@ def _load_conditional(directory, arm):
     loaded = paired._from_vocabulary(torch, config["vocabulary"], dict(
         initial_seed=1729, hidden_size=32, embedding_dim=32, copy_dropout=0.2,
         alignment_objective=config["alignment_objective"]))
-    require(_conditional_configuration_matches(loaded["config"], config),
+    _restore_conditional_tensors(loaded, state)
+    return loaded
+
+
+def _restore_conditional_tensors(loaded, state):
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    require(_conditional_configuration_matches(loaded["config"], state["model_config"]),
             "conditional model configuration or producer drift")
     model = loaded["model"]
     tensors = model.state_dict()
@@ -19974,7 +19982,96 @@ def _load_conditional(directory, arm):
     model.load_state_dict(weights, strict=True)
     require(paired.fb._identity(model) == state["model_sha256"], "conditional state digest mismatch")
     model.eval()
-    return loaded
+
+
+# Experimental continuations and the five-row projection. The evaluation
+# directory is separate from the original explicit donor and selector.
+_CONDITIONAL_OBJECTIVE = "729593bcef4e507b3084f34b00e68e1b15de2448e7d6cd70d3d2862186cacdbc"
+_CONDITIONAL_DONOR_ID = "2d5a5cd7fc2e1aca133cfbb27727528e710f4ab0f19f0a20438e42c1c5a26e90"
+_CONDITIONAL_REPAIRS = {
+    "ce": {
+        600: dict(bytes=387901, sha256="af60ad6d0be28380678ec1e55f79a698d99390579b0d7a1f4c22dbdc77c998d1"),
+        648: dict(bytes=387754, sha256="cb51c432dca3e2c2af9b83f2c1253f27cbeef57c401098663a8b9260c57fc119"),
+    },
+    "focused": {
+        600: dict(bytes=387789, sha256="0dbef767b85199407a7f6deac559e7bf3c88014cee1a66148fe377d8355c2f05"),
+        648: dict(bytes=387795, sha256="63044af66082e27966937beb7d9122d233a0536784749ee1ef01eb13a9269552"),
+    },
+    "supported": {
+        600: dict(bytes=387820, sha256="241e959c5724d6826aedd6c6f58bdb16cefae9ea172d3cbe37f958d96d68789d"),
+        648: dict(bytes=387993, sha256="5d0ec1fcc593b87864b30f9ce9c264c0f140e0ec3d8eb0e176caaf2571182125"),
+    },
+    "compact": {
+        600: dict(bytes=387727, sha256="67f9deff92e3d3eb2fbd4dd61ad805afb9f4f5d528dc1da567cbd6ef9b4ee317"),
+        648: dict(bytes=387900, sha256="97a4da4d4a79b59088a6d06dfb800f2328e0586486c8c483757c1a807f6542af"),
+    },
+    "transfer": {
+        576: dict(bytes=387681, sha256="a00e4a8d6618b938617e4e490c00af71eced67465452910b6430282c74cc075e"),
+    },
+}
+
+
+def _conditional_repair_files(method):
+    require(method in _CONDITIONAL_REPAIRS, "unknown conditional repair")
+    steps = (576,) if method == "transfer" else (600, 648)
+    return {f"repairs/{method}/{s}/model.json": dict(_CONDITIONAL_REPAIRS[method][s]) for s in steps}
+
+
+def _check_conditional_transfer(donor, edited):
+    """The frozen projection changes only five class rows and their biases."""
+    import torch
+
+    expected = {"applicability", "ruleforbidden_rulerequiredOmission",
+                "ruleforbidden_rulerequiredOmission_rulenoDuty", "rulerequired",
+                "rulerequiredOmission_rulenoDuty"}
+    vocab = donor["config"]["vocabulary"]
+    current = edited.state_dict()
+    for key, before in donor["model"].state_dict().items():
+        after = current[key]
+        if key in ("output.weight", "output.bias"):
+            indices = (before != after).reshape(len(vocab), -1).any(dim=1).nonzero().flatten().tolist()
+            require({vocab[i] for i in indices} == expected, "conditional transfer changed the wrong rows")
+        else:
+            require(torch.equal(before, after), "conditional transfer changed a frozen parameter")
+
+
+def _load_conditional_repair(directory, method, donor):
+    """Replay a complete, pinned branch for CPU inference only. Keep the donor intact."""
+    import math
+    from copy import deepcopy
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    files = _conditional_repair_files(method)
+    require(paired.fb._identity(donor["model"]) == _CONDITIONAL_DONOR_ID, "conditional repair donor mismatch")
+    origin = _CONDITIONAL_CHECKPOINTS["explicit"]
+    parent = origin["sha256"]
+    transfer = method == "transfer"
+    loaded = dict(donor, model=deepcopy(donor["model"]))
+    for path, pin in files.items():
+        step = int(path.split("/")[2])
+        state = json.loads(source._snapshot_read(directory, path, pin))
+        require(state["schema"] == "conditional-copy-repair-branch/v1" and state["method"] == method
+                and state["origin"] == origin["sha256"] and state["parent"] == parent
+                and state["objective"] == _CONDITIONAL_OBJECTIVE and state["authority"] is False
+                and state["optimizer_restore"] is (not transfer)
+                and type(state["step"]) is int and state["step"] == step
+                and type(state["additional"]) is int and state["additional"] == step - 576,
+                "conditional repair checkpoint lineage mismatch")
+        context = state["context"]
+        if transfer:
+            require(context is None, "unexpected conditional transfer policy")
+        else:
+            require(type(context) is list and len(context) == 2 and all(
+                type(row) is list and len(row) == 4 and all(type(x) is float and math.isfinite(x)
+                and (method == "compact" or x == 0) for x in row) for row in context),
+                "conditional repair policy mismatch")
+        _restore_conditional_tensors(loaded, state)
+        parent = pin["sha256"]
+    if transfer:
+        _check_conditional_transfer(donor, loaded["model"])
+    return loaded, dict(method=method, step=step, origin=origin, files=files, checkpoint=pin,
+                        objective=_CONDITIONAL_OBJECTIVE, model_sha256=state["model_sha256"],
+                        training_allowed=False)
 
 
 def _conditional_frame(value, *, program):
@@ -20120,18 +20217,26 @@ def _conditional_cli(args):
     arm = args.conditional_arm
     kind = args.conditional_selector
     attempts = args.conditional_attempts
+    method = args.conditional_repair
+    require((method is None) == (args.repair_dir is None) and (
+        method is None or (arm == "explicit" and args.action in ("files", "encode", "decode", "roundtrip")
+                           and (kind is None or (kind == "reward" and
+                                (args.action == "files" or attempts == 2))))),
+        "conditional repair requires explicit CPU inference and a repair directory, optionally two reward attempts")
     require(attempts is None or (kind is not None and args.action == "roundtrip"),
             "conditional attempts require a selector and roundtrip")
     require((kind is None) == (args.selector_dir is None) and
             (kind is None or (arm == "explicit" and args.action in ("files", "encode", "roundtrip"))),
             "conditional selector and directory require explicit CPU source input or files")
     permitted = {"profile", "model_dir", "conditional_arm", "device", "cuda_lock_dir", "action", "input",
-                 "conditional_selector", "selector_dir", "conditional_attempts"}
+                 "conditional_selector", "selector_dir", "conditional_attempts", "conditional_repair", "repair_dir"}
     require(args.action in ("files", "encode", "decode", "roundtrip") and args.device != "cuda"
             and all(k in permitted or v is None or v is False for k, v in vars(args).items()),
             "conditional inference supports CPU, one --input, and no overlays or exports")
     if args.action == "files":
         print(_conditional_path(arm))
+        if method is not None:
+            print(*_conditional_repair_files(method), sep="\n")
         if kind is not None:
             print(*_conditional_selector_files(kind), sep="\n")
         return 0
@@ -20141,15 +20246,21 @@ def _conditional_cli(args):
     if kind is not None:
         _conditional_slots(args.input)
     loaded = _load_conditional(args.model_dir, arm)
-    if kind is None:
+    # Recompute shifts from the original model before trying them on a different network.
+    selector = _load_conditional_selector(args.selector_dir, kind, loaded) if kind is not None else None
+    if method is not None:
+        loaded, repair = _load_conditional_repair(args.repair_dir, method, loaded)
+    if selector is None:
         result = _conditional_step(loaded, args.input, "decode" if decode else "encode")
+    elif attempts is not None:
+        result = _conditional_proposals(loaded, args.input, selector, attempts)
     else:
-        selector = _load_conditional_selector(args.selector_dir, kind, loaded)
-        if attempts is not None:
-            result = _conditional_proposals(loaded, args.input, selector, attempts)
-        else:
-            result = _conditional_routed_step(loaded, args.input, selector)
-    result.update(profile="conditional", arm=arm, device="cpu", checkpoint=_CONDITIONAL_CHECKPOINTS[arm],
+        result = _conditional_routed_step(loaded, args.input, selector)
+    checkpoint = _CONDITIONAL_CHECKPOINTS[arm]
+    if method is not None:
+        result["repair"] = dict(repair, selector_on_original=selector is not None)
+        checkpoint = repair["checkpoint"]
+    result.update(profile="conditional", arm=arm, device="cpu", checkpoint=checkpoint,
                   input_sha256=sha(args.input.encode()), source_checked=False, meaning_selected=False,
                   proof_authority=False, training_allowed=False)
     if attempts is not None:
@@ -20186,6 +20297,9 @@ def _paired_cli(argv=None):
     parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
     parser.add_argument("--conditional-attempts", type=int, choices=(1, 2, 3, 4),
                         help="roundtrip only. Emit ordered conditional proposal pairs for Lean family-select")
+    parser.add_argument("--conditional-repair", choices=tuple(_CONDITIONAL_REPAIRS),
+                        help="replay a frozen continuation or five-row edit from the explicit arm")
+    parser.add_argument("--repair-dir", type=Path, help="separate root containing repairs/")
     parser.add_argument("--conditional-selector", choices=_CONDITIONAL_SELECTORS,
                         help="experimental two-slot transfer for the explicit conditional arm")
     parser.add_argument("--selector-dir", type=Path, help="separate root of the conditional policy release")
@@ -20274,6 +20388,8 @@ def _paired_cli(argv=None):
                 "choose a conditional arm exactly for --profile conditional")
         if profile == "conditional":
             return _conditional_cli(args)
+        require(args.conditional_repair is None and args.repair_dir is None,
+                "conditional repair options require the conditional profile")
         require(args.conditional_selector is None and args.selector_dir is None and args.conditional_attempts is None,
                 "selector options require the conditional profile")
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")

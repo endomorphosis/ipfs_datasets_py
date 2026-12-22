@@ -5625,3 +5625,160 @@ def test_conditional_inference_bridges_only_the_scalar_gradient_compatibility_ch
             target = current if side == "current" else archived
             target["implementation"][key] = "c"*64
             assert not p._conditional_configuration_matches(current, archived)
+
+
+@pytest.mark.parametrize("method", ["ce", "focused", "supported", "compact", "transfer"])
+def test_conditional_repair_files_are_selected_without_import(tmp_path, capsys, method):
+    args = _family_options(tmp_path) + ["--conditional-repair", method, "--repair-dir", str(tmp_path)]
+    assert p._paired_cli(args + ["files"]) == 0
+    steps = [576] if method == "transfer" else [600, 648]
+    assert capsys.readouterr().out.splitlines() == [
+        "explicit/576/weights.json", *(f"repairs/{method}/{s}/model.json" for s in steps)]
+
+
+@pytest.mark.parametrize("conflict", ["profile", "opaque", "other", "directory", "method", "scope", "updates"])
+def test_conditional_repair_scope_before_open(tmp_path, capsys, monkeypatch, conflict):
+    monkeypatch.setattr(p.source, "_snapshot_read", lambda *a: pytest.fail("unexpected load"))
+    base = _family_options(tmp_path, "opaque" if conflict == "opaque" else "explicit")
+    if conflict == "profile":
+        base = base[:3] + ["effect"]
+    opts = ["--conditional-repair", "compact", "--repair-dir", str(tmp_path)]
+    if conflict == "other":
+        opts += ["--conditional-selector", "ce", "--selector-dir", str(tmp_path)]
+    if conflict == "scope":
+        opts += ["--conditional-selector", "reward", "--selector-dir", str(tmp_path),
+                 "--conditional-attempts", "3"]
+    if conflict == "directory":
+        opts = opts[:2]
+    if conflict == "method":
+        opts = opts[2:]
+    action = ["retrain", "--output", "unused"] if conflict == "updates" else [
+        "roundtrip", "--input", _FAMILY_SLOTS]
+    with pytest.raises(SystemExit) as exc:
+        p._paired_cli(base + opts + action)
+    assert exc.value.code == 2
+    assert "conditional repair" in capsys.readouterr().err
+
+
+def _repair_fixture(tmp_path, monkeypatch, method, alter=None):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    settings = dict(initial_seed=1729, hidden_size=32, embedding_dim=32, copy_dropout=0.2,
+                    alignment_objective={"alignment_weight": 0.1, "coverage_weight": 0.05})
+    labels = sorted(["applicability", "ruleforbidden_rulerequiredOmission",
+                     "ruleforbidden_rulerequiredOmission_rulenoDuty", "rulerequired",
+                     "rulerequiredOmission_rulenoDuty", "_apply"])
+    vocab = [*pointer.SPECIAL, *labels]
+    base = paired._from_vocabulary(torch, vocab, settings)
+    model = base["model"]
+
+    def store(name, state):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = p.wire(state)
+        path.write_bytes(raw)
+        return dict(bytes=len(raw), sha256=p.sha(raw))
+
+    donor = store("explicit/576/weights.json", dict(
+        schema="ipfslogic-family-copy-cpu/v1", arm="explicit", authority=False, completed=576,
+        model_config=base["config"], weights=paired.fb._weights(model), model_sha256=paired.fb._identity(model)))
+    monkeypatch.setitem(p._CONDITIONAL_CHECKPOINTS, "explicit", donor)
+    origin = previous = donor["sha256"]
+    monkeypatch.setattr(p, "_CONDITIONAL_DONOR_ID", paired.fb._identity(model))
+    snaps = {}
+    transfer = method == "transfer"
+    for step in ([576] if transfer else [600, 648]):
+        with torch.no_grad():
+            for label in labels:
+                if label != "_apply":
+                    model.output.weight[vocab.index(label), 0] += 0.5
+                    model.output.bias[vocab.index(label)] -= 0.25
+            if transfer and alter == "extra":
+                model.embedding.weight[0, 0] += 1
+            if transfer and alter == "sixth":
+                model.output.bias[vocab.index("_apply")] += 1
+        state = dict(schema="conditional-copy-repair-branch/v1", method=method,
+                     authority=False, model_config=base["config"], weights=paired.fb._weights(model),
+                     model_sha256=paired.fb._identity(model), parent=previous, origin=origin,
+                     objective=p._CONDITIONAL_OBJECTIVE, additional=step - 576, step=step,
+                     optimizer_restore=not transfer, context=None if transfer else [[0.0] * 4 for _ in range(2)])
+        if alter == "at600" and step == 600:
+            state["authority"] = True
+        if step == 648:
+            if alter == "config":
+                state["model_config"] = dict(base["config"], hidden_size=31)
+            elif alter == "lexical":
+                state["weights"]["lexical"][0][0] += 1
+            elif alter == "scope":
+                state["context"][0][0] = 1.0
+            elif alter == "drift":
+                state["weights"]["output.bias"][0] += 1
+            elif isinstance(alter, dict):
+                state.update(alter)
+        snaps[step] = store(f"repairs/{method}/{step}/model.json", state)
+        previous = snaps[step]["sha256"]
+    monkeypatch.setitem(p._CONDITIONAL_REPAIRS, method, snaps)
+    return snaps, paired.fb._identity(model)
+
+
+@pytest.mark.parametrize("method", ["ce", "focused", "supported", "compact", "transfer"])
+def test_conditional_repair_replays_bytes_and_leaves_donor_unchanged(tmp_path, monkeypatch, method):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    snaps, final = _repair_fixture(tmp_path, monkeypatch, method)
+    donor = p._load_conditional(tmp_path, "explicit")
+    repair, info = p._load_conditional_repair(tmp_path, method, donor)
+    assert paired.fb._identity(donor["model"]) == p._CONDITIONAL_DONOR_ID
+    assert paired.fb._identity(repair["model"]) == final != p._CONDITIONAL_DONOR_ID
+    assert not repair["model"].training and info["step"] == max(snaps)
+    assert info["method"] == method and info["objective"] == p._CONDITIONAL_OBJECTIVE
+    assert info["origin"] == p._CONDITIONAL_CHECKPOINTS["explicit"] and not info["training_allowed"]
+    assert info["checkpoint"] == snaps[max(snaps)]
+    with pytest.raises(ValueError, match="donor"):
+        p._load_conditional_repair(tmp_path, method, repair)
+    first = tmp_path / f"repairs/{method}/{min(snaps)}/model.json"
+    first.write_bytes(b" " + first.read_bytes()[1:])
+    with pytest.raises(ValueError, match="SHA256"):
+        p._load_conditional_repair(tmp_path, method, donor)
+
+
+@pytest.mark.parametrize("alter", [
+    "at600", "config", "lexical", "scope", "drift", "extra", "sixth",
+    {"authority": True}, {"objective": "a" * 64}, {"method": "focused"}, {"parent": "0" * 64},
+    {"origin": "1" * 64}, {"additional": 71}, {"step": 648.0}, {"optimizer_restore": 1},
+    {"model_sha256": "f" * 64}, {"context": [[False] * 4] * 2}])
+def test_conditional_repair_refuses_changed_branch_even_with_matching_file_pin(tmp_path, monkeypatch, alter):
+    method = "transfer" if alter in ("extra", "sixth") else "ce"
+    _repair_fixture(tmp_path, monkeypatch, method, alter)
+    donor = p._load_conditional(tmp_path, "explicit")
+    with pytest.raises(ValueError, match="conditional"):
+        p._load_conditional_repair(tmp_path, method, donor)
+
+
+def test_conditional_repair_preserves_original_selector_and_unverified_status(tmp_path, monkeypatch, capsys):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    pins, final = _repair_fixture(tmp_path, monkeypatch, "compact")
+    observed = []
+
+    def selector(directory, kind, model):
+        assert kind == "reward" and paired.fb._identity(model["model"]) == p._CONDITIONAL_DONOR_ID
+        observed.append("donor")
+        return {"kind": kind}
+
+    def proposals(model, value, policy, count):
+        assert paired.fb._identity(model["model"]) == final
+        assert policy["kind"] == "reward" and count == 2 and value == _FAMILY_SLOTS
+        observed.append("branch")
+        return dict(complete_pairs=0, attempts=[])
+
+    monkeypatch.setattr(p, "_load_conditional_selector", selector)
+    monkeypatch.setattr(p, "_conditional_proposals", proposals)
+    opts = _selector_options(tmp_path) + ["--conditional-repair", "compact", "--repair-dir", str(tmp_path)]
+    assert p._paired_cli(opts + ["--conditional-attempts", "2", "roundtrip", "--input", _FAMILY_SLOTS]) == 1
+    answer = p.json.loads(capsys.readouterr().out)
+    assert observed == ["donor", "branch"]
+    assert answer["checkpoint"] == pins[648]
+    assert answer["repair"]["selector_on_original"] is True
+    assert all(answer[k] is False for k in ("source_checked", "meaning_selected", "proof_authority", "training_allowed"))

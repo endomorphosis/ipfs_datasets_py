@@ -12,6 +12,18 @@ Four fictional alias cases reproduced the refusal on the published base.
 All 502 owning benchmark cases and 219 selected local promotion cases
 passed, including the source-anchor coverage and saved-report checks.
 
+### Replay proof-guided repairs without replacing the donor
+
+The [CPU reader](guides/uscode_source_coordinates.md#replay-the-conditional-repair-comparison)
+reopens the original checkpoint and verifies a selected continuation or
+five-row projection. It reproduced the sealed outputs on 312 new fictional
+prompts. The [comparison](TRAINING_HISTORY.md#repairing-conditional-programs-with-proof-feedback)
+found 246 direct cycles under priced reward, 240 under ordinary training
+and 246 under focused training. Keep the original default. Priced reward
+lost six earlier TRAIN cycles against the original. Forty historical
+excerpts yielded lexical slots without complete readings. Inspect those
+before increasing capacity. Every displayed reading is still a candidate.
+
 ### Reopen archived review inputs when checking V5 continuation
 
 Each positive source-bound V5 stage now reopens its archived assessment

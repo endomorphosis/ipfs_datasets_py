@@ -1161,6 +1161,41 @@ recover the slots. Only the explicit arm generates the complete reading
 list that Lean accepts. The [recorded comparison](../TRAINING_HISTORY.md#giving-two-phrases-distinct-model-inputs)
 includes cases where both arms fail that check.
 
+### Replay the conditional repair comparison
+
+Keep `MODEL` at the original step-576 directory. Set `REPAIRS` to the
+extracted Publicus/legal-ir-autoencoder release containing `repairs/`.
+The release has the prefix `20261222-ipfslogic-conditional-repairs-`.
+The CLI checks the pinned model bytes and full ancestry, then runs the
+last model on CPU. The four continuations each require both their
+step-600 and step-648 files. The projection is an inference-only copy
+of step 576. None of these commands applies a training update.
+
+```bash
+repair=(--conditional-repair compact --repair-dir "$REPAIRS")
+"${decoder[@]}" "${repair[@]}" files
+"${decoder[@]}" "${repair[@]}" roundtrip --input "$slots"
+```
+
+Use `ce`, `focused`, `supported`, `compact` or `transfer` for the
+[ordinary, focused, unit-reward, priced-reward and projection runs](../TRAINING_HISTORY.md#repairing-conditional-programs-with-proof-feedback).
+The top-level `checkpoint` describes the network that actually produced
+the trace. `repair.origin` identifies its donor. The policy experiment
+below is available with a repair only for the original `reward` selector
+and exactly two attempts. The CLI computes the transfer vectors on the
+original network before trying them with the selected weights.
+
+```bash
+"${decoder[@]}" "${repair[@]}" --conditional-selector reward --selector-dir "$POLICY" \
+  --conditional-attempts 2 roundtrip --input "$slots"
+```
+
+A matching return can still mask an extra prohibition or a lost reading.
+Check every direct proposal with `family-check` and each ranked list with
+`family-select`. Keep rejected proposals and unsupported inputs in the
+denominator. Where a proposal or return is missing use the unresolved
+marker `open/condition` in its field.
+
 ### Try the checked-feedback selector offline
 
 The preceding command still defaults to the frozen model. For the
@@ -1208,7 +1243,7 @@ sentence='The clerk may serve a notice only if the file is complete.'
 slots='_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete'
 "${decoder[@]}" "${policy[@]}" --conditional-attempts 2 roundtrip --input "$slots" > attempts.json
 jq -jr --arg s "$sentence" --arg x "$slots" \
-  '[$s, $x, (.attempts[] | (.value // ""), (.reverse.value // ""))] | join("\t")' \
+  '[$s, $x, (.attempts[] | (.value // "open/condition"), (.reverse.value // "open/condition"))] | join("\t")' \
   attempts.json > proposals.tsv
 ```
 

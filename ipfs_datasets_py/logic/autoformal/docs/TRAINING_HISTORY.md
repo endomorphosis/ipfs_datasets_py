@@ -1,5 +1,79 @@
 # Training and experiment history
 
+## Repairing conditional programs with proof feedback
+
+A model can return every slot in order and still encode the wrong duty.
+On 312 new fictional prompts, the proof-guided continuation recovered
+282 slot sequences. Only 246 complete programs passed Lean. The other
+36 would have received false credit from a reconstruction-only test.
+
+We reopened the 19,066-parameter explicit model and Adam state at step
+576. The original 864 TRAIN pairs provided 1,728 directional examples.
+For the 14 errors described below, the [published Lean checks](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/8896cb6e77881bb4384d07dd0e37ff0b174bd89a/releases/20261222-ipfslogic-conditional-repair-proofs-4fd3c568)
+distinguished one accepted correction from two rejected alternatives.
+We reopened the archived files and checked the links to the inputs,
+proofs and scores before optimization. A rejection always earned zero.
+
+The four CPU continuations saw identical batches of 72 examples and
+dropout draws. Each took 24 steps, reopened its model, moments, sampler
+and random state, then took 48 more steps at 0.001. The comparison used
+only the final state. The paired loss included alignment and coverage.
+`focused` added token loss on the 14 corrections with weight 0.2.
+`supported` and `compact` used the exact expected reward over the
+three fixed programs for each correction, weighted by 0.04. The first
+assigned unit value to success. The second used measured proof and
+clause lengths for four equivalent spellings with equal weight on cold
+and warm cache conditions. It also trained eight style logits. The
+reward remained fixed while the gradient changed the probabilities.
+
+A separate `transfer` experiment solved a regularized least-squares
+problem at the first differing token. It adjusted five output rows and
+biases and penalized changes to scores on 20,736 TRAIN token positions.
+There were no optimizer steps on that copy. The mean probability of
+the accepted option within the 14 triples started at 0.355. It ended
+at 0.403 for ordinary training, 0.942 for focused training, 0.965 for
+unit reward and 0.965 for priced reward. These are forced-prefix scores.
+
+### How many complete cycles passed Lean?
+
+Every entry gives the number of successes on the direct call followed
+by successes under a separate budget of two ranked calls. The second
+procedure kept the step-576 reward selector and shifts fixed. All
+attempts counted even if the same proposal appeared twice. The direct
+output was never a third fallback. A separate Lean comparison checked
+the returned slots and program against the exact original source. The
+last row shows how many complete targets the explicit grammar offered.
+
+| Branch | Fresh 312 | Earlier 288 | TRAIN 864 | Plain 1,314 | Cited 720 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 243 / 258 | 200 / 221 | 850 / 850 | 1,143 / 1,263 | 664 / 704 |
+| Ordinary CE | 240 / 252 | 200 / 220 | 848 / 848 | 1,143 / 1,263 | 664 / 704 |
+| Focused CE | 246 / 270 | 200 / 216 | 844 / 844 | 1,143 / 1,274 | 664 / 710 |
+| Unit reward | 246 / 270 | 200 / 216 | 844 / 844 | 1,143 / 1,281 | 664 / 713 |
+| Priced reward | 246 / 270 | 200 / 216 | 844 / 844 | 1,143 / 1,281 | 664 / 713 |
+| Five-row edit | 252 / 276 | 200 / 224 | 856 / 856 | 1,143 / 1,281 | 664 / 713 |
+| Explicit grammar | 288 | 224 | 864 | 1,281 | 713 |
+
+The prespecified primary comparison was priced reward against ordinary
+CE on all 312 direct calls. Priced reward gained 24 and lost 18.
+It matched focused CE on every fresh candidate. Thirty of 72 groups
+of four passed in full, up from 24. The five-row edit passed 36 groups.
+All 24 boundary prompts stayed unanswered. These are controlled
+variations over twelve fictional topics. Historical panels were already
+exposed, and the cited panel contains repeated strings. No method has
+demonstrated legal generalization or earned promotion.
+
+The five panels used 61,380 forward calls and 61,380 source-withheld
+reverse calls, about 306 CPU seconds in the prediction loops. The
+paired model consumed only the source slots on the way in and its own
+program on return. Lean replay comprised 133 bounded processes including
+the six completed reads from the first cited pass. That driver stopped
+when seven parsed excerpts had no supported reading. The corrected
+scorer counts those seven and the 33 analogous plain cases as failures.
+A separate CLI setup attempt supplied a round-trip flag to `files` and
+was refused. The corrected reader reproduced all five experimental
+branches' sealed fresh predictions byte for byte.
+
 ## What the copy model got wrong on its own conditional examples
 
 We reopened the 19,066-parameter explicit model at update 576 and ran
