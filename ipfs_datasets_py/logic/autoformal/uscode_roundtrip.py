@@ -19933,6 +19933,22 @@ def _conditional_path(arm):
     return f"{arm}/576/weights.json"
 
 
+def _conditional_configuration_matches(current, recorded):
+    """Preserve the exact inference config on either side of the scalar gradient fix.
+
+    The two frozen donor files predate this training-only change. Keep both
+    producer identities intact. All other config entries and the model state
+    must still match. This exception never applies to training or resumption.
+    """
+    if current == recorded:
+        return True
+    before = "98f9ab07540f6a4afa6fbec3121c44ede00a627b739852881893255bc7fd9185"
+    after = "7be63c8613208d51bfdea2edf6f23d649e7b66574d6ebfef7d7542a6374235df"
+    implementation = current["implementation"]
+    return (implementation["native_kernel_sha256"] == after
+            and recorded == dict(current, implementation=dict(implementation, native_kernel_sha256=before)))
+
+
 def _load_conditional(directory, arm):
     """Recreate the CPU network from one pinned, inference-only JSON snapshot."""
     raw = source._snapshot_read(directory, _conditional_path(arm), _CONDITIONAL_CHECKPOINTS[arm])
@@ -19947,7 +19963,8 @@ def _load_conditional(directory, arm):
     loaded = paired._from_vocabulary(torch, config["vocabulary"], dict(
         initial_seed=1729, hidden_size=32, embedding_dim=32, copy_dropout=0.2,
         alignment_objective=config["alignment_objective"]))
-    require(loaded["config"] == config, "conditional model configuration or producer drift")
+    require(_conditional_configuration_matches(loaded["config"], config),
+            "conditional model configuration or producer drift")
     model = loaded["model"]
     tensors = model.state_dict()
     require(tensors.keys() == state["weights"].keys(), "conditional parameter inventory mismatch")
@@ -19974,10 +19991,93 @@ def _conditional_frame(value, *, program):
     return all(re.fullmatch(r"[a-zA-Z0-9_]+", field) for field in fields)
 
 
+# Publicus/legal-ir-autoencoder@c0c7d8dead5a8ae15d02a877d1d1800295abb6db
+# releases/20261222-ipfslogic-checked-conditional-53ee70bc
+_CONDITIONAL_SELECTORS = ("lookup", "ce", "ce_reward", "reward")
+_CONDITIONAL_SELECTOR_PINS = {
+    "profile.json": dict(bytes=12951, sha256="da97e068d3242fa97e11b06f504aebdc0a051e4a63114508a86206cae17075f9"),
+    "routes.json": dict(bytes=1249, sha256="a76e826928e61a6bbf3ab67a10267b56ca88a2eaea85a63b1cdf992636dae106"),
+    "ce/step-96.json": dict(bytes=62531, sha256="b331ade77c1a730b5babbe04f6bbdcd5d3f2862bc1e5328b6ca7e80f9ca579c8"),
+    "ce_reward/step-96.json": dict(bytes=63044, sha256="a6a1e2c1bedb7fbdf29f47ad6e657747dc9118766e1993f5a68dd0cc699a6665"),
+    "reward/step-96.json": dict(bytes=63354, sha256="f0a5d9cead56c4c30cb8a070722d6a2e5a164d69460047346cf84d167d2fc7b5"),
+}
+
+
+def _conditional_selector_files(kind):
+    require(kind in _CONDITIONAL_SELECTORS, "unknown conditional selector")
+    names = ["profile.json", "routes.json"]
+    if kind != "lookup":
+        names.append(f"{kind}/step-96.json")
+    return {name: dict(_CONDITIONAL_SELECTOR_PINS[name]) for name in names}
+
+
+def _load_conditional_selector(directory, kind, loaded):
+    """Join the exact experimental CPU policy to its donor. No optimizer is restored."""
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    pins = _conditional_selector_files(kind)
+    data = {name: source._snapshot_read(directory, name, pin) for name, pin in pins.items()}
+    profile = json.loads(data["profile.json"])
+    config, tensors = profile["config"], profile["tensors"]
+    require(profile["version"] == "role-action-comparison/v1"
+            and config["schema"] == "IPFSLogic-program-gates/v1" and config["model"] == "explicit"
+            and config["gold"] is config["admitted"] is False and config["ceiling_tokens"] == 64
+            and config["positions"] == [2, 5] and config["steps"] == 96
+            and config["choices"] == ["unchanged", "actor", "verb", "both"]
+            and tensors["donor"] == _CONDITIONAL_CHECKPOINTS["explicit"]["sha256"]
+            and tensors["identity"] == paired.fb._identity(loaded["model"]),
+            "conditional selector or donor mismatch")
+    shifts = search.slot_transfer_rows(loaded, config["anchors"])
+    require(wire(shifts.tolist()) == data["routes.json"] and sha(data["routes.json"]) == tensors["transfer"],
+            "conditional transfer differs from the frozen donor")
+    weights = None
+    if kind != "lookup":
+        state = json.loads(data[f"{kind}/step-96.json"])
+        require(state["version"] == profile["version"] and state["kind"] == kind
+                and state["steps"] == state["optimizer_updates"] == config["steps"]
+                and state["config"] == pins["profile.json"]["sha256"],
+                "conditional selector checkpoint mismatch")
+        weights = state["weights"]
+    return dict(kind=kind, pins=pins, profile=profile, shifts=shifts, weights=weights)
+
+
+def _conditional_slots(value):
+    fields = value.split(" ")
+    require(len(fields) == 9 and all(re.fullmatch(r"(?:_[A-Za-z0-9]+)+", fields[i]) for i in (2, 5)),
+            "conditional selector requires two marked source slots")
+    return fields[2], fields[5]
+
+
+def _conditional_routed_step(loaded, value, selector):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    slots = _conditional_slots(value)
+    profile = selector["profile"]
+    probabilities = hints = None
+    if selector["kind"] == "lookup":
+        choice = sum(1 << j for j, slot in enumerate(slots) if slot in profile["keys"][j])
+    else:
+        choice, probabilities, styles = search.rank_slot_transfers(slots, profile["tables"], selector["weights"])
+        hints = {k: profile["names"][i] for k, i in zip(profile["contexts"], styles, strict=True)}
+    row, applied = search.infer_with_slot_transfer(
+        loaded, value, positions=profile["config"]["positions"], shifts=selector["shifts"],
+        choice=choice, max_new_tokens=64)
+    result = _conditional_result(row, "encode")
+    result["selector"] = dict(method=selector["kind"], files=selector["pins"], choice=choice, applied=applied,
+                              probabilities=probabilities, style_hints=hints, cache_access=False,
+                              proof_checked=False)
+    return result
+
+
 def _conditional_step(loaded, value, direction):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
 
     row, = search.infer_paired_copy_batch(loaded, [value], direction, max_new_tokens=64)
+    return _conditional_result(row, direction)
+
+
+def _conditional_result(row, direction):
     require(row["teacher_forcing"] is False and row["target_access"] is False,
             "conditional inference must be unassisted")
     output = " ".join(row["tokens"])
@@ -19991,18 +20091,31 @@ def _conditional_cli(args):
     import sys
 
     arm = args.conditional_arm
-    permitted = {"profile", "model_dir", "conditional_arm", "device", "cuda_lock_dir", "action", "input"}
+    kind = args.conditional_selector
+    require((kind is None) == (args.selector_dir is None) and
+            (kind is None or (arm == "explicit" and args.action in ("files", "encode", "roundtrip"))),
+            "conditional selector and directory require explicit CPU source input or files")
+    permitted = {"profile", "model_dir", "conditional_arm", "device", "cuda_lock_dir", "action", "input",
+                 "conditional_selector", "selector_dir"}
     require(args.action in ("files", "encode", "decode", "roundtrip") and args.device != "cuda"
             and all(k in permitted or v is None or v is False for k, v in vars(args).items()),
             "conditional inference supports CPU, one --input, and no overlays or exports")
     if args.action == "files":
         print(_conditional_path(arm))
+        if kind is not None:
+            print(*_conditional_selector_files(kind), sep="\n")
         return 0
     decode = args.action == "decode"
     require(_conditional_frame(args.input, program=decode),
             "conditional input requires nine family-slots fields or a quoted family program for decode")
+    if kind is not None:
+        _conditional_slots(args.input)
     loaded = _load_conditional(args.model_dir, arm)
-    result = _conditional_step(loaded, args.input, "decode" if decode else "encode")
+    if kind is None:
+        result = _conditional_step(loaded, args.input, "decode" if decode else "encode")
+    else:
+        selector = _load_conditional_selector(args.selector_dir, kind, loaded)
+        result = _conditional_routed_step(loaded, args.input, selector)
     result.update(profile="conditional", arm=arm, device="cpu", checkpoint=_CONDITIONAL_CHECKPOINTS[arm],
                   input_sha256=sha(args.input.encode()), source_checked=False, meaning_selected=False,
                   proof_authority=False, training_allowed=False)
@@ -20035,6 +20148,9 @@ def _paired_cli(argv=None):
     parser.add_argument("--chain-windows", action="store_true", help="chain only. Use the chains/v1 multi-cue checkpoints")
     parser.add_argument("--single-arm", help="chain only. Use selected or a single-modal/v1 comparison name")
     parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
+    parser.add_argument("--conditional-selector", choices=_CONDITIONAL_SELECTORS,
+                        help="experimental two-slot transfer for the explicit conditional arm")
+    parser.add_argument("--selector-dir", type=Path, help="separate root of the conditional policy release")
     parser.add_argument("--conditional-arm", choices=tuple(_CONDITIONAL_CHECKPOINTS),
                         help="conditional only. Required CPU checkpoint for Lean family-slots and family programs")
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
@@ -20120,6 +20236,8 @@ def _paired_cli(argv=None):
                 "choose a conditional arm exactly for --profile conditional")
         if profile == "conditional":
             return _conditional_cli(args)
+        require(args.conditional_selector is None and args.selector_dir is None,
+                "selector options require the conditional profile")
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
         single = args.single_arm is not None or args.action == "replay-single"

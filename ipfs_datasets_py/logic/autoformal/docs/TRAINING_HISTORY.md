@@ -1,5 +1,28 @@
 # Training and experiment history
 
+## Replaying the released conditional selectors
+
+The offline paired interface now loads each selector from its pinned JSON
+and applies the selected embedding changes to unfamiliar source slots.
+The frozen baseline remains available. After reloading the two model
+releases and the evaluation archive, separate CPU processes replayed
+the 256 fictional source cases, 256 formal-only starts and 2,650 earlier
+cases. Each usable input went through five methods in both directions.
+The 248 usable formal starts also required a separate initial decode.
+All 31,468 token trajectories, 15,610 decisions and recorded applications
+matched. The largest absolute probability difference between single
+examples and the earlier batch computation was 2.23e-16 or less. Five
+additional CLI round trips exercised the published JSON interface.
+
+This replay also exposed an older failure in the scalar gradient call.
+The two-argument helper once again returns a host float. A caller that
+specifies a device still receives the resident tensor for combined metric
+readback. The two conditional checkpoints retain their original hashes.
+The inference loader recognizes exactly this training-only kernel change
+and still checks the rest of the configuration and every model tensor.
+Prediction files before and after the repair matched byte for byte.
+No study weights changed and the evaluation used previously seen cases.
+
 ## Routing conditional phrases with checked feedback
 
 This CPU experiment used a frozen, 19,066-parameter explicit copy model at

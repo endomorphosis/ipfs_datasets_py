@@ -384,3 +384,80 @@ def test_tokenizer_punctuation_aliases_and_source_strings_are_exact():
     assert copied[1:4] == copied[4:7]
     assert copy.tokenize("case - sensitive .") == copy.tokenize("case-sensitive.")
     assert source[1:7] == [3] * 6
+
+
+def _tiny_transfer_net(torch):
+    vocab = list(copy.SPECIAL) + ["_anchor", "_other", "_fixed"]
+    config = dict(embedding_dim=8, hidden_size=12, vocabulary=vocab)
+    net = copy._model(torch, config, [[0.5, -0.25]] * len(vocab))
+    net.eval()
+    return dict(model=net, config=config)
+
+
+def test_slot_transfer_only_affects_unknown_source_positions():
+    import torch
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    loaded = _tiny_transfer_net(torch)
+    model = loaded["model"]
+    saved = {k: v.clone() for k, v in model.state_dict().items()}
+    text = "_new _fixed _new"
+    captured = []
+    model.encoder.register_forward_pre_hook(lambda _, args: captured.append(args[0].data.clone()))
+    model.decoder.register_forward_pre_hook(lambda _, args: captured.append(args[0].clone()))
+    shifts = search.slot_transfer_rows(loaded, ("_anchor", "_other"))
+    assert not shifts.requires_grad
+    assert torch.equal(shifts, saved["embedding.weight"][-3:-1] - saved["embedding.weight"][3])
+    baseline, = search.infer_paired_copy_batch(loaded, [text], "encode", max_new_tokens=2)
+    first, start = captured[:2]
+    captured.clear()
+    row, applied = search.infer_with_slot_transfer(
+        loaded, text, positions=(0, 1), shifts=shifts, choice=3, max_new_tokens=2)
+    assert applied == [1, 0]
+    expected = first.clone()
+    expected[1, :8] += shifts[0]
+    assert torch.equal(captured[0], expected) and torch.equal(captured[1], start)
+    assert set(row["tokens"]).issubset(set(loaded["config"]["vocabulary"]) | {"_new"})
+    assert row["target_access"] is row["teacher_forcing"] is False
+    assert all(torch.equal(v, saved[k]) for k, v in model.state_dict().items())
+    assert not model.embedding._forward_hooks
+    again, applied = search.infer_with_slot_transfer(
+        loaded, text, positions=(0, 1), shifts=shifts, choice=0, max_new_tokens=2)
+    assert again == baseline and applied == [0, 0]
+
+
+def test_slot_transfer_scores_use_source_only_and_stable_ties():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    slots = ("_Stone_Street", "_take")
+    tables = [["bias", "token:street", "gram:^st"], ["bias", "full:take"]]
+    weights = [[0., 0., 0.], [0., 0.], [[0.] * 4, [1., 1., 2., -1.]]]
+    assert search.rank_slot_transfers(slots, tables, weights) == (0, [0.25] * 4, [0, 2])
+    weights[:2] = [[-1., 2., 1.], [-1., 2.]]
+    choice, scores, styles = search.rank_slot_transfers(slots, tables, weights)
+    assert choice == 3 and scores[3] == max(scores) and sum(scores) == pytest.approx(1.)
+    assert search.rank_slot_transfers(("_Stone", "_take"), tables, weights)[0] == 2
+    assert search.rank_slot_transfers(("_Stone_Street", "_give"), tables, weights)[0] == 1
+    assert search.rank_slot_transfers(("_Stone", "_give"), tables, weights)[0] == 0
+
+
+@pytest.mark.parametrize("failure", ["lexical", "duplicate", "outside", "boolean", "nonfinite", "batch", "gpu"])
+def test_slot_transfer_refuses_invalid_routes_before_generation(monkeypatch, failure):
+    import torch
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    loaded = _tiny_transfer_net(torch)
+    monkeypatch.setattr(search, "infer_paired_copy_batch", lambda *a, **kw: pytest.fail("generation started"))
+    with pytest.raises(ValueError):
+        if failure == "lexical":
+            loaded["model"].lexical[-3, 0] += 1
+        shifts = search.slot_transfer_rows(loaded, ("_anchor", "_other"))
+        if failure == "nonfinite":
+            shifts[1, 0] = float("inf")
+        if failure == "gpu":
+            loaded["cuda_inference"] = object()
+        if failure == "batch":
+            shifts = shifts[None, :]
+        positions = {"duplicate": (0, 0), "outside": (0, 2)}.get(failure, (0, 1))
+        search.infer_with_slot_transfer(loaded, "_a _b", positions=positions, shifts=shifts,
+                                        choice=True if failure == "boolean" else 3, max_new_tokens=8)

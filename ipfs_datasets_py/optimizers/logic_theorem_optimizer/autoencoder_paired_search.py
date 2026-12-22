@@ -544,6 +544,126 @@ def infer_paired_copy_batch(loaded, sources, direction, *, max_new_tokens):
     return rows
 
 
+def _slot_features(value):
+    """Lexical features of a delimited source slot in the fixed two-slot policy."""
+    shared._require(type(value) is str and 2 <= len(value) <= 4096 and value.startswith("_")
+                    and value.isascii(), "expected a bounded marked source slot")
+    text = value[1:].lower()
+    parts = text.split("_")
+    shared._require(all(t.isalnum() for t in parts), "empty or invalid source component")
+    result = {"bias": 1., "full:" + text: 1.}
+    words = {"token:" + token for token in parts}
+    words.update(("head:" + parts[0], "tail:" + parts[-1]))
+    if len(parts) > 1:
+        words.add("start:" + "_".join(parts[:2]))
+    grams = {"gram:" + padded[i:i+3] for token in parts for padded in ["^" + token + "$"]
+             for i in range(len(padded) - 2)}
+    for group in (words, grams):
+        scale = 1. / math.sqrt(len(group))
+        result.update(dict.fromkeys(group, scale))
+    return result
+
+
+def rank_slot_transfers(slots, tables, weights):
+    """Replay the two independent source gates and two four-way cost preferences on CPU.
+
+    Only lexical features affect the transfer. Style choices are suggestions for
+    two different cache contexts. They establish neither context nor acceptance.
+    """
+    import torch
+
+    check = shared._require
+    check(len(slots) == len(tables) == 2 and len(weights) == 3, "expected a two-slot selector")
+    dtype = dict(dtype=torch.float64, device="cpu")
+    scores = []
+    for slot, keys, values in zip(slots, tables, weights[:2], strict=True):
+        features = _slot_features(slot)
+        check(0 < len(keys) == len(values) <= 4096, "slot vocabulary mismatch")
+        x = torch.tensor([features.get(key, 0.) for key in keys], **dtype)
+        w = torch.tensor(values, **dtype)
+        check(w.shape == x.shape, "selector shape mismatch")
+        scores.append(x @ w)
+    logits = torch.stack(scores)
+    styles = torch.tensor(weights[2], **dtype)
+    check(styles.shape == (2, 4) and bool(torch.isfinite(styles).all())
+          and bool(torch.isfinite(logits).all()), "invalid selector logits")
+    enabled = logits.sigmoid()
+    order = torch.tensor([[False, False], [True, False], [False, True], [True, True]], device="cpu")
+    probabilities = torch.where(order, enabled, 1. - enabled).prod(dim=1)
+    return int(probabilities.argmax()), probabilities.tolist(), styles.softmax(dim=1).argmax(dim=1).tolist()
+
+
+def slot_transfer_rows(loaded, anchors):
+    """Return the two learned embedding differences relative to the unknown row."""
+    import torch
+
+    check = shared._require
+    model, vocab = loaded["model"], loaded["config"]["vocabulary"]
+    weight = model.embedding.weight.detach()
+    check(loaded.get("cuda_inference") is None and weight.device.type == "cpu" and not model.training,
+          "expected a frozen CPU inference model")
+    check(len(anchors) == len(set(anchors)) == 2 and all(t in vocab and t not in shared.SPECIAL for t in anchors),
+          "two distinct in-vocabulary anchors required")
+    ids = [vocab.index(t) for t in anchors]
+    check(all(torch.equal(model.lexical[index], model.lexical[3]) for index in ids),
+          "slot transfer would change fixed lexical coordinates")
+    return weight[ids] - weight[3]
+
+
+def infer_with_slot_transfer(loaded, text, *, positions, shifts, choice, max_new_tokens):
+    """Apply a two-bit source intervention to a single greedy CPU call.
+
+    Use the original source IDs, private copy alphabet, GRU and decoder.
+    Only the embedding lookup for the complete encoder input can change.
+    Neither incremental decoding nor another caller sees the intervention.
+    """
+    from copy import deepcopy
+
+    import torch
+
+    check = shared._require
+    net, vocab = loaded["model"], loaded["config"]["vocabulary"]
+    weight = net.embedding.weight
+    check(loaded.get("cuda_inference") is None and weight.device.type == "cpu" and not net.training,
+          "slot transfer requires CPU inference")
+    check(type(choice) is int and 0 <= choice < 4, "invalid transfer choice")
+    check(isinstance(shifts, torch.Tensor) and shifts.shape == (2, weight.shape[1])
+          and shifts.device == weight.device and shifts.dtype == weight.dtype and bool(torch.isfinite(shifts).all()),
+          "invalid slot transfer")
+    words = shared.tokenize(text)
+    check(len(positions) == 2 and all(type(p) is int and 0 <= p < len(words) for p in positions)
+          and positions[0] < positions[1], "invalid source slot positions")
+    ids = shared._source_ids(words, vocab, "encode")[0]
+    # Account for the leading direction token. Known words must keep their own embeddings.
+    indices = [p + 1 for p in positions]
+    applied = [int(ids[p] == 3 and bool(choice & (1 << j))) for j, p in enumerate(indices)]
+    if not any(applied):
+        row, = infer_paired_copy_batch(loaded, [text], "encode", max_new_tokens=max_new_tokens)
+        return row, applied
+
+    private = deepcopy(net)
+    embedding = private.embedding
+    expected = torch.tensor([ids], device="cpu")
+    delta = torch.tensor(applied, device="cpu").view(2, 1) * shifts.detach()
+
+    class SourceEmbedding(torch.nn.Module):
+        used = False
+
+        def forward(self, tokens):
+            values = embedding(tokens)
+            if tokens.shape[1] == 1:
+                return values
+            check(not self.used and torch.equal(tokens, expected), "unexpected transfer input")
+            self.used = True
+            values[0, indices] += delta
+            return values
+
+    private.embedding = SourceEmbedding()
+    row, = infer_paired_copy_batch(dict(loaded, model=private), [text], "encode", max_new_tokens=max_new_tokens)
+    check(private.embedding.used and not row["scalar_recheck"], "transfer path not observed")
+    return row, applied
+
+
 def infer_paired_copy_beam(descriptor, source, direction, *, beam_width=8,
                            max_new_tokens=96, weight_ablation=None):
     """Return independently scored learned alternatives for downstream checking."""

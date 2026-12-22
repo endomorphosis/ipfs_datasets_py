@@ -5376,3 +5376,150 @@ def test_conditional_checkpoint_restores_exact_model_and_table(tmp_path, monkeyp
     altered["weights"]["lexical"][0][0] += 1
     with pytest.raises(ValueError, match="lexical"):
         restore(altered)
+
+
+def _selector_options(folder, kind="reward"):
+    return _family_options(folder) + ["--conditional-selector", kind, "--selector-dir", str(folder / "policy")]
+
+
+@pytest.mark.parametrize("kind", ["lookup", "ce", "ce_reward", "reward"])
+def test_conditional_selector_files_are_explicit_and_scoped(tmp_path, kind, capsys):
+    assert p._paired_cli(_selector_options(tmp_path, kind) + ["files"]) == 0
+    expected = ["explicit/576/weights.json", "profile.json", "routes.json"]
+    if kind != "lookup":
+        expected.append(f"{kind}/step-96.json")
+    assert capsys.readouterr().out.splitlines() == expected
+
+
+@pytest.mark.parametrize("conflict", ["opaque", "decode", "directory", "method", "profile", "slot", "overlay"])
+def test_conditional_selector_request_refused_before_any_load(tmp_path, monkeypatch, conflict, capsys):
+    def forbidden(*a, **kw):
+        pytest.fail("read selector or donor")
+
+    monkeypatch.setattr(p.source, "_snapshot_read", forbidden)
+    opts = _selector_options(tmp_path)
+    action = ["encode", "--input", _FAMILY_SLOTS]
+    if conflict == "opaque":
+        opts[5] = "opaque"
+    if conflict == "profile":
+        opts[3] = "effect"
+        del opts[4:6]
+    if conflict == "decode":
+        action = ["decode", "--input", _FAMILY_TERM]
+    if conflict == "directory":
+        del opts[-2:]
+    if conflict == "method":
+        del opts[-4:-2]
+    if conflict == "slot":
+        action[-1] = _FAMILY_SLOTS.replace("_The_clerk", "_")
+    if conflict == "overlay":
+        opts += ["--overlay", "other", "--overlay-sha256", "f" * 64]
+    with pytest.raises(SystemExit) as refused:
+        p._paired_cli(opts + action)
+    assert refused.value.code == 2 and "conditional" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("item", ["profile.json", "routes.json", "reward/step-96.json"])
+def test_conditional_selector_refuses_same_length_substitutions(tmp_path, monkeypatch, item):
+    paths = p._conditional_selector_files("reward")
+    names = []
+    original = p.source._snapshot_read
+
+    def observed(directory, name, pin):
+        names.append(name)
+        assert pin == paths[name]
+        if name != item:
+            return b"{}"
+        return original(directory, name, pin)
+
+    monkeypatch.setattr(p.source, "_snapshot_read", observed)
+    path = tmp_path / item
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b" " * paths[item]["bytes"])
+    with pytest.raises(ValueError, match="SHA256"):
+        p._load_conditional_selector(tmp_path, "reward", {})
+    assert names[-1] == item
+
+
+def test_conditional_selector_replays_the_pinned_action_and_reverses_without_it(tmp_path, monkeypatch, capsys):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    anchors = ["_This_section", "_apply"]
+    donor = paired._from_vocabulary(torch, [*pointer.SPECIAL, *anchors], dict(
+        initial_seed=1729, hidden_size=32, embedding_dim=32, copy_dropout=0.2,
+        alignment_objective={"alignment_weight": 0.1, "coverage_weight": 0.05}))
+    donor["model"].eval()
+    monkeypatch.setattr(p, "_load_conditional", lambda directory, arm: donor)
+    saved = paired.fb._identity(donor["model"])
+    root = tmp_path / "policy"
+    (root / "reward").mkdir(parents=True)
+    shifts = search.slot_transfer_rows(donor, anchors)
+    profile = dict(version="role-action-comparison/v1", config=dict(
+        schema="IPFSLogic-program-gates/v1", anchors=anchors, positions=[2, 5], model="explicit",
+        steps=96, ceiling_tokens=64, admitted=False, gold=False, choices=["unchanged", "actor", "verb", "both"]),
+        categorical_shape=[1, 1, 2, 4], contexts=["cold", "warm"],
+        names=["reuse", "inline", "qualified_reuse", "qualified_inline"], tables=[["bias"], ["bias"]],
+        keys=[["_The_clerk"], []], tensors=dict(identity=saved,
+            donor=p._CONDITIONAL_CHECKPOINTS["explicit"]["sha256"], transfer=p.sha(p.wire(shifts.tolist()))))
+
+    def write(name, obj):
+        raw = p.wire(obj)
+        (root / name).write_bytes(raw)
+        monkeypatch.setitem(p._CONDITIONAL_SELECTOR_PINS, name, dict(bytes=len(raw), sha256=p.sha(raw)))
+
+    write("routes.json", shifts.tolist())
+    write("profile.json", profile)
+    state = dict(version=profile["version"], steps=96, optimizer_updates=96, kind="reward",
+                 config=p.sha(p.wire(profile)), weights=[[-1.], [1.], [[0., 1., 0., 0.], [1., 0., 0., 0.]]])
+    write("reward/step-96.json", state)
+    seen = []
+    original = search.infer_paired_copy_batch
+
+    def respond(model, texts, direction, *, max_new_tokens):
+        seen.append((model["model"] is donor["model"], texts, direction))
+        assert max_new_tokens == 64
+        reply = original(model, texts, direction, max_new_tokens=1)[0]
+        value = _FAMILY_TERM if direction == "encode" else _FAMILY_SLOTS
+        return [dict(reply, ended=True, tokens=value.split(), status="generated")]
+
+    monkeypatch.setattr(search, "infer_paired_copy_batch", respond)
+    for kind, choice in (("lookup", 1), ("reward", 2)):
+        seen.clear()
+        assert p._paired_cli(_selector_options(tmp_path, kind) + ["roundtrip", "--input", _FAMILY_SLOTS]) == 0
+        output = p.json.loads(capsys.readouterr().out)
+        assert output["slots_exact"] and not output["source_checked"] and not output["proof_authority"]
+        assert output["selector"]["choice"] == choice
+        assert output["selector"]["applied"] == [int(choice == 1), int(choice == 2)]
+        assert output["selector"]["style_hints"] == (None if kind == "lookup" else dict(cold="inline", warm="reuse"))
+        assert seen == [(False, [_FAMILY_SLOTS], "encode"), (True, [_FAMILY_TERM], "decode")]
+        assert saved == paired.fb._identity(donor["model"])
+    for change in [dict(config="a"*64), dict(kind="ce"), dict(steps=95), dict(optimizer_updates=0)]:
+        write("reward/step-96.json", dict(state, **change))
+        with pytest.raises(ValueError, match="selector"):
+            p._load_conditional_selector(root, "reward", donor)
+    write("reward/step-96.json", state)
+    write("routes.json", (-shifts).tolist())
+    with pytest.raises(ValueError, match="transfer"):
+        p._load_conditional_selector(root, "reward", donor)
+
+
+def test_conditional_inference_bridges_only_the_scalar_gradient_compatibility_change():
+    before = "98f9ab07540f6a4afa6fbec3121c44ede00a627b739852881893255bc7fd9185"
+    after = "7be63c8613208d51bfdea2edf6f23d649e7b66574d6ebfef7d7542a6374235df"
+    cfg = dict(architecture="paired", implementation=dict(backend_sha256="a"*64, native_kernel_sha256=after))
+    original = deepcopy(cfg)
+    original["implementation"]["native_kernel_sha256"] = before
+    released = deepcopy(original)
+    assert p._conditional_configuration_matches(cfg, original)
+    assert released == original and original != cfg
+    assert p._conditional_configuration_matches(cfg, deepcopy(cfg))
+    assert not p._conditional_configuration_matches(original, cfg)
+    assert not p._conditional_configuration_matches(cfg, dict(original, architecture="other"))
+    for key in ("backend_sha256", "native_kernel_sha256"):
+        for side in ("current", "archived"):
+            current, archived = deepcopy(cfg), deepcopy(original)
+            target = current if side == "current" else archived
+            target["implementation"][key] = "c"*64
+            assert not p._conditional_configuration_matches(current, archived)

@@ -1,5 +1,22 @@
 # Current handoff
 
+## LIR-22 and LIR-23 · Replay the conditional selectors
+
+Use the [paired CLI and two pinned model roots](guides/uscode_source_coordinates.md#try-the-checked-feedback-selector-offline)
+to compare phrase lookup, supervised selection, supervised selection with
+reward and reward alone. Decode receives only the generated term. A
+successful wording round trip still requires the independent Lean
+`family-check` and an appropriate review before any claim about the law.
+
+The [archive replay](TRAINING_HISTORY.md#replaying-the-released-conditional-selectors)
+matched 31,468 trajectories. A two-argument gradient call also failed
+in 38 tests on the unchanged predecessor. The restored scalar interface
+and explicit device path have separate checks. The local CPU suite passed
+934 cases. Five CUDA tests and six installed class-evaluation cases are
+outside that count. Next, compare first-choice and bounded alternative
+programs on new source groups. Count all attempts, unsupported rows and
+regressions against the deterministic Lean baseline.
+
 ### 2026-12-22 Held-out source scope and retained evidence
 
 Evaluation and training splits now group legacy named span keys by a

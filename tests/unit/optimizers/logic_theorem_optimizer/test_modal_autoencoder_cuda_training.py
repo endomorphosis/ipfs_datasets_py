@@ -305,3 +305,29 @@ def test_nonfinite_packed_loss_leaves_resident_parameters_and_step_unchanged(mon
 
     next_report, _ = _packed_update(model, samples)
     assert next_report["applied"] and next_report["optimizer_step"] == 2
+
+
+@pytest.mark.parametrize("with_gradient", [True, False])
+def test_gradient_norm_scalar_and_device_contracts(with_gradient, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import modal_autoencoder_cuda as kernel
+
+    a = torch.nn.Parameter(torch.zeros(2, dtype=torch.float64))
+    b = torch.nn.Parameter(torch.zeros(1))
+    unused = torch.nn.Parameter(torch.ones(1))
+    if with_gradient:
+        a.grad = torch.tensor([-3., 0.], dtype=a.dtype)
+        b.grad = torch.tensor([4.])
+    params = [a, unused, b]
+    expected = 5. if with_gradient else 0.
+    with monkeypatch.context() as check:
+        def forbid(*args, **kwargs):
+            pytest.fail("resident metrics must avoid scalar readback")
+
+        check.setattr(torch.Tensor, "item", forbid)
+        check.setattr(torch.Tensor, "cpu", forbid)
+        resident = kernel._gradient_norm(torch, params, device=a.device)
+    assert resident.device == a.device and resident.dtype == torch.float32
+    assert resident.ndim == 0 and not resident.requires_grad and resident.item() == expected
+    scalar = kernel._gradient_norm(torch, params)
+    assert type(scalar) is float and scalar == expected
+    assert unused.grad is None

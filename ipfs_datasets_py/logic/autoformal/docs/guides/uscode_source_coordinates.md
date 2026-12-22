@@ -1129,6 +1129,41 @@ recover the slots. Only the explicit arm generates the complete reading
 list that Lean accepts. The [recorded comparison](../TRAINING_HISTORY.md#giving-two-phrases-distinct-model-inputs)
 includes cases where both arms fail that check.
 
+### Try the checked-feedback selector offline
+
+The preceding command still defaults to the frozen model. For the
+experimental selector, keep that same `MODEL` and set `POLICY` to the
+separate [policy release](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c0c7d8dead5a8ae15d02a877d1d1800295abb6db/releases/20261222-ipfslogic-checked-conditional-53ee70bc).
+The input below comes from the fictional evaluation panel.
+
+```bash
+policy=(--conditional-selector reward --selector-dir "$POLICY")
+"${decoder[@]}" "${policy[@]}" files
+slots='_ bare _Section_19 shall not _apply_for_the_waiver comma if _the_permit_lapses_in_Fir_Ward'
+"${decoder[@]}" "${policy[@]}" roundtrip --input "$slots" |
+  jq '{selector, value, slots_exact, source_checked}'
+```
+
+The first listed file belongs under `MODEL`. The remaining paths are
+relative to `POLICY`. The CLI verifies each file against its own pinned
+size and hash. The `lookup` baseline uses only the profile and transfer
+rows. The `ce`, `ce_reward` and `reward` options also read the corresponding
+step 96 file. Inference ignores its optimizer state.
+
+The selector works only on the explicit CPU arm for `encode` or
+`roundtrip`. Choices 0, 1, 2 and 3 request no change, a subject adjustment,
+an action adjustment, or both. The two entries of `applied` record the
+actual changes. Known vocabulary items always keep their input vectors.
+The copy alphabet still contains the original words. For the reverse
+direction omit both selector options. No original sentence or stored
+choice is available to the reverse model.
+
+The two style hints are predictions for separate cache states. They
+neither open the proof cache nor verify a proof. Send the returned fields
+to `family-check` as above and retain refusals. The
+[archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/6ebebd8d7902818b3cdd28a4075beb211ef5749b/releases/20261222-ipfslogic-checked-conditional-53ee70bc)
+includes all reported wordings, predictions, proof sources and controls.
+
 ## Price checked proof and clause variants together
 
 Use `family-prices` in `Tools/InspectModal.lean` for controlled fictional

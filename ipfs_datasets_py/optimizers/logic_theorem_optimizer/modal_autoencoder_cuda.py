@@ -1306,7 +1306,13 @@ def _loss_chunk(
     return total, losses, kernel_count
 
 
-def _gradient_norm(torch: Any, parameters: Sequence[Any], *, device: Any) -> Any:
+def _gradient_norm(torch: Any, parameters: Sequence[Any], *, device: Any = None) -> Any:
+    """Return a host float for scalar callers or a resident metric for packed updates.
+
+    The packed trainer passes its device and combines both norms with the
+    other metrics before its single readback. Paired and projection trainers
+    use the original two-argument float API, including for empty gradients.
+    """
     with torch.no_grad():
         squares = [
             parameter.grad.float().square().sum()
@@ -1314,8 +1320,9 @@ def _gradient_norm(torch: Any, parameters: Sequence[Any], *, device: Any) -> Any
             if parameter.grad is not None
         ]
         if not squares:
-            return torch.zeros((), dtype=torch.float32, device=device)
-        return torch.sqrt(torch.stack(squares).sum())
+            return 0.0 if device is None else torch.zeros((), dtype=torch.float32, device=device)
+        norm = torch.sqrt(torch.stack(squares).sum())
+        return float(norm.cpu().item()) if device is None else norm
 
 
 def _scatter_blocks(
