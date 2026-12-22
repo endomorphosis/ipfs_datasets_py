@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterable, Iterator
 from concurrent.futures import Future
+from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import inspect
@@ -942,7 +943,8 @@ def validate_reviewed_source_span_consumer_binding_v3(binding, rows, *, split_ma
 
 
 def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_manifest,
-        admission_inputs, exposure_records, _admission_version, bound_component_inputs=None, _opening_reuse=None):
+        admission_inputs, exposure_records, _admission_version, bound_component_inputs=None,
+        _opening_reuse=None, _retained_source_history_files=None):
     """Replay admission at the binding’s assessment time or later."""
     from ipfs_datasets_py.logic.autoformal import legal_graph_review
 
@@ -956,16 +958,26 @@ def _validate_reviewed_source_span_consumer_binding(binding, rows, *, split_mani
     for guard, value, label in zip(binding._guards, inputs, ("rows", "split manifest", "exposure")):
         _check(guard, value, label)
     _check(binding._implementation_guard, _reviewed_implementation(), "reviewed implementation")
-    fresh = _prepare_reviewed_source_span_consumer_binding(rows,
-        expected_rows_sha256=binding._guards[0].sha256, split_manifest=split_manifest,
-        expected_split_manifest_sha256=binding._guards[1].sha256, admission_inputs=admission_inputs,
-        expected_admission_inputs_sha256=reviewed_admission_inputs_sha256(admission_inputs),
-        exposure_records=exposure_records, expected_exposure_sha256=binding._guards[2].sha256,
-        operation=binding._operation, target_codec=binding._target_codec,
-        allow_fictional_fixture=binding._allow_fictional_fixture,
-        allow_heldout_evaluation=binding._allow_heldout_evaluation,
-        heldout_evaluation_purpose=binding._heldout_evaluation_purpose, _admission_version=_admission_version,
-        bound_component_inputs=bound_component_inputs, _opening_reuse=_opening_reuse)
+    history_scope = nullcontext()
+    if _retained_source_history_files is not None:
+        from ...logic.autoformal.legal_parent_parquet_pages import _using_retained_history
+
+        # The physical handoff owner authenticates this snapshot. Scope it
+        # to admission replay, so a dispatched callback cannot observe it.
+        _require(_admission_version == "v3" and bound_component_inputs is not None,
+                 "retained source history requires source-bound V3 replay")
+        history_scope = _using_retained_history(_retained_source_history_files)
+    with history_scope:
+        fresh = _prepare_reviewed_source_span_consumer_binding(rows,
+            expected_rows_sha256=binding._guards[0].sha256, split_manifest=split_manifest,
+            expected_split_manifest_sha256=binding._guards[1].sha256, admission_inputs=admission_inputs,
+            expected_admission_inputs_sha256=reviewed_admission_inputs_sha256(admission_inputs),
+            exposure_records=exposure_records, expected_exposure_sha256=binding._guards[2].sha256,
+            operation=binding._operation, target_codec=binding._target_codec,
+            allow_fictional_fixture=binding._allow_fictional_fixture,
+            allow_heldout_evaluation=binding._allow_heldout_evaluation,
+            heldout_evaluation_purpose=binding._heldout_evaluation_purpose, _admission_version=_admission_version,
+            bound_component_inputs=bound_component_inputs, _opening_reuse=_opening_reuse)
     receipt = fresh.receipt()
     identity_changed = receipt["admission_identity_sha256"] != binding._admission_identity_guard.sha256
     if identity_changed or fresh._signed_reviews_sha256 != binding._signed_reviews_sha256:
@@ -1003,15 +1015,17 @@ def consume_reviewed_source_span_binding_v3(binding, rows, *, split_manifest, ad
 
 def _consume_reviewed_source_span_binding(binding, rows, *, _admission_version,
         split_manifest, admission_inputs, exposure_records, consumer, bound_component_inputs,
-        _observe_assessment=None, _opening_reuse=None):
+        _observe_assessment=None, _opening_reuse=None, _retained_source_history_files=None):
     """Fence synchronous dispatch. The caller owns any work it schedules elsewhere."""
-    opening_options = {} if _opening_reuse is None else {"_opening_reuse": _opening_reuse}
+    replay_options = {} if _opening_reuse is None else {"_opening_reuse": _opening_reuse}
+    if _retained_source_history_files is not None:
+        replay_options["_retained_source_history_files"] = _retained_source_history_files
 
     def replay():
         receipt, assessed_at = _validate_reviewed_source_span_consumer_binding(
             binding, rows, _admission_version=_admission_version, split_manifest=split_manifest,
             admission_inputs=admission_inputs, exposure_records=exposure_records,
-            bound_component_inputs=bound_component_inputs, **opening_options)
+            bound_component_inputs=bound_component_inputs, **replay_options)
         if _observe_assessment is not None:
             # Composed operations retain the authenticated snapshot time even
             # if dispatch or closeout subsequently raises.

@@ -17,6 +17,8 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
 from typing import Any, Final
 
@@ -144,6 +146,25 @@ def _reference_text_alias(
         if comparison_key is None or comparison_key(primary) != comparison_key(alternative):
             raise LegalIRExternalBenchmarkError(f"conflicting benchmark reference fields {name} and {alias}")
     return primary or alternative
+
+
+def _decompiler_reading_key(value: str, *, ignore_prose_case: bool = False) -> str:
+    """Normalize surrounding prose while retaining complete quoted literals."""
+    def prose_key(part: str) -> str:
+        normalized = unicodedata.normalize("NFC", part)
+        return normalized.lower() if ignore_prose_case else normalized
+
+    if not any(mark in value for mark in ('"', "'", "“", "‘")):
+        return prose_key(value)
+
+    from ...logic.legal_ir.canonical_source_guards import _quoted_mask
+
+    mask = _quoted_mask(value, include_unclosed=False)
+    parts = []
+    for quoted, span in groupby(zip(value, mask, strict=True), key=itemgetter(1)):
+        part = "".join(character for character, _ in span)
+        parts.append(part if quoted else prose_key(part))
+    return "".join(parts)
 
 
 def _reference_spans_agree(span: Any, source_span: Any) -> bool:
@@ -367,7 +388,7 @@ class DecompilerExpectation:
     def from_mapping(cls, value: Mapping[str, Any]) -> "DecompilerExpectation":
         return cls(
             expected_reading=_reference_text_alias(
-                value, "expected_reading", "text", comparison_key=lambda text: unicodedata.normalize("NFC", text),
+                value, "expected_reading", "text", comparison_key=_decompiler_reading_key,
             ),
             required_terms=_strings(value.get("required_terms")),
             forbidden_terms=_strings(value.get("forbidden_terms")),
@@ -1376,18 +1397,22 @@ def _decompiler_score(
     # Null and empty text are legacy absence markers. Preserve malformed values
     # as conflicts with supplied text, including falsy non-text values.
     outputs = {
-        term_key(output.strip()) if isinstance(output, str) else None
+        _decompiler_reading_key(output.strip(), ignore_prose_case=True) if isinstance(output, str) else None
         for field in ("decompiled_text", "decompiler_output", "round_trip_text")
         if (output := prediction.get(field)) is not None
         and (not isinstance(output, str) or output != "")
     }
     output_conflict = len(outputs) > 1
     text = (next(iter(outputs)) or "") if len(outputs) == 1 else ""
-    same_reading = bool(text) and text == term_key(expected.expected_reading.strip())
+    same_reading = bool(text) and text == _decompiler_reading_key(
+        expected.expected_reading.strip(), ignore_prose_case=True,
+    )
+    # Term rules retain their established case-insensitive lexical checks.
+    term_text = term_key(text)
     missing_terms = tuple(term for term in expected.required_terms if not (
-        contains_term(term, text) or (same_reading and term_key(term) in text)
+        contains_term(term, term_text) or (same_reading and term_key(term) in term_text)
     ))
-    forbidden_hits = tuple(term for term in expected.forbidden_terms if contains_term(term, text))
+    forbidden_hits = tuple(term for term in expected.forbidden_terms if contains_term(term, term_text))
     reading_matches = None
     if not expected.required_terms and not expected.forbidden_terms:
         reading_matches = same_reading

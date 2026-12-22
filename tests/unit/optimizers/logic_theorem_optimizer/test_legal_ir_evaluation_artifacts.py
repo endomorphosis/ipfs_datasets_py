@@ -8934,8 +8934,10 @@ def reviewed_llama_context_replay_adapter():
             del receipt["context_budget_profile"]
             receipt.update(schema="reviewed-decoder-context-generation-input-receipt/v1",
                            profile="rich-TRAIN-reviewed-decoder-generation-inputs/v1", max_context_tokens=4096)
-            for index, row in enumerate(receipt["row_commitments"]):
-                row["context_tokens_including_bos_eos"] = 3000 + 100 * index
+            counts = {}
+            for row in receipt["row_commitments"]:
+                row["context_tokens_including_bos_eos"] = counts.setdefault(
+                    row["context_sha256"], 3000 + 100 * len(counts))
         return _recommit_profiled_retention(artifact, offered)
 
     return llama_wire
@@ -9099,6 +9101,32 @@ def test_reviewed_cuda_context_comparison_refuses_unmatched_saved_arms(
                         lambda *_: pytest.fail("incompatible CUDA context arms reached scoring"))
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
         _compare_saved_cuda_context(panels, source_wire, rich_wire)
+
+
+@pytest.mark.parametrize("treatment", ("full", "compact"))
+def test_reviewed_context_comparison_refuses_conflicting_token_counts(
+        reviewed_cuda_context_replay_panels, treatment, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    panels = reviewed_cuda_context_replay_panels
+    source_wire, rich_wire = _saved_cuda_context_wires(panels, "pristine")
+    compact_wire, commitment, _, _ = _cuda_saved_retention_wire(panels.compact, "pristine")
+    commitment["cuda_rich_context"] = True
+    selected = rich_wire if treatment == "full" else compact_wire
+    receipt = selected["metadata"]["source_generation_observation"]["last_call"]["input_receipt"]
+    first, second, *_ = receipt["row_commitments"]
+    assert first["context_sha256"] == second["context_sha256"]
+    count = first["context_tokens_including_bos_eos"]
+    assert second["context_tokens_including_bos_eos"] == count
+    second["context_tokens_including_bos_eos"] = 3 if count != 3 else 4
+    assert second["context_tokens_including_bos_eos"] <= receipt["max_context_tokens"]
+    compact = _recommit_profiled_retention(panels.compact, compact_wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("conflicting token counts reached scoring"))
+
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="conflicting saved token counts"):
+        _compare_saved_cuda_context(panels, source_wire, rich_wire, compact_context=compact,
+                                    expected_compact_context_sha256=_producer_digest(compact.to_dict()))
 
 
 @pytest.mark.parametrize(("damage", "diagnostic"), (

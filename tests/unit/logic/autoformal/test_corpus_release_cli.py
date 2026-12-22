@@ -5537,6 +5537,74 @@ def test_reviewed_training_handoff_refuses_changed_signed_source_history(
     assert all(not Path(name).exists() for name in original)
 
 
+@pytest.mark.parametrize("selection", ["current", "wrong-body", "after-callback", "without-replay"])
+def test_detached_physical_heldout_evaluation_keeps_signed_history_out_of_callback(
+        detached_signed_history_handoffs, selection):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as fixtures
+
+    cases, original, tables = detached_signed_history_handoffs
+    prepare, handoff = cases["heldout_evaluation"]
+    inputs = prepare.keywords
+    rows = inputs["evaluation_rows"]
+    options = fixtures._producer_bridge_options((inputs["evaluation_binding"], rows, inputs, None))
+    options.update(allow_heldout_evaluation=True, bound_component_inputs=inputs["bound_component_inputs"])
+    raw = canonical_dag_json_bytes(handoff)
+    history = original.copy()
+    path, body = next(iter(history.items()))
+    changed = bytes([body[0] ^ 1]) + body[1:]
+    if selection == "wrong-body":
+        history[path] = changed
+    physical = {name: inputs[name] for name in (
+        "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
+        "expected_bound_component_inputs_sha256",
+    )}
+    physical.update(request_raw=prepare.args[0], handoff_raw=raw,
+        expected_handoff_sha256=hashlib.sha256(raw).hexdigest(), retained_source_history_files=history)
+    if selection != "without-replay":
+        physical.update(replay_retained_artifacts=True, retained_paired_cache_files=tables)
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        assert legal_parent_parquet_pages._retained_history.get() is None
+        if selection == "after-callback":
+            history[path] = changed
+        return [{"id": row["id"], "outcome": "complete", "candidate": deepcopy(row["canonical_ir"])}
+                for row in rows]
+
+    def evaluate():
+        return evaluation.evaluate_reviewed_source_span_producer_artifact(
+            **options, physical_corpus_inputs=physical, producer=producer)
+
+    if selection != "current":
+        error = {
+            "wrong-body": "retained source-history bytes differ",
+            "after-callback": "physical corpus handoff inputs changed during producer evaluation",
+            "without-replay": "retained source-history files require explicit source-bound V4 retained replay",
+        }[selection]
+        with pytest.raises(evaluation.InvalidEvaluationArtifactError, match=error):
+            evaluate()
+        assert len(calls) == (1 if selection == "after-callback" else 0)
+        assert legal_parent_parquet_pages._retained_history.get() is None
+        return
+
+    artifact = evaluate().to_dict()
+    assert calls == [tuple({"id": row["id"], "source_text": row["source_text"],
+                            "context": {"permitted": [], "retrieved": []}} for row in rows)]
+    payload = artifact["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    assert payload["configuration"]["physical_corpus_handoff"] == {
+        "sha256": physical["expected_handoff_sha256"], "receipt": handoff,
+    }
+    assert artifact["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
+    assert payload["corpus_admitted"] is payload["native_proof_verified"] is False
+    assert legal_parent_parquet_pages._retained_history.get() is None
+    assert all(not Path(name).exists() for name in original)
+
+
 def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(
         tmp_path, physical_bound_heldout_evaluation, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source

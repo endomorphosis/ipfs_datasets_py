@@ -1,5 +1,24 @@
 # Current handoff
 
+### Score detached held-out rows against the signed physical handoff
+
+The reviewed evaluator accepts the explicit V4 retained history selection after its exact paths and bytes match the signed source descriptors. Admission and physical receipt replay use the same authenticated snapshot before and after the call. The producer and policy callbacks run outside the history scope. A changed late selection prevents an evaluation artifact from being accepted. The results cover fictional source-only callbacks, independent of a managed decoder run.
+
+### Preserve quoted literals in external decompiler benchmark evidence
+
+The exact-reading check and both reported and authored reading aliases preserve case and codepoints inside complete quoted literals. Surrounding prose retains the existing canonical Unicode and case rules, and lexical required and forbidden terms keep their existing scoring. A changed quoted code withholds measured acceptance while all enrolled packets stay in the denominator. Five fictional regression controls reproduced the prior failure. All 496 local benchmark tests and 219 in-process promotion checks passed.
+
+### Keep matched decoder context token observations consistent
+
+Review replay verifies that each occurrence of the same standalone context
+wire in a producer receipt has the same token count under that receipt's
+tokenizer. A conflicting count refuses the matched comparison before
+semantic scoring. The full and compact TRAIN treatments share this check.
+The saved Qwen fixture still reports 17,481 context tokens across its
+three rows. A conflicting count that previously changed the reported
+total to 17,480 now refuses. These checks exercise saved evidence and
+structural fixtures.
+
 ## Reviewed paired deadlines through the Lean calendar build
 
 `build_reviewed_paired_deadline_legal` replays the source and occurrence

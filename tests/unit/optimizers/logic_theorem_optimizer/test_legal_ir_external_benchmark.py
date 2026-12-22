@@ -1117,6 +1117,58 @@ def test_external_benchmark_accepts_matching_normalized_decompiler_aliases():
     assert report.packet_results[0].scores["decompiler_expectations"] == 1.0
 
 
+@pytest.mark.parametrize(("reported_literal", "alias_only", "block"), [
+    pytest.param("“É-17”", False, None, id="same-literal"),
+    pytest.param("“É-17”", True, None, id="same-literal-in-alias"),
+    pytest.param("“é-17”", False, "decompiler_expected_reading_mismatch", id="case-changed"),
+    pytest.param("“E\u0301-17”", False, "decompiler_expected_reading_mismatch", id="codepoints-changed"),
+    pytest.param("“é-17”", True, "conflicting_decompiler_output", id="case-changed-in-alias"),
+    pytest.param("“E\u0301-17”", True, "conflicting_decompiler_output", id="codepoints-changed-in-alias"),
+])
+def test_external_benchmark_preserves_quoted_reading_literals(reported_literal, alias_only, block):
+    packet, control = _packets()
+    expected = replace(
+        packet.decompiler_expectations,
+        expected_reading="L’agent doit inscrire le code “É-17” après l’avis.",
+        required_terms=(),
+        forbidden_terms=(),
+    )
+    packet = replace(packet, decompiler_expectations=expected)
+    prediction = _prediction(packet)
+    # Keep legacy case and canonical Unicode matching in the surrounding prose.
+    output = f"L’AGENT DOIT INSCRIRE LE CODE {reported_literal} APRE\u0300S L’AVIS."
+    prediction["decompiler_output" if alias_only else "decompiled_text"] = output
+
+    report = evaluate_external_legal_expert_benchmark(
+        [packet, control], [prediction, _prediction(control)]
+    )
+    selected, retained = report.packet_results
+    assert selected.accepted is (block is None)
+    assert selected.block_reasons == (() if block is None else (block,))
+    assert retained.accepted
+    assert report.to_dict()["measured_validity"]["consistent_accepted_measured_packet_count"] == (
+        2 if block is None else 1
+    )
+
+
+@pytest.mark.parametrize(("legacy_code", "conflict"), [
+    pytest.param('"É-17"', False, id="same-quoted-code"),
+    pytest.param('"E\u0301-17"', True, id="different-quoted-codepoints"),
+])
+def test_external_benchmark_reconciles_reference_reading_without_rewriting_literal(legacy_code, conflict):
+    packet = _packets()[0]
+    record = packet.to_dict(include_digest=False)
+    expectation = record["decompiler_expectations"]
+    expectation["expected_reading"] = 'Après avis, inscrire le code "É-17".'
+    expectation["text"] = f'Apre\u0300s avis, inscrire le code {legacy_code}.'
+    if conflict:
+        with pytest.raises(LegalIRExternalBenchmarkError, match="expected_reading and text"):
+            ExternalLegalExpertBenchmarkPacket.from_mapping(record)
+    else:
+        loaded = ExternalLegalExpertBenchmarkPacket.from_mapping(record)
+        assert loaded.decompiler_expectations.expected_reading == expectation["expected_reading"]
+
+
 def test_empty_external_population_has_no_acceptance() -> None:
     report = evaluate_external_legal_expert_benchmark([], [])
     assert report.external_validity_score == 0.0
