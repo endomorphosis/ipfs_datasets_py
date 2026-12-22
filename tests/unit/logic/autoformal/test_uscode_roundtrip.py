@@ -1,11 +1,84 @@
 from collections import Counter
 from copy import deepcopy
+from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 
 from ipfs_datasets_py.logic.autoformal import uscode_roundtrip as p
 from ipfs_datasets_py.logic.autoformal import legal_source_family_lake as lake
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as pointer
+
+
+def test_weak_cohort_uses_pinned_route_denominator_during_manifest_replacement(tmp_path, monkeypatch):
+    source = p.source
+    name = "usc10.xml"
+    monkeypatch.setattr(source, "member_names", lambda: (name,))
+    raw = (
+        f'<uscDoc xmlns="{source.NS[1:-1]}"><meta><docNumber>10</docNumber>'
+        '<docPublicationName>Online@119-102</docPublicationName></meta>'
+        '<main><section><content>The agency shall retain records.</content></section></main></uscDoc>'
+    )
+    archive = tmp_path / "source.zip"
+    with ZipFile(archive, "w") as stream:
+        stream.writestr(name, raw)
+    inventory, crosswalk, routes = (tmp_path / path for path in ("source", "crosswalk", "routes"))
+    inspected = source.ingest(
+        archive, expected_sha256=p.file_sha(archive), release="119-102", out=inventory,
+    )
+    inventory_sha256 = p.file_sha(inventory / "manifest.json")
+    ctx, = source.contexts(inventory, inspected["members"][0])
+    crosswalk.mkdir()
+    parents = crosswalk / "parents.jsonl"
+    parents.write_bytes(b"")
+    link = crosswalk / (name + ".jsonl")
+    link.write_bytes(p.wire({
+        "block": ctx.row["block"], "sha256": ctx.row["sha256"], "result": "unlinked",
+    }))
+    partitions = SimpleNamespace(verification_summary=dict)
+    crosswalk_manifest = crosswalk / "manifest.json"
+    crosswalk_manifest.write_bytes(p.wire({
+        "schema": "legal-uslm-physical-crosswalk/v1",
+        "inventory_sha256": inventory_sha256,
+        "parents_sha256": p.file_sha(parents),
+        "members": [{"member": name, "sha256": p.file_sha(link)}],
+        "splits": partitions.verification_summary(),
+        "meaning_links_established": False, "statutory_training_qualified": False,
+        **source._AUTHORITY,
+    }))
+    crosswalk_sha256 = p.file_sha(crosswalk_manifest)
+    report = source.route_blocks(
+        inventory, crosswalk, inventory_sha256=inventory_sha256,
+        crosswalk_sha256=crosswalk_sha256, out=routes,
+    )
+    assert report["counts"]["candidates"] == 1
+    manifest = routes / "manifest.json"
+    routes_sha256 = p.file_sha(manifest)
+    next_manifest = routes / "next-manifest.json"
+    next_manifest.write_bytes(p.wire({**report, "counts": {**report["counts"], "candidates": 2}}))
+    join = source.joined_contexts
+
+    def replace_after_join(*args):
+        yield from join(*args)
+        next_manifest.replace(manifest)
+
+    monkeypatch.setattr(source, "joined_contexts", replace_after_join)
+    cohort = p.prepare_cohort(
+        inventory, crosswalk, routes, inventory_sha256=inventory_sha256,
+        crosswalk_sha256=crosswalk_sha256, routes_sha256=routes_sha256,
+        partitions=partitions, out=tmp_path / "cohort",
+    )
+    assert cohort["counts"]["nonblank_units"] == 1
+    assert cohort["routes_sha256"] == routes_sha256 != p.file_sha(manifest)
+    assert cohort["legal_gold"] is False
+    refused = tmp_path / "unmatched-cohort"
+    with pytest.raises(ValueError, match="route manifest mismatch"):
+        p.prepare_cohort(
+            inventory, crosswalk, routes, inventory_sha256=inventory_sha256,
+            crosswalk_sha256=crosswalk_sha256, routes_sha256=routes_sha256,
+            partitions=partitions, out=refused,
+        )
+    assert not refused.exists()
 
 
 @pytest.mark.parametrize("words",[

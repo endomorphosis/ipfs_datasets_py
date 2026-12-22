@@ -266,6 +266,7 @@ def prepare_cohort(directory, crosswalk, routes, *, inventory_sha256, crosswalk_
     require(partitions.verification_summary() == links["splits"], "split source identity changed")
     counts, pool, membership = Counter(), [], {}
     pins = dict(inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256, routes_sha256=routes_sha256)
+    expected_candidates = source.open_routes(routes, **pins)["counts"]["candidates"]
     out.mkdir(parents=True, exist_ok=False)
     with (out/"proposals.jsonl").open("xb") as proposals:
         for ctx, link, record in source.routed_contexts(directory, crosswalk, routes, **pins):
@@ -300,8 +301,7 @@ def prepare_cohort(directory, crosswalk, routes, *, inventory_sha256, crosswalk_
                        "fingerprint": fp, **pair}
                 pool.append(row)
                 proposals.write(wire(row))
-    require(counts["nonblank_units"] == json.loads((routes/"manifest.json").read_bytes())["counts"]["candidates"],
-            "source denominator changed")
+    require(counts["nonblank_units"] == expected_candidates, "source denominator changed")
     selected = list(_cohort(pool, membership, counts))
     files = {}
     for split, operation in _OPERATIONS.items():

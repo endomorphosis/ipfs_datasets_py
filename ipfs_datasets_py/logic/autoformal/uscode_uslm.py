@@ -805,11 +805,8 @@ def route_blocks(directory: Path, crosswalk: Path, *, inventory_sha256: str, cro
     return report
 
 
-def routed_contexts(directory: Path, crosswalk: Path, routes: Path, *,
-                    inventory_sha256: str, crosswalk_sha256: str, routes_sha256: str):
-    inventory = open_inventory(directory, manifest_sha256=inventory_sha256)
-    links = open_crosswalk(crosswalk, inventory_sha256=inventory_sha256,
-                           crosswalk_sha256=crosswalk_sha256)
+def open_routes(routes: Path, *, inventory_sha256: str, crosswalk_sha256: str, routes_sha256: str):
+    """Verify the selected route manifest before consuming its metadata."""
     raw = (routes/"manifest.json").read_bytes()
     require(sha(raw) == routes_sha256, "route manifest mismatch")
     report = json.loads(raw)
@@ -817,6 +814,16 @@ def routed_contexts(directory: Path, crosswalk: Path, routes: Path, *,
             and report["inventory_sha256"] == inventory_sha256
             and report["crosswalk_sha256"] == crosswalk_sha256
             and all(report[k] is False for k in _AUTHORITY), "incompatible route identity")
+    return report
+
+
+def routed_contexts(directory: Path, crosswalk: Path, routes: Path, *,
+                    inventory_sha256: str, crosswalk_sha256: str, routes_sha256: str):
+    inventory = open_inventory(directory, manifest_sha256=inventory_sha256)
+    links = open_crosswalk(crosswalk, inventory_sha256=inventory_sha256,
+                           crosswalk_sha256=crosswalk_sha256)
+    report = open_routes(routes, inventory_sha256=inventory_sha256, crosswalk_sha256=crosswalk_sha256,
+                         routes_sha256=routes_sha256)
     for entry, le, re_ in zip(inventory["members"], links["members"], report["members"], strict=True):
         name = entry["member"]
         require(re_["member"] == name, "route member mismatch")

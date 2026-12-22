@@ -178,8 +178,11 @@ def test_equal_text_occurrences_and_repeated_presentations_are_not_deduplicated(
 
 
 def test_population_gate_forbids_easy_selection_reordering_and_duplicate_erasure():
-    requests = [bound("The agency must retain records.", occurrence_id="easy"),
-                bound("Opaque text beyond the selected profile.", occurrence_id="hard")]
+    easy = "The agency must retain records."
+    hard = "Opaque text beyond the selected profile."
+    document = easy + "\n" + hard
+    requests = [bound(easy, document_text=document, occurrence_id="easy"),
+                bound(hard, document_text=document, occurrence_id="hard", start=len(easy) + 1)]
     expected = [row["unit"]["unit_sha256"] for row in requests]
     for selected in (requests[:1], list(reversed(requests)), [requests[0], requests[0]]):
         with pytest.raises(subject.RepresentabilityError, match="source population differs"):
@@ -191,7 +194,8 @@ def test_population_gate_forbids_easy_selection_reordering_and_duplicate_erasure
 
 def test_all_out_of_profile_is_a_complete_inventory_without_false_success():
     requests = [bound("Opaque text.", occurrence_id="opaque"),
-                bound("There is established a commission.", occurrence_id="constitutive")]
+                bound("There is established a commission.", occurrence_id="constitutive",
+                      document_id="usc:fixture:2")]
     result = inventory(requests)
     assert result["outside_selected_profile_presentations"] == [0, 1]
     assert result["presentation_count"] == 2
@@ -206,6 +210,24 @@ def test_conflicting_physical_identity_and_changed_version_are_not_merged():
         inventory([first, conflict])
     next_version = bound("Opaque text.", document_revision="edition-2027")
     assert inventory([first, next_version])["physical_occurrence_count"] == 2
+
+
+@pytest.mark.parametrize("second_revision", ["edition-2026", "edition-2027"])
+def test_inventory_joins_occurrences_to_one_exact_view_per_document_revision(second_revision):
+    text = "The agency must retain records."
+    first = bound(text, document_text=text + "\nFirst surrounding passage.", occurrence_id="first")
+    second = bound(text, document_text=text + "\nOther surrounding passage.", occurrence_id="second",
+                   document_revision=second_revision)
+    assert first["unit"]["source_sha256"] == second["unit"]["source_sha256"]
+    assert first["unit"]["document_text_sha256"] != second["unit"]["document_text_sha256"]
+    requests = [first, second]
+    if second_revision == first["unit"]["document_revision"]:
+        with pytest.raises(subject.RepresentabilityError, match="conflicting document revision"):
+            inventory(requests)
+    else:
+        report = inventory(requests)
+        assert report["population_complete"]
+        assert report["physical_occurrence_count"] == 2
 
 
 def test_tampered_source_hash_offsets_and_resealed_proposal_are_refused():

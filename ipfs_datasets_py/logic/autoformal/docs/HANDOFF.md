@@ -1,5 +1,22 @@
 # Current handoff
 
+### Keep source coverage tied to the selected revision
+
+The representability inventory now checks that all occurrences for a single
+document and revision come from the same complete text. Distinct revisions can
+coexist, and repeated presentations remain in their original order. An exact
+span match alone does not establish the surrounding document view.
+
+The USLM weak-pair builder reads the candidate count from the selected route
+manifest before streaming the route rows. It checks both reads against the
+same manifest digest. A publisher replacing the route manifest after the
+selected rows were verified no longer changes the candidate denominator.
+
+159 distinct local tests passed across the source, statutory routing and
+weak-pair consumers. The mixed-view and concurrent-manifest regressions each
+failed before the correction. These checks establish source bookkeeping on
+the selected inputs. Title 10 legal review and corpus admission remain open.
+
 ### Keep legal authority within its declared formula and dates
 
 The temporal authority query keeps explicit formula scope even when the

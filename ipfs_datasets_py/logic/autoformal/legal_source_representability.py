@@ -325,9 +325,9 @@ def inventory_source_representability(requests: Iterable[Mapping[str, Any]], *,
 
     Each request has ``unit`` and ``document_text`` plus optional classifier
     arguments. Expected hashes must come from the upstream manifest. Repeated
-    presentations are retained; reuse of one physical occurrence identity for
-    conflicting text/offset/region bindings is rejected. Oversized batches
-    fail entirely, never return a seemingly complete prefix.
+    presentations are retained. Each document revision names one exact view,
+    and each physical occurrence in it has one text, offset, and region
+    binding. Oversized batches fail entirely.
     """
     _need(type(max_units) is int and 1 <= max_units <= MAX_UNITS, "invalid batch unit bound")
     _need(isinstance(expected_unit_sha256s, (list, tuple))
@@ -336,6 +336,7 @@ def inventory_source_representability(requests: Iterable[Mapping[str, Any]], *,
     _need(all(type(value) is str and re.fullmatch(r"[0-9a-f]{64}", value) for value in expected),
           "exact expected source-unit hashes required")
     rows, actual, occurrence_bindings = [], [], {}
+    document_bindings: dict[tuple[str, str], str] = {}
     consumed_bytes = 0
     for index, request in enumerate(requests):
         _need(index < max_units, "batch unit bound exceeded; no partial inventory returned")
@@ -346,9 +347,13 @@ def inventory_source_representability(requests: Iterable[Mapping[str, Any]], *,
         _need(consumed_bytes <= MAX_BATCH_BYTES, "batch input byte bound exceeded")
         result = propose_source_representability(**request)
         unit = result["source_unit"]
-        key = (unit["document_id"], unit["document_revision"], unit["occurrence_id"])
+        document_key = (unit["document_id"], unit["document_revision"])
+        key = (*document_key, unit["occurrence_id"])
         prior = occurrence_bindings.setdefault(key, unit["unit_sha256"])
         _need(prior == unit["unit_sha256"], "conflicting physical source occurrence identity")
+        document_hash = unit["document_text_sha256"]
+        prior_document_hash = document_bindings.setdefault(document_key, document_hash)
+        _need(prior_document_hash == document_hash, "conflicting document revision text")
         actual.append(unit["unit_sha256"])
         rows.append({"presentation_index": index, "proposal": result})
     _need(actual == expected, "source population differs in membership, order, or multiplicity")
