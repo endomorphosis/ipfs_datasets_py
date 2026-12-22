@@ -1,5 +1,41 @@
 # Training and experiment history
 
+## Checking a second proposal
+
+We froze the step 576 explicit model and step 96 selectors before opening
+a new fictional panel. The 288 sentences comprised 64 contrast sets of
+four and 32 boundary probes. None matched a normalized sentence from the
+prior 512 fictional or 2,650 retention rows. The same controlled templates
+and cues recur, so this tests new combinations within that grammar.
+
+Lean supplied slots for 224 inputs. The other 64 include all 32 boundary
+probes and 32 numbered Part subjects. We retained all 288 in each score.
+The model saw slots only. Its reverse call saw just the actual proposal.
+The four actions and every ranking were saved before checking programs.
+
+| Order | First attempt | Within two | Within four | Complete sets within two | Attempts charged within two |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen order | 200 | 200 | 221 | 24 / 64 | 248 |
+| Phrase lookup | 200 | 200 | 221 | 24 / 64 | 248 |
+| Supervised | 208 | 221 | 221 | 45 / 64 | 240 |
+| Supervised plus reward | 208 | 221 | 221 | 45 / 64 | 240 |
+| Reward | 208 | 221 | 221 | 45 / 64 | 240 |
+
+The deterministic Lean translator returned 224 programs covering 48 full
+sets. On three numbered sentences every action omitted part of the
+reading list for “shall apply” or “shall not apply” with “only if”.
+Trial order alone cannot repair those cases. The preselected reward
+ordering tied supervised training. The trained methods each lost one
+first choice against the frozen order on the similar-name panel.
+
+These are prefix scores. We actually generated all 896 forward and 896
+reverse sequences. All 896 restored the input slots, while 148 failed
+the program check. Repeated calls still cost an attempt. The independent
+Lean selection replay agreed with checking each candidate separately
+across 3,360 ranked requests, sharing execution on 863 distinct inputs.
+A further 960 combinations had no slots. No result changes a checkpoint
+or supplies an independent assessment of law.
+
 ## Replaying the released conditional selectors
 
 The offline paired interface now loads each selector from its pinned JSON

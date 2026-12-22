@@ -1164,6 +1164,40 @@ to `family-check` as above and retain refusals. The
 [archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/6ebebd8d7902818b3cdd28a4075beb211ef5749b/releases/20261222-ipfslogic-checked-conditional-53ee70bc)
 includes all reported wordings, predictions, proof sources and controls.
 
+### Check a ranked list of conditional proposals
+
+Prepare a UTF-8 row containing the original sentence and its nine-slot
+input, followed by **one to four** pairs of fields. Each pair contains a
+proposed program and the slots returned from that program alone. Separate
+fields with tabs and separate rows with NUL. Every field can contain at
+most 4,096 bytes. The first two must be nonempty. Preserve a failed
+generation with an empty field and preserve every duplicate in its
+original position.
+
+For example, the first candidate below has the correct program but
+fails to return the slots. The second succeeds. In a private build of
+the library, with fresh filenames and the shell data from the preceding
+example, run
+
+```sh
+sentence='The clerk may serve a notice only if the file is complete.'
+printf '%s\t%s\t%s\t\t%s\t%s' "$sentence" "$slots" "$program" "$program" "$slots" > ranked.tsv
+lake env lean --run Tools/InspectModal.lean family-select ranked.tsv selected.txt
+cat selected.txt
+```
+
+The output is `1`, a zero-based index into the supplied list.
+`open/condition` means no candidate passed. A broken pair, an overlong
+field or a fifth candidate fails the batch. The command reads data only.
+It never executes model text. It makes no claim that a supplied list
+came from a particular checkpoint.
+
+The reader uses `Names.Family.check` on each pair in turn. The
+`Ranking` theorems in `USCode/ConditionNames.lean` recover the rejected
+prefix and the accepted row, bound the charge and preserve every
+supported source reading under the given interpretation. The caller
+must separately record any work spent generating later proposals.
+
 ## Price checked proof and clause variants together
 
 Use `family-prices` in `Tools/InspectModal.lean` for controlled fictional
@@ -1220,6 +1254,7 @@ bytes. Keep the source and the reference program out of the reverse call.
 | `family-term` | Original sentence | Deterministic reference program for all offered readings |
 | `family-inverse` | Program only | Wording recovered through the relational formulas and spelling code |
 | `family-check` | Original, input slots, proposed program, returned slots, separated by tabs | Exact TC1 term for that occurrence |
+| `family-select` | Original, input slots, then one to four proposal and return pairs | Zero-based index of the first passing proposal |
 
 For example, consider a fictional notice rule.
 

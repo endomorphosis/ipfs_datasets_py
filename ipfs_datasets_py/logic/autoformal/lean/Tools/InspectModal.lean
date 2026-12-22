@@ -160,7 +160,7 @@ def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-ori
               "condition-read-answer","condition-compact","condition-observed",
               "condition-grade","condition-prices","condition-trials",
               "condition-cycle-prices","condition-cycle-trials",
-              "family-slots","family-expand","family-term","family-inverse","family-check","family-prices",
+              "family-slots","family-expand","family-term","family-inverse","family-check","family-select","family-prices",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
               "profiles-text","profiles-original","profiles-check"]
@@ -271,6 +271,24 @@ private def observed (line : String) : IO Text := do
   return w (String.intercalate "\t" ["exact",toString before.proof,
     toString before.clause,toString after.proof,toString after.clause])
 
+/-- Each proposal contributes two fields, in model order. Neither field is
+    evaluated as Lean source. Empty generations still cost an attempt. -/
+private def attempts : List String → Option (List Names.Family.Attempt)
+  | [] => some []
+  | program :: returned :: rest => do
+    let later ← attempts rest
+    return ⟨w program, w returned⟩ :: later
+  | [_] => none
+
+private def selectFamily (line : String) : IO Text := do
+  let original :: input :: fields := line.splitOn "\t" | throw (IO.userError "ranking fields")
+  unless !original.isEmpty && !input.isEmpty && !fields.isEmpty && fields.length ≤ 8 &&
+      (original :: input :: fields).all (fun x => x.utf8ByteSize ≤ 4096) do
+    throw (IO.userError "ranking size")
+  let some items := attempts fields | throw (IO.userError "ranking pair")
+  let index := Names.Family.Ranking.select (w original) (w input) items
+  pure (w ((index.map toString).getD "open/condition"))
+
 private def one (mode : String) (s : Text) : IO Text := do
   let value ← match mode with
     | "cited" => pure ((TrailingCondition.Cited.parse s).map TrailingCondition.Cited.write)
@@ -314,6 +332,7 @@ def batch (mode path dest : String) : IO Unit := do
   let mut sources : List Text := []
   let mut output := ByteArray.empty
   let bound := if familyCosts then 20 * 4096 + 1024
+    else if mode == "family-select" then 10 * 4096 + 9
     else if mode == "family-check" then 4 * 4096 + 3
     else if ["profiles-text","profiles-original","profiles-check"].contains mode then
       4096 + 6 * (4352 + 1)
@@ -337,6 +356,7 @@ def batch (mode path dest : String) : IO Unit := do
       pure ((ConditionalProfile.originalFamily line).getD (w "open/condition"))
     else if mode == "profiles-check" then
       pure ((ConditionalProfile.checkFamily line).getD (w "open/condition"))
+    else if mode == "family-select" then selectFamily line
     else if mode == "family-check" then do
       let [original,input,candidate,returned] := line.splitOn "\t" | throw (IO.userError "family fields")
       unless [original,input,candidate,returned].all (fun x => x.utf8ByteSize ≤ 4096) do

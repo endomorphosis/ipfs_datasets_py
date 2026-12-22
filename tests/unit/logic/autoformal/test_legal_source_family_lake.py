@@ -5445,6 +5445,30 @@ def test_lean_logic_library_checks_full_conditional_family_both_directions():
     assert 'Names.Family.check (w original) (w input) (w candidate) (w returned)' in inspector
 
 
+def test_lean_logic_library_checks_first_complete_proposal_in_supplied_order():
+    from pathlib import Path
+
+    files = gate.lean_logic_sources()
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking"
+    checks = files["Tests/Axioms.lean"].splitlines()
+    for goal in ("refused", "budget", "position", "stable", "selected", "no_candidate",
+                 "cost_bound", "all_readings"):
+        assert checks.count(f"#print axioms {scope}.{goal}") == 1
+    core = files["IPFSLogic/USCode/ConditionNames.lean"]
+    assert "if items.length ≤ 4 then first s x items else none" in core
+    assert "match check s x a.program a.returned with" in core
+    assert "all_meanings e i n hit f v mv" in core
+    for case in ("[right, right] == some 0", "[incomplete, incomplete, right] == some 2",
+                 "[missing, wrongBack, incomplete, right] == some 3",
+                 "[right, missing, missing, missing, missing] == none"):
+        assert core.splitlines().count("#guard pick " + case) == 1
+    driver = (Path(gate.__file__).parent / "lean/Tools/InspectModal.lean").read_text(encoding="utf-8")
+    assert 'mode == "family-select" then selectFamily line' in driver
+    assert "Names.Family.Ranking.select (w original) (w input) items" in driver
+    assert 'throw (IO.userError "ranking pair")' in driver
+    assert 'throw (IO.userError "ranking size")' in driver
+
+
 def test_lean_logic_library_checks_shortening_and_independent_cycle():
     files = gate.lean_logic_sources()
     exercise = files["IPFSLogic/USCode/ConditionTraining.lean"]

@@ -1,5 +1,21 @@
 # Current handoff
 
+## Check ordered conditional proposals in Lean
+
+`family-select` in [the conditional reader](../lean/Tools/InspectModal.lean)
+accepts a sentence, its input slots and one to four pairs of generated
+program and returned slots. An index refers to the first pair passing
+`Names.Family.check`. A later success cannot erase an earlier charge.
+`Ranking.selected`, `cost_bound` and `all_readings` connect the index
+to the proposed term, inverse and all readings of the parsed clause.
+
+On [288 new fictional inputs](TRAINING_HISTORY.md#checking-a-second-proposal),
+each trained ordering reached 221 agreements within two attempts.
+The deterministic translator reached 224. Three missing readings persisted
+through all four proposals. Keep the 64 missing inputs visible and retain
+the independent reverse pass. A slot match alone gave false positives.
+No training, cache insertion, legal review or model promotion followed.
+
 ## Bind paired civil deadlines to the original legal text
 
 A source-bound calendar preparation replays the exact occurrence receipt,

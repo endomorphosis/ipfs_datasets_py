@@ -464,6 +464,157 @@ theorem unambiguous (h : check s x y z = some c)
   have i := Option.some.inj (u.2.1.symm.trans v.2.1)
   exact ⟨rfl,i,u.2.2.2.1.symm.trans (i.trans v.2.2.2.1),Option.some.inj (u.1.symm.trans v.1)⟩
 
+/-- An independently generated program and the slots decoded back from it.
+    An incomplete direction can be represented by an empty field. A row
+    occupies its position even when it repeats an earlier proposal. -/
+structure Attempt where
+  program : Text
+  returned : Text
+
+namespace Ranking
+
+/-- Inspect candidates in the supplied order. The index is zero based. -/
+def first (s x : Text) : List Attempt → Option Nat
+  | [] => none
+  | a :: later =>
+    match check s x a.program a.returned with
+    | some _ => some 0
+    | none => (first s x later).map Nat.succ
+
+/-- An over-budget request is invalid, even if its first item succeeds. -/
+def select (s x : Text) (items : List Attempt) : Option Nat :=
+  if items.length ≤ 4 then first s x items else none
+
+def Rejected (s x : Text) (items : List Attempt) : Prop :=
+  ∀ a ∈ items, check s x a.program a.returned = none
+
+variable {items : List Attempt} {a : Attempt} {k : Nat}
+
+private theorem cons (bad : check s x a.program a.returned = none)
+    (tail : Rejected s x items) : Rejected s x (a :: items) := by
+  intro b hb
+  cases hb with
+  | head => exact bad
+  | tail _ h => exact tail b h
+
+theorem refused : first s x items = none ↔ Rejected s x items := by
+  induction items with
+  | nil =>
+    constructor
+    · intro _ a h
+      cases h
+    · intro _
+      rfl
+  | cons a later ih =>
+    constructor
+    · intro h
+      rw [first] at h
+      cases e : check s x a.program a.returned with
+      | some c => rw [e] at h; contradiction
+      | none =>
+        apply cons e
+        apply ih.mp
+        cases u : first s x later with
+        | none => rfl
+        | some i => rw [e,u] at h; contradiction
+    · intro h
+      have denied := h a (List.Mem.head _)
+      have rest := ih.mpr fun b m => h b (List.Mem.tail _ m)
+      rw [first,denied,rest]
+      rfl
+
+theorem budget (h : select s x items = some k) :
+    items.length ≤ 4 ∧ first s x items = some k := by
+  unfold select at h
+  split at h
+  · exact ⟨by assumption,h⟩
+  · contradiction
+
+/-- A claimed position must pay for every rejected predecessor, including
+    identical attempts. The witness is an actual row of the input. -/
+theorem position (h : first s x items = some k) :
+    ∃ earlier a later c, items = earlier ++ a :: later ∧ earlier.length = k ∧
+      Rejected s x earlier ∧ check s x a.program a.returned = some c := by
+  induction items generalizing k with
+  | nil => contradiction
+  | cons a later ih =>
+    rw [first] at h
+    cases e : check s x a.program a.returned with
+    | some c =>
+      rw [e] at h
+      have z : 0 = k := Option.some.inj h
+      exact ⟨[],a,later,c,rfl,z,(fun _ m => by cases m),e⟩
+    | none =>
+      cases u : first s x later with
+      | none => rw [e,u] at h; contradiction
+      | some i =>
+        rw [e,u] at h
+        have step : i.succ = k := Option.some.inj h
+        obtain ⟨pre,b,post,c,l,len,bad,ok⟩ := ih u
+        refine ⟨a :: pre,b,post,c,?_,?_,cons e bad,ok⟩
+        · rw [l]; rfl
+        · exact (congrArg Nat.succ len).trans step
+
+theorem stable (h : first s x items = some k) (extra : List Attempt) :
+    first s x (items ++ extra) = some k := by
+  induction items generalizing k with
+  | nil => contradiction
+  | cons a later ih =>
+    change first s x (a :: (later ++ extra)) = _
+    rw [first] at h ⊢
+    cases e : check s x a.program a.returned with
+    | some c => rw [e] at h; exact h
+    | none =>
+      cases u : first s x later with
+      | none => rw [e,u] at h; contradiction
+      | some i =>
+        rw [e,u] at h
+        rw [ih u]
+        exact h
+
+/-- Even with a learned ranking, a successful index yields the unique
+    reversible term with every source reading. -/
+theorem selected (h : select s x items = some k) :
+    ∃ earlier a later c, items = earlier ++ a :: later ∧ earlier.length = k ∧
+      Rejected s x earlier ∧ check s x a.program a.returned = some c ∧
+      target s = some a.program ∧ inverse a.program = some s ∧
+      a.returned = x ∧ expand a.returned = some s ∧ readings c ≠ [] := by
+  obtain ⟨pre,b,post,c,l,len,bad,hit⟩ := position (budget h).2
+  obtain ⟨_,_,t,z,e,r,any⟩ := checked hit
+  exact ⟨pre,b,post,c,l,len,bad,hit,t,r,z.symm,e,any⟩
+
+theorem no_candidate (small : items.length ≤ 4) :
+    select s x items = none ↔ Rejected s x items := by
+  unfold select
+  split
+  · exact refused
+  · contradiction
+
+private theorem spent (earlier later : List Attempt) (next : Attempt) :
+    earlier.length + 1 ≤ (earlier ++ next :: later).length := by
+  induction earlier with
+  | nil => exact Nat.succ_le_succ (Nat.zero_le later.length)
+  | cons _ _ ih => exact Nat.succ_le_succ ih
+
+theorem cost_bound (h : select s x items = some k) :
+    k + 1 ≤ items.length ∧ items.length ≤ 4 := by
+  obtain ⟨space,ok⟩ := budget h
+  obtain ⟨pre,b,post,_,l,len,_,_⟩ := position ok
+  refine ⟨?_,space⟩
+  rw [l, ← len]
+  exact spent pre post b
+
+theorem all_readings {W : Type} (e : Interpretation W) (i : W) (n : Nat)
+    (h : select s x items = some k) {d : Clause} (f : forward s = some d) :
+    ∃ earlier a later c, items = earlier ++ a :: later ∧ earlier.length = k ∧
+      check s x a.program a.returned = some c ∧
+      ∀ v ∈ readings d, sortRule d v ∈ (translation c).1 ∧
+        (trueAt e (sortRule d v) i n ↔ meaning e d v i n) := by
+  obtain ⟨pre,b,post,c,l,len,_,hit⟩ := position (budget h).2
+  exact ⟨pre,b,post,c,l,len,hit,fun v mv => all_meanings e i n hit f v mv⟩
+
+end Ranking
+
 section
 private def original := w "The clerk may serve a notice only if the file is complete."
 private def sourceSlots := w "_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete"
@@ -473,6 +624,22 @@ private def result := w "family \" ruleallowed_prerequisite necessary bare may p
 #guard target original == some result
 #guard inverse result == some original
 #guard (check original sourceSlots result sourceSlots).isSome
+private def right : Attempt := ⟨result, sourceSlots⟩
+private def missing : Attempt := ⟨[], []⟩
+private def wrongBack : Attempt :=
+  ⟨result, w "_ bare _The_clerk must positive _serve_a_notice joined only_if _the_file_is_complete"⟩
+private def incomplete : Attempt :=
+  ⟨w "family \" ruleallowed necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \"", sourceSlots⟩
+private def pick := Ranking.select original sourceSlots
+#guard pick [] == none
+#guard pick [right, right] == some 0
+#guard pick [wrongBack, right] == some 1
+#guard pick [incomplete, incomplete, right] == some 2
+#guard pick [missing, wrongBack, incomplete, right] == some 3
+#guard pick [missing, wrongBack, incomplete, wrongBack] == none
+#guard pick [right, missing, missing, missing, missing] == none
+#guard Ranking.select original wrongBack.returned [right] == none
+#guard Ranking.select (w "The clerk must serve a notice only if the file is complete.") sourceSlots [right] == none
 #guard (check original sourceSlots result (w "_ bare _The_clerk must positive _serve_a_notice joined only_if _the_file_is_complete")).isNone
 #guard (analyze (w "family \" ruleallowed necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \"")).isNone
 #guard (analyze (w "family \" prerequisite_ruleallowed necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \"")).isNone

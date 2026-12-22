@@ -5471,6 +5471,14 @@ end ReaderChecks
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.all_meanings
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.agreement
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.unambiguous
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.refused
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.budget
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.position
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.stable
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.selected
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.no_candidate
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.cost_bound
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Ranking.all_readings
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Feedback.Cycle
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Feedback.Submission
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Feedback.direct
