@@ -10247,10 +10247,16 @@ def test_reviewed_heldout_JSON_annotations_scan_quoted_objects_once(
                                   "mixed_manifest", "mixed_repository", "mixed_revision", "shard_digest",
                                   "duplicate_entry", "duplicate_source", "shared_row_record", "shared_row_shard",
                                   "duplicate_unchecked_entry", "reused_graph_unit", "reused_graph_ast",
-                                  "aliased_graph_roles", "shared_interpretation"])
+                                  "aliased_graph_roles", "shared_interpretation",
+                                  "rich_agree", "rich_fictional_entry", "rich_other_source",
+                                  "rich_extracted_instead_of_raw", "rich_other_provision",
+                                  "rich_missing_projection", "rich_unchecked_other_source"])
 def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assumptions(case):
     from ipfs_datasets_py.logic.autoformal.corpus_contracts import seal_record
-    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_dag_json
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import (
+        REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE,
+    )
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes, cid_for_bytes, cid_for_dag_json
 
     def digest(value):
         return hashlib.sha256(canonical_dag_json_bytes(value)).hexdigest()
@@ -10261,6 +10267,7 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
             "bytes": 256, "sha256": digest(module)}}
 
     references, observed, units, rows = [], [], [], []
+    rich = case.startswith("rich_")
     for ordinal in (1, 2):
         unit_id = f"fixture:unit-{ordinal}"
         occurrence = cid_for_dag_json({"occurrence": ordinal})
@@ -10280,6 +10287,16 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
             "parquet_sha256": digest("parquet"), "repository_id": "fixture/corpus", "revision": "fixture-revision",
             "unit_id": unit_id, "source_version_cid": version, "source_occurrence_cid": occurrence,
             "document_revision": ir["source_binding"]["document_revision"]}
+        unit = {"id": reference["id"], "unit_id": unit_id, "source_version_cid": version}
+        if rich:
+            raw = f"<p>{text}</p>".encode("utf-8")
+            provision_id = f"usc:us:99:1000{ordinal}"
+            physical.update(source_cid=cid_for_bytes(raw), legal_id=provision_id)
+            unit.update(source_raw_sha256=hashlib.sha256(raw).hexdigest(), source_identity={
+                "source_id": f"fixture:document-{ordinal}", "release_id": "fixture:release",
+                "edition": "v1",
+                "provision_id": physical["entry_cid"] if case == "rich_fictional_entry" else provision_id,
+            })
         checked = {"corpus_row": physical, "kind": "norm", "complete_ir_sha256": digest(ir),
             **{field: cid_for_dag_json({field: ordinal}) for field in (
                 "graph_unit_record_cid", "graph_ast_record_cid", "interpretation_record_cid")},
@@ -10287,7 +10304,7 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
         checked["checked_declarations"].append(declaration("Fixture.Shared", f"apply_{ordinal}"))
         references.append(reference)
         observed.append({**identity, "unit_id": unit_id, "occurrence_cid": occurrence})
-        units.append({"id": reference["id"], "unit_id": unit_id, "source_version_cid": version})
+        units.append(unit)
         rows.append({**identity, "verified_corpus_row": physical, "checked_occurrence": checked})
 
     left, right = [row["verified_corpus_row"] for row in rows]
@@ -10313,6 +10330,14 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
             right["record_sha256"] = digest("another record for the same entry")
         elif case == "shared_row_shard":
             right.update(parquet_path="fixtures/another.parquet", parquet_sha256=digest("another shard"))
+    elif case in {"rich_other_source", "rich_unchecked_other_source"}:
+        right["source_cid"] = cid_for_bytes(b"Another original document.")
+    elif case == "rich_extracted_instead_of_raw":
+        right["source_cid"] = cid_for_bytes(references[-1]["source_text"].encode("utf-8"))
+    elif case == "rich_other_provision":
+        right["legal_id"] = "usc:us:99:10003"
+    elif case == "rich_missing_projection":
+        del units[-1]["source_raw_sha256"]
 
     first_checked, second_checked = [row["checked_occurrence"] for row in rows]
     if case in {"reused_graph_unit", "reused_graph_ast", "shared_interpretation"}:
@@ -10348,6 +10373,8 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
         "bound_component_inputs_sha256": digest("bound"), "admission_assessment_sha256": digest("assessment"),
         "admission_inputs_sha256": digest("admission"), "input_sha256s": {"rows": digest(references)},
         "provenance_kind": "fictional_fixture", "heldout_evaluation": {"dependency_group": {"source_units": units}}}
+    if rich:
+        join["heldout_evaluation"]["purpose"] = REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
     admission = {**join, "evaluation_gold_mask": 0, "rows": observed}
     payload = {**join, "schema": "legal-reviewed-corpus-evaluation-handoff/v1", "rows": rows,
         "request_sha256": digest("request"), "reviewed_corpus_graph": {"graph_sha256": digest("graph"),
@@ -10362,7 +10389,7 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
             "checked_under_explicit_hypotheses": True,
             "formal_assumptions": ["fixture:unreviewed-assumption"] if case == "changed_assumption_summary" else [],
             "source_definition_premise_required": True, "fixture_only": True}}
-    if case == "duplicate_unchecked_entry":
+    if case in {"duplicate_unchecked_entry", "rich_unchecked_other_source"}:
         del payload["retained_checked_corpus_occurrences"]
         for row in rows:
             del row["checked_occurrence"]
@@ -10370,7 +10397,7 @@ def test_saved_checked_handoff_requires_consistent_artifact_descriptors_and_assu
     evidence = {"receipt": receipt, "sha256": digest(receipt)}
 
     if case in {"agree", "distinct_paths", "canonical_prime", "shared_law_row", "distinct_shards",
-                "shared_interpretation"}:
+                "shared_interpretation", "rich_agree", "rich_fictional_entry"}:
         _producer_owner._check_saved_physical_corpus_handoff(evidence, admission, references)
     else:
         with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):

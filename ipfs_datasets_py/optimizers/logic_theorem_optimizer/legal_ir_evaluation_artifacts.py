@@ -1551,8 +1551,10 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
     from hashlib import sha256
 
     from ...logic.autoformal import corpus_contracts as contracts
+    from ...processors.legal_data.uscode_identity import parse_legal_id
     from ...processors.legal_data.uscode_release_schema import validate_entry_cid
     from ...utils.cid_utils import canonical_dag_json_bytes
+    from .legal_span_consumer_binding import REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
 
     message = "physical corpus handoff differs from the observed heldout admission"
 
@@ -1614,7 +1616,9 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
          and type(receipt["training_mask"]) is int and receipt["training_mask"] == 0
          and all(receipt[key] is False for key in ("evaluation_executed", "proof_authority", "corpus_admitted")))
     observed = admission["rows"]
-    heldout_units = admission["heldout_evaluation"]["dependency_group"]["source_units"]
+    heldout = admission["heldout_evaluation"]
+    heldout_units = heldout["dependency_group"]["source_units"]
+    rich_context = heldout.get("purpose") == REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE
     need(type(receipt["rows"]) is list
          and len(receipt["rows"]) == len(observed) == len(heldout_units) == len(references))
     identity = {"id", "source_text_sha256", "canonical_ir_sha256"}
@@ -1647,6 +1651,21 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
                 contracts.require_sha256(physical[key], key)
             for key in ("entry_cid", "source_cid"):
                 need(validate_entry_cid(physical[key], name=key) == physical[key])
+            if rich_context:
+                # The rich admission retains the independently checked raw
+                # source digest and provision. Rejoin them without using the
+                # selected excerpt as a substitute for the original document.
+                source = unit.get("source_identity")
+                contracts.require_keys(source, {"source_id", "release_id", "edition", "provision_id"},
+                                       "observed reviewed source identity")
+                provision = contracts.require_text(source["provision_id"], "observed reviewed provision")
+                contracts.require_cid_sha256(physical["source_cid"], unit.get("source_raw_sha256"),
+                                             "physical corpus reviewed raw source")
+                if provision.lower().startswith("usc:"):
+                    need(parse_legal_id(physical["legal_id"], strict_qualifiers=True)
+                         == parse_legal_id(provision, strict_qualifiers=True))
+                else:
+                    need(receipt["provenance_kind"] == "fictional_fixture" and physical["entry_cid"] == provision)
             row_release = tuple(physical[key] for key in release_fields)
             if release_identity is None:
                 release_identity = row_release

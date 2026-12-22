@@ -1,5 +1,26 @@
 # Current handoff
 
+### Bind saved physical evaluation rows to their reviewed source
+
+Rich-context held-out replay checks the physical row's source CID against
+the reviewed digest of the original raw document. The selected excerpt
+and the extracted view retain their separate identities. The physical
+row must also name the reviewed U.S. Code provision. The existing
+fictional entry-ID path uses the reviewed entry identifier for that join.
+
+Local controls cover a different original document, a substituted
+extracted view, a different provision, and missing reviewed source
+data. The source-custody check applies to the saved row independently
+of whether the receipt carries a conditional checked-archive summary.
+
+The installed Lean 4.34.1 revision-expiry fixture at `df5e8670`
+accepted the same checked component before the selected cutoff and
+refused it afterward with six expired review claims. All 30 project
+and 18 independent denotation checks returned empty axiom reports.
+The validation parent and both compiler invocations closed. All 22 proof
+files matched anonymous byte readback. This qualification used fictional
+reviews. [Preserved proof files](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/6bca9803626a07e374d65d579cf9648605ba9e91/experiments/20261222-source-revision-expiry-df5e8670-v1)
+
 ## LIR-17 and LIR-20 · Carry governing definitions through GTE-ranked context
 
 On a signed fictional V4 fixture, the current reader reproduced complete
