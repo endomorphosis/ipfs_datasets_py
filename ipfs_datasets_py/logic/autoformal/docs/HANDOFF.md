@@ -1,5 +1,31 @@
 # Current handoff
 
+### Ground disjunctive exceptions, score named dates and verify retained indexes
+
+Controlled source grounding now selects the explicit-qualifier preflight.
+It keeps `except if` together and carries supported exception lists joined
+by `or` into the exact source anchors. Ordinary conditional disjunctions
+remain unsupported. The original source profile remains available for the
+older decoder route and exact archived receipts.
+
+The reported temporal facet now detects named calendar boundaries in the
+same supported forms exercised by the controlled compiler. It keeps
+changes in day, year and boundary direction visible in the score. The
+named-date scan excludes quoted titles, including titles inside explicit
+duration strings.
+
+The existing release CLI can now [verify a retained Lean compatibility
+index](guides/legal_corpus_graph_exchange.md#verify-a-retained-lean-compatibility-index)
+using independently pinned request and projection files. It regenerates
+the five-route fixture without opening a store or invoking a compiler.
+Proof and statutory admission retain their own evidence requirements.
+
+Local qualification recorded 2,510 preflight and round-trip cases,
+288 metric and promotion-gate cases, and 20 index CLI and compatibility
+cases. The combined source roles match the published candidate. The
+qualification digest is
+`cd246ae766899406d5bba9f07d9b4b82d21440121b6aea6cdda3a6a220b3d5c8`.
+
 ### LIR-20 and LIR-22 · Compare live TRAIN inputs at the parent
 
 The original parent still calls the TRAIN provider on each request. A bounded

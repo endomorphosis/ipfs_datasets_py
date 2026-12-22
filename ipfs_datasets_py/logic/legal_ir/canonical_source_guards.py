@@ -27,6 +27,10 @@ _APPROVAL_REQUIREMENT = re.compile(
 )
 
 _CONDITION_HEAD = r"(?:if|when(?:ever)?|where|provided\s+that)"
+_EXPLICIT_QUALIFIER_MARKERS = re.compile(
+    r"\b(?:(?P<exceptions>(?P<except_if>except\s+if)|unless)|(?P<conditions>if))\b",
+    re.IGNORECASE,
+)
 _SCOPE_LIMIT_HEAD = r"(?:in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)\b(?=\s+\S)"
 _EXCEPTING_HEAD = r"excepting\b(?=\s+\S)"
 _SAVE_FOR_HEAD = r"save[^\S\r\n]+for\b(?=\s+\S)"
@@ -326,6 +330,11 @@ def abbreviated_deadline_starts(source: object) -> tuple[int, ...]:
 
 def calendar_month_number(month: str) -> int:
     return _CALENDAR_MONTHS.index(full_calendar_month(month)) + 1
+
+
+def explicit_qualifier_clause_markers(source: str, *, start: int = 0):
+    """Locate the complete current flat-grammar condition and exception connectors."""
+    return _EXPLICIT_QUALIFIER_MARKERS.finditer(source, start)
 
 
 def punctuated_exception_head_spans(source: str) -> tuple[tuple[int, int], ...]:

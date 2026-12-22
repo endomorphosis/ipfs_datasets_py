@@ -13,7 +13,12 @@ import re
 
 from . import canonical_explicit_qualifiers as grammar
 from .canonical_contracts import CompilerRequest, OperationStatus
-from .canonical_decoder_preflight import analyze_decoder_source, validate_decoder_preflight
+from .canonical_decoder_preflight import (
+    SOURCE_PROFILE as LEGACY_PREFLIGHT_SOURCE_PROFILE,
+    analyze_decoder_source,
+    analyze_explicit_qualifier_source,
+    validate_decoder_preflight,
+)
 
 SCHEMA = "canonical-decoder-source-grounding/v1"
 TRANSPORT_SCHEMA = "canonical-decoder-proposal-transport/v1"
@@ -209,13 +214,15 @@ def _grounding_compiler_binding(named_calendar_dates):
 
 
 def _construct_grounded_source(request, *, context_text, requires_context_resolution,
-                               named_calendar_dates, compiler=None):
+                               named_calendar_dates, compiler=None, use_legacy_preflight=False):
     _require(isinstance(request, CompilerRequest), "bound CompilerRequest required")
     _require(not dict(request.config) and request.allow_explicit_partial is False,
              "grounding accepts no overrides or partial projection")
-    preflight = analyze_decoder_source(request.source_text, context_text=context_text,
-                                       requires_context_resolution=requires_context_resolution)
     compiler_profile, current_cid = _grounding_compiler_binding(named_calendar_dates)
+    archived_compiler = compiler is not None and compiler.configuration_cid != current_cid
+    analyze = analyze_decoder_source if archived_compiler or use_legacy_preflight else analyze_explicit_qualifier_source
+    preflight = analyze(request.source_text, context_text=context_text,
+                        requires_context_resolution=requires_context_resolution)
     result, anchors, candidate, outcome = None, [], None, "source_blocked"
     if preflight["outcome"] == "unassessed":
         if compiler is None:
@@ -253,8 +260,11 @@ def validate_grounded_source(record, *, expected_content_sha256=None):
     compiler_profile, current_cid = _grounding_compiler_binding(named_calendar_dates)
     compiler = None
     configuration_cid = record.get("explicit_compiler_config_cid")
-    if configuration_cid != current_cid:
+    preflight = record.get("preflight")
+    legacy_preflight = type(preflight) is dict and preflight.get("source_profile") == LEGACY_PREFLIGHT_SOURCE_PROFILE
+    if configuration_cid != current_cid or legacy_preflight:
         _require(expected_content_sha256 is not None, "independent archived grounding commitment required")
+    if configuration_cid != current_cid:
         compiler = grammar.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
             profile=compiler_profile, configuration_cid=configuration_cid,
         )
@@ -265,11 +275,11 @@ def validate_grounded_source(record, *, expected_content_sha256=None):
                  and _digest({key: value for key, value in record.items() if key != "content_sha256"})
                  == expected_content_sha256, "grounding content commitment differs")
     request = CompilerRequest.from_dict(record.get("request"))
-    validate_decoder_preflight(record.get("preflight"))
-    context = record["preflight"]["context"]
+    validate_decoder_preflight(preflight)
+    context = preflight["context"]
     expected = _construct_grounded_source(
         request, context_text=context["text"], requires_context_resolution=context["requires_resolution"],
-        named_calendar_dates=named_calendar_dates, compiler=compiler,
+        named_calendar_dates=named_calendar_dates, compiler=compiler, use_legacy_preflight=legacy_preflight,
     )
     _require(_raw(record) == _raw(expected), "grounding differs from complete source construction")
     return expected

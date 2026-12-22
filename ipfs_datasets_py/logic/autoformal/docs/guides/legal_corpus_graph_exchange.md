@@ -344,6 +344,23 @@ The default V1 byte replay still has a separate scope. It cannot certify
 the physical viewer checks. Local physical replay grants no statutory,
 proof, training, publication or remote-readback authority.
 
+### Verify a retained Lean compatibility index
+
+Supply the selected compatibility request and its canonical UTF-8 JSON index
+projection, each with an independent SHA256. The existing validator
+regenerates the projection from the exact request and checks the route,
+AST digest, premises and artifact commitments.
+
+```sh
+python -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-lean-compatibility-index \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA256" \
+  --projection "$PROJECTION" --projection-sha256 "$PROJECTION_SHA256"
+```
+
+The JSON receipt reports the verified key and route population. This is
+offline compatibility verification. Proof verification and corpus admission
+require their own evidence.
+
 ### Checking nested definitions in a live component
 
 Use the source-bound V2 realization API with

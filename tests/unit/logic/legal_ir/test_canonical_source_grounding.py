@@ -763,3 +763,58 @@ def test_named_calendar_grounding_keeps_original_and_rendered_source_distinct(di
     literal = subject.assess_decoder_transport(grounded_original, decoder_profile=LITERAL)
     assert literal["outcome"] == "unsupported_transport"
     assert literal["issues"] == [{"code": "literal_span.atom_absent", "field_path": path}]
+
+
+@pytest.mark.parametrize(("suffix", "code", "surface"), (
+    pytest.param("except if emergency or legal hold", None, None, id="except-if"),
+    pytest.param("except\tIF emergency or legal hold", None, None, id="original-whitespace"),
+    pytest.param("unless emergency or legal hold", None, None, id="unless"),
+    pytest.param("if emergency or legal hold", "source.condition_disjunction", "or", id="condition-disjunction"),
+    pytest.param("except if emergency and legal hold", "source.exception_conjunction", "and", id="exception-conjunction"),
+    pytest.param("except if", "source.incomplete_exception_clause", "except if", id="empty-exception"),
+    pytest.param("except if emergency unless legal hold", "source.unsupported_exception_clause_order", "except if",
+                 id="ambiguous-exception-order"),
+))
+def test_controlled_grounding_preflight_distinguishes_disjunctive_exceptions(suffix, code, surface):
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file",), ("notice",), ("emergency", "legal_hold"))
+    source = "The clerk must file notice " + suffix + "."
+    record = subject.construct_grounded_source(CompilerRequest(source, "fictional-exception-preflight", vocabulary))
+    assert subject.validate_grounded_source(record) == record
+
+    if code is not None:
+        assert record["outcome"] == "source_blocked"
+        assert record["compiler_result"] is None and record["anchors"] == []
+        diagnostic, = record["preflight"]["diagnostics"]
+        assert diagnostic["code"] == code
+        assert diagnostic["source_text"] == source[diagnostic["start"]:diagnostic["end"]] == surface
+        return
+
+    assert record["outcome"] == "grounded_candidate"
+    assert record["preflight"]["outcome"] == "unassessed"
+    rule, = record["canonical_ir"]["rules"]
+    assert (rule["conditions"], rule["exceptions"]) == ([], ["emergency", "legal_hold"])
+    exception_anchors = [item for item in record["anchors"] if item["facet"] == "exceptions"]
+    assert [item["source_text"] for item in exception_anchors] == ["emergency", "legal hold"]
+    assert all(item["source_text"] == source[item["start"]:item["end"]] for item in exception_anchors)
+
+
+def test_current_compiler_with_archived_preflight_requires_its_own_content_pin():
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file",), ("notice",), ("emergency", "legal_hold"))
+    request = CompilerRequest("The clerk must file notice except if emergency or legal hold.",
+                              "fictional-preflight-except_if", vocabulary)
+    archived = subject._construct_grounded_source(
+        request, context_text="", requires_context_resolution=False,
+        named_calendar_dates=False, use_legacy_preflight=True,
+    )
+    current = subject.construct_grounded_source(request)
+    archived_pin = "8cab962aa5a4973a30f37b030333758ffcd86ba7c14b5a04b77c44c7afb2703c"
+    assert archived["content_sha256"] == archived_pin and archived["outcome"] == "source_blocked"
+    assert current["outcome"] == "grounded_candidate"
+    assert archived["explicit_compiler_config_cid"] == current["explicit_compiler_config_cid"]
+    assert archived["preflight"]["source_profile"] != current["preflight"]["source_profile"]
+    with pytest.raises(ValueError, match="independent archived grounding commitment required"):
+        subject.validate_grounded_source(archived)
+    with pytest.raises(ValueError, match="grounding content commitment differs"):
+        subject.validate_grounded_source(archived, expected_content_sha256=current["content_sha256"])
+    assert subject.validate_grounded_source(archived, expected_content_sha256=archived_pin) == archived
+    assert subject.validate_grounded_source(current) == current

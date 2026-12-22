@@ -16,10 +16,12 @@ from .canonical_source_guards import (
     _quoted_mask,
     analyze_canonical_source,
     approval_requirement_markers,
+    explicit_qualifier_clause_markers,
 )
 
 SCHEMA = "canonical-decoder-source-preflight/v1"
 SOURCE_PROFILE = "flat-single-rule-deontic-english/v1"
+EXPLICIT_QUALIFIER_SOURCE_PROFILE = "flat-single-rule-deontic-english/v2"
 MAX_SOURCE_CHARS = 65_536
 MAX_PROFILE_CHARS = 16_384
 MAX_CONTEXT_CHARS = 2_000
@@ -79,13 +81,23 @@ def _segments(text):
 
 
 def analyze_decoder_source(source_text, *, context_text="", requires_context_resolution=False):
-    """Return bounded profile warnings without targets, vocabulary or models.
+    """Replay the original source-only decoder warnings for existing decoder routes."""
+    return _analyze_decoder_source(
+        source_text, context_text=context_text, requires_context_resolution=requires_context_resolution,
+        source_profile=SOURCE_PROFILE,
+    )
 
-    Quoted material is masked before pattern checks. Lexical warnings require a
-    recognized deontic clause; connective checks examine suffix ``if``/``unless``
-    clauses only. Unmatched or more complex syntax remains unassessed. Any
-    context declaration is retained and requires separate clarification.
-    """
+
+def analyze_explicit_qualifier_source(source_text, *, context_text="", requires_context_resolution=False):
+    """Check source-only warnings for the current explicit qualifier grammar."""
+    return _analyze_decoder_source(
+        source_text, context_text=context_text, requires_context_resolution=requires_context_resolution,
+        source_profile=EXPLICIT_QUALIFIER_SOURCE_PROFILE,
+    )
+
+
+def _analyze_decoder_source(source_text, *, context_text, requires_context_resolution, source_profile):
+    explicit_qualifiers = source_profile == EXPLICIT_QUALIFIER_SOURCE_PROFILE
     source_bytes = _text(source_text, MAX_SOURCE_CHARS, "source_text")
     context_bytes = _text(context_text, MAX_CONTEXT_CHARS, "context_text", blank=True)
     _require(type(requires_context_resolution) is bool, "requires_context_resolution must be boolean")
@@ -143,12 +155,33 @@ def analyze_decoder_source(source_text, *, context_text="", requires_context_res
             for match in _RELATIVE_CALENDAR.finditer(segment, modal.end()):
                 add("source.relative_calendar_anchor", "The relative calendar expression requires an explicit reference date and interpretation.",
                     base + match.start(), base + match.end(), clarify=True)
-            markers = list(_CLAUSE_MARKER.finditer(segment, modal.end()))
-            if [marker.group().casefold() for marker in markers] not in (["if"], ["unless"], ["if", "unless"]):
-                continue
+            if explicit_qualifiers:
+                # Scan original text so masking a quoted phrase cannot create
+                # an apparent adjacency between ``except`` and ``if``.
+                markers = [
+                    marker for marker in explicit_qualifier_clause_markers(original_segment, start=modal.end())
+                    if not any(mask[base + marker.start():base + marker.end()])
+                ]
+                facets = [marker.lastgroup for marker in markers]
+                if facets not in (["conditions"], ["exceptions"], ["conditions", "exceptions"]):
+                    compound = next((marker for marker in markers if marker["except_if"] is not None), None)
+                    if compound is not None:
+                        add("source.unsupported_exception_clause_order",
+                            "This flat profile requires at most one condition and one final exception.",
+                            base + compound.start(), base + compound.end())
+                    continue
+            else:
+                markers = list(_CLAUSE_MARKER.finditer(segment, modal.end()))
+                if [marker.group().casefold() for marker in markers] not in (["if"], ["unless"], ["if", "unless"]):
+                    continue
             for index, marker in enumerate(markers):
                 end = markers[index + 1].start() if index + 1 < len(markers) else len(segment)
                 clause = segment[marker.end():end]
+                if explicit_qualifiers and marker["except_if"] is not None and not clause.strip(" \t\r\n,"):
+                    add("source.incomplete_exception_clause",
+                        "An explicit exception connector requires a clause.",
+                        base + marker.start(), base + marker.end())
+                    continue
                 connective = "or" if marker.group().casefold() == "if" else "and"
                 for match in re.finditer(rf"\b{connective}\b", clause, re.IGNORECASE):
                     condition = connective == "or"
@@ -160,7 +193,7 @@ def analyze_decoder_source(source_text, *, context_text="", requires_context_res
               "source_sha256": hashlib.sha256(source_bytes).hexdigest(),
               "context": {"text": context_text, "sha256": hashlib.sha256(context_bytes).hexdigest(),
                           "requires_resolution": requires_context_resolution, "applied": False},
-              "source_profile": SOURCE_PROFILE,
+              "source_profile": source_profile,
               "outcome": "clarification_required" if clarification else "unsupported_profile" if diagnostics else "unassessed",
               "diagnostics": diagnostics, **{field: False for field in _FLAGS}}
     result["content_sha256"] = _digest(result)
@@ -177,10 +210,15 @@ def validate_decoder_preflight(record):
         _require(type(item) is dict and set(item) == _DIAGNOSTIC_FIELDS, "closed diagnostic schema required")
         _require(type(item["start"]) is int and type(item["end"]) is int,
                  "diagnostic offsets must be exact integers")
-    expected = analyze_decoder_source(record["source_text"], context_text=context["text"],
-                                      requires_context_resolution=context["requires_resolution"])
+    source_profile = record["source_profile"]
+    _require(type(source_profile) is str and source_profile in (SOURCE_PROFILE, EXPLICIT_QUALIFIER_SOURCE_PROFILE),
+             "unknown decoder preflight source profile")
+    expected = _analyze_decoder_source(
+        record["source_text"], context_text=context["text"],
+        requires_context_resolution=context["requires_resolution"], source_profile=source_profile,
+    )
     _require(_raw(record) == _raw(expected), "decoder preflight differs from exact source/context recomputation")
     return expected
 
 
-__all__ = ["analyze_decoder_source", "validate_decoder_preflight"]
+__all__ = ["analyze_decoder_source", "analyze_explicit_qualifier_source", "validate_decoder_preflight"]

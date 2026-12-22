@@ -379,9 +379,81 @@ def test_temporal_facet_measures_reported_duration_bounds(representation, refere
     assert report["facets"][key]["exact_match_packet_count"] == int(exact)
 
 
+@pytest.mark.parametrize(("left_surface", "left_atom", "right_surface", "right_atom"), [
+    pytest.param("before January 1, 2030", "before_january_1_2030",
+                 "before January 2, 2030", "before_january_2_2030", id="changed-day"),
+    pytest.param("on or before March 4th 2030", "on_or_before_march_4th_2030",
+                 "on or after March 4th 2030", "on_or_after_march_4th_2030", id="changed-direction"),
+    pytest.param("by February 3rd", "by_february_3rd",
+                 "by February 4th", "by_february_4th", id="year-unspecified"),
+    pytest.param("before January 1, 2030", "before_january_1_2030",
+                 "before January 1, 2031", "before_january_1_2031", id="changed-year"),
+    pytest.param("on April 2nd 2031", "on_april_2nd_2031",
+                 "on April 2nd 2031", "on_april_2nd_2031", id="exact"),
+])
+def test_temporal_facet_measures_named_calendar_cues_supported_by_compiler(
+        left_surface, left_atom, right_surface, right_atom):
+    from hashlib import sha256
+
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
+        CanonicalAtomVocabulary, CompilerRequest, OperationStatus,
+    )
+    from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import (
+        CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE, ExplicitQualifierCanonicalCompiler,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_external_benchmark as benchmark
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    compiler = ExplicitQualifierCanonicalCompiler(profile=CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE)
+
+    def authored(surface, atom):
+        vocabulary = CanonicalAtomVocabulary(
+            actors=("clerk",), actions=("file",), objects=("notice",), qualifiers=(atom,),
+        )
+        result = compiler.compile(CompilerRequest(
+            "The clerk must file notice " + surface + ".", "fictional-calendar-control", vocabulary,
+        ))
+        assert result.status is OperationStatus.SUCCESS
+        assert result.canonical_ir.rules[0].temporal == (atom,)
+        return {"rules": [{"modality": "obligation", "actor": "clerk", "action": "file notice " + surface}]}
+
+    left, right = authored(left_surface, left_atom), authored(right_surface, right_atom)
+    exact = left_atom == right_atom
+    result = metrics.evaluate_legal_ir_semantic_equivalence(left, right)
+    key = metrics.TEMPORAL_WINDOW_AGREEMENT
+    assert key not in result.missing_metrics
+    assert result.detail["temporal_window_signature_sizes"] == {"reference": 2, "candidate": 2}
+    assert result.scores[key] == int(exact)
+    prediction = json.dumps(right, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    template = benchmark._semantic_facet_coverage([{
+        "packet_id": "fictional-named-calendar-control",
+        "prediction_digest": "sha256:" + sha256(prediction).hexdigest(),
+        "detail": {"semantic_equivalence": result.to_dict()},
+    }])
+    assert template["facets"][key]["measured_packet_count"] == 1
+    assert template["facets"][key]["exact_match_packet_count"] == int(exact)
+
+
+def test_temporal_facet_does_not_count_a_named_date_in_quoted_window_text():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    reported = {"rules": [{
+        "modality": "obligation",
+        "actor": "clerk",
+        "action": "file notice",
+        "temporal_window": {"duration": '10 days after receipt of "Before January 1 2030"'},
+    }]}
+    result = metrics.evaluate_legal_ir_semantic_equivalence(reported, reported)
+    assert metrics.TEMPORAL_WINDOW_AGREEMENT not in result.missing_metrics
+    assert result.scores[metrics.TEMPORAL_WINDOW_AGREEMENT] == 1.0
+    assert result.detail["temporal_window_signature_sizes"] == {"reference": 2, "candidate": 2}
+
+
 @pytest.mark.parametrize(("reference_action", "candidate_action"), (
     pytest.param("submit backup report", "archive backup report", id="no-temporal-clause"),
     pytest.param('review "Within 24 Hours"', 'review "Within 48 Hours"', id="quoted-title"),
+    pytest.param('review "On March 1 2030"', 'review "On March 2 2030"', id="quoted-calendar"),
+    pytest.param("archive the March 1 2030 docket", "archive the March 2 2030 docket", id="date-in-object"),
     pytest.param("submit week 1 inventory", "submit week 2 inventory", id="opaque-object-time-word"),
 ))
 def test_temporal_facet_leaves_opaque_prose_outside_reported_duration_bounds(reference_action, candidate_action):

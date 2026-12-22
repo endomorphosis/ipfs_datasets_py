@@ -22,6 +22,7 @@ _WHOLE_NORM_V4_PROFILE = "reviewed-source-use-whole-norm-physical-source-replay/
 _PHYSICAL_V3_PROFILE = "reviewed-norm-v3-physical-three-cache-replay/v1"
 _RETAINED_MODAL_V7_PROFILE = "source-bound-physical-modal-v7"
 _RETAINED_TYPE_COMMAND = "retained-type-eligibility"
+_LEAN_COMPATIBILITY_INDEX_COMMAND = "validate-lean-compatibility-index"
 _RETAINED_INPUT_FILES = ("checked-report", "probe-input", "stdout", "stderr")
 _RETAINED_SELECTION_FLAGS = ("preparation-sha256", "graph-sha256", "unit-id")
 _RETAINED_REPLAY_FLAGS = tuple(flag for name in _RETAINED_INPUT_FILES
@@ -56,6 +57,12 @@ def _parser():
     validate.add_argument("-h", "--help", action="store_true")
     validate.add_argument("--bundle", required=True)
     validate.add_argument("--manifest-sha256", required=True)
+    compatibility = commands.add_parser(_LEAN_COMPATIBILITY_INDEX_COMMAND, add_help=False)
+    compatibility.add_argument("-h", "--help", action="store_true")
+    compatibility.add_argument("--request", required=True)
+    compatibility.add_argument("--request-sha256", required=True)
+    compatibility.add_argument("--projection", required=True)
+    compatibility.add_argument("--projection-sha256", required=True)
     closure = commands.add_parser("validate-closure", add_help=False)
     closure.add_argument("-h", "--help", action="store_true")
     closure.add_argument("--request", required=True)
@@ -692,6 +699,28 @@ def _receipt(*, status, command, **values):
                 proof_verified=False, **values)
 
 
+def _validate_lean_compatibility_index(args):
+    from ipfs_datasets_py.logic.autoformal.corpus_contracts import MAX_RECORD_BYTES, load_record_bytes, require_sha256
+    from ipfs_datasets_py.logic.autoformal.legal_corpus_definition_use_preservation_index_v2 import (
+        validate_lean_compatibility_index_v1,
+    )
+
+    require_sha256(args.request_sha256, "request-sha256")
+    require_sha256(args.projection_sha256, "projection-sha256")
+    request_raw = _read_regular_file(args.request, maximum_bytes=MAX_RECORD_BYTES)
+    projection_raw = _read_regular_file(args.projection, maximum_bytes=MAX_RECORD_BYTES)
+    projection = load_record_bytes(projection_raw, expected_sha256=args.projection_sha256)
+    verified = validate_lean_compatibility_index_v1(
+        projection, request_raw, expected_request_sha256=args.request_sha256,
+        expected_projection_sha256=args.projection_sha256,
+    )
+    return _receipt(status="success", command=args.command, validation_scope=verified["profile"],
+        request_sha256=args.request_sha256, projection_sha256=args.projection_sha256,
+        projection_schema=verified["schema"], key_digest=verified["key_digest"], routes=verified["routes"],
+        compiler_invoked=verified["compiler_invoked"], store_opened=verified["store_opened"],
+        lean_admitted=verified["lean_admitted"], legal_admitted=verified["legal_admitted"])
+
+
 def _validated_result(command, bundle, manifest_sha256, loaded):
     snapshot, manifest = loaded["snapshot"], loaded["manifest"]
     return _receipt(status="success", command=command,
@@ -710,13 +739,21 @@ def main(argv=None):
         parser = _parser()
         # Help is a receipt too; subcommand help does not require file options.
         if "--help" in arguments or "-h" in arguments:
-            command = arguments[0] if arguments and arguments[0] in ("export", "validate", "validate-closure", _RETAINED_TYPE_COMMAND) else None
+            command = arguments[0] if arguments and arguments[0] in (
+                "export", "validate", "validate-closure", _RETAINED_TYPE_COMMAND, _LEAN_COMPATIBILITY_INDEX_COMMAND,
+            ) else None
             result = _receipt(status="help", command=command, usage=[
                 "export --snapshot PATH --snapshot-sha256 SHA --output DIRECTORY",
                 "validate --bundle DIRECTORY --manifest-sha256 SHA",
             ] if command != "validate-closure" else [
                 "validate-closure --request PATH --request-sha256 SHA",
             ])
+            if command == _LEAN_COMPATIBILITY_INDEX_COMMAND:
+                result["usage"] = [
+                    f"{_LEAN_COMPATIBILITY_INDEX_COMMAND} --request PATH --request-sha256 SHA "
+                    "--projection PATH --projection-sha256 SHA",
+                ]
+                result["projection_format"] = "canonical UTF-8 JSON"
             if command == _RETAINED_TYPE_COMMAND:
                 result["usage"] = [
                     f"retained-type-eligibility {_RETAINED_REPLAY_USAGE} "
@@ -778,7 +815,12 @@ def main(argv=None):
             args = parser.parse_args(arguments)
             command = args.command
             if command is None:
-                raise CLIError("a subcommand is required: export, validate, validate-closure or retained-type-eligibility")
+                raise CLIError("a subcommand is required: export, validate, validate-closure, retained-type-eligibility "
+                               f"or {_LEAN_COMPATIBILITY_INDEX_COMMAND}")
+            if command == _LEAN_COMPATIBILITY_INDEX_COMMAND:
+                result = _validate_lean_compatibility_index(args)
+                sys.stdout.write(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
+                return 0
             if command == _RETAINED_TYPE_COMMAND:
                 result = _retained_type_eligibility(args)
                 sys.stdout.write(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")

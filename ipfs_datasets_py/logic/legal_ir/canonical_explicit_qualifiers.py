@@ -36,6 +36,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     MODAL_PREDICATE_BLOCKER_MESSAGES,
     UNREPRESENTED_PASSIVE_BY_PHRASE,
     analyze_canonical_source,
+    explicit_qualifier_clause_markers,
     has_unrepresented_condition_direction,
     modal_predicate_blockers,
     punctuated_exception_head_spans,
@@ -56,7 +57,6 @@ _NEGATED_SUBJECT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opa
 _OPAQUE_EXCEPTION_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-and-opaque-exception-pattern/v3"
 _PASSIVE_ROLE_SOURCE_GUARD = "source-only-attributed-pronoun-and-passive-role-pattern/v2"
 _ARCHIVED_SOURCE_GUARD = "source-only-attributed-pronoun-pattern/v1"
-_CLAUSE_MARKERS = re.compile(r"\b(?:(?P<exceptions>except if|unless)|(?P<conditions>if))\b")
 _ARCHIVED_CLAUSE_MARKERS = re.compile(r"\b(?:(?P<exceptions>unless)|(?P<conditions>if))\b")
 _ATOM = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 _RESERVED = frozenset({"and", "or", "if", "unless", "must", "shall", "may", "not", "no", "never", "absent",
@@ -220,8 +220,9 @@ def _qualifiers(text, facet, table, *, calendar_dates=False):
 
 
 def _clause_markers(text, *, source_guard):
-    pattern = _CLAUSE_MARKERS if source_guard == _CURRENT_SOURCE_GUARD else _ARCHIVED_CLAUSE_MARKERS
-    return pattern.finditer(text)
+    if source_guard == _CURRENT_SOURCE_GUARD:
+        return explicit_qualifier_clause_markers(text)
+    return _ARCHIVED_CLAUSE_MARKERS.finditer(text)
 
 
 def _split_clauses(text, *, source_guard, source_commas=False):

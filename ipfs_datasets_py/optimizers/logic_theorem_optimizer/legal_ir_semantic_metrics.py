@@ -1434,10 +1434,18 @@ _REPORTED_DURATION_CUE = re.compile(r"\bwithin\s+" + _REPORTED_DURATION_VALUE, r
 
 def _temporal_window_signature(value: Any) -> frozenset[str]:
     """Compare reported rule time limits apart from graph labels and quotes."""
-    from ...logic.legal_ir.canonical_source_guards import _opaque_quoted_view
+    from ...logic.legal_ir.canonical_source_guards import (
+        CALENDAR_BOUND_RELATION, CALENDAR_MONTH_TOKEN, _opaque_quoted_view, full_calendar_month,
+    )
 
     windows: set[str] = set()
     date_cue = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+    named_date_cue = re.compile(
+        rf"\b(?P<relation>{CALENDAR_BOUND_RELATION})\s+(?P<month>{CALENDAR_MONTH_TOKEN})\s+"
+        r"(?P<day>[0-9]{1,2}(?:st|nd|rd|th)?)"
+        r"(?:(?:,\s*|\s+)(?P<year>[0-9]{4}))?(?!\w|[\s,]*[0-9])",
+        re.IGNORECASE,
+    )
 
     def visit(item: Any, key_hint: str = "") -> None:
         if isinstance(item, Mapping):
@@ -1481,6 +1489,10 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
                     windows.add(parsed)
             for match in date_cue.finditer(item):
                 windows.add(match.group(0))
+            for match in named_date_cue.finditer(_opaque_quoted_view(item)):
+                bound = (_normalize_text(match["relation"]), full_calendar_month(match["month"]),
+                         match["day"].lower(), match["year"] or "")
+                windows.add("calendar:" + "|".join(bound))
             for match in _REPORTED_DURATION_CUE.finditer(item):
                 windows.add(_duration_like(match.group(0)) or _normalize_text(match.group(0)))
 
@@ -1505,7 +1517,7 @@ def _temporal_window_signature(value: Any) -> frozenset[str]:
             if isinstance(window, Mapping) and window:
                 reported["temporal_window"] = window
             elif not any(
-                date_cue.search(clause) or _REPORTED_DURATION_CUE.search(clause)
+                date_cue.search(clause) or named_date_cue.search(clause) or _REPORTED_DURATION_CUE.search(clause)
                 for clause in reported.values()
             ):
                 continue

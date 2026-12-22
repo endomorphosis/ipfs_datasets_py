@@ -229,3 +229,37 @@ def test_approval_necessity_preflight_keeps_the_exact_unquoted_marker(text, mark
 
     assert subject.validate_decoder_preflight(result) == result
     assert all(result[field] is False for field in subject._FLAGS)
+
+
+@pytest.mark.parametrize(("text", "diagnostic_code"), (
+    ('The clerk must retain "Except if Emergency or Legal Hold".', None),
+    ('The clerk must retain notice Except\tIF emergency or legal hold.', None),
+    ('The clerk must retain notice except "if pending" if emergency or legal hold.', "source.condition_disjunction"),
+    ('The clerk must retain notice if fees paid or waived except if emergency or legal hold.',
+     "source.condition_disjunction"),
+))
+def test_explicit_preflight_preserves_quoted_markers_and_condition_scope(text, diagnostic_code):
+    result = subject.analyze_explicit_qualifier_source(text)
+    assert result["source_profile"] == subject.EXPLICIT_QUALIFIER_SOURCE_PROFILE
+    assert subject.validate_decoder_preflight(result) == result
+    if diagnostic_code is None:
+        assert result["outcome"] == "unassessed" and result["diagnostics"] == []
+    else:
+        item, = result["diagnostics"]
+        assert result["outcome"] == "unsupported_profile"
+        assert item["source_text"] == text[item["start"]:item["end"]] == "or"
+        assert item["code"] == diagnostic_code
+
+
+def test_preflight_version_is_bound_to_its_original_diagnostics():
+    text = "The clerk must file notice except if emergency or legal hold."
+    original = subject.analyze_decoder_source(text)
+    current = subject.analyze_explicit_qualifier_source(text)
+    assert original["source_profile"] == subject.SOURCE_PROFILE
+    assert original["diagnostics"][0]["code"] == "source.condition_disjunction"
+    assert current["diagnostics"] == [] and current["outcome"] == "unassessed"
+    for record, other in ((original, current), (current, original)):
+        assert subject.validate_decoder_preflight(record) == record
+        crossed = reseal({**record, "source_profile": other["source_profile"]})
+        with pytest.raises(ValueError, match="differs from exact source/context recomputation"):
+            subject.validate_decoder_preflight(crossed)

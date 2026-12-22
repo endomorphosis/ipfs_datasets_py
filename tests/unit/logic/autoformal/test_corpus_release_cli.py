@@ -29,6 +29,148 @@ def cid(label):
 
 
 @pytest.fixture
+def retained_lean_index_cli_inputs(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_index_v2 as index,
+        legal_corpus_definition_use_preservation_packet_v2 as packet,
+    )
+
+    request_raw = packet.retained_lean_compatibility_request_bytes()
+    request_sha256 = "9abb729951e93e67e1e44b90a4f160d73978caf2feca23bf5485febcf068396a"
+    projection_sha256 = "f33cc3ccf78415020ceafbba3d53d8f83e67f1915aa6b5514a307f4f8d438ea8"
+    assert hashlib.sha256(request_raw).hexdigest() == request_sha256
+    projection = index.project_lean_compatibility_index_v1(request_raw, expected_request_sha256=request_sha256)
+    projection_raw = json.dumps(projection, sort_keys=True, separators=(",", ":"),
+                                ensure_ascii=False, allow_nan=False).encode("utf-8")
+    assert hashlib.sha256(projection_raw).hexdigest() == projection_sha256
+    request = tmp_path / "request.json"
+    request.write_bytes(request_raw)
+    saved = tmp_path / "projection.json"
+    saved.write_bytes(projection_raw)
+    return request, request_sha256, saved, projection_sha256, projection
+
+
+def _run_retained_lean_index_cli(arguments, capsys):
+    from scripts.ops.legal_ir import validate_uscode_corpus_release as cli
+
+    status = cli.main(["validate-lean-compatibility-index", *arguments])
+    line, = capsys.readouterr().out.splitlines()
+    receipt = json.loads(line)
+    assert receipt["schema"] == cli.RECEIPT_SCHEMA
+    for flag in ("admitted", "formalized", "proof_verified", "source_semantics_verified", "source_authenticity_verified"):
+        assert receipt[flag] is False
+    return status, receipt
+
+
+@pytest.mark.parametrize("case", ("matched", "repinned_ast", "repinned_authority",
+                                  "wrong_request_sha", "wrong_projection_sha", "duplicate_json_key",
+                                  "repinned_noncanonical"))
+def test_validate_lean_compatibility_index_cli_replays_the_two_exact_pins(
+        retained_lean_index_cli_inputs, capsys, monkeypatch, case):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_preservation_index_v2 as index
+
+    def forbidden_store(*args, **kwargs):
+        pytest.fail("offline compatibility replay reached proof-store owners")
+
+    monkeypatch.setattr(index, "_owners", forbidden_store)
+    request, request_sha, projection_path, projection_sha, projection = retained_lean_index_cli_inputs
+    if case == "wrong_request_sha":
+        request_sha = "0" * 64
+    elif case == "wrong_projection_sha":
+        projection_sha = "0" * 64
+    elif case in {"repinned_ast", "repinned_authority", "duplicate_json_key", "repinned_noncanonical"}:
+        if case == "repinned_ast":
+            projection["ast_sha256"][0] = "0" * 64
+        elif case == "repinned_authority":
+            projection["artifact_closure"]["rows"][0]["packet_index_admitted"] = True
+        raw = json.dumps(projection, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if case == "duplicate_json_key":
+            raw = b'{"store_opened":false,' + raw[1:]
+        elif case == "repinned_noncanonical":
+            raw += b"\n"
+        projection_path.write_bytes(raw)
+        projection_sha = hashlib.sha256(raw).hexdigest()
+
+    status, receipt = _run_retained_lean_index_cli([
+        "--request", str(request), "--request-sha256", request_sha,
+        "--projection", str(projection_path), "--projection-sha256", projection_sha,
+    ], capsys)
+    assert receipt["command"] == "validate-lean-compatibility-index", receipt
+    if case != "matched":
+        assert status == 1 and receipt["status"] == "error", receipt
+        expected = {
+            "repinned_ast": "differs from regeneration",
+            "repinned_authority": "differs from regeneration",
+            "wrong_request_sha": "compatibility request SHA256 mismatch",
+            "wrong_projection_sha": "record bytes differ from expected SHA256",
+            "duplicate_json_key": "duplicate JSON key",
+            "repinned_noncanonical": "compatibility index SHA256 mismatch",
+        }
+        assert expected[case] in receipt["error"], receipt
+        assert "key_digest" not in receipt and "routes" not in receipt
+        return
+
+    assert status == 0 and receipt["status"] == "success", receipt
+    assert receipt["validation_scope"] == index.LEAN_COMPATIBILITY_INDEX_PROFILE
+    assert receipt["projection_schema"] == index.LEAN_COMPATIBILITY_INDEX_SCHEMA
+    assert receipt["request_sha256"] == request_sha and receipt["projection_sha256"] == projection_sha
+    assert receipt["key_digest"] == projection["key_digest"]
+    assert receipt["routes"] == ["parent", "direct", "conditional", "native", "preservation"]
+    for flag in ("compiler_invoked", "store_opened", "lean_admitted", "legal_admitted"):
+        assert receipt[flag] is False
+
+
+@pytest.mark.parametrize(("role", "location"), (
+    ("request", "oversize"), ("projection", "oversize"),
+    ("request", "symlink"), ("projection", "symlink"), ("projection", "symlink_parent"),
+))
+def test_validate_lean_compatibility_index_cli_checks_bounded_nofollow_inputs(
+        retained_lean_index_cli_inputs, tmp_path, capsys, monkeypatch, role, location):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts, legal_corpus_definition_use_preservation_index_v2 as index,
+    )
+
+    def forbidden_replay(*args, **kwargs):
+        pytest.fail("invalid input reached compatibility replay")
+
+    monkeypatch.setattr(index, "validate_lean_compatibility_index_v1", forbidden_replay)
+    request, request_sha, projection, projection_sha, _ = retained_lean_index_cli_inputs
+    paths = {"request": request, "projection": projection}
+    if location == "symlink_parent":
+        aliased = tmp_path / "alias-directory"
+        aliased.symlink_to(tmp_path, target_is_directory=True)
+        paths[role] = aliased / paths[role].name
+    elif location == "symlink":
+        aliased = tmp_path / "alias-file"
+        aliased.symlink_to(paths[role])
+        paths[role] = aliased
+    else:
+        with paths[role].open("r+b") as stream:
+            stream.truncate(corpus_contracts.MAX_RECORD_BYTES + 1)
+    status, receipt = _run_retained_lean_index_cli([
+        "--request", str(paths["request"]), "--request-sha256", request_sha,
+        "--projection", str(paths["projection"]), "--projection-sha256", projection_sha,
+    ], capsys)
+    assert status == 1 and receipt["status"] == "error", receipt
+    assert receipt["command"] == "validate-lean-compatibility-index"
+    if location == "oversize":
+        assert "bounded regular file" in receipt["error"]
+    else:
+        assert receipt["error_type"] in {"NotADirectoryError", "OSError"}, receipt
+    assert "key_digest" not in receipt
+
+
+def test_validate_lean_compatibility_index_cli_help_does_not_open_inputs(capsys):
+    status, receipt = _run_retained_lean_index_cli(["--help"], capsys)
+    assert status == 0 and receipt["status"] == "help"
+    assert receipt["command"] == "validate-lean-compatibility-index"
+    usage, = receipt["usage"]
+    assert "--request PATH --request-sha256 SHA" in usage
+    assert "--projection PATH --projection-sha256 SHA" in usage
+
+
+@pytest.fixture
 def snapshot_input(tmp_path):
     rule = build_node(node_type="norm_assertion", stable_id="1 USC 2(a):rule:0",
         content_cid=cid("assertion"), source_occurrence_cids=[cid("occurrence")],
