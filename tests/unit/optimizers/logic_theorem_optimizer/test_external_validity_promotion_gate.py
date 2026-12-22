@@ -1116,6 +1116,8 @@ def test_benchmark_replays_independently_selected_prediction_revision_policy(bin
     producer = _actual_external_benchmark_report(return_producer=True, prediction_revision_policy=policy)
     report = producer.to_dict()
     selection = producer.promotion_selection()
+    # Reproduce the historical revision selector with compact split evidence.
+    selection.pop("split_projection_digest")
     assert selection["prediction_revision_policy"] == policy
 
     rows = report["external_validity"]["packet_results"]
@@ -1151,6 +1153,13 @@ def test_benchmark_replays_independently_selected_prediction_revision_policy(bin
         assert "external_benchmark_scores:prediction_revision_coverage_mismatch" in result.failures
 
 
+def _bind_benchmark_split_manifest(evidence, manifest):
+    evidence["evidence"]["leak_free_splits"]["legal_ir_split_manifest"] = manifest.to_dict()
+    evidence["evidence_bindings"]["split_manifest_digest"] = manifest.digest
+    for domain in evidence["evidence"].values():
+        domain["split_manifest_digest"] = manifest.digest
+
+
 @pytest.mark.parametrize("consumer", ("promotion", "compiler_replay"))
 @pytest.mark.parametrize("membership", ("external", "train", "unrelated"))
 def test_selected_external_benchmark_requires_membership_in_supplied_split_manifest(consumer, membership):
@@ -1168,6 +1177,7 @@ def test_selected_external_benchmark_requires_membership_in_supplied_split_manif
         prediction_revision_policy=EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
     )
     selection = producer.promotion_selection()
+    selection.pop("split_projection_digest")
     packets = load_external_expert_benchmark_packets(
         ROOT / "tests" / "fixtures" / "legal_ir" / "external_expert_benchmark.jsonl"
     )
@@ -1182,10 +1192,7 @@ def test_selected_external_benchmark_requires_membership_in_supplied_split_manif
 
     raw = _complete_evidence()
     raw["evidence"]["external_benchmark_scores"] = _bind(producer.to_dict())
-    raw["evidence"]["leak_free_splits"]["legal_ir_split_manifest"] = manifest.to_dict()
-    raw["evidence_bindings"]["split_manifest_digest"] = manifest.digest
-    for packet in raw["evidence"].values():
-        packet["split_manifest_digest"] = manifest.digest
+    _bind_benchmark_split_manifest(raw, manifest)
 
     if consumer == "promotion":
         result = external_validity_promotion_gate({**raw, "expected_external_benchmark": selection})
@@ -1205,6 +1212,97 @@ def test_selected_external_benchmark_requires_membership_in_supplied_split_manif
         )
 
 
+@pytest.mark.parametrize("consumer", ("promotion", "compiler_replay", "compiler_nested"))
+@pytest.mark.parametrize("projection", ("exact", "shifted", "missing_interval", "compact", "conflicting_pin"))
+def test_selected_external_benchmark_reconciles_held_out_source_projection(consumer, projection):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+        external_benchmark_split_manifest,
+        load_external_expert_benchmark_packets,
+    )
+
+    producer = _actual_external_benchmark_report(
+        return_producer=True,
+        prediction_revision_policy=EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+    selection = producer.promotion_selection()
+    first, second = load_external_expert_benchmark_packets(
+        ROOT / "tests" / "fixtures" / "legal_ir" / "external_expert_benchmark.jsonl"
+    )
+    original = external_benchmark_split_manifest((first, second))
+    assert [first.packet_id, second.packet_id] == selection["packet_ids"]
+    assert [example.sample_id for example in original.examples] != selection["packet_ids"]
+    assert original.config_digest == selection["benchmark_digest"]
+    raw = _complete_evidence()
+    raw["evidence"]["external_benchmark_scores"] = _bind(producer.to_dict())
+    if projection != "compact":
+        manifest = original
+        if projection in ("shifted", "missing_interval"):
+            anchor, = first.citations
+            assert dict(anchor.span) == {"start": 0, "end": 151}
+            span = {"start": 1, "end": 151} if projection == "shifted" else {}
+            changed = replace(first, citations=(replace(anchor, span=span),))
+            assert changed.digest != first.digest
+            stale = external_benchmark_split_manifest((changed, second))
+            manifest = replace(stale, config_digest=original.config_digest)
+            assert manifest.digest != original.digest
+            assert manifest.assignments == original.assignments
+            assert [row.content_hash for row in manifest.examples] == [row.content_hash for row in original.examples]
+        assert manifest.guard_result().passed
+        _bind_benchmark_split_manifest(raw, manifest)
+        # A copied producer pin inside the submitted manifest cannot certify its rows.
+        raw["evidence"]["leak_free_splits"]["legal_ir_split_manifest"]["split_projection_digest"] = selection[
+            "split_projection_digest"]
+
+    primary = selection
+    if projection == "conflicting_pin":
+        primary = {**selection, "split_projection_digest": "sha256:" + "0" * 64}
+    if consumer == "promotion":
+        result = external_validity_promotion_gate({**raw, "expected_external_benchmark": primary})
+    elif consumer == "compiler_replay":
+        result = _compiler_population_replay({
+            "external_validity_evidence": raw, "expected_external_benchmark": primary,
+        })
+    else:
+        result = _compiler_population_replay({
+            "expected_external_benchmark": (
+                primary if projection == "conflicting_pin" else _compiler_population_expected()
+            ),
+            "external_validity_evidence": raw,
+            "evidence": {"external_validity": {"expected_external_benchmark": selection}},
+        })
+    assert result.accepted is (projection == "exact"), result.failures
+    details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert details["selected_split_projection_reconciled"] is (projection == "exact")
+    if projection in ("shifted", "conflicting_pin"):
+        assert "external_benchmark_scores:selected_split_projection_mismatch" in result.failures
+    elif projection in ("compact", "missing_interval"):
+        assert "external_benchmark_scores:selected_split_projection_unavailable" in result.failures
+    if projection == "conflicting_pin":
+        assert details["expected_split_projection_digest"] == primary["split_projection_digest"]
+        assert details["observed_split_projection_digest"] == selection["split_projection_digest"]
+
+
+@pytest.mark.parametrize("pin", (None, "not-a-digest"))
+def test_selected_external_benchmark_rejects_a_malformed_split_projection_pin(pin):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+
+    producer = _actual_external_benchmark_report(
+        return_producer=True,
+        prediction_revision_policy=EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+    selection = producer.promotion_selection()
+    selection["split_projection_digest"] = pin
+    raw = _complete_evidence()
+    raw["evidence"]["external_benchmark_scores"] = _bind(producer.to_dict())
+    result = external_validity_promotion_gate({**raw, "expected_external_benchmark": selection})
+    assert result.failures == ["external_benchmark_scores:selected_population_invalid"]
+
+
 @pytest.mark.parametrize("current", (True, False))
 def test_compiler_replay_preserves_the_nested_prediction_revision_policy(current):
     policy = "legal-ir-external-benchmark-prediction-revision/v1"
@@ -1213,6 +1311,7 @@ def test_compiler_replay_preserves_the_nested_prediction_revision_policy(current
     evidence = _complete_evidence()
     evidence["evidence"]["external_benchmark_scores"] = _bind(saved)
     selection = selected.promotion_selection()
+    selection.pop("split_projection_digest")
     selection["packet_results_digest"] = _result_pin(saved)
     result = _compiler_population_replay({
         "expected_external_benchmark": _compiler_population_expected(),

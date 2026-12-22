@@ -1,5 +1,27 @@
 # Current handoff
 
+### Bind revision-selected benchmark reports to held-out source intervals
+
+The revision-bound benchmark producer captures an ordered projection of
+packet IDs, typed primary source intervals, normalized split content hashes,
+and citation groups in its independent promotion selector. Direct promotion
+and compiler replay recompute that projection from the validated
+`external_test` rows. Both require the full manifest for a selector with this
+commitment. Secondary compiler selectors are checked against the same replay.
+A copied configuration digest cannot stand in for the actual split rows.
+
+Reports retain measured observations for malformed or missing primary
+intervals. Issuing a fresh revision-bound promotion selector requires
+complete primary intervals. Archived report bytes and historical selectors
+retain their original replay scope. Packet revision verification separately
+binds the exact benchmark packet. The new comparison checks the canonical
+split projection and establishes no additional legal review authority.
+
+The current baseline accepted a shifted interval with unchanged packet IDs,
+content hash, and configuration digest. The final local suite passed 835
+cases, preserving all 810 prior cases and covering exact, shifted, missing,
+and conflicting source selections across direct promotion and replay.
+
 ### Keep required steps when shortening a proof
 
 [Check complete reports and length costs](guides/uscode_source_coordinates.md#check-complete-reports-and-length-costs) explains how to replay the evidence inventory, constitutional choices and proof curriculum. Separate a blocked reading from an unsupported one. Require the exact forward term and inverse text before awarding proof credit. Price the additional steps and check whether the candidate preserves all conditions, exceptions and restrictions.

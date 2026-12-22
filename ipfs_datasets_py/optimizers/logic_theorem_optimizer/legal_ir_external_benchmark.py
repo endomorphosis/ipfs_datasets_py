@@ -660,6 +660,7 @@ class ExternalBenchmarkReport:
     schema_version: str = LEGAL_IR_EXTERNAL_BENCHMARK_REPORT_SCHEMA_VERSION
     missing_prediction_packet_ids: frozenset[str] = field(default_factory=frozenset, repr=False, compare=False)
     prediction_revision_policy: str | None = None
+    split_projection_digest: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def accepted(self) -> bool:
@@ -678,10 +679,14 @@ class ExternalBenchmarkReport:
         return tuple(result.packet_id for result in self.packet_results if not result.accepted)
 
     def promotion_selection(self) -> dict[str, Any]:
-        """Capture on the trusted producer side, separately from the submitted report."""
+        """Capture trusted result and split commitments separately from the submitted report."""
         rows, digest = capture_external_benchmark_results([row.to_dict() for row in self.packet_results])
         if self.prediction_revision_policy is not None:
             _prediction_revision_coverage(rows, self.benchmark_digest)
+            if self.split_projection_digest is None:
+                raise LegalIRExternalBenchmarkPolicyError(
+                    "revision-bound promotion requires complete primary source intervals"
+                )
         return {
             "benchmark_digest": self.benchmark_digest,
             "packet_ids": [row["packet_id"] for row in rows],
@@ -690,6 +695,8 @@ class ExternalBenchmarkReport:
                if all("prediction_digest" in row for row in rows) else {}),
             **({"prediction_revision_policy": self.prediction_revision_policy}
                if self.prediction_revision_policy is not None else {}),
+            **({"split_projection_digest": self.split_projection_digest}
+               if self.split_projection_digest is not None else {}),
         }
 
     def to_dict(self) -> dict[str, Any]:
@@ -750,6 +757,41 @@ def load_external_expert_benchmark_packets(
     return tuple(packets)
 
 
+def _external_benchmark_split_example(
+    packet: ExternalLegalExpertBenchmarkPacket,
+    citation_grouping_policy: str | None = UNICODE_CITATION_GROUPING_POLICY,
+) -> LegalIRSplitExample:
+    return LegalIRSplitExample.from_sample(
+        packet.split_sample(), citation_grouping_policy=citation_grouping_policy
+    )
+
+
+def external_benchmark_split_projection_digest(
+    examples: Sequence[LegalIRSplitExample],
+) -> str | None:
+    """Commit the ordered primary intervals, split content, and citation groups.
+
+    Split-specific duplicate clusters and token fingerprints are derived
+    separately. The benchmark packet digest separately commits the full text
+    and reference, including secondary citation spans.
+    """
+
+    if not examples:
+        return None
+    projection = []
+    for example in examples:
+        identity = example.source_span_identity
+        if identity is None or identity.interval is None:
+            return None
+        projection.append({
+            "sample_id": example.sample_id,
+            "content_hash": example.content_hash,
+            "source_span_identity": identity.to_dict(),
+            "citation_clusters": sorted(example.citation_clusters),
+        })
+    return "sha256:" + _stable_digest(projection)
+
+
 def external_benchmark_split_manifest(
     packets: Sequence[ExternalLegalExpertBenchmarkPacket],
     *,
@@ -762,7 +804,7 @@ def external_benchmark_split_manifest(
 
     resolved = tuple(packets)
     examples = tuple(
-        LegalIRSplitExample.from_sample(packet.split_sample(), citation_grouping_policy=citation_grouping_policy)
+        _external_benchmark_split_example(packet, citation_grouping_policy)
         for packet in resolved
     )
     assignments = {packet.packet_id: EXTERNAL_TEST_SPLIT for packet in resolved}
@@ -855,12 +897,21 @@ def evaluate_external_legal_expert_benchmark(
                          selected_packet_digest=digest if prediction_revision_policy is not None else None)
         for packet, digest in zip(resolved, selected_digests, strict=True)
     )
+    split_projection_digest = None
+    if prediction_revision_policy is not None:
+        try:
+            examples = tuple(_external_benchmark_split_example(packet) for packet in resolved)
+        except ValueError:
+            # Keep measured rows when the source coordinates cannot support promotion.
+            examples = ()
+        split_projection_digest = external_benchmark_split_projection_digest(examples)
     report = ExternalBenchmarkReport(
         packet_results=results,
         benchmark_digest="sha256:" + _stable_digest(list(selected_digests)),
         internal_canary_metrics=_json_value(dict(internal_canary_metrics or {})),
         missing_prediction_packet_ids=frozenset(packet_ids.difference(by_packet)),
         prediction_revision_policy=prediction_revision_policy,
+        split_projection_digest=split_projection_digest,
     )
     # Canary mappings can also execute caller code. Materialize them before
     # checking the selected references for the last time.

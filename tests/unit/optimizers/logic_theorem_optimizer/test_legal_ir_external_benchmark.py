@@ -1334,6 +1334,94 @@ def test_strict_external_benchmark_binds_prediction_revision(observation):
     assert result.accepted is (observation == "matched")
 
 
+def test_revision_bound_benchmark_selection_commits_to_ordered_split_projection():
+    from hashlib import sha256
+    import json
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+        external_benchmark_split_projection_digest,
+    )
+
+    packets = tuple(reversed(_packets()))
+    predictions = [dict(_prediction(packet), packet_digest=packet.digest) for packet in packets]
+    report = evaluate_external_legal_expert_benchmark(
+        packets, predictions, prediction_revision_policy=EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+    assert report.accepted
+    examples = {example.sample_id: example for example in external_benchmark_split_manifest(packets).examples}
+    rows = tuple(examples[packet.packet_id] for packet in packets)
+    projection = [
+        {
+            "sample_id": row.sample_id,
+            "content_hash": row.content_hash,
+            "source_span_identity": row.source_span_identity.to_dict(),
+            "citation_clusters": sorted(row.citation_clusters),
+        }
+        for row in rows
+    ]
+    wire = json.dumps(projection, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    selector = report.promotion_selection()
+    assert selector["packet_ids"] == [packet.packet_id for packet in packets]
+    assert selector["split_projection_digest"] == "sha256:" + sha256(wire).hexdigest()
+    assert external_benchmark_split_projection_digest(tuple(reversed(rows))) != selector["split_projection_digest"]
+    assert "split_projection_digest" not in report.to_dict()
+    assert "split_projection_digest" not in evaluate_external_legal_expert_benchmark(
+        packets, predictions
+    ).promotion_selection()
+
+
+@pytest.mark.parametrize("span", ({}, {"start": -1, "end": 151}), ids=("missing", "malformed"))
+def test_revision_bound_scoring_with_no_primary_interval_cannot_supply_a_promotion_selection(span):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+
+    packet = _packets()[0]
+    packet = replace(packet, citations=(replace(packet.citations[0], span=span),))
+    prediction = dict(_prediction(packet), packet_digest=packet.digest)
+    measured = evaluate_external_legal_expert_benchmark(
+        (packet,), (prediction,), prediction_revision_policy=EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+    assert measured.to_dict()["prediction_revision_coverage"]["revision_bound_prediction_count"] == 1
+    with pytest.raises(LegalIRExternalBenchmarkPolicyError, match="complete primary source intervals"):
+        measured.promotion_selection()
+
+
+@pytest.mark.parametrize("change", ("interval", "content", "citation", "no-interval", "split-fingerprint"))
+def test_external_benchmark_split_projection_uses_the_typed_source_row(change):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        external_benchmark_split_projection_digest,
+    )
+
+    row, = external_benchmark_split_manifest((_packets()[0],)).examples
+    original = external_benchmark_split_projection_digest((row,))
+    assert original is not None
+    if change == "interval":
+        identity = replace(row.source_span_identity, start=row.source_span_identity.start + 1)
+        changed = replace(row, source_span_identity=identity, source_span_key=identity.legacy_key)
+    elif change == "content":
+        changed = replace(row, content_hash="b" * 64)
+    elif change == "citation":
+        changed = replace(row, citation_clusters=("usc:10:7213",))
+    elif change == "no-interval":
+        changed = replace(row, source_span_identity=None)
+    else:
+        changed = replace(row, near_duplicate_key="different-group", token_fingerprint=("another",))
+
+    observed = external_benchmark_split_projection_digest((changed,))
+    if change == "no-interval":
+        assert observed is None
+    elif change == "split-fingerprint":
+        assert observed == original
+    else:
+        assert observed is not None and observed != original
+
+
 @pytest.mark.parametrize(
     "mutation", ("source-document", "source-text", "reference-ir", "null-pin", "wrong-pin"),
 )

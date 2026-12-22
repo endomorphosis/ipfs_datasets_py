@@ -2130,11 +2130,20 @@ def external_validity_promotion_gate(
     A selected prediction revision policy requires the row-level revision
     observations and their cohort summary. When a full split manifest is
     supplied and validated, selected packet IDs must be in its external-test
-    partition.
+    partition. A selected split projection digest requires that validated
+    manifest and binds the ordered source projections of its selected rows.
     """
 
-    cfg = config or ExternalValidityPromotionConfig()
-    expectations = _benchmark_selections(payload)
+    return _external_validity_promotion_gate(
+        payload, config or ExternalValidityPromotionConfig(), _benchmark_selections(payload),
+    )
+
+
+def _external_validity_promotion_gate(
+    payload: Mapping[str, Any],
+    cfg: ExternalValidityPromotionConfig,
+    expectations: Sequence[Any],
+) -> RolloutGateResult:
     domains = list(cfg.required_domains)
     if expectations and "external_benchmark_scores" not in domains:
         domains.append("external_benchmark_scores")
@@ -2171,12 +2180,6 @@ def external_validity_promotion_gate(
             domain_warnings = []
         else:
             domain_failures, domain_warnings, domain_details = _external_domain_failures(domain, packet, cfg)
-        if domain == "external_benchmark_scores" and expectations:
-            population_failures, population_details = _external_benchmark_population_failures(
-                expectations[0], domain_details,
-            )
-            domain_failures.extend(population_failures)
-            domain_details.update(population_details)
         failures.extend(domain_failures)
         warnings.extend(domain_warnings)
         domain_entry.update(domain_details)
@@ -2184,6 +2187,34 @@ def external_validity_promotion_gate(
         domain_metrics[domain] = domain_entry
 
     benchmark = domain_metrics.get("external_benchmark_scores", {})
+    if expectations and benchmark.get("present"):
+        if (
+            split_manifest is not None
+            and domain_status["leak_free_splits"]
+            and benchmark.get("packet_results_reconciled")
+            and any(isinstance(selection, Mapping) and "split_projection_digest" in selection
+                    for selection in expectations)
+        ):
+            from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+                external_benchmark_split_projection_digest,
+            )
+
+            packet_ids = benchmark["observed_packet_ids"]
+            examples = {example.sample_id: example for example in split_manifest.examples}
+            if all(split_manifest.assignments.get(packet_id) == EXTERNAL_TEST_SPLIT for packet_id in packet_ids):
+                projection = external_benchmark_split_projection_digest(
+                    [examples[packet_id] for packet_id in packet_ids]
+                )
+                if projection is not None:
+                    benchmark["observed_split_projection_digest"] = _normalized_digest_ref(projection)
+        population_failures, population_details = _external_benchmark_population_failures(
+            expectations[0], benchmark,
+        )
+        benchmark.update(population_details)
+        if population_failures:
+            domain_status["external_benchmark_scores"] = False
+            failures.extend(population_failures)
+
     if (
         split_manifest is not None
         and domain_status["leak_free_splits"]
@@ -2543,6 +2574,8 @@ def _compiler_system_external_validity_result(
             details["selected_semantic_facet_coverage_schema_reconciled"] = False
         if "external_benchmark_scores:selected_prediction_revision_policy_mismatch" in failures:
             details["selected_prediction_revision_policy_reconciled"] = False
+        if any(reason.startswith("external_benchmark_scores:selected_split_projection_") for reason in failures):
+            details["selected_split_projection_reconciled"] = False
         if any(reason.startswith("external_benchmark_scores:selected_population_") for reason in failures):
             details["selected_population_reconciled"] = False
         if replay_required:
@@ -2571,7 +2604,7 @@ def _compiler_system_external_validity_result(
                 continue
 
         candidate = {**packet, "expected_external_benchmark": expectations[0]} if expectations else packet
-        result = external_validity_promotion_gate(candidate)
+        result = _external_validity_promotion_gate(candidate, ExternalValidityPromotionConfig(), expectations)
         if len(expectations) > 1:
             # All selectors must see the actual rows reconciled in this gate.
             details = result.metrics["evidence_domains"].get("external_benchmark_scores", {})
@@ -2583,6 +2616,13 @@ def _compiler_system_external_validity_result(
                     details["expected_prediction_revision_policy"] = observed_selection["expected_prediction_revision_policy"]
                     details["selected_prediction_revision_policy_reconciled"] = observed_selection[
                         "selected_prediction_revision_policy_reconciled"]
+                if (
+                    "expected_split_projection_digest" in observed_selection
+                    and details.get("selected_split_projection_reconciled") is not False
+                ):
+                    details["expected_split_projection_digest"] = observed_selection["expected_split_projection_digest"]
+                    details["selected_split_projection_reconciled"] = observed_selection[
+                        "selected_split_projection_reconciled"]
             if failures:
                 result = refuse_population(result, failures)
         replayed.append(result)
@@ -2606,7 +2646,8 @@ def _compiler_system_external_validity_result(
     failures = [failure for result in results for failure in result.failures]
     population_failures = [
         failure for failure in failures
-        if failure.startswith("external_benchmark_scores:selected_population_")
+        if failure.startswith(("external_benchmark_scores:selected_population_",
+                               "external_benchmark_scores:selected_split_projection_"))
         or failure in {
             "external_benchmark_scores:selected_results_mismatch",
             "external_benchmark_scores:selected_semantic_facet_coverage_schema_mismatch",
@@ -3628,9 +3669,11 @@ def _external_benchmark_population_failures(
     result_keys = population_keys | {"packet_results_digest"}
     facet_key = "semantic_facet_coverage_schema"
     revision_key = "prediction_revision_policy"
+    split_key = "split_projection_digest"
     measurement_keys = result_keys | {facet_key}
+    revision_keys = measurement_keys | {revision_key}
     if not isinstance(expected, Mapping) or set(expected) not in (
-        population_keys, result_keys, measurement_keys, measurement_keys | {revision_key},
+        population_keys, result_keys, measurement_keys, revision_keys, revision_keys | {split_key},
     ):
         return invalid, details
     revision_policy = expected.get(revision_key)
@@ -3642,6 +3685,9 @@ def _external_benchmark_population_failures(
             return invalid, details
     result_pin = expected.get("packet_results_digest")
     if "packet_results_digest" in expected and (type(result_pin) is not str or not _valid_digest_ref(result_pin)):
+        return invalid, details
+    split_pin = expected.get(split_key)
+    if split_key in expected and (type(split_pin) is not str or not _valid_digest_ref(split_pin)):
         return invalid, details
     facet_schema = expected.get(facet_key)
     if facet_key in expected and (type(facet_schema) is not str or not facet_schema):
@@ -3685,6 +3731,16 @@ def _external_benchmark_population_failures(
                        selected_prediction_revision_policy_reconciled=agreement)
         if not agreement:
             failures.append("external_benchmark_scores:selected_prediction_revision_policy_mismatch")
+    if split_pin is not None:
+        expected_projection = _normalized_digest_ref(split_pin)
+        observed_projection = observed.get("observed_split_projection_digest")
+        agreement = matches and observed_projection == expected_projection
+        details.update(expected_split_projection_digest=expected_projection,
+                       selected_split_projection_reconciled=agreement)
+        if observed_projection is None:
+            failures.append("external_benchmark_scores:selected_split_projection_unavailable")
+        elif not agreement:
+            failures.append("external_benchmark_scores:selected_split_projection_mismatch")
     return failures, details
 
 
