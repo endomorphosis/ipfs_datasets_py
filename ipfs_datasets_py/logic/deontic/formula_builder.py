@@ -5275,6 +5275,14 @@ def _reference_formula_readiness(
             supported = supported and _local_reference_metadata_is_consistent(norm, allowed)
         else:
             supported = supported and all(ids and ids.issubset(available) for ids in required_sets)
+            # Resolving the proviso cannot discharge an unrelated citation in
+            # the same norm. Use the scoped citation inventory; resolved
+            # metadata can also carry references from a neighboring norm.
+            supported = supported and all(
+                isinstance(item, Mapping) and not _reference_is_external(item)
+                and (ids := _reference_record_ids(item)) and ids.issubset(available)
+                for item in norm.cross_references
+            )
             if any(_reference_claims_same_document(item) and not _is_same_document_resolved_reference(item) for item in all_metadata):
                 supported = False
         allowed_blockers = {"cross_reference_requires_resolution", "llm_repair_required"}

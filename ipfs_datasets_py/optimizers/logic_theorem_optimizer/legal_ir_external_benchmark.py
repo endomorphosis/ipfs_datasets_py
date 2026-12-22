@@ -435,7 +435,7 @@ class ExternalLegalExpertBenchmarkPacket:
             ),
             adjudication_metadata=dict(_mapping(value.get("adjudication_metadata"))),
             acceptable_ambiguity=dict(_mapping(value.get("acceptable_ambiguity"))),
-            reference_ir=dict(_mapping(value.get("reference_ir"))),
+            reference_ir=value.get("reference_ir", {}),
             tags=_strings(value.get("tags")),
             source_document_id=_string(value.get("source_document_id")),
             split=_string(value.get("split") or EXTERNAL_TEST_SPLIT),
@@ -477,6 +477,8 @@ class ExternalLegalExpertBenchmarkPacket:
             raise LegalIRExternalBenchmarkError("at least one proof obligation is required")
         if len({item.obligation_id for item in self.proof_obligations}) != len(self.proof_obligations):
             raise LegalIRExternalBenchmarkError("duplicate proof obligation id")
+        if not isinstance(self.reference_ir, Mapping):
+            raise LegalIRExternalBenchmarkError("reference_ir must be an object")
         object.__setattr__(
             self,
             "expected_ir_families",

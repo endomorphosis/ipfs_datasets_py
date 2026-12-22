@@ -1310,6 +1310,58 @@ def test_benchmark_jsonl_loader_reports_malformed_requirement_collection(tmp_pat
         load_external_expert_benchmark_packets(fixture)
 
 
+@pytest.mark.parametrize("route", ["typed", "jsonl"])
+@pytest.mark.parametrize("shape", ["null", "empty-array", "reference-array", "encoded-reference", "boolean", "number"])
+def test_external_benchmark_refuses_malformed_reference_ir(tmp_path, route, shape):
+    import json
+
+    packet = _packets()[0]
+    malformed = {
+        "null": None,
+        "empty-array": [],
+        "reference-array": [packet.reference_ir],
+        "encoded-reference": json.dumps(packet.reference_ir),
+        "boolean": False,
+        "number": 0,
+    }[shape]
+    if route == "typed":
+        with pytest.raises(LegalIRExternalBenchmarkError, match="reference_ir must be an object"):
+            replace(packet, reference_ir=malformed)
+    else:
+        path = tmp_path / "benchmark.jsonl"
+        original = packet.to_dict()
+        offered = {**packet.to_dict(include_digest=False), "reference_ir": malformed}
+        path.write_text(json.dumps(original) + "\n" + json.dumps(offered) + "\n", encoding="utf-8")
+
+        with pytest.raises(LegalIRExternalBenchmarkError, match=r"benchmark[.]jsonl:2: .*reference_ir must be an object"):
+            load_external_expert_benchmark_packets(path)
+
+
+@pytest.mark.parametrize("reference", ["exact", "omitted", "empty-object"])
+def test_external_benchmark_preserves_a_genuine_or_absent_reference_ir(tmp_path, reference):
+    import json
+
+    packet = _packets()[0]
+    payload = packet.to_dict(include_digest=False)
+    prediction = _prediction(packet)
+    if reference != "exact":
+        prediction.pop("candidate_ir")
+        payload.pop("reference_ir")
+        if reference == "empty-object":
+            payload["reference_ir"] = {}
+    path = tmp_path / "benchmark.jsonl"
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    loaded, = load_external_expert_benchmark_packets(path)
+
+    expected = packet if reference == "exact" else replace(packet, reference_ir={})
+    assert loaded.digest == expected.digest
+    report = evaluate_external_legal_expert_benchmark([loaded], [prediction])
+    assert report.accepted is True
+    measured = report.to_dict()["measured_validity"]
+    assert measured["measured_pair_count"] == int(reference == "exact")
+    assert measured["fixed_cohort_validity_score"] == float(reference == "exact")
+
+
 @pytest.mark.parametrize("pinned", [False, True], ids=["legacy", "pinned"])
 @pytest.mark.parametrize("field", ["source_text", "statement"], ids=["source", "proof-target"])
 def test_benchmark_jsonl_refuses_duplicate_reference_fields_before_scoring(tmp_path, pinned, field):

@@ -827,7 +827,6 @@ def extract_normative_elements(
         elements: List[Dict[str, Any]] = status_elements
         _apply_definition_context(elements)
         _apply_cross_reference_context(elements)
-        _apply_same_document_reference_repair_clearance(elements)
         _apply_local_applicability_repair_clearance(elements)
         _apply_local_scope_condition_repair_clearance(elements)
         _apply_local_scope_exception_repair_clearance(elements)
@@ -856,7 +855,6 @@ def extract_normative_elements(
         elements = expand_enumerated_norms(elements)
     _apply_definition_context(elements)
     _apply_cross_reference_context(elements)
-    _apply_same_document_reference_repair_clearance(elements)
     _apply_local_applicability_repair_clearance(elements)
     _apply_local_scope_condition_repair_clearance(elements)
     _apply_local_scope_exception_repair_clearance(elements)
@@ -868,61 +866,6 @@ def extract_normative_elements(
     for element in elements:
         _keep_without_phrase(element)
     return elements
-
-
-def _apply_same_document_reference_repair_clearance(elements: List[Dict[str, Any]]) -> None:
-    """Clear active repair when a reference exception resolves in-document.
-
-    A clause such as ``except as provided in section 552`` is not proof-ready
-    when parsed by itself. When the parser has same-document evidence that the
-    cited section exists, however, the reference is deterministic provenance,
-    not an LLM repair task. Parser warnings and theorem promotion remain
-    conservative audit signals; this only updates active repair status.
-    """
-
-    for element in elements or []:
-        if not _has_resolved_same_document_reference_exception(element):
-            continue
-        _mark_same_document_reference_resolutions(element)
-
-        resolution = {
-            "type": "resolved_same_document_reference_exception",
-            "references": _same_document_reference_values(element),
-            "reason": "numbered exception reference is backed by same-document section context",
-        }
-
-        element["active_repair_warnings"] = []
-        element["repair_required_warnings"] = []
-
-        readiness = dict(element.get("export_readiness") or {})
-        readiness["metric_requires_validation"] = False
-        readiness["metric_repair_required"] = False
-        readiness["deterministic_resolution"] = resolution
-        element["export_readiness"] = readiness
-
-        repair = dict(element.get("llm_repair") or {})
-        repair["required"] = False
-        repair["allow_llm_repair"] = False
-        repair["reasons"] = []
-        repair["prompt_context"] = {}
-        repair["prompt_hash"] = ""
-        repair["suggested_router"] = ""
-        repair["deterministically_resolved"] = True
-        repair["deterministic_resolution"] = resolution
-        element["llm_repair"] = repair
-
-
-def _has_resolved_same_document_reference_exception(element: Dict[str, Any]) -> bool:
-    if not element.get("exceptions") and not element.get("exception_details"):
-        return False
-    if not element.get("cross_references") and not element.get("cross_reference_details"):
-        return False
-    return any(
-        isinstance(ref, dict)
-        and ref.get("target_exists") is True
-        and str(ref.get("resolution_status") or "").lower() == "resolved"
-        for ref in element.get("resolved_cross_references") or []
-    )
 
 
 def _mark_same_document_reference_resolutions(element: Dict[str, Any]) -> None:
@@ -1320,8 +1263,8 @@ def _apply_formula_resolved_repair_clearance(elements: List[Dict[str, Any]]) -> 
     the IR/formula layer has already produced an explicit source-grounded
     deterministic resolution: a single substantive exception represented as a
     negated antecedent, or an override used solely as precedence provenance.
-    Numbered reference exceptions without same-document resolution remain
-    blocked by the formula record and are not changed here.
+    Same-document reference exceptions use the formula's complete reference
+    check, so a resolved citation cannot clear another dependency.
     """
 
     try:
@@ -1332,6 +1275,7 @@ def _apply_formula_resolved_repair_clearance(elements: List[Dict[str, Any]]) -> 
     clearable_resolution_types = {
         "standard_substantive_exception",
         "pure_precedence_override",
+        "resolved_same_document_reference_exception",
     }
 
     for element in elements or []:
@@ -1357,6 +1301,12 @@ def _apply_formula_resolved_repair_clearance(elements: List[Dict[str, Any]]) -> 
             if not precedence_records:
                 continue
             element["resolved_cross_references"] = precedence_records
+        elif resolution_type == "resolved_same_document_reference_exception":
+            deterministic_resolution = {
+                "type": resolution_type,
+                "references": _same_document_reference_values(element),
+                "reason": "numbered exception reference is backed by same-document section context",
+            }
 
         element["active_repair_warnings"] = []
         element["repair_required_warnings"] = []
@@ -3986,6 +3936,8 @@ def _apply_cross_reference_context(elements: List[Dict[str, Any]]) -> None:
         element["resolved_cross_references"] = resolved_refs
         if resolved_refs:
             _finalize_element(element)
+            if element.get("exceptions") or element.get("exception_details"):
+                _mark_same_document_reference_resolutions(element)
 
 
 def _build_section_index(elements: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:

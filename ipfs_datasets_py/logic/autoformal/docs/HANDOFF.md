@@ -1,5 +1,22 @@
 # Current handoff
 
+## Keep unresolved citations in repair and malformed references out of scoring
+
+Same-document section lookup supplies provenance for the cited occurrence.
+The parser now uses formula readiness before clearing repair for reference
+exceptions. Every citation retained on the rule must resolve. A known
+section leaves a missing citation or a separate substantive exception open,
+and the source offsets and parser warnings remain available for review.
+Complete reference-only exceptions still carry their local provenance.
+
+External benchmark intake now requires an object for any supplied
+`reference_ir`. This applies to JSONL intake and typed packet construction.
+Omission and an empty object keep their previous reference-free behavior.
+A string, list, boolean or explicit null now reports a validation error
+before it can receive legacy evaluation credit.
+
+The local qualification used authored legal text and benchmark fixtures.
+
 ## Preserve reviewed proof-feedback identity across current observations
 
 New reviewed finite counterexamples bind the exact reviewed obligation and
