@@ -1166,6 +1166,35 @@ includes all reported wordings, predictions, proof sources and controls.
 
 ### Check a ranked list of conditional proposals
 
+Add `--conditional-attempts N` before `roundtrip` to request a list
+for Lean. This option requires the explicit CPU arm, a selector and
+`--selector-dir`. Use a value from 1 through 4. Without this option you
+still get the original single result.
+
+```bash
+sentence='The clerk may serve a notice only if the file is complete.'
+slots='_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete'
+"${decoder[@]}" "${policy[@]}" --conditional-attempts 2 roundtrip --input "$slots" > attempts.json
+jq -jr --arg s "$sentence" --arg x "$slots" \
+  '[$s, $x, (.attempts[] | (.value // ""), (.reverse.value // ""))] | join("\t")' \
+  attempts.json > proposals.tsv
+```
+
+Run `family-select` on `proposals.tsv` as below. Use fresh paths.
+If your command returned 1, retain the unsuccessful attempts and
+their charges. It returns 0 if at least one pair had both outputs
+in the required format. Only Lean can report a passing index. Never
+interpolate generated text into executable code.
+
+The `ipfslogic-conditional-proposals/v1` report preserves every requested
+position. Learned selectors rank the four interventions by decreasing
+probability, breaking ties by the smaller action number. Lookup puts
+its match first and the others in numeric order. An incomplete forward
+generation gets no reverse call. An incomplete reverse retains its
+trace with a null value. Neither can be substituted with the input.
+`encode_calls` and `decode_calls` give actual generation counts, even
+if the first pair checked later by Lean was correct.
+
 Prepare a UTF-8 row containing the original sentence and its nine-slot
 input, followed by **one to four** pairs of fields. Each pair contains a
 proposed program and the slots returned from that program alone. Separate
@@ -1181,6 +1210,8 @@ example, run
 
 ```sh
 sentence='The clerk may serve a notice only if the file is complete.'
+slots='_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete'
+program='family " ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete "'
 printf '%s\t%s\t%s\t\t%s\t%s' "$sentence" "$slots" "$program" "$program" "$slots" > ranked.tsv
 lake env lean --run Tools/InspectModal.lean family-select ranked.tsv selected.txt
 cat selected.txt

@@ -1,5 +1,21 @@
 # Training and experiment history
 
+## Replaying the ranked conditional decoder
+
+The `--conditional-attempts` option was checked on the preceding
+[288-sentence panel](#checking-a-second-proposal). The panel was already
+known. For each of the 224 inputs with slots we ran all four actions
+separately for each of four policies, with no access to answers. All
+3,584 forward and 3,584 reverse traces reproduced the original attempts.
+Twenty command-line replays covered the four budgets and the single-output
+interface. They used 88 additional generation calls.
+
+Lean checked every ordered prefix, sharing only byte-identical requests.
+All 3,584 positions or refusals agreed with the individual candidate checks
+on 1,178 different inputs. These are repeated uses of the same panel.
+No weights changed. A successful invocation can still give Lean no
+acceptable pair.
+
 ## Checking a second proposal
 
 We froze the step 576 explicit model and step 96 selectors before opening
@@ -22,8 +38,8 @@ The four actions and every ranking were saved before checking programs.
 | Reward | 208 | 221 | 221 | 45 / 64 | 240 |
 
 The deterministic Lean translator returned 224 programs covering 48 full
-sets. On three numbered sentences every action omitted part of the
-reading list for “shall apply” or “shall not apply” with “only if”.
+sets. On three numbered sentences every action predicted a duty or prohibition
+instead of applicability for “shall apply” or “shall not apply” with “only if”.
 Trial order alone cannot repair those cases. The preselected reward
 ordering tied supervised training. The trained methods each lost one
 first choice against the frozen order on the similar-name panel.
