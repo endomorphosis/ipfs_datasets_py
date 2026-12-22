@@ -718,6 +718,41 @@ private def substitute (s : String) :=
 #guard (analyze (w "family \" ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \" junk")).isNone
 #guard (analyze (w "family \" ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \"\n#check main")).isNone
 
+
+-- Citation sites belong to a facet. Neither changing a path component nor
+-- moving the same address between action and test is a harmless edit.
+private def actionSite := "The clerk shall file under subsection (a) if the seal breaks."
+private def testSite := "The clerk shall file if the seal breaks under subsection (a)."
+private def otherSite := "The clerk shall file under subsection (b) if the seal breaks."
+#guard preserves actionSite 2
+#guard preserves testSite 2
+#guard preserves otherSite 2
+#guard preserves "This section shall not apply if an order under paragraph (2) issues." 1
+#guard preserves "Each clerk may file under section 81(a)(2) only if clause (ii) applies." 2
+#guard preserves "No clerk may disclose under paragraph (1) unless a permit under subsection (b) exists." 4
+
+private def crossed (a b : String) : Bool :=
+  let s := w a
+  let t := w b
+  match lexical s, lexical t, target s, target t with
+  | some x, some u, some y, some v =>
+    inverse y == some s && inverse v == some t &&
+    (check s x v x).isNone && (check s x y u).isNone && (check s u y x).isNone &&
+    Ranking.select s x [⟨v,u⟩,⟨y,u⟩,⟨y,x⟩] == some 2
+  | _, _, _, _ => false
+#guard crossed actionSite testSite
+#guard crossed actionSite otherSite
+#guard crossed actionSite "The clerk shall file under paragraph (a) if the seal breaks."
+
+private def noSlots (s : String) : Bool :=
+  (lexical (w s)).isNone && (target (w s)).isNone
+#guard noSlots "The clerk shall file under subsection (a)( if the seal breaks."
+#guard noSlots "The clerk shall file under subsection (a) (b) if the seal breaks."
+#guard noSlots "The clerk shall file under section (a) if the seal breaks."
+#guard noSlots "The clerk shall file under paragraph (0) if the seal breaks."
+#guard noSlots "The clerk shall file under subsection (a) if the seal breaks unless notice arrives."
+#guard noSlots "The clerk shall file under subsection (a) if the seal breaks (usually)."
+
 end IPFSLogic.Tests.ConditionalFamily
 
 #print axioms IPFSLogic.Tests.ConditionalFamily.guardDirection

@@ -1316,7 +1316,7 @@ bytes. Keep the source and the reference program out of the reverse call.
 | `family-expand` | Lexical fields | Reconstructed sentence |
 | `family-term` | Original sentence | Deterministic reference program for all offered readings |
 | `family-inverse` | Program only | Wording recovered through the relational formulas and spelling code |
-| `family-check` | Original, input slots, proposed program, returned slots, separated by tabs | Exact TC1 term for that occurrence |
+| `family-check` | Original, input slots, proposed program, returned slots, separated by tabs | TC1 for plain wording or TC2 with checked printed addresses |
 | `family-select` | Original, input slots, then one to four proposal and return pairs | Zero-based index of the first passing proposal |
 
 For example, consider a fictional notice rule.
@@ -1356,10 +1356,24 @@ candidate as data and never evaluates user code.
 Use `family-check` on the model's actual two outputs. A different rule can
 make a valid round trip on its own. The `agreement` theorem requires the
 formal inverse and both lexical inverses to identify the same original
-bytes. The `all_meanings` theorem covers each offered reading under the
-given interpretation. An unresolved subject can have valid slots but no
-program. Keep `open/condition` in the denominator. There is no automatic
-selection of legal meaning, review status or training credit.
+bytes. The `offered_meaning` theorem covers every offered reading under
+the given interpretation. For the plain grammar, `plain_clause` and
+`all_meanings` keep the original forward evidence usable.
+
+`Family.parseClause` tries the plain grammar first. If that fails, it
+tries the existing cited grammar for parenthesized references in the
+action or test. For example, the atom for “subsection (a)” is
+`_subsection_ZCIaZCJ`. Send the program alone to `family-inverse`.
+`recoverClause` reconstructs the clause from the ordered formulas and
+spelling code. `certified` distinguishes the two certificates. For TC2,
+`cited_check` proves that the recovered list of printed sites is nonempty
+and each site aligns with the clause. Use `cited-inverse` for a TC2
+certificate and `condition-inverse` for TC1. Neither mode chooses a
+cross-reference target.
+
+An unresolved subject can have valid slots but no program. Keep
+`open/condition` in the denominator. There is no automatic selection
+of legal meaning, review status or training credit.
 
 ## Shorten a checked conditional and check its return
 

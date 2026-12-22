@@ -5423,9 +5423,10 @@ def test_lean_logic_library_checks_full_conditional_family_both_directions():
     files = gate.lean_logic_sources()
     core = files["IPFSLogic/USCode/ConditionNames.lean"]
     assert "let choices ← names.mapM viewOf" in core
-    assert "Recovery.restoreAll ps" in core
+    assert "Recovery.restoreAllWith parseClause ps" in core
     assert "let ps ← Recovery.collect result.1" in core
-    assert "let d ← Recovery.decodeAll ps result.2" in core
+    assert "let m ← Recovery.decodeStyle result.2" in core
+    assert "(recoverClause result).map render" in core
     assert "render c = s ∧ readSlots x = some c ∧ readSlots z = some c" in core
     checks = files["Tests/Axioms.lean"].splitlines()
     scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family"
@@ -5443,6 +5444,34 @@ def test_lean_logic_library_checks_full_conditional_family_both_directions():
         assert f'"family-{mode}" => pure (Names.Family.{function} s)' in inspector
     assert 'mode == "family-check"' in inspector
     assert 'Names.Family.check (w original) (w input) (w candidate) (w returned)' in inspector
+
+
+def test_lean_logic_recovers_citations_in_the_checked_conditional_family():
+    files = gate.lean_logic_sources()
+    source = files["IPFSLogic/USCode/ConditionNames.lean"]
+    assert "| none => Cited.parse s" in source
+    assert "if (forward (render c)).isSome then encode c else Cited.write c" in source
+    assert "Cited.inverse (certificate d) = some s" in source
+    assert "∀ a ∈ Cited.sites d, Cited.Aligned d a" in source
+    checks = files["Tests/Axioms.lean"].splitlines()
+    parent = "IPFSLogic.USCode.TrailingCondition."
+    for goal in ("Recovery.restoreAllWith", "Recovery.originalAllWith"):
+        assert checks.count(f"#print axioms {parent}{goal}") == 1
+    scope = parent + "Controlled.Names.Family"
+    for goal in ("parseClause", "plain_clause", "parsed", "certificate", "certified",
+                 "recoverClause", "recovered", "recovered_sites", "different_sites",
+                 "cited_check", "offered_meaning"):
+        assert checks.count(f"#print axioms {scope}.{goal}") == 1
+
+    root = Path(gate.__file__).parent / "lean"
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert "#guard crossed actionSite testSite" in controls
+    assert "#guard crossed actionSite otherSite" in controls
+    assert '#guard noSlots "The clerk shall file under subsection (a) (b)' in controls
+    driver = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    check = driver.split('else if mode == "family-check" then do', 1)[1].split("else if", 1)[0]
+    assert "checked.map Names.Family.certificate" in check
+    assert "checked.map TrailingCondition.encode" not in check
 
 
 def test_lean_logic_library_checks_first_complete_proposal_in_supplied_order():

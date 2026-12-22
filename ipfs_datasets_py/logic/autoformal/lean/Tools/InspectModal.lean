@@ -362,7 +362,7 @@ def batch (mode path dest : String) : IO Unit := do
       unless [original,input,candidate,returned].all (fun x => x.utf8ByteSize ≤ 4096) do
         throw (IO.userError "family size")
       let checked := Names.Family.check (w original) (w input) (w candidate) (w returned)
-      pure ((checked.map TrailingCondition.encode).getD (w "open/condition"))
+      pure ((checked.map Names.Family.certificate).getD (w "open/condition"))
     else if mode == "name-check" then do
       let [original,input,candidate] := line.splitOn "\t" | throw (IO.userError "name fields")
       unless original.utf8ByteSize ≤ 256 && input.utf8ByteSize ≤ 400 && candidate.utf8ByteSize ≤ 400 do

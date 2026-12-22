@@ -517,10 +517,12 @@ theorem checkedAll {s : Text} {ps : List Profile} {c : Clause} :
 
 /-- Restore one spelling only if parsing it recovers the full ordered
     list. A single shared profile cannot justify a replacement. -/
-def restoreAll (ps : List Profile) (m : Style) : Option Clause :=
+def restoreAllWith (parser : Text → Option Clause) (ps : List Profile) (m : Style) : Option Clause :=
   match ps with
   | [] => none
-  | p :: rest => Surface.filter (propose p m) fun d => profiles d = p :: rest
+  | p :: rest => Surface.filter (proposeWith parser p m) fun d => profiles d = p :: rest
+
+def restoreAll := restoreAllWith forward
 
 theorem restoredAll {ps : List Profile} {m : Style} {d : Clause}
     (h : restoreAll ps m = some d) :
@@ -533,17 +535,22 @@ theorem restoredAll {ps : List Profile} {m : Style} {d : Clause}
     have back := (fromText src).1
     exact ⟨back.symm ▸ src,b,sty⟩
 
-theorem originalAll {s : Text} {c : Clause} (h : forward s = some c)
-    (any : readings c ≠ []) : restoreAll (profiles c) (style c) = some c := by
+theorem originalAllWith {parser : Text → Option Clause} {s : Text} {c : Clause}
+    (h : parser s = some c) (text : render c = s) (plain : c.stem.interrupted = false)
+    (any : readings c ≠ []) : restoreAllWith parser (profiles c) (style c) = some c := by
   unfold profiles
   cases e : readings c with
   | nil => exact False.elim (any e)
   | cons v tail =>
     have m : v ∈ readings c := e.symm ▸ (List.Mem.head tail : v ∈ v :: tail)
-    apply Surface.accept (proposeExact h (fromText h).1 (contiguous h) m)
+    apply Surface.accept (proposeExact h text plain m)
     unfold profiles
     rw [e]
     rfl
+
+theorem originalAll {s : Text} {c : Clause} (h : forward s = some c)
+    (any : readings c ≠ []) : restoreAll (profiles c) (style c) = some c :=
+  originalAllWith h (fromText h).1 (contiguous h) any
 
 def decodeAll (ps : List Profile) (n : Nat) : Option Clause := do
   restoreAll ps (← decodeStyle n)

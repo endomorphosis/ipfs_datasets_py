@@ -1,4 +1,5 @@
 import IPFSLogic.USCode.ConditionTraining
+import IPFSLogic.USCode.CitedCondition
 
 /- Make a multiword label one copy action. No learned vocabulary, source
    dictionary, argument IDs or lookup from the opposite direction. Group
@@ -227,31 +228,75 @@ private def scanSlots (x : Text) : Option Clause := do
     ⟨prior,← parts.getLast?,who,← readAtom a,← Modal.operatorOf o,n == sign true,false,← readAtom f⟩
   return ⟨m,p == pause true,cue,← readAtom t⟩
 
+/-- Prefer the original plain grammar. The only fallback is the existing
+    address grammar, with at least one checked parenthesized reference
+    in the action or the test. Neither profile resolves an external target. -/
+def parseClause (s : Text) : Option Clause :=
+  match forward s with
+  | some c => some c
+  | none => Cited.parse s
+
+theorem plain_clause {s : Text} {c : Clause} (h : forward s = some c) :
+    parseClause s = some c := by
+  rw [parseClause,h]
+
+theorem parsed {s : Text} {c : Clause} (h : parseClause s = some c) :
+    render c = s ∧ c.stem.interrupted = false := by
+  cases q : forward s with
+  | some d =>
+    cases Option.some.inj ((plain_clause q).symm.trans h)
+    exact ⟨(fromText q).1,Recovery.contiguous q⟩
+  | none =>
+    rw [parseClause,q] at h
+    obtain ⟨a,b,_⟩ := Cited.fromSource h
+    exact ⟨b,a.1⟩
+
+/-- Return the source grammar's own evidence. A cited sentence cannot
+    be certified by relabelling its bytes as a plain conditional. -/
+def certificate (c : Clause) : Text :=
+  if (forward (render c)).isSome then encode c else Cited.write c
+
+theorem certified {s : Text} {c : Clause} (h : parseClause s = some c) :
+    (forward s = some c ∧ TrailingCondition.inverse (certificate c) = some s) ∨
+    (forward s = none ∧ Cited.parse s = some c ∧ Cited.inverse (certificate c) = some s ∧
+     (Cited.sites c).isEmpty = false ∧ ∀ a ∈ Cited.sites c, Cited.Aligned c a) := by
+  have r := (parsed h).1
+  unfold certificate
+  rw [r]
+  cases f : forward s with
+  | some d =>
+    cases Option.some.inj ((plain_clause f).symm.trans h)
+    exact .inl ⟨rfl,(fromText f).2.2⟩
+  | none =>
+    rw [parseClause,f] at h
+    obtain ⟨a,_,_,b⟩ := Cited.fromSource h
+    exact .inr ⟨rfl,h,b,a.2.1,fun _ m => Cited.printed h m⟩
+
 def readSlots (x : Text) : Option Clause :=
-  Surface.filter (scanSlots x) fun c => slots c = x ∧ forward (render c) = some c
+  Surface.filter (scanSlots x) fun c => slots c = x ∧ parseClause (render c) = some c
 
 def lexical (s : Text) : Option Text :=
-  (Surface.filter (forward s) fun c => readSlots (slots c) = some c).map slots
+  (Surface.filter (parseClause s) fun c => readSlots (slots c) = some c).map slots
 
 def expand (x : Text) : Option Text := (readSlots x).map render
 
 variable {x s y z : Text} {c d : Clause}
 
 theorem slot_evidence (h : readSlots x = some c) :
-    slots c = x ∧ forward (render c) = some c := (Surface.evidence h).2
+    slots c = x ∧ parseClause (render c) = some c := (Surface.evidence h).2
 
 theorem lexical_iff : lexical s = some x ↔ expand x = some s := by
   constructor
   · intro h
     unfold lexical at h
-    cases g : Surface.filter (forward s) (fun c => readSlots (slots c) = some c) with
+    cases g : Surface.filter (parseClause s) (fun c => readSlots (slots c) = some c) with
     | none => rw [g] at h; contradiction
     | some c =>
       rw [g] at h
       have k : slots c = x := Option.some.inj h
       obtain ⟨f,a⟩ := Surface.evidence g
       rw [← k,expand,a]
-      exact congrArg some (fromText f).1
+      exact congrArg some (parsed f).1
   · intro h
     unfold expand at h
     cases a : readSlots x with
@@ -260,8 +305,8 @@ theorem lexical_iff : lexical s = some x ↔ expand x = some s := by
       rw [a] at h
       have hy : render c = s := Option.some.inj h
       have k := (slot_evidence a).1
-      have src : forward s = some c := hy ▸ (slot_evidence a).2
-      have h' : Surface.filter (forward s) (fun d => readSlots (slots d) = some d) = some c :=
+      have src : parseClause s = some c := hy ▸ (slot_evidence a).2
+      have h' : Surface.filter (parseClause s) (fun d => readSlots (slots d) = some d) = some c :=
         Surface.accept src (show readSlots (slots c) = some c from k.symm ▸ a)
       rw [lexical,h']
       exact congrArg some k
@@ -314,11 +359,11 @@ private def readBody (t : Text) : Option Clause := do
   let test ← readAtom u
   let ps : List Recovery.Profile := choices.map fun v =>
     ⟨v,Recovery.link cue,Recovery.polarity v neg,context,who.quantifies,actor,act,test⟩
-  Recovery.restoreAll ps ⟨who,op,neg,p == pause true,cue == .provided⟩
+  Recovery.restoreAllWith parseClause ps ⟨who,op,neg,p == pause true,cue == .provided⟩
 
 def analyze (t : Text) : Option Clause :=
   Surface.filter (readBody t) fun c =>
-    term c = t ∧ forward (render c) = some c ∧ readings c ≠ []
+    term c = t ∧ parseClause (render c) = some c ∧ readings c ≠ []
 
 def translation (c : Clause) : List Relational × Nat :=
   (Recovery.formulas c, Recovery.code (Recovery.style c))
@@ -328,16 +373,21 @@ def translation (c : Clause) : List Relational × Nat :=
 def family (argument : String) : Option (List Relational × Nat) :=
   (analyze (application (w argument))).map translation
 
-def invert (result : List Relational × Nat) : Option Text := do
+/-- Decode all profiles and the spelling alone. In particular the input
+    has no source slots, address list or copy of the original sentence. -/
+def recoverClause (result : List Relational × Nat) : Option Clause := do
   let ps ← Recovery.collect result.1
-  let d ← Recovery.decodeAll ps result.2
-  return render d
+  let m ← Recovery.decodeStyle result.2
+  Recovery.restoreAllWith parseClause ps m
+
+def invert (result : List Relational × Nat) : Option Text :=
+  (recoverClause result).map render
 
 def inverse (t : Text) : Option Text :=
   analyze t >>= fun c => invert (translation c)
 
 def target (s : Text) : Option Text :=
-  (Surface.filter (forward s) fun c => analyze (term c) = some c).map term
+  (Surface.filter (parseClause s) fun c => analyze (term c) = some c).map term
 
 /-- Require both observed directions. The model's input slots are checked
     against the source separately from its formal result and its return. -/
@@ -346,33 +396,49 @@ def check (s x y z : Text) : Option Clause :=
     render c = s ∧ readSlots x = some c ∧ readSlots z = some c
 
 theorem from_program (h : analyze y = some c) :
-    term c = y ∧ forward (render c) = some c ∧ readings c ≠ [] :=
+    term c = y ∧ parseClause (render c) = some c ∧ readings c ≠ [] :=
   (Surface.evidence h).2
+
+theorem recovered (h : analyze y = some c) :
+    recoverClause (translation c) = some c := by
+  obtain ⟨_,src,any⟩ := from_program h
+  obtain ⟨text,continuous⟩ := parsed src
+  unfold recoverClause translation
+  dsimp only
+  rw [Recovery.ordered,(Recovery.style_roundtrip _).1]
+  exact Recovery.originalAllWith src text continuous any
 
 theorem reparse (h : analyze y = some c) :
     invert (translation c) = some (render c) := by
-  obtain ⟨_,src,any⟩ := from_program h
-  change (Recovery.collect (Recovery.formulas c) >>= _) = _
-  rw [Recovery.ordered]
-  change (Recovery.decodeAll (Recovery.profiles c) (Recovery.code (Recovery.style c)) >>= _) = _
-  unfold Recovery.decodeAll
-  rw [(Recovery.style_roundtrip _).1]
-  change (Recovery.restoreAll (Recovery.profiles c) (Recovery.style c) >>= _) = _
-  rw [Recovery.originalAll src any]
+  rw [invert,recovered h]
   rfl
+
+/-- The formula family and spelling determine the actual site list.
+    A different printed number, facet or word offset changes that list. -/
+theorem recovered_sites (h : analyze y = some c) :
+    (recoverClause (translation c)).map Cited.sites = some (Cited.sites c) := by
+  rw [recovered h]
+  rfl
+
+theorem different_sites {t : Text} (h : analyze y = some c) (h' : analyze t = some d)
+    (hne : Cited.sites c ≠ Cited.sites d) : translation c ≠ translation d := by
+  intro eq
+  have same := recovered_sites h
+  rw [eq,recovered_sites h'] at same
+  exact hne (Option.some.inj same.symm)
 
 theorem program_iff : target s = some y ↔ inverse y = some s := by
   constructor
   · intro h
     unfold target at h
-    cases g : Surface.filter (forward s) (fun c => analyze (term c) = some c) with
+    cases g : Surface.filter (parseClause s) (fun c => analyze (term c) = some c) with
     | none => rw [g] at h; contradiction
     | some c =>
       rw [g] at h
       have k : term c = y := Option.some.inj h
       obtain ⟨f,a⟩ := Surface.evidence g
       rw [← k,inverse,a]
-      exact (reparse a).trans (congrArg some (fromText f).1)
+      exact (reparse a).trans (congrArg some (parsed f).1)
   · intro h
     unfold inverse at h
     cases a : analyze y with
@@ -381,14 +447,14 @@ theorem program_iff : target s = some y ↔ inverse y = some s := by
       rw [a] at h
       have hy : render c = s := Option.some.inj ((reparse a).symm.trans h)
       have k := (from_program a).1
-      have src : forward s = some c := hy ▸ (from_program a).2.1
-      have h' : Surface.filter (forward s) (fun d => analyze (term d) = some d) = some c :=
+      have src : parseClause s = some c := hy ▸ (from_program a).2.1
+      have h' : Surface.filter (parseClause s) (fun d => analyze (term d) = some d) = some c :=
         Surface.accept src (show analyze (term c) = some c from k.symm ▸ a)
       rw [target,h']
       exact congrArg some k
 
 theorem checked (h : check s x y z = some c) :
-    forward s = some c ∧ lexical s = some x ∧ target s = some y ∧
+    parseClause s = some c ∧ lexical s = some x ∧ target s = some y ∧
     x = z ∧ expand z = some s ∧ inverse y = some s ∧ readings c ≠ [] := by
   obtain ⟨a,b,k,l⟩ := Surface.evidence h
   have f := from_program a
@@ -405,10 +471,21 @@ theorem exact_term {arg : String} (h : check s x (application (w arg)) z = some 
   have r : family arg = some (translation c) := by rw [family,a]; rfl
   exact ⟨r,by rw [r]; exact (reparse a).trans (congrArg some b)⟩
 
+/-- Every newly checked observation has an exact citation parse and at
+    least one printed site. Each site is aligned in the recovered clause. -/
+theorem cited_check (h : check s x y z = some c) (plainMiss : forward s = none) :
+    ∃ d, recoverClause (translation c) = some d ∧ Cited.parse s = some d ∧
+      Cited.inverse (certificate d) = some s ∧ (Cited.sites d).isEmpty = false ∧
+      ∀ a ∈ Cited.sites d, Cited.Aligned d a := by
+  rcases certified (checked h).1 with good | cited
+  · rw [plainMiss] at good
+    cases good.1
+  · exact ⟨c,recovered (Surface.evidence h).1,cited.2⟩
+
 theorem same_readings (h : check s x y z = some c) (f : forward s = some d) :
     readings d = readings c ∧ Recovery.collect (translation c).1 = some (Recovery.profiles d) ∧
     (translation c).2 < 256 := by
-  cases Option.some.inj (f.symm.trans (checked h).1)
+  cases Option.some.inj ((plain_clause f).symm.trans (checked h).1)
   exact ⟨rfl, Recovery.ordered _,(Recovery.style_roundtrip _).2⟩
 
 private theorem includes (d : Clause) {v : View} {vs : List View} (a : v ∈ vs) :
@@ -417,11 +494,18 @@ private theorem includes (d : Clause) {v : View} {vs : List View} (a : v ∈ vs)
   | head => exact List.Mem.head _
   | tail _ _ ih => exact List.Mem.tail _ ih
 
+theorem offered_meaning {W : Type} (e : Interpretation W) (i : W) (n : Nat)
+    (h : check s x y z = some c) (v : View) (a : v ∈ readings c) :
+    sortRule c v ∈ (translation c).1 ∧
+    (trueAt e (sortRule c v) i n ↔ meaning e c v i n) ∧
+    parseClause s = some c :=
+  ⟨includes _ a,sort_exact e _ _ _ _,(checked h).1⟩
+
 theorem all_meanings {W : Type} (e : Interpretation W) (i : W) (n : Nat)
     (h : check s x y z = some c) (f : forward s = some d) (v : View) (a : v ∈ readings d) :
     sortRule d v ∈ (translation c).1 ∧
     (trueAt e (sortRule d v) i n ↔ meaning e d v i n) := by
-  cases Option.some.inj (f.symm.trans (checked h).1)
+  cases Option.some.inj ((plain_clause f).symm.trans (checked h).1)
   exact ⟨includes _ a,sort_exact e _ _ _ _⟩
 
 /-- Necessity and sufficiency for this bounded grammar. The inverse of
@@ -441,7 +525,7 @@ theorem agreement :
     | some c =>
       rw [a] at m
       have b : render c = s := Option.some.inj ((reparse a).symm.trans m)
-      have f : forward s = some c := b ▸ (from_program a).2.1
+      have f : parseClause s = some c := b ▸ (from_program a).2.1
       have identify : ∀ {v}, expand v = some s → readSlots v = some c := by
         intro v h
         unfold expand at h
@@ -450,7 +534,7 @@ theorem agreement :
         | some d =>
           rw [r] at h
           have k : render d = s := Option.some.inj h
-          have p : forward s = some d := k ▸ (slot_evidence r).2
+          have p : parseClause s = some d := k ▸ (slot_evidence r).2
           exact p.symm.trans f
       exact ⟨c,Surface.accept a ⟨b,identify i,identify j⟩⟩
 

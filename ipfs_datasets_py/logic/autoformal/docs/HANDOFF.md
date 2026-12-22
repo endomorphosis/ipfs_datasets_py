@@ -1,5 +1,16 @@
 # Current handoff
 
+## Checking model predictions that contain printed references
+
+The Lean conditional checker now recovers the location of each printed
+reference from the proposed program alone. The [guide](guides/uscode_source_coordinates.md)
+describes the TC1 and TC2 cases. On [720 historical occurrences](TRAINING_HISTORY.md#checking-conditional-programs-with-printed-references),
+the frozen reward policy reached 704 checked programs within two attempts.
+The supervised policy matched it. Nine sentences with an offered reading
+still need an applicability choice for “only if”. Seven had no offered
+reading. The reference targets and the legal interpretations remain open.
+Keep these exposed examples out of held-out claims.
+
 ## Retained source history reaches corpus consumers
 
 Source-bound V3 can prepare a fresh consumer binding from

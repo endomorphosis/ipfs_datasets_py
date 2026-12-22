@@ -1,5 +1,47 @@
 # Training and experiment history
 
+## Checking conditional programs with printed references
+
+We rejoined historical OLRC release 119-102 by XML member, block and
+source digest. In the earlier conditional inventory, 720 additional
+occurrences across 45 XML members had 873 printed reference sites.
+There were 704 distinct source strings. None overlapped the 1,314 plain
+occurrences, whose slots, certificates and recovery results stayed fixed.
+
+Previously the conditional model interface accepted zero of these 720
+inputs. Lean now recovers all 720 slot sequences exactly. The deterministic
+translator offered 713 programs with 865 sites and 2,038 readings in all.
+Seven cases with no reading still count against every policy.
+
+We reused the frozen step 576 model and step 96 selectors. The model saw
+only the slots and its reverse call saw only the proposal. We saved the
+outputs and order before running the Lean checks. Across the four actions
+per occurrence, all 2,880 returns matched their lexical inputs, but only
+2,474 programs also passed the independent formula and source checks.
+
+| Order | First attempt | Within two | Within four |
+| --- | ---: | ---: | ---: |
+| Frozen order | 664 | 676 | 704 |
+| Phrase lookup | 665 | 665 | 704 |
+| Supervised | 694 | 704 | 704 |
+| Supervised plus reward | 694 | 704 | 704 |
+| Reward | 693 | 704 | 704 |
+
+The reward policy spent 747 attempts at the two-attempt limit. Its 704
+passes covered 854 printed sites and 2,029 readings. Counting each text
+once gives 688 of 704, compared with 697 from deterministic translation.
+All four actions missed the same nine supported applicability clauses
+with “only if”. Further ranking alone cannot recover them.
+
+For one actual reward proposal on historical 7 USC 7417(b)(3), block
+26404 in `usc07.xml`, Lean checked the exact source, return and printed
+“subsection (a)” at bytes [77, 91). Eleven checks reported no axiom
+dependencies, including a consequence under a supplied interpretation.
+The address identifies a printed occurrence. Resolving its target,
+checking the interpretation and determining current applicability are
+separate tasks. No training, legal review or independent gold labels
+were part of this replay.
+
 ## Replaying the ranked conditional decoder
 
 The `--conditional-attempts` option was checked on the preceding
@@ -15,6 +57,9 @@ All 3,584 positions or refusals agreed with the individual candidate checks
 on 1,178 different inputs. These are repeated uses of the same panel.
 No weights changed. A successful invocation can still give Lean no
 acceptable pair.
+
+The [ranked attempts archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/be18807b9951665ee2177c65a5fbea695bf24515/releases/20261222-ipfslogic-conditional-attempts-61cb6b90)
+includes the prediction records and three fictional witnesses.
 
 ## Checking a second proposal
 
