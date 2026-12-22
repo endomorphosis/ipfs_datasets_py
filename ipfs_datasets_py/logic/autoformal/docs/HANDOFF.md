@@ -1,5 +1,25 @@
 # Current handoff
 
+### Group benchmark citations by provision and recheck native proof caches
+
+Fresh external benchmark manifests use the existing Unicode citation grouping
+policy. Equivalent U.S. Code citations share their section key across split
+assignments, and distinct sections avoid false citation collisions. Existing
+packet bytes, measured report selection, and historical split reconstruction
+with the explicit legacy setting remain reproducible. All 792 selected
+benchmark, promotion, and split tests passed locally, including two controls
+that reproduced the prior grouping failures.
+
+The standalone proof-cache case at Datasets revision
+`17f01453a20e588488c9f55a7627088880b4bf2f` passed with the installed Lean 4.34.1
+and verifier v13. The recorded version probe and two compiles completed with
+reaped children and a closed Source read lease. Exact cache reuse and
+mismatch controls required zero additional Lean commands. All 39 selected
+offline proof-context cases passed in the completed overlay. The fixture
+covers fictional proof obligations. Publicus archive revision
+`891671bc115ded52477b4b01003d3efc7f0b9bc0` carries the cache and qualification
+with exact anonymous readback, including the reused historical record.
+
 ### Verify physical Lean replay JUnit totals before retaining outputs
 
 The physical replay collector reconciles the declared totals of each test

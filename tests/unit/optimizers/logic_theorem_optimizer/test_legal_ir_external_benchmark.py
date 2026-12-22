@@ -10,7 +10,11 @@ import pytest
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import (
     EXTERNAL_TEST_SPLIT,
     HPARAM_SELECTION_OPERATION,
+    TRAIN_SPLIT,
     TRAINING_OPERATION,
+    UNICODE_CITATION_GROUPING_POLICY,
+    LegalIRSplitExample,
+    LegalIRSplitManifest,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
     EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
@@ -370,6 +374,52 @@ def test_external_packets_build_external_test_manifest_and_block_training_use() 
             packets,
             operation=HPARAM_SELECTION_OPERATION,
         )
+
+
+@pytest.mark.parametrize(("citation", "cluster", "leaks"), [
+    ("10 USC 7214(b)", "usc:10:7214", True),
+    ("10 U.S.C. § 7213", "usc:10:7213", False),
+])
+def test_external_split_replays_citations_by_section(citation, cluster, leaks):
+    first, second = _packets()
+    first = replace(first, citations=(replace(first.citations[0], citation="10 U.S.C. § 7214(a)"),))
+    second = replace(second, citations=(replace(second.citations[0], citation=citation),))
+
+    manifest = external_benchmark_split_manifest((first, second))
+    combined = replace(manifest, assignments={first.packet_id: EXTERNAL_TEST_SPLIT, second.packet_id: TRAIN_SPLIT})
+    result = combined.guard_result()
+
+    expected = [("citation_cluster", "usc:10:7214")] if leaks else []
+    assert [(violation.kind, violation.key) for violation in result.violations] == expected
+    assert result.passed is not leaks
+    examples = {example.sample_id: example for example in manifest.examples}
+    assert examples[first.packet_id].citation_clusters == ("usc:10:7214",)
+    assert examples[second.packet_id].citation_clusters == (cluster,)
+    assert manifest.metadata["citation_grouping_policy"] == UNICODE_CITATION_GROUPING_POLICY
+    assert LegalIRSplitManifest.from_mapping(manifest.to_dict()).digest == manifest.digest
+
+
+def test_external_split_can_reproduce_historical_grouping_without_revising_packets():
+    packet = _packets()[0]
+    packet = replace(packet, citations=(replace(packet.citations[0], citation="10 U.S.C. § 7214"),))
+    packet_wire = packet.to_dict()
+    assert packet_wire["citations"][0]["citation_cluster"] == "usc:10:"
+
+    current = external_benchmark_split_manifest((packet,))
+    historical = external_benchmark_split_manifest((packet,), citation_grouping_policy=None)
+    expected_historical = LegalIRSplitManifest(
+        examples=(LegalIRSplitExample.from_sample(packet.split_sample()),),
+        assignments={packet.packet_id: EXTERNAL_TEST_SPLIT},
+        config_digest=current.config_digest,
+        protected_splits=(EXTERNAL_TEST_SPLIT,),
+        metadata={"hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL, "source": "external_legal_expert_benchmark"},
+    )
+
+    assert historical.to_dict() == expected_historical.to_dict()
+    assert historical.examples[0].citation_clusters == ("usc:10:",)
+    assert historical.digest != current.digest
+    assert packet.to_dict() == packet_wire
+    assert ExternalLegalExpertBenchmarkPacket.from_mapping(packet_wire).digest == packet.digest
 
 
 @pytest.mark.parametrize("alias", ["same", "empty", "different"])

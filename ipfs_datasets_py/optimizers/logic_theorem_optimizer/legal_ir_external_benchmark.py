@@ -31,8 +31,10 @@ from .legal_ir_eval_splits import (
     EXTERNAL_TEST_SPLIT,
     HPARAM_SELECTION_OPERATION,
     TRAINING_OPERATION,
+    UNICODE_CITATION_GROUPING_POLICY,
     LegalIRSplitExample,
     LegalIRSplitManifest,
+    _citation_grouping_metadata,
     _source_span,
     authorize_legal_ir_split_use,
 )
@@ -749,11 +751,19 @@ def load_external_expert_benchmark_packets(
 
 def external_benchmark_split_manifest(
     packets: Sequence[ExternalLegalExpertBenchmarkPacket],
+    *,
+    citation_grouping_policy: str | None = UNICODE_CITATION_GROUPING_POLICY,
 ) -> LegalIRSplitManifest:
-    """Return a manifest that pins every external packet to ``external_test``."""
+    """Pin each external packet and group citations by section.
+
+    Pass ``None`` to reproduce a historical split manifest.
+    """
 
     resolved = tuple(packets)
-    examples = tuple(LegalIRSplitExample.from_sample(packet.split_sample()) for packet in resolved)
+    examples = tuple(
+        LegalIRSplitExample.from_sample(packet.split_sample(), citation_grouping_policy=citation_grouping_policy)
+        for packet in resolved
+    )
     assignments = {packet.packet_id: EXTERNAL_TEST_SPLIT for packet in resolved}
     return LegalIRSplitManifest(
         examples=examples,
@@ -763,6 +773,7 @@ def external_benchmark_split_manifest(
         metadata={
             "hard_guardrail": EXTERNAL_BENCHMARK_HARD_GUARDRAIL,
             "source": "external_legal_expert_benchmark",
+            **_citation_grouping_metadata(citation_grouping_policy),
         },
     )
 
