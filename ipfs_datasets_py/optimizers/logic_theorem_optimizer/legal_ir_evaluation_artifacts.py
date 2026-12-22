@@ -2854,6 +2854,8 @@ def compare_reviewed_llama_cache_profiles(baseline, shared_prefix, *,
     excludes BOS, stops at the shared observed length, and does not score
     legal meaning. An authenticated failed invocation keeps the full cohort
     in the denominator while leaving its token evidence unavailable.
+    Runtime observations retain each arm's saved callback and comparison
+    wall time, including failed invocations.
     """
     return _compare_reviewed_source_span_artifacts(
         baseline, shared_prefix, expected_before_sha256=expected_baseline_sha256,
@@ -4598,6 +4600,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
             "matched_tokenized_inputs": (prior_generation["input_receipt"] is not None
                                          and next_generation["input_receipt"] is not None),
             "denominator": len(cases), "paired_trace_count": paired, "cases": cases,
+            "runtime_observations": {"baseline": prior_observation, candidate_label: next_observation},
             "generation_terminal_eos_observations": _reviewed_terminal_eos_observations(
                 references, {"baseline": baseline_call, candidate_label: candidate_call},
             ),

@@ -1,5 +1,29 @@
 # Current handoff
 
+### Preserve archived trust across V5 continuation
+
+V5 continuation verifies the saved meaning-review trust package against
+its assessment and checks both the meaning-review and source-binding
+registries against the prior stage. A withdrawal retains the last positive
+stage's trust history for readmission. The existing successor rules reject
+a rollback or omission of archived trust. The new regressions use signed
+fictional fixtures, with a forward-generation control.
+
+### Bind named spans to their signed source
+
+The reviewed span consumer resolves structured document IDs even when
+a named span or whole-document reference has no numeric coordinates. A
+known conflicting source ID or an ID shared by multiple versions is
+refused. Explicit version CIDs and existing opaque labels retain their
+handling. Training and held-out fixtures exercise each case.
+
+### Retain saved timing in paired Llama comparisons
+
+The saved cache, prefill, envelope, and typed-record comparisons expose
+the baseline and candidate callback and comparison timings they already
+validate. These are saved wall-clock observations. Accepted-output
+counts, compute, and cost remain unavailable.
+
 ### Reopen the numbered Lean runner evidence
 
 The managed fictional §7213 and §7214 body rechecks now retain the complete

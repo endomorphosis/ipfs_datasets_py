@@ -587,13 +587,14 @@ def _reviewed_archived_assessment_pins(stage, read_artifact, admission, require)
     return clocks, trust_pins
 
 
-def _reviewed_archived_current_trust(stage, pins, read_artifact, admission, require):
+def _reviewed_archived_current_trust(stage, pins, read_artifact, admission, require, *, transport=None):
     """Recover just the closed JSON trust packages, without source byte leaves."""
     if not pins:
         return {}
     from . import legal_graph_review as auth
 
-    transport = _reviewed_json(read_artifact(stage["admission_transport_artifact"]))
+    if transport is None:
+        transport = _reviewed_json(read_artifact(stage["admission_transport_artifact"]))
     require(type(transport) is dict and transport.get("schema") == _REVIEWED_ADMISSION_TRANSPORT_SCHEMA
             and type(transport.get("skeleton")) is dict, "archived admission trust transport required")
     result = {}
@@ -3433,7 +3434,7 @@ def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consum
              "source-bound continuation staged component row order or split commitment differs")
     # Continuation relies on archived review evidence, without running past
     # review policy. All of its bytes join the bounded ancestry readback.
-    assessment_times, _ = _reviewed_archived_assessment_pins(stage, read_artifact, admission, need)
+    assessment_times, trust_pins = _reviewed_archived_assessment_pins(stage, read_artifact, admission, need)
     transport = _reviewed_json(read_artifact(stage["admission_transport_artifact"]))
     need(type(transport) is dict and type(transport.get("byte_leaves")) is list
          and len(transport["byte_leaves"]) <= 4096, "unsupported archived admission byte leaf capacity")
@@ -3443,17 +3444,23 @@ def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consum
          and all(consumer.reviewed_admission_inputs_sha256(admitted[item["component_id"]])
                  == item["admission_inputs_sha256"] for item in receipts),
          "archived admission transport differs from its observed component receipts")
+    review_trust = _reviewed_archived_current_trust(
+        stage, trust_pins, read_artifact, admission, need, transport=transport)
     for component_id, assessed_at in assessment_times.items():
         component = admitted[component_id]
         need(type(component) is dict and _time(component.get("at_time_utc")) == assessed_at,
              "archived admission time differs from its reviewed assessment")
-    bound_sha, components, _ = _reviewed_staged_bound_components(stage, read_artifact, consumer, require=need)
+        need(component.get("current_trust") == review_trust.get(component_id),
+             "archived admission trust differs from its reviewed assessment")
+    bound_sha, components, source_trust = _reviewed_staged_bound_components(
+        stage, read_artifact, consumer, require=need)
     for identity, _ in components.values():
         wire = identity["producer_pins"]
         profile = producers._producer_pin_profile(wire, label="bound component producer")
         need(wire == producers._scope_producer_pins(bound_implementation, profile, owner_file=__file__),
              "source-bound continuation archived bound producer Source differs")
-    return bound_sha, components, assessment_times, memberships
+    return dict(bound_sha256=bound_sha, components=components, assessment_times=assessment_times,
+                memberships=memberships, review_trust=review_trust, source_trust=source_trust)
 
 
 def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
@@ -3613,7 +3620,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
     lineage, implementation = chain[-1][1]["checkpoint_lineage"], chain[-1][1]["implementation"]
     replayed = []
     parent_entry = None
-    previous_assessment_times, previous_memberships = {}, {}
+    previous_evidence = None
     withdrawn_at = None
     for reference, stage, rows, history, manifest in reversed(chain):
         need(stage["checkpoint_lineage"] == lineage and stage["implementation"] == implementation,
@@ -3662,8 +3669,8 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                 if retained:
                     need(parent_rows, "withdrawn examples require fresh revision IDs and current admission")
                     if source_bound:
-                        old_members = previous_memberships
-                        new_members = bound_stages[reference["sha256"]][3]
+                        old_members = previous_evidence["memberships"]
+                        new_members = bound_stages[reference["sha256"]]["memberships"]
                     else:
                         old_members = _reviewed_component_parent_memberships(parent_stage["consumer_receipt"],
                             parent_rows, consumer, admission_version="v3")
@@ -3672,19 +3679,24 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                     need(all(old_members[key] == new_members[key] for key in retained),
                          "retained continuation component identity changed")
         if source_bound and not withdrawal:
-            _, _, assessment_times, memberships = bound_stages[reference["sha256"]]
-            if parent_entry is not None:
-                replacements = _reviewed_replacement_trust_predecessors(
-                    _reviewed_replacement_pairs(stage["transition"]), previous_memberships, memberships)
+            evidence = bound_stages[reference["sha256"]]
+            if previous_evidence is not None:
+                replacements = _reviewed_replacement_trust_predecessors(_reviewed_replacement_pairs(stage["transition"]),
+                    previous_evidence["memberships"], evidence["memberships"])
+                previous_assessment_times = previous_evidence["assessment_times"]
                 fallback = min(previous_assessment_times.values(), default=None) if withdrawn_at is None else None
-                for component_id, assessed_at in assessment_times.items():
+                for component_id, assessed_at in evidence["assessment_times"].items():
                     need(withdrawn_at is None or assessed_at >= withdrawn_at,
                          "archived readmission assessment precedes the declared withdrawal")
-                    predecessors = (component_id, *replacements.get(component_id, ()))
+                    predecessors = (component_id, *sorted(replacements.get(component_id, ())))
                     earliest = _reviewed_assessment_floor(previous_assessment_times, predecessors, fallback=fallback)
                     need(earliest is None or assessed_at >= earliest,
                          "archived admission assessment predates its reviewed predecessor")
-            previous_assessment_times, previous_memberships = assessment_times, memberships
+                    for predecessor in predecessors:
+                        for domain in ("review_trust", "source_trust"):
+                            _reviewed_check_trust_successor(previous_evidence[domain].get(predecessor),
+                                                            evidence[domain].get(component_id), need)
+            previous_evidence = evidence
             withdrawn_at = None
         need(guarded == history and guard == stage["history_guard"],
              "continuation cumulative source/split history differs from canonical replay")
@@ -3694,7 +3706,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
             "split_manifest_sha256": stage["split_manifest_artifact"]["sha256"], "record_count": len(rows)})
         if source_bound:
             replayed[-1]["bound_component_inputs_sha256"] = (
-                None if withdrawal else bound_stages[reference["sha256"]][0])
+                None if withdrawal else bound_stages[reference["sha256"]]["bound_sha256"])
 
     for binding, entry in ((previous, chain[-1]), (current, chain[0])):
         reference, stage, rows, _, _ = entry
@@ -3711,9 +3723,10 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
         current_receipt = binding["current_consumer_receipt"]
         _reviewed_component_parent_memberships(current_receipt, rows, consumer, admission_version="v3")
         if source_bound:
-            bound_sha, components, _, _ = bound_stages[reference["sha256"]]
+            evidence = bound_stages[reference["sha256"]]
+            components = evidence["components"]
             need(binding["staged_bound_component_inputs_sha256"]
-                 == binding["current_bound_component_inputs_sha256"] == bound_sha,
+                 == binding["current_bound_component_inputs_sha256"] == evidence["bound_sha256"],
                  "source-bound continuation endpoint bound transport commitment differs")
         else:
             check_v4_components(current_receipt, stage, rows, "binding")

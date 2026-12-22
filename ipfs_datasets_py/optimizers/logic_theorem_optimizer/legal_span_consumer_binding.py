@@ -201,7 +201,7 @@ def _reviewed_split_source_version(document_id):
 
 
 def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, versions_by_source_id):
-    """Bind version CIDs and structured ranges on known signed source IDs."""
+    """Bind version CIDs and structured references to known signed source IDs."""
     identity = example.source_span_identity
     if identity is None:
         version, separator, suffix = example.source_span_key.partition(":")
@@ -210,11 +210,13 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, v
     canonical = version if version in admitted_versions else _reviewed_split_source_version(version)
     if identity is not None:
         interval = identity.interval
-        if canonical is None and interval is not None:
+        if canonical is None:
             versions = versions_by_source_id.get(version)
             if versions is not None:
-                # A source ID can identify several versions of the extracted view.
-                return len(versions) == 1 and occurrence[0] in versions and interval[1:] == occurrence[1:]
+                # An ambiguous source ID needs an explicit version CID.
+                if len(versions) != 1:
+                    return False
+                canonical, = versions
     else:
         if canonical in admitted_versions:
             # An alternate spelling of a known source version has the same

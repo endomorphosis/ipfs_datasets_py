@@ -4256,6 +4256,86 @@ def test_source_bound_v5_successor_keeps_source_trust_through_staging_and_decode
                    expected_bound_component_inputs_sha256=older["expected_bound_component_inputs_sha256"]))
 
 
+@pytest.fixture(scope="module")
+def _source_bound_ancestry_trust_selection(tmp_path_factory):
+    path = tmp_path_factory.mktemp("source-bound-ancestry-trust")
+    data = _reviewed_mixed_source_bound_cycle_fixture(path, stage=False)
+    consumer = data.fixtures.owner
+    original = data.bound_component_inputs[data.key]
+    replay = original["preparation_inputs"]["binding_replay_inputs"]
+    digest = consumer.reviewed_admission_inputs_sha256
+
+    def select(options, meaning_generation, source_generation):
+        admitted = dict(data.options["admission_inputs"][data.key])
+        if meaning_generation is not None:
+            admitted["current_trust"] = _mixed_cycle_current_trust(admitted, advance=meaning_generation)
+        registry = data.deepcopy(replay["binding_registry"])
+        policy = data.deepcopy(replay["binding_policy"])
+        registry["generation"] += source_generation
+        envelope = dict(original, current_source_binding_trust=_mixed_cycle_trust_pins(registry, policy))
+        admission_sha = digest(admitted)
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(data.rows, **dict(
+            data.consumer_options, admission_inputs=admitted, expected_admission_inputs_sha256=admission_sha,
+            bound_component_inputs=envelope))
+        assert binding.receipt()["status"] == "ready"
+        components = [dict(options["successor_components"][0], admission_inputs_sha256=admission_sha)]
+        bound = {data.key: envelope}
+        return dict(options, admission_inputs={data.key: admitted}, successor_binding={data.key: binding},
+                    successor_components=components, expected_successor_components_sha256=data.fixtures.digest(components),
+                    bound_component_inputs=bound, expected_bound_component_inputs_sha256=digest(bound))
+
+    def prepare(reference, selection):
+        return inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(data.registry, **dict(
+            data.kwargs, stage_artifact=reference, expected_stage_sha256=reference["sha256"],
+            current_admission_inputs=selection["admission_inputs"],
+            expected_admission_inputs_sha256=digest(selection["admission_inputs"]),
+            current_bound_component_inputs=selection["bound_component_inputs"],
+            expected_bound_component_inputs_sha256=selection["expected_bound_component_inputs_sha256"]))["receipt"]
+
+    chosen = select(data.options, 2, 2)
+    parent = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **chosen)
+    return data, (parent, prepare(parent, chosen)), select, prepare
+
+
+@pytest.mark.parametrize(("meaning_generation", "source_generation", "diagnostic"), (
+    (3, 1, "not a comparable generation"),
+    (None, 3, "current trust is required"),
+    (3, 3, None),
+), ids=("older-source-trust", "missing-meaning-trust", "advanced-trust"))
+def test_reviewed_v5_ancestry_preserves_both_trust_registries(
+        _source_bound_ancestry_trust_selection, tmp_path, monkeypatch,
+        meaning_generation, source_generation, diagnostic):
+    data, parent, select, prepare = _source_bound_ancestry_trust_selection
+    successor_options = _reviewed_successor_options(data, dict(data.options,
+        transition=data.deepcopy(data.options["transition"])), data.registry, parent[0], tmp_path / "successor")
+    chosen = select(successor_options, meaning_generation, source_generation)
+    if diagnostic is not None:
+        with pytest.raises(ValueError, match=diagnostic):
+            inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **chosen)
+
+    # Reproduce older saved artifacts without the ancestry trust comparison.
+    # All typed review, transport, decoder and endpoint commitments still run.
+    with monkeypatch.context() as archive:
+        if diagnostic is not None:
+            archive.setattr(inputs, "_reviewed_check_trust_successor", lambda *args: None)
+        reference = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(data.registry, **chosen)
+        binding = prepare(reference, chosen)
+    options = _reviewed_stage_ancestry_kwargs(data, parent, (reference, binding))
+    pins = worker._reviewed_decoder_source_pins(admission_profile=data.options["admission_profile"], source_bound=True)
+    writes = data.registry.stage_calls
+    if diagnostic is not None:
+        with pytest.raises(ValueError, match=diagnostic):
+            inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
+                data.registry, **options, expected_source_sha256=pins)
+    else:
+        result = inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
+            data.registry, **options, expected_source_sha256=pins)
+        assert [stage["stage"] for stage in result["stage_chain"]] == [parent[0], reference]
+        assert result["weights_or_optimizer_loaded"] is False
+        assert result["corpus_admitted"] is False
+    assert data.registry.stage_calls == writes
+
+
 @pytest.mark.parametrize("claim_revocation", ("key_removed", "principal_postponed"))
 @pytest.mark.parametrize("phase", ("staging", "decoder"))
 def test_source_bound_v5_cannot_lose_an_archived_revocation_in_the_same_generation(

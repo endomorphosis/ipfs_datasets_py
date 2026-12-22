@@ -5124,6 +5124,66 @@ def test_reviewed_saved_llama_token_comparison_reports_row_phases(reviewed_sourc
     assert report["semantic_scoring_performed"] is False
 
 
+@pytest.mark.parametrize(("left_profile", "right_profile", "compare_name", "left_pin", "right_pin",
+                          "candidate_label", "failed"), [
+    ("dynamic-kv", "shared-prefix-kv", "cache", "baseline", "shared_prefix", "shared_prefix", False),
+    ("shared-prefix-kv", "bounded-prefill-kv", "prefill", "unchunked", "bounded", "bounded_prefill", False),
+    ("bounded-prefill-kv", "json-envelope-kv", "envelope", "unconstrained", "envelope", "json_envelope", False),
+    ("json-envelope-kv", "typed-record-envelope-kv", "typed_record_envelope", "envelope", "typed_records",
+     "typed_record_envelope", False),
+    ("dynamic-kv", "shared-prefix-kv", "cache", "baseline", "shared_prefix", "shared_prefix", True),
+], ids=["cache", "prefill", "json-envelope", "typed-record-envelope", "failed-cache-call"])
+def test_reviewed_saved_llama_token_comparisons_report_wall_time(
+        reviewed_source_contrast_controls, monkeypatch, left_profile, right_profile, compare_name,
+        left_pin, right_pin, candidate_label, failed):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    artifact = reviewed_source_contrast_controls["incomplete"]
+
+    def observation(profile, callback_seconds, comparison_seconds, *, failed=False):
+        offered, call = _profile_saved_llama_row_phases(artifact, f"builtin-llama-{profile}/v1")
+        payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        payload["comparison_seconds"] = comparison_seconds
+        _set_saved_producer_callback_seconds(offered, callback_seconds)
+        if failed:
+            call.update(completed=False, exception_type="RuntimeError", producer_outputs=None,
+                        raw_generation_outputs=None, input_receipt=None)
+            payload["producer_exception_type"] = "RuntimeError"
+            for output in payload["producer_outputs"]:
+                output.update(outcome="error", candidate=None)
+            scores = legal_ir_semantic_metrics.evaluate_complete_norm_payloads([
+                {"case_id": row["id"], "reference": row["canonical_ir"], "outcome": "error", "candidate": None}
+                for row in payload["reference_population"]
+            ])
+            payload["comparison"] = offered["metrics"]["complete_norm_payload"] = scores
+        return _recommit_profiled_retention(artifact, offered)
+
+    baseline = observation(left_profile, 4.0, 0.5, failed=failed)
+    candidate = observation(right_profile, 1.5, 0.25)
+    compare = getattr(_producer_owner, f"compare_reviewed_llama_{compare_name}_profiles")
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("token comparison invoked semantic scoring"))
+    report = compare(baseline, candidate, **{
+        f"expected_{left_pin}_sha256": _producer_digest(baseline.to_dict()),
+        f"expected_{right_pin}_sha256": _producer_digest(candidate.to_dict()),
+    })
+
+    assert report["denominator"] == 3
+    assert report["paired_trace_count"] == (0 if failed else 3)
+    unavailable = {"accepted_semantic_count": None, "compute_and_cost": {
+        "status": "callback_and_comparison_wall_clock_only",
+        "training_compute": None, "model_cpu_compute": None, "model_gpu_compute": None,
+        "inference_tokens": None, "total_monetary_cost": None,
+        "cost_per_correctly_accepted_formalization": None,
+    }}
+    assert report["runtime_observations"] == {
+        "baseline": {**unavailable, "producer_callback_seconds": 4.0, "comparison_seconds": 0.5,
+                     "callback_and_comparison_seconds": 4.5},
+        candidate_label: {**unavailable, "producer_callback_seconds": 1.5, "comparison_seconds": 0.25,
+                          "callback_and_comparison_seconds": 1.75},
+    }
+
+
 @pytest.mark.parametrize("comparison", ["retention", "envelope", "typed_record_envelope"])
 @pytest.mark.parametrize("after_prompt_tokens", [None, 4179, 4180], ids=["unreported", "matching", "different"])
 def test_reviewed_same_input_comparison_reconciles_prompt_progress(

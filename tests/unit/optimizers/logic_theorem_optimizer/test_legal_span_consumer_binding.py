@@ -1982,6 +1982,19 @@ def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, sou
     "exact", "shifted", "other_source_id", "opaque_group", "shared_source_id", "shared_exact_version",
 ))
 def test_signed_v3_structured_source_id_binds_reviewed_split_occurrence(operation, selection):
+    _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
+        operation, selection, span_form="range")
+
+
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
+@pytest.mark.parametrize("span_form", ("named", "whole_document"))
+@pytest.mark.parametrize("selection", ("exact", "other_source_id", "opaque_group", "shared_source_id"))
+def test_signed_v3_unranged_source_id_binds_reviewed_split_document(operation, span_form, selection):
+    _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
+        operation, selection, span_form=span_form)
+
+
+def _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(operation, selection, *, span_form):
     from dataclasses import replace
 
     from ipfs_datasets_py.logic.autoformal import corpus_source
@@ -2027,7 +2040,12 @@ def test_signed_v3_structured_source_id_binds_reviewed_split_occurrence(operatio
         source_id = unit["source_version"]["record_cid"]
     if selection in ("shifted", "opaque_group"):
         start, end = start + 1, end + 1
-    identity = splits.LegalIRSourceSpanIdentity(source_id, start, end)
+    if span_form == "range":
+        identity = splits.LegalIRSourceSpanIdentity(source_id, start, end)
+    elif span_form == "named":
+        identity = splits.LegalIRSourceSpanIdentity(source_id, span_id="reviewed-span")
+    else:
+        identity = splits.LegalIRSourceSpanIdentity(source_id)
     original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
     offered = replace(original, examples=tuple(
         replace(example, source_span_key=identity.legacy_key, source_span_identity=identity)
