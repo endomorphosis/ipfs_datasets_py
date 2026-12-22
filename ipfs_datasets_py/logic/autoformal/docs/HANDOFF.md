@@ -1,5 +1,17 @@
 # Current handoff
 
+### Score equivalent benchmark citation offsets consistently
+
+The external benchmark now resolves both citation ranges with the split
+manifest's existing offset parser. Equal integer and legacy decimal-string
+offsets agree when the source metadata agrees. The original reference
+spelling and packet digest still bind enrollment. Scoring keeps distinct
+required citation anchors and rejects invalid or conflicting coordinates.
+
+Four fictional alias cases reproduced the refusal on the published base.
+All 502 owning benchmark cases and 219 selected local promotion cases
+passed, including the source-anchor coverage and saved-report checks.
+
 ### Reopen archived review inputs when checking V5 continuation
 
 Each positive source-bound V5 stage now reopens its archived assessment

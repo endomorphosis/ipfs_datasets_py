@@ -174,22 +174,20 @@ def _reference_spans_agree(span: Any, source_span: Any) -> bool:
     if _citation_value_key(primary) == _citation_value_key(alternate):
         return True
 
-    # Compare complete physical ranges across the two coordinate spellings
-    # without rewriting the selected span or dropping supplemental metadata.
-    for coordinates in (primary, alternate):
-        for direct, legacy in (("start", "char_start"), ("end", "char_end")):
-            if legacy in coordinates:
-                value = coordinates.pop(legacy)
-                if direct in coordinates and _citation_value_key(coordinates[direct]) != _citation_value_key(value):
-                    return False
-                coordinates[direct] = value
-    if _citation_value_key(primary) != _citation_value_key(alternate):
-        return False
+    # Resolve each complete range using the same offset rules as the
+    # split manifest. Compare supplemental metadata without changing the
+    # selected span or its digest.
     try:
-        _, start, _, _ = _source_span({"source_span": primary})
+        _, start, end, _ = _source_span({"source_span": primary})
+        _, alternate_start, alternate_end, _ = _source_span({"source_span": alternate})
     except ValueError:
         return False
-    return start is not None
+    if start is None or (start, end) != (alternate_start, alternate_end):
+        return False
+    for coordinates in (primary, alternate):
+        for key in ("start", "end", "char_start", "char_end"):
+            coordinates.pop(key, None)
+    return _citation_value_key(primary) == _citation_value_key(alternate)
 
 
 def _strings(value: Any) -> tuple[str, ...]:

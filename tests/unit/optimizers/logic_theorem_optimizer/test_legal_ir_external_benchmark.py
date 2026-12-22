@@ -2995,6 +2995,12 @@ def test_external_split_checks_the_same_complete_coordinates_as_source_coverage(
     pytest.param({"start": 0, "end": 17}, {"char_start": 0, "char_end": 17}, True, id="legacy-alias"),
     pytest.param({"start": 0, "end": 17}, {"start": 0, "char_end": 17}, True, id="mixed-alias"),
     pytest.param({"char_start": 0, "char_end": 17}, {"start": 0, "end": 17}, True, id="legacy-primary"),
+    pytest.param({"start": 0, "end": 17}, {"char_start": "0", "char_end": "+17"}, True,
+                 id="integer-and-decimal-spelling"),
+    pytest.param({"start": "0", "char_start": 0, "end": "17"}, {"start": 0, "end": 17}, True,
+                 id="consistent-redundant-decimal-coordinate"),
+    pytest.param({"start": 0, "end": 17}, {"char_start": "1", "char_end": "+17"}, False,
+                 id="different-decimal-coordinate"),
     pytest.param({"start": 0, "end": 17}, {"char_start": 1, "char_end": 17}, False, id="different-range"),
     pytest.param({"start": 0, "end": 17}, {"char_start": False, "char_end": 17}, False, id="boolean-offset"),
     pytest.param({"start": 0, "end": 17}, {"char_start": 0, "char_end": 17, "span_id": "other"},
@@ -3095,6 +3101,9 @@ def test_external_reference_uses_populated_alias_after_whitespace(name, alias):
     ("legacy-coordinates", True),
     ("direct-coordinates", True),
     ("both-equivalent", True),
+    ("decimal-offset-spelling", True),
+    ("decimal-and-integer-alias", True),
+    ("different-decimal-offset", False),
     ("wrong-start", False),
     ("boolean-offset", False),
     ("conflicting-coordinate-alias", False),
@@ -3122,13 +3131,16 @@ def test_external_citation_scoring_reconciles_physical_coordinate_aliases(claim_
     offered_span = direct if claim_case == "direct-coordinates" else legacy
     offered_span = {**offered_span, **{
         "wrong-start": {"char_start": 1},
+        "decimal-offset-spelling": {"char_start": "0", "char_end": "+17"},
+        "decimal-and-integer-alias": {"start": "0", "char_end": "+17"},
+        "different-decimal-offset": {"char_end": "+18"},
         "boolean-offset": {"char_start": False},
         "conflicting-coordinate-alias": {"start": 1},
         "different-span-id": {"span_id": "different-fixture-span"},
         "different-edition": {"edition": "different-fixture-edition"},
     }.get(claim_case, {})}
     claim = {**citation.to_dict(), "span": offered_span}
-    if claim_case == "both-equivalent":
+    if claim_case in ("both-equivalent", "decimal-and-integer-alias"):
         claim["source_span"] = direct
     elif claim_case == "conflicting-span-alias":
         claim["source_span"] = {**direct, "end": 18}
