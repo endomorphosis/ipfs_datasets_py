@@ -1151,6 +1151,60 @@ def test_benchmark_replays_independently_selected_prediction_revision_policy(bin
         assert "external_benchmark_scores:prediction_revision_coverage_mismatch" in result.failures
 
 
+@pytest.mark.parametrize("consumer", ("promotion", "compiler_replay"))
+@pytest.mark.parametrize("membership", ("external", "train", "unrelated"))
+def test_selected_external_benchmark_requires_membership_in_supplied_split_manifest(consumer, membership):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import TRAIN_SPLIT
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+        external_benchmark_split_manifest,
+        load_external_expert_benchmark_packets,
+    )
+
+    producer = _actual_external_benchmark_report(
+        return_producer=True,
+        prediction_revision_policy=EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+    selection = producer.promotion_selection()
+    packets = load_external_expert_benchmark_packets(
+        ROOT / "tests" / "fixtures" / "legal_ir" / "external_expert_benchmark.jsonl"
+    )
+    manifest = external_benchmark_split_manifest(packets)
+    if membership == "train":
+        manifest = replace(manifest, assignments=dict.fromkeys(selection["packet_ids"], TRAIN_SPLIT))
+    elif membership == "unrelated":
+        examples = tuple(replace(row, sample_id=f"unrelated-{row.sample_id}") for row in manifest.examples)
+        assignments = {f"unrelated-{name}": split for name, split in manifest.assignments.items()}
+        manifest = replace(manifest, examples=examples, assignments=assignments)
+    assert manifest.guard_result().passed
+
+    raw = _complete_evidence()
+    raw["evidence"]["external_benchmark_scores"] = _bind(producer.to_dict())
+    raw["evidence"]["leak_free_splits"]["legal_ir_split_manifest"] = manifest.to_dict()
+    raw["evidence_bindings"]["split_manifest_digest"] = manifest.digest
+    for packet in raw["evidence"].values():
+        packet["split_manifest_digest"] = manifest.digest
+
+    if consumer == "promotion":
+        result = external_validity_promotion_gate({**raw, "expected_external_benchmark": selection})
+    else:
+        result = _compiler_population_replay({
+            "external_validity_evidence": raw, "expected_external_benchmark": selection,
+        })
+    assert result.accepted is (membership == "external"), result.failures
+    details = result.metrics["evidence_domains"]["external_benchmark_scores"]
+    assert details["selected_population_reconciled"] is True
+    assert details["selected_prediction_revision_policy_reconciled"] is True
+    assert details["selected_external_test_membership_reconciled"] is (membership == "external")
+    if membership != "external":
+        assert result.failures == ["external_benchmark_scores:selected_population_not_external_test"]
+        assert details["selected_packet_split_mismatches"] == dict.fromkeys(
+            selection["packet_ids"], TRAIN_SPLIT if membership == "train" else None
+        )
+
+
 @pytest.mark.parametrize("current", (True, False))
 def test_compiler_replay_preserves_the_nested_prediction_revision_policy(current):
     policy = "legal-ir-external-benchmark-prediction-revision/v1"

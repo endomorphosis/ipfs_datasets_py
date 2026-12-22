@@ -1,5 +1,22 @@
 # Current handoff
 
+### Verify held-out membership before promoting an external benchmark
+
+When the rollout gate validates a full split manifest, it checks the
+independently selected benchmark packet IDs against that manifest's
+`external_test` assignments. Both direct promotion and compiler replay reject
+packets assigned to training and packets missing from the manifest. Historical
+compact reports carry their original scope. The ordered packet revision and
+result checks still authenticate the measured report separately. This join
+establishes split membership by packet ID.
+
+The installed Lean 4.34.1 backend also passed both current declaration and
+dependency policy cases on the proof-cache source frame. Three version probes
+and seven compiles confirmed that a successful compilation with an unapproved
+dependency is rejected, a wrong type fails, and an unrelated same-name
+declaration cannot satisfy the expected proposition. All native children were
+reaped and Source closed. These are fictional proof obligations.
+
 ### Group benchmark citations by provision and recheck native proof caches
 
 Fresh external benchmark manifests use the existing Unicode citation grouping

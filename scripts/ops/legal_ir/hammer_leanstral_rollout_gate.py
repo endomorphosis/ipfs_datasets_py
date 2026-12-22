@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import (
+    EXTERNAL_TEST_SPLIT,
     REPRESENTATION_PROMOTION_OPERATION,
     LegalIRSplitManifest,
     split_guard_blocks_operation,
@@ -2127,7 +2128,9 @@ def external_validity_promotion_gate(
     packet_results_digest also binds the producer's original ordered observations.
     A selected semantic facet schema fixes the accounting used to replay them.
     A selected prediction revision policy requires the row-level revision
-    observations and their cohort summary.
+    observations and their cohort summary. When a full split manifest is
+    supplied and validated, selected packet IDs must be in its external-test
+    partition.
     """
 
     cfg = config or ExternalValidityPromotionConfig()
@@ -2151,6 +2154,7 @@ def external_validity_promotion_gate(
     evidence_packets: dict[str, Mapping[str, Any]] = {}
     domain_metrics: dict[str, Any] = {}
     domain_status: dict[str, bool] = {}
+    split_manifest = None
     for domain in domains:
         packet_path, packet = _external_validity_packet(payload, domain)
         domain_entry: dict[str, Any] = {"present": packet is not None}
@@ -2162,11 +2166,11 @@ def external_validity_promotion_gate(
             domain_metrics[domain] = domain_entry
             continue
         evidence_packets[domain] = packet
-        domain_failures, domain_warnings, domain_details = _external_domain_failures(
-            domain,
-            packet,
-            cfg,
-        )
+        if domain == "leak_free_splits":
+            domain_failures, domain_details, split_manifest = _leak_free_split_failures(packet)
+            domain_warnings = []
+        else:
+            domain_failures, domain_warnings, domain_details = _external_domain_failures(domain, packet, cfg)
         if domain == "external_benchmark_scores" and expectations:
             population_failures, population_details = _external_benchmark_population_failures(
                 expectations[0], domain_details,
@@ -2178,6 +2182,23 @@ def external_validity_promotion_gate(
         domain_entry.update(domain_details)
         domain_status[domain] = not domain_failures
         domain_metrics[domain] = domain_entry
+
+    benchmark = domain_metrics.get("external_benchmark_scores", {})
+    if (
+        split_manifest is not None
+        and domain_status["leak_free_splits"]
+        and benchmark.get("selected_population_reconciled")
+    ):
+        outside_external_test = {
+            packet_id: split
+            for packet_id in benchmark["expected_packet_ids"]
+            if (split := split_manifest.assignments.get(packet_id)) != EXTERNAL_TEST_SPLIT
+        }
+        benchmark["selected_external_test_membership_reconciled"] = not outside_external_test
+        if outside_external_test:
+            benchmark["selected_packet_split_mismatches"] = outside_external_test
+            domain_status["external_benchmark_scores"] = False
+            failures.append("external_benchmark_scores:selected_population_not_external_test")
 
     split_digest = domain_metrics.get("leak_free_splits", {}).get(
         "validated_split_manifest_digest"
@@ -3113,8 +3134,6 @@ def _external_domain_failures(
     packet: Mapping[str, Any],
     cfg: ExternalValidityPromotionConfig,
 ) -> tuple[list[str], list[str], dict[str, Any]]:
-    if domain == "leak_free_splits":
-        return _leak_free_split_failures(packet)
     if domain == "semantic_metrics":
         return _semantic_metric_failures(packet, cfg)
     if domain == "typed_decoding":
@@ -3153,10 +3172,11 @@ def _external_domain_failures(
 
 def _leak_free_split_failures(
     packet: Mapping[str, Any],
-) -> tuple[list[str], list[str], dict[str, Any]]:
+) -> tuple[list[str], dict[str, Any], LegalIRSplitManifest | None]:
     failures = _schema_failures("leak_free_splits", packet, (LEGAL_IR_EVAL_SPLITS_SCHEMA_VERSION,))
     failures.extend(_status_failures("leak_free_splits", packet))
     details: dict[str, Any] = {"schema_version": _schema_version(packet)}
+    validated_manifest = None
     # A compact guard can add a refusal. A supplied manifest always needs its
     # own validation and provides the observed identity used by the gate.
     carried = {key: value for key, value in packet.items() if key != "legal_ir_split_manifest"}
@@ -3181,6 +3201,7 @@ def _leak_free_split_failures(
         except (TypeError, ValueError):
             failures.append("leak_free_splits:split_manifest_invalid")
         else:
+            validated_manifest = manifest
             guards.extend((split_guard, nested_guard))
             details["validated_split_manifest_digest"] = manifest_digest
             if "split_manifest_digest" in manifest_body:
@@ -3221,7 +3242,7 @@ def _leak_free_split_failures(
     allowed = packet.get("operation_allowed", packet.get("representation_promotion_allowed"))
     if allowed is False:
         failures.append("leak_free_splits:operation_not_authorized")
-    return failures, [], details
+    return failures, details, validated_manifest
 
 
 def _semantic_metric_failures(
