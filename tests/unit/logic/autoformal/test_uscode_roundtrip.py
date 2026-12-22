@@ -5505,6 +5505,108 @@ def test_conditional_selector_replays_the_pinned_action_and_reverses_without_it(
         p._load_conditional_selector(root, "reward", donor)
 
 
+@pytest.mark.parametrize("kind,budget,order", [
+    ("lookup", 4, [2, 0, 1, 3]), ("reward", 4, [2, 1, 3, 0]),
+    ("reward", 2, [2, 1]), ("ce", 3, [2, 1, 3]), ("ce_reward", 1, [2]),
+])
+def test_conditional_attempts_preserve_order_duplicates_and_failure_costs(
+        tmp_path, monkeypatch, capsys, kind, budget, order):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    donor = object()
+    transfer = object()
+    profile = dict(config=dict(positions=[2, 5]), contexts=["cold", "warm"],
+                   tables=[[], []], keys=[[], [_FAMILY_SLOTS.split()[5]]], names=["short", "inline"])
+    selector = dict(kind=kind, profile=profile, weights={}, pins={}, shifts=transfer)
+    monkeypatch.setattr(p, "_load_conditional", lambda directory, arm: donor)
+    monkeypatch.setattr(p, "_load_conditional_selector", lambda *a: selector)
+    monkeypatch.setattr(search, "rank_slot_transfers", lambda *a: (2, [.0, .25, .5, .25], [0, 1]))
+    calls = []
+
+    def row(text, ended=True):
+        return dict(ended=ended, status="generated" if ended else "length", teacher_forcing=False,
+                    target_access=False, tokens=text.split())
+
+    def offer(model, text, *, positions, shifts, choice, max_new_tokens):
+        assert model is donor and text == _FAMILY_SLOTS
+        assert positions == [2, 5] and shifts is transfer and max_new_tokens == 64
+        calls.append(("front", choice))
+        return row(_FAMILY_TERM, ended=choice != 1), [choice & 1, choice >> 1]
+
+    def back(model, texts, direction, *, max_new_tokens):
+        assert model is donor and direction == "decode" and texts == [_FAMILY_TERM] and max_new_tokens == 64
+        assert calls[-1][0] == "front" and calls[-1][1] != 1
+        choice = calls[-1][1]
+        calls.append(("back", choice))
+        value = _FAMILY_SLOTS.replace("may", "must") if choice == 2 else _FAMILY_SLOTS
+        return [row(value, ended=choice != 3)]
+
+    monkeypatch.setattr(search, "infer_with_slot_transfer", offer)
+    monkeypatch.setattr(search, "infer_paired_copy_batch", back)
+    args = _selector_options(tmp_path, kind) + ["--conditional-attempts", str(budget), "roundtrip",
+                                               "--input", _FAMILY_SLOTS]
+    assert p._paired_cli(args) == 0
+    answer = p.json.loads(capsys.readouterr().out)
+    assert calls == [(part, k) for k in order for part in (["front"] if k == 1 else ["front", "back"])]
+    assert answer["schema"] == "ipfslogic-conditional-proposals/v1"
+    assert answer["budget"] == answer["encode_calls"] == len(answer["attempts"]) == budget
+    assert answer["decode_calls"] == len(order) - order.count(1)
+    assert answer["complete_pairs"] == sum(k in (0, 2) for k in order)
+    assert [r["selector"]["choice"] for r in answer["attempts"]] == order
+    assert not any(answer[k] for k in ("source_checked", "proof_authority", "training_allowed", "meaning_selected"))
+    assert "value" not in answer and "selected" not in answer
+    for k, result in zip(order, answer["attempts"], strict=True):
+        assert result["slots_exact"] == (k == 0)
+        assert (result["value"] is None) == (k == 1)
+        assert (result["reverse"] is None) == (k == 1)
+        if k == 3:
+            assert result["reverse"]["value"] is None
+
+    # A missing forward output never reaches the reverse decoder.
+    def no_end(*args, **kwargs):
+        return row(_FAMILY_TERM, ended=False), [0, 0]
+
+    monkeypatch.setattr(search, "infer_with_slot_transfer", no_end)
+    assert p._paired_cli(args) == 1
+    failed = p.json.loads(capsys.readouterr().out)
+    assert failed["encode_calls"] == budget and failed["decode_calls"] == failed["complete_pairs"] == 0
+    assert all(r["value"] is None and r["reverse"] is None for r in failed["attempts"])
+
+
+@pytest.mark.parametrize("action", ["files", "encode", "decode", "no-selector", "other-profile"])
+def test_conditional_attempts_reject_invalid_scopes_before_loading(tmp_path, monkeypatch, action, capsys):
+    def stop(*args, **kwargs):
+        pytest.fail("unexpected checkpoint load")
+
+    monkeypatch.setattr(p, "_load_conditional", stop)
+    monkeypatch.setattr(p, "_load_conditional_selector", stop)
+    args = _selector_options(tmp_path)
+    if action == "no-selector":
+        args = _family_options(tmp_path)
+        action = "roundtrip"
+    elif action == "other-profile":
+        args = ["--model-dir", str(tmp_path), "--profile", "effect"]
+        action = "roundtrip"
+    args.extend(["--conditional-attempts", "2", action])
+    if action != "files":
+        args.extend(["--input", _FAMILY_TERM if action == "decode" else _FAMILY_SLOTS])
+    with pytest.raises(SystemExit) as refused:
+        p._paired_cli(args)
+    assert refused.value.code == 2
+    msg = capsys.readouterr().err.split("error: ")[-1]
+    assert msg.strip() in ("conditional attempts require a selector and roundtrip",
+                           "selector options require the conditional profile")
+
+
+@pytest.mark.parametrize("amount", ["0", "-1", "5", "2.5"])
+def test_conditional_attempts_reject_bad_counts(tmp_path, amount, capsys):
+    with pytest.raises(SystemExit) as error:
+        p._paired_cli(_selector_options(tmp_path) + [
+            "--conditional-attempts", amount, "roundtrip", "--input", _FAMILY_SLOTS])
+    assert error.value.code == 2
+    assert "argument --conditional-attempts:" in capsys.readouterr().err
+
+
 def test_conditional_inference_bridges_only_the_scalar_gradient_compatibility_change():
     before = "98f9ab07540f6a4afa6fbec3121c44ede00a627b739852881893255bc7fd9185"
     after = "7be63c8613208d51bfdea2edf6f23d649e7b66574d6ebfef7d7542a6374235df"
