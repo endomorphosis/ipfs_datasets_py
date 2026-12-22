@@ -302,6 +302,8 @@ def _check_profiled_qwen_loader_output(loader, request):
 
 def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, commitment_sha256):
     """Join explicitly profiled saved dispositions to the original request and scorer."""
+    from types import SimpleNamespace
+
     from ...logic.autoformal import training_cycle_inputs as inputs
     from . import autoencoder_training_worker as worker
     from .legal_ir_evaluation_artifacts import _check_reviewed_generation_terminal
@@ -359,12 +361,21 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
             contexts = worker._parse_json(worker._reviewed_decoder_artifact(
                 worker.CheckpointArtifact.from_dict(request["source_contexts_artifact"]), limit=4 * 1024**2))
             contexts_sha256 = worker._digest(inputs._reviewed_wire(contexts))
-            decoder = _replay_saved_source_inputs(
-                last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope)
+            decoder, prepared_records = _replay_saved_source_inputs(
+                last, request, rows, contexts, contexts_sha256, expected_tokens, scope=scope,
+                include_records=True)
         else:
-            decoder = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
-                generation["input_commitment"], expected_tokens, scope=scope)
+            decoder, prepared_records = _replay_saved_rich_generation_inputs(last, request, payload["producer_arguments"],
+                generation["input_commitment"], expected_tokens, scope=scope, include_records=True)
         policy = request["generation_policy"]
+        if profiled_qwen:
+            framing = SimpleNamespace(tokenizer=decoder, target_codec=request["backend_identity"]["target_codec"])
+            for record in prepared_records:
+                prompt = worker.TorchReviewedDecoderBackend._chatml_frame(
+                    framing, record["source_wire"], policy["conditioning_profile"], tokenizer)
+                # The logical output BOS uses no model position.
+                if len(prompt) + request["max_output_tokens"] - 1 > decoder.tokenizer.model_max_length:
+                    raise ValueError(f"{scope} saved full generation budget exceeds the exact ChatML context positions")
         time_limit_supported = profiled_qwen or policy["max_generation_seconds"] is not None
         envelope_pieces = None
         if policy["generation_profile"] in worker.REVIEWED_LLAMA_JSON_ENVELOPE_GENERATION_PROFILES:

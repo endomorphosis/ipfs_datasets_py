@@ -2997,6 +2997,7 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
     )
 
     worker, request, policy = _reviewed_Qwen2_parent_policy_data(tmp_path, "producer")
+    request["backend_identity"]["target_codec"] = "complete-reviewed-norm-json/v2"
     if rich:
         request["schema"] = "reviewed-source-evaluation-request/v10"
         if rich_expanded:
@@ -3291,6 +3292,48 @@ def test_reviewed_inference_Qwen2_rich_replays_the_saved_input_receipt(tmp_path,
         with pytest.raises(ValueError, match="v10 saved rich generation input"):
             inference._check_reviewed_evaluation_outputs(cycle, request)
     assert all(_sha(Path(ref["path"])) == ref["sha256"] for ref in cycle["output_artifacts"].values())
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v9", "rich-v10"])
+@pytest.mark.parametrize("extra_positions", [-1, 0, 1], ids=["below", "equal", "one-over"])
+def test_reviewed_inference_Qwen2_saved_full_frame_reserves_output_positions(tmp_path, rich, extra_positions):
+    worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
+        tmp_path, rich=rich, complete=True)
+    scope = request["schema"].rsplit("/", 1)[-1]
+    call = generation["last_call"]
+    commitment = generation["input_commitment"]
+    payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    contract = call["input_receipt"]["tokenizer_contract"]
+    expected_tokens = {key: contract[key] for key in ("vocab_size", "bos_token_id", "eos_token_id")}
+    if rich:
+        decoder, records = inference._replay_saved_rich_generation_inputs(
+            call, request, payload["producer_arguments"], commitment, expected_tokens,
+            scope=scope, include_records=True)
+    else:
+        contexts = worker._parse_json(Path(request["source_contexts_artifact"]["path"]).read_bytes())
+        decoder, records = inference._replay_saved_source_inputs(
+            call, request, payload["reference_population"], contexts, commitment["source_contexts_sha256"],
+            expected_tokens, scope=scope, include_records=True)
+    framing = SimpleNamespace(tokenizer=decoder, target_codec=request["backend_identity"]["target_codec"])
+    conditioning = request["generation_policy"]["conditioning_profile"]
+    largest_prompt = max(len(worker.TorchReviewedDecoderBackend._chatml_frame(
+        framing, record["source_wire"], conditioning, contract)) for record in records)
+    position_limit = decoder.tokenizer.model_max_length
+    max_output_tokens = position_limit - largest_prompt + 1 + extra_positions
+    assert max(len(item["generated_token_ids"]) for item in call["raw_generation_outputs"]) < max_output_tokens
+
+    request["max_output_tokens"] = commitment["max_output_tokens"] = max_output_tokens
+    digest = worker._digest(worker._json_bytes(commitment))
+    generation["input_commitment_sha256"] = digest
+    generation["input_profile_id"] = "reviewed-decoder-qwen2-profiled-producer/v1:" + digest
+    evaluation["metadata"]["source_generation_input_commitment_sha256"] = digest
+    cycle = write()
+
+    if extra_positions > 0:
+        with pytest.raises(ValueError, match="ChatML.*position"):
+            inference._check_reviewed_evaluation_outputs(cycle, request)
+    else:
+        inference._check_reviewed_evaluation_outputs(cycle, request)
 
 
 @pytest.mark.parametrize("changed", [None, "request", "receipt", "all-recorded-pins"])
@@ -6262,17 +6305,23 @@ def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_tilde=False,
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
 
-    vocabulary = {"[UNK]": 0, "[BOS]": 1, "[EOS]": 2}
+    bos, eos = ("[BOS]", "[EOS]") if qwen_recipe_version is None else ("<|endoftext|>", "<|im_end|>")
+    vocabulary = {"[UNK]": 0, bos: 1, eos: 2}
     vocabulary.update({symbol: index for index, symbol in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()), 3)})
+    special_tokens = [bos, eos, "[UNK]"]
+    if qwen_recipe_version is not None:
+        vocabulary["<|im_start|>"] = len(vocabulary)
+        special_tokens.append("<|im_start|>")
     native = Tokenizer(models.BPE(vocab=vocabulary, merges=[], unk_token="[UNK]"))
     native.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
     native.decoder = (decoders.Sequence([decoders.ByteLevel(), decoders.Replace("~", "")])
                       if strip_tilde else decoders.ByteLevel())
-    native.add_special_tokens(["[BOS]", "[EOS]", "[UNK]"])
-    options = {"bos_token": "[BOS]", "eos_token": "[EOS]", "unk_token": "[UNK]", "pad_token": None,
-               "model_max_length": 4096, "clean_up_tokenization_spaces": False}
+    native.add_special_tokens(special_tokens)
+    positions = 4096 if qwen_recipe_version is None else 8192
+    options = {"bos_token": bos, "eos_token": eos, "unk_token": "[UNK]", "pad_token": None,
+               "model_max_length": positions, "clean_up_tokenization_spaces": False}
     tokens = {"vocab_size": len(vocabulary), "bos_token_id": 1, "eos_token_id": 2}
-    recipe = {"schema": "reviewed-local-decoder-recipe/v1", "max_sequence_tokens": 4096, "tokenizer": options}
+    recipe = {"schema": "reviewed-local-decoder-recipe/v1", "max_sequence_tokens": positions, "tokenizer": options}
     if qwen_recipe_version is not None:
         assert qwen_recipe_version in (2, 3) and not digest_omitted
         options["unk_token"] = None  # Qwen supports the exact native mapping without a fallback token.

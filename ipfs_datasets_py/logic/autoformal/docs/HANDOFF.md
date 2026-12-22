@@ -1,5 +1,26 @@
 # Current handoff
 
+## LIR-20 · Replay the complete Qwen generation budget
+
+Saved Qwen source-only v9 and rich-context v10 results now rebuild the exact
+ChatML frame before accepting a completed generation. The replay reserves
+`prompt tokens + max_output_tokens - 1` positions using the request-pinned
+tokenizer window, matching the live decoder and its logical output BOS.
+Both one-position-over results were accepted on the previous code and refused
+after the fix. Below-limit and exact-limit results still passed in both profiles.
+Local profiled validation passed 178 cases, and the Qwen retention comparators
+passed 66. Six optional cases require the original qualified pretrained-pair
+descriptor and were skipped.
+
+A separate tokenizer-only check used one authored fictional query and the
+three retained GTE ranking payloads. With the pinned Qwen tokenizer, source-only
+framing used 332 prompt tokens, compact framing used 1,076–1,077, and full V4
+framing used 3,330–3,335. Full context preserved both typed governing definitions
+and all three retrieved norms. The largest complete frame reserved 6,834 of
+32,768 positions with a 3,500-token output cap. Managed held-out evaluation
+still requires an approved operator binding and independently admitted inputs.
+[Pinned Qwen tokenizer revision](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/7ae557604adf67be50417f59c2c2f167def9a775).
+
 ### Bind saved physical evaluation rows to their reviewed source
 
 Rich-context held-out replay checks the physical row's source CID against
