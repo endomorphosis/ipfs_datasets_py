@@ -2278,6 +2278,8 @@ def direct_official_source_with_disjoint_excerpt():
     ("structured-whole", "reviewed_component_protected_source_unlocated"),
     ("legacy-whole", "reviewed_component_protected_source_unlocated"),
     ("opaque-legacy-name", None),
+    ("legacy-version-named", "reviewed_component_protected_source_unlocated"),
+    ("legacy-version-named-alias", "reviewed_component_protected_source_unlocated"),
     ("outside-view", "reviewed_component_protected_source_excerpt_unverified"),
     ("wrong-disjoint-text", "reviewed_component_protected_source_excerpt_unverified"),
     ("disjoint", None),
@@ -2285,6 +2287,8 @@ def direct_official_source_with_disjoint_excerpt():
 def test_direct_official_training_requires_verified_disjoint_protected_source_excerpt(
         direct_official_source_with_disjoint_excerpt, selection, expected_blocker):
     from dataclasses import replace
+
+    from multiformats import CID
 
     current, handoff = direct_official_source_with_disjoint_excerpt
     _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=current)
@@ -2302,24 +2306,30 @@ def test_direct_official_training_requires_verified_disjoint_protected_source_ex
     original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
     by_sample = {row["id"]: by_unit[row["unit_id"]] for row in rows}
     manifest_rows = []
+    legacy_version_named = selection in ("legacy-version-named", "legacy-version-named-alias")
     for example in original.examples:
         selected = by_sample[example.sample_id]
         occurrence = selected["occurrence"]
-        identity = splits.LegalIRSourceSpanIdentity(selected["source_version"]["record_cid"],
-            occurrence["start_char"], occurrence["end_char"])
+        document = selected["source_version"]["record_cid"]
+        if legacy_version_named:
+            document = "fixture:opaque-training:" + selected["unit_id"]
+        identity = splits.LegalIRSourceSpanIdentity(document, occurrence["start_char"], occurrence["end_char"])
         manifest_rows.append(replace(example, source_span_key=identity.legacy_key, source_span_identity=identity))
 
     if selection == "structured-named":
         identity = splits.LegalIRSourceSpanIdentity(source_id, span_id="unlocated-excerpt")
     elif selection == "structured-whole":
         identity = splits.LegalIRSourceSpanIdentity(source_id)
-    elif selection in ("legacy-whole", "opaque-legacy-name"):
+    elif selection in ("legacy-whole", "opaque-legacy-name") or legacy_version_named:
         identity = None
     elif selection == "outside-view":
         identity = splits.LegalIRSourceSpanIdentity(source_id, len(view) + 1, len(view) + 10)
     else:
         identity = splits.LegalIRSourceSpanIdentity(source_id, end, len(view))
     legacy_key = (source_id + ":unlocated-excerpt" if selection == "opaque-legacy-name" else source_id)
+    if legacy_version_named:
+        version_key = CID.decode(version).encode("base58btc") if selection.endswith("-alias") else version
+        legacy_key = version_key + ":unlocated-excerpt"
     if identity is not None:
         legacy_key = identity.legacy_key
     text = view[start:start + (end - start) // 3] if selection == "wrong-disjoint-text" else view[end:]

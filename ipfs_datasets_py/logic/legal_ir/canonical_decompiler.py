@@ -532,7 +532,14 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
                 facet, "empty_atom", message="canonical atom has no readable semantic surface"
             )
 
+    from .canonical_compiler import _has_counted_actor_scope
+
     actor = _readable_atom(rule.actor)
+    if _has_counted_actor_scope(actor):
+        raise _UnsupportedQualifierSurface(
+            "actor", "actor_cardinality",
+            message="The flat canonical rule cannot preserve a count on the actor population.",
+        )
     modal_heads = {phrase.casefold().split()[0] for phrase in _MODAL_PHRASES.values()}
     for word in actor.casefold().split():
         if word in modal_heads:

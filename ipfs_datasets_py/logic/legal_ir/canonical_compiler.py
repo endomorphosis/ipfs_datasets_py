@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects/v61"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects-counted-actors/v62"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -172,6 +172,12 @@ _CARDINAL_WORD: Final = (
     rf"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|{_CARDINAL_TENS})"
 )
 _CARDINAL_VALUE: Final = rf"(?:[0-9]+|{_CARDINAL_WORD})"
+_ACTOR_COUNT: Final = (
+    rf"(?:the +)?(?:(?:{_CARDINAL_COMPARATOR}|between|up to|only) +)?"
+    rf"(?:{_CARDINAL_TENS}-{_CARDINAL_ONES}|{_CARDINAL_VALUE})"
+)
+_COUNTED_ACTOR_HEAD_RE: Final = re.compile(rf"\A{_ACTOR_COUNT}(?= )")
+_ACTOR_COUNT_PREFIX_RE: Final = re.compile(_ACTOR_COUNT)
 _CARDINAL_OBJECT_START: Final = (
     rf"(?:the )?(?:[0-9]+\b|{_CARDINAL_WORD}(?= |$)|no(?= |$)|(?:both|several|multiple)\b)"
 )
@@ -880,6 +886,11 @@ def _has_cardinality(predicate: str, object_surface: str, *, allow_literal_decim
     return any(not any(quoted[match.start():match.end()]) for match in cues)
 
 
+def _has_counted_actor_scope(surface: str) -> bool:
+    """Recognize an explicit leading count on an actor population."""
+    return _COUNTED_ACTOR_HEAD_RE.match(_readable_atom_key(surface)) is not None
+
+
 def _is_direct_counted_object(surface: str) -> bool:
     """The flat grammar supports one direct count on the selected object."""
     counted = _DIRECT_COUNTED_OBJECT_RE.fullmatch(_readable_atom_key(surface))
@@ -1086,6 +1097,7 @@ def _project_legal_norms(
         POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
         MODAL_PREDICATE_BLOCKER_MESSAGES,
         SUBJECT_EXCEPTION_UNREPRESENTED,
+        _local_span,
         drops_alternative_clause,
         has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
@@ -1296,8 +1308,27 @@ def _project_legal_norms(
                 )
 
         actor_text = data.get("actor")
+        actor_surface = " ".join(_flatten_strings(actor_text))
         actor = _best_atom(actor_text, vocabulary.actors)
-        if _unrepresented_actor_coordination(" ".join(_flatten_strings(actor_text)), actor, vocabulary.actors):
+        counted_prefix = False
+        captured_actor = actor_surface
+        if isinstance(source_text, str) and isinstance(field_spans, Mapping):
+            subject = _local_span(field_spans.get("subject"), len(source_text))
+            if subject is not None:
+                start, end = subject
+                captured_actor = source_text[start:end]
+                # Some subject spans start after the source numeral. Bind an
+                # omitted count only when it is the whole prefix of this actor.
+                counted_prefix = _ACTOR_COUNT_PREFIX_RE.fullmatch(_readable_atom_key(source_text[:start])) is not None
+        if counted_prefix or _has_counted_actor_scope(captured_actor) or _has_counted_actor_scope(actor):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_actor_cardinality",
+                message="The flat profile cannot preserve a count on the actor population.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
+        if _unrepresented_actor_coordination(actor_surface, actor, vocabulary.actors):
             unsupported.extend(_unrepresented_semantic_facets(data, norm, norm_index))
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_actor_coordination",

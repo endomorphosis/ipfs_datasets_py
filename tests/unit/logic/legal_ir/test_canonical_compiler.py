@@ -5739,3 +5739,83 @@ def test_flat_projection_binds_original_quoted_reference(facet, change):
             assert result.status is OperationStatus.ABSTAINED
             assert result.canonical_ir is None
         assert "source.unrepresented_quoted_literal" in {item.code for item in result.unsupported_semantics}
+
+
+@pytest.mark.parametrize(("subject", "actor"), [
+    ("At least one officer", "at_least_one_officer"),
+    ("Exactly three officers", "exactly_three_officers"),
+    ("No more than two officers", "no_more_than_two_officers"),
+    ("Three officers", "three_officers"),
+    ("3 officers", "3_officers"),
+    ("The 3 officers", "3_officers"),
+])
+def test_counted_subject_cannot_be_lowered_as_a_single_flat_actor(subject, actor):
+    source = f"{subject} must file notice. The clerk must retain record."
+    vocabulary = _vocabulary(
+        actors=(actor, "officers", "clerk"), actions=("file", "retain"), objects=("notice", "record"),
+    )
+    owner = TypedDeonticCanonicalCompiler()
+
+    strict = owner.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED
+    assert strict.canonical_ir is None
+    assert "typed_deontic.unrepresented_actor_cardinality" in [
+        item.code for item in strict.unsupported_semantics
+    ]
+    partial = owner.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir.rules == (CanonicalRule("O", "clerk", "retain", "record"),)
+    issue = next(x for x in partial.unsupported_semantics if x.code.endswith("actor_cardinality"))
+    assert source[issue.start:issue.end].rstrip(".") == f"{subject} must file notice"
+
+
+@pytest.mark.parametrize("actor", ["at_least_one_officer", "exactly_three_officers", "three_officers"])
+def test_counted_subject_cannot_be_reconstituted_from_a_flat_actor_atom(actor):
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    request = DecompilerRequest(
+        CanonicalRoundTripIR((CanonicalRule("O", actor, "file", "notice"),)),
+        "counted-actor",
+    )
+    result = SourceWithheldCanonicalDecompiler().decompile(request)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.text is None
+    assert result.error.details == {"facet": "actor", "delimiter": "actor_cardinality"}
+
+def test_numbered_clause_keeps_the_uncounted_actor():
+    source = "3. The officers must file notice."
+    vocabulary = _vocabulary(actors=("officers",), actions=("file",), objects=("notice",))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (CanonicalRule("O", "officers", "file", "notice"),)
+
+
+def test_quoted_actor_title_can_begin_with_a_number_word():
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    actor = '"three_rivers_authority"'
+    rule = CanonicalRule("O", actor, "file", "notice")
+    result = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(CanonicalRoundTripIR((rule,)), "quoted-counted-actor-name"),
+    )
+    assert result.status is OperationStatus.SUCCESS
+    assert result.text == '"three rivers authority" must file notice.'
+
+
+def test_counted_actor_guard_requires_the_prefix_to_belong_to_the_selected_subject():
+    source = "3 officers must file notice; the clerk must retain record."
+    start = source.index("the clerk")
+    modal = source.index("must", start)
+    action = source.index("retain", modal)
+    norm = _Norm({
+        "norm_type": "obligation", "modality": "obligation",
+        "actor": "the clerk", "action": "retain record", "action_verb": "retain",
+        "action_object": "record", "source_text": source, "support_span": (start, len(source) - 1),
+        "field_spans": {
+            "subject": (start, modal - 1), "modal": (modal, modal + 4),
+            "action": (action, len(source) - 1),
+            "action_verb": (action, action + 6), "action_object": (action + 7, len(source) - 1),
+        },
+    })
+    vocabulary = _vocabulary(actors=("clerk",), actions=("retain",), objects=("record",))
+    assert project_legal_norms([norm], vocabulary).rules == (CanonicalRule("O", "clerk", "retain", "record"),)

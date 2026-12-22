@@ -251,9 +251,12 @@ def _reviewed_protected_source_blockers(manifest, occurrences, versions_by_sourc
         elif interval is not None:
             document = interval[0]
         else:
-            # Only an exact bare identity is meaningful without a structured
-            # document or range. Leave opaque legacy span labels untouched.
             document = example.source_span_key
+            # A named legacy span can identify a signed source version even
+            # without a range. Opaque labels keep their whole-document key.
+            prefix, _, label = document.partition(":")
+            if label:
+                document = splits._canonical_source_version_document_id(prefix) or document
         canonical = splits._source_document_group_id(document)
         versions = ((canonical,) if canonical in ranges_by_version
                     else versions_by_source_id.get(document, ()))

@@ -1,5 +1,27 @@
 # Current handoff
 
+### 2026-12-22 Counted actors and signed protected source spans
+
+The flat compiler abstains on an explicit count over the actor population
+instead of emitting a single opaque actor atom. Explicit partial compilation
+withholds that clause and preserves independently supported rules. The
+renderer also refuses opaque atoms whose surfaces express such a count.
+Numbered clause labels and explicit quoted actor names remain distinct
+from the count itself.
+
+The signed V3 training consumer treats a legacy named protected span as
+unlocated when its recognized source-version CID matches the authenticated
+training source. Without verified coordinates, the consumer cannot establish
+disjointness. Distinct source versions, opaque labels and verified disjoint
+ranges retain their existing paths.
+
+On the pinned `1c42ec9a` source, installed Lean 4.34.1 compiled the fictional
+mixed O preservation fixture and reported five theorems with empty axiom
+inventories. The ordered-role mutation failed at `mixed_typed_value_exact`.
+The four compiled modules, seven executed inputs, logs and receipts were
+read back byte-for-byte at the immutable Publicus revision. The case
+establishes preservation for this supplied fixture. [Publicus artifacts](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7d7db4398d159eb341a4d56f4dc32794e45bdba4/experiments/20261222-lean-v13-mixed-preservation-1c42ec9a-v1)
+
 ## Check paired civil deadlines in the existing Lean calendar gate
 
 Controlled deadline prose can now enter the canonical calendar gate with
