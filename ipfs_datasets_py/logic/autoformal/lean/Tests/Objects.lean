@@ -73,9 +73,10 @@ private def leantar (args : Array String) : IO Unit := do
 
 private def fileName (name : String) : String := name.replace "." "/" ++ ".olean"
 
-private def writePieces (data : ByteArray) : IO Unit := do
+private def writePieces (data : ByteArray) (previous : Bool := false) : IO Unit := do
   for i in [:pieces] do
-    IO.FS.withFile (piece i) .writeNew fun h =>
+    let target := if previous then System.FilePath.mk ("Previous." ++ (piece i).toString) else piece i
+    IO.FS.withFile target .writeNew fun h =>
       h.write (data.extract (width * i) (width * (i + 1)))
 
 private def save (names : List String) : IO Unit := do
@@ -122,22 +123,29 @@ def main (args : List String) : IO UInt32 := do
   let mut deps := []
   for name in names do
     deps := (name, ← importsOf ((name.replace "." "/") ++ ".lean")) :: deps
-  -- Keep a closed prefix small enough for both source and object readback.
-  let cached := names.take 101
-  let prep := args == ["pack"]
-  let join := args == ["join"]
+  -- At most 130 paths can be read back in a single invocation. Build
+  -- two closed prefixes and return the exact input pieces at each handoff.
+  let first := names.take 101
+  let extend := args == ["extend"]
+  let resume := args == ["resume"]
+  let prep := args == ["pack"] || extend
+  let join := args == ["join"] || resume
   unless prep || join || args.isEmpty do
     throw (IO.userError "invalid audit mode")
+  let cached := if extend || resume then names.take 130 else first
+  let previous := if extend then first else if join then cached else []
   if prep || join then
     for (name, needs) in deps do
       if cached.contains name && !needs.all cached.contains then
         throw (IO.userError s!"missing prefix import for {name}")
-    deps := deps.filter fun d => (cached.contains d.1) == prep
-  let received ← if join then restore cached else pure ByteArray.empty
+      if previous.contains name && !needs.all previous.contains then
+        throw (IO.userError s!"missing previous import for {name}")
+    deps := deps.filter fun d => (cached.contains d.1) == prep && !previous.contains d.1
+  let received ← if previous.isEmpty then pure ByteArray.empty else restore previous
   -- Reap either compiler as soon as it exits. A failed dependency never
   -- releases a consumer, and the other child is joined even on failure.
   let mut pending : List (Task (Except IO.Error (String × UInt32))) := []
-  let mut checked := if join then cached else []
+  let mut checked := previous
   deps := prioritize deps
   for _ in [:deps.length] do
     for (name, needs) in deps do
@@ -160,6 +168,7 @@ def main (args : List String) : IO UInt32 := do
       | .error ex => throw ex
   if prep then
     save cached
+    if extend then writePieces received true
     return 0
   let rc ← checkModule "IPFSLogic"
   if rc != 0 then return rc

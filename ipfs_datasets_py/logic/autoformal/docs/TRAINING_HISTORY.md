@@ -1,5 +1,82 @@
 # Training and experiment history
 
+## Routing conditional phrases with checked feedback
+
+This CPU experiment used a frozen, 19,066-parameter explicit copy model at
+step 576. Its handling of unseen names conflated uses of “apply”. We tested
+whether a small selector could repair that error without changing stored
+weights or the copy operation. It could improve the aggregate score, but
+some formerly correct cases became wrong. Keep the default decoder unchanged.
+
+### Method
+
+We constructed 64 fictional groups of four sentences for training and
+another 64 groups for evaluation. Each group crosses two subjects and
+two actions. The second population contains new wordings, including
+close distractors. It has no normalized sentence in common with the
+earlier panels. Only the training group supplied update targets.
+
+The four possible interventions leave the input alone, add the learned
+embedding difference for `This section` at the unknown subject, add the
+corresponding difference for `apply` at the unknown action, or add both.
+They never replace the copied text. Each distinct selected action runs
+from the beginning-of-sequence token, with a 64-token ceiling per direction.
+The reverse call sees only the generated term. We sealed predictions before
+requesting the evaluation terms from Lean. A separate run started with
+the terms and withheld the prose.
+
+On TRAIN, 1,024 action choices produced 463 distinct observed cycles.
+Lean accepted 244 of those cycles, one per covered sentence. Repeated
+actions shared the verified result. The other 12 sentences never got a
+verified proposal. All four spellings for each positive were checked in
+Lean, with the recovered helper charged separately in the cold comparison.
+The checker also rejected the wrong reading even when the words came
+back intact. See [the comparison format](guides/uscode_source_coordinates.md#price-checked-proof-and-clause-variants-together).
+
+The 743 learned parameters cover two binary decisions over phrase identities,
+words, positions and trigrams, and two four-way distributions over proof and
+clause spellings. The supervised objective used the individual subject and
+action indicators derived from TRAIN. The reward objective enumerated all
+actions and spellings and maximized the expected value of fixed verified
+scores, equally weighted over cold and warm cases. Failed cycles had score
+zero. The combined loss subtracts expected reward from binary cross-entropy.
+The compiler supplies discrete observations. Gradients flow through action
+probabilities. Each fit started at zero and used 96 full-batch Adam updates
+with learning rate 0.05 and weight decay 0.002 on CPU. For each objective
+the step-48 restart exactly matched the uninterrupted trace, final weights,
+Adam state and random state.
+
+### Results
+
+A success requires the complete ordered family, the source check and
+the actual reverse output. All counts retain abstentions. A complete
+group requires four correct results. The last three columns measure
+retention on earlier, exposed data.
+
+| Method | New clauses / 256 | Complete groups / 64 | Earlier fit / 864 | Earlier probes / 472 | House 119-102 sample / 1,314 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen | 202 | 15 | 850 | 395 | 1,143 |
+| TRAIN phrase lookup | 215 | 28 | 850 | 421 | 1,145 |
+| Supervised | 221 | 42 | 846 | 434 | 1,233 |
+| Supervised plus reward | 223 | 42 | 846 | 434 | 1,234 |
+| Reward | 225 | 42 | 850 | 434 | 1,230 |
+
+Lean's deterministic target and inverse covered 248 of the 256 new
+sentences. All methods returned all 248 wordings exactly, yet the reward
+model's program was wrong on 23. With the terms alone as input, decoding
+restored 248 slot sequences. Re-encoding matched the original formal terms
+at the same rates as in the first results column.
+
+The reward arm gained 35 cases and lost 12 against the frozen model.
+Its four gains over supervised training occurred in the near-distractor
+panel, where it still scored 44/64 against 45/64 frozen. Both reward
+objectives selected the shorter spelling in each cache state. An explicit
+shortest-checked rule did so too. On the historical sample the reward arm
+gained 108 occurrences and lost 21 relative to frozen. Deterministic Lean
+already covered 1,281 of these occurrences. This single-seed study tests a
+bounded source grammar and checked comparison protocol. It provides no
+statutory review, model promotion, or proof of the intended legal meaning.
+
 ## Giving two phrases distinct model inputs
 
 We trained two 19,066-parameter CPU pointer generators on 864 fictional

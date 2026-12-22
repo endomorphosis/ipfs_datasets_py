@@ -1013,15 +1013,20 @@ Normalized returns required 6,602 single-character edits against 868,885 referen
 The positive `test_lean_logic_library_native_checks[--]` case in
 `test_legal_source_family_lake.py` uses `LEGAL_SOURCE_FAMILY_NATIVE_LAKE`
 to locate the installed Lake binary, Lean and its sibling `leantar`.
-From an empty workspace the test compiles a dependency-closed prefix of 101 modules. It reads back
-the source files and the object segments, then supplies those exact bytes
-to each remaining build. The umbrella and all report queries run against
+From an empty workspace, `pack` compiles a dependency-closed prefix of 101
+modules. In a new workspace `extend` restores it and compiles the next 29.
+The harness compares every received byte with the first archive, including
+the boundaries of all 20 pieces. It compares each newly compiled source
+against the original inventory before using the 130-module archive.
+Each `resume` starts in another empty workspace, compiles the remaining
+imports and checks one query page. It returns the received archive for the
+same byte checks. The umbrella and all report queries run against
 the same source inventory. Each build retains the 60-second, 2 GiB RAM
 and 1 GiB workspace limits. The runner also applies the workspace cap
 to individual files it creates on Linux. Readback remains limited to
 256 KiB per file. A mutation still builds its target independently with Lake. The segments expire with this test and are never read from a previous run.
 
-If adding imports, keep the prefix closed or adjust its boundary in
+If adding imports, keep both prefixes closed or adjust their boundaries in
 `Tests/Objects.lean` and the owning library test together. Run the positive
 audit plus relevant mutation cases before claiming kernel coverage.
 
@@ -1123,6 +1128,49 @@ Repeat with `--conditional-arm opaque`. For this example both arms
 recover the slots. Only the explicit arm generates the complete reading
 list that Lean accepts. The [recorded comparison](../TRAINING_HISTORY.md#giving-two-phrases-distinct-model-inputs)
 includes cases where both arms fail that check.
+
+## Price checked proof and clause variants together
+
+Use `family-prices` in `Tools/InspectModal.lean` for controlled fictional
+training comparisons. This is a cost calculation over verified observations.
+The command reads data. It does not compile a submitted string, verify a
+signature, or consult a proof cache. First pin the TRAIN occurrence and
+the kernel evidence independently. Check the exact proposition, proof body,
+helper and all four submitted spellings against those records. A warm
+comparison also requires a previously checked helper for that very input.
+Never allow the model to select the partition or assert a cache hit.
+
+Each record has tab-separated fields, with NUL between records. Use at most
+256 distinct source sentences, in strictly increasing rank order.
+
+1. Supply the nine fields of the selected cycle in order. They are
+   `fictional`, `train`, a positive decimal rank of at most six digits,
+   the 64 lowercase hex digits of the evidence digest, the original sentence,
+   the input slots, the proposed `family` application, the generated return
+   slots and the exact helper body `by decide`.
+2. Send the independently observed nine fields. They must agree with the
+   selection. Follow them with `cold`, or with `warm` and all nine fields
+   of the matching cached cycle.
+3. Send four pairs of clause and proof, in the order given by
+   `Names.Family.Feedback.spellings`. First use the application with
+   `replay hit` and then with `replay (by decide)`. Repeat both pairs with
+   `IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.` prepended
+   to the application. The output contains the rank and four exact fractions.
+
+`Feedback.paid` requires agreement on the entire record, a complete comparison,
+and successful `family-check`. Its correspondence theorem recovers both
+directions and the original bytes. Scores compare spellings of one checked
+proposition. `Reward.compact` divides two by the sum of the proof and clause
+length ratios to their shortest available variants. All lengths use UTF-8.
+The inline term costs 18 bytes. Reuse costs 10 bytes with a warm helper or
+19 if the nine-byte body must also be supplied. Shared declarations and
+the helper header are outside this measurement. The cheapest checked pair
+scores one. Lengthening either component strictly reduces the score.
+For a failed translation the caller must withhold reward altogether.
+
+Keep the distinction between the model's return and Lean's reconstruction
+from the proposed term. A decoder that echoes the input slots while emitting
+the wrong reading list has failed. See [the selector comparison](../TRAINING_HISTORY.md#routing-conditional-phrases-with-checked-feedback).
 
 ## Encode all readings of a conditional
 

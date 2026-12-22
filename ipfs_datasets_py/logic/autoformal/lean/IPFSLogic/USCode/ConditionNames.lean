@@ -489,3 +489,176 @@ private def result := w "family \" ruleallowed_prerequisite necessary bare may p
 end
 
 end IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family
+
+/- A complete comparison of checked, source-bound spellings. The runner
+   authenticates the frozen TRAIN occurrence and the four kernel results
+   separately. A cache hit saves the body of the helper theorem. A cold
+   call has to supply it even when its local name is short. -/
+namespace IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family
+open Surface
+namespace Feedback
+open Reward (Cost Fraction compact)
+
+structure Cycle where
+  binding : Text
+  source : Text
+  input : Text
+  program : Text
+  returned : Text
+  derivation : Text
+  deriving DecidableEq
+
+structure Submission where
+  clause : Text
+  proof : Text
+  deriving DecidableEq
+
+def direct := w "replay (by decide)"
+def fetched := w "replay hit"
+def helper := w "by decide"
+def qualifiedName := w "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family."
+
+def spellings (t : Text) : List Submission :=
+  [⟨t,fetched⟩, ⟨t,direct⟩, ⟨qualifiedName ++ t,fetched⟩, ⟨qualifiedName ++ t,direct⟩]
+
+/-- UTF-8 byte costs for one proposition. Common declarations are shared.
+    Without an exact warm hit, reusing the proof requires providing the
+    body of the local helper. Its declaration header is not counted. -/
+def cost (warm : Bool) (offer : Submission) : Cost :=
+  let extra := if warm || offer.proof != fetched then 0 else helper.length
+  ⟨offer.proof.length + extra, offer.clause.length⟩
+
+def best (warm : Bool) (t : Text) : Cost :=
+  cost warm ⟨t, if warm then fetched else direct⟩
+
+def prices (warm : Bool) (t : Text) :=
+  (spellings t).map fun v => compact (best warm t) (cost warm v)
+
+def award (training : Bool) (fixed observed : Cycle) (cache : Option Cycle)
+    (seen : List Submission) : Option (List Fraction) :=
+  if training = true ∧ fixed.binding ≠ [] ∧ fixed.derivation = helper ∧ fixed = observed ∧
+      (cache = none ∨ cache = some fixed) ∧
+      0 < fixed.program.length ∧ seen = spellings fixed.program ∧
+      (check fixed.source fixed.input fixed.program fixed.returned).isSome = true then
+    some (prices cache.isSome fixed.program)
+  else none
+
+variable {training : Bool} {x y : Cycle} {cache : Option Cycle}
+  {seen : List Submission} {rs : List Fraction}
+
+theorem paid (h : award training x y cache seen = some rs) :
+    training = true ∧ x.binding ≠ [] ∧ x.derivation = helper ∧ x = y ∧
+    (cache = none ∨ cache = some x) ∧
+    0 < x.program.length ∧ seen = spellings x.program ∧
+    (∃ c, check x.source x.input x.program x.returned = some c) ∧
+    rs = prices cache.isSome x.program := by
+  unfold award at h
+  split at h
+  · rename_i ok
+    obtain ⟨a,b,c,d,e,f,j,g⟩ := ok
+    refine ⟨a,b,c,d,e,f,j,?_,(Option.some.inj h).symm⟩
+    cases eq : check x.source x.input x.program x.returned with
+    | none => rw [eq] at g; contradiction
+    | some _ => exact ⟨_,rfl⟩
+  · contradiction
+
+theorem correspondence (h : award training x y cache seen = some rs) :
+    y.input = y.returned ∧ lexical x.source = some y.input ∧
+    target x.source = some y.program ∧ inverse y.program = some x.source ∧
+    expand y.returned = some x.source := by
+  obtain ⟨_,_,_,same,_,_,_,⟨_,ok⟩,_⟩ := paid h
+  cases same
+  obtain ⟨_,a,b,c,d,e,_⟩ := checked ok
+  exact ⟨c,a,b,e,d⟩
+
+theorem stale {k : Cycle} (mismatch : k ≠ x) :
+    award training x y (some k) seen = none := by
+  cases h : award training x y (some k) seen with
+  | none => rfl
+  | some _ =>
+    obtain ⟨_,_,_,_,hit,_⟩ := paid h
+    cases hit with
+    | inl b => contradiction
+    | inr b => exact False.elim (mismatch (Option.some.inj b))
+
+theorem refuse (bad : training ≠ true ∨ x ≠ y ∨ seen ≠ spellings x.program) :
+    award training x y cache seen = none := by
+  cases h : award training x y cache seen with
+  | none => rfl
+  | some _ =>
+    obtain ⟨tr,_,_,same,_,_,all,_⟩ := paid h
+    exact False.elim (bad.elim (· tr) (fun a => a.elim (· same) (· all)))
+
+/-- Reordering the charge for the helper is observable. In particular,
+    a policy trained on warm calls cannot claim the same cold minimum. -/
+theorem proof_order (t : Text) :
+    (cost true ⟨t,fetched⟩).proof = 10 ∧ (cost false ⟨t,fetched⟩).proof = 19 ∧
+    (cost true ⟨t,direct⟩).proof = 18 ∧ (cost false ⟨t,direct⟩).proof = 18 := by
+  exact ⟨rfl,rfl,rfl,rfl⟩
+
+private theorem bigger (t : Text) : t.length < (qualifiedName ++ t).length := by
+  have grow (l : Text) : (l ++ t).length = t.length + l.length := by
+    induction l with
+    | nil => rfl
+    | cons _ _ ih => exact congrArg Nat.succ ih
+  rw [grow]
+  exact Nat.lt_add_of_pos_right (by decide)
+
+theorem cheaper (warm : Bool) (t : Text) (nz : 0 < t.length) :
+    let p := if warm then fetched else direct
+    let q := if warm then direct else fetched
+    let b := best warm t
+    let u := compact b b
+    let r := compact b (cost warm ⟨t,q⟩)
+    let s := compact b (cost warm ⟨qualifiedName ++ t,p⟩)
+    let v := compact b (cost warm ⟨qualifiedName ++ t,q⟩)
+    0 < u.numerator ∧ u.numerator = u.denominator ∧
+    u.numerator = r.numerator ∧ u.numerator = s.numerator ∧ u.numerator = v.numerator ∧
+    u.denominator < r.denominator ∧ u.denominator < s.denominator ∧
+    r.denominator < v.denominator ∧ s.denominator < v.denominator := by
+  let p := if warm then fetched else direct
+  let q := if warm then direct else fetched
+  let b := best warm t
+  let r := cost warm ⟨t,q⟩
+  let s := cost warm ⟨qualifiedName ++ t,p⟩
+  let v := cost warm ⟨qualifiedName ++ t,q⟩
+  have pos : b.positive := by
+    refine ⟨?_,nz⟩
+    cases warm
+    · exact (show 0 < 18 by decide)
+    · exact (show 0 < 10 by decide)
+  have lp : b.proof < r.proof := by
+    cases warm
+    · exact (show 18 < 19 by decide)
+    · exact (show 10 < 18 by decide)
+  have lc := bigger t
+  exact ⟨(Reward.unit_bound pos ⟨Nat.le_refl _,Nat.le_refl _⟩).1,
+    rfl,rfl,rfl,rfl,
+    (Reward.longer_proof (v := b) (w := r) pos lp (Nat.le_refl _)).2,
+    (Reward.longer_clause (v := b) (w := s) pos (Nat.le_refl _) lc).2,
+    (Reward.longer_clause (v := r) (w := v) pos (Nat.le_refl _) lc).2,
+    (Reward.longer_proof (v := s) (w := v) pos lp (Nat.le_refl _)).2⟩
+
+section
+private def wordsIn := w "The clerk may serve a notice only if the file is complete."
+private def slotsIn := w "_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete"
+private def termIn := w "family \" ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \""
+private def row : Cycle := ⟨w "exercise",wordsIn,slotsIn,termIn,slotsIn,helper⟩
+private def scripts := spellings termIn
+#guard award true row row (some row) scripts == some (prices true termIn)
+#guard award true row row none scripts == some (prices false termIn)
+#guard (prices false termIn) != (prices true termIn)
+#guard (award false row row none scripts).isNone
+#guard (award true row row (some { row with source := [] }) scripts).isNone
+#guard (award true row { row with input := [] } none scripts).isNone
+#guard (award true row { row with returned := [] } none scripts).isNone
+#guard let wrong := { row with returned := [] }
+  (award true wrong wrong (some wrong) scripts).isNone
+#guard let empty := { row with derivation := [] }
+  (award true empty empty none scripts).isNone
+#guard (award true row row none scripts.reverse).isNone
+#guard (award true row row none (scripts.drop 1)).isNone
+end
+
+end Feedback
+end IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family

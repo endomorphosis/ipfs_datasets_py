@@ -160,7 +160,7 @@ def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-ori
               "condition-read-answer","condition-compact","condition-observed",
               "condition-grade","condition-prices","condition-trials",
               "condition-cycle-prices","condition-cycle-trials",
-              "family-slots","family-expand","family-term","family-inverse","family-check",
+              "family-slots","family-expand","family-term","family-inverse","family-check","family-prices",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
               "profiles-text","profiles-original","profiles-check"]
@@ -222,6 +222,40 @@ private def price (line : String) (costsOnly cycle : Bool) : IO (Nat × Text × 
   let fees := rewards.map fun r => toString r.numerator ++ "/" ++ toString r.denominator
   return (x.number,x.source,w (String.intercalate "\t" (toString x.number :: fees)))
 
+/-- Each row contains the selected TRAIN case, a separate observation, an
+    optional cache entry, then four exact clause and proof pairs. The host
+    authenticates their evidence digests against compiled declarations.
+    This command reads byte strings. It never evaluates a supplied proof. -/
+private def cycleItem (fields : List String) : IO (Nat × Names.Family.Feedback.Cycle) := do
+  let ["fictional","train",rank,digest,s,x,y,z,h] := fields
+    | throw (IO.userError "family training record")
+  unless rank.utf8ByteSize ≤ 6 && digest.utf8ByteSize == 64 &&
+      digest.toList.all (fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')) &&
+      [s,x,y,z,h].all (fun t => t.utf8ByteSize ≤ 4096) do
+    throw (IO.userError "family training size or identity")
+  let some n := rank.toNat? | throw (IO.userError "rank")
+  unless n > 0 && rank == toString n do throw (IO.userError "rank")
+  return (n,⟨w (rank ++ ":" ++ digest), w s, w x, w y, w z, w h⟩)
+
+private def familyPrice (line : String) : IO (Nat × Text × Text) := do
+  let fields := line.splitOn "\t"
+  let (n,x) ← cycleItem (fields.take 9)
+  let (_,y) ← cycleItem ((fields.drop 9).take 9)
+  let state :: tail := fields.drop 18 | throw (IO.userError "missing cache mode")
+  let cache ← match state with
+    | "cold" => pure none
+    | "warm" => do
+      let (_,k) ← cycleItem (tail.take 9)
+      pure (some k)
+    | _ => throw (IO.userError "unknown cache mode")
+  let [a,p,b,q,c,r,d,t] := tail.drop (if cache.isSome then 9 else 0)
+    | throw (IO.userError "expected four family comparisons")
+  let some values := Names.Family.Feedback.award true x y cache
+      [⟨w a,w p⟩,⟨w b,w q⟩,⟨w c,w r⟩,⟨w d,w t⟩]
+    | throw (IO.userError "unmatched family cycle or comparison")
+  let costs := values.map fun f => toString f.numerator ++ "/" ++ toString f.denominator
+  return (n,x.source,w (String.intercalate "\t" (toString n :: costs)))
+
 /-- Compare both programs and the independently returned wording. Costs
     are diagnostics on this one reading, never a training receipt. -/
 private def observed (line : String) : IO Text := do
@@ -273,12 +307,14 @@ def batch (mode path dest : String) : IO Unit := do
   let lines := s.splitOn "\x00"
   let cycle := mode == "condition-cycle-prices" || mode == "condition-cycle-trials"
   let costsOnly := mode == "condition-prices" || mode == "condition-cycle-prices"
-  let prices := cycle || costsOnly || mode == "condition-trials"
+  let familyCosts := mode == "family-prices"
+  let prices := cycle || costsOnly || mode == "condition-trials" || familyCosts
   unless lines.length ≤ (if prices then 256 else 8192) do throw (IO.userError "too many inputs")
   let mut previous := 0
   let mut sources : List Text := []
   let mut output := ByteArray.empty
-  let bound := if mode == "family-check" then 4 * 4096 + 3
+  let bound := if familyCosts then 20 * 4096 + 1024
+    else if mode == "family-check" then 4 * 4096 + 3
     else if ["profiles-text","profiles-original","profiles-check"].contains mode then
       4096 + 6 * (4352 + 1)
     else if ["profile-original","profile-text","cited-normal","cited-inverse",
@@ -286,7 +322,7 @@ def batch (mode path dest : String) : IO Unit := do
   for line in lines do
     unless !line.isEmpty && line.utf8ByteSize ≤ bound do throw (IO.userError "record")
     let value ← if prices then do
-      let (n,x,t) ← price line costsOnly cycle
+      let (n,x,t) ← if familyCosts then familyPrice line else price line costsOnly cycle
       unless n > previous && !sources.contains x do throw (IO.userError "order or duplicate")
       previous := n
       sources := x :: sources

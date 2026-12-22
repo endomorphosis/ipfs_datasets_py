@@ -1,5 +1,28 @@
 # Current handoff
 
+## Charge the helper and recheck both directions
+
+The conditional family in `lean/IPFSLogic/USCode/ConditionNames.lean`
+now compares checked spellings of the same proposition. In a cold
+comparison `replay hit` must include the helper body. A warm entry
+must match the full observed TRAIN cycle. The Lean batch command
+`family-prices` consumes observations and never executes submitted text.
+The host is responsible for authenticating the evidence and partition.
+See [the record layout](guides/uscode_source_coordinates.md#price-checked-proof-and-clause-variants-together).
+
+The 101-module audit prefix was too short to finish a later query page
+in 60 seconds on the measured host. The installed check now extends it
+to 130 with exact intermediate readback. All 235 imports and the umbrella
+compiled. All 5,651 requested axiom reports were empty. Six separate
+mutations failed in the intended module. The limits remain unchanged.
+
+The [CPU comparison](TRAINING_HISTORY.md#routing-conditional-phrases-with-checked-feedback)
+found 225 exact cycles out of 256 new fictional sentences with proof
+reward, versus 202 frozen. The trained selector lost 12 previously
+correct sentences. Keep it experimental. Next, separate the role of
+“apply” in close distractors and test the resulting rule on new groups.
+The historical source comparison carries no admission or legal authority.
+
 ### 2026-12-22 Source contrast replay and proof deadlines
 
 The source-contrast evaluator validates and scores the single frozen producer
