@@ -1,5 +1,24 @@
 # Current handoff
 
+### Reopen numbered checked-corpus evidence from a separate source tree
+
+The numbered fictional Title 10 Lean shard uses package-relative producer
+pins through reviewed meaning, source binding, graph, and preservation.
+The retained archive keeps the original compiler receipt and its local
+absolute paths. The ordinary source-fixture controls retain their existing
+absolute profile.
+
+A fresh process in a separate source tree reconstructed the same three
+checked occurrences and reproduced the training and held-out handoff receipts
+byte for byte. The original physical input paths were absent, and the replay
+started no compiler or model. The legacy absolute-profile archive still
+refuses relocation at source-review regeneration.
+
+Four focused local tests and the managed Lean shard passed. The shard
+compiled ten modules and checked 30 conditional obligations. The fixture
+retains zero training and evaluation gold masks. The statutory pilot still
+requires independent review and a selected governing edition.
+
 ### Retain the fictional six-occurrence preparation replay
 
 The six-occurrence fixture writes the exact physical request, reviewed graph

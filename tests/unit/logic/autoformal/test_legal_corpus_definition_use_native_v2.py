@@ -10990,20 +10990,28 @@ def test_physical_multi_parent_requires_whole_project_and_sdk_parent(
 
 def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
         bound_norm_installed_lake, tmp_path_factory, tmp_path, request, record_physical_build):
-    from ipfs_datasets_py.logic.autoformal import corpus_contracts
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts, corpus_parent_occurrence_adapter
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from tests.unit.logic.autoformal import test_corpus_release_cli as crosswalk
 
     executable, binary_pins = bound_norm_installed_lake
-    source = crosswalk.numbered_fictional_dual_use_packet.__wrapped__(tmp_path_factory)
+    profile = corpus_parent_occurrence_adapter.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    source = crosswalk.numbered_fictional_dual_use_packet.__wrapped__(
+        tmp_path_factory, producer_pin_profile=profile)
     arguments, options = crosswalk.source_bound_physical_realization_inputs(source)
     realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
     manifest = realization.to_dict()
+    preparation = source["control"]["preparation"].to_dict()
+    assert corpus_parent_occurrence_adapter._scope_producer_pins(
+        manifest["native_producer_pins"], profile) == preparation["native_producer_pins"]
+    assert corpus_parent_occurrence_adapter._producer_pin_profile(
+        preparation["native_producer_pins"]) == profile
     options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(realization)
     output = tmp_path / "actual-numbered-fictional-dual-use"
     graph = arguments[1]
+    assert corpus_parent_occurrence_adapter._producer_pin_profile(graph["producer_pins"]) == profile
     graph_pin = (options["expected_graph_sha256"], graph["record_cid"])
     review = _source_bound_release_review_options(options)
     replay_selection = {

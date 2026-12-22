@@ -13463,14 +13463,17 @@ def _assert_portable_history_producer(receipt, selected, shared, request_raw, hi
 
 
 @pytest.fixture(scope="module")
-def numbered_fictional_dual_use_packet(tmp_path_factory):
+def numbered_fictional_dual_use_packet(tmp_path_factory, *, producer_pin_profile=None):
     from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as owner
     from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
 
     root = tmp_path_factory.mktemp("numbered-fictional-dual-use")
     authored = fixture.mixed_base.__wrapped__(owner, root)
-    seed = fixture._numbered_fictional_governing_source_case(authored, owner)
-    return _source_bound_physical_context_packet(root, source_history_case=seed, capture_archive=True)
+    seed = fixture._numbered_fictional_governing_source_case(
+        authored, owner, producer_pin_profile=producer_pin_profile)
+    return _source_bound_physical_context_packet(
+        root, source_history_case=seed, capture_archive=True,
+        preservation_producer_pin_profile=producer_pin_profile)
 
 
 def test_numbered_fictional_dual_use_joins_exact_physical_rows_and_governing_context(numbered_fictional_dual_use_packet):

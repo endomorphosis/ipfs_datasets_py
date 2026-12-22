@@ -5069,12 +5069,13 @@ def test_bound_component_wire_classification_preserves_unrelated_typed_reports(o
     assert not legacy._is_review_input(encode("fixture:independent-review-process/v1"), set())
 
 
-def _numbered_fictional_governing_source_case(case, owner):
+def _numbered_fictional_governing_source_case(case, owner, *, producer_pin_profile=None):
     """Put distinct fictional provisions into the existing three-section pilot shape."""
     from html import escape
 
     from ipfs_datasets_py.logic.autoformal import (
-        corpus_parent_alignment_adapter as alignment, legal_official_document_views as views,
+        corpus_parent_alignment_adapter as alignment, corpus_parent_occurrence_adapter,
+        legal_official_document_views as views,
     )
     from tests.unit.logic.autoformal import test_legal_official_document_views as markup
 
@@ -5100,10 +5101,17 @@ def _numbered_fictional_governing_source_case(case, owner):
                           "expected_view_report_sha256": report_sha})
     bind_reviewed_occurrences(case, chosen)
     case["declaration"]["governing_context"]["governing_edition"] = "2024"
-    case["preparation"] = prepare(owner, case)
-    refresh_signed_reviews(case, owner)
+    if producer_pin_profile is None:
+        case["preparation"] = prepare(owner, case)
+        refresh_signed_reviews(case, owner)
+    else:
+        assert producer_pin_profile == corpus_parent_occurrence_adapter.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+        case = portable_mixed_case(owner, case)
     assert_signatures_valid(case)
     _, _, permission = case["declaration"]["units"]
     arguments = _build_official_bound_mixed_case(case,
+        producer_pin_profile=producer_pin_profile,
         additional_governing_context_units=(permission["unit_id"],))
+    if producer_pin_profile is not None:
+        arguments["producer_pin_profile"] = producer_pin_profile
     return dict(case=case, arguments=arguments, physical_documents=documents)
