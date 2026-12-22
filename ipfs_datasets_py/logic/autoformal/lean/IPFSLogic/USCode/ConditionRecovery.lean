@@ -224,9 +224,10 @@ theorem distinct_content {c d : Clause} {v u : View}
   rw [recover,recover] at a
   exact Option.some.inj a
 
-theorem on_list (c : Clause) (v : View) (h : v ∈ readings c) :
+theorem at_placement (c : Clause) (v : View) {ks : List Modality.Sense}
+    (h : v ∈ placements c ks) :
     placement v c.cue = link c.cue := by
-  unfold readings at h
+  unfold placements at h
   split at h
   · cases h with
     | head => rfl
@@ -244,6 +245,10 @@ theorem on_list (c : Clause) (v : View) (h : v ∈ readings c) :
       · rename_i e
         obtain ⟨k,_,rfl⟩ := ReadingIndex.map_image.mp g
         cases tag : c.cue <;> first | rfl | rw [tag] at e; exact False.elim (e rfl)
+
+theorem on_list (c : Clause) (v : View) (h : v ∈ readings c) :
+    placement v c.cue = link c.cue :=
+  at_placement c v h
 
 theorem contiguous {s : Text} {c : Clause} (h : forward s = some c) :
     c.stem.interrupted = false := by
@@ -279,10 +284,9 @@ def wording (p : Profile) (m : Style) : Text :=
   let head : Modal.Packet := ⟨[],p.ctx,m.binder,p.who,m.op,m.negative,false,p.action⟩
   render ⟨head,m.comma,cue,p.test⟩
 
-theorem spells {c : Clause} {v : View}
-    (u : c.stem.interrupted = false) (m : v ∈ readings c) :
+theorem spells_at {c : Clause} {v : View}
+    (u : c.stem.interrupted = false) (pc : placement v c.cue = link c.cue) :
     wording (profile c v) (style c) = render c := by
-  have pc := on_list c v m
   unfold wording profile style
   rw [pc]
   unfold Modal.Packet.actionPhrase
@@ -292,6 +296,11 @@ theorem spells {c : Clause} {v : View}
   rw [u]
   unfold Modal.context
   cases c.cue <;> rfl
+
+theorem spells {c : Clause} {v : View}
+    (u : c.stem.interrupted = false) (m : v ∈ readings c) :
+    wording (profile c v) (style c) = render c :=
+  spells_at u (on_list c v m)
 
 theorem recover_text {s : Text} {c : Clause} {v : View}
     (h : forward s = some c) (m : v ∈ readings c) :
@@ -323,9 +332,12 @@ theorem offered_iff (v : View) (xs : List View) : offered v xs = true ↔ v ∈ 
 /-- Only accept a spelling whose parse offers the requested reading.
     Compare the extracted roles and cue placement, including the kind of
     subject. This permits a second spelling of the same profile. -/
-def proposeWith (parser : Text → Option Clause) (p : Profile) (m : Style) : Option Clause := do
+def proposeFrom (parser : Text → Option Clause) (choices : Clause → List View)
+    (p : Profile) (m : Style) : Option Clause := do
   let c ← parser (wording p m)
-  if offered p.view (readings c) = true ∧ profile c p.view = p ∧ style c = m then some c else none
+  if offered p.view (choices c) = true ∧ profile c p.view = p ∧ style c = m then some c else none
+
+def proposeWith (parser : Text → Option Clause) := proposeFrom parser readings
 
 def propose := proposeWith forward
 
@@ -336,7 +348,7 @@ def rebuild (a : Projection) (m : Style) : Option Clause := do
 theorem returnedWith {parser : Text → Option Clause} {p : Profile} {m : Style} {c : Clause} (h : proposeWith parser p m = some c) :
     parser (wording p m) = some c ∧ p.view ∈ readings c ∧
     profile c p.view = p ∧ style c = m := by
-  unfold proposeWith at h
+  unfold proposeWith proposeFrom at h
   cases hs : parser (wording p m) with
   | none => rw [hs] at h; cases h
   | some b =>
@@ -353,13 +365,20 @@ theorem returned {p : Profile} {m : Style} {c : Clause} (h : propose p m = some 
     profile c p.view = p ∧ style c = m :=
   returnedWith h
 
+theorem proposeExactFrom {parser : Text → Option Clause} {s : Text} {c : Clause} {v : View}
+    {choices : Clause → List View}
+    (h : parser s = some c) (rend : render c = s)
+    (u : c.stem.interrupted = false) (m : v ∈ choices c) (pc : placement v c.cue = link c.cue) :
+    proposeFrom parser choices (profile c v) (style c) = some c := by
+  unfold proposeFrom
+  rw [spells_at u pc,rend,h]
+  exact ite_eq_left ⟨(offered_iff _ _).mpr m,rfl,rfl⟩
+
 theorem proposeExact {parser : Text → Option Clause} {s : Text} {c : Clause} {v : View}
     (h : parser s = some c) (rend : render c = s)
     (u : c.stem.interrupted = false) (m : v ∈ readings c) :
-    proposeWith parser (profile c v) (style c) = some c := by
-  unfold proposeWith
-  rw [spells u m,rend,h]
-  exact ite_eq_left ⟨(offered_iff _ _).mpr m,rfl,rfl⟩
+    proposeWith parser (profile c v) (style c) = some c :=
+  proposeExactFrom h rend u m (on_list c v m)
 
 theorem reconstruct {s : Text} {c : Clause} {v : View}
     (h : forward s = some c) (m : v ∈ readings c) :
@@ -517,10 +536,14 @@ theorem checkedAll {s : Text} {ps : List Profile} {c : Clause} :
 
 /-- Restore one spelling only if parsing it recovers the full ordered
     list. A single shared profile cannot justify a replacement. -/
-def restoreAllWith (parser : Text → Option Clause) (ps : List Profile) (m : Style) : Option Clause :=
+def restoreFrom (parser : Text → Option Clause) (choices : Clause → List View)
+    (ps : List Profile) (m : Style) : Option Clause :=
   match ps with
   | [] => none
-  | p :: rest => Surface.filter (proposeWith parser p m) fun d => profiles d = p :: rest
+  | p :: rest => Surface.filter (proposeFrom parser choices p m) fun d =>
+      (choices d).map (profile d) = p :: rest
+
+def restoreAllWith (parser : Text → Option Clause) := restoreFrom parser readings
 
 def restoreAll := restoreAllWith forward
 
@@ -535,18 +558,24 @@ theorem restoredAll {ps : List Profile} {m : Style} {d : Clause}
     have back := (fromText src).1
     exact ⟨back.symm ▸ src,b,sty⟩
 
-theorem originalAllWith {parser : Text → Option Clause} {s : Text} {c : Clause}
+theorem originalFrom {parser : Text → Option Clause} {s : Text} {c : Clause}
+    {choices : Clause → List View}
     (h : parser s = some c) (text : render c = s) (plain : c.stem.interrupted = false)
-    (any : readings c ≠ []) : restoreAllWith parser (profiles c) (style c) = some c := by
-  unfold profiles
-  cases e : readings c with
+    (any : choices c ≠ [])
+    (aligned : ∀ v ∈ choices c, placement v c.cue = link c.cue) :
+    restoreFrom parser choices ((choices c).map (profile c)) (style c) = some c := by
+  cases e : choices c with
   | nil => exact False.elim (any e)
   | cons v tail =>
-    have m : v ∈ readings c := e.symm ▸ (List.Mem.head tail : v ∈ v :: tail)
-    apply Surface.accept (proposeExact h text plain m)
-    unfold profiles
+    have m : v ∈ choices c := e.symm ▸ (List.Mem.head tail : v ∈ v :: tail)
+    apply Surface.accept (proposeExactFrom h text plain m (aligned v m))
     rw [e]
     rfl
+
+theorem originalAllWith {parser : Text → Option Clause} {s : Text} {c : Clause}
+    (h : parser s = some c) (text : render c = s) (plain : c.stem.interrupted = false)
+    (any : readings c ≠ []) : restoreAllWith parser (profiles c) (style c) = some c :=
+  originalFrom h text plain any (on_list c)
 
 theorem originalAll {s : Text} {c : Clause} (h : forward s = some c)
     (any : readings c ≠ []) : restoreAll (profiles c) (style c) = some c :=

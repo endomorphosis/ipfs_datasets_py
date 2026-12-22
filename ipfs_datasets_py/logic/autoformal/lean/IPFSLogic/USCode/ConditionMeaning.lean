@@ -52,13 +52,15 @@ def scopeInstruction (c : Clause) : Bool :=
 /-- “May A only if G” can constrain the permission here or impose
     A → G in every ideal history. Neither grants permission from G.
     The other force labels retain only the first placement for “only if”. -/
-def readings (c : Clause) : List View :=
+def placements (c : Clause) (ks : List Sense) : List View :=
   if scopeInstruction c then [.applicability] else
-  let ks := Modal.hypotheses c.stem
   ks.map View.rule ++
     if c.cue == .onlyIf then
       if ks.contains .permission then [.prerequisite] else []
     else ks.map View.act
+
+def readings (c : Clause) : List View :=
+  placements c (Modal.hypotheses c.stem)
 
 structure Selection where
   clause : Clause
@@ -245,5 +247,93 @@ theorem source_reading (s : Text) (q : Selection) (e : Interpretation W)
       meaning e q.clause q.view w t) :=
   ⟨(fromText h).2.2, (origin h).1, q.offered,
     (DCEC.semantics _ _ _ w t).trans (toSorted e _ _ _ _)⟩
+
+/- Independent, counterexample-based denotation for a negative
+   quantifier over the whole subject class. An actual exception blocks
+   the rule reading. The conduct reading tests each ideal world instead.
+   A duty is witnessed by all ideal worlds, including the vacuous case. -/
+namespace NegativeSubject
+-- Keep generated case splits constructive, including when imported.
+set_option backward.match.sparseCases false
+variable {I : Type}
+
+def negative : Sense → Bool
+  | .prohibition | .noDuty | .noPermission | .requiredOmission => true
+  | _ => false
+
+def supported : View → Bool
+  | .rule k | .act k => negative k
+  | _ => false
+
+def witness (r : Access I) (a g : Claim I) (i : I) (t : Nat) : View → Prop
+  | .rule k => g i t ∧
+      (if k == .noDuty then ∀ j, r i t j → a j t else ∃ j, r i t j ∧ a j t)
+  | .act k =>
+      if k == .noDuty then ∀ j, r i t j → g j t → a j t
+      else ∃ j, r i t j ∧ g j t ∧ a j t
+  | _ => False
+
+def exampleAt (e : Interpretation I) (c : Clause) (v : View)
+    (i : I) (t : Nat) : Prop :=
+  ∃ x, e.law.inClass c.stem.actor x i t ∧
+    witness e.law.ideal (e.law.acts c.stem.actionPhrase x)
+      (if c.cue == .unless then neg (e.condition c x) else e.condition c x) i t v
+
+def excludes (e : Interpretation I) (c : Clause) (v : View) (i : I) (t : Nat) : Prop :=
+  e.law.applicable (Modal.context c.stem) i t → ¬ exampleAt e c v i t
+
+private theorem ban (r : Access I) (a g : Claim I) (i : I) (t : Nat) :
+    (g i t → box r (neg a) i t) ↔ ¬ (g i t ∧ ∃ j, r i t j ∧ a j t) := by
+  constructor
+  · rintro h ⟨now,j,accessible,act⟩
+    exact h now j accessible act
+  · exact fun no now j rel act => no ⟨now,j,rel,act⟩
+
+private theorem together (r : Access I) (a g : Claim I) (i : I) (t : Nat) :
+    box r (neg (conj g a)) i t ↔ ¬ ∃ j, r i t j ∧ g j t ∧ a j t := by
+  constructor
+  · rintro h ⟨j,rel,both⟩
+    exact h j rel both
+  · exact fun no j rel both => no ⟨j,rel,both⟩
+
+private theorem outside {p q : Prop} : (p → ¬ q) ↔ ¬ (p ∧ q) :=
+  ⟨fun h both => h both.1 both.2, fun no x y => no ⟨x,y⟩⟩
+
+private theorem pointwise (e : Interpretation I) (c : Clause) (v : View)
+    (i : I) (t : Nat) (x : e.law.domain .object) (ok : supported v = true)
+    (link : c.cue = .ifTrue ∨ c.cue = .unless) :
+    effect e x c v i t ↔
+      ¬ witness e.law.ideal (e.law.acts c.stem.actionPhrase x)
+        (if c.cue == .unless then neg (e.condition c x) else e.condition c x) i t v := by
+  unfold effect
+  cases v with
+  | rule k =>
+    rcases link with tag | tag <;> rw [tag] <;> cases k <;> first
+      | exact ban _ _ _ _ _
+      | exact outside
+      | cases ok
+  | act k =>
+    cases k <;> first
+      | exact together _ _ _ _ _
+      | exact (inside_omission _ _ _ _ _).symm.trans (together _ _ _ _ _)
+      | exact Iff.rfl
+      | cases ok
+  | _ => cases ok
+
+theorem no_example (e : Interpretation I) (c : Clause) (v : View) (i : I) (t : Nat)
+    (quant : c.stem.binder.negative = true)
+    (link : c.cue = .ifTrue ∨ c.cue = .unless) (ok : supported v = true) :
+    meaning e c v i t ↔ excludes e c v i t := by
+  have bound : c.stem.binder.quantifies = true := by
+    cases k : c.stem.binder <;> rw [k] at quant <;> first | rfl | cases quant
+  unfold meaning impl content
+  rw [bound]
+  constructor
+  · rintro h enabled ⟨x,member,present⟩
+    exact (pointwise e c v i t x ok link).mp (h enabled x member) present
+  · intro h enabled x member
+    exact (pointwise e c v i t x ok link).mpr (fun p => h enabled ⟨x,member,p⟩)
+
+end NegativeSubject
 
 end IPFSLogic.USCode.TrailingCondition

@@ -160,6 +160,7 @@ def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-ori
               "condition-read-answer","condition-compact","condition-observed",
               "condition-grade","condition-prices","condition-trials",
               "condition-cycle-prices","condition-cycle-trials",
+              "family-subject","family-subject-check","family-subject-inverse",
               "family-slots","family-expand","family-term","family-inverse","family-check","family-select","family-prices","family-kernel-prices",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
@@ -305,6 +306,7 @@ private def one (mode : String) (s : Text) : IO Text := do
     | "family-expand" => pure (Names.Family.expand s)
     | "family-term" => pure (Names.Family.target s)
     | "family-inverse" => pure (Names.Family.inverse s)
+    | "family-subject-inverse" => pure (Names.Family.Subject.inverse s)
     | "name-prose" => pure (Names.pack .prose s)
     | "name-program" => pure (Names.pack .program s)
     | "expand-prose" => pure (Names.unpack .prose s)
@@ -337,6 +339,8 @@ def batch (mode path dest : String) : IO Unit := do
   let mut output := ByteArray.empty
   let bound := if familyCosts then 20 * 4096 + 1024
     else if mode == "family-select" then 10 * 4096 + 9
+    else if mode == "family-subject" then 2 * 4096 + 1
+    else if mode == "family-subject-check" then 3 * 4096 + 2
     else if mode == "family-check" then 4 * 4096 + 3
     else if ["profiles-text","profiles-original","profiles-check"].contains mode then
       4096 + 6 * (4352 + 1)
@@ -360,6 +364,17 @@ def batch (mode path dest : String) : IO Unit := do
       pure ((ConditionalProfile.originalFamily line).getD (w "open/condition"))
     else if mode == "profiles-check" then
       pure ((ConditionalProfile.checkFamily line).getD (w "open/condition"))
+    else if mode == "family-subject" then do
+      let [original,subject] := line.splitOn "\t" | throw (IO.userError "subject fields")
+      unless [original,subject].all (fun x => x.utf8ByteSize ≤ 4096) do
+        throw (IO.userError "subject size")
+      pure ((Names.Family.Subject.target (w original) (w subject)).getD (w "open/condition"))
+    else if mode == "family-subject-check" then do
+      let [original,subject,candidate] := line.splitOn "\t" | throw (IO.userError "subject fields")
+      unless [original,subject,candidate].all (fun x => x.utf8ByteSize ≤ 4096) do
+        throw (IO.userError "subject size")
+      let checked := Names.Family.Subject.check (w original) (w subject) (w candidate)
+      pure ((checked.map Names.Family.certificate).getD (w "open/condition"))
     else if mode == "family-select" then selectFamily line
     else if mode == "family-check" then do
       let [original,input,candidate,returned] := line.splitOn "\t" | throw (IO.userError "family fields")

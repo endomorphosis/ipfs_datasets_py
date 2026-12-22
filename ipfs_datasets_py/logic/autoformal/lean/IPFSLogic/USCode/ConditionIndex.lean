@@ -182,7 +182,7 @@ theorem no_permission_event (run : TLA.spec (system (book d p s)) trace start)
     unqualified stem. A prerequisite has a separate constructor. -/
 theorem act_sources (h : View.act k ∈ readings c) :
     c.cue ≠ .onlyIf ∧ k ∈ Modal.hypotheses c.stem := by
-  unfold readings at h
+  unfold readings placements at h
   split at h
   · cases h with
     | tail _ bad => cases bad

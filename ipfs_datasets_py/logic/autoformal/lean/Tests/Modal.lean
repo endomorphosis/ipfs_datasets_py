@@ -756,3 +756,40 @@ private def noSlots (s : String) : Bool :=
 end IPFSLogic.Tests.ConditionalFamily
 
 #print axioms IPFSLogic.Tests.ConditionalFamily.guardDirection
+
+namespace IPFSLogic.Tests.NegativeBoundaries
+open USCode USCode.Surface
+open USCode.TrailingCondition.Controlled.Names.Family.Subject
+
+def question := w "No inspector in the borough may issue a permit unless the clerk consents."
+def boundary := w "No inspector in the borough"
+def arg := " ruleforbidden_rulenoPermission_actforbidden_actnoPermission exception No may positive joined _ _inspector_in_the_borough _issue_a_permit _the_clerk_consents "
+def code := application (w arg)
+def expected : TrailingCondition.Clause :=
+  ⟨⟨[],[],.no true,w "inspector in the borough",.may,false,false,
+    w "issue a permit"⟩,false,.unless,w "the clerk consents"⟩
+
+theorem recoverBound :
+    ((assumingSubject arg >>= recover).map
+      (fun c => (TrailingCondition.render c,span c,TrailingCondition.Cited.sites c))) =
+    some (question,boundary,TrailingCondition.Cited.sites expected) :=
+  (exact_term (c := expected) (arg := arg) (s := question) (boundary := boundary) (by decide +kernel)).2
+
+#guard target question boundary == some code
+#guard (check question boundary code).isSome
+#guard (check question (w "No inspector") code).isNone
+#guard (check (w "No inspector in the county may issue a permit unless the clerk consents.")
+  (w "No inspector in the county") code).isNone
+#guard (check (w "No inspector in the borough may issue a permit if the clerk consents.")
+  boundary code).isNone
+#guard (check (w "No inspector in the borough shall issue a permit unless the clerk consents.")
+  boundary code).isNone
+#guard (inverse (application (w " ruleforbidden_rulenoPermission exception No may positive joined _ _inspector_in_the_borough _issue_a_permit _the_clerk_consents "))).isNone
+#guard (inverse (application (w " actforbidden_actnoPermission_ruleforbidden_rulenoPermission exception No may positive joined _ _inspector_in_the_borough _issue_a_permit _the_clerk_consents "))).isNone
+#guard (inverse (application (w " rulenoDuty_rulenoPermission_actforbidden_actnoPermission exception No may positive joined _ _inspector_in_the_borough _issue_a_permit _the_clerk_consents "))).isNone
+#guard (target (w "No buyer under subsection (a) shall receive a permit under paragraph (3) if notice arrives.")
+  (w "No buyer under subsection (a)") >>= inverse) ==
+    some (w "No buyer under subsection (a) shall receive a permit under paragraph (3) if notice arrives.")
+end IPFSLogic.Tests.NegativeBoundaries
+
+#print axioms IPFSLogic.Tests.NegativeBoundaries.recoverBound

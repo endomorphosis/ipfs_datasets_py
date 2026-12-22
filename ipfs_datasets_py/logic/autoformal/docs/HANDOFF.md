@@ -1,5 +1,29 @@
 # Current handoff
 
+## Check a proposed subject without resolving its meaning
+
+For a conditional that starts a modal clause with “No”, the subject
+can extend beyond a short noun. The Lean reader now accepts an explicit
+boundary hypothesis on a separate path. It reconstructs the sentence
+from relational formulas, rechecks the whole subject including “No”
+and retains every offered reading. A theorem relates each reading to the
+absence of a counterexample in the sorted, temporal deontic and DCEC
+interpretations. The ordinary reader still abstains on these inputs.
+
+On the 40 remaining open examples in the earlier 2,034-excerpt exercise,
+39 returned exact wording under a supplied boundary. These comprise
+37 distinct sentences, 32 plain certificates and seven with printed
+references. The checker rejected all 429 altered submissions and all
+40 truncated boundaries. The library build reported no axiom dependencies
+for any of the 6,100 selected declarations. See
+[the subject procedure](guides/uscode_source_coordinates.md#check-a-proposed-negative-subject).
+
+One original XML superscript is still unresolved. Keep it attached to
+its source. No party has selected a legal reading or approved the
+proposed noun boundaries. The exercise adds no gold labels, rewards or
+learned successes. The next step is to carry the printed marker through
+the inverse with its original position and without assuming its function.
+
 ### Reopen numbered checked-corpus evidence from a separate source tree
 
 The numbered fictional Title 10 Lean shard uses package-relative producer

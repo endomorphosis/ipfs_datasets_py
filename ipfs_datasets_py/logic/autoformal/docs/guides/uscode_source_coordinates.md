@@ -1459,6 +1459,53 @@ An unresolved subject can have valid slots but no program. Keep
 `open/condition` in the denominator. There is no automatic selection
 of legal meaning, review status or training credit.
 
+## Check a proposed negative subject
+
+Consider a fictional sentence.
+
+> No inspector in the borough may issue a permit unless the clerk consents.
+
+The proposed subject is “No inspector in the borough”. It includes the
+negative binder. A shorter phrase such as “No inspector” changes the
+class and fails the check. Whether the modifier actually belongs to
+the subject remains a question for review.
+
+The following calls use the same record framing and field sizes as
+`family-term`. Use new files in an existing scratch directory.
+
+```bash
+s='No inspector in the borough may issue a permit unless the clerk consents.'
+b='No inspector in the borough'
+printf '%s\t%s' "$s" "$b" > "$work/subject"
+lake env lean --run Tools/InspectModal.lean family-subject "$work/subject" "$work/readings"
+lake env lean --run Tools/InspectModal.lean family-subject-inverse "$work/readings" "$work/wording"
+printf '%s\t%s\t%s' "$s" "$b" "$(cat "$work/readings")" > "$work/claim"
+lake env lean --run Tools/InspectModal.lean family-subject-check "$work/claim" "$work/certificate"
+```
+
+The program uses `Family.Subject.assumingSubject`. The inverse receives
+only that program. It decodes the predicate roles and the spelling code.
+The last call checks the source and boundary separately and returns
+a TC1 or TC2 certificate. A mismatch returns `open/condition`. A certificate
+recovers text and printed reference sites. It supplies no referent or
+authority for a cross-reference.
+
+In this example the candidate keeps both prohibition and absence of
+permission. Each can place the exception on the rule or on the conduct.
+These alternatives can agree in a given model. For “shall”, absence
+of a duty is another possibility. The proof `Subject.all_meanings`
+uses `NegativeSubject.excludes` to explain which witnesses each
+alternative rules out. A rule guard tests the current situation. A
+conduct guard tests accessible situations. The proof makes no assumption
+that an accessible situation exists.
+
+Use this mode only when the ordinary parser has no readings and a
+complete proposed subject can be supplied. It covers positive modal
+cues with a trailing “if” or “unless” in the supported grammar.
+It refuses a bare number in the subject. Preserve unresolved source
+markings in the inventory. Keep these conditional results separate
+from ordinary slot predictions and learned reconstruction scores.
+
 ## Shorten a checked conditional and check its return
 
 Use `condition-compact` on a generated Lean term alone. It accepts the

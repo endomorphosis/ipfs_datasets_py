@@ -1,5 +1,6 @@
 import IPFSLogic.USCode.ConditionTraining
 import IPFSLogic.USCode.CitedCondition
+import IPFSLogic.USCode.PassageWindow
 
 /- Make a multiword label one copy action. No learned vocabulary, source
    dictionary, argument IDs or lookup from the opposite direction. Group
@@ -331,11 +332,13 @@ private def relation : Cue → Text
 /-- The decoder supplies all views in order, the guard direction, the
     spelling choices and the four independent fields. A repeated, omitted
     or reordered view cannot pass the complete-profile inverse. -/
-def body (c : Clause) : Text :=
+def bodyFor (c : Clause) (vs : List View) : Text :=
   let m := c.stem
-  words [List.intercalate [95] ((readings c).map viewWord),
+  words [List.intercalate [95] (vs.map viewWord),
     relation c.cue,subject m.binder,m.op.word,sign m.negative,pause c.comma,
     atom (Modal.context m),atom m.actor,atom m.actionPhrase,atom c.test]
+
+def body (c : Clause) : Text := bodyFor c (readings c)
 
 def application (argument : Text) : Text := w "family \"" ++ argument ++ [34]
 
@@ -343,7 +346,7 @@ def term (c : Clause) : Text := application ([32] ++ body c ++ [32])
 
 /-- Only data is parsed, never code. Unlike the input side, the decoder
     starts with profiles. Recover the clause using their inverse. -/
-private def readBody (t : Text) : Option Clause := do
+private def readBodyFor (offers : Clause → List View) (t : Text) : Option Clause := do
   guard (t.length ≤ 4096)
   let [_,_,vs,k,b,o,n,p,ctx,a,f,u,_] := t.splitOn 32 | none
   let names := vs.splitOn 95
@@ -359,7 +362,9 @@ private def readBody (t : Text) : Option Clause := do
   let test ← readAtom u
   let ps : List Recovery.Profile := choices.map fun v =>
     ⟨v,Recovery.link cue,Recovery.polarity v neg,context,who.quantifies,actor,act,test⟩
-  Recovery.restoreAllWith parseClause ps ⟨who,op,neg,p == pause true,cue == .provided⟩
+  Recovery.restoreFrom parseClause offers ps ⟨who,op,neg,p == pause true,cue == .provided⟩
+
+private def readBody := readBodyFor readings
 
 def analyze (t : Text) : Option Clause :=
   Surface.filter (readBody t) fun c =>
@@ -1015,4 +1020,235 @@ private def extended := Reduction.spellings .kernel termIn
 end
 
 end Feedback
+end IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family
+
+namespace IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family
+open Surface
+
+/- A source span can be a proposed domain for a negative quantifier
+   even when the automatic, short-header grammar has abstained. The
+   caller supplies the entire phrase, including its binder. This is a
+   conditional interpretation of that class, never a choice of law,
+   resolution of its modifiers, or acceptance of the boundary. -/
+namespace Subject
+open TDFOL
+
+def span (c : Clause) : Text := c.stem.binder.cue ++ c.stem.actor
+
+/-- Keep parenthesized subdivision labels, but do not silently swallow
+    a bare number (which can be a footnote), punctuation or a new head. -/
+private def word (v : Text) : Bool :=
+  if v.isEmpty then false
+  else if (w "non-").isPrefixOf (lower v) then
+    Modality.negativeHeader (w "No " ++ v.drop 4) == some true
+  else v.all alpha ||
+    (3 ≤ v.length && v.length ≤ 10 && v.head? == some 40 &&
+     v.getLast? == some 41 && (v.drop 1).dropLast.all alnum)
+
+private def phrase (actor : Text) : Bool :=
+  let ws := actor.splitOn 32
+  let head := if lower (ws.headD []) == w "such" then (ws.drop 1).headD [] else ws.headD []
+  let noun := if (w "non-").isPrefixOf (lower head) then head.drop 4 else head
+  Modality.negativeHeader (w "No " ++ noun) == some true &&
+    !listed (lower noun) ["same","later","following","additional","subsequent","earlier"] &&
+    !listed (lower (ws.getLast?.getD [])) ["as","of","under","in","at","for","to","by","with","a","an","the"] &&
+    ws.all word
+
+def eligible (c : Clause) : Prop :=
+  c.stem.binder.negative = true ∧ c.stem.negative = false ∧
+  (c.cue = .ifTrue ∨ c.cue = .unless) ∧ phrase c.stem.actor = true ∧ readings c = []
+
+instance (c : Clause) : Decidable (eligible c) := by unfold eligible; infer_instance
+
+def options (c : Clause) : List View :=
+  placements c (c.stem.cue.mode true).readings
+
+def application (arg : Text) : Text := w "assumingSubject \"" ++ arg ++ [34]
+def term (c : Clause) : Text := application ([32] ++ bodyFor c (options c) ++ [32])
+
+def analyze (t : Text) : Option Clause :=
+  Surface.filter (readBodyFor options t) fun c =>
+    term c = t ∧ parseClause (render c) = some c ∧ eligible c ∧ options c ≠ []
+
+def translation (c : Clause) : List Relational × Nat :=
+  ((options c).map (sortRule c), Recovery.code (Recovery.style c))
+
+def assumingSubject (arg : String) : Option (List Relational × Nat) :=
+  (analyze (application (w arg))).map translation
+
+/-- No caller's span, source, address or token dictionary is passed to
+    this inverse. The role is recovered from the bound class predicate. -/
+def recover (result : List Relational × Nat) : Option Clause := do
+  let ps ← Recovery.collect result.1
+  let m ← Recovery.decodeStyle result.2
+  Surface.filter (Recovery.restoreFrom parseClause options ps m) eligible
+
+def inverse (t : Text) : Option Text :=
+  (analyze t >>= fun c => recover (translation c)).map render
+
+def target (s boundary : Text) : Option Text :=
+  (Surface.filter (parseClause s) fun c =>
+    span c = boundary ∧ eligible c ∧ analyze (term c) = some c).map term
+
+def check (s boundary program : Text) : Option Clause :=
+  Surface.filter (analyze program) fun c => render c = s ∧ span c = boundary
+
+variable {s boundary y : Text} {c d : Clause}
+
+theorem program (h : analyze y = some c) :
+    term c = y ∧ parseClause (render c) = some c ∧ eligible c ∧ options c ≠ [] :=
+  (Surface.evidence h).2
+
+theorem recovered (h : analyze y = some c) :
+    recover (translation c) = some c := by
+  obtain ⟨_,src,cond,any⟩ := program h
+  obtain ⟨text,continuous⟩ := parsed src
+  unfold recover translation
+  dsimp only
+  rw [Recovery.collect_map,(Recovery.style_roundtrip _).1]
+  exact Surface.accept
+    (Recovery.originalFrom src text continuous any (fun v => Recovery.at_placement c v)) cond
+
+theorem checked (h : check s boundary y = some c) :
+    parseClause s = some c ∧ span c = boundary ∧ target s boundary = some y ∧
+    inverse y = some s ∧ eligible c := by
+  obtain ⟨a,b,q⟩ := Surface.evidence h
+  obtain ⟨k,src,cond,_⟩ := program a
+  have p : parseClause s = some c := b ▸ src
+  have m : Surface.filter (parseClause s) (fun d =>
+      span d = boundary ∧ eligible d ∧ analyze (term d) = some d) = some c :=
+    Surface.accept p ⟨q,cond,k.symm ▸ a⟩
+  refine ⟨p,q,?_,?_,cond⟩
+  · rw [target,m]
+    exact congrArg some k
+  · rw [inverse,a]
+    change Option.map render (recover (translation c)) = _
+    rw [recovered a]
+    exact congrArg some b
+
+theorem generated : target s boundary = some y ↔ ∃ d, check s boundary y = some d := by
+  constructor
+  · intro h
+    cases g : Surface.filter (parseClause s) (fun d =>
+        span d = boundary ∧ eligible d ∧ analyze (term d) = some d) with
+    | none => rw [target,g] at h; contradiction
+    | some d =>
+      rw [target,g] at h
+      obtain ⟨p,q,_,a⟩ := Surface.evidence g
+      have k : term d = y := Option.some.inj h
+      exact ⟨d,Surface.accept (k ▸ a) ⟨(parsed p).1,q⟩⟩
+  · rintro ⟨d,h⟩
+    exact (checked h).2.2.1
+
+/-- The supplied bytes start just after the whole context and end
+    immediately before the modal. Matching a substring elsewhere fails. -/
+theorem position (h : check s boundary y = some c) :
+    ∃ tail : Text, s = Modal.context c.stem ++ boundary ++ [32] ++ c.stem.op.word ++ tail := by
+  obtain ⟨p,q,_⟩ := checked h
+  rw [← (parsed p).1,← q]
+  let m := c.original
+  refine ⟨(if m.negative then w " not" else []) ++
+    (if m.interrupted then [44] else []) ++ [32] ++ m.payload ++ [46],?_⟩
+  unfold span render Modal.context Modal.render Modal.Packet.predicate
+  dsimp only [m,Clause.original]
+  repeat rw [PassageBank.associate]
+
+theorem exact_term {arg : String} (h : check s boundary (application (w arg)) = some c) :
+    assumingSubject arg = some (translation c) ∧
+    ((assumingSubject arg >>= recover).map (fun x => (render x,span x,Cited.sites x)) =
+      some (s,boundary,Cited.sites c)) := by
+  obtain ⟨a,b,q⟩ := Surface.evidence h
+  have r : assumingSubject arg = some (translation c) := by rw [assumingSubject,a]; rfl
+  refine ⟨r,?_⟩
+  rw [r]
+  change Option.map _ (recover (translation c)) = _
+  rw [recovered a,← b,← q]
+  rfl
+
+/-- This optional analysis supplies no entry to the unqualified target
+    or to the existing proof reward, which requires a Family.check. -/
+theorem disjoint (h : check s boundary y = some c) :
+    Family.target s = none ∧ ∀ x t z, Family.check s x t z = none := by
+  obtain ⟨p,_,_,_,_,_,_,_,absent⟩ := checked h
+  constructor
+  · cases e : Family.target s with
+    | none => rfl
+    | some t =>
+      unfold Family.target at e
+      cases f : Surface.filter (parseClause s) (fun d => Family.analyze (Family.term d) = some d) with
+      | none => rw [f] at e; contradiction
+      | some d =>
+        obtain ⟨pd,ok⟩ := Surface.evidence f
+        cases Option.some.inj (p.symm.trans pd)
+        exact False.elim ((Family.from_program ok).2.2 absent)
+  · intro x t z
+    cases e : Family.check s x t z with
+    | none => rfl
+    | some d =>
+      obtain ⟨pd,_,_,_,_,_,offered⟩ := Family.checked e
+      cases Option.some.inj (p.symm.trans pd)
+      exact False.elim (offered absent)
+
+theorem supported (h : eligible c) (v : View) (m : v ∈ options c) :
+    NegativeSubject.supported v = true := by
+  obtain ⟨a,b,link,_,_⟩ := h
+  have bare : scopeInstruction c = false := by
+    unfold scopeInstruction
+    cases t : c.stem.binder <;> rw [t] at a <;> first
+      | cases c.stem.op <;> rfl
+      | cases a
+  have all : (options c).all NegativeSubject.supported = true := by
+    unfold options placements Modal.Packet.cue
+    rw [bare,b]
+    rcases link with h | h <;> rw [h] <;> cases c.stem.op <;> rfl
+  generalize options c = vs at all m
+  induction m with
+  | head =>
+    cases e : NegativeSubject.supported v
+    · rw [List.all_cons,e] at all
+      contradiction
+    · rfl
+  | tail a _ ih =>
+    rw [List.all_cons] at all
+    cases e : NegativeSubject.supported a <;> rw [e] at all
+    · contradiction
+    · exact ih all
+
+/-- No seriality or other modal axiom is needed. All three embeddings
+    exclude precisely the same witnesses under any interpretation. -/
+theorem all_meanings {I : Type} (e : Interpretation I) (i : I) (n : Nat)
+    (h : check s boundary y = some c) (v : View) (a : v ∈ options c) :
+    sortRule c v ∈ (translation c).1 ∧
+    (trueAt e (sortRule c v) i n ↔ NegativeSubject.excludes e c v i n) ∧
+    (holds (model e) empty (statement c v) i n ↔ NegativeSubject.excludes e c v i n) ∧
+    (DCEC.denotes (extensionForProof (model e)) empty (DCEC.embed (statement c v)) i n ↔
+      NegativeSubject.excludes e c v i n) := by
+  have neg := (checked h).2.2.2.2
+  have q := NegativeSubject.no_example e c v i n neg.1 neg.2.2.1 (supported neg v a)
+  have u := (toSorted e c v i n).trans q
+  exact ⟨includes c a,(sort_exact e c v i n).trans q,u,
+    (DCEC.semantics _ _ _ i n).trans u⟩
+
+section
+private def exampleText := w "No inspector in the borough may issue a permit unless the clerk consents."
+private def subjectText := w "No inspector in the borough"
+#guard (Family.target exampleText).isNone
+#guard (target exampleText subjectText).isSome
+#guard (target exampleText subjectText >>= inverse) == some exampleText
+#guard (target exampleText (w "No inspector")).isNone
+#guard (target (w "No inspector shall issue a permit if the clerk consents.") (w "No inspector")).isNone
+#guard (target (w "No more than two inspectors shall file if notice arrives.") (w "No more than two inspectors")).isNone
+#guard (target (w "No permit under this title 1 shall be issued unless notice arrives.") (w "No permit under this title 1")).isNone
+#guard (target (w "No driver under this rule may not report if notice arrives.") (w "No driver under this rule")).isNone
+#guard (target (w "No driver under this rule may report only if notice arrives.") (w "No driver under this rule")).isNone
+#guard (target (w "No driver under this rule may report if notice arrives.") (w "No driver under this rule")).isSome
+#guard (target (w "No driver under this rule may report if notice arrives.") (w "no driver under this rule")).isNone
+#guard (target (w "No driver under this rule must report if notice arrives.") (w "No driver under this rule")).isSome
+#guard (target (w "No driver under this rule shall report if notice arrives.") (w "No driver under this rule")).isSome
+#guard (target (w "No seller or buyer under this rule may file if notice arrives.") (w "No seller or buyer under this rule")).isNone
+#guard (target (w "No buyer under subsection (a) may file if notice arrives.") (w "No buyer under subsection (a)")).isSome
+#guard (target (w "No buyer under subsection (a) may file if notice arrives.") (w "No buyer under subsection (b)")).isNone
+#guard (target exampleText subjectText >>= Family.inverse).isNone
+end
+end Subject
 end IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family

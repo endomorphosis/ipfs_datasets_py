@@ -90,7 +90,7 @@ theorem no_permission (selected : holds (model e) empty
 
 theorem scope_only (h : scopeInstruction c = true) :
     readings c = [.applicability] := by
-  unfold readings
+  unfold readings placements
   rw [h]
   rfl
 
@@ -170,5 +170,26 @@ theorem time_changes :
     limitRule .ifTrue atOne (box other never) false 0 ∧
     ¬ limitRule .ifTrue atOne (box other never) false 1 :=
   ⟨fun h => (nomatch h),fun h => h rfl true rfl⟩
+
+/-- For a negative subject the two placements can exclude different
+    cases in either direction, even with one successor at each state. -/
+theorem negative_subject_placement :
+    let p := NegativeSubject.witness other surely
+    p actual false 0 (.rule .noPermission) ∧
+    ¬ p actual false 0 (.act .noPermission) ∧
+    p ideal false 0 (.act .noPermission) ∧
+    ¬ p ideal false 0 (.rule .noPermission) :=
+  ⟨⟨rfl,true,rfl,True.intro⟩,
+    fun ⟨_,rel,guard,_⟩ => Bool.noConfusion ((Eq.symm (show _ = true from rel)).trans guard),
+    ⟨true,rfl,rfl,True.intro⟩,fun h => Bool.noConfusion h.1⟩
+
+/-- Forbidding every performance is stronger here than denying a duty.
+    The accessible alternatives disagree on the act. -/
+theorem negative_subject_force :
+    let p := NegativeSubject.witness (fun _ _ _ => True) ideal surely false 0
+    p (.rule .prohibition) ∧ ¬ p (.rule .noDuty) ∧
+    p (.act .prohibition) ∧ ¬ p (.act .noDuty) :=
+  ⟨⟨True.intro,true,True.intro,rfl⟩,fun h => Bool.noConfusion (h.2 false True.intro),
+    ⟨true,True.intro,True.intro,rfl⟩,fun h => Bool.noConfusion (h false True.intro True.intro)⟩
 
 end IPFSLogic.USCode.TrailingCondition

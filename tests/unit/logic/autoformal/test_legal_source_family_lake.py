@@ -4433,6 +4433,12 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/ConditionNames", "readSlots x = some c ∧ readSlots z = some c", "readSlots x = some c ∧ readSlots x = some c"),
     ("USCode/ConditionNames", "let choices ← names.mapM viewOf", "let choices ← names.reverse.mapM viewOf"),
     ("USCode/ConditionNames", "training = true ∧ fixed.binding ≠ []", "True ∧ fixed.binding ≠ []"),
+    ("USCode/ConditionNames", "span c = boundary ∧ eligible c ∧ analyze", "True ∧ eligible c ∧ analyze"),
+    ("USCode/ConditionNames", "render c = s ∧ span c = boundary", "render c = s ∧ True"),
+    ("USCode/ConditionNames", "c.stem.cue.mode true", "c.stem.cue.mode false"),
+    ("USCode/ConditionNames", "phrase c.stem.actor = true ∧ readings c = []", "True ∧ readings c = []"),
+    ("USCode/ConditionMeaning", "else ∃ j, r i t j ∧ g j t ∧ a j t", "else ∃ j, r i t j ∧ g i t ∧ a j t"),
+    ("USCode/ConditionMeaning", "∃ x, e.law.inClass c.stem.actor x i t ∧", "∃ x, e.law.inClass c.stem.actionPhrase x i t ∧"),
     ("USCode/ConditionNames", "fixed.derivation = method.helper ∧ fixed = observed", "True ∧ fixed = observed"),
     ("USCode/ConditionNames", "cache = none ∨ cache = some fixed", "cache = none ∨ cache.isSome = true"),
     ("USCode/ConditionNames", "seen = method.spellings fixed.program", "seen.length = (method.spellings fixed.program).length"),
@@ -5391,6 +5397,39 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
     assert "readCode v" in emitter and "inverseCode v == some row.source" in emitter
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
+
+
+def test_lean_logic_keeps_negative_subject_hypotheses_explicit():
+    files = gate.lean_logic_sources()
+    owner = files["IPFSLogic/USCode/ConditionNames.lean"]
+    meaning = files["IPFSLogic/USCode/ConditionMeaning.lean"]
+    assert "span c = boundary ∧ eligible c ∧ analyze (term c) = some c" in owner
+    assert "render c = s ∧ span c = boundary" in owner
+    assert "phrase c.stem.actor = true ∧ readings c = []" in owner
+    assert "Recovery.restoreFrom parseClause options ps m" in owner
+    assert "∃ x, e.law.inClass c.stem.actor x i t ∧" in meaning
+    assert "else ∃ j, r i t j ∧ g j t ∧ a j t" in meaning
+    scope = "IPFSLogic.USCode.TrailingCondition"
+    queries = files["Tests/Axioms.lean"].splitlines()
+    for symbol in ("negative_subject_placement", "negative_subject_force",
+                   "NegativeSubject.no_example", "Recovery.originalFrom"):
+        assert queries.count(f"#print axioms {scope}.{symbol}") == 1
+    for symbol in ("generated", "disjoint", "position", "exact_term", "supported", "all_meanings"):
+        assert queries.count(
+            f"#print axioms {scope}.Controlled.Names.Family.Subject.{symbol}"
+        ) == 1
+
+
+def test_negative_subject_reader_compares_the_proposed_span_and_keeps_the_inverse_separate():
+    root = Path(gate.__file__).parent / "lean"
+    reader = (root / "Tools" / "InspectModal.lean").read_text(encoding="utf-8")
+    assert "Names.Family.Subject.target (w original) (w subject)" in reader
+    assert "Names.Family.Subject.check (w original) (w subject) (w candidate)" in reader
+    assert '"family-subject-inverse" => pure (Names.Family.Subject.inverse s)' in reader
+    exercise = (root / "Tests" / "Modal.lean").read_text(encoding="utf-8")
+    assert "assumingSubject arg >>= recover" in exercise
+    assert '#guard (check question (w "No inspector") code).isNone' in exercise
+    assert "#print axioms IPFSLogic.Tests.NegativeBoundaries.recoverBound" in exercise
 
 
 def test_lean_logic_prices_bind_kernel_reduction_and_cache_cost():
