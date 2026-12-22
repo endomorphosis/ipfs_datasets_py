@@ -1,5 +1,40 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Replay signed evidence and short proofs
+
+Suppose a candidate rule says an agent must register an event if it occurs, unless notice has already been given. The report that an event occurred supplies only part of the evidence. Silence about notice leaves an exception unresolved. A negative report about notice is a separate claim. A report from a different edition or a different agent cannot supply it.
+
+In IPFSLogic 0.22, use `PremiseReport` to bind the subject, scenario, source, time and review generation. `SignedAudit` distinguishes a missing answer from incompatible reports. `USCode.ClauseEvidence` checks the selected reading against those answers. A condition that is only necessary cannot trigger the rule by itself. `Constitution.CaseReview` connects the evidence requirements to a review transition and gives a consequence conditional on the interpretation and factual premises. These contracts leave those premises open for the reviewer.
+
+### Check a certificate
+
+`GateProof` describes the steps. A proof of a conjunction must supply both branches. A refutation needs only one. Negation switches the requested polarity. `GateReports` also inspects relevant observations on the branch a short proof could skip. An unresolved contradiction there blocks acceptance. For clear reports the replay theorem relates the checker to Datalog inference. `GateMinimum` proves a lower bound attained by the cheapest proof.
+
+A candidate cache hit costs one operation only after the current task, complete reference pair, ordered reports and certificate pass replay. The stale and damaged cache examples in `Tests/SignedGate.lean` exercise both guards. `GateCredit` checks the complete term and inverse and charges each extra proof step and repeated typed clause. Omitting required material cannot earn a payment.
+
+The [proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/8d98c36c164234a8c8433256c7ece3f2a10c160b/experiments/20261222-ipfs-uscode-constitutional-proof-paths-v1) contains 410 proposed rules for 251 intervals of constitutional text. Its Lean reader and independent checker agree on all 10,948 synthetic assignments. Of these, 3,296 admit a proof or counterproof, 1,482 have insufficient evidence and 6,170 include contradictory reports. The assignments are hypothetical, and some combinations cannot occur together.
+
+Run the following in a copy of the proof directory.
+
+```sh
+printf '%s  %s\n' 5dee01d622954109c6b08cfcc127f252bde2fdd74491652ff91aebab73fce5d7 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt af7333f5556cfc02766e1d9aea5896e248d3bc0c2a54224f18c60dbf9f5660d0
+```
+
+### Distinguish proof choice from retrieval
+
+The [GB10 study](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/84000feea3aeb1f90c7e587a609e340c15a9c23a/experiments/20261222-ipfs-uscode-constitution-proof-policy-gb10-v1) compares supervision, binary reinforcement and reinforcement with explicit costs. It includes 18 checkpoints with optimizer state and 18 independent copies with an explicit edit to the decision weights. Every source interval and its proposed rule bundle have to match in both directions for end-to-end credit. The same 45 development intervals have been examined before. At the last step and the declared retrieval calibration, all three length-aware runs selected a minimum proof on all 625 decidable development tasks when given the intended rule. Requiring both retrieval results too reduced fully paid outcomes to 618, 621 and 621. A retrieval score cannot certify coverage of a legal concept.
+
+Run the following in a copy of the model directory. The optional third command recomputes model predictions with an existing NumPy installation.
+
+```sh
+printf '%s  %s\n' 5c982ff96c51598f42f6dffb1dd4a0fe82b75230aa4452d7e7b85d66e1435977 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt 50d10255ec96b09f1b401c3eeea80e2a8267c8f007bf9d4a886946cd7a436fb9
+python3 -B verify.py.txt 50d10255ec96b09f1b401c3eeea80e2a8267c8f007bf9d4a886946cd7a436fb9 --numeric
+```
+
+Both checks are local. The study uses closed menus of constitutional proposals. Preserve the separate [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) split, including the reserved portion, and its cue-reading comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. No retrieval, proof or hypothetical report in the constitutional study establishes how a statute applies.
+
 ## Trace a condition across interrupted text
 
 Suppose the words “if the record is complete” precede a list, and “unless a notice was served” follows it. Attaching each to the nearest words can change which arms are subject to an exception. First recover the ordered source intervals. Then compare all structurally possible placements. Finally record the intended reading and the assumptions it needs.

@@ -4372,7 +4372,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5863 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 6063 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4778,7 +4778,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5863
+    assert len(verified) == len(set(verified)) >= 6063
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -6078,3 +6078,57 @@ def test_lean_logic_library_binds_text_positions_and_word_programs():
         tool = (root / "Tools" / (name + ".lean")).read_text(encoding="utf-8")
         assert f"import IPFSLogic.{client}" in tool.splitlines()
         assert tool.count("def main ") == 1
+
+
+def test_lean_logic_library_requires_signed_proofs_and_clean_cache_replay():
+    """Check that the library exports the signed evidence, proof and replay interfaces."""
+    import re
+    import tomllib
+
+    root = Path(gate.__file__).parent / "lean"
+    data = gate.lean_logic_sources()
+    imports = data["IPFSLogic.lean"].splitlines()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 22, 0)
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    assert len(audit) == len(set(audit))
+    clients = {
+        "GateProof": {"composition", "characterizes", "grounded", "abstain"},
+        "GateMinimum": {"choose_best", "minimum", "result", "lower"},
+        "SignedEvidence": {"merged", "excludes", "one_step", "faithful"},
+        "SignedAudit": {"gap", "supported", "counterexample", "incompatible"},
+        "PremiseReport": {"disjoint", "isolated", "stale"},
+        "GateReports": {"conflict_sound", "replayed", "correct", "no_other_answer"},
+        "GateReplay": {"stale", "invalid", "datalog", "minimal", "attainable"},
+        "GateCredit": {"complete", "preserves", "floor", "proof_charge", "clause_charge"},
+        "Constitution.CaseReview": {"solver", "reviewed", "consequence"},
+        "USCode.ClauseEvidence": {"no_transfer", "no_silent_exception", "conditional", "excluded"},
+    }
+    inspected = set()
+    for suffix, expected in clients.items():
+        ns = f"IPFSLogic.{suffix}"
+        path = ns.replace(".", "/") + ".lean"
+        assert imports.count(f"import {ns}") == 1
+        src = data[path]
+        assert (root / path).read_bytes() == src.encode()
+        thms = set(re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE))
+        values = set(re.findall(r"^(?:def|abbrev|structure|inductive) ([\w.]+)", src, re.MULTILINE))
+        assert expected <= thms and values and not thms.intersection(values)
+        inspected.update(f"{ns}.{name}" for name in thms | values)
+    assert len(inspected) >= 172 and inspected <= set(audit)
+
+    for name, cases in {
+        "SignedGate": {"stale_cache", "damaged_cache", "wrong_branch", "changed_inverse", "empty_reference"},
+        "SignedClause": {"exception_missing", "cannot_assume", "wrong_revision", "limit_not_trigger"},
+    }.items():
+        source = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        declarations = re.findall(r"^theorem ([\w.]+)", source, re.MULTILINE)
+        queries = re.findall(r"^#print axioms ([\w.]+)$", source, re.MULTILINE)
+        assert cases <= set(declarations)
+        assert len(queries) == len(set(queries)) == len(declarations)
+        assert [key.rsplit(".", 1)[-1] for key in queries] == declarations
+
+    tool = (root / "Tools" / "InspectCaseReview.lean").read_text(encoding="utf-8")
+    assert "import IPFSLogic.Constitution.CaseReview" in tool.splitlines()
+    assert "import IPFSLogic.GateCredit" in tool.splitlines()
+    assert tool.count("def main ") == 1

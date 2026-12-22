@@ -1,5 +1,11 @@
 # Current handoff
 
+### Keep evidence, proof replay and text recovery together
+
+[Replay signed evidence and short proofs](guides/uscode_source_coordinates.md#replay-signed-evidence-and-short-proofs) gives independent verification commands for the 10,948 synthetic assignments and the GB10 checkpoints. Preserve the case key and both sides of the reference. Retrieve a proof from the cache only after replay under the current reports. Track missing evidence and conflicts separately.
+
+For follow-up experiments report complete bilateral retrieval, shortest valid proof choice on supplied tasks, and the joint result. The prior development set is familiar. The fixed policy copies are distinct from learned weights. Keep the untouched GraphRAG reserve separate, and record the remaining legal assumptions for each proposal.
+
 ## Numbered checked corpus reaches both consumer handoffs
 
 The fictional §101, §7213, and §7214 fixture reopens its original signed
