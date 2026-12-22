@@ -297,6 +297,37 @@ def test_incumbent_guard_retains_improvement_over_baseline():
     assert any(reason.startswith("incumbent/") for reason in result["reasons"])
 
 
+@pytest.mark.parametrize("summary_field", ["metrics", "by_facet", "by_length"])
+def test_persisted_fidelity_summaries_must_match_saved_outcome_rows(summary_field):
+    rows, predictions, codec = inputs(gold=[[rule()]], actual=[[rule("Other")]])
+    baseline = score(rows, predictions, codec)
+    worse = score(rows, [{**predictions[0], "token_ids": []}], codec)
+    assert baseline["evaluation_sha256"] == worse["evaluation_sha256"]
+    assert baseline["metrics"]["ordered_exact"] == worse["metrics"]["ordered_exact"] == 0
+    assert baseline["metrics"]["syntax_valid"] == 1 and worse["metrics"]["syntax_valid"] == 0
+    assert not subject.compare_nonregression(worse, baseline)["accepted"]
+
+    saved = deepcopy(worse)
+    saved[summary_field] = deepcopy(baseline[summary_field])
+    saved["report_sha256"] = subject.digest({key: value for key, value in saved.items()
+                                               if key != "report_sha256"})
+    with pytest.raises(ValueError, match="fidelity outcome summaries differ from saved rows"):
+        subject.compare_nonregression(json.loads(text(saved)), baseline)
+
+
+def test_persisted_fidelity_completeness_must_match_missing_prediction_rows():
+    rows, _, codec = inputs(gold=[[rule()]])
+    incomplete = score(rows, [], codec)
+    assert incomplete["rows"][0]["counts"]["prediction_missing_rows"] == 1
+    assert not subject.compare_nonregression(incomplete, incomplete)["accepted"]
+
+    saved = {**incomplete, "complete_evaluation": True}
+    saved["report_sha256"] = subject.digest({key: value for key, value in saved.items()
+                                               if key != "report_sha256"})
+    with pytest.raises(ValueError, match="fidelity outcome summaries differ from saved rows"):
+        subject.compare_nonregression(json.loads(text(saved)), incomplete)
+
+
 def test_report_mutation_and_comparison_identity_changes_refused():
     rows,predictions,codec=inputs();baseline=score(rows,predictions,codec)
     altered=deepcopy(baseline);altered["metrics"]["ordered_exact"]+=1

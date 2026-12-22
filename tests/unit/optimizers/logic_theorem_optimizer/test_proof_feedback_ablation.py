@@ -1056,6 +1056,25 @@ def _measured_feedback_trial(*, evaluator=_evaluator, controls=True, metric_tole
     return model, train, items, report
 
 
+@pytest.mark.parametrize("reported_count", [1, 2])
+def test_saved_feedback_ablation_requires_the_observed_holdout_denominator(reported_count):
+    def observe(model, rows, arm, repeat):
+        assert len(rows) == 1
+        result = _evaluator(model, rows, arm, repeat)
+        result["sample_count"] = reported_count
+        return result
+
+    _, train, items, report = _measured_feedback_trial(evaluator=observe)
+    allowed = reported_count == 1
+    assert report.heldout_improvement > report.minimum_improvement
+    saved = json.loads(json.dumps(report.to_dict(), allow_nan=False))
+    permits_replay = _replay_for_update(
+        saved, items, {train.sample_id: train}, learning_rate=0.05,
+        version_fingerprint=_versions().fingerprint,
+    )
+    assert (report.production_writes_allowed, permits_replay) == (allowed, allowed)
+
+
 @pytest.mark.parametrize(("metric", "guard", "reason"), (
     ("source_copy_penalty", "source_copy_guard_passed", "source_copy_family_support_mismatch"),
     ("symbolic_validity_success_rate", "symbolic_validity_guard_passed", "symbolic_validity_family_support_mismatch"),
@@ -1477,6 +1496,53 @@ def test_matched_typed_ablation_changes_only_primary_target_distribution():
         )
         assert update.block_reasons == {"heldout_ablation_not_passed": 2}
     assert autoencoder.state.to_dict() == before
+
+
+@pytest.mark.parametrize("observation", ["matching", "wrong-count", "crossed-decoding", "crossed-residual",
+                                         "repeated-residual"])
+def test_typed_feedback_ablation_binds_returned_observations_to_the_heldout_cases(observation):
+    train, first, records, targets, versions = _typed_ablation_panel()
+    second = build_us_code_sample(
+        title="5", section="ablation-holdout-second",
+        text="A reviewer must publish the final register before expiration.",
+    )
+    holdout = [first, second]
+    model = AdaptiveModalAutoencoder(compute_device="python")
+    state = model.state.to_dict()
+
+    def observe(autoencoder, samples, arm, repeat):
+        ids = [sample.sample_id for sample in samples]
+        assert ids == [first.sample_id, second.sample_id]
+        typed_candidate = arm == "verified_typed"
+        metric_arm = VERIFIED_LEANSTRAL_HAMMER_ARM if typed_candidate else arm
+        result = _evaluator(autoencoder, samples, metric_arm, repeat)
+        result["sample_count"] = len(ids)
+        result["decoded_embeddings"] = dict.fromkeys(ids, [0.0])
+        # The producer records a bounded subset of worst residuals.
+        result["sample_embedding_metrics"] = [{"sample_id": second.sample_id, "cosine_similarity": 0.9}]
+        if typed_candidate:
+            if observation == "wrong-count":
+                result["sample_count"] = 1
+            elif observation == "crossed-decoding":
+                result["decoded_embeddings"][train[0].sample_id] = result["decoded_embeddings"].pop(first.sample_id)
+            elif observation == "crossed-residual":
+                result["sample_embedding_metrics"][0]["sample_id"] = train[0].sample_id
+            elif observation == "repeated-residual":
+                result["sample_embedding_metrics"].append(dict(result["sample_embedding_metrics"][0]))
+        return result
+
+    report = run_proof_feedback_ablation(
+        model, train, holdout, proof_feedback=records, current_proof_targets=targets, expected_versions=versions,
+        config=ProofFeedbackAblationConfig(repeat_count=1), metric_evaluator=observe,
+    )
+    matched = observation == "matching"
+    assert report.heldout_sample_ids == tuple(sorted(sample.sample_id for sample in holdout))
+    assert report.heldout_improvement > report.minimum_improvement
+    assert report.heldout_benefit is matched
+    assert report.metric_guardrails_passed is matched
+    assert ("heldout_population_evidence_invalid" in report.block_reasons) is not matched
+    assert report.production_writes_allowed is False
+    assert model.state.to_dict() == state
 
 
 @pytest.mark.parametrize(("view", "message"), [

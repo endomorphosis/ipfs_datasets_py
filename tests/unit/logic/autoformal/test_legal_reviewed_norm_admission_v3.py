@@ -1706,6 +1706,89 @@ def test_direct_official_bound_norm_refuses_context_resolution_substitution(offi
         bindings.prepare_bound_norm_component_v2(**arguments)
 
 
+@pytest.mark.parametrize("selection", ["legacy", "current", "revoked", "wrong-pin", "null", "strict-revision"])
+def test_direct_official_bound_component_cli_carries_current_source_trust_to_consumer(
+        mixed_base, official_bound_mixed_case, selection, tmp_path, capsys, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from scripts.ops.legal_ir import check_legal_review_admission as cli
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as consumer_fixture
+
+    inputs = official_bound_mixed_case
+    report_path = tmp_path / "binding-report"
+    report_raw = canonical_dag_json_bytes(inputs["binding_report"])
+    report_path.write_bytes(report_raw)
+    component = {key: value for key, value in inputs.items() if key != "binding_report"}
+    trust = _lir02_current_source_trust(
+        {"preparation_inputs": inputs}, fixture.EVALUATED, revoked=selection == "revoked")
+    if selection == "wrong-pin":
+        trust["expected_registry_sha256"] = "0" * 64
+    if selection != "legacy":
+        component.update(current_source_binding_trust=None if selection == "null" else trust,
+                         require_current_source_revision=selection == "strict-revision")
+    input_path = tmp_path / "component-inputs"
+    input_raw = wire.encode_parent_replay_value_v1(component)
+    input_path.write_bytes(input_raw)
+    output = tmp_path / "bound-component"
+    monkeypatch.setattr(sys, "argv", [
+        cli.__file__, "prepare-bound-norm-component",
+        "--binding-report", str(report_path), "--binding-report-sha256", fixture.sha(report_raw),
+        "--component-inputs", str(input_path), "--component-inputs-sha256", fixture.sha(input_raw),
+        "--output", str(output),
+    ])
+    if selection in ("wrong-pin", "null"):
+        with pytest.raises(SystemExit) as refused:
+            cli.main()
+        assert refused.value.code == 1 and not output.exists()
+        assert {
+            "wrong-pin": "independently pinned trust input differs",
+            "null": "current source binding trust",
+        }[selection] in capsys.readouterr().err
+        return
+
+    assert cli.main() == 0
+    receipt = json.loads(capsys.readouterr().out)
+    handoff = wire.decode_parent_replay_value_v1(
+        output.read_bytes(), expected_payload_sha256=receipt["output_sha256"])
+    assert handoff["preparation_inputs"] == inputs
+    assert receipt["bound_component_inputs_sha256"] == bindings.bound_norm_component_inputs_sha256(handoff)
+    assert handoff["report"]["semantic_use_eligible"] is handoff["report"]["corpus_admitted"] is False
+    if selection == "legacy":
+        assert set(handoff) == {"report", "expected_report_sha256", "preparation_inputs"}
+        return
+
+    assert handoff["current_source_binding_trust"] == trust
+    assert handoff["require_current_source_revision"] is (selection == "strict-revision")
+    operation = "heldout_evaluation" if selection == "revoked" else "training"
+    _, _, _, rows, options = consumer_fixture.reviewed_public_mixed_consumer_case(
+        operation=operation, current=mixed_base)
+    validation = consumer_fixture.reviewed_validation_inputs(options)
+    seen = []
+    if selection == "strict-revision":
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match="selected source revision is not current"):
+            consumer.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+    elif selection == "revoked":
+        prior = {key: value for key, value in handoff.items() if key != "current_source_binding_trust"}
+        ready = consumer.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=prior)
+        assert ready.receipt()["status"] == "ready"
+        with pytest.raises(consumer.SourceSpanConsumerBindingError, match="current_trust_principal_revoked"):
+            consumer.consume_reviewed_source_span_binding_v3(
+                ready, rows, **validation, bound_component_inputs=handoff, consumer=seen.append)
+        assert seen == []
+    else:
+        ready = consumer.prepare_reviewed_source_span_consumer_binding_v3(rows, **options, bound_component_inputs=handoff)
+        stored = ready.receipt()
+        assert stored["status"] == "ready"
+        assert stored["training_mask"] == stored["evaluation_gold_mask"] == 0
+        consumer.consume_reviewed_source_span_binding_v3(
+            ready, rows, **validation, bound_component_inputs=handoff, consumer=seen.append)
+        assert seen == [rows]
+
+
 def test_direct_official_signed_meaning_reaches_source_bound_graph_and_preservation(
         sibling, mixed_base, custody_bound_mixed_case, tmp_path
 ):

@@ -1234,6 +1234,7 @@ def test_reviewed_v4_split_coordinates_bind_the_admitted_occurrence(reviewed_pai
     "unrelated_numeric_named_subspan", "protected_dependency_malformed_subspan",
     "protected_dependency_alternate_subspan", "protected_dependency_alternate_numeric_named_subspan",
     "train_dependency_alternate_numeric_named_subspan",
+    "protected_dependency_out_of_view_subspan",
 ])
 def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, version, enrollment):
     from dataclasses import replace
@@ -1280,6 +1281,9 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
                 version_cid += ":independent-document"
             span = {"source_document_id": version_cid, "source_span": {"span_id": label}}
         else:
+            if enrollment == "protected_dependency_out_of_view_subspan":
+                source_text = view[start:start + 5]
+                start, end = len(view) + 1, len(view) + 6
             span = {"source_document_id": version_cid, "source_span": {"start": start, "end": end}}
     if enrollment.endswith("_alias"):
         source_text += "!"
@@ -1340,6 +1344,37 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         assert report["reviewed_objective_mask_ready"] is True
         assert report["objective_positive_pair_count"] > 0
         assert report["objective_permitted_negative_pair_count"] > 0
+
+
+@pytest.mark.parametrize(("text", "blocked"), [
+    ("Zebras migrate across grasslands.", False),
+    ("Turtles return to sandy beaches.", True),
+])
+def test_disjoint_reviewed_component_interval_requires_matching_content(text, blocked):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    unit_text = "An eligible applicant must file a notice."
+    neighboring_text = "Zebras migrate across grasslands."
+    view = unit_text + " " + neighboring_text
+    version = "fixture-source-version"
+    unit_id = "fixture:reviewed-unit"
+    endpoints = {"fixture": {
+        "kwargs": {"preparation_inputs": {
+            "declaration": {"units": [{
+                "unit_id": unit_id,
+                "source_version": {"record_cid": version, "provision_id": unit_id},
+                "occurrence": {"start_char": 0, "end_char": len(unit_text)},
+            }]},
+            "source_inputs": {unit_id: {"extracted_text": view}},
+        }},
+        "report": {"units": [{"source_text": unit_text}]},
+    }}
+    protected = splits.LegalIRSplitExample.from_sample({
+        "sample_id": "fixture:holdout", "source_text": text,
+        "source_document_id": version, "source_span": {"start": len(unit_text) + 1, "end": len(view)},
+    })
+    split = {"examples": [protected.to_dict()], "assignments": {protected.sample_id: "holdout"}, "metadata": {}}
+    assert subject._reviewed_component_crosses_training_split(endpoints, split, splits) is blocked
 
 
 @pytest.fixture(scope="module", params=["v2", "v3", "v4"])

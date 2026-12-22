@@ -86,6 +86,7 @@ _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH: Final = "reconstruction_family_support_
 _INVALID_RECONSTRUCTION_GUARD: Final = "reconstruction_guardrail_evidence_invalid"
 _INVALID_SUCCESS_RATE_GUARD: Final = "success_rate_guardrail_evidence_invalid"
 _INVALID_FAMILY_SAMPLE_SUPPORT: Final = "heldout_family_sample_support_invalid"
+_INVALID_HOLDOUT_POPULATION: Final = "heldout_population_evidence_invalid"
 _HAMMER_ARTIFACT_METRICS: Final = frozenset({
     "hammer_proof_success_rate", "reconstruction_success_rate",
     "source_copy_penalty", "symbolic_validity_success_rate",
@@ -721,6 +722,7 @@ def _summarize_trial(
                 _INVALID_RECONSTRUCTION_GUARD,
                 _INVALID_SUCCESS_RATE_GUARD,
                 _INVALID_FAMILY_SAMPLE_SUPPORT,
+                _INVALID_HOLDOUT_POPULATION,
                 _COMPILER_FAMILY_SUPPORT_MISMATCH,
                 _RECONSTRUCTION_FAMILY_SUPPORT_MISMATCH,
             }.intersection(reasons)
@@ -1009,6 +1011,8 @@ def _evaluate_holdout(
     )
     payload = raw.to_dict() if isinstance(raw, AutoencoderEvaluation) else deepcopy(dict(raw))
     metrics = _flatten_metrics(payload)
+    if _holdout_observations_differ(payload, holdout):
+        metrics[_INVALID_HOLDOUT_POPULATION] = 1.0
     raw_families = payload.get("view_family_metrics")
     if not isinstance(raw_families, Mapping):
         raw_families = payload.get("legal_ir_view_family_metrics")
@@ -1067,6 +1071,38 @@ def _evaluate_holdout(
         "symbolic_validity_success_rate" in metrics
     )
     return metrics, family_metrics, compiler_loss_origin
+
+
+def _holdout_sample_count_differs(metrics: Mapping[str, Any], expected: int) -> bool:
+    if "sample_count" not in metrics:
+        return False
+    observed = metrics["sample_count"]
+    return type(observed) not in (int, float) or observed != expected
+
+
+def _holdout_observations_differ(payload: Mapping[str, Any], holdout: Sequence[Any]) -> bool:
+    """Check the producer's optional observed identities before flattening."""
+    if _holdout_sample_count_differs(payload, len(holdout)):
+        return True
+    selected = {_sample_id(sample) for sample in holdout}
+    if "decoded_embeddings" in payload:
+        decoded = payload["decoded_embeddings"]
+        if not isinstance(decoded, Mapping) or decoded.keys() != selected:
+            return True
+    if "sample_embedding_metrics" not in payload:
+        return False
+    residuals = payload["sample_embedding_metrics"]
+    if not isinstance(residuals, (list, tuple)):
+        return True
+    # Residuals describe a bounded subset. They still must name distinct
+    # members of this evaluation rather than another arm's input set.
+    seen = set()
+    for row in residuals:
+        identity = row.get("sample_id") if isinstance(row, Mapping) else None
+        if type(identity) is not str or identity not in selected or identity in seen:
+            return True
+        seen.add(identity)
+    return False
 
 
 def _invalid_reconstruction_metrics(metrics: Mapping[str, Any]) -> bool:
@@ -1334,6 +1370,12 @@ def _block_reasons(
         reasons.append("heldout_samples_missing")
     if holdout_overlap:
         reasons.append("train_holdout_overlap")
+    if any(
+        result.holdout_metrics.get(_INVALID_HOLDOUT_POPULATION, 0.0) != 0.0
+        or _holdout_sample_count_differs(result.holdout_metrics, len(holdout_ids))
+        for result in results
+    ):
+        reasons.append(_INVALID_HOLDOUT_POPULATION)
     if not primary_metric or any(primary_metric not in row.holdout_metrics for row in results):
         reasons.append("primary_metric_missing")
     elif _proof_only_ablation_metric(primary_metric):

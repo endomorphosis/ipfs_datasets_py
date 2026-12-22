@@ -428,13 +428,16 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
         for row in nontraining for cluster in row["citation_clusters"]
     }
     component_spans = {}
+    component_views = {}
     for entry in endpoint_admissions.values():
-        declaration = entry["kwargs"]["preparation_inputs"]["declaration"]
-        for unit in declaration["units"]:
+        preparation = entry["kwargs"]["preparation_inputs"]
+        for unit in preparation["declaration"]["units"]:
             source_version = unit["source_version"]
+            version = source_version["record_cid"]
             occurrence = unit["occurrence"]
-            component_spans.setdefault(source_version["record_cid"], []).append(
+            component_spans.setdefault(version, []).append(
                 (occurrence["start_char"], occurrence["end_char"]))
+            component_views.setdefault(version, preparation["source_inputs"][unit["unit_id"]]["extracted_text"])
             # A governing unit outside the vector lanes still belongs to its
             # enrolled citation group when the held-out text is another edition.
             provision = source_version["provision_id"]
@@ -462,6 +465,10 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
             return True
         _, start, end = interval
         if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans[version]):
+            return True
+        # Confirm that the apparent disjoint interval describes this exact view.
+        view = component_views[version]
+        if end > len(view) or splits._content_hash(view[start:end]) != example.content_hash:
             return True
 
     # Legacy manifests have no near-duplicate policy. An identical nonempty

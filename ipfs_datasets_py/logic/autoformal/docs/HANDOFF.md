@@ -1,5 +1,29 @@
 # Current handoff
 
+### Bind reviewed source excerpts and held-out measurements to their inputs
+
+Reviewed training masks corroborate a same-version held-out interval against
+the authenticated extracted view. An interval outside the view or a mismatched
+content digest withholds the whole signed component, including a governing
+definition outside both vector lanes. A matching disjoint excerpt proceeds to
+the remaining split checks.
+
+The bound-component review CLI carries the existing independently pinned
+current-source trust observation in the consumer handoff. The existing source
+binding owner determines whether the observation permits use.
+
+Proof-feedback ablation checks a supplied sample count and any observed
+decoded or residual sample identities against the selected held-out rows.
+Contradictory observations block benefit credit and quantitative update
+replay. Historical metric-only reports and bounded residual subsets retain
+their existing formats.
+
+The decoder fidelity gate recomputes completion, total metrics, facet
+summaries, and length buckets from saved outcome rows before comparison.
+Borrowing a summary from another run can no longer hide a regression.
+
+Local regressions used fictional review and measurement inputs.
+
 ### LIR-22 and LIR-23 · Compare the actual return after shortening
 
 Use [the Lean check](guides/uscode_source_coordinates.md#shorten-a-checked-conditional-and-check-its-return)

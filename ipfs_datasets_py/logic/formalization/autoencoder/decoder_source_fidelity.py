@@ -173,6 +173,19 @@ def _aggregate(records):
     return result, facets
 
 
+def _outcome_summaries(records):
+    metrics, facets = _aggregate(records)
+    buckets = {}
+    for row in records:
+        buckets.setdefault(row["clause_count"], []).append(row)
+    lengths = {}
+    for length, bucket in sorted(buckets.items()):
+        counts, fields = _aggregate(bucket)
+        lengths[str(length)] = dict(metrics=counts, by_facet=fields)
+    return dict(complete_evaluation=metrics["prediction_missing_rows"] == 0, metrics=metrics,
+                by_length=lengths, by_facet=facets)
+
+
 def score_predictions(rows, predictions, *, codec, validate_rule, output_limit=1024,
                       validator_id="declared-single-rule-validator/v1", control=None):
     """Score supplied generated tokens, with fixed per-reference denominators.
@@ -235,15 +248,9 @@ def score_predictions(rows, predictions, *, codec, validate_rule, output_limit=1
         for rule in row["target"]["rules"]:
             _rule(rule, validate_rule)
     records = [_row(row, evidence, validate_rule) for row, evidence in selected]
-    metrics, facets = _aggregate(records)
-    lengths = {}
-    for length in sorted({row["clause_count"] for row in records}):
-        counts, fields = _aggregate([row for row in records if row["clause_count"] == length])
-        lengths[str(length)] = dict(metrics=counts, by_facet=fields)
     report = dict(schema=SCHEMA, evaluation_sha256=digest(reference_rows), codec_sha256=codec_sha256,
         validator_id=validator_id, validator_identity_authenticated=False, output_limit=output_limit,
-        control=control, complete_evaluation=len(indexed) == len(reference_rows), metrics=metrics,
-        by_length=lengths, by_facet=facets, rows=records,
+        control=control, **_outcome_summaries(records), rows=records,
         facet_alignment="original_rule_position_no_target_based_realignment",
         facet_scope="valid_generated_rule_content; complete ordered exactness additionally requires EOS",
         unknown_extra_count_policy="unparseable documents counted separately; no guessed rule count",
@@ -268,6 +275,12 @@ def _checked_report(report):
                                "source_provenance": row["source_provenance"]})
     _require(report.get("evaluation_sha256") == digest(reference_rows),
              "fidelity reference population identity differs")
+    try:
+        summaries = _outcome_summaries(rows)
+    except (KeyError, TypeError) as error:
+        raise ValueError("invalid saved fidelity row outcomes") from error
+    _require(_raw({key: report.get(key) for key in summaries}) == _raw(summaries),
+             "fidelity outcome summaries differ from saved rows")
     return report
 
 
