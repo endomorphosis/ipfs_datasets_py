@@ -3002,8 +3002,39 @@ def _compare_reviewed_context_profiles(
         result["scope"] = "matched_source_only_source_exemplars_and_full_TRAIN_context_on_one_frozen_heldout_component"
         result["supplied_context_token_observations"]["compact"] = context_tokens(
             result["compact_context"]["source_generation"])
+    result["paired_generation_dispositions"] = _paired_context_generation_dispositions(
+        result["generation_disposition_observations"])
     del result["retention_rate"]
     return result
+
+
+def _paired_context_generation_dispositions(observations):
+    """Count transitions between saved terminal reasons on the same cases."""
+    denominator = observations["denominator"]
+    arm_pairs = [("before", "after")]
+    if "compact" in observations:
+        arm_pairs.extend((("before", "compact"), ("compact", "after")))
+    pairs = []
+    for left_name, right_name in arm_pairs:
+        left, right = observations[left_name], observations[right_name]
+        transitions = {}
+        for before, after in zip(left["rows"], right["rows"], strict=True):
+            if before["id"] != after["id"]:
+                raise InvalidEvaluationArtifactError("paired generation disposition case identities differ")
+            key = before["outcome"], before["reason"], after["outcome"], after["reason"]
+            transitions.setdefault(key, []).append(before["id"])
+        pairs.append({
+            "left": left_name, "right": right_name,
+            "left_trace_available": left["trace_row_count"] == denominator,
+            "right_trace_available": right["trace_row_count"] == denominator,
+            "transitions": [{
+                "left_outcome": left_outcome, "left_reason": left_reason,
+                "right_outcome": right_outcome, "right_reason": right_reason,
+                "count": len(case_ids), "case_ids": case_ids,
+            } for (left_outcome, left_reason, right_outcome, right_reason), case_ids in transitions.items()],
+        })
+    return {"scope": "saved_case_aligned_generation_outcomes_and_terminal_reasons",
+            "denominator": denominator, "pairs": pairs}
 
 
 def _check_reviewed_context_split(offered_manifest, rich, references, *, scope, source_only_input=None):

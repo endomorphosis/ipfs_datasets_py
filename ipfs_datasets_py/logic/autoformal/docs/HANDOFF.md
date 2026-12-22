@@ -1,5 +1,20 @@
 # Current handoff
 
+## LIR-20 paired terminal reasons in decoder comparisons
+
+Saved source-only, compact, and full reviewed TRAIN-context comparisons
+now pair generation outcomes and terminal reasons by case ID. Every
+held-out case remains in the denominator. Callback failures with
+unavailable token traces retain their reported error and trace status.
+
+The matched retained Llama triplets contain three fictional cases. Both
+source-only prompt layouts had one invalid JSON output, on different
+cases. Compact and full context hit the time limit on all three. The
+paired report now shows which cases moved from invalid output to timeout,
+and preserves all earlier score fields. The readback loaded no weights.
+Both local test groups passed, covering 85 cases. The older Qwen pair
+still refuses current comparison because its encoder declarations differ.
+
 ### LIR-02 signed source IDs in reviewed split coordinates
 
 A structured split range that names a signed source ID now has to match the

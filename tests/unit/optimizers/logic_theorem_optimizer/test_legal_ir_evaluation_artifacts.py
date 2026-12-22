@@ -10735,3 +10735,58 @@ def test_reviewed_source_contrast_reports_payload_facets_over_the_original_cohor
         "emitted_token_count": sum(expected_counts.values()),
         "emitted_token_counts_by_outcome": expected_counts,
     }
+
+
+def _assert_context_outcome_transition_census(report, arm_pairs):
+    observations = report["generation_disposition_observations"]
+    cohort = [row["id"] for row in report["cases"]]
+    transitions = report["paired_generation_dispositions"]
+    assert transitions["denominator"] == report["denominator"] == len(cohort)
+    assert [(pair["left"], pair["right"]) for pair in transitions["pairs"]] == arm_pairs
+    for pair in transitions["pairs"]:
+        left, right = (observations[pair[key]] for key in ("left", "right"))
+        assert [row["id"] for row in left["rows"]] == [row["id"] for row in right["rows"]] == cohort
+        expected = {}
+        for a, b in zip(left["rows"], right["rows"], strict=True):
+            key = (a["outcome"], a["reason"], b["outcome"], b["reason"])
+            expected.setdefault(key, []).append(a["id"])
+        assert pair["left_trace_available"] is (left["trace_row_count"] == len(cohort))
+        assert pair["right_trace_available"] is (right["trace_row_count"] == len(cohort))
+        actual = {(
+            item["left_outcome"], item["left_reason"], item["right_outcome"], item["right_reason"],
+        ): item["case_ids"] for item in pair["transitions"]}
+        assert actual == expected
+        assert all(item["count"] == len(item["case_ids"]) for item in pair["transitions"])
+        assert sum(map(len, actual.values())) == len(cohort)
+
+
+@pytest.mark.parametrize("include_compact", [False, True])
+def test_reviewed_Qwen2_context_comparison_pairs_saved_generation_reasons(
+        reviewed_Qwen2_context_comparison_panels, include_compact, request):
+    panels = reviewed_Qwen2_context_comparison_panels
+    if include_compact:
+        compact, _ = request.getfixturevalue("reviewed_Qwen2_compact_context_panel")
+        report = _compare_context_triplet(_compare_qwen_context, panels.source, compact, panels.rich, panels.splits)
+        pairs = [("before", "after"), ("before", "compact"), ("compact", "after")]
+    else:
+        report = _compare_qwen_context(panels.source, panels.rich, **panels.splits)
+        pairs = [("before", "after")]
+    _assert_context_outcome_transition_census(report, pairs)
+
+
+def test_paired_generation_dispositions_keeps_cases_with_unavailable_traces():
+    observations = {"denominator": 2,
+        "before": {"trace_row_count": 0, "rows": [
+            {"id": name, "outcome": "error", "reason": "RuntimeError"} for name in ("a", "b")]},
+        "after": {"trace_row_count": 2, "rows": [
+            {"id": "a", "outcome": "incomplete", "reason": "generation_time_limit_without_eos"},
+            {"id": "b", "outcome": "abstained", "reason": None}]},
+    }
+    pair, = _producer_owner._paired_context_generation_dispositions(observations)["pairs"]
+    assert pair["left_trace_available"] is False and pair["right_trace_available"] is True
+    assert pair["transitions"] == [
+        {"left_outcome": "error", "left_reason": "RuntimeError", "right_outcome": "incomplete",
+         "right_reason": "generation_time_limit_without_eos", "count": 1, "case_ids": ["a"]},
+        {"left_outcome": "error", "left_reason": "RuntimeError", "right_outcome": "abstained",
+         "right_reason": None, "count": 1, "case_ids": ["b"]},
+    ]
