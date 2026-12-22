@@ -199,6 +199,18 @@ occurrence identities. Separate training and held-out consumer handoffs
 returned all six checked rows under their fixture selections, with zero
 eligibility masks.
 
+At `98a67def79d4`, the package-relative fixture generated a fresh
+checked archive for the same six fictional occurrences. Installed Lean
+compiled 13 modules covering 54 conditional obligations with empty axiom
+dependency reports. After moving the original fixture files, V5 replayed
+all six records through training-input preparation and lossless target
+tokenization. The separate held-out evaluator used an authored callback
+for all six records and refused a resealed sibling occurrence. Both
+eligibility masks remained zero, and the run held no statutory, model,
+or training authority. The archive identifies the recorded producer
+revision and the explicit proof premises.
+[Checked corpus, replay inputs, and scope](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/8e62008150fb30178c113ca3b823ca19339e559c/experiments/20261222-fictional-six-checked-consumers-2607b68150eb)
+
 ### Bind the numbered Lean type checks to their corpus entries
 
 The retained plain physical projection now uses the existing whole-project
