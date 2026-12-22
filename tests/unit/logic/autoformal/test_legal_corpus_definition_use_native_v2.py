@@ -7321,12 +7321,18 @@ def _check_reviewed_physical_native_plan_and_live_handle(
         "wrong-graph-cid", "wrong-review-cid", "wrong-project-cid", "stale-corpus-cid",
         "extra-corpus-authority", "missing-graph-pin",
     )],
+    *[("9", change) for change in (
+        "wrong-numbered-provision", "shared-numbered-entry", "shared-numbered-version",
+        "missing-archive-pin", "duplicate-archive-pin", "changed-archive",
+        "wrong-archive-packet",
+    )],
 ])
 def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, shard, change):
     """Exercise only the workflow's offline collector with fictional bytes."""
     import textwrap
     import xml.etree.ElementTree as ET
     from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as archive_wire
     from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
 
     checkout = Path(__file__).resolve().parents[4]
@@ -7335,7 +7341,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     collector = textwrap.dedent(section.split("\n        PHYSICAL_REPLAY_JUNIT\n")[0])
     directories = (
         {"official": "original-request-bound-physical-build", "signed": "actual-source-bound-realization"}
-        if shard == "3" else {"whole": "actual-source-bound-physical-whole-norm"}
+        if shard == "3" else {"whole": ("actual-numbered-fictional-dual-use" if shard == "9"
+                                         else "actual-source-bound-physical-whole-norm")}
     )
     cases = list(directories)
     custody_raw = b"fictional selected source custody transport"
@@ -7394,7 +7401,8 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                 formal_assumptions=[],
                 units=[{
                     "kind": kind, "unit_id": f"unit-{i}", "source_occurrence_cid": f"occurrence-{i}",
-                    "source_version_cid": "source-1", "document_revision": "revision-1",
+                    "source_version_cid": f"source-{i}" if shard == "9" and change != "shared-numbered-version"
+                    else "source-1", "document_revision": "revision-1",
                     "complete_ir_sha256": "3" * 64, "graph_ast_record_cid": f"ast-{i}",
                     "graph_unit_record_cid": f"graph-unit-{i}", "interpretation_record_cid": f"reading-{i}",
                     "preservation_obligations": theorems[10*i:10*i+9],
@@ -7438,6 +7446,14 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                                               "bytes": receipt["artifact_bytes"][artifact_name]},
                     } for theorem in theorems[10*i:10*(i+1)]],
                 })
+            if shard == "9":
+                for row, section in zip(rows, ("101", "7213", "7214"), strict=True):
+                    row["corpus_row"]["legal_id"] = "usc:us:10:" + section
+                    row["corpus_row"]["entry_cid"] = "entry-" + section
+                if change == "wrong-numbered-provision":
+                    rows[-1]["corpus_row"]["legal_id"] = "usc:us:10:7213"
+                if change == "shared-numbered-entry":
+                    rows[-1]["corpus_row"]["entry_cid"] = rows[1]["corpus_row"]["entry_cid"]
             corpus = {
                 "schema": "legal-source-bound-checked-corpus-occurrences/v1",
                 **checked_corpus_ids,
@@ -7484,6 +7500,15 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
                 corpus_path.symlink_to(outside)
             else:
                 corpus_path.write_bytes(corpus_raw + b" " if change == "changed-corpus" else corpus_raw)
+            if shard == "9":
+                # The genuine installed-Lean case exercises the complete archive
+                # contract. These collector controls stop at the selected bytes.
+                archive_raw = archive_wire.encode_parent_replay_value_v1({
+                    "occurrences_raw": corpus_raw,
+                    "packet_files": [],
+                })
+                (output.parent / "checked-corpus-archive.data").write_bytes(
+                    archive_raw + b" " if change == "changed-archive" else archive_raw)
         if label == "signed":
             custody = output.parent / "signed-return-adjudication-inputs.data"
             custody.write_bytes(custody_raw + (b" changed" if change == "changed-source-custody" else b""))
@@ -7520,6 +7545,9 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
             ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
             if change == "duplicate-corpus-pin":
                 ET.SubElement(props, "property", name="physical_checked_corpus_sha256", value=sha(corpus_raw))
+        if shard == "9" and change != "missing-archive-pin":
+            for _ in range(2 if change == "duplicate-archive-pin" else 1):
+                ET.SubElement(props, "property", name="physical_checked_archive_sha256", value=sha(archive_raw))
         if label == "whole":
             for field, property_name in (
                 ("graph_cid", "physical_checked_graph_cid"),
@@ -7531,7 +7559,7 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     ET.ElementTree(xml).write(tmp_path / "physical-native-replay-junit.xml", encoding="utf-8")
     environment = {"PHYSICAL_REPLAY_SHARD": shard}
     python_options = ["-I", "-S", "-B"]
-    if shard == "8":
+    if shard in ("8", "9"):
         python_options = ["-B"]
         environment.update(PYTHONPATH=str(checkout), IPFS_DATASETS_PY_MINIMAL_IMPORTS="1",
                            HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
@@ -7560,11 +7588,14 @@ def test_physical_replay_export_requires_the_checked_receipt_per_case(tmp_path, 
     else:
         assert result.returncode == 1, result.stderr
         error = ("checked corpus" if shard == "8" else
+                 "three distinct source and corpus rows" if change in {
+                     "wrong-numbered-provision", "shared-numbered-entry", "shared-numbered-version"} else
+                 "checked corpus archive" if shard == "9" else
                  "checked source custody" if change in {"changed-source-custody", "missing-source-custody-pin"} else
                  "each selected installed Lean" if change == "suite_error" else
                  "checked build receipt" if change in {"official", "signed", "missing", "duplicate", "swapped"}
                  else "selected fixture packet")
-        assert error in result.stderr
+        assert error in result.stderr, result.stderr
         assert not official.exists() and not signed.exists()
         assert not packet_root.exists()
 

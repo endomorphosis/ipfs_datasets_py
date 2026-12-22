@@ -378,6 +378,10 @@ jobs:
           group: physical-replay
           shard: 8
           timeout_minutes: 40
+        - lane: physical-numbered-checked-corpus
+          group: physical-replay
+          shard: 9
+          timeout_minutes: 40
         - lane: contracts
           group: contracts
           shard: 0
@@ -1371,6 +1375,7 @@ jobs:
           6) EXPECTED_REPLAY_TEST=test_source_bound_nested_installed_lean_rechecks_governing_dependency ;;
           7) EXPECTED_REPLAY_TEST=test_modal_source_bound_installed_lean_checks_unused_expanded_role ;;
           8) EXPECTED_REPLAY_TEST=test_reviewed_source_bound_physical_installed_lean_binds_original_packet ;;
+          9) EXPECTED_REPLAY_TEST=test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows ;;
           *) printf 'Unknown physical replay shard: %s\n' "$PHYSICAL_REPLAY_SHARD" >&2
              exit 2 ;;
         esac
@@ -1514,7 +1519,7 @@ jobs:
             except (KeyError, OSError, TypeError, ValueError) as error:
                 raise SystemExit(f"cannot retain the selected fixture packet: {error}") from error
 
-        def read_checked_corpus(case, directory, receipt, packet):
+        def read_checked_corpus(case, directory, receipt, packet, *, numbered):
             from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
             from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
                 _checked_corpus_occurrence_rows,
@@ -1580,24 +1585,56 @@ jobs:
                 if json.dumps(rows, sort_keys=True, allow_nan=False) != json.dumps(
                         expected_rows, sort_keys=True, allow_nan=False):
                     raise ValueError("checked occurrence declaration assignment differs from the executed project")
-                left, right = (row["corpus_row"] for row in rows[1:])
-                if (left["entry_cid"] != right["entry_cid"]
-                        or left["source_occurrence_cid"] == right["source_occurrence_cid"]):
-                    raise ValueError("repeated-use occurrence roster differs")
+                corpus_rows = [row["corpus_row"] for row in rows]
+                if numbered:
+                    if ([row["legal_id"] for row in corpus_rows] !=
+                            ["usc:us:10:101", "usc:us:10:7213", "usc:us:10:7214"]
+                            or any(len({row[field] for row in corpus_rows}) != len(corpus_rows)
+                                   for field in ("entry_cid", "source_version_cid", "source_occurrence_cid"))):
+                        raise ValueError("numbered fixture requires three distinct source and corpus rows")
+                else:
+                    left, right = corpus_rows[1:]
+                    if (left["entry_cid"] != right["entry_cid"]
+                            or left["source_occurrence_cid"] == right["source_occurrence_cid"]):
+                        raise ValueError("repeated-use occurrence roster differs")
                 return raw
             except (KeyError, OSError, TypeError, ValueError) as error:
                 raise SystemExit(f"cannot retain the checked corpus: {error}") from error
 
+        def read_checked_corpus_archive(case, directory, packet, occurrences):
+            from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+            from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
+                MAX_CLOSURE_NATIVE_PACKET_BYTES_V3, _read_retained_checked_corpus_occurrences,
+            )
+
+            pins = case.findall("./properties/property[@name='physical_checked_archive_sha256']")
+            try:
+                if len(pins) != 1:
+                    raise ValueError("exactly one selected archive byte pin required")
+                remaining = MAX_CLOSURE_NATIVE_PACKET_BYTES_V3 - sum(map(len, packet.values())) - len(occurrences)
+                raw = read_selected_file(directory.parent / "checked-corpus-archive.data", remaining)
+                archive = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=pins[0].get("value"))
+                if (archive["occurrences_raw"] != occurrences
+                        or len(archive["packet_files"]) != len(packet)
+                        or dict(archive["packet_files"]) != packet):
+                    raise ValueError("archive differs from the selected occurrences or compiler packet")
+                _read_retained_checked_corpus_occurrences(archive)
+                return raw
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                raise SystemExit(f"cannot retain the checked corpus archive: {error}") from error
+
         nested = shard in {"4", "5", "6"}
         modal = shard == "7"
-        whole_corpus = shard == "8"
+        numbered = shard == "9"
+        whole_corpus = shard in {"8", "9"}
         directory = "original-request-bound-physical-build"
         if nested:
             directory = "actual-source-bound-realization"
         elif modal:
             directory = "actual-modal-baseline"
         elif whole_corpus:
-            directory = "actual-source-bound-physical-whole-norm"
+            directory = ("actual-numbered-fictional-dual-use" if numbered
+                         else "actual-source-bound-physical-whole-norm")
         raw, receipt, source = read_receipt(cases[0], directory, 40 if nested else 30)
         if nested and (receipt["definition_application_profile"] != "nested-whole-norm-definition-expansion/v1"
                        or len(receipt["compiled_modules"]) != 11
@@ -1617,7 +1654,9 @@ jobs:
             raise SystemExit("expected the complete checked corpus whole-norm build")
         packets = {"primary": read_packet(source, raw, receipt)}
         if whole_corpus:
-            checked_corpus = read_checked_corpus(cases[0], source, receipt, packets["primary"])
+            checked_corpus = read_checked_corpus(cases[0], source, receipt, packets["primary"], numbered=numbered)
+        if numbered:
+            checked_archive = read_checked_corpus_archive(cases[0], source, packets["primary"], checked_corpus)
         if shard == "3":
             if receipt["schema"] != "legal-reviewed-physical-definition-realization-native-build/v2":
                 raise SystemExit("expected the official dual-view physical build receipt")
@@ -1653,6 +1692,9 @@ jobs:
             if whole_corpus:
                 with (Path(staged) / "checked-corpus-occurrences.json").open("xb") as stream:
                     stream.write(checked_corpus)
+            if numbered:
+                with (Path(staged) / "checked-corpus-archive.data").open("xb") as stream:
+                    stream.write(checked_archive)
             if shard == "3":
                 with (Path(staged) / "signed-return-adjudication-inputs.data").open("xb") as stream:
                     stream.write(signed_custody)

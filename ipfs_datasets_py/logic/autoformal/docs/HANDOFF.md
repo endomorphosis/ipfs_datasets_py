@@ -1,5 +1,26 @@
 # Current handoff
 
+## Numbered physical fixture in pinned Lean validation
+
+The physical replay matrix includes a separate numbered fictional corpus
+lane. The original repeated-use lane keeps its shared-entry check. The
+numbered lane requires the three exact provision IDs and distinct corpus
+entry, source version, and occurrence identities. Both lanes use the
+existing pinned Lean and Lake setup.
+
+The collector authenticates the numbered archive against its test-recorded
+SHA256, matches its occurrences and compiler packet byte for byte, and
+reopens them with the retained-corpus validator. The checked packet, record,
+and archive share the existing 48 MiB limit. A managed local run checked
+ten modules and thirty conditional obligations. Forty local collector
+controls passed, including seven numbered-corpus and archive refusals.
+The aggregate size check also refused an oversized archive before staging.
+
+This evidence is for the fictional conditional fixture. Its archive still
+needs the independently selected source and review inputs for a later V4
+release replay. Hosted execution, real statutory review, proof authority,
+and training eligibility remain outside this result.
+
 ## Direct-official source history with two physical uses
 
 Physical V4 replay selects the producer pins for the bound component's actual
