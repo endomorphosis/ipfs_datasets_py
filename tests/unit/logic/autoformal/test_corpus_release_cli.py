@@ -12597,13 +12597,27 @@ def test_retained_checked_corpus_requires_the_replayed_proof_profiles(archived_p
     report = {**component, "unit_preservation_bindings": units, "verified_corpus_row_bindings": [row],
               "instance_identity_profile": identity_profile, "definition_application_profile": current_profile}
 
+    missing = "retained_native_receipt_and_packet_not_provided"
+    authority_blockers = ["original_admitted_native_parent_custody_not_established",
+                          "immutable_remote_Hub_readback_not_established",
+                          "statutory_meaning_and_full_corpus_qualification_not_established"]
+    report["blockers"] = [*authority_blockers, missing]
+    authority_flags = ("proof_verified", "release_ready", "closure_complete", "admitted",
+                       "original_native_parent_custody_verified", "native_receipt_replayed")
+    report.update(dict.fromkeys(authority_flags, False))
+    release._attach_retained_checked_corpus_observation(None, report, None, {})
+    assert "retained_checked_corpus_occurrences" not in report and missing in report["blockers"]
     if archived_profile == current_profile:
-        retained = release._retained_checked_corpus_observation(archived, report, review, {})
+        release._attach_retained_checked_corpus_observation(archived, report, review, {})
+        retained = report["retained_checked_corpus_occurrences"]
         assert retained["record"] == record
         assert retained["native_execution_performed"] is retained["proof_authority"] is False
+        assert report["blockers"] == authority_blockers
     else:
         with pytest.raises(release.ReleaseCoordinatorError, match="retained checked corpus proof profiles differ"):
-            release._retained_checked_corpus_observation(archived, report, review, {})
+            release._attach_retained_checked_corpus_observation(archived, report, review, {})
+        assert "retained_checked_corpus_occurrences" not in report and missing in report["blockers"]
+    assert all(report[key] is False for key in authority_flags)
 
 
 @pytest.mark.parametrize(("packet_fixture", "profile"), [

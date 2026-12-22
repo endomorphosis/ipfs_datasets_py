@@ -1,5 +1,23 @@
 # Current handoff
 
+### 2026-12-22 Held-out source scope and retained evidence
+
+Evaluation and training splits now group legacy named span keys by a
+recognized source-version CID before testing for overlap. Alternate CID
+spellings of one source version therefore share the same grouping, while
+opaque source IDs and distinct versions retain their separate identities.
+
+The saved decoder comparator checks recorded guard counts against claimed
+preflight and matched-checkpoint checks when the counter block is present.
+The named authentication, review replay, and checkpoint counts must be
+positive integers. Historical receipts without the block retain their
+existing replay path.
+
+The V4 corpus closure report clears its missing retained-packet blocker
+after validating the corresponding historical archive. The archive supplies
+conditional checked evidence, with original custody, native execution,
+proof authority, and release readiness separately accounted for.
+
 ## Resolve controlled comparisons on a declared civil calendar
 
 The typed deadline profile accepts two complete inclusive after-event clauses

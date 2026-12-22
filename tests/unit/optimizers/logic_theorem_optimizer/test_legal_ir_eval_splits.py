@@ -1987,6 +1987,52 @@ def test_source_version_cid_aliases_cannot_cross_protected_splits(representation
     assert built.assignments == {"ordinary": STATUTE_FAMILY_SPLIT, "protected": STATUTE_FAMILY_SPLIT}
 
 
+@pytest.mark.parametrize(
+    ("relation", "expected_blocked"),
+    [("same_version", True), ("distinct_version", False), ("opaque_parent", False)],
+)
+@pytest.mark.parametrize("training_shape", ["range", "named", "whole_document"])
+def test_legacy_named_source_span_preserves_supported_version_boundary(relation, expected_blocked, training_shape):
+    from dataclasses import replace
+
+    from multiformats import CID
+
+    from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+    version = cid_for_dag_json({"fixture": "training-source-version"})
+    protected_version = cid_for_dag_json({"fixture": "distinct-protected-version"})
+    training_source = "opaque:document" if relation == "opaque_parent" else version
+    if relation == "same_version":
+        protected_version = CID.decode(version).encode("base58btc")
+    elif relation == "opaque_parent":
+        protected_version = training_source
+    coordinates = {
+        "range": {"span_start": 12, "span_end": 36},
+        "named": {"source_span": {"span_id": "ordinary-entry"}},
+        "whole_document": {},
+    }[training_shape]
+    training = LegalIRSplitExample.from_sample(dict(sample_id="ordinary", text="Emblems encircle squares.",
+        source_document_id=training_source, **coordinates))
+    protected = LegalIRSplitExample.from_sample(dict(sample_id="protected", text="The green cylinder rotates.",
+        source_document_id=protected_version, source_span={"span_id": "catalog:entry"}))
+    manifest = LegalIRSplitManifest(
+        examples=(replace(training, source_span_identity=None), replace(protected, source_span_identity=None)),
+        assignments={"ordinary": TRAIN_SPLIT, "protected": HOLDOUT_SPLIT},
+        config_digest="fictional",
+    )
+    saved_wire = manifest.to_dict()
+    assert all("source_span_identity" not in item for item in saved_wire["examples"])
+    replayed = LegalIRSplitManifest.from_mapping(saved_wire)
+    guard = validate_legal_ir_eval_splits(replayed)
+    assert guard.passed is not expected_blocked
+    if expected_blocked:
+        assert any(row.kind == "source_span" and row.key == version for row in guard.violations)
+        with pytest.raises(LegalIRSplitLeakageError):
+            require_training_split(replayed, [{"sample_id": "ordinary"}])
+    else:
+        assert require_training_split(replayed, [{"sample_id": "ordinary"}]).passed
+
+
 @pytest.mark.parametrize("same_version", [True, False])
 def test_source_version_cid_grouping_retains_disjoint_excerpt_and_version_controls(same_version):
     from multiformats import CID

@@ -4132,6 +4132,17 @@ def _retained_checked_corpus_observation(archived, report, review, retained_appl
     }
 
 
+def _attach_retained_checked_corpus_observation(archived, report, review, retained_application_scope, *,
+        replayed_historical_review=None):
+    """Record validated conditional evidence separately from original custody."""
+    if archived is None:
+        return
+    report["retained_checked_corpus_occurrences"] = _retained_checked_corpus_observation(
+        archived, report, review, retained_application_scope,
+        replayed_historical_review=replayed_historical_review)
+    report["blockers"].remove("retained_native_receipt_and_packet_not_provided")
+
+
 def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         include_declared_eligibility=False, current_review=None, checked_native=None,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
@@ -4440,6 +4451,7 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             "original_physical_custody_reestablished": False,
         }
     whole_project = None
+    review = historical_replay = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")
         review, checked, whole_project, historical_replay = observations[0]
@@ -4454,10 +4466,9 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             report["checked_native_observation"] = checked
         if whole_project is not None:
             report["checked_whole_project_observation"] = whole_project
-    if archived is not None:
-        report["retained_checked_corpus_occurrences"] = _retained_checked_corpus_observation(
-            archived, report, review, retained_application_scope,
-            replayed_historical_review=historical_replay)
+    _attach_retained_checked_corpus_observation(
+        archived, report, review, retained_application_scope,
+        replayed_historical_review=historical_replay)
     if viewer_observer is not None:
         _need(len(viewer_observations) == 1, "exactly one closed law viewer observation required")
         report["immutable_law_viewer_readback"] = viewer_observations[0]

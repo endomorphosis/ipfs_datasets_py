@@ -1115,21 +1115,26 @@ def _example_source_interval(example: LegalIRSplitExample) -> tuple[str, int, in
     return _source_interval(example.source_span_key)
 
 
-def _source_document_group_id(document_id: str) -> str:
-    """Group supported source-version CID spellings without changing stored keys."""
+def _canonical_source_version_document_id(document_id: str) -> str | None:
+    """Recognize the supported source-version CID spellings."""
     if ":" in document_id or not 37 <= len(document_id) <= 512:
-        return document_id
+        return None
     try:
         from multiformats import CID
     except ImportError:
         # Opaque source splits do not require the IPLD dependency.
-        return document_id
+        return None
     from ...utils.cid_utils import validate_cid
 
     try:
         return validate_cid(CID.decode(document_id).encode("base32"), codecs=("dag-json",))
     except (ValueError, KeyError, IndexError):
-        return document_id
+        return None
+
+
+def _source_document_group_id(document_id: str) -> str:
+    """Group supported source-version CID spellings without changing stored keys."""
+    return _canonical_source_version_document_id(document_id) or document_id
 
 
 def _source_group_interval(example: LegalIRSplitExample) -> tuple[str, int, int] | None:
@@ -1168,6 +1173,14 @@ def _source_document_groups(examples: Sequence[LegalIRSplitExample]) -> dict[str
         elif item.source_span_identity is not None:
             source = _source_document_group_id(item.source_span_identity.document_id)
             documents[source].append(item.sample_id)
+        else:
+            # Legacy names follow the source-version CID with a separator.
+            # Keep colon-bearing opaque locations as complete document IDs.
+            source_id, separator, label = item.source_span_key.partition(":")
+            if separator and label:
+                source = _canonical_source_version_document_id(source_id)
+                if source is not None:
+                    documents[source].append(item.sample_id)
 
     for item in examples:
         if item.source_span_identity is None:

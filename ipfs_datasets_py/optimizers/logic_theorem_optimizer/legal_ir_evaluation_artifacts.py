@@ -4016,6 +4016,13 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and type(call) is dict and call.get("entry_pair_match") is call.get("exit_pair_match") is True
                 and "closeout_exception_type" not in call,
                 "normal retention requires observed matched-pair entry and exit")
+        if "guard_calls" in observation:
+            guards = observation["guard_calls"]
+            require(type(guards) is dict
+                    and all(type(guards.get(key)) is int and guards[key] > 0 for key in (
+                        "full_file_authentication", "full_review_replay", "matched_checkpoint_checks",
+                    )),
+                    "saved producer guard call counts contradict the observed preflight or matched pair")
         outputs = payload.get("producer_outputs")
         require(type(outputs) is list and len(outputs) == len(payload["reference_population"])
                 and all(type(output) is dict and set(output) == {"id", "outcome", "candidate"}

@@ -2943,6 +2943,43 @@ def test_reviewed_retention_requires_exact_json_types_in_generation_join(
         _compare_reviewed_retention(before, changed)
 
 
+@pytest.mark.parametrize("counter", (
+    "full_file_authentication", "full_review_replay", "matched_checkpoint_checks",
+))
+@pytest.mark.parametrize("bad_count", (0, -1, True, 1.0, None),
+                         ids=("zero", "negative", "boolean", "float", "missing"))
+def test_reviewed_retention_refuses_contradictory_saved_guard_counts(
+        reviewed_source_contrast_controls, counter, bad_count):
+    original = reviewed_source_contrast_controls["complete"]
+    offered = original.to_dict()
+    guards = dict.fromkeys(("full_file_authentication", "full_review_replay", "matched_checkpoint_checks"), 4)
+    if bad_count is None:
+        del guards[counter]
+    else:
+        guards[counter] = bad_count
+    offered["metadata"]["source_generation_observation"]["guard_calls"] = guards
+    changed = _producer_owner.LegalIREvaluationArtifact.from_dict(offered)
+
+    with pytest.raises(ValueError, match="saved producer guard call counts"):
+        _compare_reviewed_retention(original, changed)
+
+
+@pytest.mark.parametrize("guards", (None, {
+    "full_file_authentication": 5, "full_review_replay": 5, "matched_checkpoint_checks": 4,
+    "asset_policy": 30, "current_admission": 61,
+}), ids=("historical-omission", "observed-counts"))
+def test_reviewed_retention_preserves_saved_guard_count_compatibility(
+        reviewed_source_contrast_controls, guards):
+    original = reviewed_source_contrast_controls["complete"]
+    offered = original.to_dict()
+    if guards is not None:
+        offered["metadata"]["source_generation_observation"]["guard_calls"] = guards
+    candidate = _producer_owner.LegalIREvaluationArtifact.from_dict(offered)
+    report = _compare_reviewed_retention(original, candidate)
+    assert report["denominator"] == 3
+    assert report["after_exact"] == 3
+
+
 def test_reviewed_retention_requires_independent_full_artifact_pins(reviewed_retention_artifacts):
     before, after, _ = reviewed_retention_artifacts
     with pytest.raises(ValueError, match="independent retention artifact commitment differs"):
