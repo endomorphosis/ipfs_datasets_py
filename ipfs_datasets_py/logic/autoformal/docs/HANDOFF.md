@@ -1,5 +1,19 @@
 # Current handoff
 
+### Retain the fictional six-occurrence preparation replay
+
+The six-occurrence fixture writes the exact physical request, reviewed graph
+identifiers, paired Parquet members, signed source-history bytes, and prepared
+Lean project to `six-occurrence-preparation-replay-inputs.data` in its test
+output. Its JUnit property records the path, size, and SHA256. The test reads
+back the packet, binds its graph and physical tables, and replays the
+preparation at the original pinned paths through the existing V4 owner.
+
+The replay covers three definitions and three normative uses. The native
+proof status is unexecuted, and the training and evaluation masks are zero.
+The three default controls continue to cover the three-occurrence case and
+both review orders for four occurrences.
+
 ### Prepare six fictional occurrences with the current physical owner
 
 The opt-in fixture builds six distinct typed occurrences from a freshly

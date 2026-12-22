@@ -7193,8 +7193,8 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
     from copy import deepcopy
 
     from ipfs_datasets_py.logic.autoformal import (
-        corpus_source_bindings as bindings, legal_corpus_shared_lake as shared,
-        legal_release_coordinator_v1 as release,
+        corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
+        legal_corpus_shared_lake as shared, legal_release_coordinator_v1 as release,
     )
     from tests.unit.logic.autoformal import test_corpus_source_bindings as source_fixture
 
@@ -7213,7 +7213,8 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
 
     profile = shared.REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
     packet = _source_bound_physical_context_packet(
-        tmp_path, source_history_case=seed, six_occurrences=True, definition_application_profile=profile,
+        tmp_path, capture_archive=True, source_history_case=seed, six_occurrences=True,
+        definition_application_profile=profile,
     )
     arguments, options = source_bound_physical_realization_inputs(packet, definition_application_profile=profile)
     assert packet["request"]["native"] is None
@@ -7236,6 +7237,54 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
     assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
     assert context["native_execution_performed"] is context["proof_verified"] is context["release_ready"] is False
 
+    control = packet["control"]
+    realization_sha256 = shared.reviewed_preservation_corpus_sha256(realization)
+    replay_inputs = {
+        "request_raw": packet["raw"],
+        "expected_request_sha256": packet["request_sha256"],
+        **packet["source_options"],
+    }
+    retained = {
+        "physical_realization_inputs": replay_inputs,
+        "reviewed_graph": {"sha256": context["graph_sha256"], "cid": control["graph"]["record_cid"]},
+        "retained_paired_cache_files": packet["archived_tables"],
+        "retained_source_history_files": _portable_fixture_source_history(
+            replay_inputs["bound_component_inputs"], history),
+        "realization": {
+            "manifest_json": realization.manifest_json,
+            "files": [list(pair) for pair in realization.files],
+            "sha256": realization_sha256,
+        },
+    }
+    replay_path = tmp_path / "six-occurrence-preparation-replay-inputs.data"
+    replay_raw = wire.encode_parent_replay_value_v1(retained)
+    replay_sha256 = hashlib.sha256(replay_raw).hexdigest()
+    with replay_path.open("xb") as output:
+        output.write(replay_raw)
+    saved = wire.decode_parent_replay_value_v1(replay_path.read_bytes(), expected_payload_sha256=replay_sha256)
+    assert saved == retained
+
+    saved_inputs = saved["physical_realization_inputs"]
+    saved_request = wire.decode_parent_replay_value_v1(
+        saved_inputs["request_raw"], expected_payload_sha256=packet["request_sha256"],
+        max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3,
+    )
+    artifacts = {row["artifact_id"]: row["payload"] for row in saved_request["artifacts"]}
+    component = saved_request["component"]
+    graph_raw = artifacts[component["graph"]]
+    assert hashlib.sha256(graph_raw).hexdigest() == saved["reviewed_graph"]["sha256"]
+    assert json.loads(graph_raw)["record_cid"] == saved["reviewed_graph"]["cid"]
+    for role, path in zip(("retained_law", "entity_parquet"), packet["original_files"], strict=True):
+        assert artifacts[component[role]] == path.read_bytes()
+    assert release.validate_reviewed_physical_realization_context_v2(**saved_inputs) == context
+
+    saved_realization = saved["realization"]
+    reconstructed = shared.ReviewedPreservationCorpusPreparation(
+        saved_realization["manifest_json"], tuple(tuple(pair) for pair in saved_realization["files"]),
+    )
+    assert reconstructed.to_dict() == manifest
+    assert shared.reviewed_preservation_corpus_sha256(reconstructed) == saved_realization["sha256"] == realization_sha256
+
     # Another reviewed occurrence cannot replace the independently pinned source selection.
     wrong_source = deepcopy(packet["source_options"]["bound_component_inputs"])
     first, neighbor, *_ = wrong_source["preparation_inputs"]["unit_bindings"]
@@ -7249,7 +7298,6 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
         )
 
     # Unchecked grouped inputs are valid for preparation, not a checked corpus handoff.
-    control = packet["control"]
     with pytest.raises(release.ReleaseCoordinatorError,
                        match="explicit joint source-use whole-norm physical profile required"):
         release.validate_uscode_release_closure_v4(
@@ -7262,7 +7310,8 @@ def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, re
         "ordered_occurrences": selected, "physical_request_sha256": packet["request_sha256"],
         "graph_sha256": context["graph_sha256"], "graph_cid": control["graph"]["record_cid"],
         "bound_component_inputs_sha256": context["bound_component_inputs_sha256"],
-        "realization_sha256": shared.reviewed_preservation_corpus_sha256(realization),
+        "realization_sha256": realization_sha256,
+        "preparation_replay": {"path": str(replay_path), "bytes": len(replay_raw), "sha256": replay_sha256},
         "preparation_only": True, "proof_status": manifest["proof_status"],
     }, sort_keys=True))
 
