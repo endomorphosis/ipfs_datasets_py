@@ -10,7 +10,7 @@ import hashlib
 from datetime import date
 import json
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence
 
 from ipfs_datasets_py.logic.deontic.ir import (
     ACTION_UPPER_BOUND_TIME_PATTERN,
@@ -33,12 +33,14 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     full_calendar_month,
     fronted_case_duty_start,
     fronted_temporal_duty,
+    has_attached_restriction,
     DURATION_UNIT as _DURATION_UNIT,
     WITHIN_EVENT_PATTERN,
     unresolved_duration_details,
     day_count_modifier_details,
     SPELLED_SMALL_NUMBER as _SPELLED_SMALL,
     SUBJECT_EXCEPTION_UNREPRESENTED,
+    _deadline_separator_start,
     _opaque_quoted_view,
     modal_predicate_blockers,
     passive_by_has_non_actor,
@@ -506,6 +508,22 @@ _DEADLINE_CLAUSE_END = (
 )
 _DEADLINE_END = rf"(?={_DEADLINE_CLAUSE_END}|[,.;]|$)"
 _DEADLINE_END_OR_MODIFIER = rf"(?={_DEADLINE_CLAUSE_END}|[,.;(]|$)"
+_COMPARED_DURATION = r"[0-9]{1,9}\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)\s+after\s+"
+# A coordinated or restricted event label needs its own interpretation.
+_COMPARED_EVENT = (
+    r"(?:(?!\b(?:and|or|if|when|where|unless|except\w*|without|absent|provided|subject\s+to"
+    r"|before|after|within|whichever|shall|must|may|excluding|exclusive\s+of|other\s+than)\b)"
+    r"[^,.;:!?()\r\n])+?"
+)
+_DEADLINE_COMPARISON = re.compile(
+    rf"(?P<first>\bwithin\s+{_COMPARED_DURATION}(?P<first_anchor>{_COMPARED_EVENT}))"
+    rf",?\s+or\s+(?P<second>(?:within\s+)?{_COMPARED_DURATION}(?P<second_anchor>{_COMPARED_EVENT}))"
+    r",?\s+(?P<selector_span>whichever\s+is\s+(?P<selector>earlier|later))"
+    r"(?=(?:\s*,)?\s+(?:unless|except|without|absent|if|when|where|provided\s+that|subject\s+to)\b"
+    r"|\s*(?:[.;!?]|$))",
+    re.IGNORECASE,
+)
+_DEADLINE_COMPARISON_PRECEDING_JOIN = re.compile(r"\b(?:and|or)\Z", re.IGNORECASE)
 _TEMPORAL_PATTERNS = [
     ("deadline", "within_duration", WITHIN_EVENT_PATTERN),
     (
@@ -520,16 +538,6 @@ _TEMPORAL_PATTERNS = [
     ),
     ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}/\d{1,2}/\d{2,4}(?P<numeric_year_tail>\w*))"),
     ("deadline", "by_numeric_date", r"\bby\s+(\d{1,2}-\d{1,2}-\d{2,4}(?P<numeric_year_tail>\w*))"),
-    (
-        "deadline",
-        "whichever_is_earlier",
-        r"\bwithin\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)\s+after\s+[^,.;]+?\s+or\s+\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)\s+after\s+[^,.;]+?,?\s+whichever\s+is\s+earlier)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[.;]|$)",
-    ),
-    (
-        "deadline",
-        "whichever_is_later",
-        r"\bwithin\s+(\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)\s+after\s+[^,.;]+?\s+or\s+\d+\s+(?:(?:business|calendar)\s+)?(?:days?|weeks?|months?|years?)\s+after\s+[^,.;]+?,?\s+whichever\s+is\s+later)(?=\s+(?:unless|except|without|absent|if|when|where|provided that|subject to)\b|[.;]|$)",
-    ),
     (
         "deadline",
         "within_duration",
@@ -7070,6 +7078,42 @@ def _possible_named_date(match: re.Match[str]) -> bool:
     return True
 
 
+def _deadline_comparison_matches(sentence: str, syntax: str) -> Iterator[re.Match[str]]:
+    for match in _DEADLINE_COMPARISON.finditer(syntax):
+        preceding_end = _deadline_separator_start(syntax, 0, match.start())
+        if (
+            _DEADLINE_COMPARISON_PRECEDING_JOIN.search(syntax, max(0, preceding_end - 4), preceding_end)
+            or has_attached_restriction(syntax[match.start():match.end()])
+        ):
+            continue
+        if all(any(character.isalpha() for character in sentence[slice(*match.span(anchor))])
+               for anchor in ("first_anchor", "second_anchor")):
+            yield match
+
+
+def _deadline_comparison_detail(sentence: str, match: re.Match[str]) -> Dict[str, Any]:
+    """Keep each event reference attached to its own relative offset."""
+    alternatives = []
+    for member in ("first", "second"):
+        span = match.span(member)
+        anchor_span = match.span(member + "_anchor")
+        raw = sentence[slice(*span)]
+        value = " ".join(raw.lower().split()).removeprefix("within ")
+        alternatives.append({
+            "value": value, "raw_text": raw, "span": list(span),
+            "anchor_span": list(anchor_span), **normalize_temporal_value(value),
+        })
+    selector = match["selector"].lower()
+    value = " or ".join(item["value"] for item in alternatives) + f", whichever is {selector}"
+    return {
+        "type": "deadline", "temporal_kind": f"whichever_is_{selector}",
+        "selector": selector, "selector_span": list(match.span("selector_span")),
+        "alternatives": alternatives, "span": list(match.span()),
+        "value": value, "normalized_text": value, "raw_text": sentence[slice(*match.span())],
+        "anchor": "", "anchor_event": "", "quantity": None, "unit": "", "calendar": "", "direction": "",
+    }
+
+
 def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
     """Expose temporal observations and the clauses that exclude them.
 
@@ -7083,8 +7127,14 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
     details: List[Dict[str, Any]] = []
     seen: set[tuple[str, str, int, int]] = set()
     syntax = _opaque_quoted_view(sentence)
+    comparisons = [
+        _deadline_comparison_detail(sentence, match) for match in _deadline_comparison_matches(sentence, syntax)
+    ]
+    comparison_spans = {tuple(item["span"]) for item in comparisons}
     for constraint_type, temporal_kind, pattern in _TEMPORAL_PATTERNS:
         for match in re.finditer(pattern, syntax, flags=re.IGNORECASE):
+            if any(start <= match.start() < end for start, end in comparison_spans):
+                continue  # A component of this deadline cannot supply a second prerequisite.
             value_start, value_end = match.span(1)
             value = sentence[value_start:value_end].strip().lower()
             raw_text = sentence[match.start():match.end()].strip()
@@ -7152,7 +7202,11 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                 }
             )
     # Do not expose a bare amount alongside an unresolved duration.
-    modifiers = unresolved_duration_details(sentence)
+    modifiers = [
+        item for item in unresolved_duration_details(sentence)
+        if not (item["temporal_kind"] == "unsupported_deadline_attachment"
+                and tuple(item["span"]) in comparison_spans)
+    ]
     if modifiers:
         # An "at least" submatch in "for at least" is also part of the
         # modified count. Keep independent date and anchor observations.
@@ -7200,7 +7254,7 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                 )
     kept: list[dict[str, Any]] = []
     excluded: List[Dict[str, Any]] = []
-    for item in details:
+    for item in (*comparisons, *details):
         span = item.get("span") or []
         if not isinstance(span, (list, tuple)) or len(span) != 2:
             kept.append(item)
@@ -7286,12 +7340,22 @@ def _extract_clause_details(
     citations = _numeric_citation_lists(sentence)
     seen: set[tuple[str, str, int, int]] = set()
     syntax = _opaque_quoted_view(sentence)
+    comparisons = (
+        [match.span() for match in _deadline_comparison_matches(sentence, syntax)]
+        if slot_type in {"condition", "exception"} else []
+    )
     class_spans = subject_exception_spans(sentence) if slot_type == "exception" else {}
     for clause_type, pattern in patterns:
         for match in re.finditer(pattern, syntax, flags=re.IGNORECASE):
             end = match.end(1)
             start = match.start(1)
             end, clause_end = _citation_clause_end(sentence, start, end, match.end(), citations)
+            for comparison_start, comparison_end in comparisons:
+                if start <= comparison_start < end < comparison_end and syntax[end:clause_end].strip() == ",":
+                    # The comma links the alternatives or their selector
+                    # inside this qualifier; it does not end the qualifier.
+                    end = clause_end = comparison_end
+                    break
             if match.start() in class_spans:
                 start, end, _ = class_spans[match.start()]
                 clause_end = end

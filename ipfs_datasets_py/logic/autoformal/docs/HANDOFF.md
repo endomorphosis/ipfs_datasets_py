@@ -1,5 +1,24 @@
 # Current handoff
 
+## Preserve both event-relative deadlines and their selector
+
+The deontic reader retains an explicit two-deadline “whichever is earlier”
+or “whichever is later” comparison. Each alternative keeps its own duration,
+calendar, event anchor, and source coordinates. The selector has its own
+source span. The comparison stays one temporal observation, including when
+a comma introduces the second duration or the selector. A comparison inside
+an exception or condition stays attached to that qualifier.
+
+The formula diagnostic retains the composite deadline as one predicate.
+Flat canonical projection and proof readiness still require a verified
+comparison of the absolute endpoints. The same restriction applies to
+source-withheld typed records, including earlier records with alternatives
+and no selector. A missing event anchor, a third arm, or an unresolved
+restriction stays in the review path.
+
+Local software tests cover authored source spans, parser and typed IR replay,
+and the existing compiler and decompiler boundaries.
+
 ### 2026-12-22 Source contrast replay and proof deadlines
 
 The source-contrast evaluator validates and scores the single frozen producer
