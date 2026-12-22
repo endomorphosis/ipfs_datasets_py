@@ -9,6 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+from datetime import date
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,9 @@ from ..legal_ir import canonical_contracts as contracts
 SCHEMA = "legal-explicit-calendar-lake/v1"
 PROFILE = "canonical-explicit-calendar/v1"
 REVIEWED_BUILD_SCHEMA = "legal-reviewed-paired-calendar-build/v1"
+REVIEWED_PROOF_BUILD_SCHEMA = "legal-reviewed-paired-calendar-proof-build/v1"
+_WITNESS_MODULE = "LegalCalendar.DeadlineWitness"
+_WITNESS_PATH = _WITNESS_MODULE.replace(".", "/") + ".lean"
 _COMPILED_PREFIX = ".lake/build/lib/lean/"
 _REVIEWED_MEMORY_MB = 2048
 MAX_ROWS = old.MAX_ROWS
@@ -204,10 +208,12 @@ def build_qualified_legal(rows, *, toolchain, lake_executable, timeout_seconds=6
     return QualifiedReceipt(_json(receipt))
 
 def _reviewed_build_inputs(paired_graph, calendar_preparation, occurrence_receipt, review_inputs,
-                           expected_assessment_sha256):
+                           expected_assessment_sha256, *, check_temporal_denotation=False):
     from . import legal_graph_review as review
     from . import legal_source_graph_proposals as proposals
 
+    if type(check_temporal_denotation) is not bool:
+        raise ValueError("exact temporal denotation selection required")
     graph = deepcopy(paired_graph)
     assessed = proposals.assess_paired_deadline_graph_reviews(
         graph, deepcopy(calendar_preparation), deepcopy(occurrence_receipt), **deepcopy(review_inputs))
@@ -236,12 +242,76 @@ def _reviewed_build_inputs(paired_graph, calendar_preparation, occurrence_receip
         "inputs_sha256": manifest["input_sha256"],
         "project_file_sha256": manifest["file_sha256"],
     }
-    return preparation, binding, assessed["authority"]
+    sources = {name: body.encode("utf-8") for name, body in preparation.files}
+    if check_temporal_denotation:
+        witness, theorems = _reviewed_deadline_witness(evidence)
+        sources[_WITNESS_PATH] = witness
+        binding["temporal_denotation"] = {"witness_source_sha256": _sha(witness), "theorems": theorems}
+    return sources, binding, assessed["authority"]
 
 
-def _compiled_paths(preparation):
-    return tuple(name.removesuffix(".lean") + ".olean" for name, _ in preparation.files
-                 if name.endswith(".lean"))
+def _reference_deadline_arm(arm, event, calendar):
+    """Recompute each reviewed endpoint without the calendar emitter's cutoff."""
+    start = date.fromisoformat(event["date"]).toordinal()
+    offset = arm["offset"]
+    if arm["unit"] == "calendar_days":
+        return f"{start} + {offset}", date.fromordinal(start + offset).toordinal()
+    first, last = (date.fromisoformat(calendar[key]).toordinal() for key in ("first_date", "last_date"))
+    if not first <= start <= last:
+        raise ValueError("reviewed event is outside the workday calendar")
+    if offset == 0:
+        return str(start), start
+    # Select from the explicit calendar by counting forward after the event.
+    # Keep only the deciding prefix in Lean, so later irrelevant dates cannot
+    # increase kernel reduction work for a short deadline.
+    days = []
+    for value in calendar["workdays"]:
+        day = date.fromisoformat(value).toordinal()
+        if day > start:
+            days.append(day)
+            if len(days) == offset:
+                prefix = f"([{', '.join(map(str, days))}] : List Nat)"
+                return f"(({prefix}.drop {offset - 1}).head?.getD 0)", day
+    raise ValueError("reviewed workday calendar cannot establish the selected cutoff")
+
+
+def _reviewed_deadline_witness(evidence):
+    entry = evidence["calendar_input"]
+    qualified = bridge.prepare_canonical_qualified(entry["candidate"], entry["interpretation"])
+    lines = ["import LegalCalendar.Candidate0000", f"namespace {_WITNESS_MODULE}"]
+    theorems = {}
+    for pair in evidence["pairs"]:
+        index = pair["formula_index"]
+        declaration = qualified["interpretation"]["formulas"][index]["temporal"]
+        first, second = [
+            _reference_deadline_arm(arm, binding["event_record"], declaration["workday_calendar"])
+            for arm, binding in zip(pair["alternatives"], pair["event_bindings"], strict=True)
+        ]
+        left, right = f"firstEndpoint_{index}", f"secondEndpoint_{index}"
+        selected = f"selectedEndpoint_{index}"
+        earlier = pair["selector"] == "earlier"
+        then, otherwise = (left, right) if earlier else (right, left)
+        lines.extend((f"def {left} : Nat := {first[0]}", f"def {right} : Nat := {second[0]}",
+                      f"def {selected} : Nat := if {left} ≤ {right} then {then} else {otherwise}"))
+        name = f"pairedDeadline_{index}"
+        reference = bridge._paired_deadline_reference(qualified, index, selected)
+        lines.extend((f"theorem {name} {{Entity Agent : Type}} (i : Interpretation Entity Agent) (t : Nat) :",
+            f"    LegalCalendar.Candidate0000.qualifiedLegalFormula_{index} i t ↔ ({reference}) t := by",
+            "  exact ⟨fun proof => proof, fun proof => proof⟩"))
+        theorem = f"{_WITNESS_MODULE}.{name}"
+        if theorem in theorems:
+            raise ValueError("multiple reviewed deadline proofs select the same formula")
+        lines.append("#print axioms " + theorem)
+        theorems[theorem] = {"scope_occurrence_id": pair["scope_occurrence_id"], "selector": pair["selector"],
+                            "arm_cutoff_ordinals": [first[1], second[1]]}
+    lines.append(f"end {_WITNESS_MODULE}")
+    if not theorems:
+        raise ValueError("at least one reviewed paired deadline theorem required")
+    return ("\n".join(lines) + "\n").encode("utf-8"), theorems
+
+
+def _compiled_paths(sources):
+    return tuple(name.removesuffix(".lean") + ".olean" for name in sources if name.endswith(".lean"))
 
 
 def _check_compiler_pins(executable, expected):
@@ -260,7 +330,7 @@ def _file_observations(files):
     return {name: {"sha256": _sha(raw), "bytes": len(raw)} for name, raw in sorted(files.items())}
 
 
-def _read_reviewed_build(directory, preparation):
+def _read_reviewed_build(directory, sources):
     """Read the exact retained project, compiled population and receipt together."""
     from . import legal_corpus_lake as corpus
 
@@ -268,7 +338,7 @@ def _read_reviewed_build(directory, preparation):
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         corpus._check_directories(directory, fd)
-        groups = {"project": set(dict(preparation.files)), "compiled": set(_compiled_paths(preparation)),
+        groups = {"project": set(sources), "compiled": set(_compiled_paths(sources)),
                   "receipt": {"build-receipt.json"}}
         directory_stat = corpus._stable_stat(os.fstat(fd))
         with os.scandir(fd) as entries:
@@ -291,7 +361,7 @@ def _read_reviewed_build(directory, preparation):
         os.close(fd)
 
 
-def _persist_reviewed_build(output, preparation, sources, compiled, receipt):
+def _persist_reviewed_build(output, sources, compiled, receipt):
     from . import legal_corpus_lake as corpus
     from . import legal_corpus_shared_lake as archive
     from ...optimizers.logic_theorem_optimizer import uscode_archive_resume as transport
@@ -306,7 +376,7 @@ def _persist_reviewed_build(output, preparation, sources, compiled, receipt):
         archive._write_compiled(staged / "project", sources)
         archive._write_compiled(staged / "compiled", compiled)
         archive._write_compiled(staged / "receipt", {"build-receipt.json": receipt})
-        if _read_reviewed_build(staged, preparation) != (sources, compiled, receipt):
+        if _read_reviewed_build(staged, sources) != (sources, compiled, receipt):
             raise ValueError("retained reviewed calendar archive differs from executed bytes")
         transport._fsync_directory(staged)
         corpus._check_directories(output.parent)
@@ -319,11 +389,12 @@ def _persist_reviewed_build(output, preparation, sources, compiled, receipt):
 
 def build_reviewed_paired_deadline_legal(paired_graph, calendar_preparation, occurrence_receipt, *,
         review_inputs, expected_assessment_sha256, lake_executable, expected_compiler_sha256,
-        parent_lease, output_directory, timeout_seconds=60, cancellation=None):
+        parent_lease, output_directory, timeout_seconds=60, cancellation=None, check_temporal_denotation=False):
     """Replay the selected review and compile its exact calendar under a borrowed lease.
 
-    The retained archive reports scoped compilation. The supplied trust snapshot
-    and successful native execution confer no legal or proof authority.
+    Temporal denotation mode preserves the reviewed project and checks a named
+    theorem about each independently reconstructed paired witness. The
+    supplied trust snapshot and native observations confer no legal authority.
     """
     from . import legal_corpus_lake as corpus
     from .legal_native_ast_preservation_native import _observed_process_scope
@@ -332,8 +403,9 @@ def build_reviewed_paired_deadline_legal(paired_graph, calendar_preparation, occ
 
     if type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 60:
         raise ValueError("timeout_seconds must be in (0, 60]")
-    preparation, binding, authority = _reviewed_build_inputs(
-        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256)
+    sources, binding, authority = _reviewed_build_inputs(
+        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256,
+        check_temporal_denotation=check_temporal_denotation)
     output = corpus._path(output_directory)
     corpus._check_directories(output.parent)
     if os.path.lexists(output):
@@ -342,9 +414,9 @@ def build_reviewed_paired_deadline_legal(paired_graph, calendar_preparation, occ
     compiler_pins = deepcopy(expected_compiler_sha256)
     binaries = _check_compiler_pins(executable, compiler_pins)
     toolchain = binding["toolchain"]
-    sources = {name: source.encode("utf-8") for name, source in preparation.files}
-    outputs = {path: _COMPILED_PREFIX + path for path in _compiled_paths(preparation)}
-    command = (str(executable), "--offline", "--no-cache", "build", "legal")
+    outputs = {path: _COMPILED_PREFIX + path for path in _compiled_paths(sources)}
+    targets = ("legal", "+" + _WITNESS_MODULE) if check_temporal_denotation else ("legal",)
+    command = (str(executable), "--offline", "--no-cache", "build", *targets)
     request = process.ToolRunRequest(
         argv=command, input_files=sources, output_paths=(*sources, *outputs.values()),
         environment={"ELAN_TOOLCHAIN": toolchain, "LEAN_NUM_THREADS": "1"},
@@ -373,8 +445,9 @@ def build_reviewed_paired_deadline_legal(paired_graph, calendar_preparation, occ
     clean = (_observed_process_scope(lifecycle, result.pid, process)
              and lifecycle.cleanup_confirmed and result.workspace_cleaned)
     fresh = _reviewed_build_inputs(
-        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256)
-    if fresh != (preparation, binding, authority):
+        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256,
+        check_temporal_denotation=check_temporal_denotation)
+    if fresh != (sources, binding, authority):
         raise ValueError("reviewed compiler input changed during execution")
     _check_compiler_pins(executable, compiler_pins)
     diagnostics = _lean_error_diagnostics(result.stdout, result.stderr)
@@ -389,15 +462,21 @@ def build_reviewed_paired_deadline_legal(paired_graph, calendar_preparation, occ
         "native_child_lease_id": child_lease.lease_id, "validation_parent_lease_id": parent_lease.lease_id,
         "native_lifecycle": lifecycle.to_dict() if lifecycle is not None else None,
     }
+    if check_temporal_denotation:
+        named, errors, verified = corpus._empty_axiom_observations(
+            result.stdout, result.stderr, binding["temporal_denotation"]["theorems"])
+        passed = passed and verified
+        observation.update(schema=REVIEWED_PROOF_BUILD_SCHEMA, build_passed=passed,
+                           temporal_denotation_checked=passed, theorem_axioms=named, axiom_observation_errors=errors)
     receipt = QualifiedReceipt(_json(observation))
     if passed:
-        _persist_reviewed_build(
-            output, preparation, sources, compiled, (receipt.receipt_json + "\n").encode("utf-8"))
+        _persist_reviewed_build(output, sources, compiled, (receipt.receipt_json + "\n").encode("utf-8"))
     return receipt
 
 
 def load_reviewed_paired_deadline_build(output_directory, paired_graph, calendar_preparation,
-        occurrence_receipt, *, review_inputs, expected_assessment_sha256, expected_receipt_sha256):
+        occurrence_receipt, *, review_inputs, expected_assessment_sha256, expected_receipt_sha256,
+        check_temporal_denotation=False):
     """Verify retained bytes and replay the independently pinned historical assessment.
 
     The original time and trust snapshot must be selected for exact replay.
@@ -405,19 +484,26 @@ def load_reviewed_paired_deadline_build(output_directory, paired_graph, calendar
     """
     from . import legal_corpus_lake as corpus
 
-    preparation, binding, authority = _reviewed_build_inputs(
-        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256)
-    project, compiled, raw = _read_reviewed_build(corpus._path(output_directory), preparation)
+    sources, binding, authority = _reviewed_build_inputs(
+        paired_graph, calendar_preparation, occurrence_receipt, review_inputs, expected_assessment_sha256,
+        check_temporal_denotation=check_temporal_denotation)
+    project, compiled, raw = _read_reviewed_build(corpus._path(output_directory), sources)
     if _sha(raw) != expected_receipt_sha256:
         raise ValueError("retained reviewed calendar receipt bytes differ from the independent pin")
     receipt = json.loads(raw)
-    if (receipt["schema"] != REVIEWED_BUILD_SCHEMA or receipt["build_passed"] is not True
+    schema = REVIEWED_PROOF_BUILD_SCHEMA if check_temporal_denotation else REVIEWED_BUILD_SCHEMA
+    if (receipt["schema"] != schema or receipt["build_passed"] is not True
             or receipt["binding"] != binding or receipt["authority"] != authority):
         raise ValueError("retained calendar build does not match the selected reviewed input")
-    if project != {name: source.encode("utf-8") for name, source in preparation.files}:
+    if project != sources:
         raise ValueError("retained project files differ from the reviewed compiler input")
     if not all(compiled.values()) or _file_observations(compiled) != receipt["compiled_files"]:
         raise ValueError("retained compiled files differ from the selected receipt")
+    if check_temporal_denotation:
+        named, _, verified = corpus._empty_axiom_observations(
+            receipt["stdout"], receipt["stderr"], binding["temporal_denotation"]["theorems"])
+        if not verified or named != receipt["theorem_axioms"] or receipt["temporal_denotation_checked"] is not True:
+            raise ValueError("retained calendar theorem reports differ from the selected receipt")
     return QualifiedReceipt(_json(receipt))
 
 
