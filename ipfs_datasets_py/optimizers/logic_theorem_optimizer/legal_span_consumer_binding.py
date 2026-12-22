@@ -199,8 +199,8 @@ def _reviewed_split_source_version(document_id):
     return canonical
 
 
-def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
-    """Bind explicit source versions without inferring coordinates from a span label."""
+def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, versions_by_source_id):
+    """Bind version CIDs and structured ranges on known signed source IDs."""
     identity = example.source_span_identity
     if identity is None:
         version, separator, suffix = example.source_span_key.partition(":")
@@ -209,6 +209,11 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions):
     canonical = version if version in admitted_versions else _reviewed_split_source_version(version)
     if identity is not None:
         interval = identity.interval
+        if canonical is None and interval is not None:
+            versions = versions_by_source_id.get(version)
+            if versions is not None:
+                # A source ID can identify several versions of the extracted view.
+                return len(versions) == 1 and occurrence[0] in versions and interval[1:] == occurrence[1:]
     else:
         if canonical in admitted_versions:
             # An alternate spelling of a known source version has the same
@@ -702,11 +707,13 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
     units = {unit["unit_id"]: unit for unit in report["units"]}
     # Both admission profiles replay the signed declaration and source
     # occurrence before the split manifest can authorize these rows.
-    occurrences = {}
+    occurrences, versions_by_source_id = {}, {}
     for unit in admission_copy["preparation"]["declaration"]["units"]:
         occurrence = unit["occurrence"]
-        occurrences[unit["unit_id"]] = (unit["source_version"]["record_cid"],
-                                       occurrence["start_char"], occurrence["end_char"])
+        source = unit["source_version"]
+        version = source["record_cid"]
+        occurrences[unit["unit_id"]] = (version, occurrence["start_char"], occurrence["end_char"])
+        versions_by_source_id.setdefault(source["source_id"], set()).add(version)
     admitted_versions = {occurrence[0] for occurrence in occurrences.values()}
     records, identifiers, unit_ids = [], set(), set()
     for index, (row, exposure_row) in enumerate(zip(rows_copy, exposure)):
@@ -740,7 +747,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
         if example is not None:
             _check_split_example_source(example, row["source_text"], manifest.metadata, reviewed=True)
             _require(_matches_reviewed_split_occurrence(
-                example, occurrences[row["unit_id"]], admitted_versions),
+                example, occurrences[row["unit_id"]], admitted_versions, versions_by_source_id),
                 "split source coordinates differ from reviewed occurrence")
         blockers = []
         required_exposure = REVIEWED_HELDOUT_EXPOSURE if heldout else _REQUIRED_EXPOSURE[operation]
@@ -769,7 +776,7 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
             for example in linked:
                 _check_split_example_source(example, source_text, manifest.metadata, reviewed=True)
             if not any(_matches_reviewed_split_occurrence(
-                    example, occurrences[unit_id], admitted_versions) for example in linked):
+                    example, occurrences[unit_id], admitted_versions, versions_by_source_id) for example in linked):
                 global_blockers.append({"reason": "reviewed_component_source_coordinates_differ_from_split_manifest",
                                         "unit_id": unit_id})
             split_items.append({"sample_ids": [example.sample_id for example in linked]})

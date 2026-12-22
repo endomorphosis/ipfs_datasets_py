@@ -1977,8 +1977,89 @@ def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, sou
         assert calls == []
 
 
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
+@pytest.mark.parametrize("selection", (
+    "exact", "shifted", "other_source_id", "opaque_group", "shared_source_id", "shared_exact_version",
+))
+def test_signed_v3_structured_source_id_binds_reviewed_split_occurrence(operation, selection):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source
+
+    helper, admission, current, rows, options = reviewed_public_mixed_consumer_case(operation=operation)
+    unit = current["declaration"]["units"][-1]
+    source_id = unit["source_version"]["source_id"]
+    other = current["declaration"]["units"][0]
+    if selection in ("shared_source_id", "shared_exact_version"):
+        # A source ID may describe more than one independently signed view.
+        # Keep the other unit's provision, revision and original bytes.
+        version = other["source_version"]
+        occurrence = other["occurrence"]
+        assert version["record_cid"] != unit["source_version"]["record_cid"]
+        assert version["source_id"] != source_id
+        raw_pin, view_pin = version["raw_artifact"]["sha256"], version["extracted_view"]["sha256"]
+        source = current["source_inputs"][other["unit_id"]]
+        other["source_version"] = corpus_source.build_source_version(
+            source_id=source_id, release_id=version["release_id"], edition=version["edition"],
+            provision_id=version["provision_id"], **source,
+            expected_raw_sha256=raw_pin, expected_extracted_sha256=view_pin,
+            extraction_profile=version["extracted_view"]["extraction_profile"],
+            normalization_profile=version["extracted_view"]["normalization_profile"],
+            media_type=version["raw_artifact"]["media_type"],
+        )
+        other["occurrence"] = corpus_source.build_source_occurrence(
+            other["source_version"], extracted_text=source["extracted_text"],
+            expected_raw_sha256=raw_pin, expected_extracted_sha256=view_pin,
+            **{key: occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")},
+        )
+        assert other["source_version"]["record_cid"] != unit["source_version"]["record_cid"]
+        current["preparation"] = helper.prepare(admission, current)
+        helper.refresh_signed_reviews(current, admission)
+        _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=operation, current=current)
+
+    occurrence = unit["occurrence"]
+    start, end = occurrence["start_char"], occurrence["end_char"]
+    if selection == "other_source_id":
+        source_id = other["source_version"]["source_id"]
+    elif selection == "opaque_group":
+        source_id = "fixture:independent-group"
+    elif selection == "shared_exact_version":
+        source_id = unit["source_version"]["record_cid"]
+    if selection in ("shifted", "opaque_group"):
+        start, end = start + 1, end + 1
+    identity = splits.LegalIRSourceSpanIdentity(source_id, start, end)
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    offered = replace(original, examples=tuple(
+        replace(example, source_span_key=identity.legacy_key, source_span_identity=identity)
+        if example.sample_id == rows[-1]["id"] else example for example in original.examples
+    ))
+    assert offered.guard_result().passed
+    manifest = offered.to_dict()
+    options.update(split_manifest=manifest, expected_split_manifest_sha256=digest(manifest))
+    calls = []
+
+    def consume():
+        binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, **options)
+        receipt = binding.receipt()
+        assert receipt["status"] == "ready"
+        assert receipt["rows"][-1]["occurrence_cid"] == occurrence["record_cid"]
+        assert receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        owner.consume_reviewed_source_span_binding_v3(
+            binding, rows, **reviewed_validation_inputs(options), consumer=calls.append)
+
+    if selection in ("shifted", "other_source_id", "shared_source_id"):
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="split source coordinates differ"):
+            consume()
+        assert calls == []
+    else:
+        consume()
+        assert calls == [rows]
+
+
 @pytest.mark.parametrize("offset", (0, 1))
-def test_current_signed_v3_training_requires_the_enrolled_dependency_occurrence(current_mixed_source_handoff, offset):
+@pytest.mark.parametrize("source_form", ("legacy_version", "structured_source_id"))
+def test_current_signed_v3_training_requires_the_enrolled_dependency_occurrence(
+        current_mixed_source_handoff, offset, source_form):
     from dataclasses import replace
 
     current, handoff = current_mixed_source_handoff
@@ -1987,10 +2068,16 @@ def test_current_signed_v3_training_requires_the_enrolled_dependency_occurrence(
     omitted = next(row for row in rows if row["unit_id"] == definition["unit_id"])
     occurrence = definition["occurrence"]
     start, end = occurrence["start_char"] + offset, occurrence["end_char"] + offset
-    key = f"{definition['source_version']['record_cid']}:{start}:{end}"
+    version = definition["source_version"]
+    identity = splits.LegalIRSourceSpanIdentity(
+        version["source_id"] if source_form == "structured_source_id" else version["record_cid"],
+        start, end,
+    )
     original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
     enrolled = replace(original, examples=tuple(
-        replace(example, source_span_key=key) if example.sample_id == omitted["id"] else example
+        replace(example, source_span_key=identity.legacy_key,
+                source_span_identity=identity if source_form == "structured_source_id" else None)
+        if example.sample_id == omitted["id"] else example
         for example in original.examples))
     assert enrolled.guard_result().passed
     manifest = enrolled.to_dict()

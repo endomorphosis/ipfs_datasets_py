@@ -1,5 +1,28 @@
 # Current handoff
 
+### LIR-02 signed source IDs in reviewed split coordinates
+
+A structured split range that names a signed source ID now has to match the
+reviewed source version and its exact half-open interval. When several signed
+versions share an ID, the split must supply the version CID. Training also
+checks governing sources omitted from the selected batch. Unrelated opaque
+grouping keys retain their existing role.
+
+The original code accepted seven wrong-coordinate controls. The repair passed
+16 focused and 29 compatibility cases locally, covering training, held-out
+evaluation, and the governing dependency check. The complete local
+qualification digest is
+`421f534733181174e27307e7104ed30e8e0defe0ec4d7bbfe1cb5ba4b9e5dab7`.
+
+A second local run checked 63 official-source CLI cases across returns,
+adjudication, application, revision history and source binding. It recorded
+74 invocations of the existing CLI and matched all 97 observed source files
+to the published tree. The qualification receipt is
+`29ef9e2fa235fe32c5a30af1ff4f45c0c17f6bd48c53b827d38a62ccb0ada848`.
+
+The checks use authored review fixtures. The Title 10 pilot is still
+awaiting independently signed statutory review and edition decisions.
+
 ## LIR-20 held-out targets in regrouped Boolean formulas
 
 The rich-context guard now refuses complete held-out typed formulas carried
