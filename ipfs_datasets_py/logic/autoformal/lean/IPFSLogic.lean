@@ -235,3 +235,12 @@ import IPFSLogic.USCode.AllocationWeights
 import IPFSLogic.USCode.AllocationAlphabet
 import IPFSLogic.Assignment
 import IPFSLogic.AssignmentAudit
+import IPFSLogic.USCode.LegislativeFrame
+import IPFSLogic.USCode.LegislativeStack
+import IPFSLogic.USCode.LegislativeAttachment
+import IPFSLogic.USCode.LegislativeGuard
+import IPFSLogic.USCode.LegislativeBlock
+import IPFSLogic.USCode.LegislativeChoices
+import IPFSLogic.USCode.WordActionWeights
+import IPFSLogic.USCode.WordActionDecision
+import IPFSLogic.USCode.WordActionProgram

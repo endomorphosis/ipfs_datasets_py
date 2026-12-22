@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Trace a condition across interrupted text](docs/guides/uscode_source_coordinates.md#trace-a-condition-across-interrupted-text). IPFSLogic 0.21 records possible attachments across intervening references and checks a reversible word edit against the existing GPU files. Both readers run offline.
+
 [Check each reading before scoring it](docs/guides/uscode_source_coordinates.md#check-each-reading-before-scoring-it). IPFSLogic 0.20 checks which clause uses a negative, preserves unresolved alternatives and audits finite assignment costs.
 
 [Keep a deadline attached to the right clause](docs/guides/uscode_source_coordinates.md#keep-a-deadline-attached-to-the-right-clause). IPFSLogic 0.19 retains nested clause markers and makes the choice of temporal scope explicit.

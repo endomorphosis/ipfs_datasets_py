@@ -1,5 +1,11 @@
 # Current handoff
 
+### Check each attachment before giving a model credit
+
+[Trace a condition across interrupted text](guides/uscode_source_coordinates.md#trace-a-condition-across-interrupted-text) compares a complete XML element register to the possible locations of a condition. Use the edition, member and ordered byte intervals as a unit. Keep the entire choice set, including an explicit unresolved outcome. Selecting one location still leaves its force, timing and scope to be checked.
+
+The same guide replays the CT1 word edit against 36 saved GPU files. The native program checks the word table independently of the trained scores. Keep the learned and programmed results separate. Repeating a byte comparison gives no new training example. When the source split changes, check the producer dependencies and retain the historical hashes with all earlier results.
+
 ## Kernel-checked paired deadline denotation
 
 Call `build_reviewed_paired_deadline_legal` with

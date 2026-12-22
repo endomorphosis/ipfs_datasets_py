@@ -1,5 +1,37 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Trace a condition across interrupted text
+
+Suppose the words “if the record is complete” precede a list, and “unless a notice was served” follows it. Attaching each to the nearest words can change which arms are subject to an exception. First recover the ordered source intervals. Then compare all structurally possible placements. Finally record the intended reading and the assumptions it needs.
+
+IPFSLogic 0.21 keeps those decisions separate. `LegislativeFrame` and `LegislativeStack` give a decoded text slot its ancestry, topic, division, owning element and inherited cautions. A quoted term, heading, note or intervening reference can interrupt eligible text. `LegislativeBlock.all_pairs` justifies the ordering check using the two extremal endpoints under its membership assumptions. The individual runs and gaps remain explicit. `LegislativeAttachment` checks location and edition. `LegislativeChoices` records even the option of abstaining. `LegislativeGuard` distinguishes a prerequisite from a sufficient condition and a condition evaluated in a given history from a condition inside the modal operator. See `Tests/GuardPlacement.lean` for finite counterexamples.
+
+### Reproduce a multiple-choice location
+
+Use the [House XML](https://uscode.house.gov/download.html) release labeled `Online@119-162not155` with ZIP SHA-256 `8f51ac316a793c2a532ade2bbd9895cbe85e3fee2c53154c0000cac516ffa91a`. Each ordinal requires both this edition and its source filename. Do not substitute these locations for coordinates in [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). That separate GraphRAG release retains the cue-reading comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+
+The [address archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/3de70af7faf5cb9836019cfb8afe7013890001e1/experiments/20261222-ipfs-uscode-house-text-frames-v1) records 10,198,409 text slots across 58 files. The [attachment archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/20e5486165fb65a913e5da7d59cdadd0d1a8d1eb/experiments/20261222-ipfs-uscode-house-attachment-choices-v1) retains 538,608 possible pairs from 544,501 attempts. Of 553,838 content blocks, 185,772 lack a passing boundary, 235,834 have one, and 132,232 have multiple. These are counts of possible textual attachments. They give no fraction of the law proved or interpreted correctly.
+
+In a materialized copy of the attachment archive, verify the reader hash first. Run the following offline using Python 3.12.
+
+```sh
+printf '%s  %s\n' 396c18b8bb4b5ffc432f50d358b2a1fd9ca36347abeabbf90ee732bf1fcaa614 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt 7a4a2b1f4c139636ac23afd4f6fdf4d2fba8778aa8c01b200d7997e6ca7094dc --content usc42.xml 15518
+```
+
+The decoded content occupies UTF-8 bytes [490240, 490462). An opening appears at [490158, 490234) and a continuation at [490552, 491033). Use both candidates. Filling either gap would silently add new text to the proposed rule.
+
+### Verify a decoder edit without loading a model
+
+The [Lean word edit archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/8bbba1d5aea1dedcfe6cd0f9634b8c5ce4e5f950/experiments/20261222-ipfs-uscode-word-action-certificate-v1) contains the driver, input vocabulary, emitted table, signed weight proofs and an offline reader. In that directory, give the reader the materialized [V46 model directory](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/90222c26d7c1f3ae4305affb1c3daec08198ac67/experiments/20261222-ipfs-uscode-unrestricted-word-actions-gb10-v46) to compare actual checkpoint bytes.
+
+```sh
+printf '%s  %s\n' 070de87460eeefda86495e3af70a664981b355ae47c0aae8ec7772b5b300f61f verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt 26a26deab2df7b6507f8f916715fa8e010a25cee01b32300d0f2e81d30998b74 "$V46_DIRECTORY"
+```
+
+Each row recognizes a specific spelling and its final boundary. In the signed score representation, each byte adds four points to a valid word. A single differing active bit costs 96 points. Under the width and validity assumptions the longest matching spelling wins, even with the stated residual bound. In `Tests/WordActions.lean`, “may not” outranks “may” while “maybe” lacks the boundary after “may”. `WordActionProgram` also derives inverse rows from role and spelling attributes. The comparison covers 43,747 values and one switch in each file. Eighteen saved variants contain the edit and eighteen controls have zero buffers. No claim about floating-point execution or the meaning of a legal provision follows from this check.
+
 ## Check each reading before scoring it
 
 In the fictional passage “A shall not later than 18 months after B pay.” a word scan finds “shall not” starting at byte 2. A time scan independently finds “not later than 18 months after” starting at byte 8. If both readings negate the act, a deadline can turn into a prohibition even when the two scans preserve all the English bytes.

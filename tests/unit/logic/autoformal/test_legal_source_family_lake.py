@@ -4372,7 +4372,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5634 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5863 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4775,7 +4775,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5634
+    assert len(verified) == len(set(verified)) >= 5863
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5965,6 +5965,65 @@ def test_lean_logic_library_audits_complete_allocations_and_assignments():
         "InspectAllocationCredit": "USCode.AllocationCredit",
         "InspectAllocationWeights": "USCode.AllocationAlphabet",
         "SolveAssignments": "AssignmentAudit",
+    }.items():
+        tool = (root / "Tools" / (name + ".lean")).read_text(encoding="utf-8")
+        assert f"import IPFSLogic.{client}" in tool.splitlines()
+        assert tool.count("def main ") == 1
+
+
+def test_lean_logic_library_binds_text_positions_and_word_programs():
+    """Check that the library exports the published address, scope and parameter interfaces."""
+    import re
+    import tomllib
+
+    root = Path(gate.__file__).parent / "lean"
+    data = gate.lean_logic_sources()
+    imports = data["IPFSLogic.lean"].splitlines()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 21, 0)
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    assert len(audit) == len(set(audit))
+    clients = {
+        "USCode.LegislativeFrame": {"status_exact", "inherits", "cannot_clear", "child_boundary"},
+        "USCode.LegislativeStack": {"no_escape", "restores", "consecutive", "mark_reflects"},
+        "USCode.LegislativeAttachment": {"same_topic", "cannot_cross", "cannot_borrow", "disjoint"},
+        "USCode.LegislativeGuard": {"effect_exact", "at_each_position", "cannot_erase_norm", "defeat"},
+        "USCode.LegislativeBlock": {"fits_iff", "all_pairs", "reject_one", "all_nonoverlap"},
+        "USCode.LegislativeChoices": {"abstain", "exact_code", "return_fields", "as_law"},
+        "USCode.WordActionWeights": {"balance", "dot", "wrong", "invert", "clipped"},
+        "USCode.WordActionDecision": {"select", "leave_literal", "inverse_token", "protected_choice"},
+        "USCode.WordActionProgram": {"dimensions", "inverse_width", "middle", "code_difference"},
+    }
+    inspected = set()
+    for suffix, expected in clients.items():
+        ns = f"IPFSLogic.{suffix}"
+        path = ns.replace(".", "/") + ".lean"
+        assert imports.count(f"import {ns}") == 1
+        src = data[path]
+        assert (root / path).read_bytes() == src.encode()
+        thms = set(re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE))
+        values = set(re.findall(r"^(?:def|abbrev|structure|inductive) ([\w.]+)", src, re.MULTILINE))
+        assert expected <= thms and values and not thms.intersection(values)
+        inspected.update(f"{ns}.{name}" for name in thms | values)
+    assert len(inspected) >= 204 and inspected <= set(audit)
+
+    for name, cases in {
+        "Legislative": {"wrong_edition", "clipped", "wrong_sibling", "quotation_has_no_arm"},
+        "GuardPlacement": {"necessary_only", "sufficient_only", "no_implicit_exception", "ban_omission"},
+        "LegislativeBlocks": {"cannot_relabel", "missing", "tests_every_pair", "across_family"},
+        "WordActions": {"outside_bound", "no_flip", "one_inverse_bit", "boundary", "prefer_long"},
+    }.items():
+        source = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        declarations = re.findall(r"^theorem ([\w.]+)", source, re.MULTILINE)
+        queries = re.findall(r"^#print axioms ([\w.]+)$", source, re.MULTILINE)
+        assert cases <= set(declarations)
+        assert len(queries) == len(set(queries)) == len(declarations)
+        assert [key.rsplit(".", 1)[-1] for key in queries] == declarations
+
+    for name, client in {
+        "InspectLegislative": "USCode.LegislativeStack",
+        "InspectLegislativeLinks": "USCode.LegislativeChoices",
+        "InspectWordProgram": "USCode.WordActionProgram",
     }.items():
         tool = (root / "Tools" / (name + ".lean")).read_text(encoding="utf-8")
         assert f"import IPFSLogic.{client}" in tool.splitlines()
