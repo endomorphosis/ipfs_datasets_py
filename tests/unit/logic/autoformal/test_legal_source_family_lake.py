@@ -5399,6 +5399,37 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
 
 
+def test_lean_logic_tracks_the_printed_label_in_the_covered_class():
+    files = gate.lean_logic_sources()
+    surface = files["IPFSLogic/USCode/Surface.lean"]
+    owner = files["IPFSLogic/USCode/ConditionNames.lean"]
+    assert "scalarBytes (s.take a.byteStart) = true" in surface
+    assert "a = atBytes a.tag (s.take a.byteStart) a.label" in surface
+    assert "ordered s a.byteEnd as" in surface
+    assert "Script.atBytes .sup (lead c) (glyph c)" in owner
+    assert "c.stem.actor = headText c ++ [32] ++ glyph c" in owner
+    assert "render c = s ∧ span c = boundary ∧ site c = mark" in owner
+    queries = files["Tests/Axioms.lean"].splitlines()
+    for symbol in ("split_exact", "endpoints", "disjoint", "checked"):
+        assert queries.count(f"#print axioms IPFSLogic.USCode.Surface.Script.{symbol}") == 1
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Subject.Raised"
+    for symbol in ("coordinates", "exact_term", "all_meanings", "disjoint", "deletion_changes_truth"):
+        assert queries.count(f"#print axioms {scope}.{symbol}") == 1
+
+
+def test_lean_logic_separates_script_observations_from_raised_proposals():
+    root = Path(gate.__file__).parent / "lean"
+    reader = (root / "Tools" / "InspectModal.lean").read_text(encoding="utf-8")
+    assert "guard (Script.valid (w body) sites)" in reader
+    assert "guard (scriptField a == w field)" in reader
+    assert "Names.Family.Subject.Raised.target (w original) (w subject) site" in reader
+    assert "Names.Family.Subject.Raised.check (w original) (w subject) site (w candidate)" in reader
+    assert "Names.Family.Subject.Raised.inverse s" in reader
+    exercise = (root / "Tests" / "Modal.lean").read_text(encoding="utf-8")
+    assert "assumingSuperscript arg >>= recover" in exercise
+    assert "#print axioms IPFSLogic.Tests.PrintedSubjects.recoverMarked" in exercise
+
+
 def test_lean_logic_keeps_negative_subject_hypotheses_explicit():
     files = gate.lean_logic_sources()
     owner = files["IPFSLogic/USCode/ConditionNames.lean"]

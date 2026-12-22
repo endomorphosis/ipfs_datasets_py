@@ -83,9 +83,41 @@ def _head_text(el):
     return " ".join("".join(visit(el)).split())
 
 
-def _parts(el, inventory):
+def _script_spans(fragments, sites, text):
+    """Place leaf markup in the folded display, including blank anchors.
+
+    Fold between fragments before placing their first character, so a
+    space at either edge is attributed to neither adjacent label. A blank
+    script stays at the end of the preceding text. An ordinal keeps two
+    empty labels or identical adjacent strings distinct.
+    """
+    if not sites:
+        return []
+    spans, char, byte, pending = [], 0, 0, False
+    for i, part in enumerate(fragments):
+        word = " ".join(part.split())
+        if word and char and (pending or part[0].isspace()):
+            require(text[char:char+1] == " ", "lost script separator")
+            char += 1
+            byte += 1
+        require(text.startswith(word, char), "script projection changed")
+        hi, stop = char + len(word), byte + len(word.encode())
+        if i in sites:
+            tag, ns, line = sites[i]
+            spans.append({"ordinal": len(spans), "tag": tag, "namespace": ns, "line": line,
+                          "label": word, "char": [char, hi], "utf8": [byte, stop]})
+        if part:
+            pending = part[-1].isspace()
+        char, byte = hi, stop
+    require(char == len(text) and byte == len(text.encode()) and len(spans) == len(sites),
+            "incomplete script projection")
+    return spans
+
+
+def _parts(el, inventory, *, scripts=None):
     """Assign each non-editorial mixed-content text event exactly once."""
     fragments, links, flags = [], [], set()
+    sites = {} if scripts is not None else None
     kind, role = _tag(el), el.get("role")
 
     def flush():
@@ -104,6 +136,9 @@ def _parts(el, inventory):
                     flags.add("markup_offsets_unresolved")
                     offset = end = None
                 annotations.append([tag, target, label, offset, end])
+            if sites is not None:
+                scripts.append(_script_spans(fragments, sites, text))
+                sites.clear()
             yield kind, role, text, annotations, sorted(flags)
         fragments.clear()
         links.clear()
@@ -134,6 +169,11 @@ def _parts(el, inventory):
                 if tag in ("ref", "date", "a"):
                     links.append([tag, child.get("href") or child.get("date") or "",
                                   _head_text(child), len(fragments)])
+                if sites is not None and tag in ("sup", "sub"):
+                    require(child.tag in (NS + tag, _TABLE_NS + tag) and not len(child),
+                            "unsupported script markup")
+                    sites[len(fragments)] = (tag, "uslm" if child.tag == NS + tag else "xhtml",
+                                             child.sourceline)
                 if tag in ("table", "img", "sub", "sup"):
                     flags.add(tag)
                 if tag in ("td", "th", "tr", "br", "p", "table"):
@@ -175,7 +215,7 @@ def _member_body(raw, *, member, release):
     return doc.find(NS+kind)
 
 
-def _member_rows(body, inventory):
+def _member_rows(body, inventory, *, scripts=None):
     from lxml import etree
 
     node_id = block_id = char = byte = 0
@@ -219,7 +259,10 @@ def _member_rows(body, inventory):
             elif name in _BODY:
                 require(child.tag == NS+name, "foreign body element")
                 inventory["container:" + name] += 1
-                pieces = list(_parts(child, inventory))
+                spans = [] if scripts is not None else None
+                pieces = list(_parts(child, inventory, scripts=spans))
+                if spans is not None:
+                    require(len(spans) == len(pieces), "script piece alignment")
                 if not pieces:
                     inventory["empty_containers"] += 1
                     pieces.append((name, child.get("role"), "", [], ["empty"]))
@@ -236,6 +279,10 @@ def _member_rows(body, inventory):
                     inventory["cue"] += int(is_formal_logic(text))
                     inventory.update("inline:" + ref[0] for ref in links)
                     inventory.update("flag:" + flag for flag in flags)
+                    if spans and spans[piece]:
+                        scripts.append(dict(block=block_id, node=node, owner=owner,
+                                            origin_char=char, origin_utf8=byte, sha256=sha(encoded),
+                                            ordinal=ordinal, piece=piece, sites=spans[piece]))
                     yield {"block": block_id, "node": node, "owner": owner, "part": part,
                            "container": name, "role": role, "ordinal": ordinal, "piece": piece,
                            "line": child.sourceline, "status_in_path": blocked,
@@ -361,6 +408,41 @@ def contexts(out: Path, entry: dict):
         byte += len(encoded) + 1
         yield Context(entry["member"], row, tuple(path))
     require(block == entry["counts"].get("blocks", 0), "incomplete body inventory")
+
+
+def script_coordinates(out: Path, xml: bytes, *, member: str, manifest_sha256: str) -> dict:
+    """Reopen one pinned member and locate visible superscripts and subscripts.
+
+    Offsets are half-open and relative to the displayed body block. The
+    block origin converts each pair to member coordinates. Explicit
+    footnote references still use their own existing zero-width anchors.
+    No label is classified as a note, quantity or cross-reference.
+    """
+    manifest = open_inventory(out, manifest_sha256=manifest_sha256)
+    require(member in member_names(), "foreign script member")
+    entry = next(m for m in manifest["members"] if m["member"] == member)
+    require(type(xml) is bytes and len(xml) == entry["xml_bytes"] <= MAX_MEMBER
+            and sha(xml) == entry["xml_sha256"], "script XML mismatch")
+    body = _member_body(xml, member=member, release=manifest["release"])
+    counts, found = Counter(), []
+    digest, view = hashlib.sha256(), hashlib.sha256()
+    # Verify the complete original v2 projection as well as the XML.
+    # No partial output escapes if a later piece or the saved file differs.
+    with (out / (member + ".jsonl")).open("rb") as f:
+        for row in _member_rows(body, counts, scripts=found):
+            raw = wire(row)
+            require(len(raw) <= MAX_ROW and f.read(len(raw)) == raw, "script row mismatch")
+            digest.update(raw)
+            if "block" in row:
+                view.update(row["text"].encode() + b"\n")
+        require(not f.read(1), "extra script row")
+    require(digest.hexdigest() == entry["rows_sha256"] and view.hexdigest() == entry["view_sha256"]
+            and wire(counts) == wire(entry["counts"]), "script member replay mismatch")
+    return dict(schema="uslm-inline-scripts/v1", manifest_sha256=manifest_sha256,
+                archive_sha256=manifest["archive_sha256"], release=manifest["release"],
+                member=member, xml_sha256=entry["xml_sha256"], rows_sha256=digest.hexdigest(),
+                view_sha256=view.hexdigest(), normalization=manifest["normalization"],
+                blocks=found, **_AUTHORITY)
 
 
 def verify_inventory(archive: Path, out: Path, *, archive_sha256: str,

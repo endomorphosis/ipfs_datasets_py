@@ -161,6 +161,7 @@ def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-ori
               "condition-grade","condition-prices","condition-trials",
               "condition-cycle-prices","condition-cycle-trials",
               "family-subject","family-subject-check","family-subject-inverse",
+              "script-layer","family-raised","family-raised-check","family-raised-inverse",
               "family-slots","family-expand","family-term","family-inverse","family-check","family-select","family-prices","family-kernel-prices",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
@@ -293,6 +294,49 @@ private def selectFamily (line : String) : IO Text := do
   let index := Names.Family.Ranking.select (w original) (w input) items
   pure (w ((index.map toString).getD "open/condition"))
 
+private def scriptTag : Script.Tag → String
+  | .sup => "uslm.sup"
+  | .sub => "uslm.sub"
+  | .htmlSup => "xhtml.sup"
+  | .htmlSub => "xhtml.sub"
+
+private def scriptField (a : Script.Site) : Text :=
+  words [w (scriptTag a.tag),w (toString a.charStart),w (toString a.charEnd),
+    w (toString a.byteStart),w (toString a.byteEnd),Names.Family.atom a.label]
+
+private def readScript (field : String) : Option Script.Site := do
+  guard (field.utf8ByteSize ≤ 256)
+  let [kind,i,j,b,e,g] := field.splitOn " " | none
+  guard ([i,j,b,e].all fun n => n.utf8ByteSize ≤ 6)
+  let tag ← single ([Script.Tag.sup,.sub,.htmlSup,.htmlSub].filter fun v => scriptTag v == kind)
+  let a : Script.Site := ⟨tag,← i.toNat?,← j.toNat?,← b.toNat?,← e.toNat?,
+    ← Names.Family.readAtom (w g)⟩
+  guard (scriptField a == w field)
+  return a
+
+/- The first field is the entire folded block. The remaining ordered
+   fields come from the verified XML view. Checking coordinates cannot
+   on its own establish which tags were actually printed. -/
+private def scriptLayer (line : String) : Option Text := do
+  let body :: fields := line.splitOn "\t" | none
+  guard (body.utf8ByteSize ≤ 131072 && !fields.isEmpty && fields.length ≤ 64)
+  let sites ← fields.mapM readScript
+  guard (Script.valid (w body) sites)
+  return List.intercalate [9] (sites.map scriptField)
+
+private def markedSubject (checking : Bool) (line : String) : Option Text := do
+  let original :: subject :: labelField :: rest := line.splitOn "\t" | none
+  guard (original.utf8ByteSize ≤ 4096 && subject.utf8ByteSize ≤ 4096)
+  let site ← readScript labelField
+  if checking then
+    let [candidate] := rest | none
+    guard (candidate.utf8ByteSize ≤ 4096)
+    let checked ← Names.Family.Subject.Raised.check (w original) (w subject) site (w candidate)
+    return Names.Family.certificate checked
+  else
+    guard rest.isEmpty
+    Names.Family.Subject.Raised.target (w original) (w subject) site
+
 private def one (mode : String) (s : Text) : IO Text := do
   let value ← match mode with
     | "cited" => pure ((TrailingCondition.Cited.parse s).map TrailingCondition.Cited.write)
@@ -307,6 +351,9 @@ private def one (mode : String) (s : Text) : IO Text := do
     | "family-term" => pure (Names.Family.target s)
     | "family-inverse" => pure (Names.Family.inverse s)
     | "family-subject-inverse" => pure (Names.Family.Subject.inverse s)
+    | "family-raised-inverse" =>
+      pure ((Names.Family.Subject.Raised.inverse s).map fun (body,site) =>
+        body ++ [9] ++ scriptField site)
     | "name-prose" => pure (Names.pack .prose s)
     | "name-program" => pure (Names.pack .program s)
     | "expand-prose" => pure (Names.unpack .prose s)
@@ -339,6 +386,9 @@ def batch (mode path dest : String) : IO Unit := do
   let mut output := ByteArray.empty
   let bound := if familyCosts then 20 * 4096 + 1024
     else if mode == "family-select" then 10 * 4096 + 9
+    else if mode == "script-layer" then 131072 + 64 * 257
+    else if mode == "family-raised" then 2 * 4096 + 258
+    else if mode == "family-raised-check" then 3 * 4096 + 259
     else if mode == "family-subject" then 2 * 4096 + 1
     else if mode == "family-subject-check" then 3 * 4096 + 2
     else if mode == "family-check" then 4 * 4096 + 3
@@ -364,6 +414,9 @@ def batch (mode path dest : String) : IO Unit := do
       pure ((ConditionalProfile.originalFamily line).getD (w "open/condition"))
     else if mode == "profiles-check" then
       pure ((ConditionalProfile.checkFamily line).getD (w "open/condition"))
+    else if mode == "script-layer" then pure ((scriptLayer line).getD (w "open/script"))
+    else if mode == "family-raised" || mode == "family-raised-check" then
+      pure ((markedSubject (mode == "family-raised-check") line).getD (w "open/condition"))
     else if mode == "family-subject" then do
       let [original,subject] := line.splitOn "\t" | throw (IO.userError "subject fields")
       unless [original,subject].all (fun x => x.utf8ByteSize ≤ 4096) do

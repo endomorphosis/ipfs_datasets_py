@@ -159,33 +159,6 @@ private def bytesOf : Text → Option Text
     guard (x == 95 || (alnum x && x != 90))
     return (if x == 95 then 32 else x) :: (← bytesOf tail)
 
-private def continuation (b : Nat) := 128 ≤ b && b < 192
-
-/-- Bytes reconstructed from an escaped model token did not cross the
-    UTF-8 check on the literal input. Require shortest scalar encodings,
-    excluding surrogate values and values beyond U+10FFFF. -/
-private def scalarBytes : Text → Bool
-  | [] => true
-  | c :: rest =>
-    if c < 128 then scalarBytes rest else
-    if c < 194 then false else
-    if c < 224 then
-      match rest with
-      | a :: tail => continuation a && scalarBytes tail
-      | _ => false
-    else if c < 240 then
-      match rest with
-      | a :: b :: tail =>
-        continuation a && continuation b && (c != 224 || a ≥ 160) &&
-          (c != 237 || a < 160) && scalarBytes tail
-      | _ => false
-    else
-      match rest with
-      | a :: b :: d :: tail =>
-        c ≤ 244 && continuation a && continuation b && continuation d &&
-          (c != 240 || a ≥ 144) && (c != 244 || a < 144) && scalarBytes tail
-      | _ => false
-
 def readAtom (x : Text) : Option Text :=
   if x.length > 4096 || !named x then none else
   Surface.filter (bytesOf x.tail) fun s =>
@@ -1078,10 +1051,13 @@ def assumingSubject (arg : String) : Option (List Relational × Nat) :=
 
 /-- No caller's span, source, address or token dictionary is passed to
     this inverse. The role is recovered from the bound class predicate. -/
-def recover (result : List Relational × Nat) : Option Clause := do
+private def reconstruct (domain : Clause → Prop) [DecidablePred domain]
+    (result : List Relational × Nat) : Option Clause := do
   let ps ← Recovery.collect result.1
   let m ← Recovery.decodeStyle result.2
-  Surface.filter (Recovery.restoreFrom parseClause options ps m) eligible
+  Surface.filter (Recovery.restoreFrom parseClause options ps m) domain
+
+def recover (result : List Relational × Nat) : Option Clause := reconstruct eligible result
 
 def inverse (t : Text) : Option Text :=
   (analyze t >>= fun c => recover (translation c)).map render
@@ -1099,15 +1075,20 @@ theorem program (h : analyze y = some c) :
     term c = y ∧ parseClause (render c) = some c ∧ eligible c ∧ options c ≠ [] :=
   (Surface.evidence h).2
 
-theorem recovered (h : analyze y = some c) :
-    recover (translation c) = some c := by
-  obtain ⟨_,src,cond,any⟩ := program h
+private theorem restored (domain : Clause → Prop) [DecidablePred domain]
+    (src : parseClause (render c) = some c) (cond : domain c) (any : options c ≠ []) :
+    reconstruct domain (translation c) = some c := by
   obtain ⟨text,continuous⟩ := parsed src
-  unfold recover translation
+  unfold reconstruct translation
   dsimp only
   rw [Recovery.collect_map,(Recovery.style_roundtrip _).1]
   exact Surface.accept
     (Recovery.originalFrom src text continuous any (fun v => Recovery.at_placement c v)) cond
+
+theorem recovered (h : analyze y = some c) :
+    recover (translation c) = some c := by
+  obtain ⟨_,src,cond,any⟩ := program h
+  exact restored eligible src cond any
 
 theorem checked (h : check s boundary y = some c) :
     parseClause s = some c ∧ span c = boundary ∧ target s boundary = some y ∧
@@ -1165,11 +1146,8 @@ theorem exact_term {arg : String} (h : check s boundary (application (w arg)) = 
   rw [recovered a,← b,← q]
   rfl
 
-/-- This optional analysis supplies no entry to the unqualified target
-    or to the existing proof reward, which requires a Family.check. -/
-theorem disjoint (h : check s boundary y = some c) :
+private theorem no_default (p : parseClause s = some c) (absent : readings c = []) :
     Family.target s = none ∧ ∀ x t z, Family.check s x t z = none := by
-  obtain ⟨p,_,_,_,_,_,_,_,absent⟩ := checked h
   constructor
   · cases e : Family.target s with
     | none => rfl
@@ -1189,9 +1167,16 @@ theorem disjoint (h : check s boundary y = some c) :
       cases Option.some.inj (p.symm.trans pd)
       exact False.elim (offered absent)
 
-theorem supported (h : eligible c) (v : View) (m : v ∈ options c) :
+/-- This optional analysis supplies no entry to the unqualified target
+    or to the existing proof reward, which requires a Family.check. -/
+theorem disjoint (h : check s boundary y = some c) :
+    Family.target s = none ∧ ∀ x t z, Family.check s x t z = none := by
+  obtain ⟨p,_,_,_,_,_,_,_,absent⟩ := checked h
+  exact no_default p absent
+
+private theorem covers (a : c.stem.binder.negative = true) (b : c.stem.negative = false)
+    (link : c.cue = .ifTrue ∨ c.cue = .unless) (v : View) (m : v ∈ options c) :
     NegativeSubject.supported v = true := by
-  obtain ⟨a,b,link,_,_⟩ := h
   have bare : scopeInstruction c = false := by
     unfold scopeInstruction
     cases t : c.stem.binder <;> rw [t] at a <;> first
@@ -1214,6 +1199,24 @@ theorem supported (h : eligible c) (v : View) (m : v ∈ options c) :
     · contradiction
     · exact ih all
 
+theorem supported (h : eligible c) (v : View) (m : v ∈ options c) :
+    NegativeSubject.supported v = true := by
+  obtain ⟨a,b,link,_,_⟩ := h
+  exact covers a b link v m
+
+private theorem agrees {I : Type} (e : Interpretation I) (i : I) (n : Nat)
+    (neg : c.stem.binder.negative = true) (pol : c.stem.negative = false)
+    (link : c.cue = .ifTrue ∨ c.cue = .unless) (v : View) (a : v ∈ options c) :
+    sortRule c v ∈ (translation c).1 ∧
+    (trueAt e (sortRule c v) i n ↔ NegativeSubject.excludes e c v i n) ∧
+    (holds (model e) empty (statement c v) i n ↔ NegativeSubject.excludes e c v i n) ∧
+    (DCEC.denotes (extensionForProof (model e)) empty (DCEC.embed (statement c v)) i n ↔
+      NegativeSubject.excludes e c v i n) := by
+  have q := NegativeSubject.no_example e c v i n neg link (covers neg pol link v a)
+  have u := (toSorted e c v i n).trans q
+  exact ⟨includes c a,(sort_exact e c v i n).trans q,u,
+    (DCEC.semantics _ _ _ i n).trans u⟩
+
 /-- No seriality or other modal axiom is needed. All three embeddings
     exclude precisely the same witnesses under any interpretation. -/
 theorem all_meanings {I : Type} (e : Interpretation I) (i : I) (n : Nat)
@@ -1223,11 +1226,206 @@ theorem all_meanings {I : Type} (e : Interpretation I) (i : I) (n : Nat)
     (holds (model e) empty (statement c v) i n ↔ NegativeSubject.excludes e c v i n) ∧
     (DCEC.denotes (extensionForProof (model e)) empty (DCEC.embed (statement c v)) i n ↔
       NegativeSubject.excludes e c v i n) := by
-  have neg := (checked h).2.2.2.2
-  have q := NegativeSubject.no_example e c v i n neg.1 neg.2.2.1 (supported neg v a)
-  have u := (toSorted e c v i n).trans q
-  exact ⟨includes c a,(sort_exact e c v i n).trans q,u,
-    (DCEC.semantics _ _ _ i n).trans u⟩
+  obtain ⟨neg,pol,link,_⟩ := (checked h).2.2.2.2
+  exact agrees e i n neg pol link v a
+
+/- A separate source hypothesis for a USLM superscript at the end of
+    a proposed subject. The entire string, including the printed digits,
+    names the class. No reading of that mark as a footnote is assumed. -/
+namespace Raised
+
+def headText (c : Clause) := words (c.stem.actor.splitOn 32).dropLast
+def glyph (c : Clause) := (c.stem.actor.splitOn 32).getLast?.getD []
+
+def lead (c : Clause) :=
+  Modal.context c.stem ++ c.stem.binder.cue ++ headText c ++ [32]
+
+def site (c : Clause) := Script.atBytes .sup (lead c) (glyph c)
+
+private def numeral (v : Text) : Bool :=
+  1 ≤ v.length && v.length ≤ 3 && v.head? != some 48 && v.all (fun d => 48 ≤ d && d ≤ 57)
+
+/-- The reader only proposes a reading for one marked label. Longer or
+    ambiguous markup still has an exact surface description. -/
+def eligible (c : Clause) : Prop :=
+  c.stem.binder.negative = true ∧ c.stem.negative = false ∧
+  (c.cue = .ifTrue ∨ c.cue = .unless) ∧ readings c = [] ∧
+  phrase c.stem.actor = false ∧ phrase (headText c) = true ∧ numeral (glyph c) = true ∧
+  c.stem.actor = headText c ++ [32] ++ glyph c ∧ Script.valid (render c) [site c] = true
+
+instance (c : Clause) : Decidable (eligible c) := by unfold eligible; infer_instance
+
+def application (arg : Text) : Text := w "assumingSuperscript \"" ++ arg ++ [34]
+def term (c : Clause) : Text := application ([32] ++ bodyFor c (options c) ++ [32])
+
+def analyze (t : Text) : Option Clause :=
+  Surface.filter (readBodyFor options t) fun c =>
+    term c = t ∧ parseClause (render c) = some c ∧ eligible c ∧ options c ≠ []
+
+def assumingSuperscript (arg : String) : Option (List Relational × Nat) :=
+  (analyze (application (w arg))).map translation
+
+def recover (result : List Relational × Nat) : Option Clause :=
+  reconstruct eligible result
+
+def inverse (t : Text) : Option (Text × Script.Site) :=
+  (analyze t >>= fun c => recover (translation c)).map fun d => (render d,site d)
+
+def target (s boundary : Text) (mark : Script.Site) : Option Text :=
+  (Surface.filter (parseClause s) fun c =>
+    span c = boundary ∧ site c = mark ∧ analyze (term c) = some c).map term
+
+def check (s boundary : Text) (mark : Script.Site) (program : Text) : Option Clause :=
+  Surface.filter (analyze program) fun c => render c = s ∧ span c = boundary ∧ site c = mark
+
+variable {mark : Script.Site}
+
+theorem program (h : analyze y = some c) :
+    term c = y ∧ parseClause (render c) = some c ∧ eligible c ∧ options c ≠ [] :=
+  (Surface.evidence h).2
+
+theorem recovered (h : analyze y = some c) : recover (translation c) = some c := by
+  obtain ⟨_,src,cond,any⟩ := program h
+  exact restored eligible src cond any
+
+theorem checked (h : check s boundary mark y = some c) :
+    parseClause s = some c ∧ span c = boundary ∧ site c = mark ∧
+    target s boundary mark = some y ∧ inverse y = some (s,mark) ∧ eligible c := by
+  obtain ⟨a,b,q,r⟩ := Surface.evidence h
+  obtain ⟨k,src,cond,_⟩ := program a
+  have p : parseClause s = some c := b ▸ src
+  have m : Surface.filter (parseClause s) (fun d =>
+      span d = boundary ∧ site d = mark ∧ analyze (term d) = some d) = some c :=
+    Surface.accept p ⟨q,r,k.symm ▸ a⟩
+  refine ⟨p,q,r,?_,?_,cond⟩
+  · rw [target,m]
+    exact congrArg some k
+  · rw [inverse,a]
+    change Option.map _ (recover (translation c)) = _
+    rw [recovered a,← b,← r]
+    rfl
+
+theorem generated : target s boundary mark = some y ↔ ∃ d, check s boundary mark y = some d := by
+  constructor
+  · intro h
+    cases g : Surface.filter (parseClause s) (fun d =>
+        span d = boundary ∧ site d = mark ∧ analyze (term d) = some d) with
+    | none => rw [target,g] at h; contradiction
+    | some d =>
+      rw [target,g] at h
+      obtain ⟨p,q,r,a⟩ := Surface.evidence g
+      have k : term d = y := Option.some.inj h
+      exact ⟨d,Surface.accept (k ▸ a) ⟨(parsed p).1,q,r⟩⟩
+  · rintro ⟨d,h⟩
+    exact (checked h).2.2.2.1
+
+theorem coordinates (h : check s boundary mark y = some c) :
+    Script.matchesAt s mark ∧ mark.tag = .sup ∧
+    mark.byteStart = (lead c).length ∧ mark.charStart = scalarCount (lead c) ∧
+    c.stem.actor = headText c ++ [32] ++ mark.label := by
+  obtain ⟨p,_,r,_,_,_,_,_,_,_,_,_,body,ok⟩ := checked h
+  rw [← (parsed p).1,← r]
+  exact ⟨(Script.checked ok (.head _)).2,rfl,rfl,rfl,body⟩
+
+theorem exact_term {arg : String} (h : check s boundary mark (application (w arg)) = some c) :
+    assumingSuperscript arg = some (translation c) ∧
+    ((assumingSuperscript arg >>= recover).map (fun x => (render x,span x,site x,Cited.sites x)) =
+      some (s,boundary,mark,Cited.sites c)) := by
+  obtain ⟨a,b,q,r⟩ := Surface.evidence h
+  have t : assumingSuperscript arg = some (translation c) := by rw [assumingSuperscript,a]; rfl
+  refine ⟨t,?_⟩
+  rw [t]
+  change Option.map _ (recover (translation c)) = _
+  rw [recovered a,← b,← q,← r]
+  rfl
+
+theorem disjoint (h : check s boundary mark y = some c) :
+    Family.target s = none ∧ (∀ x t z, Family.check s x t z = none) ∧
+    ∀ b, Subject.target s b = none := by
+  obtain ⟨p,_,_,_,_,_,_,_,absent,unmarked,_⟩ := checked h
+  obtain ⟨m,n⟩ := no_default p absent
+  refine ⟨m,n,?_⟩
+  intro b
+  cases e : Subject.target s b with
+  | none => rfl
+  | some t =>
+    obtain ⟨d,proof⟩ := Subject.generated.mp e
+    obtain ⟨pd,_,_,_,_,_,_,whole,_⟩ := Subject.checked proof
+    cases Option.some.inj (p.symm.trans pd)
+    rw [whole] at unmarked
+    contradiction
+
+theorem all_meanings {I : Type} (e : Interpretation I) (i : I) (n : Nat)
+    (h : check s boundary mark y = some c) (v : View) (a : v ∈ options c) :
+    sortRule c v ∈ (translation c).1 ∧
+    (trueAt e (sortRule c v) i n ↔ NegativeSubject.excludes e c v i n) ∧
+    (holds (model e) empty (statement c v) i n ↔ NegativeSubject.excludes e c v i n) ∧
+    (DCEC.denotes (extensionForProof (model e)) empty (DCEC.embed (statement c v)) i n ↔
+      NegativeSubject.excludes e c v i n) := by
+  obtain ⟨_,_,_,_,_,neg,pol,link,_⟩ := checked h
+  exact agrees e i n neg pol link v a
+
+/-- A comparison formula only. Never discard the label in translation. -/
+def erased (c : Clause) : Clause := { c with stem := { c.stem with actor := headText c } }
+
+private def singleton (key : Text) : Interpretation Unit where
+  law := {
+    domain := fun _ => Unit
+    referent := fun _ => ()
+    applicable := fun _ _ _ => True
+    inClass := fun name _ _ _ => name = key
+    statusOf := fun _ _ _ _ _ => False
+    acts := fun _ _ _ _ => True
+    fiscalWording := fun _ _ _ _ => False
+    ideal := fun _ _ _ => True }
+  condition := fun d _ _ _ => d.cue = .ifTrue
+  covers := fun _ _ _ _ => True
+
+private theorem performed (c : Clause) (link : c.cue = .ifTrue ∨ c.cue = .unless)
+    (v : View) (ok : NegativeSubject.supported v = true) :
+    NegativeSubject.exampleAt (singleton c.stem.actor) c v () 0 := by
+  refine ⟨(),rfl,?_⟩
+  let g := if c.cue == .unless then neg ((singleton c.stem.actor).condition c ())
+           else (singleton c.stem.actor).condition c ()
+  have guardNow : g () 0 := by
+    dsimp only [g,singleton]
+    rcases link with h | h <;> rw [h]
+    · exact rfl
+    · exact fun nope => by cases nope
+  change NegativeSubject.witness (fun _ _ _ => True) (fun _ _ => True) g () 0 v
+  cases v with
+  | rule k =>
+    refine ⟨guardNow,?_⟩
+    split
+    · exact fun _ _ => True.intro
+    · exact ⟨(),True.intro,True.intro⟩
+  | act k =>
+    cases k <;> first
+      | exact fun _ _ _ => True.intro
+      | exact ⟨(),True.intro,guardNow,True.intro⟩
+  | _ => cases ok
+
+/-- For every offered placement and force there is a one-object model
+    in which deleting the printed numeral changes truth. This shows
+    why that deletion would need a separate interpretation premise. -/
+theorem deletion_changes_truth (h : check s boundary mark y = some c)
+    (v : View) (a : v ∈ options c) :
+    ∃ e : Interpretation Unit, ¬ trueAt e (sortRule c v) () 0 ∧
+      trueAt e (sortRule (erased c) v) () 0 := by
+  obtain ⟨_,_,_,_,_,neg,pol,link,_,bad,good,_⟩ := checked h
+  let e := singleton c.stem.actor
+  have ok := covers neg pol link v a
+  refine ⟨e,?_,?_⟩
+  · intro withLabel
+    exact (all_meanings e () 0 h v a).2.1.mp withLabel True.intro (performed c link v ok)
+  · apply (sort_exact e (erased c) v () 0).mpr
+    apply (NegativeSubject.no_example e (erased c) v () 0 neg link ok).mpr
+    rintro _ ⟨_,member,_⟩
+    change headText c = c.stem.actor at member
+    rw [member] at good
+    exact Bool.noConfusion (good.symm.trans bad)
+
+end Raised
 
 section
 private def exampleText := w "No inspector in the borough may issue a permit unless the clerk consents."

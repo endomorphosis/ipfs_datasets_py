@@ -1864,3 +1864,92 @@ def test_index_projection_external_digest_and_different_wording():
     view["omissions"][0][3]["href"] = "/s3"
     with pytest.raises(ValueError):
         u.recover_section_text(text, view, witness_sha256=digest, parsed_sha256=original)
+
+
+def _script_member(tmp_path, monkeypatch, text):
+    name = "usc01.xml"
+    xml = DOC.replace(b"Another.", text.encode())
+    monkeypatch.setattr(u, "member_names", lambda: (name,))
+    zipped = tmp_path / "release.zip"
+    with ZipFile(zipped, "w") as f:
+        f.writestr(name, xml)
+    directory = tmp_path / "inventory"
+    manifest = u.ingest(zipped, expected_sha256=u.file_sha(zipped), release="119-102", out=directory)
+    digest = u.sha(u.wire(manifest))
+    return directory, xml, name, digest, manifest["members"][0]
+
+
+@pytest.mark.parametrize("html,position", [("x 1 <sup>1</sup>", 4), ("x <sup>1</sup> 1", 2)])
+def test_script_coordinates_select_the_xml_occurrence(tmp_path, monkeypatch, html, position):
+    directory, xml, name, digest, entry = _script_member(tmp_path, monkeypatch, html)
+    before = list(u.contexts(directory, entry))
+    assert before[2].row["text"] == "x 1 1" and before[2].row["flags"] == ["sup"]
+    report = u.script_coordinates(directory, xml, member=name, manifest_sha256=digest)
+    assert report["archive_sha256"] == u.open_inventory(directory, manifest_sha256=digest)["archive_sha256"]
+    assert report["xml_sha256"] == u.sha(xml) and report["rows_sha256"] == entry["rows_sha256"]
+    assert not any(report[key] for key in u._AUTHORITY)
+    block, = report["blocks"]
+    assert block["block"] == 3 and block["node"] == before[2].row["node"]
+    assert block["origin_utf8"] == before[2].row["utf8"]
+    assert block["origin_char"] == before[2].row["char"]
+    site, = block["sites"]
+    assert site["label"] == "1" and site["namespace"] == "uslm" and site["tag"] == "sup"
+    assert site["utf8"] == site["char"] == [position, position + 1]
+    assert list(u.contexts(directory, entry)) == before
+
+
+def test_script_coordinates_track_unicode_across_inline_and_empty_sites(tmp_path, monkeypatch):
+    html = ('É <sup> 1 </sup> x<sub>λ</sub><sub/><sub> </sub> '
+            '<a href="a"><sup xmlns="http://www.w3.org/1999/xhtml">3</sup></a>'
+            '<ref class="footnoteRef" idref="n"><sup>4</sup></ref>')
+    directory, xml, name, digest, entry = _script_member(tmp_path, monkeypatch, html)
+    row = list(u.contexts(directory, entry))[2].row
+    assert row["text"] == "É 1 xλ 3" and row["links"][-1] == ["footnoteRef", "n", "4", 8, 8]
+    block, = u.script_coordinates(directory, xml, member=name, manifest_sha256=digest)["blocks"]
+    sites = block["sites"]
+    assert [s["label"] for s in sites] == ["1", "λ", "", "", "3"]
+    assert [s["char"] for s in sites] == [[2, 3], [5, 6], [6, 6], [6, 6], [7, 8]]
+    assert [s["utf8"] for s in sites] == [[3, 4], [6, 8], [8, 8], [8, 8], [9, 10]]
+    assert sites[-1]["namespace"] == "xhtml"
+    for i, site in enumerate(sites):
+        assert site["ordinal"] == i
+        assert row["text"].encode()[slice(*site["utf8"])] == site["label"].encode()
+
+
+@pytest.mark.parametrize("change", [
+    "other_site", "manifest", "late_row", "extra_row", "foreign_member", "counts", "view", "digest",
+])
+def test_script_coordinates_require_the_whole_bound_member(tmp_path, monkeypatch, change):
+    directory, xml, name, digest, entry = _script_member(tmp_path, monkeypatch, "é <sup>4</sup> 4")
+    path = directory / (name + ".jsonl")
+    if change == "other_site":
+        other = xml.replace(b"<sup>4</sup> 4", b"4 <sup>4</sup>")
+        assert parse(other) == parse(xml)
+        xml = other
+    elif change == "manifest":
+        digest = "f" * 64
+    elif change == "late_row":
+        path.write_bytes(path.read_bytes().replace(b"Deleted.", b"Changed."))
+    elif change == "extra_row":
+        path.write_bytes(path.read_bytes() + b"{}\n")
+    elif change == "foreign_member":
+        name = "usc02.xml"
+    else:
+        manifest = u.open_inventory(directory, manifest_sha256=digest)
+        old, = manifest["members"]
+        if change == "counts":
+            old["counts"]["flag:sup"] = 2
+        else:
+            old["view_sha256" if change == "view" else "rows_sha256"] = "1" * 64
+        raw = u.wire(manifest)
+        (directory / "manifest.json").write_bytes(raw)
+        digest = u.sha(raw)
+    with pytest.raises(ValueError):
+        u.script_coordinates(directory, xml, member=name, manifest_sha256=digest)
+
+
+@pytest.mark.parametrize("mark", ['<sup><sub>1</sub></sup>', '<sup xmlns="urn:unknown">1</sup>'])
+def test_script_coordinates_refuse_ambiguous_markup(tmp_path, monkeypatch, mark):
+    directory, xml, name, digest, _ = _script_member(tmp_path, monkeypatch, "word " + mark)
+    with pytest.raises(ValueError, match="unsupported script markup"):
+        u.script_coordinates(directory, xml, member=name, manifest_sha256=digest)

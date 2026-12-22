@@ -793,3 +793,55 @@ theorem recoverBound :
 end IPFSLogic.Tests.NegativeBoundaries
 
 #print axioms IPFSLogic.Tests.NegativeBoundaries.recoverBound
+
+namespace IPFSLogic.Tests.PrintedSubjects
+open USCode USCode.Surface
+open USCode.TrailingCondition.Controlled.Names.Family.Subject.Raised
+
+#guard Script.valid (w "é 1 + 1") [⟨.sup,2,3,3,4,[49]⟩,⟨.htmlSub,6,7,7,8,[49]⟩]
+#guard !(Script.valid (w "é 1 + 1") [⟨.sup,2,3,7,8,[49]⟩])
+#guard !(Script.valid (w "é 1 + 1") [⟨.sup,6,7,7,8,[49]⟩,⟨.htmlSub,2,3,3,4,[49]⟩])
+#guard Script.valid (w "é") [⟨.sub,1,1,2,2,[]⟩]
+#guard !(Script.valid (w "é") [⟨.sub,1,1,1,1,[]⟩])
+#guard !(Script.valid [192,129] [⟨.sub,0,1,0,2,[192,129]⟩])
+#guard !(Script.valid (w "abc") [⟨.sub,0,2,0,2,w "ab"⟩,⟨.sup,1,2,1,2,[98]⟩])
+#guard !(Script.valid (w "abc") [⟨.sup,3,4,3,4,[100]⟩])
+
+def question := w "No inspector in the borough 12 may issue a permit unless the clerk consents."
+def boundary := w "No inspector in the borough 12"
+def raised : Script.Site := ⟨.sup,28,30,28,30,w "12"⟩
+def arg := " ruleforbidden_rulenoPermission_actforbidden_actnoPermission exception No may positive joined _ _inspector_in_the_borough_12 _issue_a_permit _the_clerk_consents "
+def code := application (w arg)
+def expected : TrailingCondition.Clause :=
+  ⟨⟨[],[],.no true,w "inspector in the borough 12",.may,false,false,
+    w "issue a permit"⟩,false,.unless,w "the clerk consents"⟩
+
+theorem recoverMarked :
+    ((assumingSuperscript arg >>= recover).map
+      (fun c => (TrailingCondition.render c,TrailingCondition.Controlled.Names.Family.Subject.span c,
+        site c,TrailingCondition.Cited.sites c))) =
+    some (question,boundary,raised,TrailingCondition.Cited.sites expected) :=
+  (exact_term (c := expected) (arg := arg) (s := question) (boundary := boundary)
+    (mark := raised) (by decide +kernel)).2
+
+#guard target question boundary raised == some code
+#guard (check question boundary raised code).isSome
+#guard inverse code == some (question,raised)
+#guard (check question boundary {raised with tag := .htmlSup} code).isNone
+#guard (check question boundary {raised with tag := .sub} code).isNone
+#guard (check question boundary {raised with byteEnd := 29} code).isNone
+#guard (check question boundary {raised with charStart := 27} code).isNone
+#guard (check question boundary {raised with label := w "21"} code).isNone
+#guard (check question (w "No inspector in the borough") raised code).isNone
+#guard (target (w "No inspector in the borough 01 may issue a permit unless the clerk consents.")
+  (w "No inspector in the borough 01") {raised with label := w "01"}).isNone
+#guard (target (w "No inspector in the borough 12 may not issue a permit unless notice arrives.")
+  boundary raised).isNone
+#guard (target (w "No inspector in the borough 12 may issue a permit only if notice arrives.")
+  boundary raised).isNone
+#guard (TrailingCondition.Controlled.Names.Family.Subject.target question boundary).isNone
+#guard (TrailingCondition.Controlled.Names.Family.Subject.inverse code).isNone
+#guard (inverse NegativeBoundaries.code).isNone
+end IPFSLogic.Tests.PrintedSubjects
+
+#print axioms IPFSLogic.Tests.PrintedSubjects.recoverMarked

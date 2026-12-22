@@ -91,6 +91,28 @@ consistent archive with exchanged operative entry IDs. The projections keep
 zero proof authority, training and evaluation gold masks. Independent
 statutory review and governing-edition selection remain open.
 
+## Keep the printed label in a conditional translation
+
+For USLM release 119-102, a fresh replay checked 58 members and 692,662
+body blocks against the retained inventory. Lean verified 3,199 inline
+script sites on 2,589 blocks and rejected a changed character position in
+each block. At 829 sites, the byte and character coordinates differ.
+The verified XML supplies the tags. See the
+[coordinate and inverse procedure](guides/uscode_source_coordinates.md#keep-superscripts-and-subscripts-at-their-source-positions).
+
+The last of the 40 conditional examples was a sentence in the retained
+Title 12 § 5517(o) block. Under a supplied subject and its USLM
+superscript, Lean recovered the folded text and mark from a program
+alone. All six readings stay open. Deleting the numeral can change each
+reading's truth in a one-object model. A first single reduction hit the
+memory limit. Splitting the proof at the parser, spelling and eligibility
+checks produced 11 declarations with no axiom dependencies under the
+same cap. The ordinary reader still reproduces 1,994 of 2,034 excerpts.
+
+Before using this example in a reviewed corpus, resolve the boundary,
+the function of the mark and the legal reading. Keep pending translations
+out of gold labels, training rewards and measured model successes.
+
 ## Check a proposed subject without resolving its meaning
 
 For a conditional that starts a modal clause with “No”, the subject
@@ -109,11 +131,9 @@ references. The checker rejected all 429 altered submissions and all
 for any of the 6,100 selected declarations. See
 [the subject procedure](guides/uscode_source_coordinates.md#check-a-proposed-negative-subject).
 
-One original XML superscript is still unresolved. Keep it attached to
-its source. No party has selected a legal reading or approved the
-proposed noun boundaries. The exercise adds no gold labels, rewards or
-learned successes. The next step is to carry the printed marker through
-the inverse with its original position and without assuming its function.
+The original boundary-only run left the XML superscript unresolved.
+The separate printed-label result above preserves the mark. Both
+analyses remain conditional and require independent review.
 
 ### Reopen numbered checked-corpus evidence from a separate source tree
 

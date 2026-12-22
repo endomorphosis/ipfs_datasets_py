@@ -1506,6 +1506,72 @@ It refuses a bare number in the subject. Preserve unresolved source
 markings in the inventory. Keep these conditional results separate
 from ordinary slot predictions and learned reconstruction scores.
 
+## Keep superscripts and subscripts at their source positions
+
+The displays `x 1 1` with a raised first digit and with a raised second
+digit have identical folded text. Even the same block-level `sup` flag
+cannot distinguish those sources. Reopen the pinned member with
+`uscode_uslm.script_coordinates(inventory_directory, xml_bytes,
+member="usc12.xml", manifest_sha256=expected)`. The result supplements the
+existing inventory. It checks the exact XML digest, all original member
+rows, counts and folded view before returning any records.
+
+Use the block ID and each site's ordinal. Both coordinate pairs are
+half-open and relative to the block, in Unicode scalars and UTF-8 bytes
+respectively. Add the corresponding block origin for member coordinates.
+Empty tags preserve their order even at a common offset. A labeled
+`footnoteRef` retains the old zero-width link representation. Nested
+script markup and unrecognized namespaces require separate handling.
+
+To check a complete block in `Tools/InspectModal.lean`, supply the folded
+text and then one tab-separated field per site, in order. Each field has
+six space-separated parts. Use `uslm.sup`, `uslm.sub`, `xhtml.sup` or
+`xhtml.sub`, then the two character bounds, the two byte bounds and the
+label encoded with `Names.Family.atom`. For example, the digits 12 become
+`_12`. The empty label is `_`. Use canonical unsigned decimal coordinates.
+
+`script-layer` checks the declared sites against the entire text. It
+recomputes positions, checks UTF-8 boundaries, and refuses overlapping
+labels. It returns the site fields or `open/script`. Compare the result
+against the independent XML record, including namespace, tags, order
+and count. Text alone cannot prove that the markup was present or that
+the caller supplied every site. This mode accepts up to 64 labels of
+at most 64 bytes each on a block of at most 131,072 bytes.
+
+### Check a raised digit on a proposed subject
+
+Use `family-raised` only for the single USLM superscript profile in
+`Subject.Raised`. Supply a whole supported sentence, the entire proposed
+negative subject and one verified site. The last word of the subject
+must be a separate positive decimal of one to three digits without
+leading zeros. The class retains the digits. The reader assumes neither
+a footnote nor any particular meaning for that class.
+
+Run this fictional example in a built library with a fresh work directory.
+
+```bash
+s='No inspector in the borough 12 may issue a permit unless the clerk consents.'
+b='No inspector in the borough 12'
+m='uslm.sup 28 30 28 30 _12'
+printf '%s\t%s' "$s" "$m" > "$work/block"
+printf '%s\t%s\t%s' "$s" "$b" "$m" > "$work/subject"
+lake env lean --run Tools/InspectModal.lean script-layer "$work/block" "$work/sites"
+test "$(cat "$work/sites")" = "$m"
+lake env lean --run Tools/InspectModal.lean family-raised "$work/subject" "$work/program"
+printf '%s\t%s' "$(cat "$work/subject")" "$(cat "$work/program")" > "$work/check"
+lake env lean --run Tools/InspectModal.lean family-raised-check "$work/check" "$work/certificate"
+lake env lean --run Tools/InspectModal.lean family-raised-inverse "$work/program" "$work/recovered"
+cmp "$work/block" "$work/recovered"
+```
+
+The inverse gets only the program. It recovers folded wording and the
+site, without attempting to regenerate the entire XML document. The
+independent check also verifies the proposed subject. `open/condition`
+means the proposal failed. `Raised.deletion_changes_truth` shows that
+for each offered reading a one-object model can distinguish the formula
+from the one with the label erased. This is a reason to require explicit
+review before collapsing those predicates. It supplies no legal ruling.
+
 ## Shorten a checked conditional and check its return
 
 Use `condition-compact` on a generated Lean term alone. It accepts the
