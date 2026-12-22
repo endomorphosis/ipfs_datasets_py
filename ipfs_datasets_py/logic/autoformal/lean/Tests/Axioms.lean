@@ -5432,3 +5432,12 @@ end ReaderChecks
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.cycleChecked
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.cycleRefuted
 #print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.cycleVeto
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.shortest
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.reducibleCode
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.compactCode
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.leastCost
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.compactWitness
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.observedCycle
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.observedMeaning
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.rejectChangedReturn
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.strictCost

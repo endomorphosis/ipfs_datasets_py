@@ -1,5 +1,69 @@
 # Training and experiment history
 
+## Shorter programs exposed a polarity error
+
+A 23,334-parameter CPU pointer model learned both directions of a
+fictional conditional language. From the same step-288 weights, Adam
+moments and random state, we ran three further 288-step fits on the
+same 720 training examples. The forward-reward control reproduced
+the earlier step-576 state. The joint arm used the checked rewards
+for six programs and five returns for each of 144 sources. Its loss
+subtracts 0.1 times the expected joint reward, differentiating through
+both choices. The supervised continuation inherits the first 288 steps.
+
+On a new panel of 108 sentences in 54 role-swapped pairs, every arm
+got the forward reading right. Reverse-first tests used all four
+program spellings per sentence. Counts include all attempts.
+
+| State | Exact English after forward and reverse, of 108 | Shortest term, of 108 | Exact English from supplied terms, of 432 |
+| --- | ---: | ---: | ---: |
+| Step 288 | 60 | 108 | 264 |
+| Forward reward | 84 | 108 | 384 |
+| Joint reward | 108 | 60 | 408 |
+| Supervised continuation | 108 | 36 | 384 |
+
+The joint model sometimes turned `shall` into `shall not` when given a
+shorter spelling. We froze 23,229 parameters and adjusted only the
+105 weights and bias entries of the copy gate. Given fixed vocabulary
+and copy probabilities V and C, a correct target y must beat every
+competitor i. For gate logit z, this means
+`(V_y - V_i) exp(z) + C_y - C_i > 0`. These inequalities give linear
+bounds on the affine gate. We used only training examples to derive
+the bounds and kept the original model outputs for regression checks.
+
+The initial projection and 64-step gate-only Adam fit both left 32
+of 8,368 training decisions wrong. A follow-up active-set projection
+with a 0.2 logit margin satisfied all decisions in 43 steps with 15
+active constraints. A longer 2,048-step Adam comparison still had 32
+errors. The projection increased training cross-entropy from 0.0573
+to 0.0979. The longer Adam fit reached 0.0514.
+
+On a second fresh panel of the same size, only the active-set edit
+returned all 432 supplied programs correctly. The other four variants
+each returned 408. All five returned all 108 original generations
+correctly and chose the shortest form 60 times. The deterministic
+Lean reader and writer also returned all 432 meanings and always
+chose the shortest form. Only 108 of 432 input programs came back
+byte-for-byte in that direction. Surface equality and reading equality
+measure different things here.
+
+After Lean shortened the generated terms, the joint model and the
+three unsuccessful gate edits returned 96 of 108 sentences correctly
+on each panel. The active-set edit retained 108 on each. In the
+second panel, checking the 156 distinct original and shortened
+programs gave 780 empty axiom reports. All 12 distinct mismatched
+returns were refused before compilation. The shorter spellings saved
+12 clause bytes on 48 of 108 generated terms per panel. These models
+already emitted short proofs. Separately, the full four-spelling
+experiment saved 9 proof bytes on each extended proof.
+
+The training and test texts share a controlled grammar. This provides
+no evidence of performance on statutes, a reason to scale, or an
+advantage over the deterministic reader. Reproduce from the
+[continuations](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/dfbec53414848bd4a42a560b852a761fc034593d/releases/20261222-ipfslogic-compact-return-training-d730bfaa),
+[generated proof checks](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/ecc56e62a444667310b597d9dc4567623ab5edf3/releases/20261222-ipfslogic-generated-condition-proofs-d730bfaa)
+and [gate edits](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/5f98fc3f2bc7f682efb16684544485faa8077aeb/releases/20261222-ipfslogic-copy-gate-projections-d730bfaa).
+
 ## A short proof can accompany a wrong return
 
 We checked the full ordered readings of both directions on the frozen

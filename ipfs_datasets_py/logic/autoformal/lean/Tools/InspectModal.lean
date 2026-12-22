@@ -160,7 +160,8 @@ open TrailingCondition.Controlled.Exercise
 
 def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-original",
               "condition-rule","condition-expanded","condition-inverse","condition-answer",
-              "condition-read-answer","condition-grade","condition-prices","condition-trials",
+              "condition-read-answer","condition-compact","condition-observed",
+              "condition-grade","condition-prices","condition-trials",
               "condition-cycle-prices","condition-cycle-trials",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
@@ -223,6 +224,21 @@ private def price (line : String) (costsOnly cycle : Bool) : IO (Nat × Text × 
   let fees := rewards.map fun r => toString r.numerator ++ "/" ++ toString r.denominator
   return (x.number,x.source,w (String.intercalate "\t" (toString x.number :: fees)))
 
+/-- Compare both programs and the independently returned wording. Costs
+    are diagnostics on this one reading, never a training receipt. -/
+private def observed (line : String) : IO Text := do
+  let [s,v,u,t] := line.splitOn "\t" | throw (IO.userError "cycle fields")
+  unless s.utf8ByteSize ≤ 256 && v.utf8ByteSize ≤ 384 &&
+      u.utf8ByteSize ≤ 384 && t.utf8ByteSize ≤ 256 do
+    throw (IO.userError "cycle size")
+  unless observedCycle (w s) (w v) (w u) (w t) do return w "open/condition"
+  let some p := readCode (w v) | throw (IO.userError "cycle input")
+  let some q := readCode (w u) | throw (IO.userError "cycle output")
+  let before := costs p
+  let after := costs q
+  return w (String.intercalate "\t" ["exact",toString before.proof,
+    toString before.clause,toString after.proof,toString after.clause])
+
 private def one (mode : String) (s : Text) : IO Text := do
   let value ← match mode with
     | "cited" => pure ((TrailingCondition.Cited.parse s).map TrailingCondition.Cited.write)
@@ -239,6 +255,7 @@ private def one (mode : String) (s : Text) : IO Text := do
     | "condition-rule" => pure (propose .simple s)
     | "condition-expanded" => pure (propose .explicit s)
     | "condition-inverse" => pure (reverseTerm s)
+    | "condition-compact" => pure (compactCode s)
     | "condition-answer" => pure ((reference s).map fun x => code ⟨x,.simple,false⟩)
     | "condition-read-answer" => pure (inverseCode s)
     | _ => throw (IO.userError "unknown exercise")
@@ -287,6 +304,7 @@ def batch (mode path dest : String) : IO Unit := do
         throw (IO.userError "name size")
       let checked := Names.check (w original) (w input) (w candidate)
       pure ((checked.map code).getD (w "open/condition"))
+    else if mode == "condition-observed" then observed line
     else if mode == "condition-grade" then judge line
     else one mode (w line)
     unless value.all (fun n => 0 < n && n < 256) do throw (IO.userError "invalid byte")

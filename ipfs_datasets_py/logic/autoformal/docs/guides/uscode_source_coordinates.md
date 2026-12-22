@@ -1055,6 +1055,41 @@ The evaluator in `ConditionTests.lean` uses a single potential bearer, two ideal
 
 In the retained House 119-102 corpus, `Tests/Modal.lean` uses `usc10.xml` block 4948 and `usc28.xml` block 901 from the projected text inventory. The report permission and the council attendance duty illustrate two proposed interpretations. `forceChanged` and `excuseChanged` distinguish mutations. `dualDoesNotRestore` is an independent fictional control. No resolution of “this subsection”, legal scope or current authority follows from these checks.
 
+## Shorten a checked conditional and check its return
+
+Use `condition-compact` on a generated Lean term alone. It accepts the
+controlled exercise syntax, inverts the reading and chooses the shortest
+of its four encodings. It returns `open/condition` when that check fails.
+Keep the original bytes and pass the new term to the reverse model without
+the English prompt. Then pass the original sentence, original term, new
+term and **actual model return** to `condition-observed`, in that order.
+This example uses a fixed return to illustrate the interface.
+
+```bash
+sentence='Each baker shall not warn the chef unless smoke rises.'
+term='answer source ( ruleForEach ban " baker " " warn the chef " exception " smoke rises " ) ( by exact certify ( by decide ) )'
+printf '%s' "$term" > "$work/term"
+lake env lean --run Tools/InspectModal.lean condition-compact "$work/term" "$work/short"
+returned='Each baker shall not warn the chef unless smoke rises.'
+printf '%s\t%s\t%s\t%s' "$sentence" "$term" "$(cat "$work/short")" "$returned" > "$work/both"
+lake env lean --run Tools/InspectModal.lean condition-observed "$work/both" "$work/result"
+```
+
+Use fresh output paths. For batches separate records with NUL and omit
+a trailing separator. The two English fields are limited to 256 UTF-8
+bytes each and the two programs to 384 each. The tab-separated result
+here is `exact`, `30`, `69`, `21`, `57`. Each pair counts proof and
+clause bytes. Changing the return to a positive duty gives
+`open/condition` even though the shorter term is valid.
+
+`Exercise.observedMeaning` proves agreement of the wording, the reading
+and its recovered profile list, with neither cost increased.
+`strictCost` proves the compactness penalty for a longer variant of that
+reading. These checks compare two controlled terms. They do not validate
+arbitrary Lean code. Compile and check the chosen term separately before
+using any proof evidence. Keep both the unaided score and the score
+after shortening. A reverse model can lose a negation on the shorter input.
+
 ## Check both directions before rewarding short answers
 
 For the fictional controlled exercise, keep the independently selected

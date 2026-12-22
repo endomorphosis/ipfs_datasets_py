@@ -1,5 +1,25 @@
 # Current handoff
 
+### LIR-22 and LIR-23 · Compare the actual return after shortening
+
+Use [the Lean check](guides/uscode_source_coordinates.md#shorten-a-checked-conditional-and-check-its-return)
+with the original and shorter terms. Preserve both independent returns.
+The [controlled experiment](TRAINING_HISTORY.md#shorter-programs-exposed-a-polarity-error)
+found 12 wrong polarities in 108 cases after shortening. An edit of
+the copy gate using training constraints retained every return on
+two fictional panels. The deterministic Lean control matched its
+reading score on the second panel with shorter output.
+
+Lean 4.34.1 checked 5,340 library declarations and 58 modal examples
+with empty axiom reports. Both mutations failed compilation. All
+432 spelling comparisons passed, 19 negative cases stayed open,
+and the 39 focused software cases passed. The cap remains 1 GiB.
+
+Next, measure how often the frozen reader can even represent an
+unseen source clause. Keep out-of-grammar inputs in the denominator
+and retain every scope alternative. No statutory selection, model
+promotion, proof-cache admission or change to review masks follows.
+
 ### Fit the complete reviewed definition project
 
 The existing whole-norm compiler still emits the original source when the

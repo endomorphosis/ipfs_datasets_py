@@ -362,8 +362,54 @@ theorem clerkReversal :
           trueAt (Controlled.Tests.realize p) (sentence oppositeClerk) i t) :=
   refuted (by decide)
 
+/- Generated role-exchange example from the crossing panel. Compare the
+   independent proposed wording only after the program has been shortened. -/
+def diver : Rule := ban necessary " diver " " call the warden " " rain stops "
+def diving := w "Each diver shall not call the warden only if rain stops."
+def explicitDiver := code ⟨diver,.explicit,false⟩
+def compactDiver := code (shortest diver)
+
+#guard compactCode explicitDiver == some compactDiver
+#guard compactCode compactDiver == some compactDiver
+#guard compactCode (code ⟨diver,.simple,true⟩) == some compactDiver
+#guard compactCode (code ⟨diver,.explicit,true⟩) == some compactDiver
+#guard (compactCode (explicitDiver ++ w " ")).isNone
+#guard (compactCode (compactDiver.dropLast)).isNone
+#guard (compactCode (List.replicate 385 65)).isNone
+#guard observedCycle diving explicitDiver compactDiver diving
+#guard !(observedCycle diving explicitDiver explicitDiver diving)
+#guard !(observedCycle diving explicitDiver compactDiver
+  (w "Each diver shall call the warden only if rain stops."))
+#guard !(observedCycle diving explicitDiver compactDiver
+  (w "Each warden shall not call the diver only if rain stops."))
+#guard !(observedCycle diving explicitDiver compactDiver
+  (w "Each diver shall not call the warden if rain stops."))
+#guard !(observedCycle diving explicitDiver (code (shortest clerk.chosen)) clerk.source)
+#guard !(observedCycle clerk.source explicitDiver compactDiver diving)
+#guard !(observedCycle clerk.source (code (shortest clerk.chosen))
+  (code (shortest clerk.chosen)) clerkReturns[2]!)
+#guard !(observedCycle clerk.source (code (shortest oppositeClerk))
+  (code (shortest oppositeClerk)) clerkReturns[2]!)
+#guard observedCycle clerk.source (code ⟨clerk.chosen,.explicit,true⟩)
+  (code (shortest clerk.chosen)) clerk.source
+
+theorem diverMeaning :
+    ∀ {W : Type} (e : Interpretation W) (i : W) (t : Nat),
+      trueAt e (sentence diver) i t ↔ meaning e (clause diver) (selected diver) i t := by
+  have accepted : observedCycle diving explicitDiver compactDiver diving = true := by decide +kernel
+  obtain ⟨_,p,parse,_,valid,_,_,_⟩ := observedMeaning accepted
+  have read : readCode explicitDiver = some ⟨diver,.explicit,false⟩ := by decide +kernel
+  cases Option.some.inj (parse.symm.trans read)
+  intro W e i t
+  exact valid.semantics e i t
+
 end IPFSLogic.Tests.ControlledCases
 
+#print axioms IPFSLogic.Tests.ControlledCases.diver
+#print axioms IPFSLogic.Tests.ControlledCases.diving
+#print axioms IPFSLogic.Tests.ControlledCases.explicitDiver
+#print axioms IPFSLogic.Tests.ControlledCases.compactDiver
+#print axioms IPFSLogic.Tests.ControlledCases.diverMeaning
 #print axioms IPFSLogic.Tests.ControlledCases.clerk
 #print axioms IPFSLogic.Tests.ControlledCases.clerkReturns
 #print axioms IPFSLogic.Tests.ControlledCases.oppositeClerk

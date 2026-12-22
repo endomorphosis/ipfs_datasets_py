@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5331 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5340 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4359,6 +4359,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ConditionTraining", "inverseCode shorter = some returned", "inverseCode shorter = some s"),
+    ("USCode/ConditionTraining", "def shortest (r : Rule) : Offer := ⟨r,.simple,false⟩", "def shortest (r : Rule) : Offer := ⟨r,.explicit,true⟩"),
     ("USCode/ConditionTraining", "if reverseCheck x.chosen t others then", "if completeReturn x.chosen t then"),
     ("USCode/ConditionTraining", "fees.map fun v => [v,⟨0,1⟩", "fees.map fun v => [v,v"),
     ("USCode/ConditionRecovery", "Surface.filter (propose p m) fun d => profiles d = p :: rest", "propose p m"),
@@ -4694,7 +4696,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5331
+    assert len(verified) == len(set(verified)) >= 5340
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5307,6 +5309,31 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
     assert "readCode v" in emitter and "inverseCode v == some row.source" in emitter
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
+
+
+def test_lean_logic_library_checks_shortening_and_independent_cycle():
+    files = gate.lean_logic_sources()
+    exercise = files["IPFSLogic/USCode/ConditionTraining.lean"]
+    assert "(reducibleCode v).map (fun p => code (shortest p.reading))" in exercise
+    assert "compactCode original = some shorter" in exercise
+    assert "inverseCode original = some s" in exercise
+    assert "inverseCode shorter = some returned" in exercise
+    checks = files["Tests/Axioms.lean"].splitlines()
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Exercise"
+    for goal in ("compactWitness", "leastCost", "observedMeaning", "rejectChangedReturn", "strictCost"):
+        assert checks.count(f"#print axioms {scope}.{goal}") == 1
+
+    root = Path(gate.__file__).parent / "lean"
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert "compactCode (code ⟨diver,.explicit,true⟩) == some compactDiver" in controls
+    assert "!(observedCycle clerk.source explicitDiver compactDiver diving)" in controls
+    assert "!(observedCycle diving explicitDiver explicitDiver diving)" in controls
+    assert "Each warden shall not call the diver only if rain stops." in controls
+    assert "#print axioms IPFSLogic.Tests.ControlledCases.diverMeaning" in controls
+    inspector = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    assert '"condition-compact" => pure (compactCode s)' in inspector
+    assert 'mode == "condition-observed"' in inspector
+    assert 'unless observedCycle (w s) (w v) (w u) (w t)' in inspector
 
 
 def test_lean_logic_library_checks_proof_prices_against_the_returned_clause():

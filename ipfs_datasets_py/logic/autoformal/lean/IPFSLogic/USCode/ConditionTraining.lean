@@ -366,4 +366,116 @@ private def options := expected worker
 #guard (readCode (w "answer source ( ban condition \" worker \" \" file \" \" service ends \" ) ( by trivial )")).isNone
 end
 
+/-- The least expensive representation in this closed four-spelling
+    exercise. No changes to the actor, operator, object, or guard. -/
+def shortest (r : Rule) : Offer := ⟨r,.simple,false⟩
+
+/-- Check the input and the new spelling without reading any source text.
+    Recover every supported conditional reading from the typed rule. -/
+def reducibleCode (v : Text) : Option Offer :=
+  filter (readCode v) fun p =>
+    priceCheck p.reading = true ∧
+    readCode (code (shortest p.reading)) = some (shortest p.reading) ∧
+    (recover p.reading).map (completeReturn p.reading) = some true
+
+def compactCode (v : Text) : Option Text :=
+  (reducibleCode v).map (fun p => code (shortest p.reading))
+
+/-- Both costs are minimized component by component over all spellings
+    with this meaning. This comparison says nothing about shorter answers
+    to different questions. -/
+theorem leastCost {r : Rule} (h : priceCheck r = true) (q : Offer)
+    (hr : q.reading = r) : (base r).le (costs q) := by
+  unfold priceCheck at h
+  obtain ⟨_,_,p,c⟩ := of_decide_eq_true h
+  obtain ⟨z,f,l⟩ := q
+  change z = r at hr
+  cases hr
+  constructor
+  · cases l
+    · exact Nat.le_refl _
+    · exact Nat.le_of_lt p
+  · cases f
+    · exact Nat.le_refl _
+    · exact Nat.le_of_lt c
+
+theorem compactWitness {v u : Text} (h : compactCode v = some u) :
+    ∃ p s, readCode v = some p ∧ u = code (shortest p.reading) ∧
+      readCode u = some (shortest p.reading) ∧
+      inverseCode v = some s ∧ inverseCode u = some s ∧
+      completeReturn p.reading s = true ∧ compactCode u = some u ∧
+      ∀ q : Offer, q.reading = p.reading → (base p.reading).le (costs q) := by
+  unfold compactCode at h
+  cases a : reducibleCode v with
+  | none => rw [a] at h; cases h
+  | some p =>
+    rw [a,Option.map_some] at h
+    cases Option.some.inj h
+    obtain ⟨b,c,d,k⟩ := Surface.evidence a
+    have fixed : reducibleCode (code (shortest p.reading)) = some (shortest p.reading) :=
+      Surface.accept d ⟨c,d,k⟩
+    cases e : recover p.reading with
+    | none => rw [e] at k; cases k
+    | some s =>
+      rw [e,Option.map_some] at k
+      refine ⟨p,s,b,rfl,d,?_,?_,Option.some.inj k,?_,leastCost c⟩
+      · unfold inverseCode
+        rw [b]
+        exact e
+      · unfold inverseCode
+        rw [d]
+        exact e
+      · unfold compactCode
+        rw [fixed]
+        rfl
+
+/-- Check the actual output of the independent return decoder against the
+    original source and both submitted programs. There is no fallback to a
+    rendered sentence or a claim that either program was compiled. -/
+def observedCycle (s original shorter returned : Text) : Bool :=
+  decide (compactCode original = some shorter ∧
+    inverseCode original = some s ∧ inverseCode shorter = some returned)
+
+theorem observedMeaning {s v u t : Text} (h : observedCycle s v u t = true) :
+    s = t ∧ ∃ p, readCode v = some p ∧ readCode u = some (shortest p.reading) ∧
+      Correct s p.reading ∧ Recovery.profiles (clause p.reading) ≠ [] ∧
+      Recovery.collect (Recovery.formulas (clause p.reading)) =
+        some (Recovery.profiles (clause p.reading)) ∧
+      (costs (shortest p.reading)).le (costs p) := by
+  unfold observedCycle at h
+  obtain ⟨a,b,c⟩ := of_decide_eq_true h
+  obtain ⟨p,r,d,_,f,g,i,j,_,k⟩ := compactWitness a
+  have e : r = s := Option.some.inj (g.symm.trans b)
+  cases e
+  obtain ⟨m,n,o⟩ := recoveredMeaning j
+  exact ⟨Option.some.inj (i.symm.trans c),p,d,f,m,n,o,k p rfl⟩
+
+theorem rejectChangedReturn {s v u t : Text} (h : s ≠ t) :
+    observedCycle s v u t = false := by
+  cases a : observedCycle s v u t with
+  | false => rfl
+  | true => exact False.elim (h (observedMeaning a).1)
+
+/-- Within one rule, a longer proof or longer term strictly reduces the
+    exact compactness fraction. -/
+theorem strictCost {v : Text} {p : Offer} (h : reducibleCode v = some p)
+    (longer : p ≠ shortest p.reading) :
+    let a := score p.reading .simple false
+    let b := score p.reading p.form p.long
+    0 < a.numerator ∧ a.numerator = b.numerator ∧ a.denominator < b.denominator := by
+  have ok := (Surface.evidence h).2.1
+  obtain ⟨r,f,l⟩ := p
+  change priceCheck r = true at ok
+  have smaller := leastCost ok ⟨r,f,l⟩ rfl
+  unfold priceCheck at ok
+  obtain ⟨pr,cl,hp,hc⟩ := of_decide_eq_true ok
+  have pos : (base r).positive := ⟨pr,cl⟩
+  refine ⟨Nat.add_pos_left (Nat.mul_pos pr cl) _,?_⟩
+  cases l
+  · cases f
+    · exact False.elim (longer rfl)
+    · exact Reward.longer_clause (v := base r) (w := costs ⟨r,.explicit,false⟩)
+        pos (Nat.le_refl _) hc
+  · exact Reward.longer_proof (v := base r) (w := costs ⟨r,f,true⟩) pos hp smaller.2
+
 end IPFSLogic.USCode.TrailingCondition.Controlled.Exercise
