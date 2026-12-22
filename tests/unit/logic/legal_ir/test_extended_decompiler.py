@@ -976,6 +976,166 @@ from ipfs_datasets_py.logic.legal_ir.extended_decompiler import TYPED_DEADLINE_P
 _DEADLINE_NORM = 'Norm: "clerk" must "file" "notice".'
 _CALENDAR = TemporalDeadline("receipt_of_notice", "event", True, 3, "after", "calendar_days")
 _CALENDAR_CLAUSE = 'within 3 calendar days after event "receipt_of_notice"'
+_COMPARED_CLAUSE = (
+    'within 2 business days after event "application" or '
+    'within 2 calendar days after event "hearing", whichever is '
+)
+
+
+@pytest.mark.parametrize("selector", ["earlier", "later"])
+def test_compared_civil_deadline_roundtrip_keeps_one_typed_atom(selector):
+    profile = TYPED_DEADLINE_PROSE_PROFILE
+    prose = f"{_DEADLINE_NORM} Conditions: \"on request\". Temporal: {_COMPARED_CLAUSE}{selector}."
+    parsed = compile_extended(prose, profile=profile)
+    assert parsed is not None
+    wire = parsed.to_dict()
+    atom, = wire["statements"][0]["temporal"]
+    assert atom == {
+        "selector": selector,
+        "alternatives": [
+            {"anchor": "application", "anchor_type": "event", "offset": 2,
+             "inclusive": True, "relation": "after", "unit": "business_days"},
+            {"anchor": "hearing", "anchor_type": "event", "offset": 2,
+             "inclusive": True, "relation": "after", "unit": "calendar_days"},
+        ],
+    }
+    assert ExtendedLegalIR.from_dict(wire) == parsed
+    assert decompile_extended(parsed, profile=profile) == prose
+    assert compile_extended(prose) is None
+    for malformed in (
+        prose.replace(", whichever is " + selector, ""),
+        prose.replace("whichever is " + selector, "whichever is first"),
+        prose.replace('within 2 business days', 'less than 2 business days'),
+        prose.replace('after event "application"', 'before event "application"'),
+        prose.replace(", whichever is ", ' or within 9 calendar days after event "notice", whichever is '),
+    ):
+        assert compile_extended(malformed, profile=profile) is None
+    for modified in ({"alternatives": atom["alternatives"][:1]}, {"selector": True}, {"source_text": prose}):
+        forged = deepcopy(wire)
+        forged["statements"][0]["temporal"][0].update(modified)
+        with pytest.raises(ValueError):
+            ExtendedLegalIR.from_dict(forged)
+
+
+@pytest.mark.parametrize(("hearing_day", "hearing_due", "earlier", "later", "early_indices", "late_indices"), [
+    (24, "2024-05-26", "2024-05-26", "2024-05-29", [1], [0]),
+    (28, "2024-05-30", "2024-05-29", "2024-05-30", [0], [1]),
+    (27, "2024-05-29", "2024-05-29", "2024-05-29", [0, 1], [0, 1]),
+])
+def test_compared_civil_deadline_scores_actual_endpoints_and_keeps_ties(
+        hearing_day, hearing_due, earlier, later, early_indices, late_indices):
+    from datetime import date
+
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import CivilWorkdayCalendar
+    from ipfs_datasets_py.logic.formalization.autoencoder.ir_legal_text_roundtrip import (
+        score_deadline_legal_text_roundtrip,
+    )
+
+    first_text = f"{_DEADLINE_NORM} Temporal: {_COMPARED_CLAUSE}earlier."
+    other_text = f"{_DEADLINE_NORM} Temporal: {_COMPARED_CLAUSE}later."
+    reference = compile_extended(first_text, profile=TYPED_DEADLINE_PROSE_PROFILE)
+    assert reference is not None
+    workdays = CivilWorkdayCalendar(date(2024, 5, 24), date(2024, 5, 30),
+        tuple(date(2024, 5, day) for day in (24, 28, 29, 30)))
+    anchors = {"application": date(2024, 5, 24), "hearing": date(2024, 5, hearing_day)}
+    exact = score_deadline_legal_text_roundtrip(
+        reference, first_text, anchor_dates=anchors, workday_calendar=workdays)
+    assert exact["measurements"]["deadline_comparisons_exact"] is True
+    changed = score_deadline_legal_text_roundtrip(
+        reference, other_text, anchor_dates=anchors, workday_calendar=workdays)
+    assert changed["status"] == "complete_candidate_scored"
+    assert changed["reference_due_dates"] == [earlier]
+    assert changed["candidate_due_dates"] == [later]
+    assert changed["measurements"]["due_dates_exact"] is (earlier == later)
+    assert changed["measurements"]["typed_deadline_declarations_exact"] is False
+    assert changed["measurements"]["deadline_comparisons_exact"] is False
+    assert changed["measurements"].get("deadline_intervals_exact") is None
+    before, = changed["reference_deadline_comparisons"]
+    after, = changed["candidate_deadline_comparisons"]
+    assert before == {"statement_index": 0, "temporal_index": 0, "selector": "earlier",
+                      "alternative_cutoff_dates": ["2024-05-29", hearing_due],
+                      "cutoff_date": earlier, "selected_alternative_indices": early_indices}
+    assert after == {**before, "selector": "later", "cutoff_date": later,
+                     "selected_alternative_indices": late_indices}
+    assert changed["authority"]["proof_authority"] is False
+    assert changed["training_mask"] == changed["evaluation_gold_mask"] == 0
+
+
+def test_compared_civil_deadline_requires_both_declared_events_and_current_calendar():
+    from datetime import date, datetime
+
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import CivilWorkdayCalendar
+    from ipfs_datasets_py.logic.formalization.autoencoder.ir_legal_text_roundtrip import (
+        score_deadline_legal_text_roundtrip,
+    )
+    from ipfs_datasets_py.logic.autoformal.legal_canonical_calendar import candidate_from_typed_calendar_prose
+
+    text = f"{_DEADLINE_NORM} Temporal: {_COMPARED_CLAUSE}earlier."
+    reference = compile_extended(text, profile=TYPED_DEADLINE_PROSE_PROFILE)
+    assert reference is not None
+    anchors = {"application": date(2024, 5, 24), "hearing": date(2024, 5, 28)}
+    calendar = CivilWorkdayCalendar(date(2024, 5, 24), date(2024, 5, 30),
+        tuple(date(2024, 5, day) for day in (24, 28, 29, 30)))
+    actual = score_deadline_legal_text_roundtrip(
+        reference, text, anchor_dates=anchors, workday_calendar=calendar)
+    with pytest.raises(ValueError, match="missing civil date for deadline anchor"):
+        score_deadline_legal_text_roundtrip(reference, text, anchor_dates={"application": anchors["application"]},
+                                           workday_calendar=calendar)
+    with pytest.raises(ValueError, match="anchor dates must map"):
+        score_deadline_legal_text_roundtrip(
+            reference, text, anchor_dates={**anchors, "hearing": datetime(2024, 5, 28)}, workday_calendar=calendar)
+    with pytest.raises(ValueError, match="explicit CivilWorkdayCalendar"):
+        score_deadline_legal_text_roundtrip(reference, text, anchor_dates=anchors)
+    with pytest.raises(ValueError, match="insufficient workdays"):
+        score_deadline_legal_text_roundtrip(reference, text, anchor_dates=anchors,
+            workday_calendar=CivilWorkdayCalendar(date(2024, 5, 24), date(2024, 5, 24), (date(2024, 5, 24),)))
+    with pytest.raises(ValueError, match="input.*differs"):
+        score_deadline_legal_text_roundtrip(reference, text, anchor_dates=anchors,
+            workday_calendar=CivilWorkdayCalendar(calendar.first_date, calendar.last_date,
+                tuple(date(2024, 5, day) for day in (24, 27, 28, 29, 30))),
+            expected_input_sha256=actual["input_commitments"]["input_sha256"])
+    unresolved = score_deadline_legal_text_roundtrip(reference, text.replace('"hearing"', '"notice"'),
+                                                    anchor_dates=anchors, workday_calendar=calendar)
+    assert unresolved["status"] == "candidate_deadline_unresolved"
+    assert unresolved["candidate_due_dates"] is None
+    assert unresolved["candidate_deadline_comparisons"] is None
+    assert unresolved["measurements"]["deadline_comparisons_exact"] is None
+    with pytest.raises(ValueError, match="cannot convert this source temporal atom"):
+        candidate_from_typed_calendar_prose(text, candidate_id="fixture:paired-civil-deadline")
+
+
+def test_compared_civil_deadline_with_effective_bounds_and_scalar_deadline():
+    from datetime import date
+
+    from ipfs_datasets_py.logic.formalization.autoencoder.ir_legal_text_roundtrip import (
+        score_effective_date_legal_text_roundtrip,
+    )
+    from ipfs_datasets_py.logic.legal_ir.extended_decompiler import EFFECTIVE_DATE_PROSE_PROFILE
+
+    pair = ('within 0 calendar days after event "application" or '
+            'within 1 calendar day after event "hearing", whichever is earlier')
+    temporal = f"effective from 2024-05-01; {pair}; {_CALENDAR_CLAUSE}; effective through 2024-06-01"
+    text = f"{_DEADLINE_NORM} Temporal: {temporal}."
+    profile = EFFECTIVE_DATE_PROSE_PROFILE
+    reference = compile_extended(text, profile=profile)
+    assert reference is not None
+    assert ExtendedLegalIR.from_dict(reference.to_dict()) == reference
+    assert decompile_extended(reference, profile=profile) == text
+    anchors = {"application": date(2024, 5, 24), "hearing": date(2024, 5, 24),
+               "receipt_of_notice": date(2024, 5, 25)}
+    changed = score_effective_date_legal_text_roundtrip(
+        reference, text.replace("whichever is earlier", "whichever is later"),
+        as_of_date=date(2024, 6, 1), anchor_dates=anchors)
+    assert changed["measurements"]["effective_window_exact_as_of"] is True
+    assert changed["measurements"]["deadline_comparisons_exact"] is False
+    assert changed["measurements"]["deadline_intervals_exact"] is True
+    assert changed["reference_due_dates"] == ["2024-05-24", "2024-05-28"]
+    assert changed["candidate_due_dates"] == ["2024-05-25", "2024-05-28"]
+    assert changed["reference_deadline_comparisons"][0]["temporal_index"] == 0
+    assert changed["reference_deadline_intervals"] == [{
+        "statement_index": 0, "trigger_date": "2024-05-25", "cutoff_date": "2024-05-28",
+        "lower_inclusive": False, "upper_inclusive": True,
+    }]
 
 
 @pytest.mark.parametrize("clause,expected", [

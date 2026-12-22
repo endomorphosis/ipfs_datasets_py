@@ -1,5 +1,27 @@
 # Current handoff
 
+## Resolve controlled comparisons on a declared civil calendar
+
+The typed deadline profile accepts two complete inclusive after-event clauses
+with an explicit “whichever is earlier” or “whichever is later” selector.
+For example, it can compare two business days after the application with two
+calendar days after the hearing. The IR retains both typed clauses in their
+original order. The scorer requires both named event dates and complete workday
+coverage where applicable. It reports both cutoffs, the selected upper cutoff,
+and both winning indices when the dates tie.
+
+Typed agreement, cutoff agreement, and the comparison details are reported
+separately. Effective-date bounds and existing single-deadline intervals
+retain their own comparisons. A paired cutoff supplies no activation bound.
+Unresolved reference inputs require completion, unresolved candidate inputs
+leave the date score unset, and Native projection still refuses this paired
+atom. This is controlled-prose software coverage using caller-declared inputs.
+
+Local validation passed 987 cases. Six new cases reproduced the previous
+refusal and pass with this implementation. The additional mixed-profile
+regression exercises effective bounds, a paired cutoff and a scalar interval
+on the same norm.
+
 ### 2026-12-22 Drafted proof answers and kernel verdicts
 
 The drafted F-Logic route lowers the selected obligation against the

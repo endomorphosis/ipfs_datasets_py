@@ -83,6 +83,44 @@ class TemporalDeadline:
         return cls(**value)
 
 
+def _is_inclusive_civil_deadline(deadline: TemporalDeadline) -> bool:
+    return (deadline.anchor_type == "event" and deadline.relation == "after"
+            and deadline.inclusive and deadline.unit in _DAY_UNITS)
+
+
+@dataclass(frozen=True, slots=True)
+class TemporalDeadlineComparison:
+    """Two ordered civil deadlines with an explicit cutoff selector."""
+
+    alternatives: tuple[TemporalDeadline, TemporalDeadline]
+    selector: str
+
+    def __post_init__(self):
+        if (type(self.selector) is not str or self.selector not in ("earlier", "later")
+                or type(self.alternatives) is not tuple or len(self.alternatives) != 2):
+            raise ValueError("two typed deadlines and an earlier or later selector required")
+        for deadline in self.alternatives:
+            if type(deadline) is not TemporalDeadline:
+                raise ValueError("exact TemporalDeadline alternatives required")
+            TemporalDeadline.__post_init__(deadline)
+            if not _is_inclusive_civil_deadline(deadline):
+                raise ValueError("inclusive after/event calendar or business alternatives required")
+
+    def to_dict(self) -> dict[str, Any]:
+        TemporalDeadlineComparison.__post_init__(self)
+        return {"selector": self.selector,
+                "alternatives": [deadline.to_dict() for deadline in self.alternatives]}
+
+    @classmethod
+    def from_dict(cls, value: object) -> TemporalDeadlineComparison:
+        if (type(value) is not dict or any(type(key) is not str for key in value)
+                or set(value) != {"alternatives", "selector"}
+                or type(value["alternatives"]) is not list or len(value["alternatives"]) != 2):
+            raise ValueError("closed two-alternative deadline comparison required")
+        first, second = value["alternatives"]
+        return cls((TemporalDeadline.from_dict(first), TemporalDeadline.from_dict(second)), value["selector"])
+
+
 def parse_temporal_deadline(text: str) -> TemporalDeadline | None:
     """Parse one complete explicit deadline clause with a named anchor."""
     if type(text) is not str:
@@ -102,8 +140,32 @@ def parse_temporal_deadline(text: str) -> TemporalDeadline | None:
                             relation == "before_or_at", 0, relation, "instant")
 
 
-def render_temporal_deadline(deadline: TemporalDeadline) -> str:
+def parse_temporal_deadline_comparison(text: str) -> TemporalDeadlineComparison | None:
+    """Parse two complete named-event clauses and their shared selector."""
+    if type(text) is not str:
+        raise ValueError("deadline comparison must be text")
+    clauses, separator, selector = text.rpartition(", whichever is ")
+    if not separator or selector not in ("earlier", "later"):
+        return None
+    first, separator, second = clauses.partition(" or ")
+    if not separator:
+        return None
+    first_deadline = parse_temporal_deadline(first)
+    second_deadline = parse_temporal_deadline(second)
+    if (first_deadline is None or second_deadline is None
+            or not _is_inclusive_civil_deadline(first_deadline)
+            or not _is_inclusive_civil_deadline(second_deadline)):
+        return None
+    return TemporalDeadlineComparison((first_deadline, second_deadline), selector)
+
+
+def render_temporal_deadline(deadline: TemporalDeadline | TemporalDeadlineComparison) -> str:
     """Render a typed constraint as controlled prose with an explicit unit and boundary."""
+    if type(deadline) is TemporalDeadlineComparison:
+        TemporalDeadlineComparison.__post_init__(deadline)
+        first, second = deadline.alternatives
+        return (f"{render_temporal_deadline(first)} or {render_temporal_deadline(second)}, "
+                f"whichever is {deadline.selector}")
     if type(deadline) is not TemporalDeadline:
         raise ValueError("typed temporal deadline required")
     TemporalDeadline.__post_init__(deadline)
@@ -340,8 +402,9 @@ def _digest(value: Any) -> str:
     ).hexdigest()
 
 
-__all__ = ["TDFOL_COMPILER_REPAIR_SCHEMA_VERSION", "TemporalDeadline", "compile_temporal_deadline",
-           "parse_temporal_deadline", "render_temporal_deadline"]
+__all__ = ["TDFOL_COMPILER_REPAIR_SCHEMA_VERSION", "TemporalDeadline", "TemporalDeadlineComparison",
+           "compile_temporal_deadline", "parse_temporal_deadline", "parse_temporal_deadline_comparison",
+           "render_temporal_deadline"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,9 +451,7 @@ def evaluate_civil_deadline(deadline: TemporalDeadline, trigger_date: date, *,
     if type(deadline) is not TemporalDeadline:
         raise ValueError("exact TemporalDeadline required")
     TemporalDeadline.__post_init__(deadline)
-    if (deadline.anchor_type != "event" or deadline.relation != "after"
-            or deadline.inclusive is not True
-            or deadline.unit not in ("calendar_days", "business_days")):
+    if not _is_inclusive_civil_deadline(deadline):
         raise ValueError("inclusive after/event calendar or business deadline required")
     if type(trigger_date) is not date:
         raise ValueError("exact civil trigger date required")
@@ -412,4 +473,25 @@ def evaluate_civil_deadline(deadline: TemporalDeadline, trigger_date: date, *,
     return workday_calendar.workdays[index]
 
 
-__all__ += ["CivilWorkdayCalendar", "evaluate_civil_deadline"]
+def evaluate_civil_deadline_comparison(
+    comparison: TemporalDeadlineComparison, anchor_dates: dict[str, date], *,
+    workday_calendar: CivilWorkdayCalendar | None = None,
+) -> tuple[date, tuple[date, date]]:
+    """Return the selected upper cutoff and both cutoffs in declaration order."""
+    if type(comparison) is not TemporalDeadlineComparison:
+        raise ValueError("exact TemporalDeadlineComparison required")
+    TemporalDeadlineComparison.__post_init__(comparison)
+    if type(anchor_dates) is not dict:
+        raise ValueError("explicit civil date bindings required")
+    first, second = comparison.alternatives
+    try:
+        first_trigger, second_trigger = anchor_dates[first.anchor], anchor_dates[second.anchor]
+    except KeyError as error:
+        raise ValueError("missing civil date for deadline anchor") from error
+    cutoffs = (evaluate_civil_deadline(first, first_trigger, workday_calendar=workday_calendar),
+               evaluate_civil_deadline(second, second_trigger, workday_calendar=workday_calendar))
+    selected = min(cutoffs) if comparison.selector == "earlier" else max(cutoffs)
+    return selected, cutoffs
+
+
+__all__ += ["CivilWorkdayCalendar", "evaluate_civil_deadline", "evaluate_civil_deadline_comparison"]

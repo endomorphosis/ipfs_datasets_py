@@ -1064,8 +1064,13 @@ def _prepare_civil_deadline_context(anchor_dates, workday_calendar):
 
 def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
     from dataclasses import replace
-    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, evaluate_civil_deadline
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import (
+        TemporalDeadline, TemporalDeadlineComparison, evaluate_civil_deadline,
+        evaluate_civil_deadline_comparison,
+    )
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import EffectiveFrom, EffectiveThrough, NormV2
+
+    deadline_types = (TemporalDeadline, TemporalDeadlineComparison)
 
     def declarations_by_statement(ir):
         result = []
@@ -1076,13 +1081,13 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
             # deadline's ordered position among the other temporal clauses.
             temporal = tuple(item for item in statement.temporal
                              if type(item) not in (EffectiveFrom, EffectiveThrough))
-            if not any(type(item) is TemporalDeadline for item in temporal):
+            if not any(type(item) in deadline_types for item in temporal):
                 continue
-            remaining = tuple(item for item in temporal if type(item) is not TemporalDeadline)
+            remaining = tuple(item for item in temporal if type(item) not in deadline_types)
             attachment = replace(statement, temporal=remaining)
             result.extend((statement_index, temporal_index, attachment, clause)
                           for temporal_index, clause in enumerate(temporal)
-                          if type(clause) is TemporalDeadline)
+                          if type(clause) in deadline_types)
         return result
 
     def declared_rows(declarations):
@@ -1091,7 +1096,17 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
 
     def due_dates_by_statement(declarations):
         result = []
-        for statement_index, _, attachment, deadline in declarations:
+        for statement_index, temporal_index, attachment, deadline in declarations:
+            if type(deadline) is TemporalDeadlineComparison:
+                cutoff, alternatives = evaluate_civil_deadline_comparison(
+                    deadline, anchors, workday_calendar=workday_calendar)
+                comparison = {"statement_index": statement_index, "temporal_index": temporal_index,
+                              "selector": deadline.selector, "cutoff_date": cutoff.isoformat(),
+                              "alternative_cutoff_dates": [day.isoformat() for day in alternatives],
+                              "selected_alternative_indices": [index for index, day in enumerate(alternatives)
+                                                               if day == cutoff]}
+                result.append((attachment, comparison))
+                continue
             _require(deadline.anchor in anchors, "missing civil date for deadline anchor")
             trigger = anchors[deadline.anchor]
             cutoff_deadline = deadline
@@ -1139,15 +1154,20 @@ def _score_civil_deadlines(reference, candidate, *, anchors, workday_calendar):
         "due_dates_exact": (None if candidate_dates is None or status == "no_deadlines"
                             else date_attachments(candidate_dates) == date_attachments(reference_dates)),
     }
-    if reference_dates or candidate_dates or status == "candidate_deadline_unresolved":
-        observations.update(
-            reference_deadline_intervals=[interval for _, interval in reference_dates],
-            candidate_deadline_intervals=None if candidate_dates is None else
-                [interval for _, interval in candidate_dates],
-        )
-        measurements["deadline_intervals_exact"] = (
-            None if candidate_dates is None else candidate_dates == reference_dates
-        )
+    declaration_types = {type(clause) for _, _, _, clause in reference_declarations + (candidate_declarations or [])}
+    for field, deadline_type in (("intervals", TemporalDeadline), ("comparisons", TemporalDeadlineComparison)):
+        if deadline_type not in declaration_types:
+            continue
+        compared = deadline_type is TemporalDeadlineComparison
+        reference_rows = [(statement, row) for statement, row in reference_dates if ("selector" in row) == compared]
+        candidate_rows = None if candidate_dates is None else [
+            (statement, row) for statement, row in candidate_dates if ("selector" in row) == compared
+        ]
+        observations[f"reference_deadline_{field}"] = [row for _, row in reference_rows]
+        observations[f"candidate_deadline_{field}"] = (
+            None if candidate_rows is None else [row for _, row in candidate_rows])
+        measurements[f"deadline_{field}_exact"] = (
+            None if candidate_rows is None else candidate_rows == reference_rows)
     return {"status": status, "observations": observations, "measurements": measurements}
 
 
@@ -1163,6 +1183,7 @@ def score_deadline_legal_text_roundtrip(reference_ir, candidate_text, *,
     carrying those deadlines. Different deadline clauses on the same norm can
     produce the same date in that context. Interval agreement also compares
     the trigger dates and endpoint conventions of inclusive and strict cutoffs.
+    Compared deadlines report both cutoffs, their selector and any ties.
     Candidate-only date evaluation failures keep reconstruction measurements
     and leave date agreement unresolved. The support and abstention counts
     describe prose reconstruction.
@@ -1248,7 +1269,7 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
     from dataclasses import replace
     from datetime import date
 
-    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline
+    from ipfs_datasets_py.logic.TDFOL.compiler_repairs import TemporalDeadline, TemporalDeadlineComparison
     from ipfs_datasets_py.logic.legal_ir.extended_contracts import (
         EffectiveFrom, EffectiveThrough, ExtendedEffectiveDateLegalIR, NormV2,
     )
@@ -1283,7 +1304,7 @@ def score_effective_date_legal_text_roundtrip(reference_ir, candidate_text, *,
                 elif type(bound) is EffectiveThrough:
                     observation.update(effective_through=bound.effective_through,
                                        not_ended_on_as_of=bound.has_not_ended_on(as_of_date))
-                elif anchors is None or type(bound) is not TemporalDeadline:
+                elif anchors is None or type(bound) not in (TemporalDeadline, TemporalDeadlineComparison):
                     remaining.append(bound)
             if len(observation) == 1:
                 continue

@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import date
 from typing import ClassVar
 
-from ..TDFOL.compiler_repairs import TemporalDeadline
+from ..TDFOL.compiler_repairs import TemporalDeadline, TemporalDeadlineComparison
 
 
 EXTENDED_IR_SCHEMA = "legal-surface-ir/v2"
@@ -126,7 +126,7 @@ class NormV2:
     scope: tuple[str, ...] = ()
     conditions: tuple[str, ...] = ()
     exceptions: tuple[str, ...] = ()
-    temporal: tuple[str | TemporalDeadline | EffectiveFrom | EffectiveThrough, ...] = ()
+    temporal: tuple[str | TemporalDeadline | TemporalDeadlineComparison | EffectiveFrom | EffectiveThrough, ...] = ()
     kind: str = field(default="norm", init=False)
 
     def __post_init__(self):
@@ -152,8 +152,8 @@ class NormV2:
                 if effective_through is not None:
                     raise ValueError("a norm may have at most one explicit effective-through date")
                 effective_through = temporal.effective_through
-            elif type(temporal) is TemporalDeadline:
-                TemporalDeadline.__post_init__(temporal)
+            elif type(temporal) in (TemporalDeadline, TemporalDeadlineComparison):
+                type(temporal).__post_init__(temporal)
             else:
                 raise ValueError("literal temporal atom, typed deadline or typed effective date required")
         if effective_from is not None and effective_through is not None and effective_from > effective_through:
@@ -182,7 +182,8 @@ class ExtendedLegalIR:
             if statement.kind not in _KINDS or _KINDS[statement.kind] is not type(statement):
                 raise ValueError("statement discriminator differs from type")
             if type(statement) is NormV2:
-                if any(type(temporal) is TemporalDeadline for temporal in statement.temporal):
+                if any(type(temporal) in (TemporalDeadline, TemporalDeadlineComparison)
+                       for temporal in statement.temporal):
                     has_deadline = True
                 if any(type(temporal) in (EffectiveFrom, EffectiveThrough) for temporal in statement.temporal):
                     has_effective_date = True
@@ -196,6 +197,11 @@ class ExtendedLegalIR:
         statements = []
         for statement in self.statements:
             value = asdict(statement)
+            if type(statement) is NormV2:
+                value["temporal"] = [
+                    atom.to_dict() if type(atom) is TemporalDeadlineComparison else serialized
+                    for atom, serialized in zip(statement.temporal, value["temporal"], strict=True)
+                ]
             statements.append({key: list(item) if isinstance(item, tuple) else item
                                for key, item in value.items()})
         return {"schema": self.schema, "statements": statements}
@@ -235,6 +241,8 @@ class ExtendedLegalIR:
                     elif (ir_kind is ExtendedEffectiveDateLegalIR and type(item) is dict
                           and set(item) == {"effective_through"}):
                         temporal.append(EffectiveThrough(item["effective_through"]))
+                    elif type(item) is dict and set(item) == {"alternatives", "selector"}:
+                        temporal.append(TemporalDeadlineComparison.from_dict(item))
                     else:
                         temporal.append(TemporalDeadline.from_dict(item))
                 arguments["temporal"] = tuple(temporal)

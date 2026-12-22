@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 
-from ..TDFOL.compiler_repairs import parse_temporal_deadline
+from ..TDFOL.compiler_repairs import parse_temporal_deadline, parse_temporal_deadline_comparison
 from .extended_contracts import (
     DefinitionV2, EffectiveFrom, EffectiveThrough, ExtendedDeadlineLegalIR,
     ExtendedEffectiveDateLegalIR, ExtendedLegalIR, MAX_STATEMENTS, NormV2, PolicyV2,
@@ -49,7 +49,9 @@ class _ClauseReader:
         if self.starts('"'):
             return self.atom()
         match = _DEADLINE_CLAUSE.match(self.text, self.position)
-        deadline = parse_temporal_deadline(match[0]) if match is not None else None
+        if match is None:
+            raise ValueError("explicit typed deadline required")
+        deadline = parse_temporal_deadline(match[0]) or parse_temporal_deadline_comparison(match[0])
         if deadline is None:
             raise ValueError("unsupported or incomplete explicit typed deadline")
         self.position = match.end()
