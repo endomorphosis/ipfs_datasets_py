@@ -12113,6 +12113,7 @@ def test_readonly_state_exports_actual_generation_guard_scope():
         scope = dict(self=backend, execution_guard=lambda: None, llama_model=False,
                      qwen2_model=False, model_owner=backend.model, owner_identity=owner_identity,
                      original_owner_identity=original_owner_identity,
+                     selected_codec=backend.target_codec, configuration=backend._configuration(),
                      contract=backend._pipeline_contract(), bounded_source_records=lambda: None,
                      _reviewed_wire=lambda value: b"unchanged", records=[], original_raw=b"unchanged",
                      TrainingJobValidationError=worker.TrainingJobValidationError)
@@ -16995,3 +16996,27 @@ def test_compact_t5_batched_partitions_large_sources_without_shortening_them():
     rows = [{"source_token_ids": [5] * length} for length in lengths]
     assert list(worker._compact_t5_generation_groups(rows, heads=2)) == [[0, 1, 2, 3], [4], [5], [6, 7]]
     assert [len(row["source_token_ids"]) for row in rows] == lengths
+
+
+@pytest.mark.parametrize(("value", "other", "expected"), [
+    (1.0, 1.0, True),
+    (1.0, 2.0, False),
+    (float("nan"), float("nan"), False),
+    (0.0, -0.0, False),
+])
+def test_reviewed_prefix_resident_comparison_keeps_exact_cpu_fallback(
+        monkeypatch, value, other, expected):
+    torch = pytest.importorskip("torch")
+    backend = object.__new__(worker.TorchReviewedDecoderBackend)
+    cpu = torch.Tensor.cpu
+    cpu_calls = []
+
+    def observe_cpu(tensor):
+        cpu_calls.append(tensor.device.type)
+        return cpu(tensor)
+
+    monkeypatch.setattr(torch.Tensor, "cpu", observe_cpu)
+    left = {"state": (torch.tensor([value], dtype=torch.bfloat16, device="cpu"),)}
+    right = {"state": (torch.tensor([other], dtype=torch.bfloat16, device="cpu"),)}
+    assert backend._same(left, right, _keep_cuda_resident=True) is expected
+    assert cpu_calls == ["cpu", "cpu"]

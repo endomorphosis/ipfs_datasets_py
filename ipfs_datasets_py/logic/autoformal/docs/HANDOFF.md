@@ -1,5 +1,32 @@
 # Current handoff
 
+### LIR-20 and LIR-22 · Saved prefill and CUDA prefix state
+
+The saved Llama comparison on three authored cases per layout records four of
+six full-context timeouts during prefill and two during decode. All six
+compact-context runs reached decode before timing out. The old child receipts
+support this phase attribution under their existing 20-second row limit. The
+saved evaluation receipts remain byte-exact. Eighteen detached controls use the
+child progress to check the current geometry validator.
+
+The v1 validator refuses impossible partial progress. Cold progress advances in
+256-token chunks. Off-grid progress must be compatible with an eligible prefix
+from the preceding row. The checks retain short final chunks and possible donor
+offsets. A separate owning-test fixture supplies the declared source identity
+required by the existing consumer binding.
+
+The repeated model-state guard compares supported contiguous CUDA tensors on
+their original device. On the admitted NVIDIA GB10 authored fixture, one guard
+call went from six CUDA-to-CPU tensor copies to zero. Its six numeric and byte
+comparisons still ran, and signed-zero mutation was detected and restored. CUDA
+leases closed with zero reserved or allocated Torch bytes. The device fixture
+loaded no pretrained weights and ran no model forward.
+
+Local validation covers 81 evaluator cases, 36 source-binding fixture cases,
+and 23 worker cases. The broader evaluator trial stopped after exposing the
+stale fixture. The scoped replay passed all 36 cases that exposed that fixture error.
+Production performance and legal accuracy remain unmeasured by these checks.
+
 ### LIR-21 selected remote file readback and temporal-facet measurements
 
 The V4 physical closure can bind the current law viewer, the exact selected

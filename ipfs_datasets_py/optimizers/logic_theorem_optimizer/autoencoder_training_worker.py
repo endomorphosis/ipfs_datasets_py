@@ -4200,7 +4200,7 @@ class TorchReviewedDecoderBackend:
         if not self.restored_checkpoint_matches(model_bytes, optimizer_bytes):
             raise TrainingJobValidationError("Torch model/optimizer state did not restore exactly")
 
-    def _same(self, left, right, *, _finite_reference=False):
+    def _same(self, left, right, *, _finite_reference=False, _keep_cuda_resident=False):
         torch = self._torch()
         if torch.is_tensor(left) or torch.is_tensor(right):
             if not (torch.is_tensor(left) and torch.is_tensor(right) and left.dtype == right.dtype and
@@ -4210,8 +4210,18 @@ class TorchReviewedDecoderBackend:
                 and left.device.type == right.device.type == "cpu"
                 and left.layout == right.layout == torch.strided
                 and right.dtype in (torch.bfloat16, torch.float32))
-            left = left.detach().cpu().resolve_conj().resolve_neg().contiguous()
-            right = right.detach().cpu().resolve_conj().resolve_neg().contiguous()
+            # A live CUDA epoch repeatedly compares the loaded model against
+            # its private snapshot. Keep simple resident views on that device.
+            if (_keep_cuda_resident and type(left) is type(right) is torch.Tensor
+                    and left.device.type == "cuda" and left.device == right.device
+                    and left.layout == right.layout == torch.strided
+                    and left.dtype in (torch.bfloat16, torch.float32)
+                    and left.is_contiguous() and right.is_contiguous()
+                    and not (left.is_conj() or right.is_conj() or left.is_neg() or right.is_neg())):
+                left, right = left.detach(), right.detach()
+            else:
+                left = left.detach().cpu().resolve_conj().resolve_neg().contiguous()
+                right = right.detach().cpu().resolve_conj().resolve_neg().contiguous()
             # Exact floating bytes matching a validated finite reference
             # imply numeric equality. Other callers retain the NaN check.
             # The byte check always distinguishes signs of zero.
@@ -4219,10 +4229,12 @@ class TorchReviewedDecoderBackend:
                     torch.equal(left.reshape(-1).view(torch.uint8), right.reshape(-1).view(torch.uint8)))
         if type(left) is dict and type(right) is dict:
             return set(left) == set(right) and all(
-                self._same(left[key], right[key], _finite_reference=_finite_reference) for key in left)
+                self._same(left[key], right[key], _finite_reference=_finite_reference,
+                           _keep_cuda_resident=_keep_cuda_resident) for key in left)
         if type(left) in (list, tuple) and type(right) is type(left):
             return len(left) == len(right) and all(
-                self._same(a, b, _finite_reference=_finite_reference) for a, b in zip(left, right))
+                self._same(a, b, _finite_reference=_finite_reference,
+                           _keep_cuda_resident=_keep_cuda_resident) for a, b in zip(left, right))
         return type(left) is type(right) and left == right
 
     def restored_checkpoint_matches(self, model_bytes, optimizer_bytes):
@@ -4342,9 +4354,12 @@ class TorchReviewedDecoderBackend:
                         or any(module.training for module, _ in modes)
                         or any(not self._same(forward_controls(module), controls) for module, controls in layer_controls)
                         or (torch.get_num_threads(), torch.get_float32_matmul_precision()) != torch_settings
-                        or not self._same(self._model_state(), model_state, _finite_reference=finite_cpu_reference)
-                        or not all(self._same(value, saved) for value, saved in llama_buffers)
-                        or not all(self._same(value, saved) for _, _, value, saved, *_ in rotary_binding)):
+                        or not self._same(self._model_state(), model_state,
+                                          _finite_reference=finite_cpu_reference, _keep_cuda_resident=True)
+                        or not all(self._same(value, saved, _keep_cuda_resident=True)
+                                   for value, saved in llama_buffers)
+                        or not all(self._same(value, saved, _keep_cuda_resident=True)
+                                   for _, _, value, saved, *_ in rotary_binding)):
                     raise TrainingJobValidationError("shared prefix model state changed")
 
             state += (check_prefix_epoch,)

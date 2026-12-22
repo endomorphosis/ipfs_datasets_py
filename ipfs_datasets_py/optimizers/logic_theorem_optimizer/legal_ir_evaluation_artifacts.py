@@ -2691,6 +2691,8 @@ _LLAMA_TYPED_RECORD_ENVELOPE_COMPARISON = (
 )
 _ROW_PHASE_OBSERVATION_SCHEMA = "reviewed-bounded-prefill-row-progress/v1"
 _ROW_PHASE_MAX_SEQUENCE_TOKENS = 262144  # Upper bound on the worker's admitted sequence length.
+_ROW_PHASE_PREFILL_CHUNK_TOKENS = 256
+_ROW_PHASE_MIN_SHARED_PREFIX_TOKENS = 1024
 _SMOLLM2_CUDA_PRODUCER_PREFIX = "reviewed-decoder-smollm2-cuda-producer/v1:"
 _SOURCE_CONDITIONING_COMPARISONS = {
     "Llama": ("reviewed-decoder-source-producer-policy/v3",
@@ -2739,6 +2741,7 @@ def _check_observed_row_phase_progress(call, *, generation_profile, max_output_t
             or progress["schema"] != _ROW_PHASE_OBSERVATION_SCHEMA
             or type(progress["rows"]) is not list or len(progress["rows"]) != len(raw)):
         raise InvalidEvaluationArtifactError("row phase observation requires every ordered generation row")
+    possible_donor_prompt = 0
     for row, trace in zip(progress["rows"], raw, strict=True):
         if (type(row) is not dict or set(row) != {
                 "id", "prompt_tokens", "prefill_tokens", "decode_started", "deadline_phase"}
@@ -2763,11 +2766,21 @@ def _check_observed_row_phase_progress(call, *, generation_profile, max_output_t
         if ((not full_prefill and (emitted or decode_started or not deadline))
                 or decode_started != (emitted >= 2)):
             raise InvalidEvaluationArtifactError("row phase observation contradicts saved generation progress")
+        if not full_prefill:
+            # The v1 worker advances partial cold prefill in whole chunks.
+            # An offset between chunk boundaries requires a prefix from the
+            # immediately preceding row, which must have emitted a token.
+            offset = row["prefill_tokens"] % _ROW_PHASE_PREFILL_CHUNK_TOKENS
+            smallest_prefix = _ROW_PHASE_MIN_SHARED_PREFIX_TOKENS + offset
+            if offset and smallest_prefix > min(possible_donor_prompt, row["prefill_tokens"]):
+                raise InvalidEvaluationArtifactError(
+                    "row phase observation falls outside a possible prefill chunk boundary")
         expected_phase = None
         if deadline:
             expected_phase = "prefill" if not full_prefill else ("decode" if decode_started else "after_prefill")
         if row["deadline_phase"] != expected_phase:
             raise InvalidEvaluationArtifactError("row phase observation contradicts the saved deadline")
+        possible_donor_prompt = row["prompt_tokens"] if emitted else 0
     return copy.deepcopy(progress)
 
 

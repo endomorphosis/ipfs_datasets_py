@@ -664,7 +664,8 @@ def _producer_reviewed_case(monkeypatch, *, count=1, change=None, context_partit
     # the returned assessment. Each fictional row covers its entire source.
     declared_units = [{
         "unit_id": row["unit_id"],
-        "source_version": {"record_cid": row["canonical_ir"]["source_binding"]["source_version_cid"]},
+        "source_version": {"source_id": "fixture:producer-source",
+            "record_cid": row["canonical_ir"]["source_binding"]["source_version_cid"]},
         "occurrence": {"start_char": 0, "end_char": len(row["source_text"])},
     } for row in rows]
     replay = {"preparation": {"declaration": {"units": declared_units}}, "expected_preparation_sha256": "e" * 64,
@@ -10790,3 +10791,58 @@ def test_paired_generation_dispositions_keeps_cases_with_unavailable_traces():
         {"left_outcome": "error", "left_reason": "RuntimeError", "right_outcome": "abstained",
          "right_reason": None, "count": 1, "case_ids": ["b"]},
     ]
+
+
+@pytest.mark.parametrize(("previous_prompt", "previous_emitted", "prefill", "accepted"), [
+    (None, None, 0, True),
+    (None, None, 256, True),
+    (None, None, 17, False),
+    (None, None, 1057, False),
+    (4179, 0, 1057, False),
+    (900, 1, 1057, False),
+    (1056, 1, 1313, False),
+    (1057, 1, 1313, True),
+    (4179, 1, 33, False),
+    (4179, 1, 1057, True),
+    (900, 1, 1280, True),
+])
+def test_reviewed_saved_llama_prefill_progress_requires_possible_chunk_boundary(
+        previous_prompt, previous_emitted, prefill, accepted):
+    rows, traces = [], []
+    if previous_prompt is not None:
+        rows.append(dict(id="donor", prompt_tokens=previous_prompt, prefill_tokens=previous_prompt,
+                         decode_started=False, deadline_phase="after_prefill" if not previous_emitted else None))
+        traces.append(dict(id="donor", generated_token_ids=[1] if not previous_emitted else [1, 2],
+                           reason="generation_time_limit_without_eos" if not previous_emitted else None))
+    rows.append(dict(id="receiver", prompt_tokens=4179, prefill_tokens=prefill,
+                     decode_started=False, deadline_phase="prefill"))
+    traces.append(dict(id="receiver", generated_token_ids=[1], reason="generation_time_limit_without_eos"))
+    call = dict(completed=True, raw_generation_outputs=traces,
+                row_phase_observation=dict(schema="reviewed-bounded-prefill-row-progress/v1", rows=rows))
+    options = dict(generation_profile="builtin-llama-bounded-prefill-kv/v1", max_output_tokens=128,
+                   sequence_token_limit=8192)
+    if accepted:
+        assert _producer_owner._check_observed_row_phase_progress(call, **options) == call["row_phase_observation"]
+    else:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="prefill chunk boundary"):
+            _producer_owner._check_observed_row_phase_progress(call, **options)
+
+
+def test_reviewed_retention_refuses_impossible_prefill_before_scoring(reviewed_source_contrast_controls, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    artifact = reviewed_source_contrast_controls["incomplete"]
+    offered, call = _profile_saved_llama_row_phases(artifact)
+    baseline = _recommit_profiled_retention(artifact, offered)
+    progress = _add_saved_llama_row_phases(call)
+    progress["rows"][0].update(prompt_tokens=900, prefill_tokens=900)
+    progress["rows"][1].update(prefill_tokens=1057, decode_started=False, deadline_phase="prefill")
+    trace = call["raw_generation_outputs"][1]
+    trace["generated_token_ids"] = trace["generated_token_ids"][:1]
+    trace["reason"] = "generation_time_limit_without_eos"
+    _record_fictional_serial_deadline_duration(offered)
+    changed = _recommit_profiled_retention(artifact, offered)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_: pytest.fail("impossible saved prefill reached retained scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="prefill chunk boundary"):
+        _compare_reviewed_retention(baseline, changed)
