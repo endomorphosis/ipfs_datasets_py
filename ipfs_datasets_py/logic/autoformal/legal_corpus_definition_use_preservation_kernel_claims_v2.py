@@ -20,6 +20,8 @@ PHYSICAL_FOL_SCHEMA = "legal-corpus-physical-v4-fol-kernel-claim-projection/v1"
 PHYSICAL_FOL_PROFILE = "retained-physical-fol-whole-norm-kernel-claim/v1"
 PHYSICAL_MIXED_SCHEMA = "legal-corpus-physical-v4-mixed-kernel-claim-projection/v1"
 PHYSICAL_MIXED_PROFILE = "retained-physical-mixed-tdfol-whole-norm-kernel-claim/v1"
+PHYSICAL_SOURCE_BOUND_SCHEMA = "legal-corpus-source-bound-physical-kernel-claim/v1"
+PHYSICAL_SOURCE_BOUND_PROFILE = "retained-source-bound-physical-whole-norm-kernel-claim/v1"
 PHYSICAL_MODAL_SCHEMA = "legal-corpus-source-bound-physical-modal-kernel-claim/v1"
 PHYSICAL_MODAL_PROFILE = "retained-physical-modal-whole-norm-kernel-claim/v1"
 STATEMENT_SCHEMA = "lean-kernel-proposition/v1"
@@ -108,12 +110,14 @@ def _projection_storage(projection):
     from . import legal_corpus_definition_use_preservation_theorem_lineage_v2 as storage
     document = KernelClaimProjection.to_dict(projection)
     single = type(document) is dict and document.get("schema") in (
-        PHYSICAL_FOL_SCHEMA, PHYSICAL_MIXED_SCHEMA, PHYSICAL_MODAL_SCHEMA)
+        PHYSICAL_FOL_SCHEMA, PHYSICAL_MIXED_SCHEMA, PHYSICAL_SOURCE_BOUND_SCHEMA, PHYSICAL_MODAL_SCHEMA)
     snapshot = storage._claim_snapshot(projection.claims, expected_count=1 if single else MAX_CLAIMS)
     snapshot_raw = _wire(snapshot)
     _need(type(document) is dict and (document.get("schema"), document.get("profile")) in (
               (SCHEMA, PROFILE), (PHYSICAL_FOL_SCHEMA, PHYSICAL_FOL_PROFILE),
-              (PHYSICAL_MIXED_SCHEMA, PHYSICAL_MIXED_PROFILE), (PHYSICAL_MODAL_SCHEMA, PHYSICAL_MODAL_PROFILE))
+              (PHYSICAL_MIXED_SCHEMA, PHYSICAL_MIXED_PROFILE),
+              (PHYSICAL_SOURCE_BOUND_SCHEMA, PHYSICAL_SOURCE_BOUND_PROFILE),
+              (PHYSICAL_MODAL_SCHEMA, PHYSICAL_MODAL_PROFILE))
           and _wire(document.get("claims")) == snapshot_raw,
           "serialized and genuine typed kernel-claim storage differ")
     return document, snapshot_raw
@@ -797,7 +801,7 @@ def _mixed_kernel_statement(capture, definition_instance_module, norm_instance_m
     return statement_raw, premises
 
 
-def _physical_claim_sources(payload, original_files, *, mixed, modal=False):
+def _physical_claim_sources(payload, original_files, *, mixed, modal=False, source_bound=False):
     from . import legal_corpus_shared_lake as shared
 
     context, project = payload["context"], payload["project"]
@@ -815,7 +819,7 @@ def _physical_claim_sources(payload, original_files, *, mixed, modal=False):
         "declaration_sha256": "declaration_sha256",
     }
     schema = (shared._REVIEWED_SOURCE_BOUND_PHYSICAL_REALIZATION_BINDINGS_SCHEMA
-              if modal else "legal-reviewed-definition-realization-bindings/v1")
+              if source_bound or modal else "legal-reviewed-definition-realization-bindings/v1")
     application = (shared.REVIEWED_MODAL_DEFINITION_APPLICATION_PROFILE
                    if modal else "whole-norm-definition-expansion/v1")
     _need(type(bindings) is dict
@@ -851,8 +855,9 @@ def _physical_claim_sources(payload, original_files, *, mixed, modal=False):
           and definition.get("source_occurrence_cid") == selection.get("definition_source_occurrence_cid"),
           "exact upstream norm or governing-definition source binding differs")
     norm_family = norm.get("child_family")
-    if modal:
-        _need(norm_family in ("deontic_fol", "tdfol"), "exact retained modal norm family required")
+    if modal or (source_bound and mixed is None):
+        label = "modal" if modal else "physical"
+        _need(norm_family in ("deontic_fol", "tdfol"), f"exact retained {label} norm family required")
         mixed = norm_family == "tdfol"
     norm_prefix = "LegalMixedRelationalAstPreservation" if mixed else "LegalRelationalAstPreservation"
     _need(definition.get("child_family") == "deontic_fol" and norm_family == ("tdfol" if mixed else "deontic_fol")
@@ -935,13 +940,34 @@ def prepare_retained_source_bound_modal_kernel_claim_v2(
         expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
 
 
+def prepare_retained_source_bound_physical_kernel_claim_v2(
+        planned_request, original_files, stdout_raw, stderr_raw, *, checked_corpus_archive_raw,
+        expected_checked_corpus_archive_sha256, checked_corpus_replay_inputs_raw,
+        expected_checked_corpus_replay_inputs_sha256, expected_request_sha256,
+        expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
+    """Project one retained nonmodal type with its exact source-definition premise."""
+    return _prepare_checked_release_physical_kernel_claim(
+        planned_request, original_files, stdout_raw, stderr_raw, mixed=None, source_bound=True,
+        checked_corpus_archive_raw=checked_corpus_archive_raw,
+        expected_checked_corpus_archive_sha256=expected_checked_corpus_archive_sha256,
+        checked_corpus_replay_inputs_raw=checked_corpus_replay_inputs_raw,
+        expected_checked_corpus_replay_inputs_sha256=expected_checked_corpus_replay_inputs_sha256,
+        expected_request_sha256=expected_request_sha256, expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+
+
 def _prepare_checked_release_physical_kernel_claim(
-        planned_request, original_files, stdout_raw, stderr_raw, *, mixed, modal=False, **reader_arguments):
+        planned_request, original_files, stdout_raw, stderr_raw, *, mixed, modal=False,
+        source_bound=False, **reader_arguments):
     from . import legal_corpus_definition_use_native_v2 as native
     from . import legal_corpus_definition_use_preservation_elaboration_native_v2 as reader
 
-    read_capture = (reader.read_retained_source_bound_modal_type_capture_v2 if modal
-                    else reader.read_checked_release_physical_whole_norm_type_capture_v2)
+    if modal:
+        read_capture = reader.read_retained_source_bound_modal_type_capture_v2
+    elif source_bound:
+        read_capture = reader.read_retained_source_bound_physical_type_capture_v2
+    else:
+        read_capture = reader.read_checked_release_physical_whole_norm_type_capture_v2
     retained = read_capture(planned_request, original_files, stdout_raw, stderr_raw, **reader_arguments)
     provenance = retained["provenance"]
     _, raw_plan = native._physical_whole_norm_request_wire(planned_request, provenance["planned_request_sha256"])
@@ -949,7 +975,7 @@ def _prepare_checked_release_physical_kernel_claim(
     context = payload["context"]
     theorem = context["theorem"]
     definition_module, norm_module, expanded, bindings_pin, norm_family = _physical_claim_sources(
-        payload, original_files, mixed=mixed, modal=modal)
+        payload, original_files, mixed=mixed, modal=modal, source_bound=source_bound)
     capture = _parse(retained["type_capture"])[theorem]
     modal_context, modal_fields = {}, {}
     if modal:
@@ -959,12 +985,15 @@ def _prepare_checked_release_physical_kernel_claim(
             capture, definition_module, norm_module, expanded, modal=True)
         modal_context = {"quantified_modal_congruence_premise": congruence}
         modal_fields = {"norm_family": norm_family}
-    elif mixed:
+    elif norm_family == "tdfol":
         schema, profile = PHYSICAL_MIXED_SCHEMA, PHYSICAL_MIXED_PROFILE
         statement, premise = _physical_mixed_kernel_statement(capture, definition_module, norm_module, expanded)
     else:
         schema, profile = PHYSICAL_FOL_SCHEMA, PHYSICAL_FOL_PROFILE
         statement, premise = _physical_fol_kernel_statement(capture, definition_module, norm_module, expanded)
+    if source_bound:
+        schema, profile = PHYSICAL_SOURCE_BOUND_SCHEMA, PHYSICAL_SOURCE_BOUND_PROFILE
+        modal_fields = {"norm_family": norm_family}
     statement_pin = _sha(statement)
     kernel_context = {
         "profile": profile,
@@ -1048,12 +1077,26 @@ def validate_retained_source_bound_modal_kernel_claim_v2(
         expected_projection_sha256=expected_projection_sha256, **reader_arguments)
 
 
+def validate_retained_source_bound_physical_kernel_claim_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_projection_sha256, **reader_arguments):
+    """Regenerate the selected nonmodal claim from the pinned archive and probe."""
+    return _validate_checked_release_physical_kernel_claim(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, mixed=None, source_bound=True,
+        expected_projection_sha256=expected_projection_sha256, **reader_arguments)
+
+
 def _validate_checked_release_physical_kernel_claim(
         projection, planned_request, original_files, stdout_raw, stderr_raw, *,
-        mixed, expected_projection_sha256, modal=False, **reader_arguments):
+        mixed, expected_projection_sha256, modal=False, source_bound=False, **reader_arguments):
     _pin(expected_projection_sha256, "exact physical kernel-claim projection")
     document, _ = _projection_storage(projection)
-    schema = PHYSICAL_MODAL_SCHEMA if modal else (PHYSICAL_MIXED_SCHEMA if mixed else PHYSICAL_FOL_SCHEMA)
+    if modal:
+        schema = PHYSICAL_MODAL_SCHEMA
+    elif source_bound:
+        schema = PHYSICAL_SOURCE_BOUND_SCHEMA
+    else:
+        schema = PHYSICAL_MIXED_SCHEMA if mixed else PHYSICAL_FOL_SCHEMA
     _need(document["schema"] == schema
           and _sha(projection.projection_json.encode("utf-8")) == expected_projection_sha256,
           "independent physical projection profile or pin differs")
@@ -1061,7 +1104,8 @@ def _validate_checked_release_physical_kernel_claim(
     from ..ir_core import claims as claim_owner
     storage._check_claim_types(projection.claims, claim_owner, expected_count=1)
     regenerated = _prepare_checked_release_physical_kernel_claim(
-        planned_request, original_files, stdout_raw, stderr_raw, mixed=mixed, modal=modal, **reader_arguments)
+        planned_request, original_files, stdout_raw, stderr_raw, mixed=mixed, modal=modal,
+        source_bound=source_bound, **reader_arguments)
     _need(projection.projection_json == regenerated.projection_json,
           "physical kernel projection differs from regeneration")
     return regenerated
@@ -1074,5 +1118,7 @@ __all__ = ["KernelClaimProjection", "FrozenKernelClaimProjection", "projection_s
            "validate_checked_release_physical_fol_kernel_claim_v2",
            "prepare_checked_release_physical_mixed_kernel_claim_v2",
            "validate_checked_release_physical_mixed_kernel_claim_v2",
+           "prepare_retained_source_bound_physical_kernel_claim_v2",
+           "validate_retained_source_bound_physical_kernel_claim_v2",
            "prepare_retained_source_bound_modal_kernel_claim_v2",
            "validate_retained_source_bound_modal_kernel_claim_v2"]

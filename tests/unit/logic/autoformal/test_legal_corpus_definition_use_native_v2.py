@@ -11127,3 +11127,207 @@ def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
         ("physical_training_handoff_sha256", sha(training_raw)),
         ("physical_heldout_handoff_sha256", sha(heldout_raw)),
     ))
+
+
+def test_numbered_fictional_dual_use_installed_lean_binds_both_plain_type_probes(
+        bound_norm_installed_lake, tmp_path_factory, tmp_path, request, record_physical_build):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_lake_v2 as wire,
+        legal_corpus_definition_use_preservation_elaboration_native_v2 as capture,
+        legal_corpus_definition_use_preservation_elaboration_v2 as preparer,
+        legal_corpus_definition_use_preservation_kernel_claims_v2 as claims,
+        legal_corpus_definition_use_preservation_kernel_requests_v2 as planner,
+        legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+    from tests.unit.logic.autoformal import test_corpus_release_cli as crosswalk
+
+    try:
+        parent = request.getfixturevalue("numbered_fictional_validation_parent")
+    except pytest.FixtureLookupError:
+        pytest.skip("requires the existing numbered fictional managed validation parent")
+    executable, binary_pins = bound_norm_installed_lake
+    profile = corpus_parent_occurrence_adapter.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    source = crosswalk.numbered_fictional_dual_use_packet.__wrapped__(
+        tmp_path_factory, producer_pin_profile=profile)
+    arguments, options = crosswalk.source_bound_physical_realization_inputs(source)
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(realization)
+    manifest = realization.to_dict()
+    graph = arguments[1]
+    graph_pin = (options["expected_graph_sha256"], graph["record_cid"])
+    review = _source_bound_release_review_options(options)
+    replay_inputs = wire.encode_parent_replay_value_v1({
+        "request_raw": source["raw"],
+        "expected_request_sha256": source["request_sha256"],
+        "current_review": review,
+        "expected_reviewed_corpus_graph": list(graph_pin),
+        **source["source_options"],
+        "replay_retained_artifacts": True,
+        "retained_paired_cache_files": source["archived_tables"],
+    })
+    replay_pin = sha(replay_inputs)
+    (tmp_path / "checked-corpus-replay-inputs.data").write_bytes(replay_inputs)
+    rows = {row["legal_id"]: row
+            for row in manifest["physical_context"]["physical_source_bindings"]["unit_bindings"]}
+    bounds = ExecutionBounds(timeout_ms=60_000, max_memory_bytes=2 * 1024**3, max_output_bytes=8 * 1024**2)
+    selections = []
+    for section, family in (("7213", "deontic_fol"), ("7214", "tdfol")):
+        row = rows["usc:us:10:" + section]
+        theorem, = [item["theorem"] for item in manifest["theorem_bindings"]
+                    if item["binding"]["kind"] == "whole_norm_definition_expansion"
+                    and item["binding"]["unit_id"] == row["unit_id"]]
+        _, plan = planner.prepare_reviewed_physical_whole_norm_kernel_request_v2(
+            realization, *arguments, expected_theorem=theorem, expected_unit_id=row["unit_id"],
+            bounds=bounds, resource_profile=planner.PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE, **options)
+        directory = tmp_path / ("plain-type-probe-" + section)
+        directory.mkdir()
+        (directory / "selected-plan.json").write_bytes(canonical(plan.to_dict()))
+        selections.append((row, family, plan, directory))
+
+    output = tmp_path / "original-numbered-project"
+    handle = native.build_verified_reviewed_physical_definition_realization_native_v2(
+        realization, *arguments, **options, lake_executable=str(executable), output_directory=output,
+        timeout_seconds=60, parent_lease=parent)
+    packet = reviewed_live_success_packet_v2(output)
+    original_pins = dict(expected_receipt_sha256=sha(dict(packet)["build-receipt.json"]),
+                         expected_packet_sha256=native.reviewed_physical_definition_realization_packet_sha256_v2(packet))
+    profiles = {key: options[key] for key in ("instance_identity_profile", "definition_application_profile")}
+    original_custody = native.read_reviewed_physical_definition_realization_sdk_custody_v2(
+        handle, parent_lease=parent, **profiles, **original_pins)
+    assert original_custody["child_release_confirmed"]
+    (tmp_path / "original-sdk-custody.json").write_bytes(canonical(original_custody))
+    observed = release.observe_reviewed_source_bound_native_corpus_v1(
+        handle, packet, realization, *arguments, **options, **original_pins,
+        current_review=review, expected_binary_sha256=binary_pins,
+        expected_compiled_artifact_sha256s={name: sha(body) for name, body in packet if name.startswith("compiled/")},
+        expected_reviewed_corpus_graph=graph_pin,
+        retain_checked_corpus_archive=True)
+    checked = observed["checked_whole_project_observation"]
+    assert checked["native_execution_authenticated"] and not checked["proof_authority"]
+    archive = observed["retained_checked_corpus_archive_raw"]
+    archive_pin = observed["expected_retained_checked_corpus_archive_sha256"]
+    assert sha(archive) == archive_pin
+    (tmp_path / "checked-corpus-archive.data").write_bytes(archive)
+    corpus = observed["checked_corpus_occurrences"]
+    corpus_rows = {item["corpus_row"]["legal_id"]: item["corpus_row"] for item in corpus["rows"]}
+    assert set(corpus_rows) == set(rows)
+    definition = corpus_rows["usc:us:10:101"]
+    assert len({row["entry_cid"] for row in corpus_rows.values()}) == 3
+
+    retired = tmp_path / "original-physical-inputs"
+    retired.mkdir()
+    original_paths = (*source["original_files"], source["original_paired_root"])
+    for path in original_paths:
+        path.rename(retired / path.name)
+    assert all(not path.exists() for path in original_paths)
+
+    lake = capture._physical_modal_probe_lake(checked["compiler_binary_sha256"], native)
+    assert lake == executable and checked["compiler_binary_sha256"] == binary_pins
+    runner = ResourceAdmittedToolRunner(
+        parent_lease=parent, cpu_slots=1, child_process_slots=parent.child_process_slots)
+    captures = []
+    for row, family, plan, directory in selections:
+        prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+            plan, realization.files, expected_request_sha256=plan.digest)
+        state = prepared.to_dict()
+        files = {name: body.encode("utf-8") for name, body in prepared.files}
+        compiled = tuple(".lake/build/lib/lean/" + name.replace(".", "/") + ".olean"
+                         for name in state["expected_modules"])
+        invocation = process.ToolRunRequest(
+            argv=(str(lake), "--offline", "--no-cache", "build", "legal"),
+            input_files=files, output_paths=(*compiled, *files), owned_process_observation=True,
+            environment={"ELAN_TOOLCHAIN": state["toolchain"], "LEAN_NUM_THREADS": "1"},
+            limits=capture._managed_modal_run_limits(
+                process, plan.bounds, min(60, plan.bounds.timeout_ms / 1000),
+                min(plan.bounds.max_memory_bytes, parent.memory_mb * 1024**2), len(compiled) + len(files)))
+        run = runner.run(invocation)
+        stdout, stderr = run.stdout.encode("utf-8"), run.stderr.encode("utf-8")
+        (directory / "stdout.txt").write_bytes(stdout)
+        (directory / "stderr.txt").write_bytes(stderr)
+        (directory / "runner-error.txt").write_text(run.error, encoding="utf-8")
+        assert type(run) is process.ToolRunResult
+        returned_bytes = capture._physical_modal_probe_result(run, invocation, native, process, plan.bounds)
+        assert native._binary_recheck(binary_pins) and not parent.released and not parent.cancelled
+        pins = dict(checked_corpus_archive_raw=archive, expected_checked_corpus_archive_sha256=archive_pin,
+                    checked_corpus_replay_inputs_raw=replay_inputs,
+                    expected_checked_corpus_replay_inputs_sha256=replay_pin,
+                    expected_request_sha256=plan.digest,
+                    expected_preparation_sha256=preparer.preparation_sha256(prepared),
+                    expected_stdout_sha256=sha(stdout), expected_stderr_sha256=sha(stderr))
+        (directory / "runner-scope.json").write_bytes(canonical({
+            "command": list(invocation.argv), "returncode": run.returncode,
+            "binary_sha256": binary_pins, "returned_bytes": returned_bytes,
+            "native_lifecycle": run.native_lifecycle.to_dict(),
+            "resource_observation": capture._managed_modal_resource_record(run, process),
+            "pins": {key: value for key, value in pins.items() if key.endswith("_sha256")},
+        }))
+        projection = claims.prepare_retained_source_bound_physical_kernel_claim_v2(
+            plan, realization.files, stdout, stderr, **pins)
+        body = projection.to_dict()
+        provenance = body["checked_capture_provenance"]
+        entry = corpus_rows[row["legal_id"]]
+        claim, = projection.claims
+        assert body["norm_family"] == family and claim.declaration_id == plan.declaration_id
+        assert claim.source_refs == (entry["source_occurrence_cid"], definition["source_occurrence_cid"])
+        assert provenance["norm_corpus_entry_cid"] == entry["entry_cid"]
+        assert provenance["source_definition_corpus_entry_cid"] == definition["entry_cid"]
+        assert claim.metadata["quantified_hypothesis_count"] == 1 and claim.assumptions == ()
+        assert body["premise_remains_quantified"] and not body["proof_usable"]
+        assert body["training_mask"] == body["evaluation_gold_mask"] == 0
+        assert not any(body["authority"].values())
+        pin = claims.projection_sha256(projection)
+        assert claims.validate_retained_source_bound_physical_kernel_claim_v2(
+            projection, plan, realization.files, stdout, stderr, expected_projection_sha256=pin, **pins) == projection
+        (directory / "projection.json").write_bytes(projection.projection_json.encode("utf-8"))
+        captures.append((plan, stdout, stderr, pins, pin))
+
+    plan, stdout, stderr, pins, _ = captures[0]
+    _, sibling_stdout, sibling_stderr, sibling_pins, _ = captures[1]
+    with pytest.raises(ValueError, match="physical theorem|alias axiom"):
+        claims.prepare_retained_source_bound_physical_kernel_claim_v2(
+            plan, realization.files, sibling_stdout, sibling_stderr,
+            **{**pins, "expected_stdout_sha256": sibling_pins["expected_stdout_sha256"],
+               "expected_stderr_sha256": sibling_pins["expected_stderr_sha256"]})
+    incomplete = plan.to_dict()
+    incomplete_payload = incomplete["payload"]
+    del incomplete_payload["context"]["unit"]["scope_record_cid"]
+    incomplete_payload["context_sha256"] = sha(canonical(incomplete_payload["context"]))
+    incomplete_plan = type(plan).from_dict(incomplete)
+    with pytest.raises(ValueError, match="complete original norm or governing definition"):
+        claims.prepare_retained_source_bound_physical_kernel_claim_v2(
+            incomplete_plan, realization.files, stdout, stderr,
+            **{**pins, "expected_request_sha256": incomplete_plan.digest})
+
+    retained = wire.decode_parent_replay_value_v1(archive, expected_payload_sha256=archive_pin)
+    exchanged = json.loads(retained["occurrences_raw"])
+    del exchanged["record_cid"], exchanged["cid_scope"]
+    left, right = (row["corpus_row"] for row in exchanged["rows"][1:])
+    left["entry_cid"], right["entry_cid"] = right["entry_cid"], left["entry_cid"]
+    crossed_occurrences = canonical(contracts.seal_record(exchanged))
+    crossed_archive = wire.encode_parent_replay_value_v1({
+        **retained, "occurrences_raw": crossed_occurrences, "expected_occurrences_sha256": sha(crossed_occurrences),
+    })
+    crossed_pin = sha(crossed_archive)
+    assert crossed_pin != archive_pin
+    (tmp_path / "crossed-entry-archive.data").write_bytes(crossed_archive)
+    # The same successful probe cannot establish a substituted physical corpus entry.
+    with pytest.raises(ValueError, match="retained checked corpus archive differs from current review or verified corpus rows"):
+        claims.prepare_retained_source_bound_physical_kernel_claim_v2(
+            plan, realization.files, stdout, stderr,
+            **{**pins, "checked_corpus_archive_raw": crossed_archive,
+               "expected_checked_corpus_archive_sha256": crossed_pin})
+    assert all(not path.exists() for path in original_paths)
+    assert native.read_reviewed_physical_definition_realization_sdk_custody_v2(
+        handle, parent_lease=parent, **profiles, **original_pins) == original_custody
+    record_physical_build(original_pins["expected_receipt_sha256"])
+    request.node.user_properties.extend((
+        ("physical_checked_archive_sha256", archive_pin),
+        ("physical_checked_replay_inputs_sha256", replay_pin),
+        ("physical_crossed_entry_archive_sha256", crossed_pin),
+        ("physical_numbered_deontic_fol_projection_sha256", captures[0][4]),
+        ("physical_numbered_tdfol_projection_sha256", captures[1][4]),
+    ))

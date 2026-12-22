@@ -1864,3 +1864,81 @@ def test_retained_modal_handoff_binds_provenance_to_the_pinned_project(pinned_ki
         assert handoff["kernel_claim_projection"]["fixture_only"] is fixture_only
         assert handoff["proof_usable"] is False
         assert handoff["training_mask"] == handoff["evaluation_gold_mask"] == 0
+
+
+@pytest.fixture(scope="module")
+def numbered_source_bound_plain_projection_project(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from tests.unit.logic.autoformal import test_corpus_release_cli as crosswalk
+
+    profile = corpus_parent_occurrence_adapter.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    packet = crosswalk.numbered_fictional_dual_use_packet.__wrapped__(
+        tmp_path_factory, producer_pin_profile=profile)
+    arguments, options = crosswalk.source_bound_physical_realization_inputs(packet)
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    return realization, arguments, options
+
+
+@pytest.mark.parametrize(("section", "family"), [("7213", "deontic_fol"), ("7214", "tdfol")])
+def test_numbered_source_bound_plain_projection_binds_distinct_norm_and_definition(
+        section, family, numbered_source_bound_plain_projection_project):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from ipfs_datasets_py.logic.autoformal import (
+        legal_corpus_definition_use_preservation_kernel_requests_v2 as planner,
+    )
+    from ipfs_datasets_py.logic.ir_core.protocols import ExecutionBounds
+
+    realization, arguments, options = numbered_source_bound_plain_projection_project
+    manifest = realization.to_dict()
+    source_rows = {row["legal_id"]: row
+                   for row in manifest["physical_context"]["physical_source_bindings"]["unit_bindings"]}
+    selected = source_rows["usc:us:10:" + section]
+    governing = source_rows["usc:us:10:101"]
+    sibling, = [row for row in source_rows.values() if row not in (selected, governing)]
+    units = {unit["unit_id"]: unit for unit in manifest["units"]}
+    unit, definition = units[selected["unit_id"]], units[governing["unit_id"]]
+    assert unit["child_family"] == family
+    theorem, = [row["theorem"] for row in manifest["theorem_bindings"]
+                if row["binding"]["kind"] == "whole_norm_definition_expansion"
+                and row["binding"]["unit_id"] == selected["unit_id"]]
+    claim, request = planner.prepare_reviewed_physical_whole_norm_kernel_request_v2(
+        realization, *arguments, expected_realization_sha256=shared.reviewed_preservation_corpus_sha256(realization),
+        expected_theorem=theorem, expected_unit_id=selected["unit_id"],
+        bounds=ExecutionBounds(max_output_bytes=8 * 1024**2),
+        resource_profile=planner.PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE, **options)
+    plan = request.to_dict()
+    payload = plan["payload"]
+    context = payload["context"]
+    assert claim.source_refs == (selected["source_occurrence_cid"], governing["source_occurrence_cid"])
+    assert context["unit"]["source_occurrence_cid"] == selected["source_occurrence_cid"]
+    assert context["source_definition"]["source_occurrence_cid"] == governing["source_occurrence_cid"]
+    assert claim.declaration_id == request.declaration_id == context["theorem"] == theorem
+    assert not payload["elaborated_type_verified"] and not payload["dispatch_qualified"]
+    assert not any(payload["authority"].values())
+    assert payload["project"]["files"] == [
+        {"path": path, "bytes": len(body.encode("utf-8")), "sha256": sha(body.encode("utf-8"))}
+        for path, body in realization.files
+    ]
+    mixed = family == "tdfol"
+    projected = owner._physical_claim_sources(
+        payload, realization.files, mixed=mixed, source_bound=True)
+    expanded = context["source_namespace"] + f".expandedNormAst_{unit['ordinal']}"
+    assert projected == (
+        definition["instance_module"], unit["instance_module"], expanded,
+        manifest["file_sha256"]["definition-realization-input-bindings.json"], family,
+    )
+
+    with pytest.raises(ValueError, match="physical realization bindings differ from the replayed plan"):
+        owner._physical_claim_sources(payload, realization.files, mixed=mixed)
+
+    substituted = deepcopy(payload)
+    sibling_unit = units[sibling["unit_id"]]
+    substituted["context"]["unit"] = {key: sibling_unit[key] for key in context["unit"]}
+    with pytest.raises(ValueError, match="selected monomorphic whole-norm source scope"):
+        owner._physical_claim_sources(substituted, realization.files, mixed=mixed, source_bound=True)
+
+    substituted = deepcopy(payload)
+    substituted["context"]["source_definition"]["source_occurrence_cid"] = sibling["source_occurrence_cid"]
+    with pytest.raises(ValueError, match="exact upstream norm or governing-definition source binding differs"):
+        owner._physical_claim_sources(substituted, realization.files, mixed=mixed, source_bound=True)

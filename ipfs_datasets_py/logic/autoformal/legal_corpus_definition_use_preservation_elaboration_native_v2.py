@@ -1215,6 +1215,113 @@ def read_retained_source_bound_modal_type_capture_v2(
 __all__ += ["read_retained_source_bound_modal_type_capture_v2"]
 
 
+def read_retained_source_bound_physical_type_capture_v2(
+        planned_request, original_files, stdout_raw, stderr_raw, *,
+        checked_corpus_archive_raw, expected_checked_corpus_archive_sha256,
+        checked_corpus_replay_inputs_raw, expected_checked_corpus_replay_inputs_sha256, expected_request_sha256,
+        expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
+    """Join a separately selected nonmodal type probe to a retained checked corpus.
+
+    Replay the independently pinned physical inputs before attaching corpus
+    entries. The selected probe is separate from the original compiler run.
+    """
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from . import legal_release_coordinator_v1 as release
+    from .legal_corpus_definition_use_lake_v2 import decode_parent_replay_value_v1
+
+    _pin(expected_request_sha256, "selected source-bound physical request")
+    _pin(expected_checked_corpus_archive_sha256, "selected checked corpus archive")
+    archive = release._decode_retained_checked_corpus_archive(
+        checked_corpus_archive_raw, expected_checked_corpus_archive_sha256)
+    record, review, compiled, _, (manifest, receipt) = release._read_retained_checked_corpus_occurrences(archive)
+    _need(receipt["instance_identity_profile"] == "reviewed-source-use/v1"
+          and receipt["definition_application_profile"] == "whole-norm-definition-expansion/v1",
+          "retained checked corpus requires the nonmodal source-bound whole-norm profile")
+    _need(all(review[key] == compiled[key] for key in ("bound_component_identity", "bound_component_inputs_sha256")),
+          "retained checked corpus review differs from its project source binding")
+    _, request_raw = native._physical_whole_norm_request_wire(planned_request, expected_request_sha256)
+    request = native._parse(request_raw, native.MAX_RECORD_BYTES)
+    try:
+        prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+            planned_request, original_files, expected_request_sha256=expected_request_sha256)
+        context = request["payload"]["context"]
+        binding = context["theorem_binding"]
+        fields = release._source_bound_checked_request_fields(request, compiled, receipt, label="physical")
+        units = {row["unit_id"]: row for row in receipt["units"]}
+        selected_norm = units[fields["unit"]["unit_id"]]
+        selected_definition = units[manifest["selection"]["definition_unit_id"]]
+        _need(
+            fields["unit"] == {key: selected_norm[key] for key in _CHECKED_CAPTURE_UNIT_FIELDS
+                              | {"relational_request_sha256"}}
+            and fields["source_definition"] == {key: selected_definition[key] for key in _CHECKED_CAPTURE_UNIT_FIELDS}
+            and context["realization_input_commitment_sha256"] == manifest["input_commitment_sha256"]
+            and context["declaration_sha256"] == manifest["declaration_sha256"],
+            "selected type probe differs from the complete original norm or governing definition")
+        _need([row["binding"] for row in manifest["theorem_bindings"]
+               if row["theorem"] == fields["declaration"]] == [binding]
+              and binding["unit_id"] == fields["unit"]["unit_id"]
+              and not binding.get("source_definition_premise_all_times")
+              and not binding.get("pointwise_modal_congruence_premise_required"),
+              "retained physical type probe differs from the original nonmodal application")
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("invalid retained source-bound physical type selection") from error
+    rows = {row["corpus_row"]["unit_id"]: row for row in record["rows"]}
+    units = []
+    for role, kind in (("unit", "norm"), ("source_definition", "definition")):
+        unit = fields[role]
+        row = rows.get(unit["unit_id"])
+        _need(row is not None and row["kind"] == kind
+              and all(row["corpus_row"][key] == unit[key] for key in ("source_occurrence_cid", "source_version_cid")),
+              "selected type probe differs from the exact checked corpus occurrence")
+        units.append(row)
+    norm, definition = units
+    _need(norm["checked_declarations"].count({
+        "declaration": fields["declaration"], "axiom_dependencies": [],
+        "compiled_artifact": fields["compiled_declaration_artifact"],
+    }) == 1, "selected declaration must belong to the exact checked norm occurrence")
+    capture = read_planned_physical_whole_norm_type_capture_v2(prepared, stdout_raw, stderr_raw,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+    replay = decode_parent_replay_value_v1(
+        checked_corpus_replay_inputs_raw, expected_payload_sha256=expected_checked_corpus_replay_inputs_sha256)
+    contracts.require_keys(replay, {"request_raw", "expected_request_sha256", "current_review",
+        "bound_component_inputs", "expected_bound_component_inputs_sha256", "expected_reviewed_corpus_graph",
+        "replay_retained_artifacts", "retained_paired_cache_files"}, "checked corpus replay inputs")
+    graph = replay["expected_reviewed_corpus_graph"]
+    _need(type(graph) is list and graph == [record["graph_sha256"], record["graph_cid"]]
+          and replay["expected_request_sha256"] == record["physical_request_sha256"]
+          and replay["expected_bound_component_inputs_sha256"] == compiled["bound_component_inputs_sha256"]
+          and replay["replay_retained_artifacts"] is True,
+          "independently selected physical replay differs from the original checked corpus")
+    replay["expected_reviewed_corpus_graph"] = tuple(graph)
+    closure = release.validate_uscode_release_closure_v4(**replay, retained_checked_corpus_archive=archive)
+    _need(closure["retained_checked_corpus_occurrences"]["record"] == record,
+          "selected type probe requires the independently replayed checked corpus")
+    return {"type_capture": capture, "provenance": contracts.seal_record({
+        "schema": "legal-corpus-source-bound-physical-type-capture-provenance/v1",
+        "checked_corpus_archive_sha256": expected_checked_corpus_archive_sha256,
+        "checked_corpus_replay_inputs_sha256": expected_checked_corpus_replay_inputs_sha256,
+        "checked_corpus_occurrences_cid": record["record_cid"],
+        "norm_corpus_entry_cid": norm["corpus_row"]["entry_cid"],
+        "source_definition_corpus_entry_cid": definition["corpus_row"]["entry_cid"],
+        "checked_whole_project_cid": compiled["record_cid"],
+        "current_review_observation_cid": review["record_cid"],
+        "retained_receipt_sha256": compiled["retained_receipt_sha256"],
+        "retained_packet_sha256": compiled["retained_packet_sha256"],
+        "planned_request_sha256": expected_request_sha256,
+        "probe_preparation_sha256": expected_preparation_sha256,
+        "probe_stdout_sha256": expected_stdout_sha256, "probe_stderr_sha256": expected_stderr_sha256,
+        "type_capture_sha256": _sha(capture), "fixture_only": record["fixture_only"],
+        **fields, "fresh_native_execution_performed": False, "proof_receipt_issued": False,
+        "authority": dict(AUTHORITY), "training_mask": 0, "evaluation_gold_mask": 0,
+    })}
+
+
+__all__ += ["read_retained_source_bound_physical_type_capture_v2"]
+
+
 def _physical_modal_probe_lake(binaries, native):
     """Select the exact pair already version-checked in the original live build."""
     _need(type(binaries) is dict and len(binaries) == 2 and all(type(name) is str for name in binaries),

@@ -4868,6 +4868,16 @@ def _replay_source_bound_modal_request(plan, *operands, **options):
 
 def _source_bound_modal_request_fields(request, compiled, opened):
     """Correlate a replayed request with the exact covered project and declaration."""
+    binding = request["payload"]["context"]["theorem_binding"]
+    _need(compiled.get("definition_application_profile") == "modal-whole-norm-definition-expansion/v1"
+          and all(binding.get(key) is True and compiled.get(key) is True for key in (
+              "source_definition_premise_all_times", "pointwise_modal_congruence_premise_required")),
+          "modal request differs from the checked source component and premise profile")
+    return _source_bound_checked_request_fields(request, compiled, opened, label="modal")
+
+
+def _source_bound_checked_request_fields(request, compiled, opened, *, label):
+    """Bind a selected theorem to the checked source units, module and artifact."""
     payload = request["payload"]
     context = payload["context"]
     theorem = request["declaration_id"]
@@ -4879,20 +4889,15 @@ def _source_bound_modal_request_fields(request, compiled, opened):
         all(context[field] == compiled[field] for field in (
             "physical_request_sha256", "physical_context_sha256", "realization_sha256",
             "preservation_sha256", "graph_sha256", "admission_sha256"))
-        and compiled.get("definition_application_profile") == "modal-whole-norm-definition-expansion/v1"
         and context["proposition_utf8_sha256"] == hashlib.sha256(payload["proposition_source"].encode("utf-8")).hexdigest()
-        and binding.get("source_definition_premise_all_times") is True
-        and binding.get("pointwise_modal_congruence_premise_required") is True
-        and binding.get("desired_equivalence_hypothesis") is False
-        and compiled.get("source_definition_premise_all_times") is True
-        and compiled.get("pointwise_modal_congruence_premise_required") is True,
-        "modal request differs from the checked source component and premise profile")
+        and binding.get("desired_equivalence_hypothesis") is False,
+        f"{label} request differs from the checked source component and premise profile")
     for role, kind in (("unit", "norm"), ("source_definition", "definition")):
         selected = context[role]
         matches = [row for row in opened["units"] if row["unit_id"] == selected["unit_id"]]
         _need(len(matches) == 1 and matches[0]["kind"] == kind
               and all(matches[0].get(key) == value for key, value in selected.items()),
-              "modal request differs from the exact checked unit or source definition")
+              f"{label} request differs from the exact checked unit or source definition")
     _need(
         project["toolchain"] == compiled["toolchain"]
         and project["expected_modules"] == compiled["compiled_modules"]
@@ -4902,16 +4907,16 @@ def _source_bound_modal_request_fields(request, compiled, opened):
         and module in compiled["compiled_modules"]
         and path == module.replace(".", "/") + ".lean"
         and path in compiled["executed_source_sha256"],
-        "modal request differs from the checked compiler and executed source closure")
+        f"{label} request differs from the checked compiler and executed source closure")
     _need(
         theorem == context["theorem"] and theorem.rpartition(".")[0] == module
         and compiled["definition_application_obligations"].count(theorem) == 1
         and [row["axiom_dependencies"] for row in compiled["obligations"]
              if row["declaration"] == theorem] == [[]],
-        "one exact checked modal declaration with no axiom dependencies required")
+        f"one exact checked {label} declaration with no axiom dependencies required")
     artifact_path = "compiled/" + module.replace(".", "/") + ".olean"
     matches = [row for row in compiled["compiled_artifacts"] if row["path"] == artifact_path]
-    _need(len(matches) == 1, "modal declaration requires its exact compiled artifact")
+    _need(len(matches) == 1, f"{label} declaration requires its exact compiled artifact")
     return {
         "declaration": theorem,
         "claim_digest": request["claim_digest"],
@@ -5172,7 +5177,8 @@ def observe_reviewed_source_bound_native_component_v1(
                 _assess_release_current_review, sources.validate_bound_norm_component_for_admission_v1, reader)
         if modal_plan is not None:
             return (*base, _replay_source_bound_modal_request, _source_bound_modal_request_fields,
-                    native._physical_whole_norm_request_wire, native._live_check_module_bindings)
+                    native._physical_whole_norm_request_wire, native._live_check_module_bindings,
+                    _source_bound_checked_request_fields)
         if multi_use:
             return (*base, _reviewed_multi_use_component_application_scope,
                     _reviewed_multi_use_application_artifact)

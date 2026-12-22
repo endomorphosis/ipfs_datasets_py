@@ -1,5 +1,22 @@
 # Current handoff
 
+### Bind the numbered Lean type checks to their corpus entries
+
+The retained plain physical projection now uses the existing whole-project
+probe for the fictional §7213 FOL and §7214 mixed TDFOL obligations. Each
+projection keeps its own checked declaration and complete operative source
+binding, plus the common §101 governing definition as one quantified premise.
+The two declarations share an original compiled module, so the reader also
+requires the selected theorem and exact probe log.
+
+Before attaching corpus entries, the reader independently reopens the
+source-bound V4 crosswalk from pinned retained inputs. The managed case uses
+one original conditional build and two separate admitted Lean probes. It
+refuses the sibling probe, a request missing source scope, and an internally
+consistent archive with exchanged operative entry IDs. The projections keep
+zero proof authority, training and evaluation gold masks. Independent
+statutory review and governing-edition selection remain open.
+
 ## Check a proposed subject without resolving its meaning
 
 For a conditional that starts a modal clause with “No”, the subject
