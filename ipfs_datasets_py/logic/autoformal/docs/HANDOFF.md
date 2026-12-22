@@ -1,5 +1,22 @@
 # Current handoff
 
+### 2026-12-22 Graph cache freshness and standalone Lean diagnostics
+
+The graph store applies the configured evaluation cache age limit to the
+graph's own creation time before warm reuse or reuse from disk. A newer outer
+evaluation cannot renew an older embedded graph. The exact threshold and
+opt-in age policy retain the persistent cache's existing semantics.
+
+Lean verifier v13 accepts a standalone Lean unused-variable diagnostic with
+the location before `warning:`, as well as the existing Lake form. Bound
+declaration and dependency checks still apply. Verifier v12 receipts retain
+their original identity and remain readable as history.
+
+Local qualification covered 52 evaluation cache cases and 78 Lean
+diagnostic and proof receipt cases. The Lean diagnostic replay used saved
+compiler output. This qualification covers software behavior and carries no
+new proof or legal admission.
+
 ## LIR-20 · Replay the complete Qwen generation budget
 
 Saved Qwen source-only v9 and rich-context v10 results now rebuild the exact

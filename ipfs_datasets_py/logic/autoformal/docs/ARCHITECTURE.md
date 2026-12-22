@@ -2335,7 +2335,7 @@ result. Legal review and the kernel evidence below are separate decisions.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v12`.
+New proof receipts and cache reuse require `lean-kernel-verification/v13`.
 The import and scope checks treat a raw Lean `Name` literal as data.
 The backend captures the runner and its CPU and child-process slot counts
 before callbacks. Admission reserves those counts even if a cancellation
@@ -2355,7 +2355,9 @@ in a caption or nested field invalidates the result even when JSON escapes
 hide it in the raw bytes. Only the bound information message supplies proof
 evidence. The unused-variable warning can mention `axioms`, `axioms?` or
 `axioms!` if the entire warning matches Lean's wording and any rename hint
-repeats the same identifier.
+repeats the same identifier. For a plain warning, the same check applies
+when the standalone Lean location precedes `warning:` or the Lake location
+follows it.
 
 During live verification, both the version probe and the file compilation
 must finish cleanly. A runner can clean up a partial launch before both
@@ -2414,15 +2416,13 @@ comparison requires a request and leaves Lean elaboration, permitted
 axioms, execution limits and existing receipt IDs unchanged.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v11 receipts remain readable as
+`LeanKernelBackend@1`. Verifier v2 through v12 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v16`.
-Keep archived CIDs and policy weights intact. To refresh the ground
-forecast from its original v8 inputs, issue fresh checked observations
-under `feedback-v12-train-01/` and derive a new pinned policy at
-`proof-policy-v12-01/policy.json`. Keep v9, v10 and v11 archives with their
-original readers. Renaming a directory cannot supply fresh evidence.
-The fictional v10 proof fixture checks that its content ID survives
-a cold read. Current coverage and feedback require v12.
+Keep archived CIDs, policy weights and versioned directories intact.
+Refreshing the ground forecast from its original v8 inputs requires fresh
+v13 observations and a new pinned policy. The fictional v10 proof fixture
+checks that its content ID survives a cold read. Current coverage and
+feedback require v13.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to
 source material, check the direct references, spans and parent bindings.

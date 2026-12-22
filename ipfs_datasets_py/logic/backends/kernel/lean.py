@@ -89,13 +89,13 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v12"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v13"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
     "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
     "lean-kernel-verification/v7", "lean-kernel-verification/v8", "lean-kernel-verification/v9",
-    "lean-kernel-verification/v10", "lean-kernel-verification/v11",
+    "lean-kernel-verification/v10", "lean-kernel-verification/v11", "lean-kernel-verification/v12",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -1411,8 +1411,10 @@ _UNUSED_VARIABLE_WARNING = re.compile(
     r"[ \t]*\[apply\] _(?P=name)\n\nNote: This linter can be disabled with "
     r"`set_option linter\.unusedVariables false`)?"
 )
+_PLAIN_LEAN_LOCATION = r"(?:[A-Za-z]:)?[^:\x00-\x1f\x7f]+\.lean:[1-9][0-9]{0,8}:[0-9]{1,9}: "
+# Standalone Lean prints the location first. Lake prints the severity first.
 _PLAIN_LEAN_WARNING_LOCATION = re.compile(
-    r"warning: (?:[A-Za-z]:)?[^:\x00-\x1f\x7f]+\.lean:[1-9][0-9]{0,8}:[0-9]{1,9}: "
+    rf"(?:{_PLAIN_LEAN_LOCATION}warning: |warning: {_PLAIN_LEAN_LOCATION})"
 )
 
 

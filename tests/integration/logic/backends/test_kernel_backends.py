@@ -2710,6 +2710,24 @@ def _unused_axioms_warning_text(*, show_hint):
     )
 
 
+@pytest.mark.parametrize("header", ["Main.lean:1:7: warning: ", "warning: Main.lean:1:7: "],
+                         ids=["standalone-lean", "lake"])
+@pytest.mark.parametrize("suggestion_matches", [True, False])
+def test_lean_bound_plain_unused_variable_warning_preserves_only_the_named_report(header, suggestion_matches):
+    stdout, expected = _bound_clean_lean_dependency_fixture()
+    body = _unused_axioms_warning_text(show_hint=True).replace("axioms", "hSourceDefinition")
+    if not suggestion_matches:
+        body = body.replace("[apply] _hSourceDefinition", "[apply] _other")
+    output = _lean_output(stdout, stderr=header + body + "\n")
+    accepted, report, diagnostics = evaluate_lean_kernel_output(output, **expected)
+    assert accepted is suggestion_matches
+    if suggestion_matches:
+        assert report is not None and report.declaration == expected["declaration"]
+        assert report.axioms == () and diagnostics == ()
+    else:
+        assert report is None and diagnostics
+
+
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
 @pytest.mark.parametrize("show_hint", [False, True], ids=["headline", "with-hint-and-note"])
 def test_lean_unused_axioms_warning_preserves_bound_dependency_report(stream, show_hint):
@@ -2782,7 +2800,8 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
                                     "lean-kernel-verification/v3", "lean-kernel-verification/v4",
                                     "lean-kernel-verification/v5", "lean-kernel-verification/v6",
                                     "lean-kernel-verification/v7", "lean-kernel-verification/v8",
-                                    "lean-kernel-verification/v9", "lean-kernel-verification/v10"])
+                                    "lean-kernel-verification/v9", "lean-kernel-verification/v10",
+                                    "lean-kernel-verification/v11", "lean-kernel-verification/v12"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())

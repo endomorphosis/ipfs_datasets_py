@@ -252,6 +252,54 @@ def test_graph_store_does_not_reuse_a_graph_refused_by_cache_capacity(tmp_path) 
     assert not cache.entry_path(key).exists()
 
 
+
+@pytest.mark.parametrize("reuse", ["warm_graph", "rewrapped_on_disk"])
+def test_graph_reuse_respects_persistent_cache_max_age(tmp_path, monkeypatch, reuse):
+    from datetime import datetime, timedelta, timezone
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legal_ir_evaluation_artifacts as artifacts,
+        legal_ir_evaluation_cache as cache_owner,
+    )
+
+    clock = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = clock
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(artifacts, "datetime", FrozenDateTime)
+    monkeypatch.setattr(cache_owner, "datetime", FrozenDateTime)
+    cache = LegalIREvaluationCache(tmp_path, max_age_seconds=60)
+    store = LegalIRArtifactGraphStore(cache)
+    counters: dict[str, int] = {}
+    key, plan = _key(), _counted_plan(counters)
+
+    initial = store.get_or_materialize(key, plan, role="validation")
+    now = clock + timedelta(seconds=60)
+    assert store.get_or_materialize(key, plan, role="promotion") is initial
+    assert counters["compile"] == 1
+
+    now += timedelta(seconds=1)
+    assert cache.get(key, role="validation") is None
+    if reuse == "rewrapped_on_disk":
+        # An outer evaluation can have a newer timestamp than its graph.
+        cache.put(dataclasses.replace(initial.to_evaluation_artifact(), created_at=now.isoformat()))
+        store = LegalIRArtifactGraphStore(LegalIREvaluationCache(tmp_path, max_age_seconds=60))
+    refreshed = store.get_or_materialize(key, plan, role="validation")
+    assert refreshed.created_at == now.isoformat()
+    assert counters["compile"] == 2
+    warm = reuse == "warm_graph"
+    assert store.summary()["memory_hits"] == int(warm)
+    assert store.summary()["computations"] == 1 + int(warm)
+
+    cold = LegalIRArtifactGraphStore(LegalIREvaluationCache(tmp_path, max_age_seconds=60))
+    assert cold.get_or_materialize(key, plan, role="promotion").created_at == refreshed.created_at
+    assert counters["compile"] == 2
+
+
 def test_graph_store_retries_after_failed_atomic_cache_write(tmp_path, monkeypatch) -> None:
     import errno
     import os

@@ -637,7 +637,7 @@ class LegalIREvaluationCache:
         with self._lock:
             artifact = self._memory.get(digest)
             if artifact is not None:
-                if self._artifact_expired(artifact):
+                if self._created_at_expired(artifact.created_at):
                     self._memory.pop(digest, None)
                     self._stats["stale_entries"] += 1
                     return None
@@ -904,17 +904,17 @@ class LegalIREvaluationCache:
             with self._lock:
                 self._stats["corrupt_entries"] += 1
             return None
-        if self._artifact_expired(artifact):
+        if self._created_at_expired(artifact.created_at):
             with self._lock:
                 self._stats["stale_entries"] += 1
             return None
         return artifact
 
-    def _artifact_expired(self, artifact: LegalIREvaluationArtifact) -> bool:
+    def _created_at_expired(self, created_at: str) -> bool:
         if self.max_age_seconds is None:
             return False
         try:
-            created = datetime.fromisoformat(artifact.created_at.replace("Z", "+00:00"))
+            created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
             age = datetime.now(timezone.utc).timestamp() - created.timestamp()
         except (TypeError, ValueError):
             return True

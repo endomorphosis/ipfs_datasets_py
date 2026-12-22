@@ -424,7 +424,7 @@ modal wording from the pinned index. It can also find multiple answers.
 
 ## Current Lean verifier profile
 
-New proof receipts and cache reuse require `lean-kernel-verification/v12`.
+New proof receipts and cache reuse require `lean-kernel-verification/v13`.
 The import and scope checks treat a raw Lean `Name` literal as data.
 The backend captures the runner and its CPU and child-process slot counts
 before callbacks. Admission reserves those counts even if a cancellation
@@ -445,14 +445,16 @@ in a caption or nested field invalidates the result even when JSON escapes
 hide it in the raw bytes. Only the bound information message supplies proof
 evidence. The unused-variable warning can mention `axioms`, `axioms?` or
 `axioms!` if the entire warning matches Lean's wording and any rename hint
-repeats the same identifier.
+repeats the same identifier. Plain unused-variable warnings retain that
+check with the location before `warning:` in standalone Lean output or
+after it in Lake output.
 
 Outcome replay requires the adapter's theorem or candidate authority.
 A successful theorem receipt supports at most independently checkable
 evidence. A caller can retain a lower evidence ceiling.
 
 The receipt format remains `lean-kernel-receipt/v3` and the adapter remains
-`LeanKernelBackend@1`. Verifier v2 through v11 receipts remain readable as
+`LeanKernelBackend@1`. Verifier v2 through v12 receipts remain readable as
 history. Current aggregate proof coverage requires `bound-v2-coherent-coverage/v16`.
 The claim must cover the sources of the selected obligation and each
 premise it uses. When the artifact also maps one of those subjects to

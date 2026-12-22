@@ -1579,7 +1579,7 @@ def test_native_preservation_checks_compiler_diagnostics_even_with_all_theorem_r
 
 
 @pytest.mark.parametrize(("warning_shape", "passed"), [
-    ("complete", True), ("crlf", True), ("stray", False),
+    ("complete", True), ("standalone", True), ("crlf", True), ("stray", False),
     ("wrong_suggestion", False), ("disconnected", False), ("subsequent_error", False),
 ])
 def test_native_preservation_checks_plain_unused_variable_editor_hint(
@@ -1593,7 +1593,9 @@ def test_native_preservation_checks_plain_unused_variable_editor_hint(
         "  [apply] _e\n\n"
         "Note: This linter can be disabled with `set_option linter.unusedVariables false`\n"
     )
-    if warning_shape == "crlf":
+    if warning_shape == "standalone":
+        hint = hint.replace(f"warning: {instance}:23:15: ", f"{instance}:23:15: warning: ")
+    elif warning_shape == "crlf":
         hint = hint.replace("\n", "\r\n")
     elif warning_shape == "stray":
         hint = "  [apply] _e\n"

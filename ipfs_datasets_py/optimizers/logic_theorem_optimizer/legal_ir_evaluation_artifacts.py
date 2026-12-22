@@ -702,6 +702,9 @@ class LegalIRArtifactGraphStore:
                 self._memory.pop(digest, None)
                 self._stats["provenance_rejections"] += 1
                 return None
+            if self.evaluation_cache is not None and self.evaluation_cache._created_at_expired(bundle.created_at):
+                self._memory.pop(digest, None)
+                return None
             self._memory.move_to_end(digest)
             return bundle
 
@@ -718,9 +721,10 @@ class LegalIRArtifactGraphStore:
     def _cache_get(
         self, key: LegalIREvaluationCacheKey, *, role: str
     ) -> Optional[LegalIRArtifactGraphBundle]:
-        if self.evaluation_cache is None:
+        cache = self.evaluation_cache
+        if cache is None:
             return None
-        artifact = self.evaluation_cache.get(key, role=role)
+        artifact = cache.get(key, role=role)
         if artifact is None:
             return None
         try:
@@ -728,6 +732,9 @@ class LegalIRArtifactGraphStore:
         except (TypeError, ValueError, InvalidEvaluationArtifactError, LegalIRArtifactGraphError):
             with self._lock:
                 self._stats["provenance_rejections"] += 1
+            return None
+        # The enclosing evaluation can be newer than the graph it carries.
+        if cache._created_at_expired(bundle.created_at):
             return None
         self._memory_put(bundle)
         return bundle
