@@ -1473,9 +1473,17 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                 extra["release_point"] = "us/pl/117/263"
             elif variant == "wrong-identity":
                 extra["title"] = "41"
-            elif variant == "normalized-legacy-citation":
+            elif variant in ("normalized-legacy-citation", "recognized-legacy-qualifier",
+                             "duplicate-legacy-qualifier", "unknown-legacy-qualifier"):
                 del extra["schema_version"]
                 extra["legal_id"] = "USC:US:042:0999999"
+                if variant == "duplicate-legacy-qualifier":
+                    extra["legal_id"] += ";edition=2023"
+                if variant != "normalized-legacy-citation":
+                    extra["edition"] = "2024"
+                    extra["legal_id"] += ";edition=2024"
+                if variant == "unknown-legacy-qualifier":
+                    extra["legal_id"] += ";annotation=example"
             elif variant in ("wrong-title-missing-schema", "wrong-section-missing-schema",
                              "wrong-qualifier-missing-schema"):
                 del extra["schema_version"]
@@ -7944,6 +7952,9 @@ def test_physical_v4_binds_explicit_unselected_legacy_release_point(
     ("unverified", "published row source verification is not verified"),
     ("missing-schema", None),
     ("normalized-legacy-citation", None),
+    ("recognized-legacy-qualifier", None),
+    ("duplicate-legacy-qualifier", "published row shape or identity"),
+    ("unknown-legacy-qualifier", "published row shape or identity"),
     ("wrong-title-missing-schema", "published row legal identity"),
     ("wrong-section-missing-schema", "published row legal identity"),
     ("wrong-qualifier-missing-schema", "published row legal identity"),

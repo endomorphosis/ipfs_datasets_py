@@ -1,5 +1,18 @@
 # Current handoff
 
+### Require unambiguous legal IDs in released viewer rows
+
+The V4 release validator now applies the same strict U.S. Code qualifier
+parser to published viewer rows that it uses for reviewed provision IDs.
+Unselected legacy rows must also specify unambiguous qualifiers. Existing
+case-insensitive legacy prefixes and supported normalized citations still
+work. An unknown qualifier or a repeated qualifier now fails validation.
+
+All 24 selected local V4 cases passed, including the two legacy validation
+regressions and both normalized positive controls. Qualification used
+authored viewer data and the existing public release validator. The closure
+report grants no statutory or corpus admission.
+
 ### Keep source coverage tied to the selected revision
 
 The representability inventory now checks that all occurrences for a single

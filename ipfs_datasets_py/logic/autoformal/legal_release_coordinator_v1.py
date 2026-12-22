@@ -454,7 +454,7 @@ def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=No
         # Legacy records already satisfy the release schema's case-insensitive
         # prefix check. Canonical spelling remains a requirement of tagged rows.
         legal_id = record.legal_id if canonical_schema else "usc:" + record.legal_id[4:]
-        identity = identity_owner.parse_legal_id(legal_id)
+        identity = identity_owner.parse_legal_id(legal_id, strict_qualifiers=True)
         title = identity_owner.normalize_title(record.title)
         section = identity_owner.normalize_section_token(record.section)
         qualifiers = {
