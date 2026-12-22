@@ -1905,6 +1905,27 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
         _check_fitted_llama_generation_frames(call, request, decoder, prepared_records, tokenizer)
 
 
+_RETAINED_QUERY_SOURCE_HISTORY = "retained_query_source_history_artifact"
+
+
+def _read_retained_query_source_history(request, bound_component_inputs):
+    """Read the same signed archive selected by the original parent and child."""
+    if _RETAINED_QUERY_SOURCE_HISTORY not in request:
+        return None
+    from ...logic.autoformal import legal_release_coordinator_v1 as release
+    from ...logic.autoformal.legal_corpus_definition_use_lake_v2 import (
+        MAX_PARENT_REPLAY_BYTES, decode_parent_replay_value_v1,
+    )
+    from . import autoencoder_training_worker as worker
+
+    reference = worker.CheckpointArtifact.from_dict(request[_RETAINED_QUERY_SOURCE_HISTORY])
+    raw = worker._reviewed_decoder_artifact(reference, limit=MAX_PARENT_REPLAY_BYTES)
+    archive = decode_parent_replay_value_v1(raw, expected_payload_sha256=reference.sha256)
+    source_options = release._physical_bound_source_selection(
+        bound_component_inputs, request["source_bound_replay"]["query_bound_component_inputs_sha256"])
+    return release._physical_source_history_snapshot(archive, source_options)
+
+
 def _check_parent_physical_corpus_selection(request, physical_inputs):
     from ...logic.autoformal import corpus_contracts as contracts, legal_release_coordinator_v1 as release
     from .legal_span_consumer_binding import ReviewedSourceSpanConsumerBinding
@@ -1915,6 +1936,9 @@ def _check_parent_physical_corpus_selection(request, physical_inputs):
     replay_fields = {"replay_retained_artifacts", "retained_paired_cache_files"}
     if type(physical_inputs) is not dict or physical_inputs.keys() - replay_fields not in (fields, fields | archive_fields):
         raise ValueError("closed current physical corpus replay inputs required")
+    if (_RETAINED_QUERY_SOURCE_HISTORY in request
+            and physical_inputs.get("replay_retained_artifacts") is not True):
+        raise ValueError("query source history requires explicit physical retained replay")
     if physical_inputs.keys() & replay_fields:
         release._physical_v4_retained_input_snapshot(
             physical_inputs.get("replay_retained_artifacts", False), physical_inputs.get("retained_paired_cache_files"))
@@ -1965,13 +1989,15 @@ def _replay_parent_physical_corpus(request, physical_inputs, live_admission):
             worker.CheckpointArtifact.from_dict(request[name]), limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES))
 
     rows, manifest, exposure = map(read, ("rows_artifact", "split_manifest_artifact", "exposure_artifact"))
+    history = _read_retained_query_source_history(request, source)
     _check_resource_operation_deadline()
     # The release owner replays the selected binding against these inputs.
     receipt = release.prepare_reviewed_corpus_evaluation_handoff_v1(
         **physical_inputs, bound_component_inputs=source,
         expected_bound_component_inputs_sha256=expected["query_bound_component_inputs"],
         evaluation_rows=rows, split_manifest=manifest,
-        admission_inputs=admission, exposure_records=exposure)
+        admission_inputs=admission, exposure_records=exposure,
+        **({"retained_source_history_files": history} if history is not None else {}))
     digest = worker._digest(canonical_dag_json_bytes(receipt))
     if digest != request["physical_corpus_handoff_sha256"]:
         raise ValueError("current physical corpus handoff differs from the original request digest")
@@ -2088,6 +2114,9 @@ def _check_source_bound_evaluation_outputs(cycle, request, outputs, *, physical_
     compact_cuda = request.get("runtime_profile") == _V12_COMPACT_CUDA_RUNTIME_PROFILE
     expected = _source_bound_evaluation_commitment(request)
     cuda_rich = request["schema"] == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
+    if ((_RETAINED_QUERY_SOURCE_HISTORY in cycle) != (_RETAINED_QUERY_SOURCE_HISTORY in request)
+            or cycle.get(_RETAINED_QUERY_SOURCE_HISTORY) != request.get(_RETAINED_QUERY_SOURCE_HISTORY)):
+        raise ValueError("saved query source history differs from the original request")
     if (cycle.get("source_bound_evaluation_inputs") != expected
             or cycle.get("current_admission_sha256") != expected["query_admission"]):
         raise ValueError("saved source-bound evaluation input commitment differs from request")
@@ -2695,6 +2724,7 @@ def _read_reviewed_evaluation_request(request_artifact):
         fields.add("runtime_profile")
     if mixed_admission or source_bound:
         fields.add("admission_profile")
+    query_history_reference = None
     if source_bound:
         fields.add("source_bound_replay")
         if "physical_corpus_handoff_sha256" in value:
@@ -2702,6 +2732,13 @@ def _read_reviewed_evaluation_request(request_artifact):
             digest = value["physical_corpus_handoff_sha256"]
             if type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
                 raise ValueError("physical corpus handoff requires an independent SHA256 pin")
+            if _RETAINED_QUERY_SOURCE_HISTORY in value:
+                from ...logic.autoformal.legal_corpus_definition_use_lake_v2 import MAX_PARENT_REPLAY_BYTES
+
+                fields.add(_RETAINED_QUERY_SOURCE_HISTORY)
+                query_history_reference = worker.CheckpointArtifact.from_dict(value[_RETAINED_QUERY_SOURCE_HISTORY])
+                if not 0 < query_history_reference.bytes <= MAX_PARENT_REPLAY_BYTES:
+                    raise ValueError("retained query source history exceeds the archive byte bound")
     if rich_context:
         fields.add("training_context")
     if cuda:
@@ -2861,6 +2898,8 @@ def _read_reviewed_evaluation_request(request_artifact):
         separate = [worker.CheckpointArtifact.from_dict(reference) for reference in (
             value["admission_transport_artifact"], replay["checkpoint_job_artifact"],
             *(replay[key] for key in transport_keys))] + packed_references
+        if query_history_reference is not None:
+            separate.append(query_history_reference)
         if len({item.path for item in separate}) != len(separate) or len({item.sha256 for item in separate}) != len(separate):
             raise ValueError("source-bound replay artifacts must have distinct role identities")
         spec = _read_source_bound_checkpoint_job(value)
@@ -3051,11 +3090,17 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
     prepare_binding = (consumer.prepare_reviewed_source_span_consumer_binding_v3 if mixed_admission
                        else consumer.prepare_reviewed_source_span_consumer_binding_v2)
     binding_options = {}
+    history = None
     if source_bound:
         from ...logic.autoformal import corpus_source_bindings
 
-        query_openings = corpus_source_bindings._BoundSourceOpeningReuse(inputs.MAX_REVIEWED_ARTIFACT_BYTES)
-        binding_options = {"bound_component_inputs": current_query_source(), "_opening_reuse": query_openings}
+        query_source = current_query_source()
+        history = _read_retained_query_source_history(request, query_source)
+        history_selection = ((bound_replay["query_bound_component_inputs_sha256"], history)
+                             if history is not None else None)
+        query_openings = corpus_source_bindings._BoundSourceOpeningReuse(
+            inputs.MAX_REVIEWED_ARTIFACT_BYTES, retained_query_history=history_selection)
+        binding_options = {"bound_component_inputs": query_source, "_opening_reuse": query_openings}
     binding = prepare_binding(rows,
         expected_rows_sha256=canonical_sha(rows), split_manifest=manifest,
         expected_split_manifest_sha256=canonical_sha(manifest), admission_inputs=admission,
@@ -3283,6 +3328,11 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
     artifact = producer.evaluate(compiler_commit=request["compiler_commit"],
                                  checkpoint_declarations=request["checkpoint_declarations"])
     execution_guard()
+    if history is not None:
+        from ...logic.autoformal.legal_corpus_definition_use_lake_v2 import MAX_PARENT_REPLAY_BYTES
+
+        worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(request[_RETAINED_QUERY_SOURCE_HISTORY]),
+                                          limit=MAX_PARENT_REPLAY_BYTES, load=False)
     if checkpoint_custody_provider is not None:
         checkpoint_custody_provider()
     directory = Path(request["output_directory"])
@@ -3316,6 +3366,8 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
             cycle["current_training_policy_admission_sha256"] = _reviewed_context_policy_admission_sha256(context)
     if source_bound:
         cycle["source_bound_evaluation_inputs"] = _source_bound_evaluation_commitment(request)
+    if history is not None:
+        cycle[_RETAINED_QUERY_SOURCE_HISTORY] = request[_RETAINED_QUERY_SOURCE_HISTORY]
     if checkpoint_custody_provider is not None:
         cycle["checkpoint_physical_custody_replay"] = _checkpoint_custody_replay_receipt(
             bound_replay[_CHECKPOINT_CUSTODY_TRANSPORT], bound_replay[_CHECKPOINT_CUSTODY_PIN], load_receipt)

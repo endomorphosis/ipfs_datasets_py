@@ -9,11 +9,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import date
 from math import copysign
 from pathlib import Path
+from types import MappingProxyType
 
 from ipfs_datasets_py.utils import cid_utils
 from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
@@ -832,8 +833,8 @@ def _observed_nonoperative_region(block):
     return None
 
 
-def _replay_olrc_documentary_characters(raw, text):
-    """Replay the materialized USLM fragment's text and explicit documentary ancestry."""
+def _replay_olrc_documentary_characters(raw, text, *, source_id, provision_id):
+    """Replay the USLM fragment's provision identity, text and documentary ancestry."""
     from xml.parsers import expat
 
     namespace = 'http://xml.house.gov/schemas/uslm/1.0'
@@ -853,6 +854,10 @@ def _replay_olrc_documentary_characters(raw, text):
             provisions += 1
             if provisions != 1 or name not in provision_tags:
                 _fail('one complete USLM provision fragment required')
+            # The OLRC materializer uses the source ID only when the
+            # materialized provision does not have an identifier.
+            if (attributes.get('identifier') or source_id) != provision_id:
+                _fail('USLM provision identifier differs from selected source identity')
         stack.append(
             (stack[-1] if stack else False) or 'status' in attributes
             or name in documentary or (depth == 2 and name in section_labels)
@@ -903,7 +908,8 @@ def _require_operative_source_region(choice, occurrence, catalog, version_info, 
                 _fail('OLRC USLM character data requires the identity normalization profile')
             if version_cid not in olrc_documentary:
                 olrc_documentary[version_cid] = _replay_olrc_documentary_characters(
-                    version_info['raw_bytes'], version_info['text'])
+                    version_info['raw_bytes'], version_info['text'],
+                    source_id=version['source_id'], provision_id=version['provision_id'])
             if olrc_documentary[version_cid].find(b'\x01', occurrence['start_char'], occurrence['end_char']) != -1:
                 _fail('declared operative source role conflicts with replayed USLM body')
             return
@@ -1780,9 +1786,16 @@ class _RetainedSourceOpening:
 class _BoundSourceOpeningReuse:
     """Bounded scratch data within a single source-bound V5 preparation."""
 
-    def __init__(self, retained_bytes):
+    def __init__(self, retained_bytes, *, retained_query_history=None):
         self._entries = {}
         self._remaining = retained_bytes
+        self._query_history = None
+        if retained_query_history is not None:
+            commitment, files = retained_query_history
+            contracts.require_sha256(commitment, 'retained query source binding commitment')
+            if type(files) is not dict or not files:
+                _fail('complete retained query source history required')
+            self._query_history = (commitment, MappingProxyType(files.copy()))
 
     def get(self, commitment):
         return self._entries.get(commitment)
@@ -1965,6 +1978,22 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
     operation. The continuation receives only the checked binding identity
     and input commitment, followed by a fresh source readback before return.
     """
+    history_scope = nullcontext()
+    if type(_opening_reuse) is _BoundSourceOpeningReuse and _opening_reuse._query_history is not None:
+        from .legal_parent_parquet_pages import _using_retained_history
+
+        if admission_version != 'v3' or _project_bound_graph is not None:
+            _fail('retained query source history requires V3 admission replay')
+        history_scope = _using_retained_history(_opening_reuse._query_history[1])
+    with history_scope:
+        return _validate_bound_norm_component_for_admission(
+            bound_component_inputs, admission_inputs, admission_version=admission_version,
+            current_source_binding_trust=current_source_binding_trust, _opening_reuse=_opening_reuse,
+            _project_bound_graph=_project_bound_graph)
+
+
+def _validate_bound_norm_component_for_admission(bound_component_inputs, admission_inputs, *,
+        admission_version, current_source_binding_trust, _opening_reuse, _project_bound_graph):
     from . import legal_norm_interpretation_review_v1 as norm
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
 
@@ -1995,6 +2024,8 @@ def validate_bound_norm_component_for_admission_v1(bound_component_inputs, admis
 
     detached, commitment = snapshot(bound_component_inputs)
     reuse = _opening_reuse if type(_opening_reuse) is _BoundSourceOpeningReuse else None
+    if reuse is not None and reuse._query_history is not None and reuse._query_history[0] != commitment:
+        _fail('retained query source history differs from the selected bound component')
     reference = None
     if admission_version == 'v3' and reuse is not None and reuse.get(commitment) is not None:
         # Keep the initial snapshot private before passing the working tree to

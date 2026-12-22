@@ -4009,7 +4009,8 @@ def test_direct_official_bound_component_respects_original_markup_region(sibling
 
 
 @pytest.mark.parametrize("region", ["body", "notes", "heading", "status-marked", "mixed-scope", "wrong-view",
-                                     "notes-unreplayed-profile", "body-wrong-media"])
+                                     "notes-unreplayed-profile", "body-wrong-media", "different-identifier",
+                                     "missing-identifier", "missing-identifier-source-id"])
 def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, region):
     from html import escape
     from xml.etree import ElementTree
@@ -4021,9 +4022,11 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
     namespace = "http://xml.house.gov/schemas/uslm/1.0"
     for index, unit in enumerate(units):
         identifier = f"/us/usc/t10/s{99001 + index}"
+        source_id = f"fixture:olrc-uslm:{index}"
         text = unit["occurrence"]["span_text"]
         target = escape(text)
-        if index < 2 or region in ("body", "wrong-view", "body-wrong-media"):
+        if index < 2 or region in ("body", "wrong-view", "body-wrong-media",
+                                  "different-identifier", "missing-identifier", "missing-identifier-source-id"):
             markup = f"<content>{target}</content><notes><note>Fictional commentary.</note></notes>"
         elif region in ("notes", "notes-unreplayed-profile"):
             markup = f"<content>Fictional statute.</content><notes><note>{target}</note></notes>"
@@ -4036,7 +4039,14 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
             markup = f'<content status="repealed">{target}</content>'
         # OLRC materialization retains the section bytes, whose default
         # namespace can come from the original document's root.
-        raw = f'<section identifier="{identifier}">{markup}</section>'.encode()
+        attributes = f' identifier="{identifier}"'
+        if index == 2 and region == "different-identifier":
+            attributes = ' identifier="/us/usc/t10/s99104"'
+        elif index == 2 and region in ("missing-identifier", "missing-identifier-source-id"):
+            attributes = ""
+            if region == "missing-identifier-source-id":
+                identifier = source_id
+        raw = f'<section{attributes}>{markup}</section>'.encode()
         document = ElementTree.fromstring(f'<main xmlns="{namespace}">'.encode() + raw + b"</main>")
         extracted = "".join(document.itertext())
         if index == 2 and region == "wrong-view":
@@ -4048,7 +4058,7 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
                               else "olrc-uslm-character-data/v1")
         media_type = "text/html" if index == 2 and region == "body-wrong-media" else "application/xml"
         version = sources.build_source_version(
-            source_id=f"fixture:olrc-uslm:{index}", release_id="olrc:us/pl/118/45",
+            source_id=source_id, release_id="olrc:us/pl/118/45",
             edition="OLRC release point us/pl/118/45", provision_id=identifier,
             raw_bytes=raw, extracted_text=extracted, extraction_profile=extraction_profile,
             normalization_profile="identity/v1", media_type=media_type, **pins)
@@ -4066,9 +4076,12 @@ def test_direct_olrc_binding_retains_operative_xml_region(sibling, mixed_case, r
     selected = inputs["binding_report"]["records"][2]
     assert selected["structured_source_binding_declared_under_selected_profile"] is True
     assert selected["binding_declaration_record"]["choice"]["declared_region_role"] == "operative_body"
-    if region == "body":
+    if region in ("body", "missing-identifier-source-id"):
         bound = bindings.prepare_bound_norm_component_v2(**inputs)
         assert len(bound["context_bindings"]) == 3 and bound["semantic_use_eligible"] is False
+    elif region in ("different-identifier", "missing-identifier"):
+        with pytest.raises(ValueError, match="USLM provision identifier differs from selected source identity"):
+            bindings.prepare_bound_norm_component_v2(**inputs)
     elif region in ("notes-unreplayed-profile", "body-wrong-media"):
         message = ("operative source role requires supported markup extraction" if region == "notes-unreplayed-profile"
                    else "OLRC USLM character data requires the application/xml media type")

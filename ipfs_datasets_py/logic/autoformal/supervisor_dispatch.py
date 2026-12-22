@@ -478,6 +478,10 @@ def _validate_reviewed_physical_corpus_evaluation(parent, child, request, reques
     """Join selected parent evidence to the original request and checked child outputs."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
 
+    archive = inference._RETAINED_QUERY_SOURCE_HISTORY
+    if any((archive in item) != (archive in request) or item.get(archive) != request.get(archive)
+           for item in (parent, child)):
+        raise SupervisorDispatchError("parent and child must report the requested query source history")
     field = "physical_corpus_evaluation"
     if field in child:
         raise SupervisorDispatchError("only the original parent may report physical corpus evidence")

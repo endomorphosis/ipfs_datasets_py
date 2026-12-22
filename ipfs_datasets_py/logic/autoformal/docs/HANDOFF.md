@@ -1,5 +1,43 @@
 # Current handoff
 
+### Carry signed query history through managed held-out evaluation
+
+A source-bound held-out request with an independently pinned physical
+handoff can select the existing typed archive with
+`retained_query_source_history_artifact`. Encode the archive with the existing
+`encode_parent_replay_value_v1` codec. The parent provider selects
+explicit V4 retained replay. The parent and child each authenticate the
+archive bytes and the exact signed query history, and the supervisor
+checks that both receipts report the request's descriptor. Initial query
+binding and later admission checks use the archive through the existing
+query source opener. Producer callbacks and checkpoint TRAIN replay keep
+their own inputs. The numerical worker keeps its existing checkpoint
+implementation identity. Fifteen local cases cover the archived and live
+replay paths, fixture scoring, and supervisor receipt comparisons.
+
+### Bind OLRC character data to the actual provision
+
+Direct USLM replay checks the materialized provision's own identifier
+against the reviewed source version. The existing source-ID fallback
+applies to identifier-less provisions. Checks for documentary regions,
+the exact character-data view, and source coordinates still apply.
+Eleven local signed-fixture cases exercise both accepted source shapes,
+the wrong-provision refusal, and the original region controls.
+
+### Recheck pinned references before exporting rich retrieval candidates
+
+The rich candidate owner now requires each ranked row to belong to its ordered source query. Before constructing an exported TRAIN example it checks the returned endpoint against that query’s independently pinned reference exclusions. Replayed endpoint admission alone leaves the per-query exclusion decision unresolved. Signed V3 and V4 software fixtures reproduce both an excluded endpoint and a row reassigned to a different query, with permitted controls.
+
+### Retain evaluation checks alongside the signed-history receipt
+
+The retained handoff reports retained byte custody. A detached receipt
+keeps the corresponding live semantic and authorization fields. Existing
+checks still withhold named spans from a protected signed version, keep
+latent diagnostics on admitted calibration and development splits, and
+verify repeated context token counts and observed producer guard calls.
+Validated retained proof evidence clears only the missing-retained-receipt
+blocker.
+
 ## Verified proof costs for conditional training errors
 
 Lean can now price `by decide +kernel` under a separate explicit

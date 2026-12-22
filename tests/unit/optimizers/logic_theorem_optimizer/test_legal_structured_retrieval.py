@@ -1873,6 +1873,65 @@ def test_ranked_v4_rich_context_retains_reviewed_example_without_objective_posit
 
 
 @pytest.mark.parametrize("version", ("v3", "v4"))
+@pytest.mark.parametrize("selection", ("permitted", "reference", "foreign-query"))
+def test_rich_candidate_rechecks_reference_exclusions_before_exposing_ranked_rows(
+        version, selection, monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(autocast=lambda **_: nullcontext()))
+    owner, query_owner = _load_rich_fixture_owners()
+
+    def component(**options):
+        return owner.fixtures.reviewed_pair_fixture_v3(include_definition=True, **options)
+
+    case = component() if version == "v3" else owner.fixtures.reviewed_pair_fixture_v4(fixture_factory=component)
+    indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
+        owner, case, admission_version=version)
+    joint = structured.joint
+    retriever = object.__new__(joint.ReviewedLegalJointRetriever)
+    retriever._checkpoint = {"schema": "legal-joint-retrieval-checkpoint/" + version, "training_handoff": {}}
+    args, options = _rich_call_arguments((owner, indexed, query, lane, expected, retriever), version=version)
+    rank_inputs = options["retrieval_inputs"]
+    compile_masks = getattr(owner.subject, "compile_reviewed_train_relation_masks_" + version)
+    mask_args, mask_options = owner.reviewed_mask_arguments_v2(indexed)
+    current = compile_masks(*mask_args, **mask_options)
+    endpoint = current["formal_endpoints"][0]
+    permitted_digest = endpoint["formal_view_sha256"]
+    other_digest = next(row["formal_view_sha256"] for row in current["formal_endpoints"]
+                        if row["formal_view_sha256"] != permitted_digest)
+    exclusions = {query["id"]: [permitted_digest if selection == "reference" else other_digest]}
+    rank_inputs.update(top_k=1, forbidden_reference_formal_sha256s=exclusions,
+                       expected_forbidden_reference_sha256=joint.checkpoint_digest(exclusions))
+    manifest = rank_inputs["preparation_inputs"]["split_manifest"]
+    enrolled = next(row for row in manifest["examples"] if row["sample_id"] == query["split_sample_id"])
+    ranked = dict(current_index_handoff_sha256=joint.checkpoint_digest(current),
+        checkpoint_sha256=joint.checkpoint_digest(retriever.checkpoint), model_forward_executed=False,
+        rows=[dict(id="not-the-query" if selection == "foreign-query" else query["id"], status="retrieved",
+            split_sample_id=query["split_sample_id"],
+            source_sha256=hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
+            source_exposure_group=enrolled["lineage_group_id"], query_input_sha256=lane["rows"][0]["input_sha256"],
+            retrieved_endpoint_refs=[endpoint], retrieved_ids=[endpoint["id"]], weights=[1.0])])
+    # Return a genuine current endpoint through the untrusted ranking boundary.
+    monkeypatch.setattr(retriever, "retrieve", lambda *_args, **_kwargs: copy.deepcopy(ranked))
+    build = getattr(structured, "build_reviewed_rich_context_candidates_" + version)
+    if selection != "permitted":
+        expected_error = ("ranked candidate contains a reference-excluded TRAIN unit" if selection == "reference"
+                          else "ranked candidate query identity differs")
+        with pytest.raises(ValueError, match=expected_error):
+            build(*args, **options)
+        return
+    result = build(*args, **options)
+    [row] = result["rows"]
+    [example] = row["examples"]
+    assert row["id"] == query["id"]
+    assert example["selected_endpoint_refs"] == [endpoint]
+    assert structured.reviewed_context_inputs_sha256(example["canonical_ir"]) == permitted_digest
+    assert result["model_forward_executed"] is result["decoder_context_admitted"] is False
+
+
+@pytest.mark.parametrize("version", ("v3", "v4"))
 def test_ranked_context_retains_interleaved_endpoint_order(rich_fixture_owners, version, monkeypatch):
     owner, query_owner = rich_fixture_owners
 

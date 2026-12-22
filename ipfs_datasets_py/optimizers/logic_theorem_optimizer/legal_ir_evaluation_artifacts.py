@@ -48,7 +48,6 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_family_evaluat
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_metric_lineage import (
     LATENT_DIAGNOSTIC_ALLOWED_SPLITS,
-    LATENT_DIAGNOSTIC_PROHIBITED_SPLITS,
     LATENT_DIAGNOSTIC_SPLIT_IDENTITY,
     LegalIRMetricLineage,
     attach_metric_lineage,
@@ -1374,14 +1373,8 @@ def materialize_latent_diagnostic_report(
 
     policy = config or CollapseTriggerConfig()
     batch = coerce_latent_records(records)
-    prohibited = [item for item in batch if item.split in LATENT_DIAGNOSTIC_PROHIBITED_SPLITS]
-    allowed = [
-        item
-        for item in batch
-        if item.split in LATENT_DIAGNOSTIC_ALLOWED_SPLITS
-        or item.split not in LATENT_DIAGNOSTIC_PROHIBITED_SPLITS
-    ]
-    diagnostic_batch = allowed if not prohibited else allowed
+    diagnostic_batch = [item for item in batch if item.split in LATENT_DIAGNOSTIC_ALLOWED_SPLITS]
+    prohibited_split_count = len(batch) - len(diagnostic_batch)
     latent = evaluate_latent_diagnostics(diagnostic_batch, neighbor_k=policy.neighbor_k)
     clustering = evaluate_latent_clustering_strata(
         diagnostic_batch,
@@ -1407,7 +1400,7 @@ def materialize_latent_diagnostic_report(
         latent=latent_payload,
         clustering=clustering_payload,
         calibration=calibration_payload,
-        prohibited_split_count=len(prohibited),
+        prohibited_split_count=prohibited_split_count,
         config=policy,
     )
     unknown = list(latent.spectrum.unknown_denominators)
@@ -1424,7 +1417,7 @@ def materialize_latent_diagnostic_report(
         unknown_denominators=tuple(dict.fromkeys(unknown)),
         metric_lineage=lineage.to_dict(),
         representation_digest=representation_content_digest(diagnostic_batch),
-        prohibited_split_count=len(prohibited),
+        prohibited_split_count=prohibited_split_count,
     )
     return report
 
@@ -2394,6 +2387,7 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
         scope="normal retention rich",
     )
 
+    counts_by_context = {}
     for item, argument, source_row, projected in zip(
             receipt["row_commitments"], arguments, source_rows, context_population, strict=True):
         context = (pack(projected["context"]) if pack else
@@ -2413,6 +2407,11 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
                 or type(item["context_tokens_including_bos_eos"]) is not int
                 or not 3 <= item["context_tokens_including_bos_eos"] <= commitment["max_context_tokens"]):
             raise InvalidEvaluationArtifactError("normal retention rich source wire or context row differs")
+        # The exact same tokenizer encodes each standalone context in this
+        # receipt. Repeated context bytes cannot incur different token counts.
+        count = item["context_tokens_including_bos_eos"]
+        if counts_by_context.setdefault(item["context_sha256"], count) != count:
+            raise InvalidEvaluationArtifactError("normal retention rich context has conflicting saved token counts")
 
 
 def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tokens,
@@ -4037,6 +4036,13 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and type(call) is dict and call.get("entry_pair_match") is call.get("exit_pair_match") is True
                 and "closeout_exception_type" not in call,
                 "normal retention requires observed matched-pair entry and exit")
+        if "guard_calls" in observation:
+            guards = observation["guard_calls"]
+            require(type(guards) is dict
+                    and all(type(guards.get(key)) is int and guards[key] > 0 for key in (
+                        "full_file_authentication", "full_review_replay", "matched_checkpoint_checks",
+                    )),
+                    "saved producer guard call counts contradict the observed preflight or matched pair")
         outputs = payload.get("producer_outputs")
         require(type(outputs) is list and len(outputs) == len(payload["reference_population"])
                 and all(type(output) is dict and set(output) == {"id", "outcome", "candidate"}

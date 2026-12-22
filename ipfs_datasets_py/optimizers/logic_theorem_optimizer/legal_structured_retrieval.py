@@ -1406,19 +1406,26 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         return _rich_bounded_candidate({**common, "status": "abstained_example_custody_unavailable", "rows": [],
             "candidate_count": 0, "abstention_count": len(frozen["query_rows"]),
             "blockers": blockers, "model_forward_executed": False}), []
+    exclusions = inputs["forbidden_reference_formal_sha256s"]
+    _require(type(exclusions) is dict and set(exclusions) == {query["id"] for query in frozen["query_rows"]}
+             and all(type(digests) is list for digests in exclusions.values())
+             and joint.checkpoint_digest(exclusions) == inputs["expected_forbidden_reference_sha256"],
+             "complete independently pinned reference exclusions required for rich candidates")
     import torch
     # Reviewed ranking must use the checkpoint's CPU FP32 geometry even inside an autocast caller.
     with torch.autocast(device_type="cpu", enabled=False):
         retrieval = retriever.retrieve(frozen["query_rows"], *args, **inputs)
     _require(retrieval["current_index_handoff_sha256"] == current_sha256,
              "ranking used another current index")
+    _require(len(retrieval["rows"]) == len(frozen["query_rows"]), "complete ranked candidate query population required")
     endpoint_map = {endpoint["id"]: endpoint for endpoint in endpoints}
     result_rows = []
     history = None
     budget = [len(joint._raw(common)) + 1024]  # Top-level completion fields and delimiters.
     _require(budget[0] <= RICH_MAX_BYTES, "complete rich candidate byte budget exceeded")
     query_fields = ("source_sha256", "split_sample_id", "source_exposure_group", "query_input_sha256")
-    for row in retrieval["rows"]:
+    for query, row in zip(frozen["query_rows"], retrieval["rows"], strict=True):
+        _require(row["id"] == query["id"], "ranked candidate query identity differs")
         query_binding = {}
         # Early retriever refusals can precede source binding. Only completed
         # source observations carry the provenance used by the diagnostic.
@@ -1446,6 +1453,9 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         for endpoint, endpoint_id, weight in zip(row["retrieved_endpoint_refs"], row["retrieved_ids"], row["weights"], strict=True):
             _require(endpoint == endpoint_map[endpoint_id] and endpoint["split"] == "train",
                      "selected full example differs from independently replayed TRAIN endpoint")
+            # A current endpoint can still be excluded for this particular query.
+            _require(endpoint["formal_view_sha256"] not in exclusions[query["id"]],
+                     "ranked candidate contains a reference-excluded TRAIN unit")
             key = (endpoint["admission_id"], endpoint["unit_id"])
             _rich_charge_candidate(budget, endpoint, overhead=64)
             _rich_charge_candidate(budget, weight, overhead=2)
