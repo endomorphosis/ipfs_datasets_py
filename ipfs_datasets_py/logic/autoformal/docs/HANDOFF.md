@@ -1,5 +1,25 @@
 # Current handoff
 
+## LIR-17 and LIR-20 · Carry governing definitions through GTE-ranked context
+
+On a signed fictional V4 fixture, the current reader reproduced complete
+compositions for 103 retained CUDA GTE chunks. A newly signed split enrolled
+two governing definitions as supplemental TRAIN units. The six vector-index
+endpoints and the protected query kept their original encoding inputs.
+
+The three-step CPU fit on `af206b13` and the
+three-step CUDA fit on `fe32f5f8` kept separate
+source and runtime receipts. Each fresh context replay preserved three
+distinct retrieved examples and both complete definition bodies. The learned
+and lexical routes agreed on order. Raw cosine reversed the last two endpoint
+positions. The replay verified eligibility, lexical scores, raw cosine and
+the learned projection. Both trainer and snapshot leases closed, and live
+CUDA allocation returned to zero.
+
+This comparison covers one fictional held-out query. Independent relevance
+and applicability judgments and the managed decoder binding are still pending.
+[Exact retained checkpoints and comparison scope](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/42f377e3bb980d6a6a3c4cd2556fedd2975bde4f/experiments/20261222-gte-governing-context-254324acb2aa).
+
 ### Keep reviewed statutory excerpts out of their own holdout
 
 Rich-context evaluation groups a reviewed U.S. Code section or subsection
