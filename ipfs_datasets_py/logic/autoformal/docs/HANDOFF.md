@@ -17,7 +17,7 @@ and match its text and any split fingerprint required by the profile.
 
 The existing preservation-contracts workflow includes the published
 shared-Lake regressions for aggregate expansion and final project
-accounting. Its JUnit check requires all five shared-Lake selections.
+accounting. Its JUnit check requires both aggregate budget cases.
 
 The local alignment and admission tests used fictional review inputs.
 
