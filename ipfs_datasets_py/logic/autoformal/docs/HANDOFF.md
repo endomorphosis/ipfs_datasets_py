@@ -1,5 +1,22 @@
 # Current handoff
 
+### Reopen the numbered Lean runner evidence
+
+The managed fictional §7213 and §7214 body rechecks now retain the complete
+declared Lake outputs alongside their request-bound logs, body observations
+and separately pinned runner scopes. The reader regenerates the exact probe,
+checks the compiler pair and cleanup record, verifies each returned file, and
+charges the logs, returned files, observation and scope against the selected
+output ceiling. It independently rejects a sibling's scope, changed compiled
+bytes, a missing output, an inconsistent byte census or elapsed time outside
+the admitted wall limit.
+
+The elapsed value includes the admitted runner's child cleanup and release.
+Sampled RSS and theorem-body allocation heartbeats remain separately labeled.
+Exact aggregate peak memory, whole-invocation steps, proof receipts and legal
+or training admission remain unresolved. Existing body-only replays retain
+their original format and authority.
+
 ### Validate archived review chronology during V5 continuation
 
 Continuation now compares each restored admission clock with its pinned

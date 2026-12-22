@@ -21,6 +21,7 @@ _MANAGED_MODAL_CAPTURE_SCHEMA = "legal-corpus-source-bound-physical-modal-native
 _MANAGED_MODAL_KERNEL_REPLAY_SCHEMA = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v1"
 _MANAGED_MODAL_TIMED_REPLAY_SCHEMA = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v2"
 _MANAGED_MODAL_OUTPUT_BOUNDED_REPLAY_SCHEMA = "legal-corpus-source-bound-physical-modal-native-kernel-replay/v3"
+_MANAGED_PHYSICAL_REPLAY_SCOPE_SCHEMA = "legal-corpus-source-bound-physical-kernel-runner-scope/v1"
 _MANAGED_MODAL_CAPTURE_FIELDS = frozenset((
     "planned_request_sha256", "probe_preparation_sha256", "observer_report_sha256",
     "original_receipt_sha256", "original_packet_sha256", "declaration", "alias", "command", "binary_sha256",
@@ -2059,12 +2060,13 @@ def read_retained_source_bound_modal_kernel_replay_v2(
     independently reproduces that capture and supplies one raw heartbeat
     interval. These bytes cannot authenticate execution or issue a theorem receipt.
     """
-    return _read_retained_source_bound_kernel_replay(
+    observation, _ = _read_retained_source_bound_kernel_replay(
         projection, planned_request, original_files, stdout_raw, stderr_raw, report_stdout, report_stderr,
         modal=True, expected_kernel_request_sha256=expected_kernel_request_sha256,
         expected_replay_preparation_sha256=expected_replay_preparation_sha256,
         expected_report_stdout_sha256=expected_report_stdout_sha256,
         expected_report_stderr_sha256=expected_report_stderr_sha256, **request_inputs)
+    return observation
 
 
 def read_retained_source_bound_physical_kernel_replay_v2(
@@ -2072,12 +2074,110 @@ def read_retained_source_bound_physical_kernel_replay_v2(
         expected_kernel_request_sha256, expected_replay_preparation_sha256, expected_report_stdout_sha256,
         expected_report_stderr_sha256, **request_inputs):
     """Reopen the selected corpus binding and read its request-bound body recheck."""
-    return _read_retained_source_bound_kernel_replay(
+    observation, _ = _read_retained_source_bound_kernel_replay(
         projection, planned_request, original_files, stdout_raw, stderr_raw, report_stdout, report_stderr,
         modal=False, expected_kernel_request_sha256=expected_kernel_request_sha256,
         expected_replay_preparation_sha256=expected_replay_preparation_sha256,
         expected_report_stdout_sha256=expected_report_stdout_sha256,
         expected_report_stderr_sha256=expected_report_stderr_sha256, **request_inputs)
+    return observation
+
+
+def read_retained_managed_physical_kernel_replay_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, report_stdout, report_stderr, *,
+        expected_kernel_request_sha256, expected_replay_preparation_sha256, expected_report_stdout_sha256,
+        expected_report_stderr_sha256, runner_scope_raw, expected_runner_scope_sha256, returned_files,
+        expected_compiler_binary_sha256, **request_inputs):
+    """Reopen a physical body observation and its separately pinned runner evidence.
+
+    Elapsed time is the admitted runner's observation through child release.
+    Process custody and RSS are sampled. Reopening these bytes grants no proof
+    authority and cannot establish whole-invocation steps or exact peak memory.
+    """
+    from . import legal_release_coordinator_v1 as release
+
+    observation, replay = _read_retained_source_bound_kernel_replay(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, report_stdout, report_stderr,
+        modal=False, expected_kernel_request_sha256=expected_kernel_request_sha256,
+        expected_replay_preparation_sha256=expected_replay_preparation_sha256,
+        expected_report_stdout_sha256=expected_report_stdout_sha256,
+        expected_report_stderr_sha256=expected_report_stderr_sha256, **request_inputs)
+    archive = release._decode_retained_checked_corpus_archive(
+        request_inputs["checked_corpus_archive_raw"], request_inputs["expected_checked_corpus_archive_sha256"])
+    checked = _parse(archive["checked_project_raw"])
+    _need(checked["compiler_binary_sha256"] == expected_compiler_binary_sha256,
+          "selected physical kernel compiler pair differs from the checked corpus")
+    runner_scope = _read_managed_physical_kernel_runner_scope(
+        observation, replay, report_stdout, report_stderr, returned_files, runner_scope_raw,
+        expected_runner_scope_sha256, expected_compiler_binary_sha256)
+    return {"body_observation": observation, "runner_scope": runner_scope}
+
+
+def _read_managed_physical_kernel_runner_scope(
+        observation, replay, stdout, stderr, files, raw, expected_sha256, binaries):
+    from . import legal_corpus_definition_use_preservation_packet_v2 as packets
+    from ..ir_core.protocols import ExecutionBounds
+
+    _pin(expected_sha256, "selected physical kernel runner scope")
+    scope = _parse(raw)
+    _need(_sha(raw) == expected_sha256 and _wire(scope) == raw
+          and type(scope) is dict and set(scope) == {
+              "schema", "observation_sha256", "command", "binary_sha256", "returncode",
+              "native_lifecycle", "resource_observation", "runner_elapsed_seconds", "output_file_refs",
+          } and scope["schema"] == _MANAGED_PHYSICAL_REPLAY_SCOPE_SCHEMA,
+          "exact pinned physical kernel runner scope required")
+    observation_raw = _wire(observation)
+    _need(scope["observation_sha256"] == _sha(observation_raw),
+          "physical kernel runner scope differs from the selected body observation")
+    names = packets._binary_map(binaries)
+    _need(scope["binary_sha256"] == binaries
+          and scope["command"] == [names["lake"], "--offline", "--no-cache", "build", "legal"]
+          and type(scope["returncode"]) is int and scope["returncode"] == 0,
+          "physical kernel runner compiler identity, command or exit differs")
+    lifecycle = scope["native_lifecycle"]
+    _need(type(lifecycle) is dict and type(lifecycle.get("leader")) is dict,
+          "complete retained physical kernel lifecycle required")
+    packets._historical_lifecycle(lifecycle, lifecycle["leader"].get("pid"))
+
+    state = replay.to_dict()
+    bounds = ExecutionBounds.from_dict(state["bounds"])
+    sources = {name: body.encode("utf-8") for name, body in replay.files}
+    compiled = {".lake/build/lib/lean/" + name.replace(".", "/") + ".olean"
+                for name in state["expected_modules"]}
+    _need(type(files) is dict and files.keys() == sources.keys() | compiled
+          and all(type(body) is bytes for body in files.values())
+          and all(files[name] for name in compiled)
+          and all(files[name] == source for name, source in sources.items()),
+          "exact physical kernel executed sources and compiled output population required")
+    file_bytes = sum(map(len, files.values()))
+    returned_bytes = len(stdout) + len(stderr) + file_bytes
+    total_bytes = returned_bytes + len(observation_raw) + len(raw)
+    limit = min(MAX_PROJECT_BYTES, bounds.max_output_bytes)
+    _need(total_bytes <= limit, "physical kernel retained output exceeds the selected output byte ceiling")
+    _need(_wire(scope["output_file_refs"]) == _wire({
+        name: {"bytes": len(body), "sha256": _sha(body)} for name, body in files.items()
+    }), "physical kernel returned file pins differ")
+    resources = scope["resource_observation"]
+    _check_managed_modal_resources(resources, bounds, total_bytes, len(files))
+    native_output = resources.get("native_output")
+    _need(native_output == {
+        "stdout_bytes": len(stdout), "stderr_bytes": len(stderr), "output_file_bytes": file_bytes,
+    }, "physical kernel raw native byte census differs from the retained output")
+    elapsed = scope["runner_elapsed_seconds"]
+    admission = resources["admission"]
+    _check_managed_modal_elapsed(elapsed, admission["requested_limits"]["wall_seconds"])
+    _need(elapsed > 0, "positive physical kernel runner elapsed time required")
+    acquisition = admission.get("scheduler_acquire_seconds")
+    _need(type(acquisition) in (int, float) and 0 <= acquisition <= elapsed,
+          "physical kernel scheduler acquisition does not fit the measured elapsed time")
+    return {
+        "scope_sha256": expected_sha256, "runner_elapsed_seconds": elapsed,
+        "native_output": native_output, "returned_evidence_bytes": returned_bytes,
+        "retained_evidence_bytes": total_bytes, "selected_output_limit_bytes": limit,
+        "rss_peak_sampled_bytes": resources["rss"]["peak_sampled_bytes"],
+        "whole_invocation_steps": None, "peak_memory_bytes": None,
+        "kernel_containment_attested": False, "native_execution_authenticated": False,
+    }
 
 
 def _read_retained_source_bound_kernel_replay(
@@ -2162,8 +2262,9 @@ def _read_retained_source_bound_kernel_replay(
         "native_execution_authenticated": False, "fresh_native_execution_performed": False,
         "proof_usable": False, "proof_receipt_issued": False,
         "training_mask": 0, "evaluation_gold_mask": 0, "authority": dict(AUTHORITY),
-    }
+    }, replay
 
 
 __all__ += ["read_retained_source_bound_modal_kernel_replay_v2",
-            "read_retained_source_bound_physical_kernel_replay_v2"]
+            "read_retained_source_bound_physical_kernel_replay_v2",
+            "read_retained_managed_physical_kernel_replay_v2"]
