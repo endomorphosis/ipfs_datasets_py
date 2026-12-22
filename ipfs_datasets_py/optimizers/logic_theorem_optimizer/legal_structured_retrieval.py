@@ -568,8 +568,11 @@ def _require_disjoint_heldout_near_duplicates(queries, training_rows, metadata):
 
 def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_rows):
     """Refuse heldout identities and recoverable typed answers in context."""
+    import json
+
     from ...logic.syntax_core.algebra import DEFAULT_ALGEBRA, alpha_equivalent, free_variables, semantic_identity
     from ...logic.syntax_core.ast import LOGIC_NODE_SCHEMA_VERSION, LogicNode, NodeKind, TypedExpression
+    from ...logic.syntax_core.contracts import canonical_json_bytes
     from . import legal_span_consumer_binding as bound
 
     group = heldout_evaluation["dependency_group"]
@@ -586,7 +589,36 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     detached_roots = {}
     boolean_structures = {}
     detached_booleans = {}
-    boolean_key = DEFAULT_ALGEBRA.boolean_permutation_key
+    def boolean_key(root):
+        # Reuse the bounded typed alpha key. Only its structural children
+        # participate, including those under a binder or extension.
+        canonical = json.loads(DEFAULT_ALGEBRA.boolean_permutation_key(root))
+
+        def normalize(node):
+            kind = node["k"]
+            if kind in {"and", "or"}:
+                pending = list(node["args"])
+                operands = []
+                while pending:
+                    child = pending.pop()
+                    if child["k"] == kind:
+                        pending.extend(child["args"])
+                    else:
+                        normalize(child)
+                        operands.append(child)
+                # Preserve multiplicity and flatten only adjacent equal operators.
+                node["args"] = sorted(operands, key=canonical_json_bytes)
+                return
+            if "body" in node:
+                normalize(node["body"])
+            if kind == "let":
+                normalize(node["value"])
+            for field in ("args", "children", "arguments"):
+                for child in node.get(field, ()):
+                    normalize(child)
+
+        normalize(canonical)
+        return canonical_json_bytes(canonical)
 
     def decode_expression(item):
         encoded = {key: child for key, child in item.items() if key != "content_digest"}
@@ -648,7 +680,6 @@ def _screen_reviewed_heldout_context(value, *, heldout_evaluation, reference_row
     digests.update(unit["source_extracted_sha256"] for unit in group["source_units"]
                    if "source_extracted_sha256" in unit)
 
-    import json
     import re
 
     def distinct_object(pairs):

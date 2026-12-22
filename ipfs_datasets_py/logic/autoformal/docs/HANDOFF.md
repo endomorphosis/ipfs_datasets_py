@@ -1,5 +1,19 @@
 # Current handoff
 
+## LIR-20 held-out targets in regrouped Boolean formulas
+
+The rich-context guard now refuses complete held-out typed formulas carried
+in TRAIN text with regrouped conjunctions or disjunctions. The typed
+comparison preserves binding, operand multiplicity, action argument order,
+connective kind and opaque extension payloads. It also checks detached roots
+and closed formulas embedded in larger expressions.
+
+All 217 local structured retrieval tests and 65 selected held-out consumer
+tests passed. The six owning shards reproduced the complete collected
+roster on the current corpus-source dependencies. Six matched cases
+exposed a missing refusal on the prior version. Restoring one exact
+fixture helper closed a consumer setup failure.
+
 ### 2026-12-22 local detached-history checks and current unsigned reviewer return
 
 [Local operations](OPERATIONS.md#run-detached-source-history-checks-locally) now records the five owning selectors for paired-only replay, detached history, both archives, wrong history digest, and null history. All five passed at `bac1422bf65dec692e7eea80df60a1f5532761a9`. A separate 39-case local feedback run refused training updates when the complete typed target or governing definition changed. Rejected or inconclusive feedback remained ineligible. Local qualification digest `2b46860282f17b3cd70286883179f96792f17ae6d023c66cde1cd72984e35697`.

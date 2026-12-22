@@ -2724,3 +2724,77 @@ def test_reviewed_context_preserves_boolean_connective_kind(change_kind):
     else:
         with pytest.raises(ValueError, match="Boolean-reordered query target subtree"):
             structured._screen_reviewed_heldout_context({"answer": permuted}, **kwargs)
+
+
+@pytest.mark.parametrize("connective", ["and", "or"])
+@pytest.mark.parametrize("shape", [
+    "regrouped-expression", "regrouped-root", "regrouped-closed-subtree",
+    "changed-connective", "missing-operand", "reordered-action",
+])
+def test_rich_context_screens_regrouped_heldout_boolean_targets(connective, shape):
+    from copy import deepcopy
+    import json
+
+    from ipfs_datasets_py.logic.syntax_core.algebra import DEFAULT_ALGEBRA
+    from ipfs_datasets_py.logic.syntax_core.ast import TypedExpression
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    def implication(expression):
+        root = expression["root"]
+        while root["kind"] == "forall":
+            root = root["arguments"][0]
+        assert root["kind"] == "implies"
+        return root
+
+    _, options, _, _, _ = evaluation._rich_v3_heldout_case()
+    references = deepcopy(options["rows"])
+    reference = references[2]["canonical_ir"]
+    original = reference["typed_expression"]
+    original.pop("content_digest")
+    condition = implication(original)["arguments"][0]
+    first, second = condition["arguments"]
+    condition["kind"] = connective
+    # Use a distinct third predicate and keep all three occurrences.
+    declaration = next(row for row in original["signature"]["symbols"] if row["name"] == first["symbol"])
+    original["signature"]["symbols"].append({**declaration, "name": "QDesignatedOfficer"})
+    third = {**deepcopy(first), "node_id": "regrouping:third-predicate", "symbol": "QDesignatedOfficer"}
+    condition["arguments"] = [first, second, third]
+    original = TypedExpression.from_dict(original)
+    reference["typed_expression"] = original.to_dict()
+
+    offered = evaluation._reidentify_heldout_expression(reference["typed_expression"])
+    offered.pop("content_digest")
+    condition, action = implication(offered)["arguments"]
+    first, second, third = condition["arguments"]
+    nested = {"kind": connective, "node_id": "regrouping:inner", "arguments": [third, first]}
+    condition["arguments"] = [second, nested]
+    if shape == "changed-connective":
+        nested["kind"] = "or" if connective == "and" else "and"
+    elif shape == "missing-operand":
+        condition["arguments"] = [second, first]
+    elif shape == "reordered-action":
+        arguments = action["extension"]["children"][0]["arguments"]
+        assert arguments[0]["sort"] == arguments[1]["sort"]
+        arguments[0], arguments[1] = arguments[1], arguments[0]
+    offered = TypedExpression.from_dict(offered)
+    assert DEFAULT_ALGEBRA.boolean_permutation_key(original.root) != (
+        DEFAULT_ALGEBRA.boolean_permutation_key(offered.root)
+    )
+    wire = offered.to_dict()
+    if shape == "regrouped-root":
+        wire = wire["root"]
+    elif shape == "regrouped-closed-subtree":
+        wire.pop("content_digest")
+        wire["root"] = {"kind": "not", "node_id": "regrouping:wrapper", "arguments": [wire["root"]]}
+        wire = TypedExpression.from_dict(wire).to_dict()
+
+    # The source annotation is transported as text, as it is at dispatch.
+    context = {"annotation": "Example: " + json.dumps(wire)}
+    inputs = dict(heldout_evaluation=options["binding"].receipt()["heldout_evaluation"],
+                  reference_rows=references)
+    if shape.startswith("regrouped-"):
+        with pytest.raises(ValueError, match="Boolean-reordered query target subtree"):
+            structured._screen_reviewed_heldout_context(context, **inputs)
+    else:
+        structured._screen_reviewed_heldout_context(context, **inputs)
