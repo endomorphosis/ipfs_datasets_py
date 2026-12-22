@@ -815,7 +815,7 @@ def _source_history_physical_documents(case):
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
-        source_history_case=None, source_credit_unit_ordinal=None):
+        source_history_case=None, source_credit_unit_ordinal=None, six_occurrences=False):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -827,6 +827,8 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import uscode_dataset as dataset
     from tests.unit.logic.test_span_cache_paired_feed import source_row
 
+    assert type(six_occurrences) is bool
+    assert not six_occurrences or (source_history_case is not None and nested_case is None)
     directory.mkdir()
     namespace = "physical-crosswalk"
     instrument = "fixture:" + namespace
@@ -845,7 +847,10 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         instrument = declaration["governing_context"]["instrument_id"]
         namespace = instrument.removeprefix("fixture:")
         texts = [unit["occurrence"]["span_text"] for unit in declaration["units"]]
-        assert len(texts) in ((4,) if nested_case is not None else (3, 4))
+        if six_occurrences:
+            assert len(texts) == len(set(texts)) == 6
+        else:
+            assert len(texts) in ((4,) if nested_case is not None else (3, 4))
     assert type(shared_normative_row) is bool
     assert type(with_foreign_dependency) is bool
     assert type(official_dual_view) is bool
@@ -1072,17 +1077,18 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             if nested_case is not None:
                 selector_inputs["nested_definition_uses"] = [dict(
                     use_unit_id=unit_ids[0], definition_unit_id=unit_ids[1], defined_predicate="AppointedByBoard")]
-            elif len(units) == 4:
+            elif len(units) == 4 or six_occurrences:
                 definitions = {unit["unit_id"]: unit for unit in declaration["units"] if unit["kind"] == "definition"}
                 selected = [
                     {key: use[key] for key in ("use_unit_id", "definition_unit_id", "defined_predicate")}
                     for unit in authored_case["preparation"]["units"] if unit["unit_id"] in definitions
                     for use in unit["canonical_ir"]["definition_uses"] if use["use_unit_id"] == unit["unit_id"]
                 ]
-                (nested_use,) = selected
-                dependent = definitions[nested_use["use_unit_id"]]
-                assert dependent["parent_unit_ids"] == [nested_use["definition_unit_id"]]
-                assert nested_use["definition_unit_id"] in definitions
+                assert len(selected) == (2 if six_occurrences else 1)
+                dependent, = {use["use_unit_id"] for use in selected}
+                parent_ids = {use["definition_unit_id"] for use in selected}
+                assert parent_ids == set(definitions[dependent]["parent_unit_ids"])
+                assert parent_ids <= definitions.keys()
                 selector_inputs["nested_definition_uses"] = selected
         selectors = graphs.prepare_reviewed_norm_graph_entity_selectors_v1(**selector_inputs)
         for index, selected in enumerate(selectors["nodes"]):
@@ -4202,7 +4208,8 @@ def source_bound_physical_context_packet(tmp_path_factory):
 
 def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=False, source_history_case=None,
                                           crosswalk_artifact_id="fixture:physical-crosswalk-map",
-                                          definition_application_profile=None, preservation_producer_pin_profile=None):
+                                          definition_application_profile=None, preservation_producer_pin_profile=None,
+                                          six_occurrences=False):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source_bindings as bindings, legal_corpus_definition_use_lake_v2 as wire,
         legal_release_coordinator_v1 as release,
@@ -4219,7 +4226,8 @@ def _source_bound_physical_context_packet(root, *, modal=False, capture_archive=
         else:
             source_history_case = bound_fixture._lir02_complete_case(history_dir, bindings, mixed=True)
     material = _physical_source_material(
-        root / "physical", official_dual_view=True, source_history_case=source_history_case)
+        root / "physical", official_dual_view=True, source_history_case=source_history_case,
+        six_occurrences=six_occurrences)
     if definition_application_profile is None:
         definition_application_profile = ("modal-whole-norm-definition-expansion/v1"
                                           if modal else "whole-norm-definition-expansion/v1")
@@ -7179,6 +7187,84 @@ def test_retained_corpus_receipt_matches_source_bound_realization(source_bound_p
         assert receipt[key] != value
         with pytest.raises(release.ReleaseCoordinatorError, match="build receipt differs from its original manifest"):
             release._require_retained_corpus_manifest_binding(manifest, {**receipt, key: value})
+
+
+def test_six_occurrence_fictional_source_bound_physical_preparation(tmp_path, record_property):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source_bindings as bindings, legal_corpus_shared_lake as shared,
+        legal_release_coordinator_v1 as release,
+    )
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as source_fixture
+
+    history = tmp_path / "history"
+    history.mkdir()
+    seed = source_fixture._lir02_complete_case(
+        history, bindings, mixed=True, six_occurrences=True,
+        fixture_namespace="physical-six-occurrence-fixture", section=73,
+    )
+    enrolled = seed["case"]["declaration"]["units"]
+    selected = [(unit["unit_id"], unit["source_version"]["record_cid"],
+                 unit["occurrence"]["record_cid"]) for unit in enrolled]
+    assert len(selected) == len({occurrence for _, _, occurrence in selected}) == 6
+    assert [unit["kind"] for unit in enrolled].count("definition") == 3
+    assert [unit["kind"] for unit in enrolled].count("norm") == 3
+
+    profile = shared.REVIEWED_MULTI_PARENT_DEFINITION_APPLICATION_PROFILE
+    packet = _source_bound_physical_context_packet(
+        tmp_path, source_history_case=seed, six_occurrences=True, definition_application_profile=profile,
+    )
+    arguments, options = source_bound_physical_realization_inputs(packet, definition_application_profile=profile)
+    assert packet["request"]["native"] is None
+    assert packet["control"]["admission"]["fixture_only"]
+    realization = shared.prepare_reviewed_physical_definition_realization_corpus_v2(*arguments, **options)
+    manifest = realization.to_dict()
+    assert manifest["profile"] == shared.REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_REALIZATION_PROFILE
+    context = manifest["physical_context"]
+    assert context["profile"] == shared.REVIEWED_SOURCE_BOUND_PHYSICAL_MULTI_PARENT_CROSSWALK_CONTEXT_PROFILE
+    assert context["physical_request_sha256"] == packet["request_sha256"]
+    assert context["graph_sha256"] == packet["request"]["pins"]["graph"]
+    assert context["bound_component_inputs_sha256"] == options["expected_bound_component_inputs_sha256"]
+    assert [(unit["unit_id"], unit["source_version_cid"], unit["source_occurrence_cid"])
+            for unit in context["physical_source_bindings"]["unit_bindings"]] == selected
+    assert context["physical_source_bindings"]["counts"]["reviewed_units"] == 6
+    assert context["physical_source_bindings"]["counts"]["law_rows"] == 1
+    assert [len(group["applications"]) for group in manifest["definition_applications"]] == [2, 2, 1, 1]
+    assert manifest["preparation_only"] is True and not any(manifest["authority"].values())
+    assert manifest["lean_compilation_status"] == manifest["proof_status"] == "not_executed"
+    assert manifest["training_mask"] == manifest["evaluation_gold_mask"] == 0
+    assert context["native_execution_performed"] is context["proof_verified"] is context["release_ready"] is False
+
+    # Another reviewed occurrence cannot replace the independently pinned source selection.
+    wrong_source = deepcopy(packet["source_options"]["bound_component_inputs"])
+    first, neighbor, *_ = wrong_source["preparation_inputs"]["unit_bindings"]
+    assert first["binding_declaration_ref"] != neighbor["binding_declaration_ref"]
+    first["binding_declaration_ref"] = neighbor["binding_declaration_ref"]
+    with pytest.raises(release.ReleaseCoordinatorError, match="independent bound component inputs pin differs"):
+        release.validate_reviewed_physical_realization_context_v2(
+            packet["raw"], expected_request_sha256=packet["request_sha256"],
+            bound_component_inputs=wrong_source,
+            expected_bound_component_inputs_sha256=options["expected_bound_component_inputs_sha256"],
+        )
+
+    # Unchecked grouped inputs are valid for preparation, not a checked corpus handoff.
+    control = packet["control"]
+    with pytest.raises(release.ReleaseCoordinatorError,
+                       match="explicit joint source-use whole-norm physical profile required"):
+        release.validate_uscode_release_closure_v4(
+            packet["raw"], expected_request_sha256=packet["request_sha256"],
+            current_review=_physical_v4_review_observation_inputs(control),
+            expected_reviewed_corpus_graph=(context["graph_sha256"], control["graph"]["record_cid"]),
+            **packet["source_options"],
+        )
+    record_property("fictional_physical_preparation", json.dumps({
+        "ordered_occurrences": selected, "physical_request_sha256": packet["request_sha256"],
+        "graph_sha256": context["graph_sha256"], "graph_cid": control["graph"]["record_cid"],
+        "bound_component_inputs_sha256": context["bound_component_inputs_sha256"],
+        "realization_sha256": shared.reviewed_preservation_corpus_sha256(realization),
+        "preparation_only": True, "proof_status": manifest["proof_status"],
+    }, sort_keys=True))
 
 
 def test_source_bound_physical_realization_preserves_inputs_and_conditional_lean_text(

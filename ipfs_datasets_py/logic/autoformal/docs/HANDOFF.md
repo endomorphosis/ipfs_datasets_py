@@ -1,5 +1,21 @@
 # Current handoff
 
+### Prepare six fictional occurrences with the current physical owner
+
+The opt-in fixture builds six distinct typed occurrences from a freshly
+authored fictional source history. It binds three definitions and three
+normative uses to one physical law row. Physical V4 reopens the exact law,
+source, graph, and crosswalk evidence before generating the conditional
+project. The test checks both governing parents and refuses substitution
+of another occurrence's binding under the selected component pin.
+
+The local six-occurrence test and all three default controls passed. The
+default controls cover the three-occurrence population and both review
+orders for four occurrences. The fresh run retains the request and graph
+commitments. A reusable physical packet and an original checked Lean
+corpus receipt remain separate requirements. The earlier six-case
+archive identifies its historical producer and selected graph.
+
 ### Keep evidence, proof replay and text recovery together
 
 [Replay signed evidence and short proofs](guides/uscode_source_coordinates.md#replay-signed-evidence-and-short-proofs) gives independent verification commands for the 10,948 synthetic assignments and the GB10 checkpoints. Preserve the case key and both sides of the reference. Retrieve a proof from the cache only after replay under the current reports. Track missing evidence and conflicts separately.

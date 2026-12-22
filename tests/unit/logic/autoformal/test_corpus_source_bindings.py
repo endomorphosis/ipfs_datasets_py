@@ -1702,7 +1702,10 @@ def _lir02_repin(arguments):
 def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselected_statute_markup="",
                          fixture_namespace="lir02-handoff", source_texts=None, section=1,
                          predicate_prefix=None, last_region="statute", producer_pin_profile=None,
-                         source_view="normalized", binding_revokes_at=None):
+                         source_view="normalized", binding_revokes_at=None, six_occurrences=False):
+    assert type(six_occurrences) is bool
+    assert not six_occurrences or (mixed and not nested and source_texts is None
+                                   and last_region == "statute" and source_view == "normalized")
     from ipfs_datasets_py.logic.autoformal import corpus_source
     from ipfs_datasets_py.logic.autoformal import legal_norm_content_adjudication_v1 as admission
     application_fixture = helper().helper()
@@ -1730,15 +1733,20 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
                 unit["relational_profile"] = relational.PROFILE
             mixed_fixture.set_mixed_ir(component, predicate_prefix=predicate_prefix or "")
 
-    if nested:
-        # Construct the four authored paragraphs before signing any document history.
+    if nested or six_occurrences:
+        # Finalize the authored population before signing any document history.
         assert mixed
-        texts[0] = texts[0].replace("Café Board", "Board")
+        if nested:
+            texts[0] = texts[0].replace("Café Board", "Board")
         case = norm_fixture.reviewed_norm_fixture_v2(
             admission, fixture_namespace=fixture_namespace, source_texts=texts,
             predicate_prefix=predicate_prefix)
         mixed_targets(case)
-        mixed_fixture._reviewed_two_definition_fixture(case, recursive=False)
+        if six_occurrences:
+            dependent, first_parent = mixed_fixture._official_two_governing_definitions(mixed_admission, case)
+            mixed_fixture._add_second_typed_parent(case, dependent, first_parent)
+        else:
+            mixed_fixture._reviewed_two_definition_fixture(case, recursive=False)
         units = case["declaration"]["units"]
         texts = [unit["occurrence"]["span_text"] for unit in units]
         unit_ids = [unit["unit_id"] for unit in units]
@@ -1822,7 +1830,8 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
                    if row.get("source_version_cid") == version_cid and row.get("span_text") == text]
         assert matches, "fixture must use an existing complete occurrence, never guessed geometry"
         occurrences.append(matches[0])
-    assert len({row["record_cid"] for row in occurrences}) == len(texts) == (4 if nested else 3)
+    expected_count = 6 if six_occurrences else (4 if nested else 3)
+    assert len({row["record_cid"] for row in occurrences}) == len(texts) == expected_count
     data = signed_case(owner, data, history_report)
     # A bound handoff uses its own signed reviews. Keep those current for
     # the later meaning assessment while preserving the original history.
@@ -1871,7 +1880,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
             "raw_bytes": original["document_inputs"][index]["raw_bytes"],
             "extracted_text": extracted,
         }
-    if nested:
+    if nested or six_occurrences:
         mixed_fixture.bind_reviewed_occurrences(case, source_bindings)
     else:
         case = norm_fixture.reviewed_norm_fixture_v2(
@@ -1882,7 +1891,7 @@ def _lir02_complete_case(tmp_path, owner, *, mixed=False, nested=False, unselect
     case["declaration"]["governing_context"]["governing_edition"] = (
         source_bindings[unit_ids[0]]["source_version"]["edition"])
     if mixed:
-        if not nested:
+        if not (nested or six_occurrences):
             mixed_targets(case)
         if producer_pin_profile is None:
             case["preparation"] = mixed_fixture.prepare(mixed_admission, case)
