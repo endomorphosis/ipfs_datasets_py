@@ -1792,6 +1792,82 @@ def test_portable_reviewed_meaning_reaches_fresh_source_bound_graph_and_preserva
     assert prepared["training_mask"] == prepared["evaluation_gold_mask"] == 0
 
 
+@pytest.mark.parametrize("revoked", [False, True], ids=["current", "revoked"])
+def test_direct_official_source_bound_graph_and_preservation_replay_current_trust(
+        sibling, mixed_base, official_bound_mixed_case, revoked, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
+
+    inputs = official_bound_mixed_case
+    bound = bindings.prepare_bound_norm_component_v2(**inputs)
+    handoff = {"report": bound, "expected_report_sha256": norm.norm_review_sha256(bound),
+               "preparation_inputs": inputs}
+    args, assessment_options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_base)
+    registry, policy = deepcopy(args[1]), deepcopy(args[2])
+    registry["generation"] += 1
+    policy["registry_sha256"] = auth.digest(registry)
+    current_trust = dict(registry=registry, policy=policy, expected_registry_sha256=auth.digest(registry),
+                         expected_policy_sha256=auth.digest(policy))
+    _, reviewed = sibling._assess_reviewed_norm_admission_v3_with_current_trust(
+        *args, current_trust=current_trust, **assessment_options)
+    assert reviewed["fixture_only"] is reviewed["semantic_use_eligible"] is True
+    assert {"formalization", "proof_obligation"} <= set(reviewed["permitted_uses"])
+    options = dict(assessment_options, current_trust=current_trust,
+                   expected_admission_sha256=norm.norm_review_sha256(reviewed),
+                   bound_component_inputs=handoff,
+                   expected_bound_component_inputs_sha256=bindings.bound_norm_component_inputs_sha256(handoff))
+
+    if revoked:
+        revoked_registry, revoked_policy = deepcopy(registry), deepcopy(policy)
+        signer_key = args[3][0]["key_id"]
+        next(key for key in revoked_registry["keys"] if key["key_id"] == signer_key)["revoked_at_utc"] = (
+            assessment_options["at_time_utc"])
+        revoked_registry["revocation_generation"] += 1
+        revoked_policy["registry_sha256"] = auth.digest(revoked_registry)
+        revoked_trust = dict(registry=revoked_registry, policy=revoked_policy,
+                             expected_registry_sha256=auth.digest(revoked_registry),
+                             expected_policy_sha256=auth.digest(revoked_policy))
+        _, blocked = sibling._assess_reviewed_norm_admission_v3_with_current_trust(
+            *args, current_trust=revoked_trust, **assessment_options)
+        assert not blocked["semantic_use_eligible"] and blocked["permitted_uses"] == []
+        assert "current_trust_key_revoked" in blocked["blockers"]
+
+        def unexpected_projection(*args, **kwargs):
+            pytest.fail("stale reviewed admission reached graph projection")
+
+        monkeypatch.setattr(graphs, "_reviewed_graph_project", unexpected_projection)
+        with pytest.raises(ValueError, match="admission report differs from complete current replay"):
+            graphs.build_reviewed_source_bound_norm_graph_v4(
+                reviewed, *args, **dict(options, current_trust=revoked_trust))
+        return
+
+    graph = graphs.build_reviewed_source_bound_norm_graph_v4(reviewed, *args, **options)
+    assert graph["admission_record"]["assessment_sha256"] == options["expected_admission_sha256"]
+    assert graph["source_occurrences"] == [unit["occurrence"] for unit in mixed_base["declaration"]["units"]]
+    assert not any(graph["authority"].values()) and not graph["graph"]["admitted"]
+    graph_pin = graphs.norm_definition_graph_sha256(graph)
+    assert graphs.validate_reviewed_source_bound_norm_graph_v4(
+        graph, reviewed, *args, expected_graph_sha256=graph_pin, **options) == graph
+    without_trust = {key: value for key, value in options.items() if key != "current_trust"}
+    with pytest.raises(ValueError, match="admission report differs from complete current replay"):
+        graphs.validate_reviewed_source_bound_norm_graph_v4(
+            graph, reviewed, *args, expected_graph_sha256=graph_pin, **without_trust)
+    prepare_options = dict(options, expected_graph_sha256=graph_pin, toolchain="leanprover/lean4:v4.34.1")
+    prepared = preservation.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
+        graph, reviewed, *args, **prepare_options)
+    result = prepared.to_dict()
+    assert [unit["unit_id"] for unit in result["units"]] == [unit["unit_id"] for unit in reviewed["units"]]
+    assert len(result["preservation_obligations"]) == 15
+    assert result["preparation_only"] and not any(result["authority"].values())
+    assert result["proof_status"] == result["lean_compilation_status"] == "not_executed"
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    assert preservation.validate_reviewed_source_bound_norm_preservation_corpus_v4(
+        prepared, graph, reviewed, *args,
+        expected_preservation_sha256=preservation.reviewed_preservation_corpus_sha256(prepared),
+        **prepare_options).to_dict() == result
+
+
 def test_portable_bound_component_requires_portable_source_and_meaning(sibling, mixed_base, official_bound_mixed_case):
     from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as pin_owner
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
@@ -4064,7 +4140,8 @@ def test_original_official_context_matches_all_typed_definition_parents(sibling,
     }
 
 
-def test_direct_official_nested_realization_binds_both_definitions(sibling, mixed_case):
+@pytest.mark.parametrize("use_current_trust", [False, True], ids=["original-trust", "current-trust"])
+def test_direct_official_nested_realization_binds_both_definitions(sibling, mixed_case, use_current_trust):
     from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graphs
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as bindings
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as preservation
@@ -4080,7 +4157,17 @@ def test_direct_official_nested_realization_binds_both_definitions(sibling, mixe
         "preparation_inputs": inputs,
     }
     args, options = fixture.reviewed_assessment_arguments_v2(sibling, mixed_case)
-    admission = sibling.assess_reviewed_norm_admission_v3(*args, **options)
+    if use_current_trust:
+        registry, policy = deepcopy(args[1]), deepcopy(args[2])
+        registry["generation"] += 1
+        policy["registry_sha256"] = auth.digest(registry)
+        current_trust = dict(registry=registry, policy=policy, expected_registry_sha256=auth.digest(registry),
+                             expected_policy_sha256=auth.digest(policy))
+        options["current_trust"] = current_trust
+        _, admission = sibling._assess_reviewed_norm_admission_v3_with_current_trust(*args, **options)
+        assert admission["current_trust"]["registry_sha256"] == current_trust["expected_registry_sha256"]
+    else:
+        admission = sibling.assess_reviewed_norm_admission_v3(*args, **options)
     assert admission["semantic_use_eligible"] and admission["fixture_only"]
     assert admission["training_mask"] == admission["evaluation_gold_mask"] == 0
     custody = {

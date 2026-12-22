@@ -53,6 +53,7 @@ class LegalIRTemporalApplicabilityStatus(str, Enum):
     AUTHORITY_PREEMPTED = "authority_preempted"
     EMERGENCY_EXPIRED = "emergency_expired"
     UNRESOLVED_AUTHORITY = "unresolved_authority"
+    UNRESOLVED_TEMPORAL_WINDOW = "unresolved_temporal_window"
 
 
 class LegalIRTemporalDiagnosticType(str, Enum):
@@ -1033,40 +1034,7 @@ def validate_legal_ir_temporal_authority_graph(
                     field_path=f"law_versions.{law.law_version_id}.authority_id",
                 )
             )
-        if not law.effective_date:
-            diagnostics.append(
-                _diagnostic(
-                    LegalIRTemporalDiagnosticType.EFFECTIVE_DATE_MISSING,
-                    "Law version has no effective date.",
-                    law_version_id=law.law_version_id,
-                    authority_id=law.authority_id,
-                    source_node_ids=law.source_node_ids,
-                    field_path=f"law_versions.{law.law_version_id}.temporal_window.effective_date",
-                )
-            )
-        for field_name, value in law.temporal_window.to_dict().items():
-            if value and _parse_date(value) is None:
-                diagnostics.append(
-                    _diagnostic(
-                        LegalIRTemporalDiagnosticType.INVALID_DATE,
-                        "Law version contains an invalid date.",
-                        law_version_id=law.law_version_id,
-                        authority_id=law.authority_id,
-                        field_path=f"law_versions.{law.law_version_id}.temporal_window.{field_name}",
-                    )
-                )
-        start = _parse_date(law.effective_date)
-        end = _parse_date(law.temporal_window.end_date)
-        if start is not None and end is not None and end < start:
-            diagnostics.append(
-                _diagnostic(
-                    LegalIRTemporalDiagnosticType.WINDOW_END_BEFORE_START,
-                    "Law version window ends before it starts.",
-                    law_version_id=law.law_version_id,
-                    authority_id=law.authority_id,
-                    field_path=f"law_versions.{law.law_version_id}.temporal_window",
-                )
-            )
+        diagnostics.extend(_law_window_diagnostics(law))
 
     for change in graph.changes:
         if change.target_law_version_id not in laws:
@@ -1469,6 +1437,46 @@ def generate_legal_ir_temporal_authority_obligation_specs(
     return specs
 
 
+def _law_window_diagnostics(law: LegalIRLawVersion) -> list[LegalIRTemporalDiagnostic]:
+    """Check the same declared lifecycle in graph validation and applicability."""
+    diagnostics: list[LegalIRTemporalDiagnostic] = []
+    if not law.effective_date:
+        diagnostics.append(
+            _diagnostic(
+                LegalIRTemporalDiagnosticType.EFFECTIVE_DATE_MISSING,
+                "Law version has no effective date.",
+                law_version_id=law.law_version_id,
+                authority_id=law.authority_id,
+                source_node_ids=law.source_node_ids,
+                field_path=f"law_versions.{law.law_version_id}.temporal_window.effective_date",
+            )
+        )
+    for field_name, value in law.temporal_window.to_dict().items():
+        if value and _parse_date(value) is None:
+            diagnostics.append(
+                _diagnostic(
+                    LegalIRTemporalDiagnosticType.INVALID_DATE,
+                    "Law version contains an invalid date.",
+                    law_version_id=law.law_version_id,
+                    authority_id=law.authority_id,
+                    field_path=f"law_versions.{law.law_version_id}.temporal_window.{field_name}",
+                )
+            )
+    start = _parse_date(law.effective_date)
+    end = _parse_date(law.temporal_window.end_date)
+    if start is not None and end is not None and end < start:
+        diagnostics.append(
+            _diagnostic(
+                LegalIRTemporalDiagnosticType.WINDOW_END_BEFORE_START,
+                "Law version window ends before it starts.",
+                law_version_id=law.law_version_id,
+                authority_id=law.authority_id,
+                field_path=f"law_versions.{law.law_version_id}.temporal_window",
+            )
+        )
+    return diagnostics
+
+
 def _decision_for_law(
     graph: LegalIRTemporalAuthorityGraph,
     law: LegalIRLawVersion,
@@ -1516,9 +1524,10 @@ def _decision_for_law(
             )
         )
         status = LegalIRTemporalApplicabilityStatus.EMERGENCY_EXPIRED
-    elif _parse_date(law.effective_date) is not None and query_date < _parse_date(
-        law.effective_date
-    ):  # type: ignore[arg-type]
+    elif window_issues := _law_window_diagnostics(law):
+        diagnostics.extend(window_issues)
+        status = LegalIRTemporalApplicabilityStatus.UNRESOLVED_TEMPORAL_WINDOW
+    elif query_date < date.fromisoformat(_date_text(law.effective_date)):
         diagnostics.append(
             _diagnostic(
                 LegalIRTemporalDiagnosticType.NOT_YET_EFFECTIVE_LAW_USED,
@@ -1661,10 +1670,9 @@ def _candidate_law_versions(
         wanted = set(context.law_version_ids)
         laws = tuple(law for law in laws if law.law_version_id in wanted)
     if context.formula_id:
-        scoped = tuple(
+        laws = tuple(
             law for law in laws if not law.formula_ids or context.formula_id in law.formula_ids
         )
-        laws = scoped or laws
     if context.canonical_citation:
         laws = tuple(law for law in laws if law.canonical_citation == context.canonical_citation)
     if context.authority_id:
@@ -1936,8 +1944,13 @@ def _date_text(value: Any) -> str:
     text = str(value or "").strip()
     if not text:
         return ""
-    match = re.match(r"^(\d{4}-\d{2}-\d{2})", text)
-    return match.group(1) if match else text
+    if re.match(r"^\d{4}-\d{2}-\d{2}[T ]", text):
+        try:
+            return datetime.fromisoformat(text).date().isoformat()
+        except ValueError:
+            # A date prefix cannot settle an attached textual qualification.
+            pass
+    return text
 
 
 def _stable_json(value: Any) -> str:

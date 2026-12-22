@@ -2482,11 +2482,15 @@ def _check_reviewed_evaluation_outputs(cycle, request, *, physical_corpus_handof
                    _reviewed_context_policy_admission_sha256(context)):
             raise ValueError("saved aggregate TRAIN context commitments differ from the original request")
         projection = _reviewed_context_projection(context) if context is not None else {}
-        if approved_context_policy is not None and (aggregate or projection):
+        if approved_context_policy is not None and context is not None:
+            import re
+
             _check_reviewed_context_transport_policy(context, approved_context_policy)
-            if (commitment.get("context_records_sha256") != approved_context_policy["context_record_population_sha256"]
-                    or commitment.get("rich_payload_sha256") != approved_context_policy["rich_payload_sha256"]):
-                treatment = "source-exemplar" if projection else "full aggregate"
+            selection = {"context_record_population_sha256": commitment.get("context_records_sha256"),
+                         "rich_payload_sha256": commitment.get("rich_payload_sha256")}
+            if any(type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+                   or approved_context_policy.get(key) != digest for key, digest in selection.items()):
+                treatment = "source-exemplar" if projection else "full aggregate" if aggregate else "complete"
                 raise ValueError(f"saved {treatment} TRAIN selection differs from the approved parent policy")
         if digest_omitted:
             from ...logic.autoformal import training_cycle_inputs as inputs
@@ -3772,8 +3776,7 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
             replay_options = {"physical_corpus_handoff": physical_handoff}
             if request["schema"] in _SMOLLM2_EVALUATION_SCHEMAS:
                 replay_options["require_checkpoint_manifest_lineage"] = True
-            if context is not None and (_reviewed_aggregate_training_context(context)
-                                        or _reviewed_context_projection(context)):
+            if context is not None:
                 replay_options["approved_context_policy"] = json.loads(last_context_policy)
             evaluation_key = _check_reviewed_evaluation_outputs(cycle, request,
                                                                 **replay_options)

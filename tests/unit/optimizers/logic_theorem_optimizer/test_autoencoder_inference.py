@@ -3078,8 +3078,7 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
                 **selection)
             commitment.update(supplied_context_supported=inputs.REVIEWED_SOURCE_EXEMPLAR_CONTEXT_SCOPE, **selection)
         context_records = [{"id": item["id"], "context": item["context"]} for item in arguments]
-        if compact:
-            commitment["rich_payload_sha256"] = worker._digest(inputs._reviewed_wire({"rows": context_records}))
+        commitment["rich_payload_sha256"] = worker._digest(inputs._reviewed_wire({"rows": context_records}))
         commitment.update(context_profile=request["training_context"]["profile"],
             context_inputs_sha256=request["training_context"]["context_inputs_sha256"],
             context_records_sha256=worker._digest(inputs._reviewed_wire(context_records)),
@@ -3321,30 +3320,37 @@ def test_reviewed_inference_Qwen2_replays_requested_compact_source_exemplars(tmp
             inference._check_reviewed_evaluation_outputs(cycle, request)
 
 
+@pytest.mark.parametrize("treatment", ["llama-full-plain", "qwen-full-shared", "qwen-compact-shared"])
 @pytest.mark.parametrize("changed", [None, "context_record_population_sha256", "rich_payload_sha256"])
-def test_reviewed_inference_compact_receipt_binds_full_original_parent_selection(tmp_path, changed):
+def test_reviewed_inference_binds_saved_context_to_original_parent_selection(tmp_path, treatment, changed):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
 
-    worker, request, generation, _, write = _reviewed_Qwen2_saved_output_case(
-        tmp_path, rich=True, complete=True, recipe_version=3, rich_transport="shared_json_v4", compact=True)
+    compact = treatment == "qwen-compact-shared"
+    if treatment == "llama-full-plain":
+        worker, request, generation, _, write = _reviewed_llama_saved_output_case(
+            tmp_path, rich=True, rich_transport="plain_json_v1")
+    else:
+        worker, request, generation, _, write = _reviewed_Qwen2_saved_output_case(
+            tmp_path, rich=True, complete=True, recipe_version=3, rich_transport="shared_json_v4", compact=compact)
     context, commitment = request["training_context"], generation["input_commitment"]
     policy = {
-        "schema": "reviewed-decoder-rich-context-use-policy/v3",
-        "context_transport": context["transport"],
-        "context_budget_profile": context["context_budget_profile"],
-        "shared_context_schema": inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[context["transport"]],
-        "max_expanded_context_bytes": inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES,
-        "max_context_bytes": worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
-        "max_context_tokens": worker.REVIEWED_QWEN2_CONTEXT_MAX_TOKENS,
-        "context_projection": context["context_projection"],
-        "projected_context_records_sha256": context["projected_context_records_sha256"],
+        "schema": "reviewed-decoder-rich-context-use-policy/v1",
         "context_record_population_sha256": commitment["context_records_sha256"],
         "rich_payload_sha256": commitment["rich_payload_sha256"],
     }
+    if "transport" in context:
+        policy.update(schema="reviewed-decoder-rich-context-use-policy/v3",
+            context_transport=context["transport"], context_budget_profile=context["context_budget_profile"],
+            shared_context_schema=inputs.REVIEWED_SHARED_CONTEXT_SCHEMAS[context["transport"]],
+            max_expanded_context_bytes=inputs.REVIEWED_SHARED_CONTEXT_MAX_EXPANDED_BYTES,
+            max_context_bytes=worker.REVIEWED_GENERATION_CONTEXT_MAX_BYTES,
+            max_context_tokens=worker.REVIEWED_QWEN2_CONTEXT_MAX_TOKENS,
+            **inference._reviewed_context_projection(context))
     cycle = write()
     if changed:
         policy[changed] = "f" * 64
-        with pytest.raises(ValueError, match="saved source-exemplar TRAIN selection differs"):
+        label = "source-exemplar" if compact else "complete"
+        with pytest.raises(ValueError, match=f"saved {label} TRAIN selection differs"):
             inference._check_reviewed_evaluation_outputs(cycle, request, approved_context_policy=policy)
     else:
         inference._check_reviewed_evaluation_outputs(cycle, request, approved_context_policy=policy)

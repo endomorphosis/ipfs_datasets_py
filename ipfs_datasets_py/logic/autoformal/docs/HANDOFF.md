@@ -1,5 +1,44 @@
 # Current handoff
 
+### Keep legal authority within its declared formula and dates
+
+The temporal authority query keeps explicit formula scope even when the
+requested formula has no match. It checks the selected law version against
+the same lifecycle diagnostics as graph validation. Missing effective dates,
+malformed bounds and reversed windows produce an unresolved decision, and a
+date followed by an unparsed qualification supplies no date observation.
+ISO dates and complete ISO timestamps retain civil-date handling.
+
+The existing constraint selector refuses the unresolved result. The local
+baseline reproduced 12 failures, including three false allowances through
+the constraint interface. All 99 owning, constraint and premise cases
+passed after the fix. The fictional cases exercise declared temporal
+relationships. Effective dates for actual statutes still require reviewed
+source evidence.
+
+### Match complete TRAIN context replay to the parent selection
+
+The managed evaluator now joins the saved context record population and rich
+payload to the independently observed parent selection for complete as well
+as compact context. The final verifier uses the existing transport policy
+and refuses a changed population or payload. Source-only evaluation and
+legacy records retain their established paths. The local comparison fixtures
+replay saved tokens and context. Training and CUDA model quality remain
+separate measurements.
+
+### Carry current review trust through source-bound realization
+
+The source-bound V4 graph replays a supplied current-trust assessment on
+top of the original signed admission. The preservation and nonphysical
+realization paths keep that observation in their upstream verification
+while using the signed arguments for their existing projectors. A revoked
+reviewer refuses the graph before projection. The qualified positive
+fixture prepares the graph and Lean source project with the same source,
+typed interpretation and definition dependencies.
+
+The new checks cover software preparation. Physical replay, theorem execution
+and statutory admission continue to require separate evidence.
+
 ### Build manifest output verification
 
 New LegalIR build manifests retain the final pass digest needed to verify

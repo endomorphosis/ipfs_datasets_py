@@ -213,6 +213,88 @@ def test_repeal_sunset_emergency_and_jurisdiction_are_fail_closed() -> None:
     }
 
 
+@pytest.mark.parametrize("law_version_ids", [(), ("law:notice",)])
+@pytest.mark.parametrize("formula_id", ["formula:notice", "formula:unrelated", ""])
+def test_formula_scope_never_falls_back_to_a_different_formula(formula_id, law_version_ids):
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional-assembly", jurisdiction="US-OR")
+    builder.add_law_version(
+        "Fictional Statute 1", law_version_id="law:notice", authority_id="fictional-assembly",
+        effective_date="2024-01-01", formula_ids=("formula:notice",),
+    )
+    result = query_legal_ir_temporal_applicability(
+        builder.to_temporal_authority_graph(),
+        LegalIRTemporalQueryContext(
+            query_date="2024-06-15", jurisdiction="US-OR",
+            formula_id=formula_id, law_version_ids=law_version_ids,
+        ),
+    )
+    if formula_id == "formula:unrelated":
+        assert not result.decisions
+        assert not legal_ir_temporal_authority_allowed_for_use(result.to_dict())
+        with pytest.raises(ValueError, match="not proof-safe"):
+            assert_legal_ir_temporal_authority_applicable(result)
+    else:
+        assert result.applicable_law_version_ids == ("law:notice",)
+        assert result.proof_safe
+
+
+@pytest.mark.parametrize(("dates", "diagnostic", "field"), [
+    ({}, LegalIRTemporalDiagnosticType.EFFECTIVE_DATE_MISSING, "effective_date"),
+    ({"effective_date": "2024-02-30"}, LegalIRTemporalDiagnosticType.INVALID_DATE, "effective_date"),
+    ({"effective_date": "2024-01-01 except on holidays"}, LegalIRTemporalDiagnosticType.INVALID_DATE,
+     "effective_date"),
+    ({"effective_date": "2024-01-01", "repeal_date": "unresolved"}, LegalIRTemporalDiagnosticType.INVALID_DATE,
+     "repeal_date"),
+    ({"effective_date": "2024-01-01", "sunset_date": "2024-06-31"}, LegalIRTemporalDiagnosticType.INVALID_DATE,
+     "sunset_date"),
+    ({"effective_date": "2024-01-01", "superseded_date": "2023-12-31"},
+     LegalIRTemporalDiagnosticType.WINDOW_END_BEFORE_START, ""),
+])
+def test_applicability_requires_a_resolved_lifecycle(dates, diagnostic, field):
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional-assembly", jurisdiction="US-OR")
+    builder.add_law_version(
+        "Fictional Statute 1", law_version_id="law:notice", authority_id="fictional-assembly", **dates,
+    )
+    graph = builder.to_temporal_authority_graph()
+    graph_check = validate_legal_ir_temporal_authority_graph(graph)
+    expected_path = "law_versions.law:notice.temporal_window" + ("." + field if field else "")
+    result = query_legal_ir_temporal_applicability(
+        graph, LegalIRTemporalQueryContext(query_date="2024-06-15", jurisdiction="US-OR"),
+    )
+    assert not result.proof_safe
+    assert result.applicable_law_version_ids == ()
+    decision, = result.decisions
+    assert decision.status.value == "unresolved_temporal_window"
+    assert [(issue.diagnostic_type, issue.field_path) for issue in decision.diagnostics] == [
+        (diagnostic, expected_path),
+    ]
+    assert decision.diagnostics == graph_check.diagnostics
+    with pytest.raises(ValueError, match=diagnostic.value):
+        assert_legal_ir_temporal_authority_applicable(result.to_dict())
+
+
+@pytest.mark.parametrize("query_date", ["2024-06-15", "2024-06-15 12:30:00", "2024-06-15T12:30:00+01:00"])
+def test_iso_dates_and_timestamps_keep_civil_date_applicability(query_date):
+    graph = _authority_graph()
+    applicable = query_legal_ir_temporal_applicability(
+        graph, LegalIRTemporalQueryContext(query_date=query_date, jurisdiction="OR"),
+    )
+    assert applicable.applicable_law_version_ids == ("law:ors-192-001-v1",)
+    assert applicable.proof_safe
+
+
+def test_query_cannot_use_a_date_followed_by_unparsed_qualifications():
+    result = query_legal_ir_temporal_applicability(
+        _authority_graph(), {"query_date": "2024-06-15 after approval", "jurisdiction": "OR"},
+    )
+    assert not result.proof_safe and not result.decisions
+    assert [issue.diagnostic_type for issue in result.diagnostics] == [
+        LegalIRTemporalDiagnosticType.TEMPORAL_QUERY_DATE_MISSING,
+    ]
+
+
 def test_authority_hierarchy_preempts_lower_rank_for_same_conflict_key() -> None:
     builder = LegalIRTemporalAuthorityGraphBuilder()
     builder.add_authority("USC", jurisdiction="US", authority_type="statute", hierarchy_rank=100)

@@ -1593,11 +1593,16 @@ def _reviewed_mixed_preservation_operation(graph, admission, args, kwargs, *, ex
     if offered is not None:
         offered_commitment = admission_owner.norm._parent_review_fingerprint(_reviewed_preservation_offered(offered))
     baseline_pins = _reviewed_preservation_pins(owners)
+    graph_options = dict(detached["kwargs"])
+    admission_kwargs = dict(graph_options)
+    if source_bound:
+        # The graph replays current trust. The project consumes the original
+        # signed admission arguments after that replay has succeeded.
+        admission_kwargs.pop("current_trust", None)
     signature = inspect.signature(admission_owner.assess_reviewed_norm_admission_v3)
-    bound = signature.bind(*detached["args"], **detached["kwargs"])
+    bound = signature.bind(*detached["args"], **admission_kwargs)
     if set(bound.arguments) != set(signature.parameters):
         _fail("complete original V3 reviewed admission replay inputs required")
-    graph_options = dict(detached["kwargs"])
     validate_graph = graph_owner.validate_reviewed_norm_graph_v3
     if source_bound:
         validate_graph = graph_owner.validate_reviewed_source_bound_norm_graph_v4
@@ -2696,8 +2701,12 @@ def _reviewed_definition_realization_operation(preservation, graph, admission, a
             source_pins = _reviewed_bound_preservation_pins(
                 baseline_pins, detached["graph"], detached["bound_component_inputs"])
             fence()
+        admission_kwargs = dict(detached["kwargs"])
+        if source_bound and physical_request_raw is None:
+            # Preservation already replayed the current trust observation.
+            admission_kwargs.pop("current_trust", None)
         signature = inspect.signature(owners[1].assess_reviewed_norm_admission_v3)
-        bound = signature.bind(*detached["args"], **detached["kwargs"])
+        bound = signature.bind(*detached["args"], **admission_kwargs)
         if set(bound.arguments) != set(signature.parameters):
             _fail("complete original V3 replay inputs required for realization")
         result = _reviewed_definition_realization_project(upstream, detached["graph"], detached["admission"],

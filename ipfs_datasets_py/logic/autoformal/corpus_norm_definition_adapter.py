@@ -1093,15 +1093,28 @@ def _reviewed_graph_operation(admission, args, kwargs, expected_admission_sha256
                 else owner.assess_reviewed_norm_admission_v3)
     validator = (owner.validate_reviewed_norm_admission_v2 if version == 2
                  else owner.validate_reviewed_norm_admission_v3)
+    replay_kwargs = detached["kwargs"]
+    use_current_trust = source_bound and "current_trust" in replay_kwargs
+    # Source custody uses the original signed admission arguments. The complete
+    # graph replay below also checks any independent current trust observation.
+    admission_kwargs = (dict(replay_kwargs) if use_current_trust else replay_kwargs)
+    if use_current_trust:
+        del admission_kwargs["current_trust"]
     signature = inspect.signature(assessor)
-    bound = signature.bind(*detached["args"], **detached["kwargs"])
+    bound = signature.bind(*detached["args"], **admission_kwargs)
     _need(set(bound.arguments) == set(signature.parameters), "complete reviewed admission replay inputs required")
     checked = None
 
     def project(source_custody=None, pin_profile=None):
         nonlocal checked
-        checked = validator(detached["admission"], *detached["args"],
-            expected_report_sha256=expected_admission_sha256, **detached["kwargs"])
+        if use_current_trust:
+            _, checked = owner._assess_reviewed_norm_admission_v3_with_current_trust(
+                *detached["args"], **replay_kwargs)
+            _need(owner.norm._same(checked, detached["admission"]),
+                  "reviewed admission report differs from complete current replay")
+        else:
+            checked = validator(detached["admission"], *detached["args"],
+                expected_report_sha256=expected_admission_sha256, **replay_kwargs)
         _need(owner.norm._parent_review_fingerprint(original) == commitment
               and owner.norm._parent_review_fingerprint(detached) == commitment,
               "reviewed graph inputs changed during admission replay")

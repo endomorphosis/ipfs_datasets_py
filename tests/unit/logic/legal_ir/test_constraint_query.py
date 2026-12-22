@@ -766,6 +766,38 @@ def test_actual_temporal_result_is_bound_to_its_date_and_declared_jurisdiction()
     assert _query(as_of=as_of).select([record], temporal_applicability=timestamped.to_dict()).allows_action
 
 
+@pytest.mark.parametrize(("formula_id", "effective_date", "allowed"), [
+    ("formula:notice", "2020-01-01", True),
+    ("formula:unrelated", "2020-01-01", False),
+    ("formula:notice", "", False),
+    ("formula:notice", "2020-01-01 pending publication", False),
+], ids=("matching", "different-formula", "missing-effective-date", "unresolved-effective-date"))
+def test_constraint_selection_uses_only_the_resolved_temporal_formula(formula_id, effective_date, allowed):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_temporal_authority import (
+        LegalIRTemporalAuthorityGraphBuilder,
+        LegalIRTemporalQueryContext,
+        query_legal_ir_temporal_applicability,
+    )
+
+    builder = LegalIRTemporalAuthorityGraphBuilder()
+    builder.add_authority("fictional-assembly", jurisdiction="US-OR")
+    builder.add_law_version(
+        "Fictional Statute 1", law_version_id="law:notice", authority_id="fictional-assembly",
+        effective_date=effective_date, formula_ids=("formula:notice",),
+    )
+    query = _query()
+    temporal = query_legal_ir_temporal_applicability(
+        builder.to_temporal_authority_graph(),
+        LegalIRTemporalQueryContext(
+            query_date=query.as_of, jurisdiction=query.jurisdiction, formula_id=formula_id,
+            law_version_ids=("law:notice",),
+        ),
+    )
+    result = query.select([_record(law_version_id="law:notice")], temporal_applicability=temporal.to_dict())
+    assert result.allows_action is allowed
+    assert bool(result.selected) is allowed
+
+
 # ---------------------------------------------------------------------------
 # Evidence / premises / module API
 # ---------------------------------------------------------------------------
