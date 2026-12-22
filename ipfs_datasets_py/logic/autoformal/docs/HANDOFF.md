@@ -1,5 +1,22 @@
 # Current handoff
 
+## Preserve reviewed proof-feedback identity across current observations
+
+New reviewed finite counterexamples bind the exact reviewed obligation and
+governing dependencies, the enrolled TRAIN source row, and the replayed
+directional witness. Later eligible observations of the same evidence keep
+the same record ID, including an advanced trust-registry generation or
+unrelated additions to the split. The consumer replays signed review and
+current trust, validates the independently pinned full split, and checks
+protected components before using the record. A repeated eligible record
+still counts as a duplicate.
+
+Previously selected v1 witnesses retain their original bytes and can replay
+against their exact observation and cohort pins when the checks pass.
+The three refresh cases failed before the change; all 40 focused reviewed
+counterexample checks and 691 feedback and weight-update controls passed
+locally. These are software checks with fictional or authored inputs.
+
 ### LIR-07 and LIR-23 · Keep fronted rule restrictions attached
 
 The shared case-scope guard now recognizes “in the event of” and “in an

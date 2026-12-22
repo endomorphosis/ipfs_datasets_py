@@ -4566,13 +4566,16 @@ def _mixed_definition_for_object_norm(owner, base, *, timed):
     "heldout-definition", "wrong-span", "earlier-clock", "changed-current-dependency", "feedback-holdout",
     "resealed-witness", "resealed-versions", "resealed-partition", "missing-replay",
     "revoked-before-fit", "late-trust-change", "late-reviewed-sample-change",
+    "later-review-clock", "harmless-registry-refresh", "unrelated-split-enrollment", "historical-pinned-witness",
     "mixed-profile-definition", "mixed-false-definition", "mixed-role-disagreement",
     "mixed-missing-time-action",
     "nested-definition", "nested-false-in-other-world", "unlinked-definition-parent",
     "object-norm-mixed-definition", "object-norm-mixed-time-definition",
     "object-norm-mixed-time-false-in-other-world",
 ])
-def test_reviewed_finite_counterexample_replays_source_definition_and_direction(sibling, mixed_base, scenario, tmp_path):
+def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
+    sibling, mixed_base, scenario, tmp_path, monkeypatch,
+):
     from dataclasses import replace
 
     from ipfs_datasets_py.logic.integration.reasoning import legal_ir_proof_feedback as feedback
@@ -4782,7 +4785,39 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
             feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
         return
 
+    historical = scenario == "historical-pinned-witness"
+    finite_results = []
+    if historical:
+        from ipfs_datasets_py.logic.autoformal import legal_relational_contrast
+
+        compare = legal_relational_contrast.compare_alternatives
+
+        def capture_comparison(*args, **kwargs):
+            result = compare(*args, **kwargs)
+            finite_results.append(result)
+            return result
+
+        monkeypatch.setattr(legal_relational_contrast, "compare_alternatives", capture_comparison)
+
     record = feedback.build_reviewed_relational_counterexample_feedback(target, **inputs)
+    if historical:
+        finite_result, = finite_results
+        _, observed_review = sibling._assess_reviewed_norm_admission_v3_with_current_trust(
+            *review_args, current_trust=trust, **dict(review_inputs, **observations),
+        )
+        legacy_witness = feedback.proof_feedback_content_digest({
+            "schema": "legal-ir-reviewed-finite-counterexample/v1",
+            "target": target.obligation_digest,
+            "occurrence_cid": occurrence["record_cid"],
+            "current_review_sha256": norm.norm_review_sha256(observed_review),
+            "training_split_sha256": split.digest,
+            "model_sha256": digest,
+            "finite_replay_sha256": feedback.proof_feedback_content_digest(finite_result),
+        })
+        draft = replace(record, record_id="", counterexample=replace(
+            record.counterexample, verifier="legal-relational-contrast/v1", witness_digest=legacy_witness,
+        ))
+        record = replace(draft, record_id=draft.expected_record_id)
     assert record.training_label is feedback.ProofFeedbackLabel.VERIFIED_COUNTEREXAMPLE
     expected_wire = record.to_json()
     assert record.to_dict()["eligible_for_training"] is True
@@ -4797,14 +4832,20 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
 
     selected = replace(target, expected_feedback_record_id=record.record_id,
                        reviewed_counterexample_replay=inputs)
+    original_selection = selected
     assert record == feedback.build_reviewed_relational_counterexample_feedback(selected, **inputs)
     assert selected.matches(record)
     detached = replace(selected, reviewed_counterexample_replay=None)
     assert not detached.matches(record)
     assert not replace(detached, current_sample=None).matches(record)
 
-    successful_replay = scenario in {"verified", "mixed-profile-definition", "nested-definition",
-                                     "object-norm-mixed-definition", "object-norm-mixed-time-definition"}
+    refreshed_selection = scenario in {
+        "later-review-clock", "harmless-registry-refresh", "unrelated-split-enrollment",
+    }
+    successful_replay = refreshed_selection or scenario in {
+        "verified", "mixed-profile-definition", "nested-definition", "historical-pinned-witness",
+        "object-norm-mixed-definition", "object-norm-mixed-time-definition",
+    }
     if scenario == "missing-replay":
         selected = detached
     elif scenario.startswith("resealed-"):
@@ -4827,6 +4868,41 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
         revoked["expected_registry_sha256"] = auth.digest(revoked["registry"])
         revoked["expected_policy_sha256"] = auth.digest(revoked["policy"])
         selected = replace(selected, reviewed_counterexample_replay=dict(inputs, current_trust=revoked))
+    elif refreshed_selection or historical:
+        from datetime import timedelta
+
+        fresh_observations, fresh_trust = deepcopy(observations), deepcopy(trust)
+        fresh_split = split
+        if scenario == "later-review-clock" or historical:
+            later = auth._time(observations["at_time_utc"]) + timedelta(seconds=1)
+            fresh_observations["at_time_utc"] = later.isoformat().replace("+00:00", "Z")
+        elif scenario == "harmless-registry-refresh":
+            fresh_trust["registry"]["generation"] += 1
+            registry_pin = auth.digest(fresh_trust["registry"])
+            fresh_trust["expected_registry_sha256"] = registry_pin
+            fresh_trust["policy"]["registry_sha256"] = registry_pin
+            fresh_trust["expected_policy_sha256"] = auth.digest(fresh_trust["policy"])
+        else:
+            sibling_row = splits.LegalIRSplitExample(
+                "fictional-unrelated-enrollment", splits._content_hash("The port archives each tide reading."),
+            )
+            fresh_split = replace(split, examples=(*split.examples, sibling_row),
+                                  assignments=dict(split.assignments, **{sibling_row.sample_id: "train"}))
+            assert fresh_split.digest != split.digest
+        _, fresh = sibling._assess_reviewed_norm_admission_v3_with_current_trust(
+            *review_args, current_trust=fresh_trust, **dict(review_inputs, **fresh_observations),
+        )
+        assert fresh["semantic_use_eligible"] and "training" in fresh["permitted_uses"]
+        refreshed_inputs = dict(inputs, current_observations=fresh_observations, current_trust=fresh_trust,
+                                split_manifest=fresh_split.to_dict(), expected_split_manifest_sha256=fresh_split.digest)
+        refreshed = replace(selected, reviewed_counterexample_replay=refreshed_inputs)
+        if historical:
+            assert not refreshed.matches(record)
+            assert archive.get(record.record_id).to_json() == expected_wire
+        else:
+            assert feedback.build_reviewed_relational_counterexample_feedback(target, **refreshed_inputs) == record
+            selected = refreshed
+            assert selected.matches(record)
 
     targets = {record.obligation_id: selected}
     late_reads = []
@@ -4850,7 +4926,9 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
     auxiliary = AdaptiveModalAutoencoder(compute_device="python")
     before = auxiliary.state.to_dict()
     update = auxiliary.train_proof_auxiliary_heads(
-        [record], current_proof_targets=targets, expected_versions=record.versions,
+        [record], current_proof_targets=(
+            {record.obligation_id: original_selection} if refreshed_selection else targets
+        ), expected_versions=record.versions,
     )
     assert update["eligible_count"] == update["applied_count"] == int(successful_replay)
     assert update["skipped_current_target_count"] == int(not successful_replay)
@@ -4858,6 +4936,14 @@ def test_reviewed_finite_counterexample_replays_source_definition_and_direction(
         assert auxiliary.state.applied_proof_feedback_ids == [record.record_id]
     else:
         assert auxiliary.state.to_dict() == before
+    if refreshed_selection:
+        remembered = auxiliary.state.to_dict()
+        repeated = auxiliary.train_proof_auxiliary_heads(
+            [record], current_proof_targets=targets, expected_versions=record.versions,
+        )
+        assert repeated["duplicate_count"] == 1
+        assert repeated["applied_count"] == 0
+        assert auxiliary.state.to_dict() == remembered
     assert late_reads == ([record.obligation_id] if late_lookup else [])
     if scenario == "late-reviewed-sample-change":
         assert selected.selected_reviewed_counterexample_is_current()

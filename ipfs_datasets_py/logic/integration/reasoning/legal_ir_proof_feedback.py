@@ -58,7 +58,8 @@ DEFAULT_PROOF_FEEDBACK_PARTITION_SALT: Final = "legal-ir-proof-feedback/frozen/v
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+\-]*$")
 _REVIEWED_RELATIONAL_COUNTEREXAMPLE = "reviewed_relational_entailment"
-_REVIEWED_RELATIONAL_VERIFIER = "legal-relational-contrast/v1"
+_LEGACY_REVIEWED_RELATIONAL_VERIFIER = "legal-relational-contrast/v1"
+_REVIEWED_RELATIONAL_VERIFIER = "legal-relational-contrast-reviewed-witness/v2"
 _REVIEWED_RELATIONAL_REPLAY_FIELDS = frozenset({
     "unit_id", "candidate_request_raw", "model", "expected_model_sha256", "review_args",
     "review_inputs", "current_observations", "current_trust", "split_manifest",
@@ -734,7 +735,8 @@ class LegalIRProofFeedbackRecord:
         return (self.obligation_type == _REVIEWED_RELATIONAL_COUNTEREXAMPLE
                 or (evidence is not None and
                     (evidence.counterexample_type == _REVIEWED_RELATIONAL_COUNTEREXAMPLE
-                     or evidence.verifier == _REVIEWED_RELATIONAL_VERIFIER)))
+                     or evidence.verifier in (_LEGACY_REVIEWED_RELATIONAL_VERIFIER,
+                                              _REVIEWED_RELATIONAL_VERIFIER))))
 
     @property
     def eligible_for_training(self) -> bool:
@@ -1736,25 +1738,45 @@ def build_reviewed_relational_counterexample_feedback(
     require(witness["values"][:2] == [True, False] and witness["active"][:2] == [True, True],
             "the finite model does not refute the selected direction with both readings active")
 
-    evidence = VerifiedCounterexampleFeedback(
-        _REVIEWED_RELATIONAL_COUNTEREXAMPLE,
-        proof_feedback_content_digest({
+    witness_identity = {
+        "target": target.obligation_digest,
+        "occurrence_cid": occurrence["record_cid"],
+        "model_sha256": expected_model_sha256,
+        "finite_replay_sha256": proof_feedback_content_digest(result),
+    }
+
+    def record_for(witness_payload: dict[str, Any], verifier: str) -> LegalIRProofFeedbackRecord:
+        evidence = VerifiedCounterexampleFeedback(
+            _REVIEWED_RELATIONAL_COUNTEREXAMPLE,
+            proof_feedback_content_digest(witness_payload), verifier,
+        )
+        return LegalIRProofFeedbackRecord.create(
+            obligation_id=target.obligation_id, obligation_type=target.obligation_type,
+            legal_ir_view=target.legal_ir_view, semantic_family="conditional_normative",
+            obligation_digest=target.obligation_digest, counterexample=evidence,
+            partition_key=target.sample_id, partition_policy=partition_policy, versions=versions,
+        )
+
+    # Replay current trust and the entire split on every use. Only the enrolled
+    # row and immutable reviewed target contribute to the witness identity.
+    record = record_for({
+        **witness_identity,
+        "schema": "legal-ir-reviewed-finite-counterexample/v2",
+        "training_row": {
+            "content_hash": enrolled.content_hash,
+            "source_interval": splits._example_source_interval(enrolled),
+            "assignment": split.assignments[enrolled.sample_id],
+        },
+    }, _REVIEWED_RELATIONAL_VERIFIER)
+    if target.expected_feedback_record_id and record.record_id != target.expected_feedback_record_id:
+        # A previously selected v1 record can still replay at its exact
+        # original observation and cohort pins, with its original record ID.
+        record = record_for({
+            **witness_identity,
             "schema": "legal-ir-reviewed-finite-counterexample/v1",
-            "target": target.obligation_digest,
-            "occurrence_cid": occurrence["record_cid"],
-            "model_sha256": expected_model_sha256,
-            "finite_replay_sha256": proof_feedback_content_digest(result),
             "current_review_sha256": admission.norm_content_adjudication_sha256(current),
             "training_split_sha256": expected_split_manifest_sha256,
-        }),
-        _REVIEWED_RELATIONAL_VERIFIER,
-    )
-    record = LegalIRProofFeedbackRecord.create(
-        obligation_id=target.obligation_id, obligation_type=target.obligation_type,
-        legal_ir_view=target.legal_ir_view, semantic_family="conditional_normative",
-        obligation_digest=target.obligation_digest, counterexample=evidence,
-        partition_key=target.sample_id, partition_policy=partition_policy, versions=versions,
-    )
+        }, _LEGACY_REVIEWED_RELATIONAL_VERIFIER)
     require(record.partition is ProofFeedbackPartition.TRAIN,
             "feedback partition differs from the reviewed TRAIN selection")
     original["review_args"] = list(review_args)
