@@ -5229,3 +5229,150 @@ def test_numbered_clause_parse_failure_stays_in_denominator_without_proofs(mutat
     _, names, (case,), _ = run()
     assert len(names) == 6 and not case["arms"]["y"]["expected_proofs"]
     assert not case["arms"]["y"]["encode_exact"] and case["arms"]["y"]["decode_exact"]
+
+
+_FAMILY_SLOTS = "_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete"
+_FAMILY_TERM = 'family " ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete "'
+
+
+def _family_options(folder, arm="explicit"):
+    return ["--model-dir", str(folder), "--profile", "conditional", "--conditional-arm", arm]
+
+
+@pytest.mark.parametrize("arm", ["explicit", "opaque"])
+def test_conditional_files_and_pinned_bytes(tmp_path, capsys, arm):
+    opts = _family_options(tmp_path, arm)
+    assert p._paired_cli(opts + ["files"]) == 0
+    name = capsys.readouterr().out.strip()
+    assert name == arm + "/576/weights.json"
+    path = tmp_path / name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b" " * {"explicit": 387604, "opaque": 387906}[arm])
+    with pytest.raises(SystemExit):
+        p._paired_cli(opts + ["encode", "--input", _FAMILY_SLOTS])
+    assert "SHA256" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [
+    ["--device", "cuda", "files"],
+    ["--overlay", "other", "--overlay-sha256", "a" * 64, "files"],
+    ["--chain-windows", "encode", "--input", _FAMILY_SLOTS],
+    ["roundtrip", "--input", _FAMILY_SLOTS, "--lean-out", "forbidden.lean"],
+    ["decode", "--input", _FAMILY_TERM, "--line", "1"],
+    ["retrain", "--output", "unused"],
+    ["encode", "--input", _FAMILY_TERM],
+    ["decode", "--input", _FAMILY_SLOTS],
+    ["encode", "--input", _FAMILY_SLOTS.replace("_The_clerk", "<eos>")],
+    ["encode", "--input", _FAMILY_SLOTS + "\n"],
+    ["decode", "--input", _FAMILY_TERM.replace("family ", "other ")],
+    ["decode", "--input", _FAMILY_TERM.replace("_The_clerk", "_" * 4096)],
+])
+def test_conditional_request_refused_before_read(tmp_path, monkeypatch, capsys, argv):
+    monkeypatch.setattr(p.source, "_snapshot_read", lambda *a: pytest.fail("read a checkpoint"))
+    with pytest.raises(SystemExit) as exc:
+        p._paired_cli(_family_options(tmp_path) + argv)
+    assert exc.value.code == 2 and "conditional " in capsys.readouterr().err
+
+
+def test_conditional_arm_mandatory_and_exclusive(tmp_path, capsys):
+    for profile, selection in (("conditional", []), ("effect", ["--conditional-arm", "opaque"])):
+        with pytest.raises(SystemExit):
+            p._paired_cli(["--model-dir", str(tmp_path), "--profile", profile] + selection + ["files"])
+        assert "conditional arm" in capsys.readouterr().err
+
+
+def test_conditional_uses_prediction_alone_and_never_attests_it(tmp_path, monkeypatch, capsys):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    opts = _family_options(tmp_path)
+    # A perfect return of the wording can still conceal a wrong reading.
+    wrong = _FAMILY_TERM.replace("ruleallowed_prerequisite", "ruleallowed")
+    calls = []
+    network = object()
+    monkeypatch.setattr(p, "_load_conditional", lambda directory, arm: network)
+
+    def step(loaded, sources, direction, *, max_new_tokens):
+        assert loaded is network and max_new_tokens == 64
+        assert sources == [_FAMILY_SLOTS if direction == "encode" else wrong]
+        calls.append(direction)
+        output = wrong if direction == "encode" else _FAMILY_SLOTS
+        return [dict(tokens=output.split(), ended=True, status="generated",
+                     teacher_forcing=False, target_access=False)]
+
+    monkeypatch.setattr(search, "infer_paired_copy_batch", step)
+    assert p._paired_cli(opts + ["roundtrip", "--input", _FAMILY_SLOTS]) == 0
+    result = p.json.loads(capsys.readouterr().out)
+    assert calls == ["encode", "decode"]
+    assert result["value"] == wrong and result["reverse"]["value"] == _FAMILY_SLOTS
+    assert result["slots_exact"] and not result["source_checked"] and not result["meaning_selected"]
+    assert not result["proof_authority"] and not result["training_allowed"]
+    assert p._paired_cli(opts + ["decode", "--input", wrong]) == 0
+    assert calls == ["encode", "decode", "decode"]
+    assert p.json.loads(capsys.readouterr().out)["value"] == _FAMILY_SLOTS
+
+
+@pytest.mark.parametrize("failure", ["incomplete", "framing", "reverse", "changed", "target", "teacher"])
+def test_conditional_incomplete_or_contaminated_generation(tmp_path, monkeypatch, capsys, failure):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    calls = []
+    monkeypatch.setattr(p, "_load_conditional", lambda directory, arm: {})
+    def step(loaded, sources, direction, *, max_new_tokens):
+        calls.append(direction)
+        ended = failure != "incomplete" and not (failure == "reverse" and direction == "decode")
+        value = _FAMILY_TERM if direction == "encode" else _FAMILY_SLOTS.replace("may", "shall")
+        return [dict(tokens=(value if ended and failure != "framing" else "partial").split(),
+                     ended=ended, status="generated" if ended else "invalid_or_incomplete_output",
+                     teacher_forcing=failure == "teacher", target_access=failure == "target")]
+
+    monkeypatch.setattr(search, "infer_paired_copy_batch", step)
+    argv = _family_options(tmp_path) + ["roundtrip", "--input", _FAMILY_SLOTS]
+    if failure in ("target", "teacher"):
+        with pytest.raises(SystemExit):
+            p._paired_cli(argv)
+        assert "unassisted" in capsys.readouterr().err
+    else:
+        assert p._paired_cli(argv) == 1
+        result = p.json.loads(capsys.readouterr().out)
+        assert not result["slots_exact"] and not result["source_checked"]
+        if len(calls) == 1:
+            assert "reverse" not in result and not result["generated"]
+            assert result["value"] is None
+    assert calls == (["encode", "decode"] if failure in ("reverse", "changed") else ["encode"])
+
+
+def test_conditional_checkpoint_restores_exact_model_and_table(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    name = "explicit"
+    path = tmp_path / p._conditional_path(name)
+    path.parent.mkdir(parents=True)
+    settings = dict(initial_seed=1729, hidden_size=32, embedding_dim=32, copy_dropout=0.2,
+                    alignment_objective={"alignment_weight": 0.1, "coverage_weight": 0.05})
+    base = paired._from_vocabulary(torch, [*pointer.SPECIAL, "_This_section", "_apply"], settings)
+    model = base["model"]
+    state = dict(schema="ipfslogic-family-copy-cpu/v1", arm=name, authority=False, completed=576,
+                 model_config=base["config"], weights=paired.fb._weights(model),
+                 model_sha256=paired.fb._identity(model))
+
+    def restore(record):
+        raw = p.wire(record)
+        path.write_bytes(raw)
+        monkeypatch.setitem(p._CONDITIONAL_CHECKPOINTS, name, dict(bytes=len(raw), sha256=p.sha(raw)))
+        return p._load_conditional(tmp_path, name)
+
+    restored = restore(state)
+    assert restored["config"] == base["config"]
+    assert paired.fb._identity(restored["model"]) == state["model_sha256"]
+    assert not restored["model"].training
+    with pytest.raises(ValueError, match="checkpoint"):
+        restore(dict(state, arm="opaque"))
+    with pytest.raises(ValueError, match="digest"):
+        restore(dict(state, model_sha256="0" * 64))
+    with pytest.raises(ValueError, match="producer"):
+        restore(dict(state, model_config=dict(state["model_config"], implementation={})))
+    altered = deepcopy(state)
+    altered["weights"]["lexical"][0][0] += 1
+    with pytest.raises(ValueError, match="lexical"):
+        restore(altered)

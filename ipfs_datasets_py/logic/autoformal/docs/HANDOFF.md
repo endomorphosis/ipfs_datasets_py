@@ -1,5 +1,19 @@
 # Current handoff
 
+### LIR-22 and LIR-23 · Check both directions of a conditional prediction
+
+Use the [conditional CPU profile](guides/uscode_source_coordinates.md#run-the-paired-conditional-checkpoints-on-cpu)
+to replay the two released checkpoints with the existing paired-copy
+decoder. Lean owns lexical conversion and the independent reading check.
+In six direct example cycles the words returned six times. Only two
+programs passed Lean's source check. Exact slot returns grant no proof,
+training eligibility or selection of meaning.
+
+The [matched comparison](TRAINING_HISTORY.md#giving-two-phrases-distinct-model-inputs)
+records gains on familiar wording and the failed transfer to other
+provision names and verbs. Test new combinations under the same budget
+before increasing model size. Keep missing reference rows in the totals.
+
 ## LIR-20 · Preflight complete reviewed Qwen references
 
 The existing codec audit accepts `--reviewed-qwen-request` with an independent

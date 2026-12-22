@@ -1055,6 +1055,45 @@ The evaluator in `ConditionTests.lean` uses a single potential bearer, two ideal
 
 In the retained House 119-102 corpus, `Tests/Modal.lean` uses `usc10.xml` block 4948 and `usc28.xml` block 901 from the projected text inventory. The report permission and the council attendance duty illustrate two proposed interpretations. `forceChanged` and `excuseChanged` distinguish mutations. `dualDoesNotRestore` is an independent fictional control. No resolution of “this subsection”, legal scope or current authority follows from these checks.
 
+## Run the paired conditional checkpoints on CPU
+
+Use a local copy of the [step 576 release](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/eb1344b5970744c342a0ee0dd551c05a79b0636e/releases/20261222-ipfslogic-paired-lexical-contrast-1cb3e0a4).
+Set `MODEL` to the extracted release directory containing `explicit`
+and `opaque`. The CLI reads only the selected arm's `576/weights.json`
+and verifies the size, digest, configuration, lexical table and restored
+state before generation. Use regular files in their original relative
+layout. The published experiment used PyTorch 2.9.1 on CPU.
+
+The input to `encode` or `roundtrip` is the single line produced by
+Lean's `family-slots`. Keep the original wording outside the model.
+For the fictional notice example below, run these commands from the
+Datasets checkout with the existing resource allocation.
+
+```bash
+decoder=(python -m ipfs_datasets_py.logic.autoformal.uscode_roundtrip
+  --model-dir "$MODEL" --profile conditional --conditional-arm explicit --device cpu)
+"${decoder[@]}" files
+slots='_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete'
+result=$("${decoder[@]}" roundtrip --input "$slots")
+printf '%s\n' "$result" | jq '{value, slots_exact, source_checked}'
+program=$(printf '%s\n' "$result" | jq -er '.value')
+"${decoder[@]}" decode --input "$program"
+```
+
+Each direction generates at most 64 tokens, including the end marker.
+`roundtrip` sends only the proposed program into `decode`. It returns
+zero when both outputs have the required framing and the returned slots
+match the input. The exact wording and the list of readings need separate
+checks. Use `family-expand` on `.reverse.value` to get the wording.
+For Lean's `family-check`, send the original sentence, `$slots`,
+`.value` and `.reverse.value` as four tab-separated fields. Keep any
+`open/` response as unresolved. Never evaluate a prediction as Lean code.
+
+Repeat with `--conditional-arm opaque`. For this example both arms
+recover the slots. Only the explicit arm generates the complete reading
+list that Lean accepts. The [recorded comparison](../TRAINING_HISTORY.md#giving-two-phrases-distinct-model-inputs)
+includes cases where both arms fail that check.
+
 ## Encode all readings of a conditional
 
 Use `Tools/InspectModal.lean` with a mode, an input file and a new output

@@ -1,5 +1,56 @@
 # Training and experiment history
 
+## Giving two phrases distinct model inputs
+
+We trained two 19,066-parameter CPU pointer generators on 864 fictional
+conditionals in both directions. Lean supplied the lexical fields and
+ordered reading lists. Both arms used width 32, the same initial weights,
+49 vocabulary entries, 24 epochs and 576 Adam updates of 72 pairs.
+The loss combined token cross-entropy, alignment (0.1) and coverage (0.05).
+We selected the last scheduled step. Neither arm used proof rewards.
+
+The opaque control reserved two entries for test phrases in the training
+clauses. The explicit arm reserved those entries for `This section` and
+`apply`. Other phrase names used the same per-input copy mechanism.
+In the control, 23 encoded input patterns had conflicting training
+targets after renaming copied tokens. At most 832 of 864 could be right.
+The explicit vocabulary removed all 23 collisions.
+
+| Population | Rows | Opaque exact | Explicit exact | Lean reference available |
+| --- | ---: | ---: | ---: | ---: |
+| Fictional training | 864 | 780 | 850 | 864 |
+| New fictional probes | 472 | 371 | 395 | 448 |
+| Exposed historical 119-102 occurrences | 1,314 | 1,084 | 1,143 | 1,281 |
+
+Exact counts require the complete proposed program and the lexical return
+to pass Lean's `family-check`. Both models returned the wording of every
+available lexical input. These include all 1,314 historical occurrences,
+even the 33 without a confirmed program. The explicit arm fixed 59 and
+lost none on that panel. With duplicate historical texts collapsed,
+1,090 of 1,252 passed, up from 1,032. Direct reverse generation from
+the 1,281 historical reference programs recovered all their words.
+Returning to the program recovered 1,143 and 1,084 respectively.
+
+The 472 probes include 24 deliberate lexical refusals and 192 rows with
+new names (179 and 190 exact). The other 256 isolate the provision actor
+and the applicability verb in groups of four. With the two familiar
+phrases, the control got 48 of 64 rows and no complete group. The
+explicit model got 61 and 13 of 16 complete groups. Changing the actor,
+the verb or both left **both models at 48 of 64 with zero complete groups
+in each variant**. This is evidence for a vocabulary effect. Wider
+transfer, an independently reviewed reading and statutory applicability
+remain open.
+
+The [model archive](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/eb1344b5970744c342a0ee0dd551c05a79b0636e/releases/20261222-ipfslogic-paired-lexical-contrast-1cb3e0a4)
+contains both optimizer histories. Continuing from the downloaded
+midpoints reproduced the step 576 weight and Adam files byte for byte.
+The [check archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/5d8fc9218dde2cf30de25534b405daeb29e70971/releases/20261222-ipfslogic-paired-lexical-contrast-checks-1cb3e0a4)
+includes the inputs, outputs and Lean checks. The individual CPU path
+reproduced all 20,876 token sequences and end states from the batch runs,
+including both directions of both cycles. Each arm had 2,626 starting
+lexical rows and 2,593 starting programs. Missing inputs stayed missing.
+See the [offline instructions](guides/uscode_source_coordinates.md#run-the-paired-conditional-checkpoints-on-cpu).
+
 ## Conditional coverage before fitting the larger grammar
 
 The historical 119-102 trailing-condition panel has 1,314 occurrences

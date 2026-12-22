@@ -19920,6 +19920,102 @@ def _definition_cli(args, budget):
     return result
 
 
+# Publicus/legal-ir-autoencoder@eb1344b5970744c342a0ee0dd551c05a79b0636e
+# releases/20261222-ipfslogic-paired-lexical-contrast-1cb3e0a4
+_CONDITIONAL_CHECKPOINTS = {
+    "opaque": dict(bytes=387906, sha256="52e40d7a62db8309d342dd76a4a577fb833c902eb27d2766629aad3ff7775f45"),
+    "explicit": dict(bytes=387604, sha256="be3df6735400705a31aa89ffb02d69572c61dc2676e8d5c44f6543d56a03e2f9"),
+}
+
+
+def _conditional_path(arm):
+    require(arm in _CONDITIONAL_CHECKPOINTS, "unknown conditional arm")
+    return f"{arm}/576/weights.json"
+
+
+def _load_conditional(directory, arm):
+    """Recreate the CPU network from one pinned, inference-only JSON snapshot."""
+    raw = source._snapshot_read(directory, _conditional_path(arm), _CONDITIONAL_CHECKPOINTS[arm])
+    state = json.loads(raw)
+    require(state["schema"] == "ipfslogic-family-copy-cpu/v1" and state["arm"] == arm
+            and state["completed"] == 576 and state["authority"] is False, "conditional checkpoint mismatch")
+    import torch
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
+
+    torch.set_num_threads(1)
+    config = state["model_config"]
+    loaded = paired._from_vocabulary(torch, config["vocabulary"], dict(
+        initial_seed=1729, hidden_size=32, embedding_dim=32, copy_dropout=0.2,
+        alignment_objective=config["alignment_objective"]))
+    require(loaded["config"] == config, "conditional model configuration or producer drift")
+    model = loaded["model"]
+    tensors = model.state_dict()
+    require(tensors.keys() == state["weights"].keys(), "conditional parameter inventory mismatch")
+    weights = {k: torch.tensor(state["weights"][k], dtype=v.dtype, device="cpu")
+               for k, v in tensors.items()}
+    require(torch.equal(weights["lexical"], model.lexical), "conditional lexical table mismatch")
+    model.load_state_dict(weights, strict=True)
+    require(paired.fb._identity(model) == state["model_sha256"], "conditional state digest mismatch")
+    model.eval()
+    return loaded
+
+
+def _conditional_frame(value, *, program):
+    """Check the transport envelope only. Lean owns interpretation and canonical spelling."""
+    if type(value) is not str or not 0 < len(value) <= 4096 or not value.isascii():
+        return False
+    fields = value.split(" ")
+    if program:
+        if len(fields) != 13 or fields[:2] != ["family", '"'] or fields[-1] != '"':
+            return False
+        fields = fields[2:-1]
+    elif len(fields) != 9:
+        return False
+    return all(re.fullmatch(r"[a-zA-Z0-9_]+", field) for field in fields)
+
+
+def _conditional_step(loaded, value, direction):
+    from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    row, = search.infer_paired_copy_batch(loaded, [value], direction, max_new_tokens=64)
+    require(row["teacher_forcing"] is False and row["target_access"] is False,
+            "conditional inference must be unassisted")
+    output = " ".join(row["tokens"])
+    generated = (row["ended"] is True and row["status"] == "generated"
+                 and _conditional_frame(output, program=direction == "encode"))
+    return dict(direction=direction, generated=generated, value=output if generated else None, trace=row)
+
+
+def _conditional_cli(args):
+    """Pass only the proposed program to the reverse model, never the original wording."""
+    import sys
+
+    arm = args.conditional_arm
+    permitted = {"profile", "model_dir", "conditional_arm", "device", "cuda_lock_dir", "action", "input"}
+    require(args.action in ("files", "encode", "decode", "roundtrip") and args.device != "cuda"
+            and all(k in permitted or v is None or v is False for k, v in vars(args).items()),
+            "conditional inference supports CPU, one --input, and no overlays or exports")
+    if args.action == "files":
+        print(_conditional_path(arm))
+        return 0
+    decode = args.action == "decode"
+    require(_conditional_frame(args.input, program=decode),
+            "conditional input requires nine family-slots fields or a quoted family program for decode")
+    loaded = _load_conditional(args.model_dir, arm)
+    result = _conditional_step(loaded, args.input, "decode" if decode else "encode")
+    result.update(profile="conditional", arm=arm, device="cpu", checkpoint=_CONDITIONAL_CHECKPOINTS[arm],
+                  input_sha256=sha(args.input.encode()), source_checked=False, meaning_selected=False,
+                  proof_authority=False, training_allowed=False)
+    success = result["generated"]
+    if args.action == "roundtrip":
+        if success:
+            reverse = result["reverse"] = _conditional_step(loaded, result["value"], "decode")
+            success = reverse["generated"] and reverse["value"] == args.input
+        result["slots_exact"] = success
+    sys.stdout.buffer.write(wire(result))
+    return 0 if success else 1
+
+
 def _paired_cli(argv=None):
     """Small offline interface used by the public model and dataset examples."""
     import argparse
@@ -19928,7 +20024,7 @@ def _paired_cli(argv=None):
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
-    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation","finite"), required=True)
+    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation","finite","conditional"), required=True)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto",
                         help="prefer CUDA for inference, score and fit. Historical replay stays on CPU")
     parser.add_argument("--cuda-lock-dir", type=Path, default=Path.cwd(),
@@ -19939,6 +20035,8 @@ def _paired_cli(argv=None):
     parser.add_argument("--chain-windows", action="store_true", help="chain only. Use the chains/v1 multi-cue checkpoints")
     parser.add_argument("--single-arm", help="chain only. Use selected or a single-modal/v1 comparison name")
     parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
+    parser.add_argument("--conditional-arm", choices=tuple(_CONDITIONAL_CHECKPOINTS),
+                        help="conditional only. Required CPU checkpoint for Lean family-slots and family programs")
     parser.add_argument("--feedback-arm",choices=("locked","matched","checked","half","frozen"),
                         help="effect only, default without this option is the original scale model")
     parser.add_argument("--overlay", type=Path)
@@ -20018,6 +20116,10 @@ def _paired_cli(argv=None):
     directory, profile = args.model_dir, args.profile
     stack = ExitStack()
     try:
+        require((profile == "conditional") == (args.conditional_arm is not None),
+                "choose a conditional arm exactly for --profile conditional")
+        if profile == "conditional":
+            return _conditional_cli(args)
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)
         single = args.single_arm is not None or args.action == "replay-single"
