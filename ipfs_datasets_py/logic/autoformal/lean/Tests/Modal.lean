@@ -381,9 +381,53 @@ theorem textAndFormula {s : Text} {c : Clause} {v : View} (h : forward s = some 
     withStyle (project (sortRule c v)) (code (style c)) = some (s,sortRule c v) :=
   (complete h m).2
 
+/-- A shared first reading hides a different analysis of negation. -/
+def negativeSubject : Clause :=
+  ⟨⟨[],[],.no true,w "warden",.may,false,false,w "signal"⟩,false,.ifTrue,w "night falls"⟩
+
+def negativeVerb (op : Modal.Operator) : Clause :=
+  {negativeSubject with stem :=
+    {negativeSubject.stem with binder := .each true, op := op, negative := true}}
+
+#guard forward (w "No warden may signal if night falls.") == some negativeSubject
+#guard (profiles negativeSubject).length == 4
+#guard (profiles (negativeVerb .may)).length == 6
+#guard (profiles negativeSubject).head? == (profiles (negativeVerb .shall)).head?
+#guard canonical (profile negativeSubject (.rule .prohibition)) == some (negativeVerb .shall)
+#guard canonical (profile negativeSubject (.rule .noPermission)) == some (negativeVerb .may)
+#guard profiles negativeSubject != profiles (negativeVerb .shall)
+#guard canonicalAll (profiles negativeSubject) == some negativeSubject
+#guard canonicalAll (profiles (negativeVerb .may)) == some (negativeVerb .may)
+#guard canonicalAll (profiles (notice .must)) == some (notice .shall)
+#guard canonicalAll (profiles (application true)) == some (application false)
+#guard (canonicalAll []).isNone
+#guard checkAll (render negativeSubject) (profiles negativeSubject) == some negativeSubject
+#guard (checkAll (render negativeSubject) (profiles (negativeVerb .shall))).isNone
+#guard (checkAll (render negativeSubject) (profiles (negativeVerb .may))).isNone
+#guard (checkAll (render negativeSubject) (profiles negativeSubject).reverse).isNone
+#guard (checkAll (render negativeSubject) ((profiles negativeSubject).drop 1)).isNone
+#guard (checkAll (render negativeSubject) (profiles negativeSubject ++ profiles negativeSubject)).isNone
+#guard (checkAll (render negativeSubject) []).isNone
+#guard (checkAll (render negativeSubject)
+  ((profiles negativeSubject).map fun p => {p with who := w "chief"})).isNone
+#guard (checkAll (w "This subsection shall not apply, if a permit issues.")
+  (profiles (application true))).isNone
+#guard (restoreAll (profiles negativeSubject) (style (negativeVerb .shall))).isNone
+#guard (decodeAll (profiles negativeSubject) 216).isNone
+#guard decodeAll (profiles negativeSubject) (code (style negativeSubject)) == some negativeSubject
+
+theorem allReadings {s : Text} {c : Clause} (h : forward s = some c)
+    (m : readings c ≠ []) :
+    (collect (formulas c) >>= fun ps => decodeAll ps (code (style c))).map
+      (fun d => (render d,formulas d)) = some (s,formulas c) :=
+  completeAll h m
+
 end IPFSLogic.Tests.RecoveryCases
 
 #print axioms IPFSLogic.Tests.RecoveryCases.textAndFormula
+#print axioms IPFSLogic.Tests.RecoveryCases.negativeSubject
+#print axioms IPFSLogic.Tests.RecoveryCases.negativeVerb
+#print axioms IPFSLogic.Tests.RecoveryCases.allReadings
 
 namespace IPFSLogic.Tests.CitationCases
 open USCode USCode.Surface USCode.TrailingCondition

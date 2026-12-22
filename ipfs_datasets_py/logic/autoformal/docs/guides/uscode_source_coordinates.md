@@ -859,6 +859,66 @@ Four annotations were uncertain and one was missing. The remaining 718
 relative designations and 51 other section forms need more context. No
 statutory interpretation or training label follows from this result.
 
+## Reconstruct a clause without choosing a reading
+
+Use the plural modes of `Tools/InspectModal.lean` to retain **all** the
+readings that this parser offers. If you have a single interpretation
+already, use the singular modes in the next section. The two operations
+answer different questions.
+
+For example, these clauses share a prohibition reading.
+
+```text
+No warden may signal if night falls.
+Each warden shall not signal if night falls.
+```
+
+Each has four readings. The complete lists differ. Rewriting the first
+clause from just its prohibition profile can give the second clause.
+The same number of readings would hide that change.
+
+Run the following commands from the built Lean package. They handle one
+record. For a batch, use UTF-8 and separate records with NUL bytes. Keep
+the order and any repetitions within a record. Use new output files.
+
+```sh
+d=$(mktemp -d)
+printf '%s' 'No warden may signal if night falls.' > "$d/source"
+lake env lean --run Tools/InspectModal.lean condition-profile "$d/source" "$d/list"
+lake env lean --run Tools/InspectModal.lean profiles-text "$d/list" "$d/english"
+lake env lean --run Tools/InspectModal.lean condition-profile "$d/english" "$d/reparsed"
+cmp "$d/list" "$d/reparsed"
+
+{ cat "$d/source"; printf '\036'; cat "$d/list"; } > "$d/request"
+lake env lean --run Tools/InspectModal.lean profiles-check "$d/request" "$d/status"
+test "$(cat "$d/status")" = ok
+
+lake env lean --run Tools/InspectModal.lean condition-style "$d/source" "$d/code"
+{ cat "$d/code"; printf '\037'; cat "$d/list"; } > "$d/styled"
+lake env lean --run Tools/InspectModal.lean profiles-original "$d/styled" "$d/restored"
+cmp "$d/source" "$d/restored"
+```
+
+| Mode | Input per record | What success establishes |
+| --- | --- | --- |
+| `profiles-text` | Complete ordered CP1 list, with byte 31 between profiles | Some wording reproduces that list |
+| `profiles-check` | Independent sentence, byte 30, then the list | `ok` means the list matches that sentence exactly |
+| `profiles-original` | Canonical decimal spelling code, byte 31, then the list | That spelling realizes the list |
+
+The parser offers at most six profiles here. The inverse tries common
+spellings first and searches the 216 codes if necessary. An unsupported
+record returns `open/condition`. Keep `open/noReading` from the forward
+pass separate. A successful inverse alone cannot tell whether a caller
+supplied every profile of a particular source. Use `profiles-check` with
+the independently selected sentence for that comparison.
+
+In `ConditionRecovery.lean`, `normalizable` proves existence for parsed
+sentences with a nonempty list. `completeAll` recovers the source with its
+spelling code. In `ConditionComparison.lean`, `allMeanings` compares truth
+for **each** proposed view. It requires agreement on guard interpretation
+and, when applicable, coverage. Those hypotheses and the legal choice of
+reading need separate evidence.
+
 ## Recover English from a relational reading
 
 `IPFSLogic/USCode/ConditionRecovery.lean` extracts the subject, action, test and leading context from predicate arguments in the relational first-order translation. Formula structure supplies the modality, test direction, placement and coverage polarity. A quantified subject must bind both the action and its test. A named subject must agree in the two occurrences. The decoder rejects incompatible fields.

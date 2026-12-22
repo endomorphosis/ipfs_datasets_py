@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5296 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5321 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4359,6 +4359,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ConditionRecovery", "Surface.filter (propose p m) fun d => profiles d = p :: rest", "propose p m"),
+    ("USCode/ConditionRecovery", "Surface.filter (forward s) fun d => profiles d = ps", "Surface.filter (forward s) fun d => (profiles d).length = ps.length"),
     ("USCode/ReferenceLabel", "if AtMark s x m then inspect index title m x.term else .unsupported", "inspect index title m x.term"),
     ("USCode/ReferenceLabel", "if ValidSpan b first x then inOrder b x.stop xs else false", "inOrder b x.stop xs"),
     ("USCode/ReferenceLabel", "if Matches title m t then resolve db m.ref else .unsupported", "resolve db m.ref"),
@@ -4690,7 +4692,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5296
+    assert len(verified) == len(set(verified)) >= 5321
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5416,6 +5418,29 @@ def test_lean_logic_library_recovers_trailing_rules_from_relational_fields():
     assert "deps := prioritize deps" in driver
     assert "if needs.all checked.contains then" in driver
     assert "if pending.length >= 2 then break" in driver
+
+
+def test_lean_logic_library_preserves_all_readings_when_rewriting_a_condition():
+    files = gate.lean_logic_sources()
+    checks = files["Tests/Axioms.lean"].splitlines()
+    ns = "IPFSLogic.USCode.TrailingCondition.Recovery"
+    for name in ("ordered", "checkedAll", "completeAll", "normalizable", "retainedAll",
+                 "preserved_views", "profile_at", "allMeanings"):
+        assert checks.count(f"#print axioms {ns}.{name}") == 1
+    lean = Path(gate.__file__).parent / "lean"
+    client = (lean / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    for mode, fn in (("profiles-text", "normalizedFamily"), ("profiles-original", "originalFamily"),
+                     ("profiles-check", "checkFamily")):
+        assert client.count(f'"{mode}"') == 3
+        assert f"ConditionalProfile.{fn} line" in client
+    assert "Recovery.canonicalAll rows" in client
+    assert "Recovery.decodeAll (← family rest) n" in client
+    assert "Recovery.checkAll (w s) rows" in client
+    controls = (lean / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert "canonicalAll (profiles negativeSubject) == some negativeSubject" in controls
+    assert "checkAll (render negativeSubject) (profiles negativeSubject).reverse" in controls
+    assert "restoreAll (profiles negativeSubject) (style (negativeVerb .shall))" in controls
+    assert "#print axioms IPFSLogic.Tests.RecoveryCases.allReadings" in controls
 
 
 def test_lean_logic_library_checks_reference_recovery_and_clock_policies():

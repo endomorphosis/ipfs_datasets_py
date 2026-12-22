@@ -123,6 +123,33 @@ def restoreWith (parser : Text → Option Clause) (line : String) : Option Text 
 
 def restore := restoreWith forward
 
+/-- Read one complete condition-profile result. Retain order and repetitions
+    until comparison with an independently parsed clause. -/
+private def family (rows : List String) : Option (List Recovery.Profile) := do
+  guard (!rows.isEmpty && rows.length ≤ 6)
+  rows.mapM fun row => do
+    guard (row.utf8ByteSize ≤ 4352)
+    parse (w row)
+
+def normalizedFamily (line : String) : Option Text := do
+  let rows ← family (line.splitOn "\x1f")
+  return render (← Recovery.canonicalAll rows)
+
+def originalFamily (line : String) : Option Text := do
+  let value :: rest := line.splitOn "\x1f" | none
+  guard (value.utf8ByteSize ≤ 3)
+  let n ← value.toNat?
+  guard (toString n == value)
+  return render (← Recovery.decodeAll (← family rest) n)
+
+/-- A separately supplied source is only available to this check. -/
+def checkFamily (line : String) : Option Text := do
+  let [s,xs] := line.splitOn "\x1e" | none
+  guard (s.utf8ByteSize ≤ 4096)
+  let rows ← family (xs.splitOn "\x1f")
+  let _ ← Recovery.checkAll (w s) rows
+  return w "ok"
+
 end ConditionalProfile
 
 /- For the controlled exercise, use closed Latin-letter terms only.
@@ -135,7 +162,8 @@ def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-ori
               "condition-rule","condition-expanded","condition-inverse","condition-answer",
               "condition-read-answer","condition-grade","condition-prices","condition-trials",
               "name-prose","name-program","expand-prose","expand-program","name-check",
-              "condition-profile","condition-style","profile-text","profile-original"]
+              "condition-profile","condition-style","profile-text","profile-original",
+              "profiles-text","profiles-original","profiles-check"]
 
 private def label : Grade → String
   | .exactRule => "exact"
@@ -219,8 +247,10 @@ def batch (mode path dest : String) : IO Unit := do
   let mut previous := 0
   let mut sources : List Text := []
   let mut output := ByteArray.empty
-  let bound := if ["profile-original","profile-text","cited-normal","cited-inverse",
-    "cited-original"].contains mode then 4352 else 4096
+  let bound := if ["profiles-text","profiles-original","profiles-check"].contains mode then
+      4096 + 6 * (4352 + 1)
+    else if ["profile-original","profile-text","cited-normal","cited-inverse",
+      "cited-original"].contains mode then 4352 else 4096
   for line in lines do
     unless !line.isEmpty && line.utf8ByteSize ≤ bound do throw (IO.userError "record")
     let value ← if prices then do
@@ -233,6 +263,12 @@ def batch (mode path dest : String) : IO Unit := do
       pure ((ConditionalProfile.restoreWith TrailingCondition.Cited.parse line).getD (w "open/condition"))
     else if mode == "profile-original" then
       pure ((ConditionalProfile.restore line).getD (w "open/condition"))
+    else if mode == "profiles-text" then
+      pure ((ConditionalProfile.normalizedFamily line).getD (w "open/condition"))
+    else if mode == "profiles-original" then
+      pure ((ConditionalProfile.originalFamily line).getD (w "open/condition"))
+    else if mode == "profiles-check" then
+      pure ((ConditionalProfile.checkFamily line).getD (w "open/condition"))
     else if mode == "name-check" then do
       let [original,input,candidate] := line.splitOn "\t" | throw (IO.userError "name fields")
       unless original.utf8ByteSize ≤ 256 && input.utf8ByteSize ≤ 400 && candidate.utf8ByteSize ≤ 400 do

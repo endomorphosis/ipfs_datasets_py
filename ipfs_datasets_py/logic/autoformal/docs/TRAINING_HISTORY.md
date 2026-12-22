@@ -1,5 +1,23 @@
 # Training and experiment history
 
+## Length and role swaps with frozen models
+
+The next development check kept the width-32 CPU models fixed. It used 108 new fictional clauses in 54 pairs. Swapping the actor and recipient preserved each pair's words. The 36 short, 36 medium and 36 long clauses used new combinations. Their sorted words did not overlap any of the earlier 324 examples as complete multisets. Each of the four reverse forms per clause had its own start-to-end run. The limit stayed at 64 model decisions. No training or model selection on these rows is claimed.
+
+| Frozen run | Forward exact / 108 | English reverse exact / 432 |
+| --- | ---: | ---: |
+| Ordinary paired loss | 16 | 56 |
+| Ordinary checked support | 8 | 72 |
+| Ordinary support with length cost | 18 | 62 |
+| Grouped paired loss | 48 | 432 |
+| Grouped checked support | 108 | 408 |
+| Grouped support with length cost | 108 | 384 |
+| Earlier choice of grouped length cost forward and grouped paired reverse | 108 | 432 |
+
+For ordinary length cost, Lean found 83 forward counterexamples and seven unparsed outputs. With phrase grouping, the length-aware model returned the original English after only 84 of its 108 exact forward translations. The earlier two-model choice recovered all 108 cycles. The small weight edits and the matched gradient control retained the grouped length-aware scores. A direct Lean grammar already handled this controlled panel, so there is no measured advantage over the explicit rule.
+
+Across twelve configurations, 846 of 1,296 direct outputs were exact. We also checked formal returns from the English pass. Grouping identical source and program pairs gave 174 distinct eligible examples for compilation. Lean 4.34.1 compiled 29 modules and reported empty axiom lists for 870 distinct declarations. The emitter refused nine source changes and nine syntax errors separately. Counting a shared program once per model call would overstate the number of different proofs. These checks establish conditional preservation for the fictional grammar. They confer no statutory credit.
+
 ## Reversible phrase copying for controlled answers
 
 Four width-32 CPU copy models with 23,334 parameters started from the same initialization. Each made 576 Adam updates on the earlier 144 fictional TRAIN exercises. No test or statutory row supplied a training label. Lean grouped the words within each phrase into one reversible name, independently in each direction. The two proof-aware losses reused the frozen six-answer menus with the original byte prices. Each menu included two unsupported readings. Compression never reduced the price of a proof or clause. The mixed run alternated grouped and ordinary training epochs.

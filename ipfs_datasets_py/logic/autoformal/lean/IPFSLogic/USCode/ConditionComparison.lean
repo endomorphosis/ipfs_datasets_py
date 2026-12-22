@@ -113,4 +113,22 @@ theorem coverage_matters :
   · have e : false = true := (sort_exact ..).mp h True.intro rfl
     cases e
 
+/-- A normalized family preserves every offered formula under the
+    same explicit interpretation hypotheses as its individual members. -/
+theorem allMeanings (e : Interpretation W) {c d : Clause}
+    (h : canonicalAll (profiles c) = some d)
+    (guarded : ∀ x, e.condition c x = e.condition d x)
+    (coveredBy : View.applicability ∈ readings c → ∀ x, e.covers c x = e.covers d x)
+    (i : W) (t : Nat) :
+    readings d = readings c ∧ ∀ v ∈ readings c,
+      (trueAt e (sortRule c v) i t ↔ trueAt e (sortRule d v) i t) := by
+  have a := (retainedAll h).2
+  rw [ordered] at a
+  have same := Option.some.inj a
+  refine ⟨preserved_views same,?_⟩
+  intro v m
+  apply comparison e c d v (profile_at same m) guarded
+  intro eq
+  exact coveredBy (eq ▸ m)
+
 end IPFSLogic.USCode.TrailingCondition.Recovery

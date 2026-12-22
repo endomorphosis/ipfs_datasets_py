@@ -468,4 +468,228 @@ theorem same_code {s t : Text} {c d : Clause} {v u : View}
   rw [(style_roundtrip _).1, (style_roundtrip _).1] at k
   exact one_source x y m n a (Option.some.inj k)
 
+/-- Keep alternatives together. Two wordings can share one profile
+    while the other readings disagree, as in “may not” and “shall not”. -/
+def profiles (c : Clause) := (readings c).map (profile c)
+
+def formulas (c : Clause) := (readings c).map (sortRule c)
+
+def collect : List Relational → Option (List Profile)
+  | [] => some []
+  | q :: qs => do return (← interpret (project q)) :: (← collect qs)
+
+theorem collect_map (c : Clause) (vs : List View) :
+    collect (vs.map (sortRule c)) = some (vs.map (profile c)) := by
+  induction vs with
+  | nil => rfl
+  | cons v tail ih =>
+    rw [List.map_cons,collect,recover,ih]
+    rfl
+
+theorem ordered (c : Clause) : collect (formulas c) = some (profiles c) :=
+  collect_map c (readings c)
+
+/-- The source check is independent of the inverse. Even a valid
+    round trip for a different clause is insufficient here. -/
+def checkAll (s : Text) (ps : List Profile) : Option Clause :=
+  if ps.isEmpty then none else
+  Surface.filter (forward s) fun d => profiles d = ps
+
+theorem checkedAll {s : Text} {ps : List Profile} {c : Clause} :
+    checkAll s ps = some c ↔
+    forward s = some c ∧ ps ≠ [] ∧ collect (formulas c) = some ps := by
+  rw [ordered]
+  cases ps with
+  | nil =>
+    constructor
+    · intro bad
+      cases bad
+    · intro bad
+      exact False.elim (bad.2.1 rfl)
+  | cons p tail =>
+    change Surface.filter (forward s) (fun d => profiles d = p :: tail) = some c ↔ _
+    constructor
+    · intro ok
+      obtain ⟨a,b⟩ := Surface.evidence ok
+      exact ⟨a,(by intro bad; cases bad),congrArg some b⟩
+    · intro ok
+      exact Surface.accept ok.1 (Option.some.inj ok.2.2)
+
+/-- Restore one spelling only if parsing it recovers the full ordered
+    list. A single shared profile cannot justify a replacement. -/
+def restoreAll (ps : List Profile) (m : Style) : Option Clause :=
+  match ps with
+  | [] => none
+  | p :: rest => Surface.filter (propose p m) fun d => profiles d = p :: rest
+
+theorem restoredAll {ps : List Profile} {m : Style} {d : Clause}
+    (h : restoreAll ps m = some d) :
+    forward (render d) = some d ∧ profiles d = ps ∧ style d = m := by
+  cases ps with
+  | nil => cases h
+  | cons p rest =>
+    obtain ⟨a,b⟩ := Surface.evidence h
+    obtain ⟨src,_,_,sty⟩ := returned a
+    have back := (fromText src).1
+    exact ⟨back.symm ▸ src,b,sty⟩
+
+theorem originalAll {s : Text} {c : Clause} (h : forward s = some c)
+    (any : readings c ≠ []) : restoreAll (profiles c) (style c) = some c := by
+  unfold profiles
+  cases e : readings c with
+  | nil => exact False.elim (any e)
+  | cons v tail =>
+    have m : v ∈ readings c := e.symm ▸ (List.Mem.head tail : v ∈ v :: tail)
+    apply Surface.accept (proposeExact h (fromText h).1 (contiguous h) m)
+    unfold profiles
+    rw [e]
+    rfl
+
+def decodeAll (ps : List Profile) (n : Nat) : Option Clause := do
+  restoreAll ps (← decodeStyle n)
+
+theorem completeAll {s : Text} {c : Clause} (h : forward s = some c)
+    (any : readings c ≠ []) :
+    (collect (formulas c) >>= fun ps => decodeAll ps (code (style c))).map
+      (fun d => (render d,formulas d)) = some (s,formulas c) := by
+  rw [ordered]
+  change (decodeAll (profiles c) (code (style c))).map _ = _
+  unfold decodeAll
+  rw [(style_roundtrip _).1]
+  change (restoreAll (profiles c) (style c)).map _ = _
+  rw [originalAll h any]
+  exact congrArg (fun t => some (t,formulas c)) (fromText h).1
+
+/-- Use the single-profile preference first when it preserves all
+    alternatives. Negative subjects and negated permissions can also
+    require a different operator. Prefer a short wording in these cases. -/
+def usual (p : Profile) : List Style :=
+  let m := preferred p
+  let no := Modal.Binding.no p.ctx.isEmpty
+  [m, {m with op := .may}, {m with op := .must},
+   ⟨no,.may,false,false,false⟩, ⟨no,.shall,false,false,false⟩, ⟨no,.must,false,false,false⟩]
+
+def chooseAll (ps : List Profile) : List Style → Option Clause
+  | [] => none
+  | m :: rest =>
+    match restoreAll ps m with
+    | some d => some d
+    | none => chooseAll ps rest
+
+/-- Every spelling, including uppercase variants and comma placement,
+    has a code below 216. The fallback still has no source input. -/
+def searchAll (ps : List Profile) : Nat → Option Clause
+  | 0 => none
+  | n+1 =>
+    match decodeAll ps n with
+    | some d => some d
+    | none => searchAll ps n
+
+def canonicalAll (ps : List Profile) : Option Clause := do
+  let p ← ps.head?
+  match chooseAll ps (usual p) with
+  | some d => some d
+  | none => searchAll ps 216
+
+theorem choice_evidence {ps : List Profile} {ms : List Style} {d : Clause}
+    (h : chooseAll ps ms = some d) : ∃ m, restoreAll ps m = some d := by
+  induction ms with
+  | nil => cases h
+  | cons m tail ih =>
+    rw [chooseAll] at h
+    cases a : restoreAll ps m with
+    | none => rw [a] at h; exact ih h
+    | some c => rw [a] at h; cases h; exact ⟨m,a⟩
+
+theorem search_evidence {ps : List Profile} {n : Nat} {d : Clause}
+    (h : searchAll ps n = some d) : ∃ m, restoreAll ps m = some d := by
+  induction n with
+  | zero => cases h
+  | succ n ih =>
+    rw [searchAll] at h
+    cases a : decodeAll ps n with
+    | none => rw [a] at h; exact ih h
+    | some c =>
+      rw [a] at h
+      cases h
+      unfold decodeAll at a
+      cases k : decodeStyle n with
+      | none => rw [k] at a; cases a
+      | some m => rw [k] at a; exact ⟨m,a⟩
+
+theorem retainedAll {ps : List Profile} {d : Clause} (h : canonicalAll ps = some d) :
+    forward (render d) = some d ∧ collect (formulas d) = some ps := by
+  rw [ordered]
+  unfold canonicalAll at h
+  cases p : ps.head? with
+  | none => rw [p] at h; cases h
+  | some x =>
+    rw [p] at h
+    dsimp only [Option.bind_eq_bind, Option.bind_some] at h
+    have found : ∃ m, restoreAll ps m = some d := by
+      cases b : chooseAll ps (usual x) with
+      | some c => rw [b] at h; cases h; exact choice_evidence b
+      | none => rw [b] at h; exact search_evidence h
+    obtain ⟨_,a⟩ := found
+    have good := restoredAll a
+    exact ⟨good.1,congrArg some good.2.1⟩
+
+theorem search_complete {ps : List Profile} {d : Clause} {k n : Nat}
+    (valid : decodeAll ps k = some d) (bound : k < n) : ∃ c, searchAll ps n = some c := by
+  induction n with
+  | zero => cases bound
+  | succ n ih =>
+    rw [searchAll]
+    cases test : decodeAll ps n with
+    | some c => exact ⟨c,rfl⟩
+    | none =>
+      cases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ bound) with
+      | inl l => exact ih l
+      | inr eq => rw [eq,test] at valid; cases valid
+
+theorem normalizable {s : Text} {c : Clause} (h : forward s = some c)
+    (any : readings c ≠ []) : ∃ d, canonicalAll (profiles c) = some d := by
+  have l := (style_roundtrip (style c)).1
+  have cap : code (style c) < 216 := by
+    apply Nat.lt_of_not_ge
+    intro big
+    unfold decodeStyle at l
+    rw [ite_eq_left big] at l
+    cases l
+  have success : decodeAll (profiles c) (code (style c)) = some c := by
+    unfold decodeAll
+    rw [l]
+    exact originalAll h any
+  have head : ∃ p, (profiles c).head? = some p := by
+    unfold profiles
+    cases e : readings c with
+    | nil => exact False.elim (any e)
+    | cons v tail => exact ⟨profile c v,rfl⟩
+  obtain ⟨p,a⟩ := head
+  unfold canonicalAll
+  rw [a]
+  dsimp only [Option.bind_eq_bind, Option.bind_some]
+  cases chooseAll (profiles c) (usual p) with
+  | some d => exact ⟨d,rfl⟩
+  | none => exact search_complete success cap
+
+theorem projected_views (c : Clause) (vs : List View) :
+    (vs.map (profile c)).map Profile.view = vs := by
+  induction vs with
+  | nil => rfl
+  | cons v tail ih => exact congrArg (List.cons v) ih
+
+theorem preserved_views {c d : Clause} (a : profiles d = profiles c) :
+    readings d = readings c :=
+  ((projected_views d (readings d)).symm.trans (congrArg (List.map Profile.view) a)).trans
+    (projected_views c (readings c))
+
+theorem profile_at {c d : Clause} {v : View} (a : profiles d = profiles c)
+    (m : v ∈ readings c) : profile c v = profile d v := by
+  have mem : profile c v ∈ profiles c := ReadingIndex.map_image.mpr ⟨v,m,rfl⟩
+  rw [← a] at mem
+  obtain ⟨u,_,b⟩ := ReadingIndex.map_image.mp mem
+  have uv : u = v := congrArg Profile.view b
+  exact (uv ▸ b : profile d v = profile c v).symm
+
 end IPFSLogic.USCode.TrailingCondition.Recovery

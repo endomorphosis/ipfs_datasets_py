@@ -1,5 +1,39 @@
 # Current handoff
 
+## Keep every conditional reading during reconstruction
+
+Use the plural `profiles-text`, `profiles-original` and `profiles-check`
+modes in the existing Lean modal reader. See “Reconstruct a clause
+without choosing a reading” in the US Code source coordinates guide.
+A single profile can reproduce one reading while changing the other
+choices. Check the entire ordered list against the independent source.
+
+The historical House 119-102 diagnostic contained 1,314 sentences.
+Of these, 1,281 had at least one reading, 1,096 had multiple readings
+and 33 stayed open. The earlier one-profile reconstruction changed the
+full list in 776 of 3,539 attempts across 253 sentences. Every attempt
+changed it on 52 sentences. With the source withheld, the new list
+inverse preserved every ordered profile on all 1,281 sentences.
+Normalized wording matched 1,089 originals exactly and differed by
+389 byte edits in 314,197 source bytes. On the old denominator, weighting
+each sentence by its number of readings, edits fell from 6,602 to 926.
+Adding the spelling code recovered all 1,281 originals exactly.
+
+The 432 fictional spelling combinations exercised all 216 codes.
+The parser held 48 double negatives. All 384 supported spellings had
+stable normalized prose, exact styled recovery and a rejected subject
+swap. Lean 4.34.1 checked 5,321 distinct library declarations with
+empty axiom reports. Two altered checks failed in the expected module.
+The first inverse run stopped at a receipt read after generation. Moving
+the prefix receipt check before the input restriction produced identical
+output while keeping the source hidden. See the training history for the
+separate frozen-model role and length experiment.
+
+No new model was fitted and no statutory reading was selected. The
+guard and coverage hypotheses still require independent validation.
+Next compare predicted sets of alternatives to the complete ordered
+source lists before allowing any proof or brevity reward.
+
 ## LIR-20 paired terminal reasons in decoder comparisons
 
 Saved source-only, compact, and full reviewed TRAIN-context comparisons
