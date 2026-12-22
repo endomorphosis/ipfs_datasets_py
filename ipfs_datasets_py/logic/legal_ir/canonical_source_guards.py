@@ -471,9 +471,11 @@ DEADLINE_QUANTITY_PATTERN = (
     rf"\b(?:within|(?:not|no)\s+later\s+than)\s+{_DURATION_AMOUNT}\s+{DURATION_UNIT}\b"
 )
 _DEADLINE_QUANTITY = re.compile(DEADLINE_QUANTITY_PATTERN, re.IGNORECASE)
-_DEADLINE_COORDINATION = re.compile(r"\s*,?\s*(and|or)\s+", re.IGNORECASE)
+_DEADLINE_COORDINATION = re.compile(r"\b(and|or)\s+\Z", re.IGNORECASE)
+_DIRECTED_DEADLINE = r"\s+(?:after|from|before)\s+"
+_DEADLINE_TRIGGER_TAIL = re.compile(r"\s+(?:after|from|before|of|following)\s+[^,.;!?]+", re.IGNORECASE)
 _DEADLINE_SELECTOR = re.compile(
-    r"\s*,?\s*whichever\s+(?:(?:date|deadline|event|time)\s+)?"
+    r"\bwhichever\s+(?:(?:date|deadline|event|time)\s+)?"
     r"(?:is|occurs|comes|ends|expires|falls)\s+"
     r"(?:the\s+)?(?:earlier|later|sooner|earliest|latest|first|last)\b",
     re.IGNORECASE,
@@ -524,6 +526,56 @@ def _typed_deadline_conjunction(syntax: str, temporal_text: str) -> tuple[set[in
     )
 
 
+def _deadline_member_end(syntax: str, cue: re.Match[str], limit: int) -> int:
+    """Find the end of a bare quantity or its trigger within this clause."""
+    trigger = _DEADLINE_TRIGGER_TAIL.match(syntax, cue.end(), limit)
+    return trigger.start() + len(trigger[0].rstrip()) if trigger else cue.end()
+
+
+def _deadline_separator_start(syntax: str, lower: int, keyword_start: int) -> int:
+    """Recover the whitespace and optional comma before a matched keyword."""
+    start = keyword_start
+    while start > lower and syntax[start - 1].isspace():
+        start -= 1
+    if start > lower and syntax[start - 1] == ",":
+        start -= 1
+        while start > lower and syntax[start - 1].isspace():
+            start -= 1
+    return start
+
+
+def _deadline_coordination_groups(syntax: str, cues: list[re.Match[str]]):
+    """Find linked quantities before inferring anything about their precedence."""
+    members = []
+    alternative = False
+    for index, cue in enumerate(cues):
+        next_start = cues[index + 1].start() if index + 1 < len(cues) else len(syntax)
+        boundary = _DEADLINE_BOUNDARY.search(syntax, cue.end(), next_start)
+        limit = boundary.start() if boundary else next_start
+        selector = _DEADLINE_SELECTOR.search(syntax, cue.end(), limit)
+        if selector:
+            separator = _deadline_separator_start(syntax, cue.end(), selector.start())
+            if _deadline_member_end(syntax, cue, separator) != separator:
+                selector = None
+        join = None
+        if not selector and not boundary and index + 1 < len(cues):
+            join = _DEADLINE_COORDINATION.search(syntax, cue.end(), limit)
+            if join:
+                separator = _deadline_separator_start(syntax, cue.end(), join.start())
+                if _deadline_member_end(syntax, cue, separator) != separator:
+                    join = None
+
+        end = separator if selector or join else _deadline_member_end(syntax, cue, limit)
+        members.append((cue, end))
+        if join:
+            alternative = alternative or join[1].lower() == "or"
+            continue
+        if selector or len(members) > 1:
+            yield members, selector.end() if selector else end, alternative or selector is not None
+        members = []
+        alternative = False
+
+
 def unresolved_duration_details(source: object, *, typed_temporal_text: str = "") -> list[dict[str, object]]:
     """Retain counts with an explicit convention or an unsupported attachment.
 
@@ -545,30 +597,35 @@ def unresolved_duration_details(source: object, *, typed_temporal_text: str = ""
     syntax = _opaque_quoted_view(source)
     typed_starts, typed_end = _typed_deadline_conjunction(syntax, typed_temporal_text)
     matches = list(_DEADLINE_QUANTITY.finditer(syntax))
-    coordinated_end = 0
+    unresolved_starts = set()
+    conjunctive_ends = {}
+    for members, end, needs_selection in _deadline_coordination_groups(syntax, matches):
+        if needs_selection:
+            first = members[0][0]
+            unresolved_starts.update(cue.start() for cue, _ in members)
+            details.append({
+                "temporal_kind": "unsupported_deadline_attachment",
+                "span": [first.start(), end],
+                "duration_span": list(first.span()),
+                "attachment_span": [first.end(), end],
+            })
+        else:
+            conjunctive_ends.update((cue.start(), member_end) for cue, member_end in members)
+
     for i, cue in enumerate(matches):
-        if cue.start() < coordinated_end or cue.start() in counted:
+        if cue.start() in unresolved_starts or cue.start() in counted:
             continue
         following = matches[i + 1] if i + 1 < len(matches) else None
         limit = following.start() if following else len(syntax)
-        # A selector can follow a complete event window, including its anchor.
-        cue_end = (_WITHIN_EVENT.match(syntax, cue.start()) or cue).end()
-        join = _DEADLINE_COORDINATION.fullmatch(syntax, cue_end, limit) if following else None
-        joined_end = cue_end
-        if following is not None and join:
-            joined_end = (_WITHIN_EVENT.match(syntax, following.start()) or following).end()
-        selector = _DEADLINE_SELECTOR.match(syntax, joined_end)
-        if selector or (join and join[1].lower() == "or"):
-            coordinated_end = selector.end() if selector else joined_end
-            details.append({
-                "temporal_kind": "unsupported_deadline_attachment",
-                "span": [cue.start(), coordinated_end],
-                "duration_span": list(cue.span()),
-                "attachment_span": [cue.end(), coordinated_end],
-            })
-            continue
-        if join and cue_end == cue.end():
-            continue
+        member_end = conjunctive_ends.get(cue.start())
+        if member_end is not None:
+            tail = syntax[cue.end():member_end]
+            if not tail or (not has_attached_restriction(tail) and (
+                re.match(_DIRECTED_DEADLINE, tail, re.IGNORECASE)
+                or _WITHIN_EVENT.fullmatch(syntax, cue.start(), member_end)
+            )):
+                continue
+            limit = member_end
         stop = _DEADLINE_BOUNDARY.search(syntax, cue.end(), limit)
         end = stop.start() if stop else limit
         tail = syntax[cue.end():end].rstrip()

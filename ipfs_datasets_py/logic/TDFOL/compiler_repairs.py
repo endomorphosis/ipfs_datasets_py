@@ -118,14 +118,30 @@ def render_temporal_deadline(deadline: TemporalDeadline) -> str:
 def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str, Any]:
     """Keep the historical event relations and record unresolved windows by position."""
     from ..legal_ir.canonical_source_guards import (
-        _opaque_quoted_view, _quoted_mask, has_attached_restriction,
-        unresolved_duration_details, within_event_spans,
+        _DEADLINE_QUANTITY, _deadline_coordination_groups, _opaque_quoted_view, _quoted_mask,
+        has_attached_restriction, unresolved_duration_details, within_event_spans,
     )
 
     source = str(text or "")
     provenance_ids = [str(provenance_id).strip()] if str(provenance_id).strip() else []
     quoted = _quoted_mask(source)
-    windows = [match for match in _WITHIN_RE.finditer(source) if not quoted[match.start()]]
+    syntax = _opaque_quoted_view(source)
+    coordination = list(_deadline_coordination_groups(syntax, list(_DEADLINE_QUANTITY.finditer(syntax))))
+    conjunctions = [
+        tuple((cue.start(), end) for cue, end in members)
+        for members, _, needs_selection in coordination if not needs_selection
+    ]
+    selections = {(members[0][0].start(), end)
+                  for members, end, needs_selection in coordination if needs_selection}
+    conjuncts = {span for group in conjunctions for span in group}
+    # Stop each legacy anchor at a verified conjunction boundary. The looser
+    # anchor regex otherwise consumes the next complete duration.
+    windows = []
+    left = 0
+    for right in (*sorted({end for _, end in conjuncts}), len(source)):
+        windows.extend(match for match in _WITHIN_RE.finditer(source, left, right)
+                       if not quoted[match.start()])
+        left = right
     authored = {}
     for pattern in (_EXPLICIT_RELATIVE_RE, _EXPLICIT_ORDER_RE):
         for match in pattern.finditer(source):
@@ -152,15 +168,14 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
         # The legacy grammar also retains explicit "from" and "before"
         # anchors. Require full coverage and no attached restriction.
         own = _WITHIN_RE.fullmatch(source, start, end)
-        if (start, end) in authored or (
+        if (start, end) not in selections and ((start, end) in authored or (
                 own and own["relation"] and own["relation"].lower() in _RELATIVE_RELATIONS
-                and not has_attached_restriction(own["anchor"])):
+                and not has_attached_restriction(own["anchor"]))):
             continue
         attachments.add((start, end))
     # A relative window followed by a coordinated ordering cue cannot be
     # represented by one flat deadline. Keep the whole original attachment.
     if windows:
-        syntax = _opaque_quoted_view(source)
         for window in windows:
             start, end = window.span()
             end = max(end, event_ends.get(start, end))
@@ -183,6 +198,20 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
                                                if span[0] == start and span[1] <= end})
                 attachments.add((start, end))
     modified_spans = [item["span"] for item in modifiers] + list(attachments)
+    conjunctive_windows = {match.span(): match for match in windows if match.span() in conjuncts}
+    for group in conjunctions:
+        if any(
+            any(left < end and start < right for start, end in modified_spans)
+            or ((left, right) not in authored and (
+                (window := conjunctive_windows.get((left, right))) is None
+                or _relative_deadline_fields(window) is None))
+            for left, right in group
+        ):
+            span = (group[0][0], group[-1][1])
+            attachments.difference_update({(left, right) for left, right in attachments
+                                           if span[0] <= left and right <= span[1]})
+            attachments.add(span)
+            modified_spans.append(span)
 
     def unsupported_candidate(left, right):
         return bool(quoted[left]) or any(left < end and start < right for start, end in modified_spans)
@@ -200,7 +229,7 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
         # The controlled clause keeps its typed anchor and complete bound.
         # A suffix can change its scope; do not let the looser ordering
         # grammar reinterpret the interior of that authored clause.
-        if re.match(r"\s*(?:[.;]|$)", source[end:]) is None:
+        if (start, end) not in conjuncts and re.match(r"\s*(?:[.;]|$)", source[end:]) is None:
             attachments.add((start, end))
             continue
         add(start, deadline.to_dict())
@@ -209,23 +238,11 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
         if unsupported_candidate(start, end) or any(start < right and left < end for left, right in authored):
             continue
         occupied.append((start, end))
-        if match["boundary"].lower() != "within" and match["relation"] is None:
+        fields = _relative_deadline_fields(match)
+        if fields is None:
             attachments.add((start, end))
             continue
-        relation = _atom(match.group("relation") or "from_trigger")
-        source_anchor = match["anchor"]
-        anchor = "governing_event" if source_anchor is None else _anchor(source_anchor)
-        if anchor is None:
-            attachments.add((start, end))
-            continue
-        add(start, {
-            "anchor": anchor,
-            "anchor_type": "event",
-            "inclusive": True,
-            "offset": int(match.group("amount")),
-            "relation": relation,
-            "unit": _canonical_unit(match.group("unit")),
-        })
+        add(start, fields)
     for match in _ORDER_RE.finditer(source):
         start, end = match.span()
         if unsupported_candidate(start, end) or any(left <= start < right for left, right in occupied):
@@ -265,6 +282,23 @@ def compile_temporal_deadline(text: str, *, provenance_id: str = "") -> dict[str
             {"span": list(span)} for span in sorted(attachments)
         ]
     return result
+
+
+def _relative_deadline_fields(match: re.Match[str]) -> dict[str, Any] | None:
+    if match["boundary"].lower() != "within" and match["relation"] is None:
+        return None
+    source_anchor = match["anchor"]
+    anchor = "governing_event" if source_anchor is None else _anchor(source_anchor)
+    if anchor is None:
+        return None
+    return {
+        "anchor": anchor,
+        "anchor_type": "event",
+        "inclusive": True,
+        "offset": int(match["amount"]),
+        "relation": _atom(match["relation"] or "from_trigger"),
+        "unit": _canonical_unit(match["unit"]),
+    }
 
 
 def _canonical_unit(value: Any) -> str:

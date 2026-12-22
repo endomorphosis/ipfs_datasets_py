@@ -1,4 +1,4 @@
-"""Synthetic scorer tests: no model, compiler, native tool, or proof authority."""
+"""Scorer checks with authored and deterministically compiled inputs, without model or proof execution."""
 from copy import deepcopy
 import hashlib
 import importlib.util
@@ -345,6 +345,57 @@ def test_hash_only_source_provenance_remains_bound_to_comparison():
         subject.compare_nonregression(changed,baseline)
     assert baseline["rows"][0]["source_provenance"]["source_text"] is None
     assert baseline["source_semantics_verified"] is False
+
+
+@pytest.mark.parametrize("control_kind", ["conditioned", "paragraph_only_shuffle"])
+@pytest.mark.parametrize("changed_binding", ["source_provenance", "expected_ir"])
+def test_persisted_fidelity_gate_requires_the_compiled_reference_population(control_kind, changed_binding):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalAtomVocabulary, CompilerRequest
+
+    vocabulary = CanonicalAtomVocabulary.from_dict({
+        "actors": ["agency", "officer"], "actions": ["file"], "objects": ["notice"], "qualifiers": [],
+    })
+    compiler = TypedDeonticCanonicalCompiler()
+
+    def compiled(source, identity):
+        result = compiler.compile(CompilerRequest(source, identity, vocabulary))
+        assert result.canonical_ir is not None
+        return result.canonical_ir.to_dict()
+
+    source = "Agency shall file notice."
+    alternate_source = "Agency must file notice."
+    alternative_ir_source = "Agency may file notice."
+    target = compiled(source, "original-agency")
+    assert compiled(alternate_source, "rewritten-agency") == target
+    alternative = compiled(alternative_ir_source, "permissive-agency")
+    assert alternative != target
+    officer_source = "Officer shall file notice."
+    officer = compiled(officer_source, "original-officer")
+
+    rows, predictions, codec = inputs(gold=[target["rules"], officer["rules"]])
+    rows[0]["source_text"], rows[1]["source_text"] = source, officer_source
+    ids = [row["id"] for row in rows]
+    donors = list(reversed(ids)) if control_kind == "paragraph_only_shuffle" else ids
+    control = {"kind": control_kind, "source_assignment": dict(zip(ids, donors, strict=True))}
+    baseline = score(rows, predictions, codec, control=control)
+    assert subject.compare_nonregression(json.loads(text(baseline)), baseline)["accepted"]
+
+    # A saved row from another evaluation must agree with the selected
+    # population identity even when the enclosing JSON digest is consistent.
+    other_rows = deepcopy(rows)
+    if changed_binding == "source_provenance":
+        other_rows[0]["source_text"] = alternate_source
+    else:
+        other_rows[0].update(source_text=alternative_ir_source, target=alternative)
+    other = score(other_rows, predictions, codec, control=control)
+    assert other["evaluation_sha256"] != baseline["evaluation_sha256"]
+    candidate = deepcopy(baseline)
+    candidate["rows"][0][changed_binding] = other["rows"][0][changed_binding]
+    candidate["report_sha256"] = subject.digest({key: value for key, value in candidate.items()
+                                                  if key != "report_sha256"})
+    with pytest.raises(ValueError, match="fidelity reference (population|target) identity differs"):
+        subject.compare_nonregression(json.loads(text(candidate)), baseline)
 
 
 def test_paragraph_only_shuffle_preserves_the_selected_denominator_and_fit_control_identity():

@@ -21,6 +21,7 @@ from . import legal_family_routes as routes
 from ..TDFOL import compiler_repairs, tdfol_core as t
 from ..CEC.native import dcec_core as d
 from ..intent_ir.formalize.modal_projections import _ast
+from ..legal_ir import canonical_contracts, canonical_source_guards
 from ..legal_ir.canonical_contracts import CanonicalRoundTripIR
 from ..formalization.autoencoder import native_legal_qualified_lean as qualified
 
@@ -39,8 +40,13 @@ MAX_RULES = 64
 MAX_OCCURRENCES = 128
 _FACETS = {"modality", "actor", "action", "object", "conditions", "exceptions", "temporal"}
 _KNOWN_TIME_LITERAL = re.compile(
-    r"(?:(?:within|for at least) [0-9]+ (?:days?|hours?)|before [0-9]{4}-[0-9]{2}-[0-9]{2}|always|eventually)",
-    re.IGNORECASE)
+    rf"(?:{canonical_source_guards.DEADLINE_QUANTITY_PATTERN}|"
+    rf"(?:for at least|less than) [0-9]+ {canonical_source_guards.DURATION_UNIT})"
+    r"(?: (?:after|before|from|of) \S.*)?"
+    rf"|{canonical_source_guards.CALENDAR_BOUND_RELATION} [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}"
+    r"|always|eventually",
+    re.IGNORECASE,
+)
 _FALSE = {key: False for key in (
     "source_semantics_verified", "cross_family_equivalence_verified",
     "old_calendar_gate_equivalence_verified", "backend_executed", "proof_authority",
@@ -78,7 +84,8 @@ def _text(value, label):
 
 
 def _pins():
-    paths = (Path(qualified.__file__), Path(compiler_repairs.__file__), Path(__file__))
+    paths = (Path(qualified.__file__), Path(compiler_repairs.__file__),
+             Path(canonical_contracts.__file__), Path(canonical_source_guards.__file__), Path(__file__))
     return routes.producer_pins() | {
         str(path.resolve()): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in paths
@@ -94,7 +101,11 @@ def producer_pins():
 
 
 def _is_temporal_qualifier(literal):
-    return (_KNOWN_TIME_LITERAL.fullmatch(literal) is not None
+    # Compare time spellings without changing the bound literal or its source offsets.
+    surface = " ".join(literal.replace("_", " ").split())
+    date_atom = re.sub(r",\s*(?=[0-9]{4}\Z)", " ", surface).lower().replace(" ", "_")
+    return (_KNOWN_TIME_LITERAL.fullmatch(surface) is not None
+            or canonical_contracts.canonical_named_date_surface(date_atom) is not None
             or compiler_repairs.parse_temporal_deadline(literal) is not None)
 
 

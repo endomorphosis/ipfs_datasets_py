@@ -1322,6 +1322,96 @@ def test_tdfol_repair_retains_independent_deadline_occurrences_in_source_order()
     assert "unresolved_deadline_attachments" not in result
 
 
+@pytest.mark.parametrize("comparison", [
+    "within 3 business days after receipt of notice or within 5 calendar days after approval",
+    "within 3 business days after receipt, whichever is earlier",
+    "within 3 business days after receipt, or within 5 calendar days before dispatch, whichever is earlier",
+    "within 3 business days from receipt and within 5 calendar days after approval, whichever ends last",
+    "within 3 business days after receipt or within 5 calendar days from approval or within 7 calendar days before dispatch",
+    "within 3 business days after receipt or within 5 calendar days of the signed approval",
+    'within 3 business days after event "Receipt_Notice" or within 5 calendar days after event "Approval"',
+])
+def test_tdfol_retains_complete_directed_deadline_alternatives(comparison):
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_duration_details
+
+    sibling = "preserve the register before publication"
+    source = f"File {comparison}; {sibling}."
+    prefix = len("File ")
+    result = compile_temporal_deadline(source, provenance_id="fictional")
+    assert result["constraints"] == compile_temporal_deadline(
+        sibling, provenance_id="fictional",
+    )["constraints"]
+    assert result["unresolved_deadline_attachments"] == [{"span": [prefix, prefix + len(comparison)]}]
+    [detail] = unresolved_duration_details(source)
+    assert detail["temporal_kind"] == "unsupported_deadline_attachment"
+    assert source[slice(*detail["span"])] == comparison
+    assert source[slice(*detail["duration_span"])] == "within 3 business days"
+    assert source[slice(*detail["attachment_span"])] == comparison[len("within 3 business days"):]
+
+
+@pytest.mark.parametrize("clauses", [
+    ("within 3 business days after receipt of forms and notices", "within 5 calendar days before dispatch"),
+    ('within 3 business days after event "Receipt_Notice"', 'within 5 calendar days before event "Dispatch"'),
+    ("within 3 days", "within 5 days"),
+])
+def test_tdfol_retains_each_representable_conjunctive_deadline(clauses):
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_duration_details
+
+    source = f"File {clauses[0]} and {clauses[1]}; preserve the register before publication."
+    result = compile_temporal_deadline(source)
+    expected = [compile_temporal_deadline(clause)["constraints"][0] for clause in clauses]
+    expected += compile_temporal_deadline("preserve the register before publication")["constraints"]
+    assert result["constraints"] == expected
+    assert "unresolved_deadline_attachments" not in result
+    assert unresolved_duration_details(source) == []
+
+
+@pytest.mark.parametrize("second", [
+    "within 5 calendar days after É",
+    "within 5 calendar days of the signed approval",
+    "within 5 hours before dispatch",
+])
+def test_tdfol_retains_conjunction_when_one_deadline_is_unrepresentable(second):
+    comparison = f"within 3 business days after receipt and {second}"
+    source = f"File {comparison}; preserve the register before publication."
+    result = compile_temporal_deadline(source)
+    [constraint] = result["constraints"]
+    assert constraint["anchor"] == "publication"
+    [attachment] = result["unresolved_deadline_attachments"]
+    assert source[slice(*attachment["span"])] == comparison
+
+
+def test_tdfol_deadline_coordination_preserves_scope_across_extracted_whitespace():
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_duration_details
+
+    padding = " " * 4096
+    sibling = "preserve the register before publication"
+    sibling_constraints = compile_temporal_deadline(sibling)["constraints"]
+    plain = f"File within 3 days{padding}; {sibling}."
+    assert unresolved_duration_details(plain) == []
+    assert compile_temporal_deadline(plain)["constraints"] == (
+        compile_temporal_deadline("within 3 days")["constraints"] + sibling_constraints
+    )
+
+    phrase = (f"within 3 days after receipt{padding},{padding}or{padding}"
+              f"within 5 days before dispatch{padding},{padding}whichever is earlier")
+    source = f"File {phrase}; {sibling}."
+    [detail] = unresolved_duration_details(source)
+    assert source[slice(*detail["span"])] == phrase
+    result = compile_temporal_deadline(source)
+    assert result["constraints"] == sibling_constraints
+    assert result["unresolved_deadline_attachments"] == [{"span": detail["span"]}]
+
+
+def test_tdfol_preserves_a_quoted_directed_deadline_comparison_as_literal_text():
+    from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import unresolved_duration_details
+
+    source = 'Display “within 3 days after receipt or within 5 days before approval”; sign before publication.'
+    [constraint] = compile_temporal_deadline(source)["constraints"]
+    assert constraint["anchor"] == "publication"
+    assert unresolved_duration_details(source) == []
+
+
 def test_tdfol_repair_does_not_extract_a_quoted_authored_deadline():
     result = compile_temporal_deadline(
         'Display “less than 3 business days before event "filing"”; sign before the hearing.'

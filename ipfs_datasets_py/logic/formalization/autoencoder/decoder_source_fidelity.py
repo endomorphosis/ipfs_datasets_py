@@ -256,6 +256,18 @@ def _checked_report(report):
     _require(type(report) is dict and report.get("schema") == SCHEMA, "exact fidelity report required")
     _require(report.get("report_sha256") == digest({key: value for key, value in report.items()
         if key != "report_sha256"}), "fidelity report was modified")
+    rows = report.get("rows")
+    _require(type(rows) is list and 1 <= len(rows) <= 4096, "bounded fidelity reference population required")
+    reference_rows = []
+    for row in rows:
+        _require(type(row) is dict and {"id", "expected_ir", "target_sha256", "clause_count", "source_provenance"}
+                 <= row.keys(), "complete saved fidelity reference row required")
+        target = row["expected_ir"]
+        _require(row["target_sha256"] == digest(target), "fidelity reference target identity differs")
+        reference_rows.append({"id": row["id"], "target": target, "clause_count": row["clause_count"],
+                               "source_provenance": row["source_provenance"]})
+    _require(report.get("evaluation_sha256") == digest(reference_rows),
+             "fidelity reference population identity differs")
     return report
 
 

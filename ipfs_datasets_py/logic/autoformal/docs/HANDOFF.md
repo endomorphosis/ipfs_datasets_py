@@ -1,5 +1,31 @@
 # Current handoff
 
+### Keep temporal boundaries out of clockless source-family guards
+
+The ground, null-context source-family bridge now recognizes whole
+calendar boundaries and relative durations in spaced and underscore-spelled
+forms. It refuses them when they appear as opaque conditions or exceptions,
+including during readback of a generated guard. The classification uses the
+existing temporal grammar. Accepted literals and their source intervals keep
+their exact spelling, including quotations that merely mention a deadline.
+
+The saved fidelity gate rederives the reference population from the
+persisted rows and checks each target against its digest. A conditioned or
+paragraph-shuffle report with mixed source provenance or a changed reference
+IR cannot receive credit under the original evaluation identity. The
+comparison remains a replay of supplied observations.
+
+The source guard keeps directed alternatives and “whichever” selectors
+as complete unresolved spans. TDFOL repair keeps both constraints for
+supported conjunctions and withholds the group if a member is unsupported.
+Independent surrounding duties still retain their original deadline
+observations. The tests exercise authored input and exact source spans.
+
+The physical release tests count current review validations from their
+graph and preservation ancestry. The instrumentation follows the nested
+projector used by current-trust replay. The product gate and viewer
+observations are unchanged.
+
 ### Keep whole-norm proofs within the existing project budget
 
 Whole-norm definition expansion retains the original proof bytes when they

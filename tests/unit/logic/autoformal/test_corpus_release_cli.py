@@ -4249,6 +4249,7 @@ def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
         source_bound_physical_context_packet, revoked):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_norm_definition_adapter as graphs,
+        legal_corpus_shared_lake as preservation,
         legal_release_coordinator_v1 as release,
         legal_reviewed_norm_admission_v3 as admissions,
     )
@@ -4280,6 +4281,7 @@ def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
     core = release._validate_uscode_release_byte_closure.__code__
     validate = admissions.validate_reviewed_norm_admission_v3.__code__
     graph = graphs._reviewed_graph_operation.__code__
+    preserve = preservation._reviewed_mixed_preservation_operation.__code__
     replays, active_frames = [], {}
 
     def entered(code, _offset):
@@ -4293,10 +4295,15 @@ def test_source_bound_physical_v4_joins_current_review_and_exact_viewer(
             return
         caller = frame.f_back
         ancestor = caller
+        # The admission validator runs in a graph projection callback.
+        # Identify the graph inside preservation even across intervening frames.
+        replay_path = []
         while ancestor is not None and ancestor.f_code is not core:
+            if ancestor.f_code is graph or ancestor.f_code is preserve:
+                replay_path.append(ancestor.f_code)
             ancestor = ancestor.f_back
         if ancestor is not None:
-            route = "preservation graph" if caller.f_code is graph else caller.f_code.co_name
+            route = "preservation graph" if replay_path == [graph, preserve] else caller.f_code.co_name
             active_frames[id(ancestor)].append(route)
 
     monitoring = sys.monitoring

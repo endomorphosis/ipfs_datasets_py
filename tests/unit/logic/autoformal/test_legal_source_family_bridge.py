@@ -168,10 +168,20 @@ _TYPED_EVENT_DEADLINES = (
     'within 2 calendar days after event "notice"',
     'within 2 business days after event "notice"',
 )
+_CLOCK_BOUNDARIES = (
+    "within_30_days",
+    "within 3 business days",
+    "within  3  calendar days",
+    "within 3 business days after receipt of notice",
+    "for_at_least_2_weeks",
+    "on or before 2028-01-01",
+    "on_or_after_january_1_2030",
+    "on or before January 15, 2027",
+)
 
 
 @pytest.mark.parametrize("facet", ["conditions", "exceptions"])
-@pytest.mark.parametrize("literal", ("within 30 days",) + _TYPED_EVENT_DEADLINES)
+@pytest.mark.parametrize("literal", ("within 30 days",) + _TYPED_EVENT_DEADLINES + _CLOCK_BOUNDARIES)
 def test_recognized_time_literals_cannot_be_smuggled_into_other_qualifier_slots(facet, literal):
     candidate, _, _ = case(qualified=False)
     connector = " if " if facet == "conditions" else " unless "
@@ -428,8 +438,8 @@ def test_literal_guard_refuses_clock_and_nonliteral_values(value):
 
 
 @pytest.mark.parametrize("condition", [True, False])
-@pytest.mark.parametrize("literal", _TYPED_EVENT_DEADLINES)
-def test_reverse_guard_refuses_typed_deadline_in_old_opaque_term(condition, literal):
+@pytest.mark.parametrize("literal", _TYPED_EVENT_DEADLINES + _CLOCK_BOUNDARIES)
+def test_reverse_guard_refuses_clock_dependent_old_opaque_term(condition, literal):
     family = "deontic_fol"
     opaque = "the court agrees"
     report = prepare(_one_guard(condition=condition, literal=opaque), family)
@@ -450,8 +460,9 @@ def test_reverse_guard_refuses_typed_deadline_in_old_opaque_term(condition, lite
 
 
 @pytest.mark.parametrize("condition", [True, False])
-def test_guard_still_roundtrips_literal_quoting_a_typed_deadline(condition):
-    literal = 'the title quotes “' + _TYPED_EVENT_DEADLINES[0] + '”'
+@pytest.mark.parametrize("quoted", [_TYPED_EVENT_DEADLINES[0], "on_or_after_january_1_2030"])
+def test_guard_still_roundtrips_literal_quoting_a_typed_deadline(condition, quoted):
+    literal = 'the title quotes “' + quoted + '”'
     family = "deontic_fol"
     report = prepare(_one_guard(condition=condition, literal=literal), family)
     recovered = bridge.read_literal_guard_lean_rule(
