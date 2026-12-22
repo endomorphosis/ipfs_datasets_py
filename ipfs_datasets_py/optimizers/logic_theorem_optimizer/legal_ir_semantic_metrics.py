@@ -1426,7 +1426,8 @@ def _graph_score(left: _ReportedGraph, right: _ReportedGraph) -> float | None:
     return 0.0
 
 
-_REPORTED_DURATION_VALUE = r"(\d+)\s+((?:(?:business|calendar)\s+)?days?|months?|years?)\b"
+# Use the canonical bare duration units with the legacy day-count convention.
+_REPORTED_DURATION_VALUE = r"(\d+)\s+((?:(?:business|calendar)\s+)?days?|weeks?|months?|years?|hours?)\b"
 _REPORTED_DURATION = re.compile(r"\b" + _REPORTED_DURATION_VALUE)
 _REPORTED_DURATION_CUE = re.compile(r"\bwithin\s+" + _REPORTED_DURATION_VALUE, re.I)
 

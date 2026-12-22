@@ -285,8 +285,31 @@ replay leaves proof, admission and publication decisions with their owners.
 
 The same closure can bind an independently pinned law viewer receipt
 through its original readback verifier while holding the physical source
-files. The viewer observation is scoped to the law repository. For checked
-Native evidence of the complete source-bound component, call
+files. A law-only observation covers the law repository.
+
+To verify the complete selected remote tuple through
+`validate_uscode_release_closure_v4`, also supply `span_entity_readback`.
+Give each of the `span` and `entity` entries the original resolver trace
+bytes in `receipt_raw` and the independently retained
+`expected_receipt_sha256`. The entity entry additionally requires the
+independently selected repository-relative `path_in_repo`. The join's
+detached entity schema response does not supply that file path.
+
+Use fresh descriptor-bound fetches at each pinned revision with the existing
+`ImmutableHubResolver`. The span trace covers each selected manifest and
+its three table files, counting an identical physical path once. The entity
+trace covers the selected Parquet bytes that replayed against the graph.
+Supply `verify_original_span_entity_readback` from the original live reader.
+It receives the span trace and digest followed by the entity trace and
+digest, and returns `True` only when it authenticates both exact live
+observations. A matching trace from a cache or injected transport does not
+establish original live readback.
+
+A completed join records `immutable_span_entity_readback` and sets
+`remote_readback_verified` for the selected law, span and entity files.
+Statutory review, proof and admission retain their own evidence requirements.
+
+For checked Native evidence of the complete source-bound component, call
 `observe_reviewed_source_bound_native_component_v1` with its original handle.
 
 Use the same input pair with the Native physical preflight, build, and

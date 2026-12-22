@@ -9565,6 +9565,145 @@ def test_physical_v4_law_viewer_needs_independent_original_owner(
 
 
 
+def _resolver_readback_wire(trace, *, path_in_repo=None):
+    raw = (json.dumps(trace, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+    receipt = {"receipt_raw": raw, "expected_receipt_sha256": hashlib.sha256(raw).hexdigest()}
+    if path_in_repo is not None:
+        receipt["path_in_repo"] = path_in_repo
+    return receipt
+
+
+@pytest.fixture(scope="module")
+def immutable_span_entity_v4_case(immutable_law_viewer_v4_case, tmp_path_factory):
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import (
+        ArtifactDescriptor, ImmutableHubResolver, MappingTransport,
+    )
+
+    control, _, law, baseline = immutable_law_viewer_v4_case
+    request = control["physical_request"]
+    artifacts = {row["artifact_id"]: row for row in request["artifacts"]}
+    join = json.loads(artifacts[request["component"]["source_span_entity_join"]]["payload"])
+    roots = {row["manifest_path_in_repo"]: Path(row["repository_root"])
+             for row in join["request"]["paired_bundles"]}
+    span_files = {}
+    span_descriptors = {}
+    for manifest in join["span_inventory"]["manifests"]:
+        root = roots[manifest["path_in_repo"]]
+        for row in (manifest, *manifest["manifest"]["tables"].values()):
+            path = row["path_in_repo"]
+            span_files[path] = (root / path).read_bytes()
+            span_descriptors[path] = ArtifactDescriptor(path, row["bytes"], row["sha256"])
+    assert len(span_descriptors) == 4  # One manifest and the three paired tables.
+    entity_path = "fixture/entity-index.parquet"
+    entity = artifacts[request["component"]["entity_parquet"]]
+    entity_descriptor = ArtifactDescriptor(entity_path, entity["bytes"], entity["sha256"])
+
+    def resolved_trace(role, dataset, files, descriptors):
+        # These are real verified resolver traces from fictional, injected bytes.
+        # The test callback below separately models the trusted original owner.
+        resolver = ImmutableHubResolver(repo_id=dataset["repository_id"], revision=dataset["revision"],
+            cache_dir=tmp_path_factory.mktemp(f"v4-readback-{role}"),
+            transport=MappingTransport(files), require_descriptor=True)
+        for path, descriptor in descriptors.items():
+            assert resolver.resolve_bytes(path, descriptor=descriptor) == files[path]
+        trace = resolver.fetch_trace()
+        assert trace["cache_hits"] == 0 and trace["verification_state"] == "verified"
+        assert [row["relative_path"] for row in trace["files"]] == sorted(descriptors)
+        return trace
+
+    span = resolved_trace("span", request["datasets"][1], span_files, span_descriptors)
+    entity_trace = resolved_trace("entity", request["datasets"][2],
+        {entity_path: entity["payload"]}, {entity_path: entity_descriptor})
+    return control, law, baseline, span, entity_trace, entity_path
+
+
+@pytest.mark.parametrize("case", [
+    "matched", "wrong_revision", "missing_member", "wrong_member_hash", "wrong_count", "wrong_entity_path",
+    "wrong_entity_size", "cache_hit", "truthy_owner", "denied_owner", "late_mutation", "wrong_raw_digest",
+    "missing_law", "missing_owner", "late_mapping_subclass",
+])
+def test_physical_v4_span_entity_hub_readback_requires_exact_original_selection(immutable_span_entity_v4_case, case):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    control, law, baseline, valid_span, valid_entity, entity_path = immutable_span_entity_v4_case
+    span, entity = deepcopy(valid_span), deepcopy(valid_entity)
+    if case == "wrong_revision":
+        span["revision"] = "0" * 40
+    elif case == "missing_member":
+        member = span["files"].pop()
+        span["file_count"] -= 1
+        span["total_file_bytes"] -= member["size_bytes"]
+    elif case == "wrong_member_hash":
+        span["files"][0]["sha256"] = "0" * 64
+    elif case == "wrong_count":
+        span["file_count"] += 1
+    elif case == "wrong_entity_path":
+        entity_path = "fixture/sibling-entity-index.parquet"
+    elif case == "wrong_entity_size":
+        entity["files"][0]["size_bytes"] += 1
+        entity["total_file_bytes"] += 1
+    elif case == "cache_hit":
+        span["files"][0]["cache_hit"] = True
+        span["cache_hits"] = 1
+
+    selected = {"span": _resolver_readback_wire(span),
+                "entity": _resolver_readback_wire(entity, path_in_repo=entity_path)}
+    if case == "wrong_raw_digest":
+        selected["entity"]["expected_receipt_sha256"] = "0" * 64
+    law_selection = _immutable_law_viewer_receipt_wire(law)
+    seen = []
+    expected_owner_input = tuple(selected[role][field] for role in ("span", "entity")
+                                 for field in ("receipt_raw", "expected_receipt_sha256"))
+
+    def verify_law(raw, digest):
+        return (raw, digest) == (law_selection["receipt_raw"], law_selection["expected_receipt_sha256"])
+
+    def verify_original(span_raw, span_sha256, entity_raw, entity_sha256):
+        seen.append((span_raw, span_sha256, entity_raw, entity_sha256))
+        assert seen == [expected_owner_input]
+        if case == "late_mutation":
+            selected["entity"]["path_in_repo"] = "fixture/changed-after-observation.parquet"
+        elif case == "late_mapping_subclass":
+            class ChangedSelection(dict):
+                def __eq__(self, other):
+                    return True
+
+            original = selected["entity"]
+            replacement = ChangedSelection(original, path_in_repo="fixture/replaced-entity.parquet")
+            assert replacement == original and dict(replacement) != original
+            selected["entity"] = replacement
+        if case == "truthy_owner":
+            return 1
+        return case != "denied_owner"
+
+    options = dict(expected_request_sha256=control["physical_request_sha256"], span_entity_readback=selected)
+    if case != "missing_law":
+        options.update(law_viewer_readback=law_selection, verify_original_law_viewer_readback=verify_law)
+    if case != "missing_owner":
+        options["verify_original_span_entity_readback"] = verify_original
+    raw = control["physical_request_raw"]
+    if case != "matched":
+        with pytest.raises(release.ReleaseCoordinatorError):
+            release.validate_uscode_release_closure_v4(raw, **options)
+        owner_called = {"truthy_owner", "denied_owner", "late_mutation", "late_mapping_subclass"}
+        assert seen == ([expected_owner_input] if case in owner_called else [])
+        return
+
+    result = release.validate_uscode_release_closure_v4(raw, **options)
+    assert seen == [expected_owner_input]
+    assert result["immutable_law_viewer_readback_verified"] is True
+    assert type(result["immutable_span_entity_readback"]) is dict
+    assert result["remote_readback_verified"] is True
+    assert result["blockers"] == [blocker for blocker in baseline["blockers"]
+                                  if blocker != "immutable_remote_Hub_readback_not_established"]
+    for flag in ("release_ready", "release_eligible", "closure_complete", "admitted", "proof_verified"):
+        assert result[flag] is False and baseline[flag] is False
+    for mask in ("release_mask", "admission_mask", "training_mask", "evaluation_gold_mask"):
+        assert result[mask] == baseline[mask] == 0
+
+
 @pytest.mark.parametrize("reviewed_version", [2, 3, 4])
 def test_physical_release_refuses_reviewed_source_from_a_different_release(tmp_path, reviewed_version):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release

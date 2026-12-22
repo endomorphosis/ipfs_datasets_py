@@ -1,5 +1,33 @@
 # Current handoff
 
+### LIR-21 selected remote file readback and temporal-facet measurements
+
+The V4 physical closure can bind the current law viewer, the exact selected
+paired span manifests and tables, and the selected entity Parquet. The
+span and entity selection requires an independent original-reader check.
+Repository and revision, file paths, sizes, hashes, population and freshness
+must agree before remote readback can be recorded. [Graph exchange
+operations](guides/legal_corpus_graph_exchange.md#check-viewer-and-native-observations-separately)
+describe the caller inputs and the law-only readback scope.
+
+The reported temporal facet now measures explicit hour and week durations
+in both reported action prose and temporal windows. A different duration
+loses exact-match credit, including when the underlying typed comparison
+already distinguished the two expressions. The existing business-day and
+calendar-day controls retain their distinctions.
+
+Both changes were checked locally. The readback fixtures use fictional
+Parquet artifacts, the actual resolver with local fixture bytes, and
+modeled original-owner approval. Current live Hub readback and substantive
+statutory review remain pending.
+
+Local qualification recorded 15 selected-readback cases and 24 law-viewer
+compatibility cases, plus 32 temporal scorer and 28 typed round-trip cases.
+The healthy baselines reproduced the missing readback interface in 14 cases
+and the old duration metric in 10 cases. Earlier readback fixture setup
+errors are retained separately. The local qualification digest is
+`2934b07cfbafbb1b5bbbe8a6d6a13080b0561b8d0070eb7a1cf06fcd56738184`.
+
 ## Keep every conditional reading during reconstruction
 
 Use the plural `profiles-text`, `profiles-original` and `profiles-check`

@@ -2551,7 +2551,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                             "request_sha256": expected_request_sha256,
                             "hf_package": opened["hf_package"],
                             "datasets": opened["datasets"],
-                        }, dual_view_join_id)
+                        }, dual_view_join_id, join, entity_selection)
                 except BaseException as error:
                     observer_error = error
                 finally:
@@ -3622,6 +3622,121 @@ def _bind_physical_v4_law_viewer(request_raw, report, receipt_raw, receipt_sha25
     })
 
 
+
+def _physical_v4_span_entity_selection(selection):
+    from . import corpus_contracts as contracts
+    from ...retrieval.hf_graphrag.resolver import ResolverError, safe_relative_path
+
+    _need(type(selection) is dict and set(selection) == {"span", "entity"},
+          "closed span and entity Hub readback selection required")
+    for role, offered in selection.items():
+        fields = {"receipt_raw", "expected_receipt_sha256"}
+        if role == "entity":
+            fields.add("path_in_repo")
+        _need(type(offered) is dict and set(offered) == fields,
+              "closed " + role + " Hub readback roles required")
+        _need(type(offered["receipt_raw"]) is bytes
+              and 0 < len(offered["receipt_raw"]) <= contracts.MAX_RECORD_BYTES,
+              "bounded " + role + " Hub readback trace bytes required")
+        contracts.require_sha256(offered["expected_receipt_sha256"], role + " Hub trace SHA256")
+    span, entity = selection["span"], selection["entity"]
+    _need(type(entity["path_in_repo"]) is str, "exact entity Hub path required")
+    try:
+        entity_path = safe_relative_path(entity["path_in_repo"], name="entity Hub path").as_posix()
+    except ResolverError as error:
+        raise ReleaseCoordinatorError("invalid entity Hub path") from error
+    return (span["receipt_raw"], span["expected_receipt_sha256"], entity["receipt_raw"],
+            entity["expected_receipt_sha256"], entity_path)
+
+
+def _verify_physical_v4_hub_trace(raw, pin, dataset, descriptors, role):
+    from . import corpus_contracts as contracts
+    from ...retrieval.hf_graphrag.resolver import RESOLVER_SCHEMA_VERSION
+
+    try:
+        trace = contracts.load_record_bytes(raw, expected_sha256=pin)
+    except contracts.CorpusContractError as error:
+        raise ReleaseCoordinatorError(role + " Hub readback trace is invalid: " + str(error)) from error
+    files = trace.get("files")
+    mismatch = role + " Hub readback trace differs from the exact replayed release"
+    _need(type(files) is list and len(files) == len(descriptors), mismatch)
+    expected = {
+        "repo_id": dataset["repository_id"], "revision": dataset["revision"],
+        "resolver_schema_version": RESOLVER_SCHEMA_VERSION, "verification_state": "verified",
+        "file_count": len(descriptors), "total_file_bytes": sum(row.size_bytes for row in descriptors),
+        "cache_hits": 0,
+    }
+    _need(_canonical({key: value for key, value in trace.items() if key != "files"})
+          == _canonical(expected), mismatch)
+    for observed, descriptor in zip(files, descriptors, strict=True):
+        fields = {"relative_path", "size_bytes", "sha256", "cache_hit", "verified"}
+        _need(type(observed) is dict
+              and fields <= set(observed) <= fields | {"duration_ms", "row_count", "schema_id"},
+              mismatch)
+        member = {key: observed[key] for key in fields}
+        _need(_canonical(member) == _canonical({
+            "relative_path": descriptor.relative_path, "size_bytes": descriptor.size_bytes,
+            "sha256": descriptor.sha256, "cache_hit": False, "verified": True,
+        }), mismatch)
+        if "duration_ms" in observed:
+            duration = observed["duration_ms"]
+            _need(type(duration) in (int, float) and duration >= 0, mismatch)
+        if "row_count" in observed:
+            _need(type(observed["row_count"]) is int
+                  and observed["row_count"] == descriptor.row_count, mismatch)
+        if "schema_id" in observed:
+            _need(type(observed["schema_id"]) is str
+                  and observed["schema_id"] == descriptor.schema_id, mismatch)
+    return {
+        "repository_id": dataset["repository_id"], "revision": dataset["revision"],
+        "receipt_bytes_sha256": pin, "file_count": len(descriptors),
+        "total_file_bytes": expected["total_file_bytes"],
+        "files": [descriptor.to_dict() for descriptor in descriptors],
+    }
+
+
+def _bind_physical_v4_span_entity_readback(report, join, entity, selection, verify_original, callback_states):
+    from . import corpus_contracts as contracts
+    from ...retrieval.hf_graphrag.resolver import ArtifactDescriptor
+
+    span_raw, span_pin, entity_raw, entity_pin, entity_path = selection
+    by_path = {}
+    manifests = join["span_inventory"]["manifests"]
+    for manifest in manifests:
+        # The inventory retains independently verified manifest pins and the
+        # complete three-table descriptor population for every paired bundle.
+        for member in (manifest, *manifest["manifest"]["tables"].values()):
+            descriptor = ArtifactDescriptor(
+                member["path_in_repo"], member["bytes"], member["sha256"],
+                row_count=member.get("row_count"),
+            )
+            before = by_path.setdefault(descriptor.relative_path, descriptor)
+            _need(before == descriptor, "conflicting span Hub descriptors for one physical file")
+    span_descriptors = [by_path[path] for path in sorted(by_path)]
+    entity_descriptor = ArtifactDescriptor(
+        entity_path, entity["file_bytes"], entity["file_sha256"], row_count=entity["rows"],
+    )
+    _, span_dataset, entity_dataset = report["datasets"]
+    span_evidence = _verify_physical_v4_hub_trace(
+        span_raw, span_pin, span_dataset, span_descriptors, "span")
+    entity_evidence = _verify_physical_v4_hub_trace(
+        entity_raw, entity_pin, entity_dataset, [entity_descriptor], "entity")
+    callbacks = (verify_original,)
+    _release_callback_fence_v3(callbacks, callback_states)
+    verified = verify_original(span_raw, span_pin, entity_raw, entity_pin)
+    _release_callback_fence_v3(callbacks, callback_states)
+    _release_v4_policy()
+    _need(verified is True, "original span and entity Hub readback was not verified")
+    return contracts.seal_record({
+        "schema": "legal-uscode-immutable-span-entity-observation/v1",
+        "scope": "selected_paired_manifests_tables_and_entity_Parquet",
+        "closure_request_sha256": report["request_sha256"],
+        "span": {**span_evidence, "selected_manifest_count": len(manifests)},
+        "entity": entity_evidence,
+        "release_authority": False,
+    })
+
+
 def _physical_bound_source_selection(bound_component_inputs, expected_bound_component_inputs_sha256):
     if bound_component_inputs is None and expected_bound_component_inputs_sha256 is None:
         return None
@@ -3963,7 +4078,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         include_declared_eligibility=False, current_review=None, checked_native=None,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
-        verify_original_law_viewer_readback=None, bound_component_inputs=None,
+        verify_original_law_viewer_readback=None, span_entity_readback=None,
+        verify_original_span_entity_readback=None, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
         expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None,
         retained_source_history_files=None):
@@ -4034,8 +4150,13 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
     An independently pinned law viewer receipt and its original-owner
     verifier opt into evidence for the law repository's viewer files and
     default Parquet members. The verifier runs inside physical replay before
-    the final local custody checks. Broader release-readiness decisions stay
-    with their existing owners.
+    the final local custody checks. To also verify the selected span and
+    entity files, supply their raw resolver traces and independent digests in
+    span_entity_readback. The entity selection also supplies its exact Hub
+    path. verify_original_span_entity_readback authenticates both exact
+    trace byte strings and digests from the original live owner in one call.
+    Local replay and receipt structure alone cannot establish live origin.
+    Broader release-readiness decisions stay with their existing owners.
     """
     return _replay_uscode_release_closure_v4(request_raw, expected_request_sha256=expected_request_sha256,
         include_declared_eligibility=include_declared_eligibility, current_review=current_review,
@@ -4043,6 +4164,8 @@ def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         retained_paired_cache_files=retained_paired_cache_files,
         whole_project_artifact_sha256s=whole_project_artifact_sha256s, law_viewer_readback=law_viewer_readback,
         verify_original_law_viewer_readback=verify_original_law_viewer_readback,
+        span_entity_readback=span_entity_readback,
+        verify_original_span_entity_readback=verify_original_span_entity_readback,
         bound_component_inputs=bound_component_inputs,
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_retained_modal_graph=expected_retained_modal_graph,
@@ -4061,7 +4184,8 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         include_declared_eligibility=False, current_review=None, checked_native=None,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
         whole_project_artifact_sha256s=None, law_viewer_readback=None,
-        verify_original_law_viewer_readback=None, bound_component_inputs=None,
+        verify_original_law_viewer_readback=None, span_entity_readback=None,
+        verify_original_span_entity_readback=None, bound_component_inputs=None,
         expected_bound_component_inputs_sha256=None, expected_retained_modal_graph=None,
         expected_reviewed_corpus_graph=None, retained_checked_corpus_archive=None, opening_reuse=None,
         include_physical_custody_cross_references=False, _checked_grouped_corpus=False,
@@ -4146,6 +4270,13 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(viewer_receipt.get("transport_scope") == "live_hub"
               and viewer_receipt.get("network_invoked") is True,
               "law viewer readback requires an original live Hub transport")
+    _need((span_entity_readback is None) == (verify_original_span_entity_readback is None),
+          "span and entity Hub readback requires a separate original-owner verifier")
+    span_entity_selection = span_entity_callback_states = None
+    if span_entity_readback is not None:
+        _need(law_viewer_readback is not None, "span and entity Hub readback requires law viewer readback")
+        span_entity_callback_states = _release_callback_states_v3((verify_original_span_entity_readback,))
+        span_entity_selection = _physical_v4_span_entity_selection(span_entity_readback)
     _need(not replay_retained_artifacts or checked_native is None,
           "retained physical artifact replay cannot acquire Native authority")
     _need(checked_native is None or current_review is not None,
@@ -4199,12 +4330,18 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
 
     viewer_observer = None
     viewer_observations = []
+    span_entity_observations = []
     if law_viewer_readback is not None:
-        def viewer_observer(replayed, dual_view_join_id):
+        def viewer_observer(replayed, dual_view_join_id, join, entity_selection):
             viewer_observations.append(_bind_physical_v4_law_viewer(
                 request_raw, replayed, viewer_raw, viewer_sha256, verify_original_law_viewer_readback,
                 _dual_view_join_id=dual_view_join_id,
             ))
+            if span_entity_selection is not None:
+                span_entity_observations.append(_bind_physical_v4_span_entity_readback(
+                    replayed, join, entity_selection, span_entity_selection,
+                    verify_original_span_entity_readback, span_entity_callback_states,
+                ))
 
     custody_options = ({"_include_physical_custody_cross_references": True}
                        if include_physical_custody_cross_references else {})
@@ -4248,6 +4385,11 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         _need(len(viewer_observations) == 1, "exactly one closed law viewer observation required")
         report["immutable_law_viewer_readback"] = viewer_observations[0]
         report["immutable_law_viewer_readback_verified"] = True
+    if span_entity_selection is not None:
+        _need(len(span_entity_observations) == 1, "exactly one closed span and entity observation required")
+        report["immutable_span_entity_readback"] = span_entity_observations[0]
+        report["remote_readback_verified"] = True
+        report["blockers"].remove("immutable_remote_Hub_readback_not_established")
     if include_declared_eligibility:
         report.update(_declared_physical_release_eligibility(request_raw, report))
         if whole_project is not None:
@@ -4280,6 +4422,14 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
               and type(law_viewer_readback.get("expected_receipt_sha256")) is str
               and law_viewer_readback == {"receipt_raw": viewer_raw, "expected_receipt_sha256": viewer_sha256},
               "law viewer readback selection changed during physical replay")
+    if span_entity_selection is not None:
+        _release_callback_fence_v3((verify_original_span_entity_readback,), span_entity_callback_states)
+        message = "span and entity Hub readback selection changed during physical replay"
+        try:
+            closing_span_entity_selection = _physical_v4_span_entity_selection(span_entity_readback)
+        except ValueError as error:
+            raise ReleaseCoordinatorError(message) from error
+        _need(closing_span_entity_selection == span_entity_selection, message)
     if whole_project_selection is not None:
         message = "whole-project compiled artifact selection changed during physical replay"
         _need(len(whole_project_artifact_sha256s) == len(whole_project_selection), message)

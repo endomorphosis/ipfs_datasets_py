@@ -341,6 +341,63 @@ def _actual_external_benchmark_report(
     return producer if return_producer else producer.to_dict()
 
 
+@pytest.mark.parametrize("representation", ("action", "explicit_window"))
+@pytest.mark.parametrize(("reference", "candidate", "exact"), (
+    pytest.param("1 hour", "2 hours", False, id="hour-quantity"),
+    pytest.param("1 week", "2 weeks", False, id="week-quantity"),
+    pytest.param("2 hours", "2 weeks", False, id="unit"),
+    pytest.param("24 hours", "24 hours", True, id="exact-hours"),
+    pytest.param("2 weeks", "2 weeks", True, id="exact-weeks"),
+    pytest.param("3 business days", "3 calendar days", False, id="day-counting"),
+))
+def test_temporal_facet_measures_reported_duration_bounds(representation, reference, candidate, exact):
+    from hashlib import sha256
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_external_benchmark as benchmark
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    def reported(duration):
+        rule = {"modality": "obligation", "actor": "company A", "action": "submit backup report"}
+        if representation == "action":
+            rule["action"] += " within " + duration
+        else:
+            rule["temporal_window"] = {"duration": duration}
+        return {"rules": [rule]}
+
+    left, right = reported(reference), reported(candidate)
+    result = metrics.evaluate_legal_ir_semantic_equivalence(left, right)
+    key = metrics.TEMPORAL_WINDOW_AGREEMENT
+    assert key not in result.missing_metrics
+    assert result.detail["temporal_window_signature_sizes"] == {"reference": 2, "candidate": 2}
+    assert result.scores[key] == int(exact)
+    prediction = json.dumps(right, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    report = benchmark._semantic_facet_coverage([{
+        "packet_id": "fictional-duration-control", "prediction_digest": "sha256:" + sha256(prediction).hexdigest(),
+        "detail": {"semantic_equivalence": result.to_dict()},
+    }])
+    assert report["facets"][key]["measured_packet_count"] == 1
+    assert report["facets"][key]["exact_match_packet_count"] == int(exact)
+
+
+@pytest.mark.parametrize(("reference_action", "candidate_action"), (
+    pytest.param("submit backup report", "archive backup report", id="no-temporal-clause"),
+    pytest.param('review "Within 24 Hours"', 'review "Within 48 Hours"', id="quoted-title"),
+    pytest.param("submit week 1 inventory", "submit week 2 inventory", id="opaque-object-time-word"),
+))
+def test_temporal_facet_leaves_opaque_prose_outside_reported_duration_bounds(reference_action, candidate_action):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    def reported(action):
+        return {"rules": [{"modality": "obligation", "actor": "company A", "action": action}]}
+
+    result = metrics.evaluate_legal_ir_semantic_equivalence(reported(reference_action), reported(candidate_action))
+    key = metrics.TEMPORAL_WINDOW_AGREEMENT
+    assert key not in result.missing_metrics
+    assert result.detail["temporal_window_signature_sizes"] == {"reference": 0, "candidate": 0}
+    assert result.scores[key] == 1
+    assert result.scores[metrics.STRUCTURAL_EQUIVALENCE] < 1
+
+
 @pytest.mark.parametrize("wire", ["current", "prediction-only", "historical"])
 def test_external_validity_gate_accepts_consistent_produced_packet_rows(wire) -> None:
     evidence = _complete_evidence()
