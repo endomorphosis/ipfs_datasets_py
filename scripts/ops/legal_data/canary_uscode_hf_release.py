@@ -1407,6 +1407,17 @@ def run_fixture_canary(
     )
 
 
+def _readback_descriptors_by_path(
+    files: tuple[ArtifactDescriptor, ...],
+) -> dict[str, ArtifactDescriptor]:
+    if type(files) is not tuple or not files or any(type(item) is not ArtifactDescriptor for item in files):
+        raise CanaryViewerError("Hub readback requires an exact nonempty tuple of artifact descriptors")
+    by_path = {item.relative_path: item for item in files}
+    if len(by_path) != len(files):
+        raise CanaryViewerError("Hub readback requires unique selected paths")
+    return by_path
+
+
 def run_remote_viewer_canary(
     *,
     repo_id: str,
@@ -1416,13 +1427,19 @@ def run_remote_viewer_canary(
     recipe: Mapping[str, Any] | None = None,
     transport: Any | None = None,
     network: bool = False,
+    expected_files: tuple[ArtifactDescriptor, ...] | None = None,
 ) -> dict[str, Any]:
-    """Verify the selected immutable revision's exact viewer files and Parquet members."""
+    """Verify the selected immutable revision's exact viewer files and Parquet members.
+
+    With an independent file selection, refuse control or member drift before
+    downloading any file outside that selection.
+    """
     pin_repo = require_repo_id(repo_id)
     pin_revision = require_immutable_staging_revision(revision)
     budgets = _budgets_from_recipe(recipe or {})
     if transport is None and not network:
         raise CanaryRemoteError("viewer readback requires --network or an injected transport")
+    expected = None if expected_files is None else _readback_descriptors_by_path(expected_files)
 
     try:
         request = validate_source_package_request_v2(
@@ -1434,6 +1451,8 @@ def run_remote_viewer_canary(
             ArtifactDescriptor(item["path_in_repo"], item["bytes"], item["sha256"])
             for item in request["files"]
         ]
+        if expected is not None and any(expected.get(item.relative_path) != item for item in controls):
+            raise CanaryViewerError("law viewer controls differ from the selected Hub file paths or descriptors")
         control_bytes = sum(item.size_bytes for item in controls)
         if len(controls) > budgets["max_shards"]:
             raise CanaryBudgetError("viewer controls exceed the selected file budget")
@@ -1463,6 +1482,10 @@ def run_remote_viewer_canary(
             manifest = intake["primary_manifest_selection"]["manifest"]
             by_path = {item["relative_path"]: item for item in manifest["artifacts"]}
             selected = [ArtifactDescriptor.from_mapping(by_path[path]) for path in wire["selected_paths"]]
+            if expected is not None:
+                downloads = _readback_descriptors_by_path((*controls, *selected))
+                if downloads != expected:
+                    raise CanaryViewerError("law viewer files differ from the selected Hub file paths or descriptors")
             compressed_bytes = sum(item.size_bytes for item in selected)
             if len(controls) + len(selected) > budgets["max_shards"]:
                 raise CanaryBudgetError("viewer files exceed the selected file budget")
@@ -1520,6 +1543,83 @@ def run_remote_viewer_canary(
     receipt["receipt_sha256"] = digest_mapping(receipt)
     reject_credentials_in_payload(receipt, label="viewer_readback_receipt")
     return receipt
+
+
+def run_v4_hub_readback(
+    plan: dict[str, dict[str, Any]], *, max_bytes: int, max_files: int,
+) -> tuple[bytes, bytes, bytes]:
+    """Return fresh live Hub receipts for the exact law, span and entity files."""
+    if type(max_bytes) is not int or max_bytes <= 0 or type(max_files) is not int or max_files <= 0:
+        raise CanaryBudgetError("V4 Hub readback requires positive integer byte and file bounds")
+    if type(plan) is not dict or set(plan) != {"law", "span", "entity"}:
+        raise CanaryViewerError("V4 Hub readback requires an exact law, span and entity plan")
+
+    roles = {}
+    for role in ("law", "span", "entity"):
+        selected = plan[role]
+        fields = {"repository_id", "revision", "files"}
+        if role == "law":
+            fields |= {"request_raw", "expected_request_sha256"}
+        if type(selected) is not dict or set(selected) != fields:
+            raise CanaryViewerError(f"V4 Hub readback has invalid {role} plan fields")
+        repo = require_repo_id(selected["repository_id"])
+        revision = require_immutable_staging_revision(selected["revision"])
+        if (repo, revision) != (selected["repository_id"], selected["revision"]):
+            raise CanaryViewerError(f"V4 Hub readback requires exact {role} repository and revision pins")
+        files = _readback_descriptors_by_path(selected["files"])
+        roles[role] = (repo, revision, files)
+
+    total_bytes = sum(item.size_bytes for _, _, files in roles.values() for item in files.values())
+    if total_bytes > max_bytes or sum(len(files) for _, _, files in roles.values()) > max_files:
+        raise CanaryBudgetError("V4 Hub readback selected files exceed the aggregate byte or file bound")
+
+    law_repo, law_revision, law_files = roles["law"]
+    law_bytes = sum(item.size_bytes for item in law_files.values())
+    if law_bytes <= 0:
+        raise CanaryBudgetError("V4 Hub readback law files must have a positive total byte size")
+    law = run_remote_viewer_canary(
+        repo_id=law_repo,
+        revision=law_revision,
+        request_raw=plan["law"]["request_raw"],
+        expected_request_sha256=plan["law"]["expected_request_sha256"],
+        recipe={"budgets": {"max_bytes": law_bytes, "max_control_index_bytes": law_bytes,
+                             "max_selected_shard_bytes": law_bytes, "max_shards": len(law_files)}},
+        expected_files=tuple(law_files.values()),
+        network=True,
+    )
+    if law["transport_scope"] != "live_hub" or law["network_invoked"] is not True:
+        raise CanaryViewerError("V4 Hub readback requires the original live law viewer trace")
+
+    def read_collection(role):
+        repo, revision, files = roles[role]
+        with tempfile.TemporaryDirectory(prefix=f"uscode-{role}-readback-") as cache:
+            resolver = ImmutableHubResolver(
+                repo_id=repo,
+                revision=revision,
+                cache_dir=cache,
+                transport=HuggingFaceHubTransport(force_download=True),
+                require_descriptor=True,
+                max_artifact_bytes=max(1, max(item.size_bytes for item in files.values())),
+                max_rows_per_artifact=max(1, max(item.row_count or 0 for item in files.values())),
+            )
+            try:
+                for item in files.values():
+                    resolver.resolve(item.relative_path, descriptor=item)
+                trace = resolver.fetch_trace()
+            except ResolverError as exc:
+                raise CanaryViewerError(f"V4 Hub readback failed for selected {role} files: {exc}") from exc
+        observed = trace["files"]
+        if trace["cache_hits"] != 0 or any(row["cache_hit"] is not False or row["verified"] is not True
+                                          for row in observed):
+            raise CanaryViewerError(f"V4 Hub readback requires fresh descriptor-bound {role} files")
+        if [(row["relative_path"], row["size_bytes"], row["sha256"]) for row in observed] != [
+            (item.relative_path, item.size_bytes, item.sha256)
+            for item in sorted(files.values(), key=lambda descriptor: descriptor.relative_path)
+        ]:
+            raise CanaryViewerError(f"V4 Hub readback trace differs from the selected {role} paths or descriptors")
+        return canonical_json_dumps(trace).encode("utf-8")
+
+    return canonical_json_dumps(law).encode("utf-8"), read_collection("span"), read_collection("entity")
 
 
 def run_remote_canary(

@@ -9704,6 +9704,164 @@ def test_physical_v4_span_entity_hub_readback_requires_exact_original_selection(
         assert result[mask] == baseline[mask] == 0
 
 
+def _fixture_v4_hub_files(request, entity_path):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    artifacts = {row["artifact_id"]: row for row in request["artifacts"]}
+    package = artifacts[request["component"]["hf_package"]]
+    decoded = wire.decode_parent_replay_value_v1(package["payload"], expected_payload_sha256=package["sha256"])
+    law_files = {row["relative_path"]: row["content"] for row in decoded["artifacts"]}
+    join = json.loads(artifacts[request["component"]["source_span_entity_join"]]["payload"])
+    intake = join["source_metadata_intake"]
+    law_paths = [row["path_in_repo"] for row in intake["request"]["files"]]
+    law_paths.extend(intake["wire_metadata_reconciliation"]["selected_paths"])
+    roots = {row["manifest_path_in_repo"]: Path(row["repository_root"])
+             for row in join["request"]["paired_bundles"]}
+    span_files = {}
+    for manifest in join["span_inventory"]["manifests"]:
+        root = roots[manifest["path_in_repo"]]
+        for row in (manifest, *manifest["manifest"]["tables"].values()):
+            path = row["path_in_repo"]
+            span_files[path] = (root / path).read_bytes()
+    assert len(span_files) == 4
+    entity_files = {entity_path: artifacts[request["component"]["entity_parquet"]]["payload"]}
+    return {"law": law_files, "span": span_files, "entity": entity_files}, {
+        "law": tuple(law_paths), "span": tuple(span_files), "entity": (entity_path,),
+    }
+
+
+@pytest.mark.parametrize("case", ["matched", "byte_cap", "file_cap", "corrupt_span", "offline"])
+def test_v4_live_hub_cli_reads_only_the_selected_files_once(
+        physical_source_use_whole_norm_control_v2, tmp_path, capsys, monkeypatch, case):
+    from collections import Counter
+
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import MappingTransport
+    from scripts.ops.legal_data import canary_uscode_hf_release as canary
+
+    control = physical_source_use_whole_norm_control_v2
+    assert control["admission"]["fixture_only"] is True
+    request = control["physical_request"]
+    request_path = tmp_path / "physical.request"
+    request_path.write_bytes(control["physical_request_raw"])
+    entity_path = "fixture/entity-index.parquet"
+    files, paths = _fixture_v4_hub_files(request, entity_path)
+    repo_roles = {(row["repository_id"], row["revision"]): row["role"] for row in request["datasets"]}
+    max_bytes = sum(len(files[role][path]) for role in paths for path in paths[role])
+    max_files = sum(len(selected) for selected in paths.values())
+    corrupt_path = None
+    if case == "corrupt_span":
+        corrupt_path = next(path for path in paths["span"] if path.endswith(".parquet"))
+        body = files["span"][corrupt_path]
+        files["span"][corrupt_path] = bytes([body[0] ^ 1]) + body[1:]
+    for role, payloads in files.items():
+        payloads["fixture/unselected.txt"] = b"outside the selected population"
+    transports = {role: MappingTransport(payloads) for role, payloads in files.items()}
+    instances, fetched = [], []
+
+    class ForcedFixtureTransport:
+        def __init__(self, *, force_download=False):
+            assert force_download is True
+            self.roles = set()
+            instances.append(self)
+
+        def fetch(self, *, repo_id, revision, relative_path, destination, token=None):
+            role = repo_roles[(repo_id, revision)]
+            self.roles.add(role)
+            fetched.append((role, relative_path, destination.parent))
+            return transports[role].fetch(repo_id=repo_id, revision=revision, relative_path=relative_path,
+                                          destination=destination, token=token)
+
+    monkeypatch.setattr(canary, "HuggingFaceHubTransport", ForcedFixtureTransport)
+    argv = ["validate-closure", "--profile", release.CLOSURE_PROFILE_V4,
+            "--request", str(request_path), "--request-sha256", control["physical_request_sha256"]]
+    if case != "offline":
+        argv += ["--live-hub-readback", "--hub-entity-path", entity_path,
+                 "--hub-max-bytes", str(max_bytes - (case == "byte_cap")),
+                 "--hub-max-files", str(max_files - (case == "file_cap"))]
+    rc, receipt = _validate_closure_with_retained_type_cli(argv, capsys)
+    if case in {"byte_cap", "file_cap", "corrupt_span"}:
+        assert rc == 1 and receipt["status"] == "error", receipt
+        assert "closure" not in receipt and "hub_readback_receipts" not in receipt
+        if corrupt_path is None:
+            assert "aggregate byte or file bound" in receipt["error"]
+            assert instances == fetched == []
+        else:
+            assert "artifact digest or size differs" in receipt["error"]
+            assert [instance.roles for instance in instances] == [{"law"}, {"span"}]
+            assert (fetched[-1][0], fetched[-1][1]) == ("span", corrupt_path)
+        return
+
+    assert rc == 0 and receipt["status"] == "success", receipt
+    closure = receipt["closure"]
+    assert closure["fixture_only"] is True
+    if case == "offline":
+        assert receipt["validation_scope"] == "selected-component-local-replay-not-release-admission"
+        assert closure["remote_readback_verified"] is False
+        assert "hub_readback_receipts" not in receipt
+        assert instances == fetched == []
+        return
+
+    assert receipt["validation_scope"] == "selected-component-live-Hub-readback"
+    assert closure["remote_readback_verified"] is closure["immutable_law_viewer_readback_verified"] is True
+    assert "immutable_remote_Hub_readback_not_established" not in closure["blockers"]
+    assert [instance.roles for instance in instances] == [{"law"}, {"span"}, {"entity"}]
+    assert len({cache for _, _, cache in fetched}) == 3
+    assert Counter((role, path) for role, path, _ in fetched) == Counter(
+        (role, path) for role, selected in paths.items() for path in selected)
+    observations = {"law": closure["immutable_law_viewer_readback"],
+                    **{role: closure["immutable_span_entity_readback"][role] for role in ("span", "entity")}}
+    saved = receipt["hub_readback_receipts"]
+    assert set(saved) == {"law", "span", "entity"}
+    for role, packet in saved.items():
+        assert set(packet) == {"receipt_raw_utf8", "sha256"}
+        text = packet["receipt_raw_utf8"]
+        body = json.loads(text)
+        assert text == json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        assert hashlib.sha256(text.encode("utf-8")).hexdigest() == packet["sha256"] == observations[role]["receipt_bytes_sha256"]
+        assert repo_roles[(body["repo_id"], body["revision"])] == role
+        if role == "law":
+            assert body["schema"] == "ipfs_datasets_py/uscode-immutable-viewer-readback@1"
+            members = body["metadata_files"] + body["parquet_members"]
+        else:
+            assert body["cache_hits"] == 0 and body["verification_state"] == "verified"
+            members = body["files"]
+        assert {item["relative_path"]: (item["size_bytes"], item["sha256"]) for item in members} == {
+            path: (len(files[role][path]), hashlib.sha256(files[role][path]).hexdigest()) for path in paths[role]}
+    assert closure["release_ready"] is closure["release_eligible"] is closure["admitted"] is closure["proof_verified"] is False
+    assert closure["release_mask"] == closure["admission_mask"] == closure["training_mask"] == closure["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize(("case", "expected_error"), [
+    ("unconfirmed", "requires its opt-in"),
+    ("incomplete", "requires its opt-in"),
+    ("wrong_profile", "requires physical V4"),
+    ("dot_path", "entity Hub path"),
+    ("zero_bound", "requires positive byte and file bounds"),
+])
+def test_v4_live_hub_cli_rejects_invalid_scope_before_request_read(tmp_path, capsys, monkeypatch, case, expected_error):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from scripts.ops.legal_data import canary_uscode_hf_release as canary
+
+    def forbidden_transport(**kwargs):
+        pytest.fail("invalid live readback selection reached the Hub transport")
+
+    monkeypatch.setattr(canary, "HuggingFaceHubTransport", forbidden_transport)
+    profile = release.CLOSURE_PROFILE_V3 if case == "wrong_profile" else release.CLOSURE_PROFILE_V4
+    path = "fixture/../entity-index.parquet" if case == "dot_path" else "fixture/entity-index.parquet"
+    argv = ["validate-closure", "--profile", profile, "--request", str(tmp_path / "unopened.request"),
+            "--request-sha256", "0" * 64, "--hub-entity-path", path,
+            "--hub-max-bytes", "0" if case == "zero_bound" else "1000000"]
+    if case != "unconfirmed":
+        argv.append("--live-hub-readback")
+    if case != "incomplete":
+        argv.extend(("--hub-max-files", "10"))
+    rc, receipt = _validate_closure_with_retained_type_cli(argv, capsys)
+    assert rc == 1 and receipt["status"] == "error", receipt
+    assert expected_error in receipt["error"], receipt
+    assert "closure" not in receipt and "hub_readback_receipts" not in receipt
+
+
 @pytest.mark.parametrize("reviewed_version", [2, 3, 4])
 def test_physical_release_refuses_reviewed_source_from_a_different_release(tmp_path, reviewed_version):
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release

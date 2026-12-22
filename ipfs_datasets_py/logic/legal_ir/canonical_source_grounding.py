@@ -73,26 +73,26 @@ def _trim(body, start, end):
     return start, end
 
 
-def _regions(body):
-    """Locate clauses only after the unchanged complete parser has succeeded."""
+def _regions(body, *, source_guard):
+    """Locate exact clause spans after the complete parser has succeeded."""
     core_start, leading = 0, None
     if body.startswith("if "):
         comma = body.index(",")
         leading = _trim(body, 3, comma)
         core_start = comma + 1
-    markers = list(re.finditer(r"\b(if|unless)\b", body[core_start:]))
-    bounds = [(match.group(), core_start + match.start(), core_start + match.end()) for match in markers]
+    markers = grammar._clause_markers(body[core_start:], source_guard=source_guard)
+    bounds = [(match.lastgroup, core_start + match.start(), core_start + match.end()) for match in markers]
     core_end = bounds[0][1] if bounds else len(body)
     core_start, core_end = _trim(body, core_start, core_end)
     if core_end > core_start and body[core_end - 1] == ",":
         core_start, core_end = _trim(body, core_start, core_end - 1)
     result = {"core": (core_start, core_end), "conditions": leading, "exceptions": None}
-    for index, (kind, _, marker_end) in enumerate(bounds):
+    for index, (facet, _, marker_end) in enumerate(bounds):
         clause_end = bounds[index + 1][1] if index + 1 < len(bounds) else len(body)
         start, end = _trim(body, marker_end, clause_end)
         if end > start and body[end - 1] == ",":
             start, end = _trim(body, start, end - 1)
-        result["conditions" if kind == "if" else "exceptions"] = (start, end)
+        result[facet] = (start, end)
     return result
 
 
@@ -144,9 +144,9 @@ def _qualifier_anchors(source, body, offsets, region, facet, atoms, *, named_cal
     return anchors
 
 
-def _anchors(source, rule, *, named_calendar_dates=False):
+def _anchors(source, rule, *, source_guard, named_calendar_dates=False):
     body, offsets = _normalize_with_offsets(source)
-    regions = _regions(body)
+    regions = _regions(body, source_guard=source_guard)
     core_start, core_end = regions["core"]
     plans = []
     for actor_start, actor_end in _prefix(body, core_start, core_end, rule.actor, "actor"):
@@ -224,7 +224,10 @@ def _construct_grounded_source(request, *, context_text, requires_context_resolu
         outcome = "proposal_unavailable"
         if result.status is OperationStatus.SUCCESS:
             _require(len(result.canonical_ir.rules) == 1, "single-rule source profile required")
-            anchors = _anchors(request.source_text, result.canonical_ir.rules[0], named_calendar_dates=named_calendar_dates)
+            anchors = _anchors(
+                request.source_text, result.canonical_ir.rules[0], source_guard=compiler._source_guard,
+                named_calendar_dates=named_calendar_dates,
+            )
             candidate = result.canonical_ir.to_dict()
             outcome = "grounded_candidate"
     profile = CALENDAR_DATE_GROUNDING_PROFILE if named_calendar_dates else PROFILE

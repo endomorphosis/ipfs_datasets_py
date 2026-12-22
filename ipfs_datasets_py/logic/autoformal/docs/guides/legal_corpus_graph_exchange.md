@@ -309,6 +309,26 @@ A completed join records `immutable_span_entity_readback` and sets
 `remote_readback_verified` for the selected law, span and entity files.
 Statutory review, proof and admission retain their own evidence requirements.
 
+To collect and bind these receipts in one command, use the V4 closure
+validator with an explicit live selection. Supply the entity Parquet path
+from the selected repository and revision. The file and byte bounds cover
+the complete selected law, span and entity descriptor population.
+
+```sh
+python -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$REQUEST" --request-sha256 "$REQUEST_SHA256" \
+  --live-hub-readback --hub-entity-path "$ENTITY_PATH_IN_REPO" \
+  --hub-max-bytes "$HUB_MAX_BYTES" --hub-max-files "$HUB_MAX_FILES"
+```
+
+This option makes fresh Hub requests during the physical readback observer.
+The validator checks the complete selection against the supplied bounds
+before the first download. When readback and the closing replay checks
+succeed, `hub_readback_receipts` contains the original serialized law, span
+and entity receipts with their SHA256s. Keep that output with the exact
+closure request to retain the evidence.
+
 For checked Native evidence of the complete source-bound component, call
 `observe_reviewed_source_bound_native_component_v1` with its original handle.
 

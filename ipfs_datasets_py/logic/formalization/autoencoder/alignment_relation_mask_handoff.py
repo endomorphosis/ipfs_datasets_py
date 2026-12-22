@@ -443,6 +443,9 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
                 citation = replace(identity, edition=None).canonical_citation
                 if splits._citation_cluster(citation, policy=citation_policy) in nontraining_citations:
                     return True
+                # Legacy manifests can retain an exact section key as well as the lossy title key.
+                if citation_policy is None and splits._usc_section_cluster(citation) in nontraining_citations:
+                    return True
     for row in nontraining:
         example = splits.LegalIRSplitExample.from_mapping(row)
         identity = example.source_span_identity

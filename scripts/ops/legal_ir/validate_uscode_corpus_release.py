@@ -2,7 +2,8 @@
 
 Run with the package installed/on a qualified PYTHONPATH, either as a module
 or a direct script. This command never adjusts sys.path, calls models, or
-publishes artifacts. Its JSON receipt establishes local integrity only.
+publishes artifacts. The V4 live Hub readback option uses the selected
+immutable revisions and files to verify the repository copy of a local replay.
 """
 from __future__ import annotations
 
@@ -84,6 +85,10 @@ def _parser():
     source_history.add_argument("--retain-source-history-archive", metavar="DEST")
     source_history.add_argument("--source-history-archive", metavar="PATH")
     closure.add_argument("--source-history-archive-sha256", metavar="SHA")
+    closure.add_argument("--live-hub-readback", action="store_true")
+    closure.add_argument("--hub-entity-path", metavar="PATH_IN_REPO")
+    closure.add_argument("--hub-max-bytes", type=int, metavar="BYTES")
+    closure.add_argument("--hub-max-files", type=int, metavar="COUNT")
     closure.add_argument("--checked-occurrences-archive", metavar="PATH")
     closure.add_argument("--checked-occurrences-archive-sha256", metavar="SHA")
     closure.add_argument("--current-review", metavar="PATH")
@@ -134,6 +139,33 @@ def _file_location(path):
 
 def _file_inode(info):
     return info.st_dev, info.st_ino
+
+
+def _live_hub_readback_for_closure(args):
+    selected = (args.hub_entity_path, args.hub_max_bytes, args.hub_max_files)
+    if not args.live_hub_readback and all(value is None for value in selected):
+        return None
+    if not args.live_hub_readback or any(value is None for value in selected):
+        raise CLIError("live Hub readback requires its opt-in, entity path and both bounds")
+    if args.profile != _WHOLE_NORM_V4_PROFILE or args.source_history_archive is not None:
+        raise CLIError("live Hub readback requires physical V4 outside retained source-history replay")
+    entity_path, max_bytes, max_files = selected
+    if not (max_bytes > 0 and max_files > 0):
+        raise CLIError("live Hub readback requires positive byte and file bounds")
+    from ipfs_datasets_py.retrieval.hf_graphrag.resolver import safe_relative_path
+
+    entity_path = safe_relative_path(entity_path, name="entity Hub path").as_posix()
+
+    originals = []
+
+    def read(plan):
+        from scripts.ops.legal_data.canary_uscode_hf_release import run_v4_hub_readback
+
+        observed = run_v4_hub_readback(plan, max_bytes=max_bytes, max_files=max_files)
+        originals.append(observed)
+        return observed
+
+    return (entity_path, read), originals
 
 
 def _read_named_file(directory_fd, name, maximum_bytes):
@@ -722,6 +754,9 @@ def main(argv=None):
                     "[--paired-cache-archive PATH --paired-cache-archive-sha256 SHA] "
                     "[--source-history-archive PATH --source-history-archive-sha256 SHA]) "
                     "[--retain-source-history-archive DEST]")
+                result["live_hub_readback_usage"] = (
+                    f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
+                    "--live-hub-readback --hub-entity-path PATH_IN_REPO --hub-max-bytes BYTES --hub-max-files COUNT")
                 result["current_review_usage"] = (
                     f"validate-closure --profile {_WHOLE_NORM_V4_PROFILE} --request PATH --request-sha256 SHA "
                     "--current-review PATH --current-review-sha256 SHA")
@@ -749,6 +784,7 @@ def main(argv=None):
                 sys.stdout.write(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n")
                 return 0
             if command == "validate-closure":
+                live_hub_selected = _live_hub_readback_for_closure(args)
                 _check_managed_kernel_replay_options(args)
                 kernel_request_bounds = _kernel_request_bounds_for_closure(args)
                 if ((args.retain_physical_request is not None or args.replay_retained_artifacts)
@@ -814,9 +850,12 @@ def main(argv=None):
                     validator = validate_uscode_release_closure_direct_v3
                 elif args.profile == _WHOLE_NORM_V4_PROFILE:
                     from ipfs_datasets_py.logic.autoformal.legal_release_coordinator_v1 import (
-                        validate_uscode_release_closure_v4,
+                        _replay_uscode_release_closure_v4, validate_uscode_release_closure_v4,
                     )
                     validator = validate_uscode_release_closure_v4
+                    if live_hub_selected is not None:
+                        validator = _replay_uscode_release_closure_v4
+                        eligibility_options["_live_hub_readback"], original_hub_receipts = live_hub_selected
                 if args.replay_retained_artifacts:
                     eligibility_options["replay_retained_artifacts"] = True
                 if args.paired_cache_archive is not None:
@@ -857,8 +896,16 @@ def main(argv=None):
                 closure = validator(raw, expected_request_sha256=args.request_sha256,
                     **eligibility_options)
                 result = _receipt(status="success", command=command,
-                    validation_scope="selected-component-local-replay-not-release-admission",
+                    validation_scope=("selected-component-live-Hub-readback" if live_hub_selected is not None
+                                      else "selected-component-local-replay-not-release-admission"),
                     closure=closure)
+                if live_hub_selected is not None:
+                    if len(original_hub_receipts) != 1:
+                        raise CLIError("exactly one set of original Hub receipts is required")
+                    result["hub_readback_receipts"] = {
+                        role: {"receipt_raw_utf8": raw.decode("utf-8"), "sha256": hashlib.sha256(raw).hexdigest()}
+                        for role, raw in zip(("law", "span", "entity"), original_hub_receipts[0], strict=True)
+                    }
                 if args.bound_component_inputs is not None:
                     result["bound_component_inputs_transport_sha256"] = args.bound_component_inputs_sha256
                 if retained_observer is not None:

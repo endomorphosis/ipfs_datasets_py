@@ -863,6 +863,133 @@ _PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS = {
 }
 
 
+@pytest.mark.parametrize("profile", ARCHIVED_CONFIG_CIDS)
+@pytest.mark.parametrize(("source", "conditions", "exceptions"), (
+    ("The clerk must file notice except if emergency.", (), ("emergency",)),
+    ("The clerk must file notice, except if emergency.", (), ("emergency",)),
+    ("The clerk must file notice if public interest except if emergency or legal hold.",
+     ("public_interest",), ("emergency", "legal_hold")),
+    ("If public interest, the clerk must file notice except if emergency.",
+     ("public_interest",), ("emergency",)),
+))
+def test_explicit_except_if_preserves_the_typed_exception(profile, source, conditions, exceptions, vocabulary):
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    result = compiler.compile(CompilerRequest(source, "except-if-source", vocabulary))
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert (rule.modality, rule.action, rule.object) == ("O", "file", "notice")
+    assert (rule.conditions, rule.exceptions) == (conditions, exceptions)
+    assert result.provenance["complete_source_consumption"] is True
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, "except-if-reverse")
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    assert " unless " in rendered.text
+    replay = compiler.compile(CompilerRequest(rendered.text, "except-if-replay", vocabulary))
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == result.canonical_ir
+
+
+@pytest.mark.parametrize(("source", "action", "object_atom"), (
+    ("The clerk must file notice except if emergency.", "file", "notice_except"),
+    ("The clerk must file notice except if emergency.", "file_notice_except", ""),
+    ("The clerk must file notice except.", "file", "notice_except"),
+    ("The clerk must file notice except unless emergency.", "file", "notice_except"),
+    ("The clerk must file notice except if.", "file", "notice"),
+    ("The clerk must file notice except if emergency and legal hold.", "file", "notice"),
+))
+def test_explicit_except_if_refuses_unresolved_or_opaque_exception_heads(source, action, object_atom):
+    objects = (object_atom,) if object_atom else ()
+    vocabulary = CanonicalAtomVocabulary(("clerk",), (action,), objects, ("emergency", "legal_hold"))
+    result = compile_text(source, vocabulary)
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.source_map == ()
+    assert result.provenance["complete_source_consumption"] is False
+
+
+def test_exception_connector_is_not_an_optional_object():
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file_notice",), ("except",), ("emergency",))
+    result = compile_text("The clerk must file notice except if emergency.", vocabulary)
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert (rule.action, rule.object, rule.conditions, rule.exceptions) == (
+        "file_notice", "", (), ("emergency",),
+    )
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(result.canonical_ir, "except-if-empty-object")
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    replay = compile_text(rendered.text, vocabulary)
+    assert replay.status is OperationStatus.SUCCESS
+    assert replay.canonical_ir == result.canonical_ir
+
+
+@pytest.mark.parametrize("named_calendar_dates", (False, True))
+def test_grounded_except_if_preserves_the_exact_exception_span(named_calendar_dates, vocabulary):
+    from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as grounding
+
+    constructor = (grounding.construct_named_calendar_grounded_source if named_calendar_dates
+                   else grounding.construct_grounded_source)
+    source = "If public interest, the clerk must file notice, except  IF Emergency."
+    record = constructor(CompilerRequest(source, "except-if-source-anchors", vocabulary))
+    assert record["outcome"] == "grounded_candidate"
+    rule, = record["canonical_ir"]["rules"]
+    assert (rule["conditions"], rule["exceptions"]) == (["public_interest"], ["emergency"])
+    anchor, = [item for item in record["anchors"] if item["facet"] == "exceptions"]
+    assert anchor["field_path"] == "/rules/0/exceptions/0"
+    assert anchor["source_text"] == source[anchor["start"]:anchor["end"]] == "Emergency"
+    assert grounding.validate_grounded_source(record) == record
+
+
+def test_quoted_except_if_in_the_action_remains_literal():
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRoundTripIR, CanonicalRule
+
+    rule = CanonicalRule("O", "clerk", 'archive "Except if Emergency"', "")
+    rendered = SourceWithheldCanonicalDecompiler().decompile(
+        DecompilerRequest(CanonicalRoundTripIR((rule,)), "literal-exception-marker")
+    )
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == 'Clerk must archive "Except if Emergency".'
+
+
+_PREVIOUS_NEGATED_SUBJECT_GUARD_CONFIG_CIDS = {
+    subject.PROFILE: "baguqeera5gfjoqo5jgqwkdiiuwboankxeknf6zmahh4jtq7dbnao2auufywq",
+    subject.EXPLICIT_PARAPHRASE_PROFILE: "baguqeerax4cnf5evaugmw7qgo3l5wos4dkw3auc7cd4iwzf5hxben3djzkeq",
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE: "baguqeerajjtssanr5gem2b6nqdflacsgdnzm6274xhn5ceume2bgxvswvxxq",
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE: "baguqeerarnggonma5j2hex2gkduwmanv7e7wtb7lyrsubmkvbjqji7rdls5q",
+}
+
+
+@pytest.mark.parametrize("profile", _PREVIOUS_NEGATED_SUBJECT_GUARD_CONFIG_CIDS)
+def test_archived_except_if_configuration_keeps_its_original_parse(profile):
+    configuration_cid = _PREVIOUS_NEGATED_SUBJECT_GUARD_CONFIG_CIDS[profile]
+    compiler = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=configuration_cid,
+    )
+    request = CompilerRequest(
+        "The clerk must file notice except if emergency.", "retained-v4-exception-head",
+        CanonicalAtomVocabulary(("clerk",), ("file",), ("notice_except",), ("emergency",)),
+    )
+    result = compiler.compile(request)
+    assert result.status is OperationStatus.SUCCESS
+    rule, = result.canonical_ir.rules
+    assert (rule.conditions, rule.exceptions, rule.object) == (("emergency",), (), "notice_except")
+    assert result.provenance["compiler_config_cid"] == configuration_cid
+
+    if profile == subject.PROFILE:
+        from ipfs_datasets_py.logic.legal_ir import canonical_source_grounding as grounding
+
+        archived = grounding._construct_grounded_source(
+            request, context_text="", requires_context_resolution=False,
+            named_calendar_dates=False, compiler=compiler,
+        )
+        content_pin = "1ad52a3a6fe514148bd34df931802ad089b870958e49d1f92fdf5b7d51b07656"
+        assert archived["content_sha256"] == content_pin
+        with pytest.raises(ValueError, match="independent archived grounding commitment required"):
+            grounding.validate_grounded_source(archived)
+        assert grounding.validate_grounded_source(archived, expected_content_sha256=content_pin) == archived
+
+
 @pytest.mark.parametrize("profile", _PREVIOUS_PASSIVE_GUARD_CONFIG_CIDS)
 @pytest.mark.parametrize(("action", "object_atom"), [
     ("file", "notice_except_in_emergencies"),

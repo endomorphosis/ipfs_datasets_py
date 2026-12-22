@@ -1,5 +1,38 @@
 # Current handoff
 
+### Preserve explicit exceptions, governing citations and live readback
+
+The controlled compiler and grounder now treat `except if` as one
+exception connector. The source anchor covers the exact exception body,
+and the source-withheld renderer can emit an equivalent `unless` rule.
+Dangling heads and opaque text that cannot supply a complete typed exception
+are refused. The current configuration is v5. Exact archived v4 pins keep
+their original replay semantics. The standalone decoder preflight still
+classifies `or` after `except if` as a condition disjunction. An authored
+control verifies that the current parser accepts the exact exception list
+and the older preflight stops before grounding it.
+
+The masked alignment handoff now checks the exact protected USC section
+key in retained legacy splits, including governing definitions outside
+the two vector inputs. It continues to apply the legacy title-only
+protection and the current grouped citation policy.
+
+The [V4 closure command](guides/legal_corpus_graph_exchange.md#check-viewer-and-native-observations-separately)
+can collect the law, span and entity files at pinned Hub revisions and
+record the original receipts in the closing result. Supply the exact
+entity path plus aggregate descriptor file and byte bounds. The local CLI
+qualification uses authored bytes through the resolver's transport seam.
+A live release needs a real independently pinned repository tuple and
+actual original readbacks. The Title 10 interpretation review is pending.
+
+Local qualification recorded 2,412 explicit-qualifier, parser and
+round-trip cases, 121 relation-handoff cases, and 49 closure CLI and
+compatibility cases. The healthy baselines reproduced 23 exception
+failures, three exact legacy section failures and nine missing CLI
+failures. The updated worker source was included in the final closure
+compatibility rerun. The qualification digest is
+`0c02a7058ee0cea1f9c46f42f67cac3768a683c8fd4f84346df9634c13f42602`.
+
 ### LIR-20 and LIR-22 · Saved prefill and CUDA prefix state
 
 The saved Llama comparison on three authored cases per layout records four of

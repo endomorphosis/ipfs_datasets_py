@@ -38,6 +38,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     analyze_canonical_source,
     has_unrepresented_condition_direction,
     modal_predicate_blockers,
+    punctuated_exception_head_spans,
     separate_scope_provisos,
     unresolved_duration_spans,
 )
@@ -50,10 +51,13 @@ CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE = "explicit-qualifier-named-calendar-sour
 MAX_SOURCE_CHARS = 16_384
 MAX_VOCABULARY_ATOMS = 256
 MAX_PARSE_ATTEMPTS = 4096
-_CURRENT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-and-negated-subject-pattern/v4"
+_CURRENT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-negated-subject-and-except-if/v5"
+_NEGATED_SUBJECT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-and-negated-subject-pattern/v4"
 _OPAQUE_EXCEPTION_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-and-opaque-exception-pattern/v3"
 _PASSIVE_ROLE_SOURCE_GUARD = "source-only-attributed-pronoun-and-passive-role-pattern/v2"
 _ARCHIVED_SOURCE_GUARD = "source-only-attributed-pronoun-pattern/v1"
+_CLAUSE_MARKERS = re.compile(r"\b(?:(?P<exceptions>except if|unless)|(?P<conditions>if))\b")
+_ARCHIVED_CLAUSE_MARKERS = re.compile(r"\b(?:(?P<exceptions>unless)|(?P<conditions>if))\b")
 _ATOM = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*\Z")
 _RESERVED = frozenset({"and", "or", "if", "unless", "must", "shall", "may", "not", "no", "never", "absent",
                        "he", "she", "they", "it", "we", "you", "i", "that", "who", "every", "each", "exactly"})
@@ -97,6 +101,8 @@ def _explicit_qualifier_configuration(profile, source_guard):
             "max_parse_attempts": MAX_PARSE_ATTEMPTS, "partial_projection": False,
             "fallback_allowed": False, "model_calls": 0, "native_proof": False,
             "benchmark_admitted": False, "default_compiler_replaced": False}
+    if source_guard == _CURRENT_SOURCE_GUARD:
+        configuration["exception_connectors"] = ["unless", "except if"]
     if profile in (CALENDAR_DATE_QUALIFIER_PROFILE, CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE):
         configuration["named_calendar_temporal_grammar"] = NAMED_CALENDAR_TEMPORAL_GRAMMAR
     if profile == CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE:
@@ -110,7 +116,8 @@ _CONFIG_CIDS = {
 }
 _ARCHIVED_CONFIG_CIDS = {
     profile: {guard: cid_for_dag_json(_explicit_qualifier_configuration(profile, guard))
-              for guard in (_ARCHIVED_SOURCE_GUARD, _PASSIVE_ROLE_SOURCE_GUARD, _OPAQUE_EXCEPTION_SOURCE_GUARD)}
+              for guard in (_ARCHIVED_SOURCE_GUARD, _PASSIVE_ROLE_SOURCE_GUARD,
+                            _OPAQUE_EXCEPTION_SOURCE_GUARD, _NEGATED_SUBJECT_SOURCE_GUARD)}
     for profile in _MODAL_SURFACES
 }
 EXPLICIT_QUALIFIER_CONFIG_CID = _CONFIG_CIDS[PROFILE]
@@ -212,7 +219,12 @@ def _qualifiers(text, facet, table, *, calendar_dates=False):
     return tuple(sorted(values))
 
 
-def _split_clauses(text, *, source_commas=False):
+def _clause_markers(text, *, source_guard):
+    pattern = _CLAUSE_MARKERS if source_guard == _CURRENT_SOURCE_GUARD else _ARCHIVED_CLAUSE_MARKERS
+    return pattern.finditer(text)
+
+
+def _split_clauses(text, *, source_guard, source_commas=False):
     leading = ""
     core_start = 0
     if text.startswith("if "):
@@ -225,12 +237,15 @@ def _split_clauses(text, *, source_commas=False):
         text = remainder.strip()
     # Preserve any date comma for exact consumption by the v4 temporal table.
     text = text.replace(", unless ", " unless ")
+    if source_guard == _CURRENT_SOURCE_GUARD:
+        text = text.replace(", except if ", " except if ")
     if not source_commas and ("," in text or "," in leading):
         raise _ParseError("explicit_qualifier.unsupported_punctuation", "Only declared clause-separating commas are supported.")
-    markers = list(re.finditer(r"\b(if|unless)\b", text))
-    if len(markers) > 2 or [match.group() for match in markers] not in ([], ["if"], ["unless"], ["if", "unless"]):
+    markers = list(_clause_markers(text, source_guard=source_guard))
+    facets = [match.lastgroup for match in markers]
+    if facets not in ([], ["conditions"], ["exceptions"], ["conditions", "exceptions"]):
         raise _ParseError("explicit_qualifier.unsupported_clause_order", "Only one condition and one final exception clause are supported.")
-    if leading and any(match.group() == "if" for match in markers):
+    if leading and "conditions" in facets:
         raise _ParseError("explicit_qualifier.duplicate_condition_clause", "Leading and suffix conditions cannot both occur.")
     core = text[:markers[0].start()].strip() if markers else text
     conditions, exceptions = leading, ""
@@ -239,7 +254,7 @@ def _split_clauses(text, *, source_commas=False):
         clause = text[marker.end():end].strip()
         if not clause:
             raise _ParseError("explicit_qualifier.empty_clause", "An explicit qualifier clause cannot be empty.")
-        if marker.group() == "if":
+        if marker.lastgroup == "conditions":
             conditions = clause
         else:
             exceptions = clause
@@ -278,7 +293,9 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
         raise _ParseError("explicit_qualifier.unrepresented_override",
                           "The flat canonical rule cannot preserve this override clause.")
     tables = _tables(vocabulary, calendar_dates=calendar_dates, source_commas=source_commas)
-    core, condition_text, exception_text, core_start = _split_clauses(body, source_commas=source_commas)
+    core, condition_text, exception_text, core_start = _split_clauses(
+        body, source_guard=source_guard, source_commas=source_commas,
+    )
     conditions = _qualifiers(condition_text, "conditions", tables["conditions"])
     exceptions = _qualifiers(exception_text, "exceptions", tables["exceptions"], calendar_dates=calendar_dates)
     rules, attempts, last_error = {}, 0, None
@@ -314,19 +331,19 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
     action_surface = predicate.removesuffix(temporal_text).rstrip()
     # The selected core spans include any exception split across action and
     # object atoms. A leading exception verb can itself be the declared act.
-    if source_guard in (_CURRENT_SOURCE_GUARD, _OPAQUE_EXCEPTION_SOURCE_GUARD):
+    if source_guard in (_CURRENT_SOURCE_GUARD, _NEGATED_SUBJECT_SOURCE_GUARD, _OPAQUE_EXCEPTION_SOURCE_GUARD):
         subject_surface = body[core_start:modal_span[0]].rstrip()
-        if source_guard == _CURRENT_SOURCE_GUARD and _has_leading_negated_subject(subject_surface):
+        if (source_guard in (_CURRENT_SOURCE_GUARD, _NEGATED_SUBJECT_SOURCE_GUARD)
+                and _has_leading_negated_subject(subject_surface)):
             raise _ParseError(
                 "explicit_qualifier.unrepresented_negated_subject",
                 "The flat canonical rule cannot preserve a negated actor scope.",
             )
         for facet, text in (("subject", subject_surface), ("predicate", action_surface)):
-            if any(
-                clause["clause_span"][0] > 0
-                and clause["clause_type"] in {"except", "excluding", "other_than", "with_exception_of"}
-                for clause in extract_exception_details(text)
-            ):
+            if ((source_guard == _CURRENT_SOURCE_GUARD and punctuated_exception_head_spans(text))
+                    or any(clause["clause_span"][0] > 0
+                           and clause["clause_type"] in {"except", "excluding", "other_than", "with_exception_of"}
+                           for clause in extract_exception_details(text))):
                 raise _ParseError(f"explicit_qualifier.unrepresented_{facet}_exception",
                                   f"The flat rule cannot represent an exception inside the {facet}.")
     if extract_action_recipient(action_surface):
@@ -365,7 +382,10 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
     # Match the source-withheld clause guard within the exact surfaces selected
     # by this grammar. An atom match cannot absorb another qualifier's clause.
     if (extract_exception_details(condition_text) or extract_exception_details(temporal_text)
-            or extract_condition_details(exception_text)):
+            or extract_condition_details(exception_text)
+            or (source_guard == _CURRENT_SOURCE_GUARD and any(
+                punctuated_exception_head_spans(text) for text in (condition_text, exception_text, temporal_text)
+            ))):
         raise _ParseError("explicit_qualifier.cross_facet_clause",
                           "A condition or exception inside a different qualifier cannot be preserved by the flat rule.")
     return rule, temporal_text

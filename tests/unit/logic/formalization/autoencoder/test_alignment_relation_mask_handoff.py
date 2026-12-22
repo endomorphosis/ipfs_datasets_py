@@ -1360,19 +1360,23 @@ def reviewed_pair_with_governing_citation(request):
     return version, case
 
 
-@pytest.mark.parametrize(("citation", "partition", "blocked", "archived_unicode"), [
-    ("99 U.S.C. § 10001(b)", "holdout", True, False),
-    ("99 U.S.C. § 10001(b)", "train", False, False),
-    ("99 U.S.C. § 10002(b)", "holdout", False, False),
-    pytest.param("99 U.S.C. § 10001(b) ([2024])", "holdout", True, False, id="edition-qualified-holdout"),
-    pytest.param("99 U.S.C. § 10001(b) ([2024])", "train", False, False, id="edition-qualified-train"),
-    pytest.param("99 U.S.C. § 10002(b) ([2024])", "holdout", False, False, id="edition-qualified-distinct-section"),
-    pytest.param("99 U.S.C. § 10001(b) ([2024])", "holdout", True, True, id="archived-unicode-holdout"),
-    pytest.param("99 U.S.C. § 10001(b) ([2024])", "train", False, True, id="archived-unicode-train"),
-    pytest.param("99 U.S.C. § 10002(b) ([2024])", "holdout", False, True, id="archived-unicode-distinct-section"),
+@pytest.mark.parametrize(("citation", "partition", "blocked", "citation_profile"), [
+    ("99 U.S.C. § 10001(b)", "holdout", True, "section"),
+    ("99 U.S.C. § 10001(b)", "train", False, "section"),
+    ("99 U.S.C. § 10002(b)", "holdout", False, "section"),
+    pytest.param("99 U.S.C. § 10001(b) ([2024])", "holdout", True, "section", id="edition-qualified-holdout"),
+    pytest.param("99 U.S.C. § 10001(b) ([2024])", "train", False, "section", id="edition-qualified-train"),
+    pytest.param("99 U.S.C. § 10002(b) ([2024])", "holdout", False, "section", id="edition-qualified-distinct-section"),
+    pytest.param("99 U.S.C. § 10001(b) ([2024])", "holdout", True, "archived-unicode", id="archived-unicode-holdout"),
+    pytest.param("99 U.S.C. § 10001(b) ([2024])", "train", False, "archived-unicode", id="archived-unicode-train"),
+    pytest.param("99 U.S.C. § 10002(b) ([2024])", "holdout", False, "archived-unicode", id="archived-unicode-distinct-section"),
+    pytest.param("99 USC 10001", "holdout", True, "legacy", id="legacy-exact-holdout"),
+    pytest.param("99 U.S.C. § 10001(b)", "holdout", True, "legacy", id="legacy-title-holdout"),
+    pytest.param("99 USC 10002", "holdout", False, "legacy", id="legacy-distinct-section"),
+    pytest.param("99 USC 10001", "train", False, "legacy", id="legacy-exact-train"),
 ])
 def test_reviewed_pair_respects_governing_citation_group(reviewed_pair_with_governing_citation,
-                                                         citation, partition, blocked, archived_unicode):
+                                                         citation, partition, blocked, citation_profile):
     from dataclasses import replace
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
 
@@ -1388,8 +1392,11 @@ def test_reviewed_pair_respects_governing_citation_group(reviewed_pair_with_gove
         assert definition["unit_id"] not in endpoint_unit_ids
         assert definition["source_version"]["provision_id"] == "usc:us:99:10001;subsection=a"
     manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
-    policy = (splits.UNICODE_CITATION_GROUPING_POLICY if archived_unicode
-              else splits.US_CODE_SECTION_CITATION_GROUPING_POLICY)
+    policy = {
+        "section": splits.US_CODE_SECTION_CITATION_GROUPING_POLICY,
+        "archived-unicode": splits.UNICODE_CITATION_GROUPING_POLICY,
+        "legacy": None,
+    }[citation_profile]
     alternate = splits.LegalIRSplitExample.from_sample({
         "sample_id": "fixture:source-of-another-edition",
         "source_text": "Fictional alternate edition describing a register of inland fishing vessels.",
@@ -1397,13 +1404,17 @@ def test_reviewed_pair_respects_governing_citation_group(reviewed_pair_with_gove
         "lineage_group_id": "fixture:alternate-edition-lineage",
     }, citation_grouping_policy=policy)
     assert alternate.citation_clusters == (splits._citation_cluster(citation, policy=policy),)
-    if archived_unicode:
+    if citation_profile == "archived-unicode":
         alternate = replace(alternate, citation_clusters=("text:" + citation,))
     assert all(alternate.content_hash != splits._content_hash(unit["source_text"])
                for entry in admitted for unit in entry["report"]["units"])
+    metadata = dict(manifest.metadata)
+    if policy is None:
+        metadata.pop("citation_grouping_policy", None)
+    else:
+        metadata["citation_grouping_policy"] = policy
     manifest = replace(manifest, examples=(*manifest.examples, alternate),
-        assignments={**manifest.assignments, alternate.sample_id: partition},
-        metadata={**manifest.metadata, "citation_grouping_policy": policy})
+        assignments={**manifest.assignments, alternate.sample_id: partition}, metadata=metadata)
     assert manifest.guard_result().passed  # No numerical-lane sample carries the governing citation.
     split = manifest.to_dict()
     split_pin = subject._digest(split)
