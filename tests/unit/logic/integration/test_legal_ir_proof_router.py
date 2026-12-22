@@ -253,18 +253,33 @@ def test_returned_hammer_evidence_requires_attached_reconstruction_verdict(wrapp
         assert not result.trust_satisfied
 
 
-def test_native_route_preserves_bare_callback_outcome():
-    router = LegalIRProofRouter(
-        HammerPipeline(backends=[_proved_backend()]),
-        policy=ProofRoutingPolicy(
-            required_trust="kernel", enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
-        ),
-        route_runners={"native_lean_reconstruction": lambda request: True},
-    )
+@pytest.mark.parametrize(
+    "callback_result",
+    [True, {"status": "proved", "trust_level": "kernel"},
+     ProofRouteOutcome(ProofRouteStatus.PROVED, ProofTrustLevel.KERNEL)],
+    ids=["bool", "mapping", "outcome"],
+)
+def test_native_callback_claim_needs_an_attached_verifier_result(callback_result):
     obligation = _obligation()
-    result = router.route(obligation, _goal(obligation), _premises())
-    assert result.trust_satisfied
-    assert result.hammer_result.reconstruction is None
+    report = run_legal_ir_hammer(
+        {},
+        config=LegalIRHammerConfig(
+            required_trust_level="kernel",
+            enabled_proof_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        backends=[_proved_backend()],
+        obligations=[obligation],
+        premises=_premises(),
+        route_runners={"native_lean_reconstruction": lambda request: callback_result},
+    )
+
+    result, = report.route_results
+    attempt = next(item for item in result.attempts if item.route == "native_lean_reconstruction")
+    assert attempt.status is ProofRouteStatus.UNKNOWN
+    assert attempt.reason == "native_reconstruction_verdict_missing"
+    assert result.trust_level is ProofTrustLevel.BACKEND
+    assert not result.trust_satisfied
+    assert report.proved_count == 1 and report.trusted_count == 0
 
 
 def test_staged_lean_reconstruction_without_bound_verifier_is_advisory(monkeypatch) -> None:
@@ -447,8 +462,20 @@ def test_dcec_compiler_event_arguments_are_sorted_ground_terms() -> None:
     assert formula.get_free_variables() == set()
 
 
+@pytest.mark.parametrize(
+    "bindings, expected",
+    [
+        ([{"?Proof": "yes"}], ProofRouteStatus.PROVED),
+        ([{"?Proof": "yes"}, {"?Proof": "yes"}], ProofRouteStatus.PROVED),
+        ([], ProofRouteStatus.UNKNOWN),
+        ([{"?Other": "yes"}], ProofRouteStatus.UNKNOWN),
+        ([{"?Proof": "no"}], ProofRouteStatus.UNKNOWN),
+        ([{"?Proof": "yes"}, {"?Other": "yes"}], ProofRouteStatus.UNKNOWN),
+    ],
+    ids=["yes", "duplicate-yes", "no-answer", "other-variable", "wrong-value", "mixed-answers"],
+)
 def test_drafted_flogic_candidate_delegates_to_ergoai(
-    monkeypatch,
+    monkeypatch, bindings, expected,
 ) -> None:
     from ipfs_datasets_py.logic.flogic import ergoai_wrapper
 
@@ -469,7 +496,7 @@ def test_drafted_flogic_candidate_delegates_to_ergoai(
             assert timeout_seconds > 0.0
             return SimpleNamespace(
                 status=SimpleNamespace(value="success"),
-                bindings=[{"?Proof": "yes"}],
+                bindings=bindings,
                 error_message="",
             )
 
@@ -502,9 +529,9 @@ def test_drafted_flogic_candidate_delegates_to_ergoai(
 
     native = next(item for item in result.attempts if item.route == "native_flogic")
     tdfol = next(item for item in result.attempts if item.route == "native_tdfol")
-    assert result.trust_satisfied
+    assert result.trust_satisfied is (expected == ProofRouteStatus.PROVED)
     assert tdfol.skip_reason == "logic_family_not_supported_by_tdfol"
-    assert native.status == ProofRouteStatus.PROVED
+    assert native.status == expected
     assert native.metadata["lowering"] == "typed_atoms_to_ergoai"
     assert ("rule", "frame_role(filing,actor,agency).") in calls
     assert (
@@ -512,6 +539,33 @@ def test_drafted_flogic_candidate_delegates_to_ergoai(
         "legal_ir_candidate_proved(yes) :- frame_role(filing,actor,agency).",
     ) in calls
     assert ("query", "legal_ir_candidate_proved(?Proof)") in calls
+
+
+@pytest.mark.parametrize(
+    "drafted, expected_status",
+    [(True, ProofRouteStatus.UNSUPPORTED_TRANSLATION), (False, ProofRouteStatus.PROVED)],
+    ids=["draft-requires-compiler-facts", "legacy-native-result"],
+)
+def test_flogic_prefilled_result_does_not_prove_drafted_candidate(drafted, expected_status) -> None:
+    status_from_adapter = {"status": "proved"}
+    obligation = LegalIRProofObligation(
+        obligation_id="flogic-candidate-2",
+        statement="frame_role(frame:filing, role:actor, value:agency)",
+        kind="drafted_logic_candidate" if drafted else "native_logic_check",
+        legal_ir_view="modal.frame_logic",
+        logic_family="frame_logic",
+        metadata={"drafted_candidate_goal": drafted, "native_flogic_result": status_from_adapter},
+    )
+    result = LegalIRProofRouter(
+        HammerPipeline(backends=[]),
+        policy=ProofRoutingPolicy(required_trust="native", enabled_routes=("native_flogic",)),
+    ).route(obligation, _goal(obligation), [])
+
+    native = next(item for item in result.attempts if item.route == "native_flogic")
+    assert native.status == expected_status
+    assert result.trust_satisfied is (not drafted)
+    if drafted:
+        assert native.reason == "native_flogic_compiler_facts_not_available"
 
 
 def test_canonical_graph_check_matches_the_source_graph_payload() -> None:
@@ -1074,7 +1128,8 @@ def test_portfolio_cannot_relabel_a_proof_during_reconstruction(change):
         route_runners={"smt_atp_portfolio": portfolio, "native_lean_reconstruction": reconstruct},
     )
     if change == "none":
-        assert router.route(obligation, goal, _premises()).trust_satisfied
+        result = router.route(obligation, goal, _premises())
+        assert result.trust_level is ProofTrustLevel.BACKEND
     else:
         with pytest.raises(ValueError, match="returned proof does not match"):
             router.route(obligation, goal, _premises())
@@ -1130,7 +1185,8 @@ def test_router_preserves_the_selected_proof_premise_population(change):
         route_runners={"smt_atp_portfolio": portfolio, "native_lean_reconstruction": reconstruct},
     )
     if change in {"none", "reweighted"}:
-        assert router.route(obligation, _goal(obligation), [premise, unused]).trust_satisfied
+        result = router.route(obligation, _goal(obligation), [premise, unused])
+        assert result.trust_level is ProofTrustLevel.BACKEND
     else:
         with pytest.raises(ValueError, match="proof.*premise"):
             router.route(obligation, _goal(obligation), [premise, unused])

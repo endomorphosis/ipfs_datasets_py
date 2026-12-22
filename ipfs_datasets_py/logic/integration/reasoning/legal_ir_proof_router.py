@@ -543,7 +543,15 @@ class LegalIRProofRouter:
                 check_result(portfolio_result)
             if outcome.hammer_result is not None:
                 check_result(outcome.hammer_result)
-                if outcome.status == ProofRouteStatus.PROVED and outcome.trust_level == ProofTrustLevel.KERNEL:
+            if outcome.status == ProofRouteStatus.PROVED and outcome.trust_level == ProofTrustLevel.KERNEL:
+                if outcome.hammer_result is None:
+                    outcome = replace(
+                        outcome,
+                        status=ProofRouteStatus.UNKNOWN,
+                        trust_level=ProofTrustLevel.NONE,
+                        reason="native_reconstruction_verdict_missing",
+                    )
+                else:
                     _require_kernel_verdict(outcome.hammer_result)
             route_finished = self._clock()
             elapsed = max(0.0, route_finished - route_started)
@@ -853,21 +861,22 @@ class LegalIRProofRouter:
         return normalized
 
     def _native_flogic(self, request: ProofRouteRequest) -> ProofRouteOutcome:
-        raw = request.obligation.metadata.get("native_flogic_result")
-        if callable(raw):
-            raw = raw(request)
-        if raw is not None:
-            normalized = self._normalize_outcome(raw, request.route)
-            if (
-                normalized.status == ProofRouteStatus.PROVED
-                and normalized.trust_level == ProofTrustLevel.NONE
-            ):
-                normalized = replace(
-                    normalized,
-                    trust_level=ProofTrustLevel.NATIVE,
-                )
-            return normalized
+        # Drafts must be lowered from the selected goal and compiler facts.
         if not request.obligation.metadata.get("drafted_candidate_goal"):
+            raw = request.obligation.metadata.get("native_flogic_result")
+            if callable(raw):
+                raw = raw(request)
+            if raw is not None:
+                normalized = self._normalize_outcome(raw, request.route)
+                if (
+                    normalized.status == ProofRouteStatus.PROVED
+                    and normalized.trust_level == ProofTrustLevel.NONE
+                ):
+                    normalized = replace(
+                        normalized,
+                        trust_level=ProofTrustLevel.NATIVE,
+                    )
+                return normalized
             return ProofRouteOutcome(
                 ProofRouteStatus.UNSUPPORTED_TRANSLATION,
                 reason="native_flogic_formula_not_available",
@@ -923,7 +932,13 @@ class LegalIRProofRouter:
             "compiler_fact_count": len(premise_atoms),
             "lowering": "typed_atoms_to_ergoai",
         }
-        if status == "success" and bool(getattr(query, "bindings", ())):
+        bindings = getattr(query, "bindings", ())
+        if (
+            status == "success"
+            and isinstance(bindings, (list, tuple))
+            and bindings
+            and all(binding == {"?Proof": "yes"} for binding in bindings)
+        ):
             return ProofRouteOutcome(
                 ProofRouteStatus.PROVED,
                 ProofTrustLevel.NATIVE,

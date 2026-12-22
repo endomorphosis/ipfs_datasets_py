@@ -1,5 +1,19 @@
 # Current handoff
 
+### 2026-12-22 Drafted proof answers and kernel verdicts
+
+The drafted F-Logic route lowers the selected obligation against the
+compiler's facts. A successful adapter response must return the affirmative
+binding for its exact query. A prefilled result, an unrelated variable, an
+unexpected value, or mixed answers cannot establish the drafted obligation.
+The local suite exercised the router with controlled ErgoAI responses and
+ran the in-process TD-FOL proof against its pinned prover modules.
+
+A kernel-trust result also requires the attached positive verifier verdict
+for the selected proof. A custom reconstruction callback that returns only
+a Boolean or a status produces an unknown reconstruction attempt. A separate
+backend proof keeps its own trust level.
+
 ## Preserve both event-relative deadlines and their selector
 
 The deontic reader retains an explicit two-deadline “whichever is earlier”
