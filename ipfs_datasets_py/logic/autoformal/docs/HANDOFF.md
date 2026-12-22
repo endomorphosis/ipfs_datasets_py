@@ -1,5 +1,33 @@
 # Current handoff
 
+## Numbered checked corpus reaches both consumer handoffs
+
+The fictional §101, §7213, and §7214 fixture reopens its original signed
+review and checked Lean archive after moving its law, entity, and
+paired-cache data out of the original paths. Its existing training and
+held-out handoffs each attach the same three exact physical rows and the
+conditional declarations for each unit. These are separate fixture
+selections, with zero training and evaluation-gold masks.
+
+A second archive exchanges the two operative corpus entry IDs while
+keeping their signed occurrences, reviewed units, compiler packet, and
+independent archive checksum intact. The training handoff refuses the
+exchange against the independently replayed physical crosswalk. The
+held-out evaluator sees only the fixture source text and permitted context.
+Its authored producer output exercises the readback without running a
+model or changing weights.
+
+The numbered CI lane retains the two handoff receipts and a typed envelope
+with the exact physical request, review selection, bound component, and
+paired tables. The collector checks their JUnit byte pins, graph and
+archive links, and fixture permissions. The existing 48 MiB cap covers the
+complete staged bundle. The installed Lean check still covers ten modules
+and thirty conditional obligations.
+
+The retained inputs support replay after the physical data paths disappear.
+Deployment outside the original package checkout still requires the portable
+producer-pin profile. Real Title 10 review and corpus admission remain pending.
+
 ### Score equivalent benchmark citation offsets consistently
 
 The external benchmark now resolves both citation ranges with the split

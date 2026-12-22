@@ -13335,7 +13335,7 @@ def numbered_fictional_dual_use_packet(tmp_path_factory):
     root = tmp_path_factory.mktemp("numbered-fictional-dual-use")
     authored = fixture.mixed_base.__wrapped__(owner, root)
     seed = fixture._numbered_fictional_governing_source_case(authored, owner)
-    return _source_bound_physical_context_packet(root, source_history_case=seed)
+    return _source_bound_physical_context_packet(root, source_history_case=seed, capture_archive=True)
 
 
 def test_numbered_fictional_dual_use_joins_exact_physical_rows_and_governing_context(numbered_fictional_dual_use_packet):

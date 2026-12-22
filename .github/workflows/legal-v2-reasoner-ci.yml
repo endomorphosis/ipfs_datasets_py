@@ -1618,10 +1618,75 @@ jobs:
                         or len(archive["packet_files"]) != len(packet)
                         or dict(archive["packet_files"]) != packet):
                     raise ValueError("archive differs from the selected occurrences or compiler packet")
-                _read_retained_checked_corpus_occurrences(archive)
-                return raw
+                _, review, _, _, _ = _read_retained_checked_corpus_occurrences(archive)
+                return raw, review["caller_observation_sha256"]
             except (KeyError, OSError, TypeError, ValueError) as error:
                 raise SystemExit(f"cannot retain the checked corpus archive: {error}") from error
+
+        def read_checked_consumer_evidence(case, directory, packet, occurrences, archive, review_sha256):
+            from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts
+            from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+            from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+            corpus = json.loads(occurrences)
+            archive_sha256 = hashlib.sha256(archive).hexdigest()
+            remaining = (release.MAX_CLOSURE_NATIVE_PACKET_BYTES_V3 - sum(map(len, packet.values()))
+                         - len(occurrences) - len(archive))
+            files, binding_sha256s = {}, set()
+            for label, operation in (("training", "training"), ("heldout", "evaluation")):
+                name = f"checked-{label}-handoff.json"
+                pins = case.findall(f"./properties/property[@name='physical_{label}_handoff_sha256']")
+                try:
+                    if len(pins) != 1:
+                        raise ValueError("exactly one selected handoff byte pin required")
+                    raw = read_selected_file(directory.parent / name, remaining)
+                    receipt = contracts.load_record_bytes(raw, expected_sha256=pins[0].get("value"))
+                    retained = receipt["retained_checked_corpus_occurrences"]
+                    if (receipt["schema"] != f"legal-reviewed-corpus-{operation}-handoff/v1"
+                            or retained["archive_sha256"] != archive_sha256
+                            or retained["occurrences_cid"] != corpus["record_cid"]
+                            or [row["checked_occurrence"] for row in receipt["rows"]] != corpus["rows"]):
+                        raise ValueError("handoff differs from the selected checked corpus archive")
+                    masks = ("training_mask",) if label == "training" else (
+                        "training_mask", "reviewed_evaluation_gold_mask")
+                    if (receipt["provenance_kind"] != "fictional_fixture"
+                            or any(type(receipt[mask]) is not int or receipt[mask] != 0 for mask in masks)
+                            or any(receipt[key] is not False for key in (
+                                f"{operation}_executed", "proof_authority", "corpus_admitted"))):
+                        raise ValueError("handoff exceeds the fictional fixture scope")
+                    remaining -= len(raw)
+                    files[name] = raw
+                    binding_sha256s.add(receipt["bound_component_inputs_sha256"])
+                except (KeyError, OSError, TypeError, ValueError) as error:
+                    raise SystemExit(f"cannot retain the checked {label} handoff: {error}") from error
+            name = "checked-corpus-replay-inputs.data"
+            pins = case.findall("./properties/property[@name='physical_checked_replay_inputs_sha256']")
+            try:
+                if len(pins) != 1:
+                    raise ValueError("exactly one selected replay input byte pin required")
+                raw = read_selected_file(directory.parent / name, remaining)
+                replay = wire.decode_parent_replay_value_v1(raw, expected_payload_sha256=pins[0].get("value"))
+                contracts.require_keys(replay, {
+                    "request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
+                    "bound_component_inputs", "expected_bound_component_inputs_sha256", "replay_retained_artifacts",
+                    "retained_paired_cache_files",
+                }, "closed numbered corpus replay inputs")
+                review, historical = release._physical_v4_review_selections(
+                    replay["current_review"], source_bound=True, checked_archive=True)
+                bound = release._physical_bound_source_selection(
+                    replay["bound_component_inputs"], replay["expected_bound_component_inputs_sha256"])
+                if (hashlib.sha256(replay["request_raw"]).hexdigest() != corpus["physical_request_sha256"]
+                        or replay["expected_request_sha256"] != corpus["physical_request_sha256"]
+                        or replay["expected_reviewed_corpus_graph"] != [corpus["graph_sha256"], corpus["graph_cid"]]
+                        or historical is not None
+                        or hashlib.sha256(release._canonical(review)).hexdigest() != review_sha256
+                        or bound is None or binding_sha256s != {bound["expected_bound_component_inputs_sha256"]}
+                        or replay["replay_retained_artifacts"] is not True or not replay["retained_paired_cache_files"]):
+                    raise ValueError("replay inputs differ from the selected archived request, review or handoffs")
+                files[name] = raw
+            except (KeyError, OSError, TypeError, ValueError) as error:
+                raise SystemExit(f"cannot retain the checked corpus replay inputs: {error}") from error
+            return files
 
         nested = shard in {"4", "5", "6"}
         modal = shard == "7"
@@ -1656,7 +1721,10 @@ jobs:
         if whole_corpus:
             checked_corpus = read_checked_corpus(cases[0], source, receipt, packets["primary"], numbered=numbered)
         if numbered:
-            checked_archive = read_checked_corpus_archive(cases[0], source, packets["primary"], checked_corpus)
+            checked_archive, review_sha256 = read_checked_corpus_archive(
+                cases[0], source, packets["primary"], checked_corpus)
+            consumer_evidence = read_checked_consumer_evidence(
+                cases[0], source, packets["primary"], checked_corpus, checked_archive, review_sha256)
         if shard == "3":
             if receipt["schema"] != "legal-reviewed-physical-definition-realization-native-build/v2":
                 raise SystemExit("expected the official dual-view physical build receipt")
@@ -1695,6 +1763,9 @@ jobs:
             if numbered:
                 with (Path(staged) / "checked-corpus-archive.data").open("xb") as stream:
                     stream.write(checked_archive)
+                for name, raw_evidence in consumer_evidence.items():
+                    with (Path(staged) / name).open("xb") as stream:
+                        stream.write(raw_evidence)
             if shard == "3":
                 with (Path(staged) / "signed-return-adjudication-inputs.data").open("xb") as stream:
                     stream.write(signed_custody)

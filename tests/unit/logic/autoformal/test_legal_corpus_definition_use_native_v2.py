@@ -6817,7 +6817,8 @@ def _check_retained_corpus_archive(result, packet, options, selection, graph, tm
 
 
 def _check_retained_corpus_archive_training(corpus, archived, archive_raw, options, selection, graph,
-                                            admission_operands, tmp_path):
+                                            admission_operands, tmp_path, *, retained_replay=None,
+                                            expected_norm_entries=1, exchanged_entry_archive=None):
     from inspect import Parameter, signature
 
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -6852,7 +6853,9 @@ def _check_retained_corpus_archive_training(corpus, archived, archive_raw, optio
     assert ready["status"] == "ready" and ready["operation"] == "training"
     assert ready["provenance_kind"] == "fictional_fixture" and ready["training_mask"] == 0
 
-    def handoff(archive_pin):
+    replay_options = retained_replay or {}
+
+    def handoff(archive_pin, *, checked_archive=archive_raw):
         return release.prepare_reviewed_corpus_training_handoff_v1(
             options["physical_request_raw"], expected_request_sha256=options["expected_physical_request_sha256"],
             current_review=selection, bound_component_inputs=bound,
@@ -6860,12 +6863,16 @@ def _check_retained_corpus_archive_training(corpus, archived, archive_raw, optio
             expected_reviewed_corpus_graph=(options["expected_graph_sha256"], graph["record_cid"]),
             training_binding=binding, training_rows=rows, split_manifest=split,
             admission_inputs=admitted, exposure_records=exposure,
-            retained_checked_corpus_archive_raw=archive_raw,
-            expected_retained_checked_corpus_archive_sha256=archive_pin)
+            retained_checked_corpus_archive_raw=checked_archive,
+            expected_retained_checked_corpus_archive_sha256=archive_pin, **replay_options)
 
     archive_pin = sha(archive_raw)
     with pytest.raises(ValueError, match="SHA256 mismatch"):
         handoff("0" * 64)
+    if exchanged_entry_archive is not None:
+        with pytest.raises(release.ReleaseCoordinatorError,
+                           match="^retained checked corpus archive differs from current review or verified corpus rows$"):
+            handoff(sha(exchanged_entry_archive), checked_archive=exchanged_entry_archive)
     attached = handoff(archive_pin)
     assert attached["schema"] == "legal-reviewed-corpus-training-handoff/v1"
     assert attached["training_mask"] == 0
@@ -6890,7 +6897,7 @@ def _check_retained_corpus_archive_training(corpus, archived, archive_raw, optio
     assert [row["kind"] for row in checked_rows].count("definition") == 1
     norms = [row["corpus_row"] for row in checked_rows if row["kind"] == "norm"]
     assert len(norms) == len({row["source_occurrence_cid"] for row in norms}) == 2
-    assert len({row["entry_cid"] for row in norms}) == 1
+    assert len({row["entry_cid"] for row in norms}) == expected_norm_entries
     for offered, bound_row, checked_row in zip(rows, attached["rows"], checked_rows, strict=True):
         assert bound_row["id"] == offered["id"]
         assert bound_row["verified_corpus_row"] == checked_row["corpus_row"]
@@ -6899,11 +6906,12 @@ def _check_retained_corpus_archive_training(corpus, archived, archive_raw, optio
         assert bound_row["canonical_ir_sha256"] == fixtures.digest(offered["canonical_ir"])
 
     _check_retained_corpus_archive_heldout(corpus, archive_raw, options, selection, graph, admitted, rows,
-                                           exposure, tmp_path)
+                                           exposure, tmp_path, replay_options=replay_options)
+    return attached
 
 
 def _check_retained_corpus_archive_heldout(
-        corpus, archive_raw, options, selection, graph, admitted, rows, exposure, tmp_path):
+        corpus, archive_raw, options, selection, graph, admitted, rows, exposure, tmp_path, *, replay_options):
     from ipfs_datasets_py.logic.autoformal import corpus_contracts as contracts, legal_release_coordinator_v1 as release
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
         autoencoder_inference as inference, legal_ir_evaluation_artifacts as evaluation,
@@ -6933,6 +6941,7 @@ def _check_retained_corpus_archive_heldout(
         "expected_reviewed_corpus_graph": (options["expected_graph_sha256"], graph["record_cid"]),
         "retained_checked_corpus_archive_raw": archive_raw,
         "expected_retained_checked_corpus_archive_sha256": sha(archive_raw),
+        **replay_options,
     }
     inference._check_parent_physical_corpus_selection({
         "operation": "heldout_evaluation", "allow_fictional_fixture": True,
@@ -10981,6 +10990,7 @@ def test_physical_multi_parent_requires_whole_project_and_sdk_parent(
 
 def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
         bound_norm_installed_lake, tmp_path_factory, tmp_path, request, record_physical_build):
+    from ipfs_datasets_py.logic.autoformal import corpus_contracts
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
@@ -10993,6 +11003,21 @@ def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
     manifest = realization.to_dict()
     options["expected_realization_sha256"] = shared.reviewed_preservation_corpus_sha256(realization)
     output = tmp_path / "actual-numbered-fictional-dual-use"
+    graph = arguments[1]
+    graph_pin = (options["expected_graph_sha256"], graph["record_cid"])
+    review = _source_bound_release_review_options(options)
+    replay_selection = {
+        "request_raw": source["raw"],
+        "expected_request_sha256": source["request_sha256"],
+        "current_review": review,
+        "expected_reviewed_corpus_graph": list(graph_pin),
+        **source["source_options"],
+        "replay_retained_artifacts": True,
+        "retained_paired_cache_files": source["archived_tables"],
+    }
+    replay_input_raw = wire.encode_parent_replay_value_v1(replay_selection)
+    replay_input_sha = sha(replay_input_raw)
+    (tmp_path / "checked-corpus-replay-inputs.data").write_bytes(replay_input_raw)
     try:
         parent = request.getfixturevalue("numbered_fictional_validation_parent")
     except pytest.FixtureLookupError:
@@ -11003,9 +11028,6 @@ def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
     packet = reviewed_live_success_packet_v2(output)
     raw = dict(packet)["build-receipt.json"]
     receipt = json.loads(raw)
-    graph = arguments[1]
-    graph_pin = (options["expected_graph_sha256"], graph["record_cid"])
-    review = _source_bound_release_review_options(options)
     artifacts = {name: sha(body) for name, body in packet if name.startswith("compiled/")}
     result = release.observe_reviewed_source_bound_native_corpus_v1(
         handle, packet, realization, *arguments, **options, current_review=review,
@@ -11042,14 +11064,47 @@ def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
     archive = result["retained_checked_corpus_archive_raw"]
     archive_sha = result["expected_retained_checked_corpus_archive_sha256"]
     retained_input = wire.decode_parent_replay_value_v1(archive, expected_payload_sha256=archive_sha)
+    # Keep the original files as evidence, outside every signed input path.
+    retired = tmp_path / "original-physical-inputs"
+    retired.mkdir()
+    original_paths = (*source["original_files"], source["original_paired_root"])
+    for path in original_paths:
+        path.rename(retired / path.name)
+    assert all(not path.exists() for path in original_paths)
+    selected_replay = wire.decode_parent_replay_value_v1(
+        replay_input_raw, expected_payload_sha256=replay_input_sha)
+    assert selected_replay == replay_selection
+    selected_replay["expected_reviewed_corpus_graph"] = tuple(selected_replay["expected_reviewed_corpus_graph"])
     replay = release.validate_uscode_release_closure_v4(
-        source["raw"], expected_request_sha256=source["request_sha256"], current_review=review,
-        expected_reviewed_corpus_graph=graph_pin, **source["source_options"],
-        retained_checked_corpus_archive=retained_input)
+        **selected_replay, retained_checked_corpus_archive=retained_input)
+    replay_options = {key: selected_replay[key] for key in
+                      ("replay_retained_artifacts", "retained_paired_cache_files")}
     retained = replay["retained_checked_corpus_occurrences"]
     assert retained["record"] == corpus
     assert retained["native_execution_performed"] is retained["proof_authority"] is False
     assert replay["admitted"] is replay["proof_verified"] is False
+
+    exchanged = json.loads(retained_input["occurrences_raw"])
+    del exchanged["record_cid"], exchanged["cid_scope"]
+    left, right = (row["corpus_row"] for row in exchanged["rows"][1:])
+    left["entry_cid"], right["entry_cid"] = right["entry_cid"], left["entry_cid"]
+    exchanged = corpus_contracts.seal_record(exchanged)
+    exchanged_raw = canonical(exchanged)
+    exchanged_archive = {
+        **retained_input, "occurrences_raw": exchanged_raw, "expected_occurrences_sha256": sha(exchanged_raw),
+    }
+    # The association change leaves the compiler packet and the archive's
+    # internal bindings intact. The independently reopened crosswalk must refuse it.
+    assert release._read_retained_checked_corpus_occurrences(exchanged_archive)[0] == exchanged
+    training = _check_retained_corpus_archive_training(
+        corpus, retained, archive, options, review, graph, arguments[2:], tmp_path,
+        retained_replay=replay_options, expected_norm_entries=2,
+        exchanged_entry_archive=wire.encode_parent_replay_value_v1(exchanged_archive))
+    training_raw = canonical(training)
+    (tmp_path / "checked-training-handoff.json").write_bytes(training_raw)
+    heldout_raw = (tmp_path / "checked-heldout-handoff.json").read_bytes()
+    assert all(not path.exists() for path in original_paths)
+
     corpus_raw = canonical(corpus)
     (tmp_path / "checked-corpus-occurrences.json").write_bytes(corpus_raw)
     (tmp_path / "checked-corpus-archive.data").write_bytes(archive)
@@ -11060,4 +11115,7 @@ def test_numbered_fictional_dual_use_installed_lean_checks_distinct_corpus_rows(
         ("physical_checked_graph_cid", graph["record_cid"]),
         ("physical_checked_review_cid", result["current_review_observation"]["record_cid"]),
         ("physical_checked_project_cid", checked["record_cid"]),
+        ("physical_checked_replay_inputs_sha256", replay_input_sha),
+        ("physical_training_handoff_sha256", sha(training_raw)),
+        ("physical_heldout_handoff_sha256", sha(heldout_raw)),
     ))
