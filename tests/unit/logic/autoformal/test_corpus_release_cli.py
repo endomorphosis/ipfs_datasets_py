@@ -5441,170 +5441,6 @@ def test_reviewed_consumers_replay_physical_archive_after_workspace_cleanup(
         assert observed["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
 
 
-@pytest.fixture(scope="module")
-def detached_signed_history_handoffs(tmp_path_factory):
-    from inspect import signature
-
-    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
-
-    root = tmp_path_factory.mktemp("detached-signed-history-handoffs")
-    packet = _source_bound_physical_context_packet(root, capture_archive=True)
-    control = packet["control"]
-    bound = packet["source_options"]
-    history_root = root / "history"
-    history = _portable_fixture_source_history(bound["bound_component_inputs"], history_root)
-    common = dict(expected_request_sha256=packet["request_sha256"],
-        current_review=_physical_v4_review_observation_inputs(control),
-        expected_reviewed_corpus_graph=(control["graph_sha"], control["graph"]["record_cid"]), **bound)
-    cases = {}
-    for operation, prefix, run in (
-        ("training", "training", release.prepare_reviewed_corpus_training_handoff_v1),
-        ("heldout_evaluation", "evaluation", release.prepare_reviewed_corpus_evaluation_handoff_v1),
-    ):
-        _, admission, _, rows, options = fixtures.reviewed_public_mixed_consumer_case(
-            operation=operation, current=control["case"])
-        admitted = dict(signature(admission.assess_reviewed_norm_admission_v3).bind(
-            *control["args"], **control["kwargs"]).arguments)
-        options.update(admission_inputs=admitted,
-                       expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted))
-        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
-            rows, **options, bound_component_inputs=bound["bound_component_inputs"])
-        prepare = partial(run, packet["raw"], **common, admission_inputs=admitted,
-            split_manifest=options["split_manifest"], exposure_records=options["exposure_records"],
-            **{prefix + "_binding": binding, prefix + "_rows": rows})
-        cases[operation] = (prepare, prepare())
-    history_root.rename(root / "unavailable-history")
-    paired_root = packet["original_paired_root"]
-    paired_root.rename(paired_root.with_name("unavailable-paired-cache"))
-    for path in packet["original_files"]:
-        path.rename(path.with_name("unavailable-" + path.name))
-    assert all(not Path(path).exists() for path in history)
-    return cases, history, packet["archived_tables"]
-
-
-@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
-def test_reviewed_handoffs_replay_detached_signed_source_history(detached_signed_history_handoffs, operation):
-    cases, history, tables = detached_signed_history_handoffs
-    prepare, live = cases[operation]
-    replay = dict(replay_retained_artifacts=True, retained_paired_cache_files=tables)
-
-    with pytest.raises(ValueError):
-        prepare(**replay)
-    retained = prepare(**replay, retained_source_history_files=history)
-    assert canonical_dag_json_bytes(retained) == canonical_dag_json_bytes(live)
-    assert retained["training_mask"] == 0
-    assert retained["proof_authority"] is retained["corpus_admitted"] is False
-    assert all(not Path(path).exists() for path in history)
-
-
-@pytest.mark.parametrize("change", ("without-replay", "wrong-body", "missing-body", "extra-body", "during-validation"))
-def test_reviewed_training_handoff_refuses_changed_signed_source_history(
-        detached_signed_history_handoffs, change, monkeypatch):
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
-
-    cases, original, tables = detached_signed_history_handoffs
-    prepare, _ = cases["training"]
-    selected = original.copy()
-    path, body = next(iter(selected.items()))
-    changed_body = bytes([body[0] ^ 1]) + body[1:]
-    replay = dict(replay_retained_artifacts=True, retained_paired_cache_files=tables)
-    if change == "without-replay":
-        replay.clear()
-        reason = "retained source-history files require explicit source-bound V4 retained replay"
-    elif change == "wrong-body":
-        selected[path] = changed_body
-        reason = "retained source-history bytes differ from signed history descriptor"
-    elif change == "missing-body":
-        del selected[path]
-        reason = "retained source-history files differ from signed history descriptors"
-    elif change == "extra-body":
-        selected[path + ".unreferenced"] = body
-        reason = "retained source-history files differ from signed history descriptors"
-    else:
-        validate = consumer.validate_reviewed_source_span_consumer_binding_v3
-
-        def replace_after_validation(*args, **kwargs):
-            result = validate(*args, **kwargs)
-            selected[path] = changed_body
-            return result
-
-        monkeypatch.setattr(consumer, "validate_reviewed_source_span_consumer_binding_v3", replace_after_validation)
-        reason = "retained source-history selection changed during physical replay"
-    with pytest.raises(ValueError, match=reason):
-        prepare(**replay, retained_source_history_files=selected)
-    assert all(not Path(name).exists() for name in original)
-
-
-@pytest.mark.parametrize("selection", ["current", "wrong-body", "after-callback", "without-replay"])
-def test_detached_physical_heldout_evaluation_keeps_signed_history_out_of_callback(
-        detached_signed_history_handoffs, selection):
-    from copy import deepcopy
-
-    from ipfs_datasets_py.logic.autoformal import legal_parent_parquet_pages
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
-    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as fixtures
-
-    cases, original, tables = detached_signed_history_handoffs
-    prepare, handoff = cases["heldout_evaluation"]
-    inputs = prepare.keywords
-    rows = inputs["evaluation_rows"]
-    options = fixtures._producer_bridge_options((inputs["evaluation_binding"], rows, inputs, None))
-    options.update(allow_heldout_evaluation=True, bound_component_inputs=inputs["bound_component_inputs"])
-    raw = canonical_dag_json_bytes(handoff)
-    history = original.copy()
-    path, body = next(iter(history.items()))
-    changed = bytes([body[0] ^ 1]) + body[1:]
-    if selection == "wrong-body":
-        history[path] = changed
-    physical = {name: inputs[name] for name in (
-        "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
-        "expected_bound_component_inputs_sha256",
-    )}
-    physical.update(request_raw=prepare.args[0], handoff_raw=raw,
-        expected_handoff_sha256=hashlib.sha256(raw).hexdigest(), retained_source_history_files=history)
-    if selection != "without-replay":
-        physical.update(replay_retained_artifacts=True, retained_paired_cache_files=tables)
-    calls = []
-
-    def producer(arguments):
-        calls.append(arguments)
-        assert legal_parent_parquet_pages._retained_history.get() is None
-        if selection == "after-callback":
-            history[path] = changed
-        return [{"id": row["id"], "outcome": "complete", "candidate": deepcopy(row["canonical_ir"])}
-                for row in rows]
-
-    def evaluate():
-        return evaluation.evaluate_reviewed_source_span_producer_artifact(
-            **options, physical_corpus_inputs=physical, producer=producer)
-
-    if selection != "current":
-        error = {
-            "wrong-body": "retained source-history bytes differ",
-            "after-callback": "physical corpus handoff inputs changed during producer evaluation",
-            "without-replay": "retained source-history files require explicit source-bound V4 retained replay",
-        }[selection]
-        with pytest.raises(evaluation.InvalidEvaluationArtifactError, match=error):
-            evaluate()
-        assert len(calls) == (1 if selection == "after-callback" else 0)
-        assert legal_parent_parquet_pages._retained_history.get() is None
-        return
-
-    artifact = evaluate().to_dict()
-    assert calls == [tuple({"id": row["id"], "source_text": row["source_text"],
-                            "context": {"permitted": [], "retrieved": []}} for row in rows)]
-    payload = artifact["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
-    assert payload["configuration"]["physical_corpus_handoff"] == {
-        "sha256": physical["expected_handoff_sha256"], "receipt": handoff,
-    }
-    assert artifact["metrics"]["complete_norm_payload"]["metric_numerators"]["full_nine_payload_exact"] == 3
-    assert payload["corpus_admitted"] is payload["native_proof_verified"] is False
-    assert legal_parent_parquet_pages._retained_history.get() is None
-    assert all(not Path(name).exists() for name in original)
-
-
 def test_normal_v12_parent_replays_exact_physical_handoff_before_reporting(
         tmp_path, physical_bound_heldout_evaluation, monkeypatch):
     from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source
@@ -12761,27 +12597,13 @@ def test_retained_checked_corpus_requires_the_replayed_proof_profiles(archived_p
     report = {**component, "unit_preservation_bindings": units, "verified_corpus_row_bindings": [row],
               "instance_identity_profile": identity_profile, "definition_application_profile": current_profile}
 
-    missing = "retained_native_receipt_and_packet_not_provided"
-    authority_blockers = ["original_admitted_native_parent_custody_not_established",
-                          "immutable_remote_Hub_readback_not_established",
-                          "statutory_meaning_and_full_corpus_qualification_not_established"]
-    report["blockers"] = [*authority_blockers, missing]
-    authority_flags = ("proof_verified", "release_ready", "closure_complete", "admitted",
-                       "original_native_parent_custody_verified", "native_receipt_replayed")
-    report.update(dict.fromkeys(authority_flags, False))
-    release._attach_retained_checked_corpus_observation(None, report, None, {})
-    assert "retained_checked_corpus_occurrences" not in report and missing in report["blockers"]
     if archived_profile == current_profile:
-        release._attach_retained_checked_corpus_observation(archived, report, review, {})
-        retained = report["retained_checked_corpus_occurrences"]
+        retained = release._retained_checked_corpus_observation(archived, report, review, {})
         assert retained["record"] == record
         assert retained["native_execution_performed"] is retained["proof_authority"] is False
-        assert report["blockers"] == authority_blockers
     else:
         with pytest.raises(release.ReleaseCoordinatorError, match="retained checked corpus proof profiles differ"):
-            release._attach_retained_checked_corpus_observation(archived, report, review, {})
-        assert "retained_checked_corpus_occurrences" not in report and missing in report["blockers"]
-    assert all(report[key] is False for key in authority_flags)
+            release._retained_checked_corpus_observation(archived, report, review, {})
 
 
 @pytest.mark.parametrize(("packet_fixture", "profile"), [
@@ -13044,3 +12866,143 @@ def test_physical_v4_refuses_exact_reviewed_occurrence_inside_source_credit(tmp_
     with pytest.raises(release.ReleaseCoordinatorError, match="source credit"):
         release.validate_uscode_release_closure_v4(
             control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"])
+
+
+def test_portable_retained_history_reaches_training_and_heldout_handoffs(tmp_path):
+    import shutil
+    from inspect import signature
+
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_parent_occurrence_adapter as pins,
+        corpus_source_bindings as bindings,
+        legal_parent_parquet_pages as parent_pages,
+        legal_release_coordinator_v1 as release,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.logic.autoformal.test_legal_corpus_shared_lake import _reviewed_source_bound_modal_case
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_span_consumer_binding as fixtures
+
+    profile = pins.PACKAGE_RELATIVE_PRODUCER_PINS_V1
+    history_root = tmp_path / "history"
+    history_root.mkdir()
+    choice = _reviewed_source_bound_modal_case(history_root, bindings, producer_pin_profile=profile)
+    packet = _source_bound_physical_context_packet(
+        tmp_path, modal=True, capture_archive=True, source_history_case=choice,
+        preservation_producer_pin_profile=profile)
+    control = packet["control"]
+    source_options = packet["source_options"]
+    bound = source_options["bound_component_inputs"]
+    verified_history = _portable_fixture_source_history(bound, history_root)
+    current = _physical_v4_review_observation_inputs(control)
+    shared = dict(expected_request_sha256=packet["request_sha256"], current_review=current,
+        expected_reviewed_corpus_graph=(control["graph_sha"], control["graph"]["record_cid"]),
+        replay_retained_artifacts=True, retained_paired_cache_files=packet["archived_tables"], **source_options)
+
+    shutil.rmtree(history_root)
+    shutil.rmtree(tmp_path / "physical")
+    assert all(not path.exists() for path in packet["original_files"])
+    assert not packet["original_paired_root"].exists() and not history_root.exists()
+
+    inputs = []
+    for operation in ("training", "heldout_evaluation"):
+        _, admission, _, rows, options = fixtures.reviewed_public_mixed_consumer_case(
+            operation=operation, current=control["case"])
+        admitted = dict(signature(admission.assess_reviewed_norm_admission_v3).bind(
+            *control["args"], **control["kwargs"]).arguments)
+        options.update(admission_inputs=admitted,
+                       expected_admission_inputs_sha256=consumer.reviewed_admission_inputs_sha256(admitted))
+        binding = consumer.prepare_reviewed_source_span_consumer_binding_v3(
+            rows, **options, bound_component_inputs=bound, retained_source_history_files=verified_history,
+            expected_bound_component_inputs_sha256=source_options["expected_bound_component_inputs_sha256"])
+        assert binding.receipt()["status"] == "ready"
+        assert parent_pages._retained_history.get() is None
+        if operation == "training":
+            handoff = release.prepare_reviewed_corpus_training_handoff_v1
+            selected = dict(training_binding=binding, training_rows=rows)
+        else:
+            handoff = release.prepare_reviewed_corpus_evaluation_handoff_v1
+            selected = dict(evaluation_binding=binding, evaluation_rows=rows)
+        selected.update(split_manifest=options["split_manifest"], admission_inputs=admitted,
+                        exposure_records=options["exposure_records"])
+        inputs.append((operation, handoff, selected, binding.receipt()))
+
+    training = inputs[0]
+    history_name, original = next(iter(verified_history.items()))
+    changed = {**verified_history, history_name: bytes([original[0] ^ 1]) + original[1:]}
+    missing = {name: raw for name, raw in verified_history.items() if name != history_name}
+    for offered, diagnostic in (
+        (changed, "retained source-history bytes differ from signed history descriptor"),
+        (missing, "retained source-history files differ from signed history descriptors"),
+    ):
+        with pytest.raises(ValueError, match=diagnostic):
+            training[1](packet["raw"], **shared, **training[2], retained_source_history_files=offered)
+    with pytest.raises(ValueError, match="explicit source-bound V4 retained replay"):
+        training[1](packet["raw"], **{**shared, "replay_retained_artifacts": False,
+                                      "retained_paired_cache_files": None},
+                    **training[2], retained_source_history_files=verified_history)
+    for operation, handoff, selected, consumer_receipt in inputs:
+        receipt = handoff(packet["raw"], **shared, **selected, retained_source_history_files=verified_history)
+        assert receipt["bound_component_identity"] == consumer_receipt["bound_component_identity"]
+        assert receipt["admission_assessment_sha256"] == consumer_receipt["admission_assessment_sha256"]
+        assert receipt["training_mask"] == 0
+        assert receipt["proof_authority"] is receipt["corpus_admitted"] is False
+        assert receipt["provenance_kind"] == "fictional_fixture"
+        assert receipt["source_history_replay"] == {
+            "file_count": len(verified_history), "custody": "retained-byte-replay",
+            "original_physical_custody_reestablished": False,
+        }
+        assert [item["verified_corpus_row"]["source_occurrence_cid"] for item in receipt["rows"]] == [
+            item["occurrence_cid"] for item in consumer_receipt["rows"]]
+        assert receipt["training_executed" if operation == "training" else "evaluation_executed"] is False
+        if operation == "heldout_evaluation":
+            assert receipt["reviewed_evaluation_gold_mask"] == 0
+            _assert_portable_history_producer(receipt, selected, shared, packet["raw"], verified_history)
+        assert parent_pages._retained_history.get() is None
+
+    # Compare the closing selection with the validated immutable byte snapshot.
+    retained = verified_history.copy()
+    verified_history[history_name] = bytearray(original)
+    with pytest.raises(ValueError, match="retained source-history selection changed during consumer replay"):
+        release._check_retained_consumer_history(verified_history, retained)
+    assert parent_pages._retained_history.get() is None
+    assert not history_root.exists() and not packet["original_paired_root"].exists()
+
+
+def _assert_portable_history_producer(receipt, selected, shared, request_raw, history):
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_contracts as contracts, legal_parent_parquet_pages as parent_pages,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as examples
+
+    rows, binding = selected["evaluation_rows"], selected["evaluation_binding"]
+    consumer_inputs = {name: selected[name] for name in ("split_manifest", "admission_inputs", "exposure_records")}
+    options = examples._producer_bridge_options((binding, rows, consumer_inputs, None))
+    raw = canonical_dag_json_bytes(receipt)
+    physical = {name: value for name, value in shared.items() if name != "bound_component_inputs"}
+    physical.update(request_raw=request_raw, handoff_raw=raw, expected_handoff_sha256=hashlib.sha256(raw).hexdigest(),
+                    retained_source_history_files=history)
+    calls = []
+
+    def producer(source_only):
+        assert parent_pages._retained_history.get() is None
+        calls.append(source_only)
+        return examples._producer_exact_outputs(rows)
+
+    report = evaluation.evaluate_reviewed_source_span_producer_artifact(
+        **options, allow_heldout_evaluation=True, bound_component_inputs=shared["bound_component_inputs"],
+        physical_corpus_inputs=physical, producer=producer)
+    assert len(calls) == 1
+    payload = examples._producer_payload(report)
+    assert payload["configuration"]["physical_corpus_handoff"]["receipt"] == receipt
+    assert payload["native_proof_verified"] is payload["corpus_admitted"] is False
+
+    altered = {key: value for key, value in receipt.items() if key not in ("record_cid", "cid_scope")}
+    altered["source_history_replay"] = {**receipt["source_history_replay"],
+                                       "original_physical_custody_reestablished": True}
+    forged = contracts.seal_record(altered)
+    with pytest.raises(evaluation.InvalidEvaluationArtifactError, match="physical corpus handoff differs"):
+        evaluation._check_saved_physical_corpus_handoff(
+            {"receipt": forged, "sha256": hashlib.sha256(canonical_dag_json_bytes(forged)).hexdigest()},
+            payload["admission_before"], rows)

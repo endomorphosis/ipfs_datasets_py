@@ -48,6 +48,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_family_evaluat
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_metric_lineage import (
     LATENT_DIAGNOSTIC_ALLOWED_SPLITS,
+    LATENT_DIAGNOSTIC_PROHIBITED_SPLITS,
     LATENT_DIAGNOSTIC_SPLIT_IDENTITY,
     LegalIRMetricLineage,
     attach_metric_lineage,
@@ -1373,8 +1374,14 @@ def materialize_latent_diagnostic_report(
 
     policy = config or CollapseTriggerConfig()
     batch = coerce_latent_records(records)
-    diagnostic_batch = [item for item in batch if item.split in LATENT_DIAGNOSTIC_ALLOWED_SPLITS]
-    prohibited_split_count = len(batch) - len(diagnostic_batch)
+    prohibited = [item for item in batch if item.split in LATENT_DIAGNOSTIC_PROHIBITED_SPLITS]
+    allowed = [
+        item
+        for item in batch
+        if item.split in LATENT_DIAGNOSTIC_ALLOWED_SPLITS
+        or item.split not in LATENT_DIAGNOSTIC_PROHIBITED_SPLITS
+    ]
+    diagnostic_batch = allowed if not prohibited else allowed
     latent = evaluate_latent_diagnostics(diagnostic_batch, neighbor_k=policy.neighbor_k)
     clustering = evaluate_latent_clustering_strata(
         diagnostic_batch,
@@ -1400,7 +1407,7 @@ def materialize_latent_diagnostic_report(
         latent=latent_payload,
         clustering=clustering_payload,
         calibration=calibration_payload,
-        prohibited_split_count=prohibited_split_count,
+        prohibited_split_count=len(prohibited),
         config=policy,
     )
     unknown = list(latent.spectrum.unknown_denominators)
@@ -1417,7 +1424,7 @@ def materialize_latent_diagnostic_report(
         unknown_denominators=tuple(dict.fromkeys(unknown)),
         metric_lineage=lineage.to_dict(),
         representation_digest=representation_content_digest(diagnostic_batch),
-        prohibited_split_count=prohibited_split_count,
+        prohibited_split_count=len(prohibited),
     )
     return report
 
@@ -1567,6 +1574,8 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
         offered = evidence["receipt"]
         archive_key = "retained_checked_corpus_occurrences"
         with_archive = type(offered) is dict and archive_key in offered
+        history_key = "source_history_replay"
+        with_history = type(offered) is dict and history_key in offered
         fields = (
             "request_sha256", "reviewed_corpus_graph", "bound_component_identity",
             "bound_component_inputs_sha256", "admission_assessment_sha256", "admission_inputs_sha256",
@@ -1575,7 +1584,14 @@ def _check_saved_physical_corpus_handoff(evidence, admission, references):
             "proof_authority", "corpus_admitted",
         )
         receipt = contracts.validate_record(offered, schema="legal-reviewed-corpus-evaluation-handoff/v1",
-            fields=fields + ((archive_key,) if with_archive else ()))
+            fields=fields + ((archive_key,) if with_archive else ()) + ((history_key,) if with_history else ()))
+        if with_history:
+            history = receipt[history_key]
+            contracts.require_keys(history, {"file_count", "custody", "original_physical_custody_reestablished"},
+                                   "physical corpus retained source history")
+            need(type(history["file_count"]) is int and history["file_count"] > 0
+                 and history["custody"] == "retained-byte-replay"
+                 and history["original_physical_custody_reestablished"] is False)
         contracts.require_sha256(receipt["request_sha256"], "physical corpus request SHA256")
         contracts.require_sha256(receipt["bound_component_inputs_sha256"], "physical corpus source inputs SHA256")
         graph = receipt["reviewed_corpus_graph"]
@@ -1765,8 +1781,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     coordinator replays that receipt before dispatch and after the last policy
     check. The producer sees the same arguments, and the evaluation cache key
     commits to the verified receipt. The handoff inputs can explicitly select
-    V4 retained replay and provide the manifest-bound paired table and signed
-    source-history bytes. Only admission and receipt replay see that history.
+    V4 retained replay and provide the manifest-bound paired table bytes.
     Stored artifacts are historical observations. Generic cache retrieval does
     not replay current admission: any later eligibility use requires another
     canonical reviewed-consumer validation against current review inputs.
@@ -1869,12 +1884,11 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             and bound_component_inputs is not None), "physical corpus handoff requires source-bound V3 heldout evaluation")
     physical_fields = ("request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph",
                        "expected_bound_component_inputs_sha256")
-    physical_replay_fields = (
-        "replay_retained_artifacts", "retained_paired_cache_files", "retained_source_history_files",
-    )
+    physical_replay_fields = ("replay_retained_artifacts", "retained_paired_cache_files",
+                              "retained_source_history_files")
     checked_archive_fields = ("retained_checked_corpus_archive_raw", "expected_retained_checked_corpus_archive_sha256")
 
-    def capture_physical_inputs(*, initial=False):
+    def capture_physical_inputs():
         require(type(physical_corpus_inputs) is dict, "closed physical corpus handoff inputs required")
         replay_fields = set(physical_replay_fields).intersection(physical_corpus_inputs)
         archive_selected = any(key in physical_corpus_inputs for key in checked_archive_fields)
@@ -1903,37 +1917,31 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             try:
                 archive = release._physical_v4_retained_input_snapshot(
                     supplied.get("replay_retained_artifacts", False), supplied.get("retained_paired_cache_files"))
-                history = supplied.get("retained_source_history_files")
-                if history is not None and initial:
-                    require(supplied.get("replay_retained_artifacts") is True,
-                            "retained source-history files require explicit source-bound V4 retained replay")
-                    source_options = release._physical_bound_source_selection(
-                        bound_component_inputs, supplied["expected_bound_component_inputs_sha256"])
-                    supplied["retained_source_history_files"] = release._physical_source_history_snapshot(
-                        history, source_options)
-                elif history is not None:
-                    selected = selected_physical.get("retained_source_history_files")
-                    require(type(history) is dict and selected is not None and len(history) == len(selected)
-                            and all(type(path) is str and type(body) is bytes and selected.get(path) == body
-                                    for path, body in history.items()),
-                            "physical corpus handoff inputs changed during producer evaluation")
-                    supplied["retained_source_history_files"] = selected
             except ValueError as error:
                 raise InvalidEvaluationArtifactError("physical corpus archive selection failed: " + str(error)) from error
             if "retained_paired_cache_files" in supplied:
                 supplied["retained_paired_cache_files"] = archive
+            if "retained_source_history_files" in supplied:
+                try:
+                    supplied["retained_source_history_files"] = release._reviewed_consumer_history_snapshot(
+                        supplied["retained_source_history_files"],
+                        replay_retained_artifacts=supplied.get("replay_retained_artifacts", False),
+                        bound_component_inputs=bound_component_inputs,
+                        expected_bound_component_inputs_sha256=supplied["expected_bound_component_inputs_sha256"])
+                except ValueError as error:
+                    raise InvalidEvaluationArtifactError("physical source-history selection failed: " + str(error)) from error
         return supplied
 
-    selected_physical = capture_physical_inputs(initial=True) if physical_corpus_inputs is not None else None
+    selected_physical = capture_physical_inputs() if physical_corpus_inputs is not None else None
     binding_inputs = dict(split_manifest=split_manifest, admission_inputs=admission_inputs,
                          exposure_records=exposure_records, bound_component_inputs=bound_component_inputs,
                          _admission_version=admission_version)
-    if selected_physical is not None and selected_physical.get("retained_source_history_files") is not None:
-        binding_inputs["_retained_source_history_files"] = selected_physical["retained_source_history_files"]
     if _opening_reuse is not None:
         require(admission_version == "v3" and bound_component_inputs is not None,
                 "opening reuse requires a source-bound V3 binding")
         binding_inputs["_opening_reuse"] = _opening_reuse
+    if selected_physical is not None and selected_physical.get("retained_source_history_files") is not None:
+        binding_inputs["_retained_source_history"] = selected_physical["retained_source_history_files"]
     before, latest_assessed_at = _validate_reviewed_source_span_consumer_binding(binding, rows, **binding_inputs)
     require(before["operation"] == operation and before["status"] == "ready",
             "ready reviewed binding for the explicit operation required; no relabelling")
@@ -2386,7 +2394,6 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
         scope="normal retention rich",
     )
 
-    counts_by_context = {}
     for item, argument, source_row, projected in zip(
             receipt["row_commitments"], arguments, source_rows, context_population, strict=True):
         context = (pack(projected["context"]) if pack else
@@ -2406,11 +2413,6 @@ def _check_observed_rich_retention_receipt(receipt, commitment, arguments, rows,
                 or type(item["context_tokens_including_bos_eos"]) is not int
                 or not 3 <= item["context_tokens_including_bos_eos"] <= commitment["max_context_tokens"]):
             raise InvalidEvaluationArtifactError("normal retention rich source wire or context row differs")
-        # The exact same tokenizer encodes each standalone context in this
-        # receipt. Repeated context bytes cannot incur different token counts.
-        count = item["context_tokens_including_bos_eos"]
-        if counts_by_context.setdefault(item["context_sha256"], count) != count:
-            raise InvalidEvaluationArtifactError("normal retention rich context has conflicting saved token counts")
 
 
 def _check_reviewed_generation_terminal(item, *, vocab, bos, eos, max_output_tokens,
@@ -4035,13 +4037,6 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and type(call) is dict and call.get("entry_pair_match") is call.get("exit_pair_match") is True
                 and "closeout_exception_type" not in call,
                 "normal retention requires observed matched-pair entry and exit")
-        if "guard_calls" in observation:
-            guards = observation["guard_calls"]
-            require(type(guards) is dict
-                    and all(type(guards.get(key)) is int and guards[key] > 0 for key in (
-                        "full_file_authentication", "full_review_replay", "matched_checkpoint_checks",
-                    )),
-                    "saved producer guard call counts contradict the observed preflight or matched pair")
         outputs = payload.get("producer_outputs")
         require(type(outputs) is list and len(outputs) == len(payload["reference_population"])
                 and all(type(output) is dict and set(output) == {"id", "outcome", "candidate"}

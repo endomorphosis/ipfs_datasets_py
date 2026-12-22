@@ -631,6 +631,22 @@ def _physical_source_history_snapshot(files, source_options):
     return snapshot
 
 
+def _reviewed_consumer_history_snapshot(files, *, replay_retained_artifacts,
+        bound_component_inputs, expected_bound_component_inputs_sha256):
+    if files is None:
+        return None
+    _need(replay_retained_artifacts is True,
+          "retained source-history files require explicit source-bound V4 retained replay")
+    source_options = _physical_bound_source_selection(
+        bound_component_inputs, expected_bound_component_inputs_sha256)
+    return _physical_source_history_snapshot(files, source_options)
+
+
+def _check_retained_consumer_history(files, snapshot):
+    _need(type(files) is dict and files == snapshot and all(type(body) is bytes for body in files.values()),
+          "retained source-history selection changed during consumer replay")
+
+
 def _validate_retained_paired_join_v4(report, inputs, kwargs, *,
         expected_report_sha256, retained_paired_file_bytes):
     """Replay original V3 join bytes through fresh files, without historical custody.
@@ -4132,17 +4148,6 @@ def _retained_checked_corpus_observation(archived, report, review, retained_appl
     }
 
 
-def _attach_retained_checked_corpus_observation(archived, report, review, retained_application_scope, *,
-        replayed_historical_review=None):
-    """Record validated conditional evidence separately from original custody."""
-    if archived is None:
-        return
-    report["retained_checked_corpus_occurrences"] = _retained_checked_corpus_observation(
-        archived, report, review, retained_application_scope,
-        replayed_historical_review=replayed_historical_review)
-    report["blockers"].remove("retained_native_receipt_and_packet_not_provided")
-
-
 def validate_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
         include_declared_eligibility=False, current_review=None, checked_native=None,
         replay_retained_artifacts=False, retained_paired_cache_files=None,
@@ -4451,7 +4456,6 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             "original_physical_custody_reestablished": False,
         }
     whole_project = None
-    review = historical_replay = None
     if observer is not None:
         _need(len(observations) == 1, "exactly one closed current review observation required")
         review, checked, whole_project, historical_replay = observations[0]
@@ -4466,9 +4470,10 @@ def _replay_uscode_release_closure_v4(request_raw, *, expected_request_sha256,
             report["checked_native_observation"] = checked
         if whole_project is not None:
             report["checked_whole_project_observation"] = whole_project
-    _attach_retained_checked_corpus_observation(
-        archived, report, review, retained_application_scope,
-        replayed_historical_review=historical_replay)
+    if archived is not None:
+        report["retained_checked_corpus_occurrences"] = _retained_checked_corpus_observation(
+            archived, report, review, retained_application_scope,
+            replayed_historical_review=historical_replay)
     if viewer_observer is not None:
         _need(len(viewer_observations) == 1, "exactly one closed law viewer observation required")
         report["immutable_law_viewer_readback"] = viewer_observations[0]
@@ -4563,10 +4568,10 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
     reconstruct the same corpus rows from an explicitly selected archive.
     A separately pinned checked-occurrence archive adds conditional Lean
     evidence to the exact selected rows without changing their training scope.
+    Explicit retained source history lets both reviews reopen their signed
+    source files from the same archive after the original paths disappear.
     The custody opt-in records the exact signed crosswalk reference for each
     reviewed physical unit, including any unit outside the selected TRAIN rows.
-    Supply the same signed source-history files accepted by V4 to replay the
-    consumer binding and physical rows after those original files are gone.
     """
     from . import corpus_contracts as contracts
 
@@ -4604,9 +4609,8 @@ def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_reque
     This binds the independently replayed review and frozen split to the
     physical rows, including rows reconstructed from an explicit V4 archive.
     An independently pinned checked archive can attach conditional evidence
-    to each reference occurrence. The evaluator owns context and scoring.
-    For detached replay, the same signed source-history files bind both
-    the consumer and physical row checks.
+    to each reference occurrence. Explicit retained source history supplies the
+    original signed history bytes for both reviews. The evaluator owns context and scoring.
     """
     from . import corpus_contracts as contracts
 
@@ -4638,7 +4642,6 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         retained_checked_corpus_archive=None, checked_archive_sha256=None,
         include_physical_custody_cross_references=False, retained_source_history_files=None):
     from contextlib import nullcontext
-
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
@@ -4648,16 +4651,14 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     clock_label = "training" if operation == "training" else "heldout"
     _need(expected_reviewed_corpus_graph is not None, "independently selected reviewed corpus graph required")
     archive = _physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files)
-    history_scope, history_snapshot = nullcontext(), None
-    if retained_source_history_files is not None:
+    history = _reviewed_consumer_history_snapshot(retained_source_history_files,
+        replay_retained_artifacts=replay_retained_artifacts, bound_component_inputs=bound_component_inputs,
+        expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256)
+    history_scope = nullcontext()
+    if history is not None:
         from .legal_parent_parquet_pages import _using_retained_history
 
-        source_options = _physical_bound_source_selection(
-            bound_component_inputs, expected_bound_component_inputs_sha256)
-        _need(replay_retained_artifacts and source_options is not None,
-              "retained source-history files require explicit source-bound V4 retained replay")
-        history_snapshot = _physical_source_history_snapshot(retained_source_history_files, source_options)
-        history_scope = _using_retained_history(history_snapshot)
+        history_scope = _using_retained_history(history)
     selection, historical = _physical_v4_review_selections(current_review, source_bound=True,
         checked_archive=retained_checked_corpus_archive is not None)
     admitted, admission_inputs_sha256 = consumer._reviewed_snapshot(admission_inputs)
@@ -4685,6 +4686,8 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
                       else {"retained_checked_corpus_archive": retained_checked_corpus_archive})
     if include_physical_custody_cross_references:
         replay_options["include_physical_custody_cross_references"] = True
+    if history is not None:
+        replay_options["retained_source_history_files"] = history
     replay_review = selection if historical is None else {**selection, _RETAINED_HISTORICAL_REVIEW_FIELD: historical}
     closure = _replay_uscode_release_closure_v4(
         request_raw, expected_request_sha256=expected_request_sha256, current_review=replay_review,
@@ -4692,7 +4695,7 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
         replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive,
-        opening_reuse=openings, retained_source_history_files=history_snapshot, **replay_options)
+        opening_reuse=openings, **replay_options)
     _check_resource_operation_deadline()
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
@@ -4725,11 +4728,6 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} consumer implementation changed during physical replay")
     _need(_physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files) == archive,
           f"{label} retained paired-cache selection changed during physical replay")
-    if history_snapshot is not None:
-        _need(len(retained_source_history_files) == len(history_snapshot)
-              and all(type(path) is str and type(body) is bytes and history_snapshot.get(path) == body
-                      for path, body in retained_source_history_files.items()),
-              "retained source-history selection changed during physical replay")
     fields = {
         "request_sha256": closure["request_sha256"],
         "reviewed_corpus_graph": closure["reviewed_corpus_graph"],
@@ -4741,6 +4739,9 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         "provenance_kind": prepared["provenance_kind"],
         "rows": rows,
     }
+    if history is not None:
+        _check_retained_consumer_history(retained_source_history_files, history)
+        fields["source_history_replay"] = closure["source_history_replay"]
     if include_physical_custody_cross_references:
         custody = closure["physical_custody_cross_references"]
         descriptor = custody["crosswalk_artifact"]

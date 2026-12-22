@@ -1,5 +1,23 @@
 # Current handoff
 
+## Retained source history reaches corpus consumers
+
+Source-bound V3 can prepare a fresh consumer binding from
+`retained_source_history_files` and the independently selected
+`expected_bound_component_inputs_sha256`. V4 training and held-out handoffs
+can use the same retained history with explicit retained replay. Each history
+member is checked against its signed path, size and digest. Consumer admission
+and physical corpus replay independently recheck that same byte selection.
+
+The held-out producer evaluator replays admission and the physical handoff
+before and after dispatch. The retained-history context is closed when the
+producer runs. The handoff records retained-byte custody. Existing calls with
+live history keep their receipt shape. The detached regression recreates the
+binding without the original history or paired-cache files, covers both
+handoffs and evaluates through a fictional producer. Missing, altered, or
+replaced archive members are refused. Independent statutory review and
+actual model training or evaluation remain separate.
+
 ### Check each attachment before giving a model credit
 
 [Trace a condition across interrupted text](guides/uscode_source_coordinates.md#trace-a-condition-across-interrupted-text) compares a complete XML element register to the possible locations of a condition. Use the edition, member and ordered byte intervals as a unit. Keep the entire choice set, including an explicit unresolved outcome. Selecting one location still leaves its force, timing and scope to be checked.
