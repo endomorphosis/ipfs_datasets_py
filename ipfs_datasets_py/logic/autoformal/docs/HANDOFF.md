@@ -187,6 +187,26 @@ consistent archive with exchanged operative entry IDs. The projections keep
 zero proof authority, training and evaluation gold masks. Independent
 statutory review and governing-edition selection remain open.
 
+## Distinguish the stopping event from the act
+
+For LIR-07, LIR-12 and LIR-23, the Lean `TrailingCondition.Until`
+reader and its [inspection guide](guides/uscode_source_coordinates.md#read-a-stopping-event-after-a-modal)
+extend the existing modal grammar. Keep the source occurrence, actor,
+scope, optional or required termination and inclusive or exclusive
+boundary together. Review selection uses the existing Datalog, frame
+and TLA interfaces. A permission over sustained conduct yields one
+ideal behavior under explicit alignment and review premises.
+
+In the retained House 119-102 projection, 1,799 of 20,673 bounded
+candidates had “until” as the first later cue. TC1 and TC2 declined
+all 1,799. M2 kept 797 intact. TU1 separated 349 across 44 members,
+with 330 distinct wordings, 113 printed references and 4,476 possible
+readings. All 349 reconstructed exactly from TU1 and recoded identically.
+All 349 changed endpoints made valid alternative records but failed
+against the original sources. All 349 reordered rosters were refused.
+The other 1,450 remain open. No reviewed meanings, automatic training
+labels, or native proof rewards follow from this result.
+
 ## Keep the printed label in a conditional translation
 
 For USLM release 119-102, a fresh replay checked 58 members and 692,662

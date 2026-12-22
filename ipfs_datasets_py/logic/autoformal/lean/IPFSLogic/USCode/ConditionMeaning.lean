@@ -95,7 +95,7 @@ def model (e : Interpretation W) : Model language W where
 def applyTo (p : Atom [.object]) (x : Term language Γ .object) : Formula language Γ :=
   .atom (args := [.object]) p (extend (k := .object) empty x)
 
-def operator (a : Formula language Γ) : Sense → Formula language Γ
+def modalOver {L : Signature} (a : Formula L Γ) : Sense → Formula L Γ
   | .obligation => .unary .obligatory a
   | .permission => .unary .permissible a
   | .prohibition => .unary .forbidden a
@@ -103,6 +103,8 @@ def operator (a : Formula language Γ) : Sense → Formula language Γ
   | .noDuty => .unary .negate (.unary .obligatory a)
   | .noPermission => .unary .negate (.unary .permissible a)
   | .permitOmission => .unary .permissible (.unary .negate a)
+
+def operator (a : Formula language Γ) : Sense → Formula language Γ := modalOver a
 
 /-- On the inside placement, permissions require a witness where
     both antecedent and act hold. Vacuous implications cannot witness
@@ -337,3 +339,206 @@ theorem no_example (e : Interpretation I) (c : Clause) (v : View) (i : I) (t : N
 end NegativeSubject
 
 end IPFSLogic.USCode.TrailingCondition
+
+/- Time can limit the duration of a rule or the conduct required in
+   accessible histories. The choice of clock and the identity of the
+   terminating event are parameters of an interpretation. -/
+namespace IPFSLogic.USCode.TrailingCondition.Until
+open TDFOL Surface
+open Modality (Sense)
+set_option backward.match.sparseCases false
+
+inductive Edge where
+  | before | through
+  deriving Repr, DecidableEq
+
+inductive End where
+  | optional | required
+  deriving Repr, DecidableEq
+
+structure Interval where
+  reach : End
+  edge : Edge
+  deriving Repr, DecidableEq
+
+inductive Scope where
+  | rule (k : Sense)
+  | conduct (k : Sense)
+  | availability
+  deriving Repr, DecidableEq
+
+structure Reading where
+  interval : Interval
+  scope : Scope
+  deriving Repr, DecidableEq
+
+def intervals : List Interval :=
+  [⟨.optional,.before⟩,⟨.optional,.through⟩,⟨.required,.before⟩,⟨.required,.through⟩]
+
+/-- Availability is also a possible institutional state of funds. Keep
+    it distinct from attributing a duty to money. Selecting a reading
+    requires information beyond this text. -/
+def scopes (p : Period) : List Scope :=
+  let ks := Modal.hypotheses p.stem
+  let bare := p.stem.op == .shall && !p.stem.negative && !p.stem.binder.negative &&
+    p.stem.payload == w "remain available"
+  ks.map Scope.rule ++ ks.map Scope.conduct ++ (if bare then [.availability] else [])
+
+def readings (p : Period) : List Reading :=
+  (scopes p).flatMap fun s => intervals.map fun i => ⟨i,s⟩
+
+inductive Symbol : List Kind → Type where
+  | ordinary {ks : List Kind} (a : Status.Atom ks) : Symbol ks
+  | reaches (p : Period) : Symbol [.object]
+  | available (p : Period) : Symbol [.object]
+
+abbrev signature : Signature := ⟨Status.Name, Symbol⟩
+
+structure Evaluation (W : Type) where
+  law : Status.Reading W
+  reaches : Period → law.domain .object → Claim W
+  available : Period → law.domain .object → Claim W
+
+variable {W : Type} {Γ : List Kind}
+
+def model (e : Evaluation W) : Model signature W where
+  domain := e.law.domain
+  interpret := Status.interpret e.law
+  extension := fun sym v => match sym with
+    | .ordinary k => Status.extension e.law k v
+    | .reaches p => e.reaches p (v _ .here)
+    | .available p => e.available p (v _ .here)
+  ideal := e.law.ideal
+
+def atom (a : Symbol [.object]) (x : Term signature Γ .object) : Formula signature Γ :=
+  .atom (args := [.object]) a (extend (k := .object) empty x)
+
+def during (i : Interval) (p q : Formula signature Γ) : Formula signature Γ :=
+  let final := match i.edge with
+    | .before => q
+    | .through => .binary .both q p
+  match i.reach with
+    | .optional => .binary .weakUntil p final
+    | .required => .binary .until p final
+
+/-- Requiring absence up to the event differs from forbidding a
+    single uninterrupted run of the positive action. -/
+def inHistory (i : Interval) (a q : Formula signature Γ) : Sense → Formula signature Γ
+  | .obligation => .unary .obligatory (during i a q)
+  | .permission => .unary .permissible (during i a q)
+  | .prohibition | .requiredOmission =>
+    .unary .obligatory (during i (.unary .negate a) q)
+  | .noDuty => .unary .negate (.unary .obligatory (during i a q))
+  | .noPermission => .unary .negate (.unary .permissible (during i a q))
+  | .permitOmission => .unary .permissible (during i (.unary .negate a) q)
+
+def atObject (p : Period) (v : Reading) (x : Term signature Γ .object) : Formula signature Γ :=
+  let q := atom (.reaches p) x
+  let a := atom (.ordinary (.acts p.stem.actionPhrase)) x
+  match v.scope with
+    | .rule k => during v.interval (modalOver a k) q
+    | .conduct k => inHistory v.interval a q k
+    | .availability => during v.interval (atom (.available p) x) q
+
+def named (p : Period) : Term signature [] .object :=
+  .app (args := []) (Status.Name.referent p.stem.actor) empty
+
+def core (p : Period) (v : Reading) : Sentence signature :=
+  if p.stem.binder.quantifies then
+    let x : Term signature [.object] .object := .var .here
+    .all .object (.binary .implies (atom (.ordinary (.inClass p.stem.actor)) x) (atObject p v x))
+  else atObject p v (named p)
+
+def statement (p : Period) (v : Reading) : Sentence signature :=
+  .binary .implies (.atom (args := []) (Symbol.ordinary
+    (.applicable (Modal.context p.stem))) empty) (core p v)
+
+/-- A trace specification stated directly in instants. A closing point
+    must be reached in the strong reading. In the weak reading a run
+    still holding forever is sufficient. Neither constrains later time. -/
+def closes (edge : Edge) (a q : Claim W) (w : W) (s : Nat) : Prop :=
+  match edge with
+    | .before => q w s
+    | .through => q w s ∧ a w s
+
+def bounded (edge : Edge) (a q : Claim W) (w : W) (n : Nat) : Prop :=
+  ∃ s, n ≤ s ∧ closes edge a q w s ∧ ∀ j, n ≤ j → j < s → a w j
+
+def runs (i : Interval) (a q : Claim W) : Claim W := fun w n =>
+  match i.reach with
+    | .required => bounded i.edge a q w n
+    | .optional => bounded i.edge a q w n ∨ ∀ j, n ≤ j → a w j
+
+def histories (i : Interval) (r : Access W) (a q : Claim W) : Sense → Claim W
+  | .obligation => box r (runs i a q)
+  | .permission => diamond r (runs i a q)
+  | .prohibition | .requiredOmission => box r (runs i (neg a) q)
+  | .noDuty => neg (box r (runs i a q))
+  | .noPermission => neg (diamond r (runs i a q))
+  | .permitOmission => diamond r (runs i (neg a) q)
+
+def effect (e : Evaluation W) (p : Period) (v : Reading) (x : e.law.domain .object) : Claim W :=
+  let limit := e.reaches p x
+  match v.scope with
+    | .rule k => runs v.interval (Modal.effect e.law x p.stem.actionPhrase k) limit
+    | .conduct k => histories v.interval e.law.ideal (e.law.acts p.stem.actionPhrase x) limit k
+    | .availability => runs v.interval (e.available p x) limit
+
+def content (e : Evaluation W) (p : Period) (v : Reading) : Claim W :=
+  if p.stem.binder.quantifies then
+    allOf (fun x => impl (e.law.inClass p.stem.actor x) (effect e p v x))
+  else effect e p v (e.law.referent p.stem.actor)
+
+def meaning (e : Evaluation W) (p : Period) (v : Reading) : Claim W :=
+  impl (e.law.applicable (Modal.context p.stem)) (content e p v)
+
+theorem during_exact (e : Evaluation W) (env : Values e.law.domain Γ)
+    (i : Interval) (a q : Formula signature Γ) :
+    holds (model e) env (during i a q) =
+      runs i (holds (model e) env a) (holds (model e) env q) := by
+  obtain ⟨r,b⟩ := i
+  cases r <;> cases b <;> rfl
+
+theorem atObject_exact (e : Evaluation W) (env : Values e.law.domain Γ)
+    (p : Period) (v : Reading) (x : Term signature Γ .object) :
+    holds (model e) env (atObject p v x) = effect e p v (value (model e) env x) := by
+  obtain ⟨⟨r,b⟩,scope⟩ := v
+  cases scope with
+  | availability => cases r <;> cases b <;> rfl
+  | rule k | conduct k => cases k <;> cases r <;> cases b <;> rfl
+
+theorem toSorted (e : Evaluation W) (p : Period) (v : Reading) (w : W) (n : Nat) :
+    holds (model e) empty (statement p v) w n ↔ meaning e p v w n := by
+  apply imp_congr_right
+  intro _
+  change holds (model e) empty (core p v) w n ↔ content e p v w n
+  unfold core content
+  cases p.stem.binder.quantifies with
+  | false => exact iff_of_eq (congrArg (fun a : Claim W => a w n)
+      (atObject_exact e empty p v (named p)))
+  | true =>
+    constructor
+    · intro h x member
+      exact Eq.mp (congrArg (fun a : Claim W => a w n)
+        (atObject_exact e (extend empty x) p v (.var .here))) (h x member)
+    · intro h x member
+      exact Eq.mpr (congrArg (fun a : Claim W => a w n)
+        (atObject_exact e (extend empty x) p v (.var .here))) (h x member)
+
+theorem addressed (e : Evaluation W) (p : Period) (v : Reading)
+    (x : e.law.domain .object) {w : W} {n : Nat}
+    (h : holds (model e) empty (statement p v) w n)
+    (active : e.law.applicable (Modal.context p.stem) w n)
+    (who : Modal.Addresses e.law p.stem x w n) : effect e p v x w n := by
+  have h' : content e p v w n := (toSorted e p v w n).mp h active
+  unfold content at h'
+  unfold Modal.Addresses at who
+  cases b : p.stem.binder.quantifies with
+  | true => rw [b] at h' who; exact h' x who
+  | false =>
+    rw [b] at h' who
+    have selected : e.law.referent p.stem.actor = x := who
+    rw [← selected]
+    exact h'
+
+end IPFSLogic.USCode.TrailingCondition.Until

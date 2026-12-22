@@ -1,6 +1,7 @@
 import IPFSLogic.USCode.ConditionScope
 import IPFSLogic.USCode.PassageWindow
 import IPFSLogic.USCode.ConditionFragment
+import IPFSLogic.USCode.CitedCondition
 
 /- Index a refinement at the very same place as the intact modal.
    A reading includes the test, its force and its scope. The independent
@@ -268,3 +269,132 @@ theorem duty_result (run : TLA.spec (system (book d p s)) trace start)
   exact fun v hv => DCEC.after_initiation steps _ f v n ⟨required v hv,starts v hv⟩
 
 end IPFSLogic.USCode.TrailingCondition
+
+/- Anchor the complete reading including its clock policy to one source
+   occurrence. Review time, the starting instant of the norm and its
+   potential stopping instant are independent. -/
+namespace IPFSLogic.USCode.TrailingCondition.Until
+open Surface ReadingIndex ReviewTrace
+open Passage (Place)
+open StatuteIndex (Source Contains)
+
+structure Choice where
+  period : Period
+  which : Reading
+  deriving DecidableEq, Repr
+
+abbrev Entry := Cell Place Choice
+
+def book (d : Source) (p : Place) (s t : Text) : List Entry :=
+  if Contains d p s then
+    match check s t with
+    | some b => (readings b).map (fun v => ⟨p,⟨b,v⟩⟩)
+    | none => []
+  else []
+
+variable {d : Source} {p : Place} {s t : Text} {b : Period} {v : Reading}
+  {x y : Entry} {start now : Nat} {trace : TLA.Behavior (State Place Choice)}
+
+theorem recorded :
+    x ∈ book d p s t ↔ Contains d p s ∧ x.source = p ∧
+    check s t = some x.reading.period ∧ x.reading.which ∈ readings x.reading.period := by
+  unfold book
+  by_cases copied : Contains d p s
+  · rw [ite_eq_left copied]
+    cases ok : check s t with
+    | none =>
+      constructor
+      · intro m; cases m
+      · intro bad; cases bad.2.2.1
+    | some k =>
+      constructor
+      · intro m
+        obtain ⟨_,mem,eq⟩ := map_image.mp m
+        cases eq
+        exact ⟨copied,rfl,rfl,mem⟩
+      · obtain ⟨whereAt,⟨c,f⟩⟩ := x
+        rintro ⟨_,same,h,m⟩
+        change some k = some c at h
+        change whereAt = p at same
+        cases h
+        cases same
+        exact map_image.mpr ⟨f,m,rfl⟩
+  · rw [ite_eq_right copied]
+    exact ⟨fun m => (nomatch m),fun m => False.elim (copied m.1)⟩
+
+theorem selection {reviews : List Entry} :
+    select (book d p s t) reviews x = true ↔
+      FrameProgram.proved (frames (book d p s t)) (slot x) ∧
+      FrameProgram.proved (frames reviews) (slot x) :=
+  Iff.trans witness paired_evidence
+
+theorem different (ne : x ≠ y) : select (book d p s t) [y] x ≠ true :=
+  fun h => cannot_substitute ne _ (witness.mp h)
+
+theorem current (run : TLA.spec (system (book d p s t)) trace start)
+    (later : start ≤ now) (used : x ∈ (trace now).active) :
+    Contains d p s ∧ x.source = p ∧ inverse t = some s ∧ read t = some x.reading.period ∧
+    x.reading.which ∈ readings x.reading.period ∧ x ∈ (trace now).current := by
+  obtain ⟨m,r⟩ := selected_iff.mp (always_safe _ _ _ run now later x used)
+  obtain ⟨atSource,place,checked,offered⟩ := recorded.mp m
+  obtain ⟨back,decoded,_⟩ := exactReturn checked
+  exact ⟨atSource,place,back,decoded,offered,r⟩
+
+theorem noLongerCurrent (run : TLA.spec (system (book d p s t)) trace start)
+    (later : start ≤ now) (gone : x ∉ (trace now).current) : x ∉ (trace now).active :=
+  revocation run later gone
+
+variable {W Agent Event Fluent : Type} {w : W} {n j : Nat} {e : Evaluation W}
+  {o : e.law.domain .object} {k : Modality.Sense} {i : Interval}
+
+def Sound (st : State Place Choice) (m : Evaluation W) (u : W) (atTime : Nat) : Prop :=
+  ∀ z ∈ st.current,
+    DCEC.denotes (TDFOL.extensionForProof (model m)) TDFOL.empty
+      (DCEC.embed (statement z.reading.period z.reading.which)) u atTime ∧
+    m.law.applicable (Modal.context z.reading.period.stem) u atTime
+
+theorem activeEffect (run : TLA.spec (system (book d p s t)) trace start)
+    (later : start ≤ now) (used : Cell.mk p ⟨b,v⟩ ∈ (trace now).active)
+    (facts : Sound (trace now) e w n) (who : Modal.Addresses e.law b.stem o w n) :
+    Contains d p s ∧ inverse t = some s ∧ effect e b v o w n := by
+  obtain ⟨source,_,back,_,_,review⟩ := current run later used
+  obtain ⟨truth,active⟩ := facts _ review
+  exact ⟨source,back,addressed e b v o ((DCEC.semantics _ _ _ _ _).mp truth) active who⟩
+
+/-- On the rule reading, test the actual clock, then interpret the
+    resulting modal at j using the alternatives accessible at j. -/
+theorem eventAt {ev : Correspondence.EventReading W Agent Event Fluent}
+    (run : TLA.spec (system (book d p s t)) trace start) (later : start ≤ now)
+    (used : Cell.mk p ⟨b,⟨i,.rule k⟩⟩ ∈ (trace now).active)
+    (facts : Sound (trace now) e w n) (who : Modal.Addresses e.law b.stem o w n)
+    (align : Correspondence.Alignment e.law o b.stem.actionPhrase ev)
+    (afterStart : n ≤ j) (none : ∀ l, n ≤ l → l < j → ¬ e.reaches b o w l)
+    (edge : i.edge = .before → ¬ e.reaches b o w j) : RuleBridge.event ev k w j := by
+  have h : runs i (Modal.effect e.law o b.stem.actionPhrase k) (e.reaches b o) w n :=
+    (activeEffect run later used facts who).2.2
+  exact (RuleBridge.aligned align k w j).mp (beforeStop h afterStart none edge)
+
+variable {S V : Type} {u : TLA.Behavior S} {m : Evaluation (TLA.Behavior S)}
+  {a : m.law.domain .object} {ev : Correspondence.EventReading (TLA.Behavior S) Agent Event Fluent}
+
+/-- A sustained permission has one ideal witness at the starting time.
+    All steps up to its own boundary are on that same behavior. Neither
+    the actual behavior nor every ideal behavior must perform them. -/
+theorem visiblePermission (run : TLA.spec (system (book d p s t)) trace start)
+    (later : start ≤ now) (used : Cell.mk p ⟨b,⟨i,.conduct .permission⟩⟩ ∈ (trace now).active)
+    (facts : Sound (trace now) m u n) (who : Modal.Addresses m.law b.stem a u n)
+    (align : Correspondence.Alignment m.law a b.stem.actionPhrase ev)
+    (action : TLA.Action S) (view : S → V)
+    (visible : ∀ z l, ev.history.happens ev.action z l → TLA.occurs (TLA.angle action view) z l) :
+    ∃ z, ev.mind.ideal ev.actor u n z ∧
+      (∀ l, n ≤ l → (∀ r, n ≤ r → r < l → ¬ m.reaches b a z r) →
+        (i.edge = .before → ¬ m.reaches b a z l) →
+        action (z l) (z (l+1)) ∧ TLA.enabled (TLA.angle action view) (z l) ∧
+          view (z (l+1)) ≠ view (z l)) := by
+  obtain ⟨z,ideal,h⟩ := (activeEffect run later used facts who).2.2
+  refine ⟨z,(align.ideals u n z).mp ideal,?_⟩
+  intro l le absent here
+  have step := visible z l ((align.action z l).mp (beforeStop h le absent here))
+  exact ⟨step.1,TLA.enabled_of_occurs _ z l step,step.2⟩
+
+end IPFSLogic.USCode.TrailingCondition.Until

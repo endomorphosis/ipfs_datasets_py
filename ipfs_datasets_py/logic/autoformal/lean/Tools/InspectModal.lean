@@ -96,6 +96,25 @@ def cited (s : Text) : Option Text := do
   let style := w (toString (Recovery.code (Recovery.style c)))
   return List.intercalate [30] [Cited.write c, addresses, style, ← profiles c]
 
+/-- Each TU1 reading is checked on the generated formula. A temporal
+    state and a temporal norm have different minimal modal requirements. -/
+def duration (s : Text) : Option Text := do
+  let p ← Until.parse s
+  let addresses := List.intercalate [31] ((Until.sites p).map location)
+  let kinds ← (Until.readings p).mapM fun v => do
+    let flags := IPFSLogic.Fragments.modal (Until.statement p v)
+    guard (flags.temporal && !flags.eventLanguage && !flags.higher)
+    return w (if flags.deontic then "tdfol" else "tfol")
+  let term := Until.write p
+  guard (!term.contains 30 && !term.contains 31)
+  return List.intercalate [30] [term,addresses,words kinds]
+
+def durationCheck (s : Text) : Option Text := do
+  let [source,term] := s.splitOn 30 | none
+  guard (source.length ≤ 4096 && term.length ≤ 6144)
+  let p ← Until.check source term
+  return Modal.encode p.original
+
 def spelling (s : Text) : Option Text := do
   let c ← forward s
   if (readings c).isEmpty then return w "open/noReading"
@@ -155,7 +174,8 @@ namespace ControlledModal
 open TrailingCondition.Controlled TrailingCondition.Controlled.Terms
 open TrailingCondition.Controlled.Exercise
 
-def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-original",
+def modes := ["until","until-analysis","until-inverse","until-check",
+              "cited","cited-analysis","cited-inverse","cited-normal","cited-original",
               "condition-rule","condition-expanded","condition-inverse","condition-answer",
               "condition-read-answer","condition-compact","condition-observed",
               "condition-grade","condition-prices","condition-trials",
@@ -339,6 +359,10 @@ private def markedSubject (checking : Bool) (line : String) : Option Text := do
 
 private def one (mode : String) (s : Text) : IO Text := do
   let value ← match mode with
+    | "until" => pure ((TrailingCondition.Until.parse s).map TrailingCondition.Until.write)
+    | "until-analysis" => pure (ConditionalProfile.duration s)
+    | "until-inverse" => pure (TrailingCondition.Until.inverse s)
+    | "until-check" => pure (ConditionalProfile.durationCheck s)
     | "cited" => pure ((TrailingCondition.Cited.parse s).map TrailingCondition.Cited.write)
     | "cited-analysis" => pure (ConditionalProfile.cited s)
     | "cited-inverse" => pure (TrailingCondition.Cited.inverse s)
@@ -386,6 +410,8 @@ def batch (mode path dest : String) : IO Unit := do
   let mut output := ByteArray.empty
   let bound := if familyCosts then 20 * 4096 + 1024
     else if mode == "family-select" then 10 * 4096 + 9
+    else if mode == "until-inverse" then 6144
+    else if mode == "until-check" then 4096 + 6144 + 1
     else if mode == "script-layer" then 131072 + 64 * 257
     else if mode == "family-raised" then 2 * 4096 + 258
     else if mode == "family-raised-check" then 3 * 4096 + 259

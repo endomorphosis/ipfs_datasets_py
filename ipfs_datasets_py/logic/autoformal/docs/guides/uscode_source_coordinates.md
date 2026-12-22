@@ -1667,6 +1667,61 @@ lake env lean Tests/Modal.lean
 
 The bounded native test uses `Tests/Objects.lean` with the installed Lean binary in a fresh workspace. It checks the umbrella and every dependency, keeping object files and skipping the C and editor outputs. A change intended to break a proof must fail at the altered module in an independent Lake build. The source readback, report pages, 60-second deadline, 1 GiB workspace and 2 GiB memory ceiling apply per build.
 
+## Read a stopping event after a modal
+
+Consider “The clerk may retain a copy until the board acts.” One reading
+keeps a permission in force on the actual timeline. At each relevant instant
+a different permitted history might supply the action. A second reading
+permits a course of conduct. It uses one history, including the stopping
+event in that history. The two can disagree in either direction. See
+`TemporalEnd.onlyRule` and `TemporalEnd.onlyConduct` in `Tests/Modal.lean`.
+
+From the built Lean project, try a single UTF-8 record in a new directory.
+
+```bash
+work=$(mktemp -d)
+printf '%s' 'The clerk may retain a copy until the board acts.' > "$work/text"
+lake env lean --run Tools/InspectModal.lean until "$work/text" "$work/program"
+lake env lean --run Tools/InspectModal.lean until-inverse "$work/program" "$work/back"
+cmp "$work/text" "$work/back"
+{ cat "$work/text"; printf '\036'; cat "$work/program"; } > "$work/pair"
+lake env lean --run Tools/InspectModal.lean until-check "$work/pair" "$work/modal"
+lake env lean --run Tools/InspectModal.lean parse "$work/text" "$work/flat"
+cmp "$work/modal" "$work/flat"
+```
+
+Keep each occurrence associated with its projected source version and
+half-open byte interval. Separate multiple records by one zero byte.
+A TU1 record contains the ordered alternatives, comma flag, exact endpoint
+and the M2 stem with the action alone. The inverse checks the roster.
+`until-check` requires the exact source and record separated by byte 30.
+A successful check returns the enclosing M2 packet. Treat `open/condition`
+as an abstention. The limits are 4,096 bytes of source and 6,144 of program.
+
+`until-analysis` returns the program, printed references and minimum
+modal families, separated by byte 30. Each reference has a side, a
+zero-based word index, a kind, a stem and one or more steps, separated by
+tabs. Byte 31 separates references. The existing `test` side identifies
+the endpoint here. These coordinates locate parenthesized references
+without resolving their targets.
+
+For every reading, `before` excludes the first stopping instant and
+`through` includes it. A required end uses strong until. An optional end
+allows the predicate to persist forever. Neither forces anything after
+the first stop. The subject and its class membership are fixed at activation.
+The availability alternative for affirmative “shall remain available”
+uses a temporal state predicate. Other choices carry a deontic operator.
+`Until.firstStop` states the exact interval law. `Until.family` checks
+the modal fragments, and `sortedSemantics` and `embeddedSemantics`
+relate the formulas to the instant-by-instant interpretation.
+
+Review the actor, modality, applicability, clock, meaning of the endpoint
+and any definition or reference before use. A retained date phrase does
+not compute a calendar date. The grammar leaves coordinated phrases
+opaque, skips stacked cues in the action or endpoint, and makes no claim
+that any offered interpretation is legally appropriate. In particular,
+a delay in taking effect may require a separate interpretation.
+
 ## Read a condition after a modal
 
 Consider “Each worker may file only if service ends.” The worker, act of filing, and end of service play different roles. A permission can require prior satisfaction of a condition. The end of service alone does not grant permission. In this example the available readings constrain permission at the point of evaluation or require the implication from filing to the condition in every ideal history. Neither asserts that filing happened.

@@ -163,3 +163,54 @@ theorem same_qualification (h : forward s = some c) (r : readTerm t = some q)
   exact ⟨rfl,rfl,rfl,rfl⟩
 
 end IPFSLogic.USCode.TrailingCondition
+
+/- The words after "until" specify a temporal boundary. Keep them
+   separate from the action and the existing if/unless conditions.
+   Reading the phrase alone decides neither liveness nor scope. -/
+namespace IPFSLogic.USCode.TrailingCondition.Until
+open Surface
+
+structure Period where
+  stem : Modal.Packet
+  comma : Bool
+  endpoint : Text
+  deriving DecidableEq, Repr
+
+def Period.original (p : Period) : Modal.Packet :=
+  {p.stem with payload := p.stem.payload ++
+    (if p.comma then [44] else []) ++ w " until " ++ p.endpoint}
+
+def render (p : Period) : Text := Modal.render p.original
+
+private def unfinished (s : Text) : Bool :=
+  listed (lower s) ["and","or","nor","but","then","as","at","of","by","to","in","on",
+    "between","from","for","be","the","an","a","this","that","these","those","no",
+    "after","before","during","into","with","without","prior","than","not",
+    "is","are","has","have","was","were","its","their","such","either","neither"]
+
+/-- Check both phrases with the caller's existing word or reference
+    grammar. Do not infer that a preceding negation negates the endpoint.
+    Refuse "not until E shall ...", "A if ... until ..." and empty phrases. -/
+def splitEnd (phrase : List Text → Bool) (body : Modal.Packet) : Option Period := do
+  guard (!body.interrupted)
+  let head := [body.preceding,body.condition,body.actor]
+  guard (!head.any (fun x => (x.splitOn 32).any (fun y => lower y == w "until")))
+  let pieces := body.payload.splitOn 32
+  let left := pieces.takeWhile (fun x => lower x != w "until")
+  let tail := pieces.drop left.length
+  let mark ← tail.head?
+  let ending := tail.drop 1
+  guard (mark == w "until")
+  let last ← left.reverse.head?
+  let punct := [44].isSuffixOf last
+  let verb := if punct then last.dropLast else last
+  let act := left.dropLast ++ [verb]
+  let first ← ending.head?
+  let final ← ending.reverse.head?
+  guard (phrase act && phrase ending && !unfinished verb && !unfinished final)
+  guard (!listed (lower first) ["and","or","but","nor","then","not"])
+  guard (1 < ending.length || listed first ["expended","exhausted","revoked",
+    "terminated","repealed","superseded","rescinded","paid","discharged"])
+  return ⟨{body with payload := words act}, punct, words ending⟩
+
+end IPFSLogic.USCode.TrailingCondition.Until

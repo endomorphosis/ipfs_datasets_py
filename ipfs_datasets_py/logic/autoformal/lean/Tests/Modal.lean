@@ -845,3 +845,136 @@ theorem recoverMarked :
 end IPFSLogic.Tests.PrintedSubjects
 
 #print axioms IPFSLogic.Tests.PrintedSubjects.recoverMarked
+
+namespace IPFSLogic.Tests.TemporalEnd
+open USCode USCode.Surface USCode.TrailingCondition.Until
+def duty := w "Each clerk shall not file until the board acts."
+def funds := w "Such sums shall remain available until expended."
+def cited := w "The clerk may retain notice under section 9(b), until paragraph (2) expires."
+def stop : Period := ⟨⟨[],[],.each true,w "clerk",.shall,true,false,w "file"⟩,
+  false,w "the board acts"⟩
+def cash : Period := ⟨⟨[],[],.named,w "Such sums",.shall,false,false,w "remain available"⟩,
+  false,w "expended"⟩
+def ref : Period := ⟨⟨[],[],.named,w "The clerk",.may,false,false,
+  w "retain notice under section 9(b)"⟩,true,w "paragraph (2) expires"⟩
+
+#guard parse duty == some stop
+#guard parse funds == some cash
+#guard parse cited == some ref
+#guard (readings stop).length == 16
+#guard (readings cash).length == 12
+#guard (readings ref).length == 8
+#guard (sites ref) ==
+  [⟨.action,3,⟨w "section",w "9",[w "b"]⟩⟩,⟨.test,0,⟨w "paragraph",[],[w "2"]⟩⟩]
+#guard inverse (write ref) == some cited
+#guard inverse (write cash) == some funds
+#guard check duty (write stop) == some stop
+#guard check funds (write cash) == some cash
+#guard (check duty (write {stop with endpoint := w "the clerk acts"})).isNone
+#guard (check duty (write {stop with stem := {stop.stem with negative := false}})).isNone
+#guard (check duty (write {stop with stem := {stop.stem with actor := w "chair"}})).isNone
+#guard (check duty (write {stop with stem := {stop.stem with binder := .named}})).isNone
+#guard (check cited (write {ref with comma := false})).isNone
+#guard (check cited (write {ref with endpoint := w "paragraph (3) expires"})).isNone
+#guard (read (w "TU1\tconduct.allowed.requiredEnd.before\t0\texpended\t" ++
+  Modal.encode cash.stem)).isNone
+#guard (read (write cash ++ [9])).isNone
+#guard (read (Modal.encode cash.original)).isNone
+#guard (TrailingCondition.forward duty).isNone
+#guard (TrailingCondition.Cited.parse cited).isNone
+#guard (parse (w "Each clerk shall not file until.")).isNone
+#guard (parse (w "Each clerk shall not until the board acts.")).isNone
+#guard (parse (w "Each clerk shall wait until the board acts until all agree.")).isNone
+#guard (parse (w "Each clerk shall wait until notice unless the board acts.")).isNone
+#guard (parse (w "Each clerk shall not file if open until the board acts.")).isNone
+#guard (parse (w "Not until morning, each clerk shall wait until the board acts.")).isNone
+#guard (parse (w "Each clerk shall not file until the board and.")).isNone
+#guard (parse (w "Each clerk shall not file until paragraph (0) expires.")).isNone
+#guard (parse (w "Each clerk shall not file until the board acts (late).")).isNone
+#guard (parse (w "Each clerk may wait only until the board acts.")).isNone
+#guard (parse (w "Each clerk may wait until not all agree.")).isNone
+
+open ReadingIndex
+def doc : StatuteIndex.Source := ⟨"fixture","local",duty ++ [32] ++ duty⟩
+def place : Passage.Place := ⟨doc.edition,doc.physical,0,duty.length⟩
+def other : Passage.Place := ⟨doc.edition,doc.physical,duty.length+1,doc.material.length⟩
+def chosen : Entry := ⟨place,⟨stop,⟨⟨.optional,.before⟩,.rule .prohibition⟩⟩⟩
+def records := book doc place duty (write stop)
+#guard records.length == 16
+#guard select records [chosen] chosen
+#guard !select records [] chosen
+#guard !select records [{chosen with source := other}] chosen
+#guard !select records [⟨place,⟨stop,⟨⟨.optional,.through⟩,.rule .prohibition⟩⟩⟩] chosen
+#guard !select records [⟨place,⟨stop,⟨⟨.required,.before⟩,.rule .prohibition⟩⟩⟩] chosen
+#guard !select records [⟨place,⟨stop,⟨⟨.optional,.before⟩,.conduct .prohibition⟩⟩⟩] chosen
+#guard (book doc other duty (write stop)).length == 16
+#guard (book doc {place with firstByte := 1} duty (write stop)).isEmpty
+#guard (book doc {place with edition := "old"} duty (write stop)).isEmpty
+#guard (book doc place duty (write cash)).isEmpty
+end IPFSLogic.Tests.TemporalEnd
+
+/- Same source, same permission and first action. Only the placement of
+   'until' changes. The stopping event is at 1 or 2 in each history. -/
+namespace IPFSLogic.Tests.TemporalEnd
+open USCode USCode.TrailingCondition.Until TDFOL
+
+def exampleLaw : Status.Reading Bool where
+  domain := fun _ => Unit
+  referent := fun _ => ()
+  applicable := fun _ _ _ => True
+  inClass := fun _ _ _ _ => True
+  statusOf := fun _ _ _ _ _ => False
+  acts := fun _ _ _ n => n = 0
+  fiscalWording := fun _ _ _ _ => False
+  ideal := fun _ _ w => w = true
+
+def clock (quick : Bool) : Evaluation Bool where
+  law := exampleLaw
+  reaches := fun _ _ w n => if w == quick then n = 1 else n = 2
+  available := fun _ _ _ _ => False
+
+def asRule : Reading := ⟨⟨.required,.before⟩,.rule .permission⟩
+def asConduct : Reading := ⟨⟨.required,.before⟩,.conduct .permission⟩
+
+theorem bothReadings : parse cited = some ref ∧ asRule ∈ readings ref ∧
+    asConduct ∈ readings ref :=
+  ⟨by decide +kernel,.tail _ (.tail _ (.head _)),
+    .tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.tail _ (.head _))))))⟩
+
+theorem onlyRule :
+    holds (model (clock false)) empty (statement ref asRule) false 0 ∧
+    ¬ holds (model (clock false)) empty (statement ref asConduct) false 0 := by
+  constructor
+  · apply (toSorted _ _ _ _ _).mpr
+    intro _
+    exact ⟨1, Nat.zero_le 1, rfl, fun l _ lt => ⟨true,rfl,Nat.eq_zero_of_le_zero
+      (Nat.le_of_lt_succ lt)⟩⟩
+  · intro h
+    obtain ⟨w,ideal,n,_,endAt,steps⟩ := (toSorted _ _ _ _ _).mp h trivial
+    have eq : w = true := ideal
+    subst w
+    have two : n = 2 := endAt
+    subst n
+    have bad : 1 = 0 := steps 1 (Nat.zero_le 1) (Nat.lt_succ_self 1)
+    cases bad
+
+theorem onlyConduct :
+    holds (model (clock true)) empty (statement ref asConduct) false 0 ∧
+    ¬ holds (model (clock true)) empty (statement ref asRule) false 0 := by
+  constructor
+  · apply (toSorted _ _ _ _ _).mpr
+    intro _
+    exact ⟨true,rfl,1,Nat.zero_le 1,rfl,fun _ _ lt =>
+      Nat.eq_zero_of_le_zero (Nat.le_of_lt_succ lt)⟩
+  · intro h
+    obtain ⟨n,_,endAt,steps⟩ := (toSorted _ _ _ _ _).mp h trivial
+    have two : n = 2 := endAt
+    subst n
+    obtain ⟨_,_,act⟩ := steps 1 (Nat.zero_le 1) (Nat.lt_succ_self 1)
+    have bad : 1 = 0 := act
+    cases bad
+end IPFSLogic.Tests.TemporalEnd
+
+#print axioms IPFSLogic.Tests.TemporalEnd.bothReadings
+#print axioms IPFSLogic.Tests.TemporalEnd.onlyRule
+#print axioms IPFSLogic.Tests.TemporalEnd.onlyConduct

@@ -200,3 +200,125 @@ theorem statement_at {W : Type} (e : Interpretation W) (x : W) (i : Nat)
     (DCEC.semantics _ _ _ x i).trans (toSorted e c v x i)⟩
 
 end IPFSLogic.USCode.TrailingCondition.Cited
+
+/- Both sides of "until" can contain printed references. Retain their
+   positions relative to that phrase. No target or date is inferred. -/
+namespace IPFSLogic.USCode.TrailingCondition.Until
+open Surface
+open Cited (Site)
+open TDFOL
+set_option backward.match.sparseCases false
+
+def terms (p : Period) : Cited.Side → List Text
+  | .action => p.stem.payload.splitOn 32
+  | .test => p.endpoint.splitOn 32
+
+def sites (p : Period) : List Site :=
+  (Cited.scan .action 0 (terms p .action)).getD [] ++
+    (Cited.scan .test 0 (terms p .test)).getD []
+
+def atSite (p : Period) (a : Site) : Prop :=
+  let xs := terms p a.side
+  Cited.valid a.value = true ∧ (xs.drop a.index).head? = some a.value.kind ∧
+    (xs.drop (a.index+1)).head? = some (Cited.number a.value)
+
+instance (p : Period) (a : Site) : Decidable (atSite p a) := by
+  unfold atSite
+  infer_instance
+
+def supported (p : Period) : Prop :=
+  (sites p).all (fun a => decide (atSite p a)) = true ∧
+    (readings p).isEmpty = false ∧
+    Modal.forward (Modal.render p.stem) = some p.stem ∧
+    Modal.forward (render p) = some p.original ∧
+    splitEnd Cited.phrase p.original = some p
+
+instance (p : Period) : Decidable (supported p) := by
+  unfold supported
+  infer_instance
+
+def analyze (s : Text) : Option Period :=
+  filter (Modal.forward s >>= splitEnd Cited.phrase) supported
+
+def scopeLabel : Scope → Text
+  | .rule k => w "rule." ++ w k.label
+  | .conduct k => w "conduct." ++ w k.label
+  | .availability => w "state.available"
+
+def label (v : Reading) : Text :=
+  let termination := if v.interval.reach == .required then ".requiredEnd" else ".optionalEnd"
+  let inclusion := if v.interval.edge == .through then ".through" else ".before"
+  scopeLabel v.scope ++ w termination ++ w inclusion
+
+/-- TU1 contains the canonical ordered alternatives, comma, endpoint and
+    M2 with the action only. The inverse recomputes the entire roster. -/
+def write (p : Period) : Text :=
+  List.intercalate [9] [w "TU1", words ((readings p).map label),
+    if p.comma then [49] else [48], p.endpoint, Modal.encode p.stem]
+
+def unpack (t : Text) : Option Period := do
+  guard (t.length ≤ 6144)
+  let tag :: options :: comma :: stop :: head := t.splitOn 9 | none
+  guard (tag == w "TU1" && (comma == [48] || comma == [49]))
+  let body ← Modal.decode (List.intercalate [9] head)
+  let p : Period := ⟨body,comma == [49],stop⟩
+  guard (options == words ((readings p).map label))
+  return p
+
+def grammar : Partial.Grammar Period := ⟨analyze,render,write,unpack⟩
+def parse := Partial.forward grammar
+def read := Partial.read grammar
+def inverse := Partial.inverse grammar
+
+def check (s t : Text) : Option Period :=
+  filter (parse s) (fun p => write p = t)
+
+variable {s t : Text} {p q : Period}
+
+theorem fromSource (h : parse s = some p) :
+    supported p ∧ render p = s ∧ read (write p) = some p ∧ inverse (write p) = some s := by
+  obtain ⟨a,b⟩ := Partial.paired grammar h
+  have x := Partial.text grammar a
+  exact ⟨(Surface.evidence (v := Modal.forward s >>= splitEnd Cited.phrase)
+    (p := supported) x.1).2,x.2,b,Partial.roundTrip grammar h⟩
+
+theorem fromCode (h : read t = some p) :
+    parse (render p) = some p ∧ write p = t :=
+  Partial.fromCode grammar h
+
+theorem sameSource (h : parse s = some p) (r : read t = some q) :
+    inverse t = some s ↔ p = q :=
+  Partial.identifies grammar h r
+
+theorem sameEndpoint (h : parse s = some p) (r : read t = some q)
+    (same : inverse t = some s) :
+    p.endpoint = q.endpoint ∧ p.comma = q.comma ∧ sites p = sites q ∧
+    p.stem = q.stem ∧ readings p = readings q := by
+  cases (sameSource h r).mp same
+  exact ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+theorem check_iff : check s t = some p ↔ parse s = some p ∧ write p = t :=
+  ⟨Surface.evidence,fun h => Surface.accept h.1 h.2⟩
+
+theorem printed (h : parse s = some p) {a : Site} (m : a ∈ sites p) :
+    atSite p a := by
+  have all := (fromSource h).1.1
+  exact Cited.here (p := atSite p) all m
+
+theorem exactReturn (h : check s t = some p) :
+    inverse t = some s ∧ read t = some p ∧
+      Modal.forward s = some p.original ∧ Modal.forward (Modal.render p.stem) = some p.stem := by
+  obtain ⟨ok,rfl⟩ := check_iff.mp h
+  obtain ⟨fine,same,r,inv⟩ := fromSource ok
+  have orig : Modal.forward (render p) = some p.original := fine.2.2.2.1
+  rw [same] at orig
+  exact ⟨inv,r,orig,fine.2.2.1⟩
+
+theorem sourceReading {W : Type} (e : Evaluation W) (x : W) (n : Nat)
+    (h : check s t = some p) (v : Reading) (offered : v ∈ readings p) :
+    inverse t = some s ∧ (∀ a ∈ sites p, atSite p a) ∧ v ∈ readings p ∧
+    (DCEC.denotes (extensionForProof (model e)) empty (DCEC.embed (statement p v)) x n ↔
+      meaning e p v x n) :=
+  ⟨(exactReturn h).1,fun _ a => printed (check_iff.mp h).1 a,offered,embeddedSemantics e p v x n⟩
+
+end IPFSLogic.USCode.TrailingCondition.Until

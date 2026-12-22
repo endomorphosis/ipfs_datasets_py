@@ -4486,6 +4486,14 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/ConditionMeaning", "if tag == .unless then neg g else g", "if tag == .unless then g else neg g"),
     ("USCode/ConditionScope", "| exceptionAbsent : (¬ g w t) → Fires g w t .unless", "| exceptionAbsent : g w t → Fires g w t .unless"),
     ("USCode/ConditionIndex", "if Contains d p s then proposals p s else []", "if True then proposals p s else []"),
+    ("USCode/ConditionMeaning", "| .optional => .binary .weakUntil p final", "| .optional => .binary .until p final"),
+    ("USCode/ConditionMeaning", "| .through => .binary .both q p", "| .through => q"),
+    ("USCode/ConditionMeaning", "| .availability => during v.interval (atom (.available p) x) q", "| .availability => during v.interval a q"),
+    ("USCode/ConditionMeaning", "| .conduct k => inHistory v.interval a q k", "| .conduct k => during v.interval (modalOver a k) q"),
+    ("USCode/ConditionFragment", "| .availability => false", "| .availability => true"),
+    ("USCode/CitedCondition", "  filter (parse s) (fun p => write p = t)", "  filter (parse s) (fun _ => True)"),
+    ("USCode/ConditionIndex", "    match check s t with", "    match parse s with"),
+    ("USCode/ConditionIndex", "m.reaches b a z r", "m.reaches b a u r"),
     ("USCode/ConditionIndex", "Fires (e.condition c actor) v n c.cue ∧ events.history.happens events.action v n", "Fires (e.condition c actor) world n c.cue ∧ events.history.happens events.action v n"),
     ("USCode/PassageWindow", "| a :: xs => a.before ++ (a.body ++ material xs)", "| a :: xs => a.body ++ (a.before ++ material xs)"),
     ("USCode/PassageWindow", "| a :: xs => .intact a xs", "| a :: xs => .intact a []"),
@@ -5344,6 +5352,15 @@ def test_lean_logic_library_checks_relational_translation_and_recovery():
     for module, goals in required.items():
         assert imports.count("import IPFSLogic." + module.replace("/", ".")) == 1
         source = files[f"IPFSLogic/{module}.lean"]
+        if module in {"USCode/ConditionMeaning", "USCode/ConditionFragment", "USCode/ConditionIndex"}:
+            temporal_scope = "IPFSLogic.USCode.TrailingCondition.Until"
+            source, opening, duration = source.partition("namespace " + temporal_scope + "\n")
+            assert opening and duration.endswith(f"end {temporal_scope}\n")
+            assert not re.search(r"^namespace IPFSLogic", duration, re.MULTILINE)
+            declared = re.findall(r"^theorem (\w+)\b", duration, re.MULTILINE)
+            assert declared
+            for symbol in declared:
+                assert checks.count(f"#print axioms {temporal_scope}.{symbol}") == 1
         [scope] = re.findall(r"^namespace (IPFSLogic[.\w]+)$", source, re.MULTILINE)
         for goal in goals:
             assert re.search(rf"^theorem {goal}\b", source, re.MULTILINE)
@@ -5397,6 +5414,39 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
     assert "readCode v" in emitter and "inverseCode v == some row.source" in emitter
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
+
+
+def test_temporal_period_requires_a_separate_clock_and_reading():
+    files = gate.lean_logic_sources()
+    section = "IPFSLogic/USCode/"
+    spec = files[section + "ConditionMeaning.lean"]
+    assert "(.ordinary (.inClass p.stem.actor)) x" in spec
+    assert "(.ordinary (.acts p.stem.actionPhrase)) x" in spec
+    assert "runs v.interval (Modal.effect e.law x p.stem.actionPhrase k) limit" in spec
+    assert "histories v.interval e.law.ideal (e.law.acts p.stem.actionPhrase x) limit k" in spec
+    assert "runs v.interval (e.available p x) limit" in spec
+    assert "splitEnd Cited.phrase p.original = some p" in files[section + "CitedCondition.lean"]
+    queries = files["Tests/Axioms.lean"].splitlines()
+    for symbol in (
+        "toSorted", "addressed", "firstStop", "neverEnds", "needNotEnd", "distinctEdges",
+        "sortedSemantics", "embeddedSemantics", "family", "check_iff", "sameEndpoint",
+        "printed", "exactReturn", "sourceReading", "recorded", "selection", "different",
+        "current", "noLongerCurrent", "activeEffect", "eventAt", "visiblePermission",
+    ):
+        name = "IPFSLogic.USCode.TrailingCondition.Until." + symbol
+        assert queries.count("#print axioms " + name) == 1
+
+
+def test_duration_reader_does_not_assign_an_interpretation():
+    root = Path(gate.__file__).parent / "lean"
+    script = (root / "Tools" / "InspectModal.lean").read_text(encoding="utf-8")
+    assert "Until.statement p v" in script
+    assert "Until.check source term" in script
+    assert "TrailingCondition.Until.inverse s" in script
+    assert "Until.sites p" in script
+    examples = (root / "Tests" / "Modal.lean").read_text(encoding="utf-8")
+    for symbol in ("bothReadings", "onlyRule", "onlyConduct"):
+        assert examples.count(f"#print axioms IPFSLogic.Tests.TemporalEnd.{symbol}") == 1
 
 
 def test_lean_logic_tracks_the_printed_label_in_the_covered_class():
