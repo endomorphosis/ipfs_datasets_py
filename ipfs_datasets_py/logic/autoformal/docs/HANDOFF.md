@@ -1,5 +1,32 @@
 # Current handoff
 
+### LIR-20 and LIR-22 · Replay authenticated aggregate TRAIN context
+
+The child decoder reuses its private decoded TRAIN inputs after the original
+typed replay succeeds. Each later observation still obtains the live TRAIN
+admission acknowledgment and authenticates the exact transport files and byte
+leaves. The current file and directory identities hold through the complete
+read. Consumers get detached containers. The worker still checks context before
+and after the policy callback. When the retained inputs do not fit the existing
+retention accounting, the child repeats the full typed replay.
+
+On the identical authored signed inputs, complete V8 median provider wall time
+fell from 319.2 to 87.5 ms, and compact Qwen2 from 322.4 to 87.8 ms. Each arm used
+seven rounds of eight warm calls. All 47 distinct artifacts still passed their
+byte checks and each call still obtained one local parent acknowledgment.
+Deduplicating repeated file checks reduced 85 reads to 47. Child materializing reads and
+repeated typed digests fell from 85 and four to zero. This is a CPU measurement
+of the context callback with an in-process fixture parent. Decoder latency,
+CUDA throughput and model quality remain outside this measurement.
+
+All 80 focused local cases passed. Six signed-context cases established the
+repeated reconstruction on the preimage. Their successors preserve the context
+commitments, reject changed transports, byte leaves and live TRAIN admission,
+and verify the full replay fallback. The earlier missing test dependencies and
+the frozen fixture's refusal after dependency relocation remain in the
+qualification history. Exact measurement digest
+`a8cc528c54235d655bd6561da055954504af89dbd5a8aa1899284e0407296a23`.
+
 ### Preserve explicit exceptions, governing citations and live readback
 
 The controlled compiler and grounder now treat `except if` as one

@@ -4025,7 +4025,12 @@ def test_reviewed_inference_Qwen2_aggregate_child_replays_both_signed_train_comp
     _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, qwen2_budget=budget, compact=compact)
 
 
-def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwen2_budget=None, compact=False):
+def test_reviewed_inference_aggregate_replays_without_retention_budget(tmp_path, monkeypatch):
+    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, retain=False)
+
+
+def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwen2_budget=None, compact=False,
+                                                 retain=True):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
@@ -4141,6 +4146,7 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         assert kwargs["context_transport"] == "shared_json_v4" and kwargs["context_profile"] == context["profile"]
         assert kwargs.get("context_projection") == context.get("context_projection")
         assert kwargs["source_contexts"] == contexts
+        provider = kwargs["current_context_inputs_provider"]
         commitments = []
 
         def observe_snapshot(value):
@@ -4149,9 +4155,15 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
             return result
 
         digest_before_observation = consumer.reviewed_admission_inputs_sha256
+        read_before_observation = worker._reviewed_decoder_artifact
         with monkeypatch.context() as observer:
+            if not retain:
+                def full_budget(*_):
+                    raise OverflowError("fixture has no remaining replay budget")
+
+                observer.setattr(inference, "_source_bound_snapshot_size", full_budget)
             observer.setattr(consumer, "reviewed_admission_inputs_sha256", observe_snapshot)
-            current = kwargs["current_context_inputs_provider"]()
+            current = provider()
         # One fresh aggregate commitment on the original parent, one typed
         # check per physical transport on the child, then the child aggregate.
         expected_commitments = [context["admission_inputs_sha256"]]
@@ -4161,6 +4173,77 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
                 expected_commitments.append(component["bound_component_inputs_sha256"])
         expected_commitments.append(context["admission_inputs_sha256"])
         assert commitments == expected_commitments
+
+        physical = set()
+        for component in components:
+            for key in ("admission_transport_artifact", "bound_component_transport_artifact"):
+                if key in component:
+                    reference = worker.CheckpointArtifact.from_dict(component[key])
+                    physical.add(reference)
+                    transport = worker._parse_json(read_before_observation(reference))
+                    physical.update(worker.CheckpointArtifact.from_dict(leaf["artifact"])
+                                    for leaf in transport["byte_leaves"] if leaf["kind"] == "artifact_bytes")
+        reads = []
+
+        def observe_read(reference, **options):
+            reads.append((reference, options.get("load", True)))
+            return read_before_observation(reference, **options)
+
+        commitments.clear()
+        with monkeypatch.context() as observer:
+            observer.setattr(worker, "_reviewed_decoder_artifact", observe_read)
+            observer.setattr(consumer, "reviewed_admission_inputs_sha256", observe_snapshot)
+            repeated = provider()
+        assert commitments == (expected_commitments[:1] if retain else expected_commitments)
+        assert {reference for reference, _ in reads} == physical
+        assert all(load == (not retain) for _, load in reads)
+        if retain:
+            assert len(reads) == len(physical)
+        assert repeated == current
+        repeated["components"][0]["admission_inputs"].clear()
+        next(item for item in repeated["components"] if "bound_component_inputs" in item)[
+            "bound_component_inputs"].clear()
+        assert provider() == current
+
+        # The parent and child file checks must still run after initial custody.
+        removed = live_training.pop(components[0]["admission_id"])
+        try:
+            with pytest.raises(ValueError, match="original parent current aggregate TRAIN replay differs"):
+                provider()
+        finally:
+            live_training[components[0]["admission_id"]] = removed
+        source_transport = next(item["bound_component_transport_artifact"] for item in components
+                                if "bound_component_transport_artifact" in item)
+        source_raw = Path(source_transport["path"]).read_bytes()
+        source_value = worker._parse_json(source_raw)
+        byte_leaf = next(item["artifact"] for item in source_value["byte_leaves"] if item["kind"] == "artifact_bytes")
+        for path in (Path(source_transport["path"]), Path(byte_leaf["path"])):
+            data = path.read_bytes()
+            path.write_bytes(bytes([data[0] ^ 1]) + data[1:])
+            try:
+                with pytest.raises(worker.TrainingJobValidationError, match="reviewed decoder artifact changed"):
+                    provider()
+            finally:
+                path.write_bytes(data)
+        if retain:
+            earlier, later = reads[0][0], reads[-1][0]
+            earlier_path = Path(earlier.path)
+            original = earlier_path.read_bytes()
+
+            def change_earlier_after_read(reference, **options):
+                value = read_before_observation(reference, **options)
+                if reference == later:
+                    earlier_path.write_bytes(original + b" ")
+                return value
+
+            try:
+                with monkeypatch.context() as observer:
+                    observer.setattr(worker, "_reviewed_decoder_artifact", change_earlier_after_read)
+                    with pytest.raises(ValueError, match="source-bound role artifact changed during grouped replay"):
+                        provider()
+            finally:
+                earlier_path.write_bytes(original)
+        assert provider() == current
         assert kwargs["expected_context_inputs_sha256"] == context["context_inputs_sha256"]
         assert fixtures._aggregate_v4_context_commitment_fixture(current, context["profile"]) == commitment
         fresh = structured.consume_reviewed_contexts_v4(**current,
@@ -4233,7 +4316,7 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         path.write_bytes(raw)
         calls.clear()
     cycle = inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
-    assert calls == ["TRAIN_ADMISSION", "LOAD", "TRAIN_ADMISSION", "COMPLETE_SIGNED_CONTEXT"]
+    assert calls == ["TRAIN_ADMISSION", "LOAD", *(["TRAIN_ADMISSION"] * (7 + retain)), "COMPLETE_SIGNED_CONTEXT"]
     assert cycle["current_training_admission_sha256"] == context["admission_inputs_sha256"]
     assert cycle["current_training_policy_admission_sha256"] == policy_sha
     assert cycle["context_inputs_sha256"] == context["context_inputs_sha256"]
@@ -9313,7 +9396,9 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             assert options["cuda_rich_context"] is True
             assert options.get("context_projection") == context.get("context_projection")
             assert options["expected_context_inputs_sha256"] == context["context_inputs_sha256"]
-            live_context = options["current_context_inputs_provider"]()
+            provider = options["current_context_inputs_provider"]
+            live_context = provider()
+            assert provider() == live_context
             assert training_fixtures._aggregate_v4_context_commitment_fixture(
                 live_context, options["context_profile"]) == rich.commitment
             wire_sha = lambda value: worker._digest(inputs._reviewed_wire(value))
@@ -9458,7 +9543,7 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
     else:
         assert "cuda_validation_grant" not in cycle
     if rich is not None:
-        assert len(training_replays) >= 2
+        assert len(training_replays) == 3
         assert cycle["current_training_admission_sha256"] == context["admission_inputs_sha256"]
         assert cycle["context_inputs_sha256"] == context["context_inputs_sha256"]
         assert cycle["current_training_policy_admission_sha256"] == rich.commitment["admission_inputs_sha256"]

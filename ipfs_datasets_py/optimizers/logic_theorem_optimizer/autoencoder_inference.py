@@ -797,7 +797,7 @@ class _ReviewedReadOnlyArtifacts:
 
         reference = self.resolve(descriptor)
         if self._reserve_read is not None:
-            self._reserve_read(reference.bytes)
+            self._reserve_read(reference)
         return worker._reviewed_decoder_artifact(reference, limit=max_bytes)
 
 def _copy_source_bound_replay_value(value):
@@ -913,9 +913,6 @@ class _SourceBoundReplayRole:
     @staticmethod
     def read_retained_group(providers, *, guard_digests=None):
         """Reopen four internal roles, returning True for an exact guard-only match."""
-        from . import autoencoder_training_worker as worker
-        from ...logic.autoformal import training_cycle_inputs as inputs
-
         roles = ("query_admission", "checkpoint_admission",
                  "checkpoint_bound_component_inputs", "query_bound_component_inputs")
         if type(providers) is not tuple or len(providers) != len(roles):
@@ -928,36 +925,13 @@ class _SourceBoundReplayRole:
                 for provider, role in zip(providers, roles, strict=True)):
             return None
 
-        def identity(info):
-            return (info.st_dev, info.st_ino, info.st_mode)
-
-        def stamp(info):
-            return (*identity(info), info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
         original._acknowledge()
-        files, directories, restored = {}, {}, []
-        authenticated = set()
         snapshots = tuple(provider.__retained for provider in providers)
-        for provider, (value, leaves) in zip(providers, snapshots, strict=True):
-            for item in (provider._packed_reference or provider._reference, *leaves):
-                path = Path(item.path)
-                for parent in path.parents:
-                    if parent in directories:
-                        break
-                    directories[parent] = identity(parent.lstat())
-                before = stamp(path.lstat())
-                if files.setdefault(path, before) != before:
-                    raise ValueError("source-bound role artifact changed during grouped replay")
-                if item not in authenticated:
-                    worker._reviewed_decoder_artifact(item, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES, load=False)
-                    authenticated.add(item)
-            restored.append(value)
-        original._acknowledge()
-        # The closing callback may change local files. Keep the same byte and
-        # directory generation verified above through that effect boundary.
-        if (any(stamp(path.lstat()) != expected for path, expected in files.items())
-                or any(identity(path.lstat()) != expected for path, expected in directories.items())):
-            raise ValueError("source-bound role artifact changed during grouped replay")
+        references = (item
+                      for provider, (_, leaves) in zip(providers, snapshots, strict=True)
+                      for item in (provider._packed_reference or provider._reference, *leaves))
+        _recheck_source_bound_replay_artifacts(references, close=original._acknowledge)
+        restored = tuple(value for value, _ in snapshots)
         if guard_digests is not None:
             query, checkpoint, checkpoint_inputs, query_inputs = restored
             # The ordinary replay still handles callers that need values or
@@ -970,6 +944,39 @@ class _SourceBoundReplayRole:
                     and type(checkpoint_inputs) is dict and checkpoint_inputs.keys() == checkpoint.keys()):
                 return True
         return tuple(_copy_source_bound_replay_value(value) for value in restored)
+
+
+def _recheck_source_bound_replay_artifacts(references, *, close=None):
+    from . import autoencoder_training_worker as worker
+    from ...logic.autoformal import training_cycle_inputs as inputs
+
+    def identity(info):
+        return (info.st_dev, info.st_ino, info.st_mode)
+
+    def stamp(info):
+        return (*identity(info), info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    files, directories = {}, {}
+    authenticated = set()
+    for item in references:
+        path = Path(item.path)
+        for parent in path.parents:
+            if parent in directories:
+                break
+            directories[parent] = identity(parent.lstat())
+        before = stamp(path.lstat())
+        if files.setdefault(path, before) != before:
+            raise ValueError("source-bound role artifact changed during grouped replay")
+        if item not in authenticated:
+            worker._reviewed_decoder_artifact(item, limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES, load=False)
+            authenticated.add(item)
+    if close is not None:
+        close()
+    # Keep earlier files and their ancestry current through the entire read,
+    # including a closing callback when the existing replay contract uses one.
+    if (any(stamp(path.lstat()) != expected for path, expected in files.items())
+            or any(identity(path.lstat()) != expected for path, expected in directories.items())):
+        raise ValueError("source-bound role artifact changed during grouped replay")
 
 
 def _source_bound_snapshot_size(value, max_bytes):
@@ -3053,16 +3060,29 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
         retrieval_rows = read_json(context["retrieval_rows_artifact"])
         query_rows = [{"id": row["id"], "source_text": row["source_text"]} for row in rows]
 
-        def current_aggregate_training():
+        retained_training = None
+        retention_attempted = False
+
+        def current_aggregate_training(*, retain=False):
+            nonlocal retained_training, retention_attempted
             if parent_client.current_training_admission_digest(aggregate_sha256) != aggregate_sha256:
                 raise ValueError("original parent current aggregate TRAIN replay differs")
-            remaining = MAX_INPUT_BYTES
+            if retained_training is not None:
+                replay, references = retained_training
+                _recheck_source_bound_replay_artifacts(references)
+                return _copy_source_bound_replay_value(replay)
 
-            def reserve_read(size):
+            remaining = MAX_INPUT_BYTES
+            retain = retain and not retention_attempted
+            references = {}
+
+            def reserve_read(reference):
                 nonlocal remaining
-                remaining -= size
+                remaining -= reference.bytes
                 if remaining < 0:
                     raise ValueError("aggregate TRAIN replay exceeds the review input byte bound")
+                if retain:
+                    references[reference] = None
 
             replay = {}
             for component in context["components"]:
@@ -3081,6 +3101,18 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
                 replay[identity] = value
             if consumer.reviewed_admission_inputs_sha256(replay) != aggregate_sha256:
                 raise ValueError("pinned aggregate TRAIN replay differs from original parent snapshot")
+            if retain:
+                retention_attempted = True
+                try:
+                    size = _source_bound_snapshot_size(
+                        [replay, [vars(reference) for reference in references]], inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+                except (ValueError, OverflowError):
+                    return replay
+                # Source-bound routes give their existing query and checkpoint
+                # roles first use of the shared retention budget.
+                if not source_bound or reserve_role(size):
+                    retained_training = (replay, tuple(references))
+                    return _copy_source_bound_replay_value(replay)
             return replay
 
         training_replay = current_aggregate_training()
@@ -3107,7 +3139,7 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
             prepared_components.append(value)
 
         def current_context_inputs():
-            live = current_aggregate_training()
+            live = current_aggregate_training(retain=True)
             return {"schema": structured.AGGREGATE_CONTEXT_V4_SCHEMA,
                     "components": [{**component, **live[component["admission_id"]]}
                                    for component in prepared_components],
