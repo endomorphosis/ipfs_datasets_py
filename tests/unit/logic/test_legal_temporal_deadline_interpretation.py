@@ -1,9 +1,13 @@
 """Explicit triggered deadlines, exact source bindings and temporal semantics."""
 from copy import deepcopy
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
+
+from ipfs_datasets_py.logic.autoformal import legal_canonical_calendar as calendar
+from ipfs_datasets_py.logic.legal_ir import canonical_statement_scope as scope
 
 from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
 from ipfs_datasets_py.logic.autoformal import legal_temporal_event_interpretation as until
@@ -647,3 +651,221 @@ def test_deadline_attachment_cannot_supply_a_bare_tick_declaration(tail):
         deadline.prepare_deadline_interpretation(
             receipt, proposal, declaration(inventory, text), source_text=text,
         )
+
+
+_PAIR_TEXT = ("The agency must file notice within 2 business days after receipt of the application "
+              "or within 2 calendar days after the hearing, whichever is earlier, if no appeal is filed.")
+_PAIR_PROSE = ('Norm: "agency" must "file" "notice". Conditions: "no appeal is filed". '
+               'Temporal: within 2 business days after event "application" or '
+               'within 2 calendar days after event "hearing", whichever is earlier.')
+_PAIR_TOOLCHAIN = "leanprover/lean4:v4.34.1"
+
+
+def _pair_receipt(text=_PAIR_TEXT, *, prefix="§ Ω 📄\n"):
+    document = prefix + text + "\nA separate sentence."
+    return occurrence.build_occurrence_receipt(text, source_id="fixture:clause", document_id="fixture:edition",
+        document_text=document, clause_start=len(prefix)), document
+
+
+def _pair_scope(text, pair_literal, pair_bounds, *, drop_condition=False):
+    def anchor(start, end):
+        return {"origin": "source", "start": start, "end": end, "text": text[start:end],
+                "offset_unit": "unicode_character_half_open"}
+
+    slots = [("modality", "O", "must"), ("actor", "agency", "The agency"),
+             ("action", "file", "file"), ("object", "notice", "notice")]
+    if not drop_condition:
+        slots.append(("conditions", "no appeal is filed", "no appeal is filed"))
+    declarations = [
+        {"occurrence_id": facet, "facet": facet, "canonical_symbol": value,
+         "anchor": anchor(text.index(surface), text.index(surface) + len(surface))}
+        for facet, value, surface in slots
+    ]
+    declarations.append({"occurrence_id": "deadline", "facet": "temporal", "canonical_symbol": pair_literal,
+                         "anchor": anchor(*pair_bounds)})
+    request = {"source_text": text, "context": {"role": "none_required", "text": "", "bindings": {},
+                                               "sha256": hashlib.sha256(b"").hexdigest()}}
+    result = {"schema": scope.SCHEMA, "profile": scope.PROFILE, "family": "deontic",
+        "input": request, "input_sha256": scope._digest(request), "occurrences": declarations,
+        "rules": [{"rule_id": "fixture-duty", "body": {facet: facet for facet in scope.CORE},
+                   "qualifiers": {"conditions": None if drop_condition else {"op": "leaf", "occurrence_id": "conditions"},
+                                  "exceptions": None, "temporal": {"op": "leaf", "occurrence_id": "deadline"}}}],
+        "statement_structure": {"op": "rule", "rule_id": "fixture-duty"}, "binders": [], "unresolved": [],
+        "coverage": {"declared_status": "complete", "segments": [
+            {"span": anchor(0, len(text)), "disposition": "represented", "rule_ids": ["fixture-duty"],
+             "occurrence_ids": [row["occurrence_id"] for row in declarations], "reason": "Fictional fixture."}]}}
+    return {**result, "content_sha256": scope._digest(result)}
+
+
+def _pair_inputs(*, drop_condition=False, source_text=_PAIR_TEXT):
+    receipt, document = _pair_receipt(source_text)
+    raw_pair, = [row for row in receipt["occurrences"] if any(
+        "alternatives" in observed["parser_fields"] for observed in row["parser_observations"])]
+    parsed = raw_pair["parser_observations"][0]["parser_fields"]
+    prose = _PAIR_PROSE.replace(' Conditions: "no appeal is filed".', "") if drop_condition else _PAIR_PROSE
+    row = calendar.candidate_from_typed_calendar_prose(prose, candidate_id="fixture:paired-source")
+    sidecar = calendar.interpretation_skeleton(row)
+    formula, = sidecar["formulas"]
+    formula.update(activation_scope="all_conditions_at_evaluation_origin", exception_scope="activation_time_waiver")
+    for condition in formula["conditions"]:
+        condition["expression"] = {"op": "atom", "predicate": {"name": "qualifier", "arguments": ["no_appeal"]}}
+    formula["temporal"].update(
+        temporal_kind="compared_civil_event_deadline", origin="caller_supplied_evaluation_date_ordinal",
+        witness_lower_bound="modal_origin_inclusive", upper_inclusive=True,
+        anchor_dates={"application": "2024-05-24", "hearing": "2024-05-28"},
+        workday_calendar={"first_date": "2024-05-24", "last_date": "2024-05-30",
+                          "workdays": ["2024-05-24", "2024-05-28", "2024-05-29", "2024-05-30"]},
+        alternative_cutoffs=[{"date": "2024-05-29", "date_ordinal": 739035},
+                             {"date": "2024-05-30", "date_ordinal": 739036}],
+        date="2024-05-29", date_ordinal=739035)
+    evidence, events = {}, []
+    for arm, name, date in zip(parsed["alternatives"], ("application", "hearing"),
+                               ("2024-05-24", "2024-05-28"), strict=True):
+        start, end = arm["anchor_span"]
+        anchor = until._source_anchor({"char_start": start, "char_end": end}, receipt, source_text, document)
+        event = {"schema": "legal-civil-event-date-record/v1", "record_id": "fixture:" + name,
+                 "event_id": name, "date": date}
+        identity = deadline.digest(event)
+        evidence[identity] = event
+        events.append({"source_observation_id": anchor["source_observation_id"],
+                       "document_observation_id": anchor["document_observation_id"],
+                       "event_record_sha256": identity})
+    selected_scope = _pair_scope(source_text, formula["temporal"]["source_text"], parsed["span"],
+                                 drop_condition=drop_condition)
+    body = {"schema": "legal-paired-civil-deadline-calendar-declaration/v1",
+            "occurrence_receipt_sha256": receipt["receipt_sha256"], "scope_declaration": selected_scope,
+            "calendar_input": {"candidate": row, "interpretation": sidecar},
+            "pairs": [{"occurrence_id": raw_pair["occurrence_id"], "scope_occurrence_id": "deadline",
+                       "events": events}]}
+    return body, receipt, document, evidence
+
+
+def _prepare_pair(body, receipt, document, evidence, *, expected=None, source_text=_PAIR_TEXT):
+    return deadline.prepare_paired_civil_deadline_calendar(
+        receipt, body, expected_declaration_sha256=expected or deadline.digest(body),
+        expected_occurrence_receipt_sha256=receipt["receipt_sha256"], source_text=source_text,
+        document_text=document, event_records=evidence, toolchain=_PAIR_TOOLCHAIN)
+
+
+def test_paired_source_preserves_both_event_mentions_and_the_whole_guarded_rule():
+    body, receipt, document, evidence = _pair_inputs()
+    prepared = _prepare_pair(body, receipt, document, evidence)
+    selected, = prepared["pairs"]
+    assert selected["selector_source"]["source_text"] == "whichever is earlier"
+    assert [arm["anchor_source"]["source_text"] for arm in selected["alternatives"]] == [
+        "receipt of the application", "the hearing"]
+    assert [item["event_record"]["event_id"] for item in selected["event_bindings"]] == ["application", "hearing"]
+    for arm in selected["alternatives"]:
+        coordinates = arm["anchor_source"]["document_span"]
+        assert document[coordinates["char_start"]:coordinates["char_end"]] == arm["anchor_source"]["source_text"]
+    assert prepared["calendar_manifest"]["status"] == "prepared"
+    assert prepared["calendar_manifest"]["candidates"][0]["lowering"]["calendar_interpretations"][0]["date"] == "2024-05-29"
+    assert prepared["declaration"]["calendar_input"]["candidate"]["canonical_ir"]["rules"][0]["conditions"] == [
+        "no appeal is filed"]
+    assert prepared["independent_review_status"] == "pending"
+    assert all(value is False for value in prepared["authority"].values())
+
+
+@pytest.mark.parametrize("change", ["ordered_spans", "event_value", "event_changed_with_new_pin",
+                                   "drop_document_identity", "wrong_slot", "drop_scope", "wrong_source",
+                                   "unselected_declaration", "occurrence_pin"])
+def test_paired_source_calendar_refuses_substituted_source_scope_or_events(change):
+    body, receipt, document, evidence = _pair_inputs(drop_condition=change == "drop_scope")
+    expected = None
+    pair, = body["pairs"]
+    if change == "ordered_spans":
+        pair["events"].reverse()
+    elif change == "event_value":
+        evidence[pair["events"][0]["event_record_sha256"]]["event_id"] = "hearing"
+    elif change == "event_changed_with_new_pin":
+        record = evidence.pop(pair["events"][0]["event_record_sha256"])
+        record["date"] = "2024-05-25"
+        identity = deadline.digest(record)
+        evidence[identity] = record
+        pair["events"][0]["event_record_sha256"] = identity
+    elif change == "drop_document_identity":
+        pair["events"][0]["document_observation_id"] = None
+    elif change == "wrong_slot":
+        pair["scope_occurrence_id"] = "conditions"
+    elif change == "wrong_source":
+        document = document.replace("Ω", "Δ")
+    elif change == "unselected_declaration":
+        expected = deadline.digest(body)
+        body["pairs"] = []
+    elif change == "occurrence_pin":
+        body["occurrence_receipt_sha256"] = "0" * 64
+    with pytest.raises(ValueError):
+        _prepare_pair(body, receipt, document, evidence, expected=expected)
+
+
+@pytest.mark.parametrize(("phrase", "status"), [
+    ("The agency must file notice within 2 days after application or 2 calendar days after hearing, "
+     "whichever is earlier.", "unsupported"),
+    ("The agency must file notice if a clerk must act within 2 business days after the application or "
+     "within 2 calendar days after the hearing, whichever is earlier.", "excluded"),
+    ("The agency must file notice within 2 business days after the application or "
+     "within 2 calendar days after the hearing.", "unsupported"),
+])
+def test_paired_source_requests_do_not_turn_parser_defaults_or_exclusions_into_date_policy(phrase, status):
+    receipt, document = _pair_receipt(phrase)
+    requests = deadline.build_paired_civil_deadline_requests(receipt,
+        expected_occurrence_receipt_sha256=receipt["receipt_sha256"], source_text=phrase, document_text=document)
+    request, = requests["requests"]
+    assert request["status"] == status
+    assert request["alternatives"] == []
+    assert all(value is False for value in requests["authority"].values())
+
+
+def test_paired_source_replay_rejects_resealed_document_geometry_and_calendar_bytes():
+    body, receipt, document, evidence = _pair_inputs()
+    prepared = _prepare_pair(body, receipt, document, evidence)
+    options = dict(expected_declaration_sha256=deadline.digest(body),
+                   expected_occurrence_receipt_sha256=receipt["receipt_sha256"], source_text=_PAIR_TEXT,
+                   document_text=document, event_records=evidence, toolchain=_PAIR_TOOLCHAIN)
+    replay = deadline.validate_paired_civil_deadline_calendar
+    assert replay(prepared, receipt, **options) == prepared
+    for change in ("geometry", "module_pin"):
+        altered = deepcopy(prepared)
+        if change == "geometry":
+            altered["pairs"][0]["alternatives"][0]["anchor_source"]["document_span"]["char_start"] += 1
+        else:
+            altered["calendar_manifest"]["file_sha256"]["LegalCalendar/Candidate0000.lean"] = "0" * 64
+        with pytest.raises(ValueError, match="exact replay"):
+            replay(resign(altered), receipt, **options)
+
+
+def test_paired_source_refuses_two_different_event_bodies_with_one_record_identity():
+    body, receipt, document, evidence = _pair_inputs()
+    first, second = body["pairs"][0]["events"]
+    record = evidence.pop(second["event_record_sha256"])
+    record["record_id"] = evidence[first["event_record_sha256"]]["record_id"]
+    identity = deadline.digest(record)
+    evidence[identity] = record
+    second["event_record_sha256"] = identity
+    with pytest.raises(ValueError, match="record identity"):
+        _prepare_pair(body, receipt, document, evidence)
+
+
+def test_paired_source_refuses_an_independent_retained_deadline_missing_from_scope():
+    text = _PAIR_TEXT.split(", if", 1)[0] + ". The clerk must retain the notice before May 31, 2024."
+    body, receipt, document, evidence = _pair_inputs(drop_condition=True, source_text=text)
+    assert any(row["temporal_kind"] == "before_date" for row in receipt["parser_inventory"]["retained"])
+    with pytest.raises(ValueError, match="scope omits a source temporal observation"):
+        _prepare_pair(body, receipt, document, evidence, source_text=text)
+
+
+def test_real_lake_paired_source_and_scope_use_the_existing_calendar_gate(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+
+    executable = os.environ.get("IPFS_DATASETS_NATIVE_LAKE_TEST_EXECUTABLE")
+    if not executable:
+        pytest.skip("set explicit installed Lake executable")
+    body, receipt, document, evidence = _pair_inputs()
+    preparation = _prepare_pair(body, receipt, document, evidence)
+    native = gate.build_qualified_legal([preparation["declaration"]["calendar_input"]],
+        toolchain=_PAIR_TOOLCHAIN, lake_executable=executable, output_directory=tmp_path / "build").to_dict()
+    assert native["build_passed"] and native["manifest_coverage_passed"]
+    assert native["file_sha256"] == preparation["calendar_manifest"]["file_sha256"]
+    assert native["compiled_modules"] == ["LegalCalendar.Prelude", "LegalCalendar.Candidate0000", "LegalCalendar"]
+    assert native["binary_pins_match"] and native["workspace_cleaned"]
+    assert not (native["admitted"] or native["proof_authority"] or native["source_semantics_verified"])

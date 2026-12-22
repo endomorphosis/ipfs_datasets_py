@@ -25,6 +25,10 @@ REQUEST_SCHEMA = "legal-temporal-deadline-interpretation-requests/v1"
 DECLARATION_SCHEMA = "legal-temporal-deadline-interpretation-declaration/v1"
 ARTIFACT_SCHEMA = "legal-temporal-deadline-interpretation/v1"
 QUALIFIED_UNIT_EVIDENCE_SCHEMA = "legal-temporal-deadline-qualified-unit-evidence/v1"
+PAIRED_REQUEST_SCHEMA = "legal-paired-civil-deadline-requests/v1"
+PAIRED_DECLARATION_SCHEMA = "legal-paired-civil-deadline-calendar-declaration/v1"
+PAIRED_ARTIFACT_SCHEMA = "legal-paired-civil-deadline-calendar-preparation/v1"
+EVENT_DATE_SCHEMA = "legal-civil-event-date-record/v1"
 PROFILE = "caller-declared-triggered-deadline-property/v1"
 # G + implication + n alternating or/next pairs have maximum depth 2 + 2n.
 # Thirty ticks fit the existing native renderer's depth-64 budget unchanged.
@@ -47,6 +51,9 @@ _QUALIFIED_DAY_PREFIX = re.compile(
     r"(?P<quantity>[1-9][0-9]{0,2})\s+"
     r"(?P<unit>(?P<qualifier>(?a:business|calendar))\s+days?)\s+"
     r"(?P<connector>after)(?!\w)", re.IGNORECASE)
+_PAIRED_DAY_PREFIX = re.compile(
+    r"(?P<within>(?ai:within)\s+)?(?P<count>0|[1-9][0-9]{0,8})\s+"
+    r"(?P<calendar>(?ai:business|calendar))\s+(?P<unit>(?ai:days?))\s+(?ai:after)\s+\Z")
 _FALSE = {**until._FALSE, "deadline_semantics_inferred": False}
 _require, _closed, _copy, _wire, _seal, digest = (
     until._require, until._closed, until._copy, until._wire, until._seal, until.digest)
@@ -483,9 +490,238 @@ def validate_deadline_interpretation(artifact, receipt, proposal_receipt, *, sou
     return _copy(expected)
 
 
+def _paired_source(interval, receipt, source, document):
+    start, end = interval
+    anchor = until._source_anchor({"char_start": start, "char_end": end}, receipt, source, document)
+    _require(anchor["document_translation_resolved"], "paired deadline subspan has no exact document translation")
+    return anchor
+
+
+def _paired_surface(detail, receipt, source, document):
+    selector = detail["selector"]
+    first, second = detail["alternatives"]
+    alternatives = []
+    for index, arm in enumerate((first, second)):
+        start, end = arm["span"]
+        anchor_start, anchor_end = arm["anchor_span"]
+        _require(start < anchor_start < anchor_end == end, "paired deadline arm coordinates differ")
+        prefix = _PAIRED_DAY_PREFIX.fullmatch(source[start:anchor_start])
+        _require(prefix is not None and (index != 0 or prefix["within"]),
+                 "each paired deadline needs an explicit calendar or business day unit")
+        offset = int(prefix["count"])
+        _require(prefix["unit"].lower() == ("day" if offset == 1 else "days"),
+                 "explicit paired deadline day number differs")
+        alternatives.append({"offset": offset, "unit": prefix["calendar"].lower() + "_days",
+            "arm_source": _paired_source(arm["span"], receipt, source, document),
+            "anchor_source": _paired_source(arm["anchor_span"], receipt, source, document)})
+    return {"selector": selector,
+            "selector_source": _paired_source(detail["selector_span"], receipt, source, document),
+            "pair_source": _paired_source(detail["span"], receipt, source, document),
+            "alternatives": alternatives}
+
+
+def build_paired_civil_deadline_requests(receipt, *, expected_occurrence_receipt_sha256,
+                                        source_text, document_text=None, rule_rows=()):
+    """Replay source geometry and expose ordered mentions without filling event dates."""
+    pins = producer_pins()
+    provenance = until.provenance
+    _require(type(receipt) is dict and receipt.get("receipt_sha256") == expected_occurrence_receipt_sha256,
+             "independently selected occurrence receipt differs")
+    snapshot = _copy(receipt)
+    provenance.validate_occurrence_receipt(snapshot, source_text=source_text, document_text=document_text,
+                                           rule_rows=rule_rows)
+    document = source_text if document_text is None else document_text
+    requests = []
+    for occurrence in snapshot["occurrences"]:
+        rows = [row for row in occurrence["parser_observations"]
+                if row["parser_fields"].get("temporal_kind") in (
+                    "whichever_is_earlier", "whichever_is_later", "unsupported_deadline_attachment")]
+        if not rows:
+            continue
+        selected = {"occurrence_id": occurrence["occurrence_id"],
+                    "document_occurrence_id": occurrence["document_occurrence_id"], "alternatives": [],
+                    "status": "unsupported", "reason": "ambiguous paired deadline observation"}
+        if all(row["status"] == "excluded" for row in rows):
+            selected.update(status="excluded", reason="paired deadline is inside a condition or exception")
+        elif any("selector" not in row["parser_fields"] for row in rows):
+            selected["reason"] = "deadline attachment lacks a complete comparison and selector"
+        elif len(rows) == 1 and len(occurrence["parser_observations"]) == 1:
+            try:
+                surface = _paired_surface(rows[0]["parser_fields"], snapshot, source_text, document)
+            except ValueError as error:
+                selected["reason"] = str(error)
+            else:
+                selected.update(status="awaiting_caller_interpretation", reason=None, **surface)
+        requests.append(selected)
+    _require(_wire(receipt) == _wire(snapshot) and producer_pins() == pins,
+             "paired deadline occurrence inputs or producers changed during replay")
+    return _seal({"schema": PAIRED_REQUEST_SCHEMA, "occurrence_receipt_sha256": expected_occurrence_receipt_sha256,
+                  "source_binding": snapshot["source_binding"], "requests": requests,
+                  "authority": dict(_FALSE), "producer_pins": pins})
+
+
+def _paired_scope_rows(declaration, inventory, source_text):
+    from ..legal_ir import canonical_statement_scope as scope
+    from ..TDFOL.compiler_repairs import parse_temporal_deadline_comparison
+
+    _require(type(declaration) is dict and type(declaration.get("input")) is dict
+             and declaration["input"].get("source_text") == source_text, "paired deadline scope source differs")
+    scope.validate_scope_declaration(declaration["input"], declaration,
+                                     expected_input_sha256=declaration.get("input_sha256"))
+    geometry = scope.assess_flat_profile_compatibility(declaration)
+    _require(geometry["profiles"]["canonical_roundtrip_ir_v1"]["facet_transport_compatible_without_normalization"],
+             "paired deadline needs complete scope with lossless canonical facets")
+    occurrences = {row["occurrence_id"]: row for row in declaration["occurrences"]}
+    # Mechanical coverage includes the existing parser's qualifier observations.
+    # The supplied scope, never a lexical match, selects their rule attachment.
+    for container in inventory["containers"]:
+        start, end = container["detail"]["span"]
+        facet = container["kind"] + "s"
+        _require(any(row["facet"] == facet and row["anchor"]["origin"] == "source"
+                     and row["anchor"]["start"] <= start < end <= row["anchor"]["end"]
+                     for row in occurrences.values()), "declared scope omits a source condition or exception")
+    anchored_temporals = {(row["anchor"]["start"], row["anchor"]["end"]) for row in occurrences.values()
+                          if row["facet"] == "temporal" and row["anchor"]["origin"] == "source"}
+    _require(all(tuple(row["span"]) in anchored_temporals for row in inventory["retained"]),
+             "declared scope omits a source temporal observation")
+    rows, pairs = [], {}
+    for index, rule in enumerate(declaration["rules"]):
+        value = {facet: occurrences[key]["canonical_symbol"] if key is not None else ""
+                 for facet, key in rule["body"].items()}
+        for facet in scope.QUALIFIERS:
+            node = rule["qualifiers"][facet]
+            leaves = [] if node is None else [node] if node["op"] == "leaf" else node["children"]
+            qualifiers = [occurrences[leaf["occurrence_id"]] for leaf in leaves]
+            value[facet] = [item["canonical_symbol"] for item in qualifiers]
+            if facet == "temporal":
+                for position, item in enumerate(qualifiers):
+                    comparison = parse_temporal_deadline_comparison(item["canonical_symbol"])
+                    if comparison is not None:
+                        identity = item["occurrence_id"]
+                        _require(identity not in pairs, "shared paired deadline requires its own scope owner")
+                        pairs[identity] = (index, position, item["anchor"], comparison)
+        rows.append(value)
+    return rows, pairs
+
+
+def _paired_event_bindings(events, records, request, comparison, dates):
+    _require(type(events) is list and len(events) == 2, "two ordered paired event bindings required")
+    _require(request["selector"] == comparison.selector, "paired deadline selector differs from exact source")
+    result = []
+    for event, arm, typed in zip(events, request["alternatives"], comparison.alternatives, strict=True):
+        _closed(event, {"source_observation_id", "document_observation_id", "event_record_sha256"},
+                "paired event binding")
+        anchor = arm["anchor_source"]
+        _require(all(event[field] == anchor[field] for field in ("source_observation_id", "document_observation_id")),
+                 "ordered paired event observation differs")
+        identity = event["event_record_sha256"]
+        _require(type(identity) is str and identity in records, "selected paired event record is missing")
+        observed = records[identity]
+        _closed(observed, {"schema", "record_id", "event_id", "date"}, "paired event date record")
+        _require(observed["schema"] == EVENT_DATE_SCHEMA and digest(observed) == identity
+                 and type(observed["record_id"]) is str and bool(observed["record_id"].strip()),
+                 "selected paired event date record differs")
+        _require((arm["offset"], arm["unit"], observed["event_id"]) == (typed.offset, typed.unit, typed.anchor),
+                 "source arm quantity, calendar or declared event differs from its typed slot")
+        _require(observed["date"] == dates[typed.anchor], "paired event record differs from the declared calendar date")
+        result.append({**event, "event_record": observed})
+    return result
+
+
+def prepare_paired_civil_deadline_calendar(receipt, declaration, *, expected_declaration_sha256,
+        expected_occurrence_receipt_sha256, source_text, document_text=None, event_records, toolchain, rule_rows=()):
+    """Bind a whole declared scope and its ordered event records to calendar preparation.
+
+    The two independent pins select the original occurrence receipt and the
+    caller's declaration. Event records are required in full and replayed by
+    identity. The result records a proposal for independent review.
+    """
+    from . import legal_calendar_lake as gate
+    from ..legal_ir import canonical_statement_scope as scope
+
+    scope_path = Path(scope.__file__).resolve()
+    scope_pin = hashlib.sha256(scope_path.read_bytes()).hexdigest()
+    _closed(declaration, {"schema", "occurrence_receipt_sha256", "scope_declaration", "calendar_input",
+                         "pairs"}, "paired deadline calendar declaration")
+    detached = _copy(declaration)
+    _require(detached["schema"] == PAIRED_DECLARATION_SCHEMA and digest(detached) == expected_declaration_sha256
+             and detached["occurrence_receipt_sha256"] == expected_occurrence_receipt_sha256,
+             "independently selected paired deadline declaration differs")
+    _require(type(event_records) is dict and len(event_records) <= 2 * scope.MAX_RULES,
+             "bounded paired event records required")
+    records = _copy(event_records)
+    saved_receipt = _copy(receipt)
+    source = build_paired_civil_deadline_requests(saved_receipt,
+        expected_occurrence_receipt_sha256=expected_occurrence_receipt_sha256,
+        source_text=source_text, document_text=document_text, rule_rows=rule_rows)
+    raw = {row["occurrence_id"]: row for row in source["requests"] if row["status"] != "excluded"}
+    _require(raw and all(row["status"] == "awaiting_caller_interpretation" for row in raw.values()),
+             "source has missing or unsupported paired civil deadline evidence")
+    rules, slots = _paired_scope_rows(detached["scope_declaration"],
+                                      saved_receipt["parser_inventory"], source_text)
+    entry = detached["calendar_input"]
+    _closed(entry, {"candidate", "interpretation"}, "paired calendar input")
+    prepared = gate.prepare_qualified_legal([entry], toolchain=toolchain)
+    manifest = prepared.to_dict()
+    candidate, = manifest["candidates"]
+    _require(candidate["status"] == "supported", "paired calendar gate refused declaration: " + candidate.get("reason", ""))
+    _require(_wire(entry["candidate"]["canonical_ir"]["rules"]) == _wire(rules),
+             "controlled calendar rules differ from the declared source scope")
+    lowerings = {(row["formula_index"], row["original_canonical_temporal_index"]): row
+                 for row in candidate["lowering"]["calendar_interpretations"] if "comparison" in row}
+    declared = detached["pairs"]
+    _require(type(declared) is list and len(declared) == len(raw) == len(slots) == len(lowerings),
+             "complete paired source, scope and calendar slot population required")
+    joined, used, event_ids, record_ids = [], set(), {}, {}
+    for selected, occurrence_id in zip(declared, raw, strict=True):
+        _closed(selected, {"occurrence_id", "scope_occurrence_id", "events"}, "paired scope selection")
+        identity = selected["scope_occurrence_id"]
+        _require(selected["occurrence_id"] == occurrence_id and type(identity) is str and identity in slots,
+                 "paired source order or selected scope slot differs")
+        request = raw[occurrence_id]
+        index, position, anchor, comparison = slots.pop(identity)
+        span = request["pair_source"]["source_span"]
+        _require(anchor["origin"] == "source" and (anchor["start"], anchor["end"]) ==
+                 (span["char_start"], span["char_end"]), "paired temporal slot does not cover the exact source occurrence")
+        _require((index, position) in lowerings, "selected scope slot has no calendar lowering")
+        lowered = lowerings[index, position]
+        events = _paired_event_bindings(selected["events"], records, request, comparison, lowered["anchor_dates"])
+        for row in events:
+            pin, record = row["event_record_sha256"], row["event_record"]
+            _require(record_ids.setdefault(record["record_id"], pin) == pin,
+                     "paired event record identity has different selected bodies")
+            _require(event_ids.setdefault(record["event_id"], pin) == pin,
+                     "named event has different selected records in one calendar interpretation")
+            used.add(pin)
+        joined.append({**request, "scope_occurrence_id": identity,
+                       "formula_index": index, "temporal_index": position, "event_bindings": events})
+    _require(used == set(records), "unselected paired event records supplied")
+    _require(producer_pins() == source["producer_pins"]
+             and hashlib.sha256(scope_path.read_bytes()).hexdigest() == scope_pin
+             and _wire(declaration) == _wire(detached) and _wire(event_records) == _wire(records)
+             and _wire(receipt) == _wire(saved_receipt),
+             "paired calendar producers or declared inputs changed during preparation")
+    return _seal({"schema": PAIRED_ARTIFACT_SCHEMA, "declaration": detached,
+        "declaration_sha256": expected_declaration_sha256, "source_requests_sha256": source["receipt_sha256"],
+        "source_binding": source["source_binding"], "pairs": joined, "calendar_manifest": manifest,
+        "scope_producer_sha256": scope_pin, "independent_review_status": "pending", "authority": dict(_FALSE)})
+
+
+def validate_paired_civil_deadline_calendar(artifact, receipt, **options):
+    """Regenerate the raw spans, selected event records and calendar gate manifest."""
+    _require(type(artifact) is dict and artifact.get("schema") == PAIRED_ARTIFACT_SCHEMA,
+             "versioned paired deadline calendar preparation required")
+    regenerated = prepare_paired_civil_deadline_calendar(receipt, artifact.get("declaration"), **options)
+    _require(_wire(artifact) == _wire(regenerated), "paired calendar preparation differs from exact replay")
+    return regenerated
+
+
 __all__ = ["build_deadline_requests", "prepare_deadline_interpretation", "validate_deadline_interpretation",
            "producer_pins", "digest", "REQUEST_SCHEMA", "DECLARATION_SCHEMA", "ARTIFACT_SCHEMA", "PROFILE",
            "MAX_DEADLINE_TICKS", "MAX_AST_DEPTH", "MAX_AST_NODES",
            "QUALIFIED_UNIT_EVIDENCE_SCHEMA", "build_deadline_qualified_unit_evidence",
            "validate_deadline_qualified_unit_evidence", "DATE_EVIDENCE_SCHEMA",
-           "build_deadline_date_evidence", "validate_deadline_date_evidence"]
+           "build_deadline_date_evidence", "validate_deadline_date_evidence",
+           "build_paired_civil_deadline_requests", "prepare_paired_civil_deadline_calendar",
+           "validate_paired_civil_deadline_calendar", "PAIRED_REQUEST_SCHEMA", "PAIRED_DECLARATION_SCHEMA",
+           "PAIRED_ARTIFACT_SCHEMA", "EVENT_DATE_SCHEMA"]

@@ -1,5 +1,27 @@
 # Current handoff
 
+## Bind paired civil deadlines to the original legal text
+
+A source-bound calendar preparation replays the exact occurrence receipt,
+including the complete document identity and the spans of both arms, both
+event mentions, and the selector. It checks explicit calendar or business
+day wording before accepting an arm. Bare days, unresolved comparisons, and
+comparisons inside conditions or exceptions keep their source evidence and
+stay outside this preparation path.
+
+The caller supplies a pinned whole-scope declaration and both ordered event
+date records. The bridge checks the selected temporal leaf, the full rule
+projection, each observed condition, exception and temporal qualifier, and
+record identities across the preparation. It then calls the existing Lean
+calendar gate and returns its exact preparation manifest. The review status
+stays pending. Independently reviewed statutory meanings and event records
+are still required for corpus or training use.
+
+The guarded fictional source fixture built three modules with installed
+Lean 4.34.1. Local software validation includes exact document translation,
+swapped arms, replaced or contradictory records, and dropped scope. Both
+new custody regressions reproduced on the initial bridge before correction.
+
 ### 2026-12-22 Counted actors and signed protected source spans
 
 The flat compiler abstains on an explicit count over the actor population
