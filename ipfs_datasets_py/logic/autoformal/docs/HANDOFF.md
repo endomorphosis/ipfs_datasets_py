@@ -1,5 +1,22 @@
 # Current handoff
 
+### Reopen archived review inputs when checking V5 continuation
+
+Each positive source-bound V5 stage now reopens its archived assessment
+and byte-preserving admission transport within the existing ancestry
+budget. The verifier compares the restored inputs with the exact component
+receipts and includes the files in the final readback. A missing admission
+file, changed assessment, or transport from a different stage prevents
+continuation. The local fictional chain covers enrollment, amendment,
+withdrawal, and readmission. Historical byte custody and current review
+authority have separate checks.
+
+### Refuse complete source split across quoted qualifier lists
+
+The source-withheld lexical scorer checks the quoted condition, exception, and temporal payloads in rendering order. A complete original row split across two of those lists is refused before rendering or recompilation. The refusal retains the decoded IR and the full attempted-row denominator. The exact structured prose and ordinary quoted-value controls still pass.
+
+Three fictional cases reconstructed the original from the split literals and reproduced the refusal gap on the published baseline. All 341 cases in the owning local software suite passed after the fix. These tests exercise literal source carriage and the canonical syntax cycle.
+
 ### Carry signed query history through managed held-out evaluation
 
 A source-bound held-out request with an independently pinned physical

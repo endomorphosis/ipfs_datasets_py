@@ -246,10 +246,10 @@ def _predicted_source_copy_reason(predicted_ir, original_source, *, quoted):
     if (any(carries_source(rule[field]) for field in ("actor", "action", "object"))
             or any(carries_source(atom) for atoms in qualifiers for atom in atoms)):
         return "complete_original_source_in_predicted_atom"
-    if quoted and any(
-        len(atoms) > 1 and source in " ".join(" ".join(atoms).split()) for atoms in qualifiers
-    ):
-        return "complete_original_source_across_predicted_qualifiers"
+    if quoted:
+        qualifier_text = " ".join(atom for atoms in qualifiers for atom in atoms)
+        if source in " ".join(qualifier_text.split()):
+            return "complete_original_source_across_predicted_qualifiers"
     return None
 
 

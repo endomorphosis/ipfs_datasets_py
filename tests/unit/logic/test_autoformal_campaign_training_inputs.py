@@ -5629,6 +5629,8 @@ def test_reviewed_source_bound_v5_ancestry_replays_bound_history_without_trainin
     ("intermediate-split-pin", "staged component row order or split commitment differs"),
     ("intermediate-repeated-row", "unique source-bound continuation stage row IDs required"),
     ("missing-intermediate-admission", "closed artifact reference required"),
+    ("intermediate-assessment-changed", "archived assessment differs from its observed reviewed stage receipt"),
+    ("intermediate-admission-substituted", "archived admission transport differs from its observed component receipts"),
     ("claimed-authority", "preparation metadata cannot confer authority"),
     ("current-bound-aggregate", "endpoint bound transport commitment differs"),
     ("historical-component-identity", "endpoint component differs from staged transport or split"),
@@ -5669,7 +5671,8 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
         stage["parent_artifact"] = repin(withdrawal, "retired")
         repin_stage(stage)
     elif mutation in ("intermediate-bound-transport", "intermediate-split-pin", "intermediate-repeated-row",
-                      "missing-intermediate-admission"):
+                      "missing-intermediate-admission", "intermediate-assessment-changed",
+                      "intermediate-admission-substituted"):
         intermediate = _reviewed_doc(registry, amended)
         if mutation == "intermediate-bound-transport":
             transport = _reviewed_doc(registry, intermediate["bound_component_transport_artifact"])
@@ -5682,10 +5685,23 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
             rows = _reviewed_doc(registry, intermediate["rows_artifact"])
             intermediate["rows_artifact"] = repin([*rows, rows[0]], "rows")
             intermediate["consumer_receipt"]["row_count"] += 1
-        else:
+        elif mutation == "missing-intermediate-admission":
             intermediate["admission_transport_artifact"] = None
+        elif mutation == "intermediate-assessment-changed":
+            assessment = _reviewed_doc(registry, intermediate["admission_assessment_artifact"])
+            component, = assessment.values()
+            component["review_authority"]["evaluation_time_utc"] = "2026-10-15T12:06:01Z"
+            intermediate["admission_assessment_artifact"] = repin(assessment, "assessment")
+        else:
+            different = _reviewed_doc(registry, current[0])["admission_transport_artifact"]
+            assert different != intermediate["admission_transport_artifact"]
+            intermediate["admission_transport_artifact"] = different
         withdrawal = _reviewed_doc(registry, retired)
         withdrawal["parent_artifact"] = repin(intermediate, "intermediate")
+        if mutation in ("intermediate-assessment-changed", "intermediate-admission-substituted"):
+            # Isolate the archived review evidence check from the ordinary
+            # withdrawal check for the enclosing parent stage digest.
+            withdrawal["withdrawal_provenance"]["parent_artifact_sha256"] = withdrawal["parent_artifact"]["sha256"]
         stage = _reviewed_doc(registry, current[0])
         stage["parent_artifact"] = repin(withdrawal, "retired")
         repin_stage(stage)
@@ -5713,6 +5729,25 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
         inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
             reads, **options, expected_source_sha256=pins)
     assert registry.stage_calls == before
+
+
+def test_reviewed_source_bound_v5_ancestry_requires_archived_admission_bytes(
+        _reviewed_source_bound_ancestry_fixture, tmp_path):
+    data, original, amended, _, current, pins = _reviewed_source_bound_ancestry_fixture
+    intermediate = _reviewed_doc(data.registry, amended)
+    transport = Path(intermediate["admission_transport_artifact"]["path"])
+    moved = tmp_path / "unavailable-review-inputs"
+    writes = data.registry.stage_calls
+    transport.rename(moved)
+    try:
+        with pytest.raises(FileNotFoundError) as error:
+            inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
+                data.registry, **_reviewed_stage_ancestry_kwargs(data, original, current),
+                expected_source_sha256=pins)
+    finally:
+        moved.rename(transport)
+    assert Path(error.value.filename) == transport
+    assert data.registry.stage_calls == writes
 
 
 @pytest.mark.parametrize("changed_endpoint", [

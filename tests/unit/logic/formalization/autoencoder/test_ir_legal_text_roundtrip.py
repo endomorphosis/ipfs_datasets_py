@@ -2554,6 +2554,58 @@ def test_source_withheld_quoted_rendering_refuses_complete_source_split_across_q
     assert result["prose_recompilation"]["callback_calls"] == 1
 
 
+@pytest.mark.parametrize("first_facet,second_facet", [
+    ("conditions", "exceptions"),
+    ("conditions", "temporal"),
+    ("exceptions", "temporal"),
+])
+def test_source_withheld_quoted_rendering_refuses_source_split_between_qualifier_lists(
+        bundle, actual_roundtrip_owner, monkeypatch, first_facet, second_facet):
+    rows = bundle["corpus"]["rows"]
+    rows[1]["target"]["rules"][0]["object"] = 'the label "File under seal"'
+    bundle["repin"]()
+    original = rows[0]["source_text"]
+    actor, action = original.split(" must ", 1)
+    first, second = actor + " must", action
+    copied = clone(rows[0]["target"])
+    copied["rules"][0][first_facet] = [first]
+    copied["rules"][0][second_facet] = [second]
+    replace_candidate(bundle["report"]["rows"][0], copied)
+
+    owner = actual_roundtrip_owner
+    render = owner._render_quoted_predicted_ir
+    preview = render(copied, "fictional-cross-qualifier-source-control")
+    assert preview["status"] == "rendered"
+    inverse = owner._recompile_quoted_prose(preview["text"], "fictional-cross-qualifier-source-control")
+    assert inverse["status"] == "recompiled"
+    reconstructed = inverse["candidate_ir"]["rules"][0]
+    assert " ".join(reconstructed[first_facet] + reconstructed[second_facet]) == original
+    assert all(original not in fragment for fragment in (first, second))
+    calls = []
+
+    def observe_rendering(predicted, request):
+        calls.append(clone(predicted))
+        return render(predicted, request)
+
+    monkeypatch.setattr(owner, "_render_quoted_predicted_ir", observe_rendering)
+    result = _score_actual_roundtrip(owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True)
+    refused, ordinary = result["rows"]
+    assert refused["outcome"] == "decoded"
+    assert refused["candidate_ir_sha256"] == digest(copied)
+    assert refused["rendering"]["status"] == "refused"
+    assert refused["rendering"]["reason"] == "complete_original_source_across_predicted_qualifiers"
+    assert refused["rendering"]["text"] is None
+    assert refused["recompilation"]["status"] == "unavailable"
+    assert calls == [rows[1]["target"]]
+    assert ordinary["rendering"]["status"] == "rendered"
+    assert ordinary["recompilation"]["output_ir"] == rows[1]["target"]
+    assert result["counts"]["attempted"] == result["counts"]["decoded"] == 2
+    assert result["counts"]["rendering_refused"] == 1
+    assert result["valid_evaluation"] and not result["operational_complete"]
+    assert result["prose_recompilation"]["callback_calls"] == 1
+
+
 def test_source_withheld_quoted_rendering_preserves_exact_structured_prose(
         bundle, actual_roundtrip_owner):
     row = bundle["corpus"]["rows"][0]

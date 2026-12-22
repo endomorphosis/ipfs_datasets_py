@@ -3415,20 +3415,32 @@ def _reviewed_source_bound_ancestry_sources(consumer, splits):
 
 def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consumer, bound_implementation):
     from . import corpus_parent_occurrence_adapter as producers
+    from . import legal_reviewed_norm_admission_v3 as admission
 
     need = _reviewed_decoder_need
     row_ids = [row["id"] for row in rows]
     need(all(type(row_id) is str for row_id in row_ids) and len(set(row_ids)) == len(rows),
          "unique source-bound continuation stage row IDs required")
-    _reviewed_ref(stage["admission_assessment_artifact"])
-    _reviewed_ref(stage["admission_transport_artifact"])
     _reviewed_component_parent_memberships(stage["consumer_receipt"], rows, consumer, admission_version="v3")
     positions = {row_id: index for index, row_id in enumerate(row_ids)}
-    for component in stage["consumer_receipt"]["components"]:
+    receipts = stage["consumer_receipt"]["components"]
+    for component in receipts:
         indices = [positions[row_id] for row_id in component["row_ids"]]
         need(indices == sorted(indices) and component["receipt"]["input_sha256s"].get("split_manifest")
              == stage["split_manifest_artifact"]["sha256"],
              "source-bound continuation staged component row order or split commitment differs")
+    # Continuation relies on archived review evidence, without running past
+    # review policy. All of its bytes join the bounded ancestry readback.
+    _reviewed_archived_assessment_pins(stage, read_artifact, admission, need)
+    transport = _reviewed_json(read_artifact(stage["admission_transport_artifact"]))
+    need(type(transport) is dict and type(transport.get("byte_leaves")) is list
+         and len(transport["byte_leaves"]) <= 4096, "unsupported archived admission byte leaf capacity")
+    admitted = _reviewed_restore_replay_inputs(transport, read_artifact,
+        schema=_REVIEWED_ADMISSION_TRANSPORT_SCHEMA, digest_field="admission_inputs_sha256")
+    need(type(admitted) is dict and set(admitted) == {item["component_id"] for item in receipts}
+         and all(consumer.reviewed_admission_inputs_sha256(admitted[item["component_id"]])
+                 == item["admission_inputs_sha256"] for item in receipts),
+         "archived admission transport differs from its observed component receipts")
     bound_sha, components, _ = _reviewed_staged_bound_components(stage, read_artifact, consumer, require=need)
     for identity, _ in components.values():
         wire = identity["producer_pins"]
