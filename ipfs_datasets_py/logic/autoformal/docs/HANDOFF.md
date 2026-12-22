@@ -1,5 +1,23 @@
 # Current handoff
 
+### Recheck both numbered theorem bodies in Lean
+
+The fictional §7213 FOL and §7214 mixed TDFOL projections now use the existing
+Lean body-checking machinery. The planner independently replays the checked
+corpus and crosswalk before selecting each retained type, operative occurrence,
+and common §101 definition. The augmented probe compares the complete fresh
+type and universe parameters and passes the freshly compiled proof value back
+through the Lean kernel. Both obligations keep the source-definition premise
+inside their quantified statements.
+
+The managed regression requires a distinct request-bound observation for each
+theorem and refuses the sibling's report even with its matching log pins. The
+reported raw allocation heartbeats cover the kernel declaration check and
+readback. Prospective body requests still withhold generic theorem verdicts
+and proof receipts, and the fixture preserves zero training and evaluation
+gold masks. Independent statutory review and governing-edition selection
+remain open.
+
 ### Replay six fictional occurrences from a second producer checkout
 
 The package-relative preparation fixture keeps the signed source history,

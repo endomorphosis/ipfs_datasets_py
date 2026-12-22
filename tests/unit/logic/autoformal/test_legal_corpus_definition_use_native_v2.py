@@ -11229,10 +11229,8 @@ def test_numbered_fictional_dual_use_installed_lean_binds_both_plain_type_probes
     assert lake == executable and checked["compiler_binary_sha256"] == binary_pins
     runner = ResourceAdmittedToolRunner(
         parent_lease=parent, cpu_slots=1, child_process_slots=parent.child_process_slots)
-    captures = []
-    for row, family, plan, directory in selections:
-        prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
-            plan, realization.files, expected_request_sha256=plan.digest)
+
+    def run_probe(prepared, probe_bounds, directory):
         state = prepared.to_dict()
         files = {name: body.encode("utf-8") for name, body in prepared.files}
         compiled = tuple(".lake/build/lib/lean/" + name.replace(".", "/") + ".olean"
@@ -11242,16 +11240,29 @@ def test_numbered_fictional_dual_use_installed_lean_binds_both_plain_type_probes
             input_files=files, output_paths=(*compiled, *files), owned_process_observation=True,
             environment={"ELAN_TOOLCHAIN": state["toolchain"], "LEAN_NUM_THREADS": "1"},
             limits=capture._managed_modal_run_limits(
-                process, plan.bounds, min(60, plan.bounds.timeout_ms / 1000),
-                min(plan.bounds.max_memory_bytes, parent.memory_mb * 1024**2), len(compiled) + len(files)))
+                process, probe_bounds, min(60, probe_bounds.timeout_ms / 1000),
+                min(probe_bounds.max_memory_bytes, parent.memory_mb * 1024**2), len(compiled) + len(files)))
         run = runner.run(invocation)
         stdout, stderr = run.stdout.encode("utf-8"), run.stderr.encode("utf-8")
         (directory / "stdout.txt").write_bytes(stdout)
         (directory / "stderr.txt").write_bytes(stderr)
         (directory / "runner-error.txt").write_text(run.error, encoding="utf-8")
         assert type(run) is process.ToolRunResult
-        returned_bytes = capture._physical_modal_probe_result(run, invocation, native, process, plan.bounds)
+        returned_bytes = capture._physical_modal_probe_result(run, invocation, native, process, probe_bounds)
         assert native._binary_recheck(binary_pins) and not parent.released and not parent.cancelled
+        return stdout, stderr, {
+            "command": list(invocation.argv), "returncode": run.returncode,
+            "binary_sha256": binary_pins, "returned_bytes": returned_bytes,
+            "native_lifecycle": run.native_lifecycle.to_dict(),
+            "resource_observation": capture._managed_modal_resource_record(run, process),
+        }
+
+    captures = []
+    projections = []
+    for row, family, plan, directory in selections:
+        prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+            plan, realization.files, expected_request_sha256=plan.digest)
+        stdout, stderr, scope = run_probe(prepared, plan.bounds, directory)
         pins = dict(checked_corpus_archive_raw=archive, expected_checked_corpus_archive_sha256=archive_pin,
                     checked_corpus_replay_inputs_raw=replay_inputs,
                     expected_checked_corpus_replay_inputs_sha256=replay_pin,
@@ -11259,10 +11270,7 @@ def test_numbered_fictional_dual_use_installed_lean_binds_both_plain_type_probes
                     expected_preparation_sha256=preparer.preparation_sha256(prepared),
                     expected_stdout_sha256=sha(stdout), expected_stderr_sha256=sha(stderr))
         (directory / "runner-scope.json").write_bytes(canonical({
-            "command": list(invocation.argv), "returncode": run.returncode,
-            "binary_sha256": binary_pins, "returned_bytes": returned_bytes,
-            "native_lifecycle": run.native_lifecycle.to_dict(),
-            "resource_observation": capture._managed_modal_resource_record(run, process),
+            **scope,
             "pins": {key: value for key, value in pins.items() if key.endswith("_sha256")},
         }))
         projection = claims.prepare_retained_source_bound_physical_kernel_claim_v2(
@@ -11284,6 +11292,7 @@ def test_numbered_fictional_dual_use_installed_lean_binds_both_plain_type_probes
             projection, plan, realization.files, stdout, stderr, expected_projection_sha256=pin, **pins) == projection
         (directory / "projection.json").write_bytes(projection.projection_json.encode("utf-8"))
         captures.append((plan, stdout, stderr, pins, pin))
+        projections.append(projection)
 
     plan, stdout, stderr, pins, _ = captures[0]
     _, sibling_stdout, sibling_stderr, sibling_pins, _ = captures[1]
@@ -11320,6 +11329,89 @@ def test_numbered_fictional_dual_use_installed_lean_binds_both_plain_type_probes
             plan, realization.files, stdout, stderr,
             **{**pins, "checked_corpus_archive_raw": crossed_archive,
                "expected_checked_corpus_archive_sha256": crossed_pin})
+
+    body_bounds = replace(bounds, max_steps=1_000_000)
+    rechecks = []
+    for selection, captured, projection in zip(selections, captures, projections, strict=True):
+        row, family, source_plan, type_directory = selection
+        plan, type_stdout, type_stderr, type_pins, projection_pin = captured
+        assert plan == source_plan
+        inputs = dict(
+            **type_pins, expected_projection_sha256=projection_pin, bounds=body_bounds,
+            expected_unit_id=row["unit_id"], expected_definition_unit_id=rows["usc:us:10:101"]["unit_id"])
+        retained = (projection, plan, realization.files, type_stdout, type_stderr)
+        kernel_request = planner.prepare_retained_source_bound_physical_kernel_request_v2(*retained, **inputs)
+        request_wire = kernel_request.to_dict()
+        payload = request_wire["payload"]
+        claim, = projection.claims
+        assert kernel_request.declaration_id == plan.declaration_id == claim.declaration_id
+        assert payload["schema"] == "legal-corpus-source-bound-physical-kernel-request/v1"
+        assert payload["source_refs"] == list(claim.source_refs)
+        assert payload["quantified_hypothesis_count"] == 1 and payload["external_assumption_count"] == 0
+        assert payload["retained_capture_provenance"] == projection.to_dict()["checked_capture_provenance"]
+        assert payload["dispatch_qualified"] is payload["execution_profile_qualified"] is False
+        assert not any(payload["authority"].values())
+        body_inputs = {**inputs, "expected_kernel_request_sha256": kernel_request.digest}
+        prepared = preparer.prepare_retained_source_bound_physical_kernel_replay_v2(*retained, **body_inputs)
+        preparation_pin = preparer.preparation_sha256(prepared)
+        state = prepared.to_dict()
+        assert state["retained_type_capture_sha256"] == payload["retained_capture_provenance"]["type_capture_sha256"]
+        assert state["source_probe_preparation_sha256"] == type_pins["expected_preparation_sha256"]
+
+        directory = tmp_path / ("plain-body-recheck-" + row["legal_id"].rsplit(":", 1)[-1])
+        directory.mkdir()
+        request_raw = canonical(request_wire)
+        preparation_raw = canonical(preparer._envelope(prepared))
+        assert sha(request_raw) == kernel_request.digest and sha(preparation_raw) == preparation_pin
+        (directory / "selected-kernel-request.json").write_bytes(request_raw)
+        (directory / "body-preparation.json").write_bytes(preparation_raw)
+        report_stdout, report_stderr, scope = run_probe(prepared, kernel_request.bounds, directory)
+        report_pins = dict(expected_report_stdout_sha256=sha(report_stdout),
+                           expected_report_stderr_sha256=sha(report_stderr))
+        reader_inputs = {**body_inputs, "expected_replay_preparation_sha256": preparation_pin}
+        body_observation = capture.read_retained_source_bound_physical_kernel_replay_v2(
+            *retained, report_stdout, report_stderr, **reader_inputs, **report_pins)
+        assert body_observation["schema"] == "legal-corpus-source-bound-physical-kernel-replay-observation/v1"
+        assert body_observation["request_sha256"] == kernel_request.digest
+        assert body_observation["preparation_sha256"] == preparation_pin
+        assert body_observation["source_request_sha256"] == plan.digest
+        assert body_observation["theorem"] == plan.declaration_id
+        assert body_observation["kernel_statement_sha256"] == payload["kernel_statement_sha256"]
+        assert body_observation["type_capture_sha256"] == state["retained_type_capture_sha256"]
+        assert (
+            0 < body_observation["steps"] == body_observation["end"] - body_observation["start"]
+            <= body_bounds.max_steps
+        )
+        assert body_observation["dispatch_qualified"] is body_observation["execution_profile_qualified"] is False
+        assert body_observation["proof_usable"] is body_observation["proof_receipt_issued"] is False
+        assert body_observation["training_mask"] == body_observation["evaluation_gold_mask"] == 0
+        assert not any(body_observation["authority"].values())
+        observation_raw = canonical(body_observation)
+        scope_raw = canonical({
+            **scope, "pins": {key: value for key, value in {**reader_inputs, **report_pins}.items()
+                             if key.endswith("_sha256")},
+            "observation_sha256": sha(observation_raw),
+        })
+        assert scope["returned_bytes"] + len(observation_raw) + len(scope_raw) <= kernel_request.bounds.max_output_bytes
+        (directory / "body-observation.json").write_bytes(observation_raw)
+        (directory / "runner-scope.json").write_bytes(scope_raw)
+        assert (type_directory / "stdout.txt").read_bytes() == type_stdout
+        assert (type_directory / "stderr.txt").read_bytes() == type_stderr
+        assert sha((type_directory / "projection.json").read_bytes()) == projection_pin
+        request.node.user_properties.extend((
+            (f"physical_numbered_{family}_body_request_sha256", kernel_request.digest),
+            (f"physical_numbered_{family}_body_preparation_sha256", preparation_pin),
+            (f"physical_numbered_{family}_body_observation_sha256", sha(observation_raw)),
+        ))
+        rechecks.append((retained, reader_inputs, report_stdout, report_stderr, report_pins))
+
+    retained, reader_inputs, _, _, _ = rechecks[0]
+    _, _, sibling_body_stdout, sibling_body_stderr, sibling_body_pins = rechecks[1]
+    with pytest.raises(ValueError, match="exact request-bound physical kernel replay observation required"):
+        capture.read_retained_source_bound_physical_kernel_replay_v2(
+            *retained, sibling_body_stdout, sibling_body_stderr, **reader_inputs, **sibling_body_pins)
+    assert (tmp_path / "checked-corpus-archive.data").read_bytes() == archive
+    assert (tmp_path / "checked-corpus-replay-inputs.data").read_bytes() == replay_inputs
     assert all(not path.exists() for path in original_paths)
     assert native.read_reviewed_physical_definition_realization_sdk_custody_v2(
         handle, parent_lease=parent, **profiles, **original_pins) == original_custody

@@ -26,6 +26,8 @@ PHYSICAL_TYPE_OBSERVATION_SCHEMA = "legal-physical-whole-norm-closed-type-probe/
 PHYSICAL_PROBE_MODULE = "PhysicalWholeNormElaboration"
 MODAL_REPLAY_SCHEMA = "legal-corpus-v7-retained-modal-kernel-replay-preparation/v1"
 MODAL_REPLAY_PROFILE = "physical-modal-original-theorem-add-decl-core-raw-heartbeats/v1"
+PHYSICAL_REPLAY_SCHEMA = "legal-corpus-v7-retained-physical-kernel-replay-preparation/v1"
+PHYSICAL_REPLAY_PROFILE = "physical-original-theorem-add-decl-core-raw-heartbeats/v1"
 MAX_RECORD_BYTES = 8 * 1024 * 1024
 MAX_FILES = 17
 MAX_MODULES = 13
@@ -207,7 +209,7 @@ def _envelope(preparation):
     _need(type(manifest) is dict, "exact elaboration preparation manifest required")
     key = (manifest.get("schema"), manifest.get("profile"))
     _need(key in ((SCHEMA, PROFILE), (PHYSICAL_PROBE_SCHEMA, PHYSICAL_PROBE_PROFILE),
-                  (MODAL_REPLAY_SCHEMA, MODAL_REPLAY_PROFILE)),
+                  (MODAL_REPLAY_SCHEMA, MODAL_REPLAY_PROFILE), (PHYSICAL_REPLAY_SCHEMA, PHYSICAL_REPLAY_PROFILE)),
           "exact elaboration preparation schema/profile required")
     _need(type(preparation.files) is tuple, "exact immutable elaboration preparation files required")
     if key == (SCHEMA, PROFILE):
@@ -634,29 +636,30 @@ def _physical_type_checker():
     return result
 
 
-def _modal_replay_source(theorem, request_pin, max_steps, statement_json):
-    type_check = """  let .ok expected := Json.parse expectedJson
-    | throwError "invalid pinned modal proposition"
+def _whole_norm_replay_source(theorem, request_pin, max_steps, statement_json, *, modal):
+    label, suffix = ("modal", "Modal") if modal else ("physical", "Physical")
+    type_check = f"""  let .ok expected := Json.parse expectedJson
+    | throwError "invalid pinned {label} proposition"
   let actual := Json.mkObj [
     ("schema", toJson "lean-kernel-proposition/v1"),
     ("type", ← exprJson current.type),
     ("level_parameters", toJson (current.levelParams.map nameJson))]
   unless actual == expected do
-    throwError "imported theorem differs from the pinned modal proposition"
+    throwError "imported theorem differs from the pinned {label} proposition"
 """
     # The compact JSON is already canonical UTF-8. Escape it once as a
     # Lean string literal, keeping Unicode verbatim and escaping quotes and
     # backslashes so that it stays inert source data.
     literal = json.dumps(statement_json, ensure_ascii=False)
-    call = (f"run_elab CorpusPreservationElaboration.recheckModal `{theorem} "
-            f"`ModalChecked_{request_pin} {literal} {max_steps} \"{request_pin}\"\n")
+    call = (f"run_elab CorpusPreservationElaboration.recheck{suffix} `{theorem} "
+            f"`{suffix}Checked_{request_pin} {literal} {max_steps} \"{request_pin}\"\n")
     return f"""
 namespace CorpusPreservationElaboration
 open Lean
 
-def recheckModal (target selected : Name) (expectedJson : String) (maxSteps : USize)
+def recheck{suffix} (target selected : Name) (expectedJson : String) (maxSteps : USize)
     (requestPin : String) : Elab.Term.TermElabM Unit := do
-{_kernel_body_replay_source("maxSteps", type_check=type_check)}  logInfo ("MODAL_KERNEL_REPLAY:" ++ requestPin ++ ":" ++ toString hb₀ ++ ":" ++ toString hb₁)
+{_kernel_body_replay_source("maxSteps", type_check=type_check)}  logInfo ("{label.upper()}_KERNEL_REPLAY:" ++ requestPin ++ ":" ++ toString hb₀ ++ ":" ++ toString hb₁)
 
 end CorpusPreservationElaboration
 
@@ -667,15 +670,35 @@ def prepare_retained_source_bound_modal_kernel_replay_v2(
         projection, planned_request, original_files, stdout_raw, stderr_raw, *,
         expected_kernel_request_sha256, **request_inputs):
     """Regenerate a V7 request and add its body recheck to the exact type probe."""
+    return _prepare_retained_source_bound_kernel_replay(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, modal=True,
+        expected_kernel_request_sha256=expected_kernel_request_sha256, **request_inputs)
+
+
+def prepare_retained_source_bound_physical_kernel_replay_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_kernel_request_sha256, **request_inputs):
+    """Reopen one nonmodal corpus binding and prepare its exact type and body checks."""
+    return _prepare_retained_source_bound_kernel_replay(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, modal=False,
+        expected_kernel_request_sha256=expected_kernel_request_sha256, **request_inputs)
+
+
+def _prepare_retained_source_bound_kernel_replay(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *, modal,
+        expected_kernel_request_sha256, **request_inputs):
     from . import corpus_contracts as contracts
     from . import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
 
-    _pin(expected_kernel_request_sha256, "planned modal kernel request")
-    request = planner.prepare_retained_source_bound_modal_kernel_request_v2(
+    label = "modal" if modal else "physical"
+    _pin(expected_kernel_request_sha256, f"planned {label} kernel request")
+    prepare = (planner.prepare_retained_source_bound_modal_kernel_request_v2 if modal
+               else planner.prepare_retained_source_bound_physical_kernel_request_v2)
+    request = prepare(
         projection, planned_request, original_files, stdout_raw, stderr_raw, **request_inputs)
     raw = _wire(request.to_dict())
     _need(_sha(raw) == request.digest == expected_kernel_request_sha256,
-          "independent modal kernel request pin differs")
+          f"independent {label} kernel request pin differs")
     payload = _parse(raw)["payload"]
     capture = payload["retained_capture_provenance"]
     base = prepare_planned_physical_whole_norm_type_probe_v2(
@@ -685,19 +708,20 @@ def prepare_retained_source_bound_modal_kernel_replay_v2(
     theorem = request.declaration_id
     _need(base_pin == capture["probe_preparation_sha256"]
           and theorem == payload["theorem_name"] == source_manifest["original_theorem"],
-          "modal body recheck differs from the retained physical type probe")
+          f"{label} body recheck differs from the retained physical type probe")
     statement = payload["kernel_proposition_json"]
     _need(_sha(statement.encode("utf-8")) == payload["kernel_statement_sha256"],
-          "exact pinned modal kernel proposition required")
+          f"exact pinned {label} kernel proposition required")
     sources = dict(base.files)
     probe_module = source_manifest["probe_module"]
     probe_path = probe_module + ".lean"
     bounds = request.bounds.to_dict()
-    sources[probe_path] += _modal_replay_source(theorem, expected_kernel_request_sha256,
-                                                bounds["max_steps"], statement)
+    sources[probe_path] += _whole_norm_replay_source(
+        theorem, expected_kernel_request_sha256, bounds["max_steps"], statement, modal=modal)
     replay_source = sources[probe_path]
     manifest = contracts.seal_record({
-        "schema": MODAL_REPLAY_SCHEMA, "profile": MODAL_REPLAY_PROFILE,
+        "schema": MODAL_REPLAY_SCHEMA if modal else PHYSICAL_REPLAY_SCHEMA,
+        "profile": MODAL_REPLAY_PROFILE if modal else PHYSICAL_REPLAY_PROFILE,
         "request_sha256": expected_kernel_request_sha256, "source_request_sha256": planned_request.digest,
         "kernel_projection_sha256": payload["kernel_projection_sha256"],
         "kernel_statement_sha256": payload["kernel_statement_sha256"],
@@ -714,8 +738,9 @@ def prepare_retained_source_bound_modal_kernel_replay_v2(
     })
     replay = ElaborationPreparation(_wire(manifest).decode("utf-8"), tuple(sorted(sources.items())))
     preparation_sha256(replay)
-    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "modal replay preparation owner changed")
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, f"{label} replay preparation owner changed")
     return replay
 
 
-__all__ += ["prepare_retained_source_bound_modal_kernel_replay_v2"]
+__all__ += ["prepare_retained_source_bound_modal_kernel_replay_v2",
+            "prepare_retained_source_bound_physical_kernel_replay_v2"]

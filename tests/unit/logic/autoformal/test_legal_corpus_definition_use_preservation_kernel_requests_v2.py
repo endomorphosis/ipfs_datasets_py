@@ -371,6 +371,7 @@ def test_retained_modal_request_cannot_dispatch_or_issue_a_theorem_receipt(retai
     ('flipped', 'attempt-backend'),
     ('removed', 'encoding'),
     ('flipped', 'schema'),
+    ('removed', 'plain-schema'),
 ))
 @pytest.mark.parametrize('route', ('direct-verdict', 'detached-proof-receipt', 'detached-result-receipt'))
 def test_retained_modal_request_refuses_detached_affirmative_verdict(
@@ -389,6 +390,8 @@ def test_retained_modal_request_refuses_detached_affirmative_verdict(
         for marker in ('encoding', 'schema'):
             if identity != marker:
                 del payload[marker]
+    if identity == 'plain-schema':
+        payload['schema'] = 'legal-corpus-source-bound-physical-kernel-request/v1'
     request = protocols.BackendRequest.from_dict(request_wire)
     assert request.digest != original.digest
     assert request.obligation_digest == original.obligation_digest

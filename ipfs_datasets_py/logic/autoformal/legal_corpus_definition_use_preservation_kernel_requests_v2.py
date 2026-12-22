@@ -612,13 +612,35 @@ def prepare_retained_source_bound_modal_kernel_request_v2(
     attachment. The digest joins the records and carries no review, dispatch
     or proof authority. Bounds describe a future execution request.
     """
+    return _prepare_retained_source_bound_kernel_request(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, modal=True,
+        expected_projection_sha256=expected_projection_sha256, expected_unit_id=expected_unit_id,
+        expected_definition_unit_id=expected_definition_unit_id, bounds=bounds,
+        expected_closure_attachment_sha256=expected_closure_attachment_sha256, **reader_arguments)
+
+
+def prepare_retained_source_bound_physical_kernel_request_v2(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *,
+        expected_projection_sha256, expected_unit_id, expected_definition_unit_id, bounds, **reader_arguments):
+    """Plan a nonmodal body recheck for one independently reopened corpus occurrence."""
+    return _prepare_retained_source_bound_kernel_request(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, modal=False,
+        expected_projection_sha256=expected_projection_sha256, expected_unit_id=expected_unit_id,
+        expected_definition_unit_id=expected_definition_unit_id, bounds=bounds, **reader_arguments)
+
+
+def _prepare_retained_source_bound_kernel_request(
+        projection, planned_request, original_files, stdout_raw, stderr_raw, *, modal,
+        expected_projection_sha256, expected_unit_id, expected_definition_unit_id, bounds,
+        expected_closure_attachment_sha256=None, **reader_arguments):
     from . import legal_corpus_definition_use_preservation_kernel_claims_v2 as owner
     from . import legal_corpus_definition_use_preservation_elaboration_native_v2 as managed
     from ..ir_core import protocols
 
     proposed = _bounds_snapshot(bounds, output_limit=managed.MAX_PROJECT_BYTES)
     output_limit = 4 * 1024**2
-    if proposed['max_output_bytes'] > output_limit:
+    label = 'modal' if modal else 'physical'
+    if proposed['max_output_bytes'] > output_limit or not modal:
         from . import legal_corpus_definition_use_native_v2 as original_native
 
         source_pin = reader_arguments.get('expected_request_sha256')
@@ -628,19 +650,26 @@ def prepare_retained_source_bound_modal_kernel_request_v2(
         source_payload = source['payload']
         _need(source_payload['schema'] == PHYSICAL_WHOLE_PROJECT_REQUEST_SCHEMA
               and source_payload.get('resource_profile') == PHYSICAL_WHOLE_PROJECT_RESOURCE_PROFILE,
-              'larger modal replay output requires the pinned whole-project source request')
+              f'larger {label} replay output requires the pinned whole-project source request')
         # This is a derived request. Its retained output can use the explicit
         # source allowance up to the existing managed runner's own ceiling.
         output_limit = min(source['bounds']['max_output_bytes'], managed.MAX_PROJECT_BYTES)
         _need(proposed['max_output_bytes'] <= output_limit,
-              'modal replay output exceeds the pinned whole-project source bound')
+              f'{label} replay output exceeds the pinned whole-project source bound')
+        if not modal:
+            _need(all(proposed[key] <= source['bounds'][key] for key in ('timeout_ms', 'max_memory_bytes')),
+                  'physical replay wall or memory limit exceeds the pinned source allowance')
+    _need(modal or expected_closure_attachment_sha256 is None,
+          'physical kernel request requires the independently replayed checked corpus')
     if expected_closure_attachment_sha256 is not None:
         _pin(expected_closure_attachment_sha256, 'selected closure attachment')
-    checked = owner.validate_retained_source_bound_modal_kernel_claim_v2(
+    validate = (owner.validate_retained_source_bound_modal_kernel_claim_v2 if modal
+                else owner.validate_retained_source_bound_physical_kernel_claim_v2)
+    checked = validate(
         projection, planned_request, original_files, stdout_raw, stderr_raw,
         expected_projection_sha256=expected_projection_sha256, **reader_arguments)
     wire = _wire(checked.to_dict())
-    _need(_sha(wire) == expected_projection_sha256, 'modal projection document differs from verified bytes')
+    _need(_sha(wire) == expected_projection_sha256, f'{label} projection document differs from verified bytes')
     doc = _parse(wire)
     claim, = checked.claims
     obligation, = claim.obligations
@@ -649,15 +678,18 @@ def prepare_retained_source_bound_modal_kernel_request_v2(
     _need(expected_unit_id != expected_definition_unit_id
           and (expected_unit_id, expected_definition_unit_id) == tuple(row['unit_id'] for row in units)
           and refs == claim.source_refs == obligation.source_refs,
-          'selected modal norm or governing definition differs from the verified projection')
+          f'selected {label} norm or governing definition differs from the verified projection')
     context = doc['kernel_context']
+    premise_count = 2 if modal else 1
+    premise_label = 'two quantified premises' if modal else 'one quantified premise'
     _need(claim.declaration_id == doc['theorem'] and not claim.assumptions and not obligation.assumption_ids
-          and claim.metadata['quantified_hypothesis_count'] == 2
+          and claim.metadata['quantified_hypothesis_count'] == premise_count
           and context['external_assumption_ids'] == []
           and _sha(claim.statement.encode('utf-8')) == context['kernel_statement_sha256'],
-          'exact closed modal kernel type with two quantified premises required')
+          f'exact closed {label} kernel type with {premise_label} required')
     payload = {
-        'schema': 'legal-corpus-source-bound-physical-modal-kernel-request/v1',
+        'schema': ('legal-corpus-source-bound-physical-modal-kernel-request/v1' if modal
+                   else 'legal-corpus-source-bound-physical-kernel-request/v1'),
         'encoding': ENCODING, 'theorem_name': doc['theorem'],
         'kernel_proposition_json': claim.statement,
         'kernel_statement_sha256': context['kernel_statement_sha256'],
@@ -666,7 +698,8 @@ def prepare_retained_source_bound_modal_kernel_request_v2(
         'retained_capture_provenance': doc['checked_capture_provenance'],
         'norm_unit_id': expected_unit_id, 'source_definition_unit_ids': [expected_definition_unit_id],
         'source_refs': list(refs), 'fixture_only': doc['fixture_only'],
-        'quantified_hypothesis_count': 2, 'external_assumption_count': 0, 'premises_remain_quantified': True,
+        'quantified_hypothesis_count': premise_count, 'external_assumption_count': 0,
+        'premises_remain_quantified': True,
         'resource_policy': RESOURCE_POLICY, 'dispatch_qualified': False,
         'execution_profile_qualified': False, 'authority': AUTHORITY,
         'training_mask': 0, 'evaluation_gold_mask': 0,
@@ -676,13 +709,14 @@ def prepare_retained_source_bound_modal_kernel_request_v2(
     identity = _sha(_wire({'payload': payload, 'claim': claim.digest,
                            'obligation': obligation.digest, 'bounds': proposed}))
     request = protocols.BackendRequest.for_claim(
-        claim, obligation.obligation_id, request_id='planned_physical_modal:' + identity,
+        claim, obligation.obligation_id, request_id=f'planned_physical_{label}:' + identity,
         query_kind=protocols.QueryKind.THEOREM_PROOF, bounds=protocols.ExecutionBounds(**proposed),
         requested_backend_id=BACKEND_ID, payload=payload)
     _need(owner.projection_sha256(projection) == owner.projection_sha256(checked) == expected_projection_sha256
           and _bounds_snapshot(bounds, output_limit=output_limit) == proposed,
-          'modal kernel projection or bounds changed during request preparation')
+          f'{label} kernel projection or bounds changed during request preparation')
     return request
 
 
-__all__ += ['prepare_retained_source_bound_modal_kernel_request_v2']
+__all__ += ['prepare_retained_source_bound_modal_kernel_request_v2',
+            'prepare_retained_source_bound_physical_kernel_request_v2']

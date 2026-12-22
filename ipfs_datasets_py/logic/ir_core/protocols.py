@@ -184,6 +184,7 @@ def _require_theorem_verdict_for_request(
             "legal-corpus-v4-planned-physical-whole-norm-request/v1",
             "legal-corpus-v4-planned-physical-whole-norm-request/v2",
             "legal-corpus-source-bound-physical-modal-kernel-request/v1",
+            "legal-corpus-source-bound-physical-kernel-request/v1",
         )
     ):
         raise AuthorityMismatchError("prospective kernel request does not permit a theorem verdict")
