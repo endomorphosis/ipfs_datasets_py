@@ -5422,3 +5422,13 @@ end ReaderChecks
 #print axioms IPFSLogic.USCode.TrailingCondition.Recovery.preserved_views
 #print axioms IPFSLogic.USCode.TrailingCondition.Recovery.profile_at
 #print axioms IPFSLogic.USCode.TrailingCondition.Recovery.allMeanings
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.contrasts
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.reverseMenu
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.completeReturn
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.recoveredMeaning
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.reverseCheck
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.cyclePrices
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.eachCounterexample
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.cycleChecked
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.cycleRefuted
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Exercise.cycleVeto

@@ -1,5 +1,30 @@
 # Current handoff
 
+### LIR-22 and LIR-23 · Require the reverse reading before paying for brevity
+
+Use [the checked comparison](guides/uscode_source_coordinates.md#check-both-directions-before-rewarding-short-answers)
+and the [frozen model results](TRAINING_HISTORY.md#a-short-proof-can-accompany-a-wrong-return).
+The first-return check recovers the complete ordered profile list and
+the selected rule. Each of the other four English responses requires a
+counterexample. A case with an unclassified return is ineligible.
+
+Local Lean 4.34.1 checked 5,331 library declarations and 53 modal example
+declarations with empty axiom reports under the 1 GiB workspace cap.
+The twelve original training modules gave 2,448 more empty reports.
+Two changed implementations failed their proofs. The new menu and price
+reader rejected 26 malformed or misbound comparisons without a partial
+output. The focused software selection passed 38 cases. Earlier proof
+drafts had extra axiom dependencies. Reducing a whole example matrix
+inside a proof hit the separate 2 GiB memory bound. The final version
+checks the matrix directly and proves a distinguishing case.
+
+The next controlled trial should hold the initial weights, optimizer,
+minibatches and generation limit fixed and compare the existing forward
+reward with the joint table. Bind all 144 training prompts to the rechecked proof
+results before any update. Reserve new prompts for evaluation. The 108
+exposed examples are development only. No statutory decision, corpus
+admission or model promotion follows.
+
 ### Ground disjunctive exceptions, score named dates and verify retained indexes
 
 Controlled source grounding now selects the explicit-qualifier preflight.

@@ -161,6 +161,7 @@ open TrailingCondition.Controlled.Exercise
 def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-original",
               "condition-rule","condition-expanded","condition-inverse","condition-answer",
               "condition-read-answer","condition-grade","condition-prices","condition-trials",
+              "condition-cycle-prices","condition-cycle-trials",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
               "profiles-text","profiles-original","profiles-check"]
@@ -200,16 +201,25 @@ private def item (inputs : List String) : IO Example := do
   let some r := reference (w prose) | throw (IO.userError "controlled wording")
   return ⟨true,n,w prose,r⟩
 
-private def price (line : String) (costsOnly : Bool) : IO (Nat × Text × Text) := do
+private def price (line : String) (costsOnly cycle : Bool) : IO (Nat × Text × Text) := do
   let fields := line.splitOn "\t"
   let x ← item (fields.take 4)
   let rest := fields.drop 4
   if !costsOnly then
     unless rest.isEmpty && fits x do throw (IO.userError "exercise")
-    return (x.number,x.source,List.intercalate [9] (w line :: (expected x).responses))
+    let row := expected x
+    let back ← if cycle then do
+      let some ys := reverseMenu x.chosen | throw (IO.userError "reverse wording")
+      unless (cyclePrices x row ys).isSome do throw (IO.userError "reverse alternatives")
+      pure ys
+    else pure []
+    return (x.number,x.source,List.intercalate [9] (w line :: row.responses ++ back))
   let peer ← item (rest.take 4)
-  let seen : Row := ⟨peer,(rest.drop 4).map w⟩
-  let some rewards := pay x seen | throw (IO.userError "unmatched exercise or proof")
+  let values := (rest.drop 4).map w
+  let quotes := if cycle then
+      (cyclePrices x ⟨peer,values.take 6⟩ (values.drop 6)).map List.flatten
+    else pay x ⟨peer,values⟩
+  let some rewards := quotes | throw (IO.userError "unmatched exercise or proof")
   let fees := rewards.map fun r => toString r.numerator ++ "/" ++ toString r.denominator
   return (x.number,x.source,w (String.intercalate "\t" (toString x.number :: fees)))
 
@@ -242,7 +252,9 @@ def batch (mode path dest : String) : IO Unit := do
   unless 0 < data.size && data.size ≤ 4 * 1024 * 1024 do throw (IO.userError "size")
   let some s := String.fromUTF8? data | throw (IO.userError "expected UTF-8")
   let lines := s.splitOn "\x00"
-  let prices := mode == "condition-prices" || mode == "condition-trials"
+  let cycle := mode == "condition-cycle-prices" || mode == "condition-cycle-trials"
+  let costsOnly := mode == "condition-prices" || mode == "condition-cycle-prices"
+  let prices := cycle || costsOnly || mode == "condition-trials"
   unless lines.length ≤ (if prices then 256 else 8192) do throw (IO.userError "too many inputs")
   let mut previous := 0
   let mut sources : List Text := []
@@ -254,7 +266,7 @@ def batch (mode path dest : String) : IO Unit := do
   for line in lines do
     unless !line.isEmpty && line.utf8ByteSize ≤ bound do throw (IO.userError "record")
     let value ← if prices then do
-      let (n,x,t) ← price line (mode == "condition-prices")
+      let (n,x,t) ← price line costsOnly cycle
       unless n > previous && !sources.contains x do throw (IO.userError "order or duplicate")
       previous := n
       sources := x :: sources

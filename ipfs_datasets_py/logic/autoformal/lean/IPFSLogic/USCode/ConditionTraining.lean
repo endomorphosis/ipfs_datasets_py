@@ -1,6 +1,7 @@
 import IPFSLogic.USCode.ConditionTerms
 import IPFSLogic.USCode.ConditionTests
 import IPFSLogic.USCode.Reward
+import IPFSLogic.USCode.ConditionRecovery
 
 /- Learn the rule and its proof together. Four independently priced
    positives share a reading. Two changes to that reading earn zero.
@@ -241,6 +242,103 @@ theorem uniqueText {s t : Text} {r : Rule} (a : reference s = some r) :
   · intro e
     cases e
     exact a
+
+/-- A fixed reverse decision for the fictional exercise. Each alternative
+    changes just one operator. Never price a sample of unknown meaning as
+    a negative. Require the whole row in order, including the two changes
+    in each direction. -/
+def contrasts (r : Rule) : List Rule :=
+  [changeHead r, changeHead (changeHead r), changeLink r, changeLink (changeLink r)]
+
+def reverseMenu (r : Rule) : Option (List Text) :=
+  (r :: contrasts r).mapM recover
+
+def completeReturn (r : Rule) (t : Text) : Bool :=
+  decide (reference t = some r ∧
+    Recovery.checkAll t (Recovery.profiles (clause r)) = some (clause r))
+
+theorem recoveredMeaning {r : Rule} {t : Text} (h : completeReturn r t = true) :
+    Correct t r ∧ Recovery.profiles (clause r) ≠ [] ∧
+    Recovery.collect (Recovery.formulas (clause r)) = some (Recovery.profiles (clause r)) := by
+  unfold completeReturn at h
+  obtain ⟨a,b⟩ := of_decide_eq_true h
+  exact ⟨referenced a,(Recovery.checkedAll.mp b).2⟩
+
+def reverseCheck (r : Rule) (t : Text) (others : List Text) : Bool :=
+  completeReturn r t &&
+    decide (others.map reference = (contrasts r).map some) &&
+    others.all (fun v => decide (grade r (reference v) = .counterexample))
+
+/-- Rows follow the six original checked responses. Columns follow the
+    five possible prose outputs. The first column keeps the old proof
+    and clause costs. A reversed meaning earns zero in every row. -/
+def cyclePrices (x : Example) (observed : Row) (back : List Text) :
+    Option (List (List Reward.Fraction)) :=
+  match back with
+  | [] => none
+  | t :: others =>
+    if reverseCheck x.chosen t others then
+      (pay x observed).map (fun fees => fees.map fun v => [v,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩])
+    else none
+
+variable {t : Text} {others : List Text} {table : List (List Reward.Fraction)}
+
+theorem eachCounterexample {r : Rule} {v : Text} (h : others.all (fun w =>
+    decide (grade r (reference w) = .counterexample)) = true) (member : v ∈ others) :
+    grade r (reference v) = .counterexample := by
+  induction others with
+  | nil => cases member
+  | cons s xs ih =>
+    rw [List.all_cons] at h
+    obtain ⟨a,b⟩ := FirstOrder.factors _ _ h
+    cases member with
+    | head => exact of_decide_eq_true a
+    | tail _ rest => exact ih b rest
+
+theorem cycleChecked (h : cyclePrices x a (t :: others) = some table) :
+    x.train = true ∧ expected x = a ∧ Correct x.source x.chosen ∧
+    completeReturn x.chosen t = true ∧ t = x.source ∧
+    others.map reference = (contrasts x.chosen).map some ∧
+    (∀ v ∈ others, grade x.chosen (reference v) = .counterexample) ∧
+    table = (prices x.chosen).map (fun v => [v,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩]) := by
+  rw [cyclePrices] at h
+  split at h
+  · rename_i ok
+    unfold reverseCheck at ok
+    obtain ⟨ab,rest⟩ := FirstOrder.factors _ _ ok
+    obtain ⟨a₀,b₀⟩ := FirstOrder.factors _ _ ab
+    have shape := of_decide_eq_true b₀
+    cases eq : pay x a with
+    | none => rw [eq] at h; cases h
+    | some costs =>
+      rw [eq,Option.map_some] at h
+      obtain ⟨tr,matchRow,correct,_,_,fees⟩ := checked eq
+      have same := Option.some.inj ((recoveredMeaning a₀).1.wording.symm.trans correct.wording)
+      refine ⟨tr,matchRow,correct,a₀,same,shape,?_,?_⟩
+      · intro v hv
+        exact eachCounterexample rest hv
+      · rw [← Option.some.inj h,fees]
+  · contradiction
+
+theorem cycleRefuted {v : Text} (h : cyclePrices x a (t :: others) = some table)
+    (member : v ∈ others) :
+    ∃ y, Correct v y ∧ ∃ p, Tests.witness x.chosen y = some p ∧
+      Serial (Tests.realize p).law.ideal ∧ ∀ w n,
+        ¬ (trueAt (Tests.realize p) (sentence x.chosen) w n ↔
+          trueAt (Tests.realize p) (sentence y) w n) := by
+  obtain ⟨_,_,_,_,_,_,valid,_⟩ := cycleChecked h
+  have bad := valid v member
+  cases r : reference v with
+  | none => rw [r] at bad; cases bad
+  | some y => rw [r] at bad; exact ⟨y,referenced r,refuted bad⟩
+
+theorem cycleVeto {back : List Text} (h : x.train ≠ true ∨ expected x ≠ a) :
+    cyclePrices x a back = none := by
+  cases back with
+  | nil => rfl
+  | cons t xs =>
+    rw [cyclePrices,noTransfer h]
+    split <;> rfl
 
 section
 private def worker : Example :=

@@ -1,5 +1,33 @@
 # Training and experiment history
 
+## A short proof can accompany a wrong return
+
+We checked the full ordered readings of both directions on the frozen
+fictional panel below. Lean inverted each distinct proposed program without
+access to the original source, then compared that English and the separate
+model return against the source profiles. Retaining every failure gave
+734 joint matches from 1,296 forward calls. Of the 846 correct forward
+answers, 112 lost meaning on return. In 18 additional cases, returns
+matched the original text exactly after an incorrect forward answer.
+For example, the captain's duty under `only if` became an `if` rule and
+then came back as `only if`. Text equality would have hidden the error.
+
+In the grouped length-aware arm, 24 of 108 forward successes failed on
+return, including a duty to notify that became a prohibition. The
+reverse-first checks were separate. Across configurations 3,382 of 5,184
+English responses matched, with 3,094 recovering a correct program as well.
+These counts include repeated configurations and four proof spellings
+per clause. They describe development behavior, without an independent
+generalization claim.
+
+The new Lean exercise compares six programs with five reverse choices at
+each of 144 original training prompts. Only four of the thirty combinations
+per prompt can earn credit. The proof and clause lengths affect those
+four alone. Both previous single-direction files replayed identically.
+Lean rechecked the original twelve modules under the expanded library
+with 2,448 empty axiom reports. The historical artifacts retain their
+original identities. Training effects remain to be measured separately.
+
 ## Length and role swaps with frozen models
 
 The next development check kept the width-32 CPU models fixed. It used 108 new fictional clauses in 54 pairs. Swapping the actor and recipient preserved each pair's words. The 36 short, 36 medium and 36 long clauses used new combinations. Their sorted words did not overlap any of the earlier 324 examples as complete multisets. Each of the four reverse forms per clause had its own start-to-end run. The limit stayed at 64 model decisions. No training or model selection on these rows is claimed.

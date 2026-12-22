@@ -321,8 +321,53 @@ theorem readingB {W : Type} (e : Interpretation W) (i : W) (t : Nat) :
 #guard (Names.check wordingB inputA outputB).isNone
 #guard (Names.check wordingB inputB outputA).isNone
 
+
+/- A saved fictional model output. The short forward answer certified a duty.
+   Its return imposed the opposite rule. -/
+def clerk : Example := ⟨true,8,
+  w "Each maritime records clerk shall notify the port records clerk if the records clerk signs the log.",
+  duty condition " maritime records clerk " " notify the port records clerk " " the records clerk signs the log "⟩
+
+def clerkReturns : List Text :=
+  [clerk.source,
+   w "Each maritime records clerk may notify the port records clerk if the records clerk signs the log.",
+   w "Each maritime records clerk shall not notify the port records clerk if the records clerk signs the log.",
+   w "Each maritime records clerk shall notify the port records clerk unless the records clerk signs the log.",
+   w "Each maritime records clerk shall notify the port records clerk only if the records clerk signs the log."]
+
+#guard reverseMenu clerk.chosen == some clerkReturns
+#guard completeReturn clerk.chosen clerk.source
+#guard !(completeReturn clerk.chosen clerkReturns[2]!)
+#guard (cyclePrices clerk (expected clerk) clerkReturns.reverse).isNone
+#guard (cyclePrices clerk (expected clerk) (clerkReturns.take 4)).isNone
+#guard (cyclePrices clerk (expected clerk) (clerkReturns ++ [clerk.source])).isNone
+#guard (cyclePrices clerk (expected clerk) (clerkReturns.set 1 clerkReturns[2]!)).isNone
+#guard (cyclePrices clerk (expected clerk) (clerkReturns.set 0 clerkReturns[2]!)).isNone
+#guard (cyclePrices clerk (expected clerk) (clerkReturns.set 3 (w "Unresolved."))).isNone
+#guard (cyclePrices clerk (expected {clerk with number := 9}) clerkReturns).isNone
+#guard (cyclePrices clerk {expected clerk with responses := (expected clerk).responses.reverse}
+  clerkReturns).isNone
+#guard (cyclePrices {clerk with train := false} (expected {clerk with train := false}) clerkReturns).isNone
+
+def oppositeClerk := changeHead (changeHead clerk.chosen)
+
+#guard reference clerkReturns[2]! == some oppositeClerk
+#guard (cyclePrices clerk (expected clerk) clerkReturns).bind List.head? ==
+  some [score clerk.chosen .simple false,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩]
+
+theorem clerkReversal :
+    ∃ p, Controlled.Tests.witness clerk.chosen oppositeClerk = some p ∧
+      Serial (Controlled.Tests.realize p).law.ideal ∧ ∀ i t,
+        ¬ (trueAt (Controlled.Tests.realize p) (sentence clerk.chosen) i t ↔
+          trueAt (Controlled.Tests.realize p) (sentence oppositeClerk) i t) :=
+  refuted (by decide)
+
 end IPFSLogic.Tests.ControlledCases
 
+#print axioms IPFSLogic.Tests.ControlledCases.clerk
+#print axioms IPFSLogic.Tests.ControlledCases.clerkReturns
+#print axioms IPFSLogic.Tests.ControlledCases.oppositeClerk
+#print axioms IPFSLogic.Tests.ControlledCases.clerkReversal
 #print axioms IPFSLogic.Tests.ControlledCases.wordingA
 #print axioms IPFSLogic.Tests.ControlledCases.proposedA
 #print axioms IPFSLogic.Tests.ControlledCases.wordingB

@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5321 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5331 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4359,6 +4359,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ConditionTraining", "if reverseCheck x.chosen t others then", "if completeReturn x.chosen t then"),
+    ("USCode/ConditionTraining", "fees.map fun v => [v,⟨0,1⟩", "fees.map fun v => [v,v"),
     ("USCode/ConditionRecovery", "Surface.filter (propose p m) fun d => profiles d = p :: rest", "propose p m"),
     ("USCode/ConditionRecovery", "Surface.filter (forward s) fun d => profiles d = ps", "Surface.filter (forward s) fun d => (profiles d).length = ps.length"),
     ("USCode/ReferenceLabel", "if AtMark s x m then inspect index title m x.term else .unsupported", "inspect index title m x.term"),
@@ -4692,7 +4694,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5321
+    assert len(verified) == len(set(verified)) >= 5331
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5305,6 +5307,32 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
     assert "readCode v" in emitter and "inverseCode v == some row.source" in emitter
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
+
+
+def test_lean_logic_library_checks_proof_prices_against_the_returned_clause():
+    files = gate.lean_logic_sources()
+    exercise = files["IPFSLogic/USCode/ConditionTraining.lean"]
+    assert "Recovery.checkAll t (Recovery.profiles (clause r))" in exercise
+    assert "others.map reference = (contrasts r).map some" in exercise
+    assert "(pay x observed).map" in exercise
+    checks = files["Tests/Axioms.lean"].splitlines()
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Exercise"
+    for goal in ("recoveredMeaning", "cycleChecked", "cycleRefuted", "cycleVeto"):
+        assert checks.count(f"#print axioms {scope}.{goal}") == 1
+
+    root = Path(gate.__file__).parent / "lean"
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert "reverseMenu clerk.chosen == some clerkReturns" in controls
+    assert "clerkReturns.set 0 clerkReturns[2]!" in controls
+    assert "clerkReturns.set 1 clerkReturns[2]!" in controls
+    assert "(clerkReturns.take 4)" in controls and "clerkReturns.reverse" in controls
+    assert "[score clerk.chosen .simple false,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩,⟨0,1⟩]" in controls
+    assert "#print axioms IPFSLogic.Tests.ControlledCases.clerkReversal" in controls
+    inspector = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    assert 'mode == "condition-cycle-prices"' in inspector
+    assert 'mode == "condition-cycle-trials"' in inspector
+    assert "cyclePrices x ⟨peer,values.take 6⟩ (values.drop 6)" in inspector
+    assert "else pay x ⟨peer,values⟩" in inspector
 
 
 def test_lean_logic_library_checks_clause_reconstruction_and_pricing():

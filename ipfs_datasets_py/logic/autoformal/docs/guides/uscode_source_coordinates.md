@@ -1055,6 +1055,39 @@ The evaluator in `ConditionTests.lean` uses a single potential bearer, two ideal
 
 In the retained House 119-102 corpus, `Tests/Modal.lean` uses `usc10.xml` block 4948 and `usc28.xml` block 901 from the projected text inventory. The report permission and the council attendance duty illustrate two proposed interpretations. `forceChanged` and `excuseChanged` distinguish mutations. `dualDoesNotRestore` is an independent fictional control. No resolution of “this subsection”, legal scope or current authority follows from these checks.
 
+## Check both directions before rewarding short answers
+
+For the fictional controlled exercise, keep the independently selected
+TRAIN item and the original six program choices. The reverse comparison
+holds the actor, action and premise fixed. It tests the intended sentence,
+two changes of modality and two changes of connective. Each change must
+have a counterexample. Unknowns, duplicates and reordered options invalidate
+the comparison. Use a fresh output directory at `$work` and the same Lean
+library build as the exercise above.
+
+```bash
+printf 'fictional\ttrain\t1\tEach court officer shall not sign unless the board meets.' > "$work/item"
+lake env lean --run Tools/InspectModal.lean condition-cycle-trials "$work/item" "$work/menu"
+printf '%s\t%s' "$(cat "$work/item")" "$(cat "$work/menu")" > "$work/comparison"
+lake env lean --run Tools/InspectModal.lean condition-cycle-prices "$work/comparison" "$work/fees"
+```
+
+The menu has the four input fields, six programs and five English outputs.
+The result is a rank followed by thirty tab-separated fractions, in program
+order with the five English outputs together for each program. The first
+five fractions here are `2520/2520`, `0/1`, `0/1`, `0/1`, `0/1`. Only
+the original four supported programs can receive credit and only with the
+independently checked first return. The two unsupported rows stay zero.
+`Exercise.cycleChecked` proves this shape. `cycleRefuted` supplies a
+separating interpretation for each of the four English changes.
+
+For proof evidence, give the first ten fields of the menu to
+`condition-exercises` and check the emitted module. Bind the exact programs,
+toolchain, declarations, inputs and completed run before any update.
+The menu identifies alternatives for a restricted comparison. It must
+stay out of autonomous inference. Keep the historical forward-only
+`condition-prices` path and its receipts separate.
+
 ## Move between a rule and its first-order representation
 
 Take “Each worker shall not file if service ends.” The words can support a question about the scope of the prohibition or a question about a duty to refrain. Even when these readings hold in exactly the same histories, an editor needs to recover which reading a formula expressed. A system that merges the two could get full credit for preserving truth while changing its reverse translation.
