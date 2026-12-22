@@ -1,5 +1,27 @@
 # Current handoff
 
+## Kernel-checked paired deadline denotation
+
+Call `build_reviewed_paired_deadline_legal` with
+`check_temporal_denotation=True` for a checked temporal witness. The build
+preserves every reviewed project file and adds a separate Lean module. Its
+reference counts the selected business days after the independently bound
+event and computes the calendar-day endpoint from the selected date and
+duration. The theorem compares the existing formula with this interval
+for any interpretation and modal origin. The shared non-temporal
+interpretation remains a premise.
+
+The build requires one named empty-axiom report per reviewed paired formula
+and retains the audit source, its compiled artifact, and the report alongside
+the original project. The same selection on
+`load_reviewed_paired_deadline_build` replays the historical assessment and
+checks archive bytes and theorem reports under their original pins.
+The native suite checks earlier and later, and rejects a changed selector,
+an exclusive endpoint, and an added trigger lower bound at the theorem.
+The original compile-only path remains available. This evidence uses fictional
+inputs. Statutory interpretation, event attestation, and corpus admission
+still require separate evidence.
+
 ### Score detached held-out rows against the signed physical handoff
 
 The reviewed evaluator accepts the explicit V4 retained history selection after its exact paths and bytes match the signed source descriptors. Admission and physical receipt replay use the same authenticated snapshot before and after the call. The producer and policy callbacks run outside the history scope. A changed late selection prevents an evaluation artifact from being accepted. The results cover fictional source-only callbacks, independent of a managed decoder run.

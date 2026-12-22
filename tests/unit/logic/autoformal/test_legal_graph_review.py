@@ -129,23 +129,24 @@ def test_external_policy_wire_shape_only_satisfies_review_prerequisites_and_stil
     assert result["human_identity_verified"] is False and result["human_independence_verified"] is False
 
 
-def _paired_graph_inputs(occurrence_index=0):
+def _paired_graph_inputs(occurrence_index=0, *, selector_kind="earlier"):
     from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
     from tests.unit.logic.test_legal_temporal_deadline_interpretation import (
         _PAIR_TEXT, _PAIR_TOOLCHAIN, _pair_inputs, _prepare_pair,
     )
+    source_text = _PAIR_TEXT.replace("whichever is earlier", "whichever is " + selector_kind)
     raw = ('<h3 class="section-head">§1. Fictional paired calendar</h3>'
-           f'<p class="statutory-body">(a) É. {_PAIR_TEXT}</p>'
-           f'<p class="statutory-body">(b) É. {_PAIR_TEXT}</p>').encode()
+           f'<p class="statutory-body">(a) É. {source_text}</p>'
+           f'<p class="statutory-body">(b) É. {source_text}</p>').encode()
     document = contexts.extract_document(raw,
         url="https://www.govinfo.gov/content/pkg/USCODE-2024-title10/html/USCODE-2024-title10-sec1.htm",
         edition=2024, legal_id="usc:us:10:1")
-    selector = contexts.exact_view_occurrences(document, raw, text=_PAIR_TEXT)[occurrence_index]
-    receipt = deadline.until.provenance.build_occurrence_receipt(_PAIR_TEXT,
+    selector = contexts.exact_view_occurrences(document, raw, text=source_text)[occurrence_index]
+    receipt = deadline.until.provenance.build_occurrence_receipt(source_text,
         source_id="fixture:deadline-clause", document_id=document["document_id"], document_text=document["document_text"],
         clause_start=selector["char_start"], clause_end=selector["char_end"])
-    body, _, _, records = _pair_inputs(source_receipt=(receipt, document["document_text"]))
-    calendar = _prepare_pair(body, receipt, document["document_text"], records)
+    body, _, _, records = _pair_inputs(source_text=source_text, source_receipt=(receipt, document["document_text"]))
+    calendar = _prepare_pair(body, receipt, document["document_text"], records, source_text=source_text)
     scope = graphs.bind_scope(jurisdiction="US", instrument="fictional-calendar", edition=2024,
         applicability="fixture-only", definition_scope="fictional-section")
     inputs = {"expected_declaration_sha256": deadline.digest(body),
@@ -155,10 +156,10 @@ def _paired_graph_inputs(occurrence_index=0):
     return calendar, receipt, inputs, selector
 
 
-def _paired_signed_case(case, *, temporal_citation="exact", additional_dependencies=None):
+def _paired_signed_case(case, *, temporal_citation="exact", additional_dependencies=None, selector_kind="earlier"):
     from ipfs_datasets_py.logic.autoformal import legal_source_graph_proposals as proposals
 
-    calendar, receipt, inputs, _ = _paired_graph_inputs()
+    calendar, receipt, inputs, _ = _paired_graph_inputs(selector_kind=selector_kind)
     if additional_dependencies is not None:
         inputs["additional_dependencies"] = additional_dependencies
     prepared = proposals.prepare_paired_deadline_graph(calendar, receipt, **inputs)
@@ -911,10 +912,9 @@ def test_reviewed_paired_calendar_archive_failed_stage_keeps_destination_availab
     from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as archive
 
     bundle = _paired_signed_case(case)
-    project, _, _ = gate._reviewed_build_inputs(
+    sources, _, _ = gate._reviewed_build_inputs(
         *bundle[:3], _paired_review_inputs(case, bundle), _assess_paired(case, bundle)["assessment_sha256"])
-    sources = {name: body.encode() for name, body in project.files}
-    compiled = {name: b"fixture bytes" for name in gate._compiled_paths(project)}
+    compiled = {name: b"fixture bytes" for name in gate._compiled_paths(sources)}
     original_write = archive._write_compiled
     output = tmp_path / "archive"
 
@@ -926,10 +926,90 @@ def test_reviewed_paired_calendar_archive_failed_stage_keeps_destination_availab
     with monkeypatch.context() as scope:
         scope.setattr(archive, "_write_compiled", fail_once)
         with pytest.raises(OSError, match="injected archive write failure"):
-            gate._persist_reviewed_build(output, project, sources, compiled, b"fixture receipt")
+            gate._persist_reviewed_build(output, sources, compiled, b"fixture receipt")
     assert list(tmp_path.iterdir()) == []
-    gate._persist_reviewed_build(output, project, sources, compiled, b"fixture receipt")
+    gate._persist_reviewed_build(output, sources, compiled, b"fixture receipt")
     with pytest.raises(ValueError, match="fresh output_directory"):
-        gate._persist_reviewed_build(output, project, sources, compiled, b"replacement receipt")
-    assert gate._read_reviewed_build(output, project) == (sources, compiled, b"fixture receipt")
+        gate._persist_reviewed_build(output, sources, compiled, b"replacement receipt")
+    assert gate._read_reviewed_build(output, sources) == (sources, compiled, b"fixture receipt")
     assert list(tmp_path.iterdir()) == [output]
+
+
+@pytest.mark.parametrize("selector", ["earlier", "later"])
+def test_reviewed_paired_deadline_proof_uses_signed_arms_and_preserves_project(case, selector):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+
+    bundle = _paired_signed_case(case, selector_kind=selector)
+    options = _paired_review_inputs(case, bundle), _assess_paired(case, bundle)["assessment_sha256"]
+    plain, plain_binding, _ = gate._reviewed_build_inputs(*bundle[:3], *options)
+    checked, binding, authority = gate._reviewed_build_inputs(
+        *bundle[:3], *options, check_temporal_denotation=True)
+    ordinary_sources, proof_sources = plain, checked
+    assert all(proof_sources[name] == body for name, body in ordinary_sources.items())
+    assert binding["project_file_sha256"] == plain_binding["project_file_sha256"]
+    audit, = proof_sources.keys() - ordinary_sources.keys()
+    assert audit == "LegalCalendar/DeadlineWitness.lean"
+    assert b'i.atom "qualifier" [i.constant "no_appeal"]' in proof_sources[audit]
+    assert b'i.atom "file" [i.constant "agency", i.constant "notice"]' in proof_sources[audit]
+    theorem, = binding["temporal_denotation"]["theorems"]
+    assert theorem == "LegalCalendar.DeadlineWitness.pairedDeadline_0"
+    assert binding["temporal_denotation"]["theorems"][theorem]["selector"] == selector
+    assert binding["temporal_denotation"]["theorems"][theorem]["arm_cutoff_ordinals"] == [739035, 739036]
+    assert proof_sources[audit].count(("#print axioms " + theorem).encode()) == 1
+    assert all(value is False for value in authority.values())
+
+
+@pytest.mark.parametrize(("selector", "mutation"), [
+    ("earlier", None),
+    ("later", None),
+    ("earlier", "u ≤ max"),
+    ("earlier", "u < min"),
+    ("earlier", "739034 < u ∧ u ≤ min"),
+], ids=["earlier", "later", "wrong-selector", "exclusive-end", "extra-trigger-lower-bound"])
+def test_real_lake_checks_reviewed_temporal_denotation(case, request, tmp_path, monkeypatch, selector, mutation):
+    from ipfs_datasets_py.logic.autoformal import legal_calendar_lake as gate
+
+    if not request.config.pluginmanager.has_plugin("reviewed_calendar_native"):
+        pytest.skip("select an existing native parent and independently pinned compiler")
+    lake, pins, lease = request.getfixturevalue("reviewed_calendar_native_binding")
+    bundle = _paired_signed_case(case, selector_kind=selector)
+    options = dict(review_inputs=_paired_review_inputs(case, bundle),
+                   expected_assessment_sha256=_assess_paired(case, bundle)["assessment_sha256"],
+                   check_temporal_denotation=True)
+    output = tmp_path / "calendar-proof"
+    if mutation is not None:
+        prepare = gate._reviewed_build_inputs
+
+        def mutated_project(*args, **kwargs):
+            sources, binding, authority = prepare(*args, **kwargs)
+            candidate = "LegalCalendar/Candidate0000.lean"
+            original = "u ≤ min".encode()
+            assert sources[candidate].count(original) == 1
+            sources[candidate] = sources[candidate].replace(original, mutation.encode())
+            return sources, binding, authority
+
+        monkeypatch.setattr(gate, "_reviewed_build_inputs", mutated_project)
+
+    result = gate.build_reviewed_paired_deadline_legal(
+        *bundle[:3], **options, lake_executable=lake, expected_compiler_sha256=pins,
+        parent_lease=lease, output_directory=output)
+    receipt = result.to_dict()
+    assert receipt["native_child_released"] and receipt["native_lifecycle"]["cleanup_confirmed"]
+    assert receipt["executed_sources_match"] and all(value is False for value in receipt["authority"].values())
+    if mutation is not None:
+        assert receipt["returncode"] != 0
+        assert not receipt["build_passed"] and not receipt["temporal_denotation_checked"]
+        assert "LegalCalendar/DeadlineWitness.lean" in receipt["stdout"] + receipt["stderr"]
+        assert "type mismatch" in (receipt["stdout"] + receipt["stderr"]).lower()
+        assert not output.exists()
+        (tmp_path / "observed-native-refusal.json").write_text(result.receipt_json + "\n")
+        return
+
+    assert receipt["build_passed"], receipt["stdout"] + receipt["stderr"]
+    assert receipt["temporal_denotation_checked"]
+    assert receipt["theorem_axioms"] == {"LegalCalendar.DeadlineWitness.pairedDeadline_0": []}
+    assert len(receipt["compiled_files"]) == 4
+    assert "LegalCalendar/DeadlineWitness.olean" in receipt["compiled_files"]
+    receipt_pin = hashlib.sha256((output / "receipt/build-receipt.json").read_bytes()).hexdigest()
+    assert gate.load_reviewed_paired_deadline_build(
+        output, *bundle[:3], **options, expected_receipt_sha256=receipt_pin) == result

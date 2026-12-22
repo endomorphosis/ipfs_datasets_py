@@ -703,6 +703,9 @@ def _pair_inputs(*, drop_condition=False, source_text=_PAIR_TEXT, source_receipt
         "alternatives" in observed["parser_fields"] for observed in row["parser_observations"])]
     parsed = raw_pair["parser_observations"][0]["parser_fields"]
     prose = _PAIR_PROSE.replace(' Conditions: "no appeal is filed".', "") if drop_condition else _PAIR_PROSE
+    if parsed["selector"] == "later":
+        prose = prose.replace("whichever is earlier", "whichever is later")
+    selected = ("2024-05-29", 739035) if parsed["selector"] == "earlier" else ("2024-05-30", 739036)
     row = calendar.candidate_from_typed_calendar_prose(prose, candidate_id="fixture:paired-source")
     sidecar = calendar.interpretation_skeleton(row)
     formula, = sidecar["formulas"]
@@ -717,7 +720,7 @@ def _pair_inputs(*, drop_condition=False, source_text=_PAIR_TEXT, source_receipt
                           "workdays": ["2024-05-24", "2024-05-28", "2024-05-29", "2024-05-30"]},
         alternative_cutoffs=[{"date": "2024-05-29", "date_ordinal": 739035},
                              {"date": "2024-05-30", "date_ordinal": 739036}],
-        date="2024-05-29", date_ordinal=739035)
+        date=selected[0], date_ordinal=selected[1])
     evidence, events = {}, []
     for arm, name, date in zip(parsed["alternatives"], ("application", "hearing"),
                                ("2024-05-24", "2024-05-28"), strict=True):

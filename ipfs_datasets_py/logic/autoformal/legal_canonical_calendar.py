@@ -628,6 +628,14 @@ def _calendar_body(formula, declaration, literal_bindings, *, civil=None):
         evidence = {**expected_date, "origin_domain": "Nat_day_ordinals_at_least1",
             "interval": "origin_inclusive_deadline_exclusive", "expired_interval": "empty_witness_set",
             "date_literal": temporal["source_text"]}
+    atom, guards, modality = _calendar_terms(formula, declaration, literal_bindings)
+    # The interval is evaluated at the origin selected by the modality.
+    interval = f"(fun origin => 1 ≤ origin ∧ ∃ u, origin ≤ u ∧ {witness_bound} ∧ {atom} u)"
+    return _calendar_modal_body(interval, guards, modality), evidence
+
+
+def _calendar_terms(formula, declaration, literal_bindings):
+    temporal = declaration["temporal"]
     if declaration["activation_scope"] != "all_conditions_at_evaluation_origin":
         raise ValueError("explicit activation-at-evaluation-origin scope required")
     if declaration["exception_scope"] != "activation_time_waiver":
@@ -652,16 +660,39 @@ def _calendar_body(formula, declaration, literal_bindings, *, civil=None):
            or _TYPED_DEADLINE_PREFIX.match(conditions[index]) for index in activation_indices):
         raise ValueError("temporal literal cannot be hidden as an activation condition")
     atom = base._predicate({key: formula["predicate"][key] for key in ("name", "arguments")})
-    # The interval is evaluated at the origin selected by the modality.
-    interval = f"(fun origin => 1 ≤ origin ∧ ∃ u, origin ≤ u ∧ {witness_bound} ∧ {atom} u)"
-    body = '(i.modal ' + native.string("deontic:" + formula["operator"]["symbol"]) + \
-        ' [] (some "explicit-calendar:proleptic-gregorian-day1") ' + interval + ')'
     guards = [native._expression(expression, "t") for expression in activations]
     if exemptions:
         guards.append("(¬ (" + " ∨ ".join(native._expression(expression, "t") for expression in exemptions) + "))")
+    return atom, guards, native.string("deontic:" + formula["operator"]["symbol"])
+
+
+def _calendar_modal_body(interval, guards, modality):
+    body = f'(i.modal {modality} [] (some "explicit-calendar:proleptic-gregorian-day1") {interval})'
     if guards:
         body = "(fun t => (" + " ∧ ".join(guards) + ") → " + body + " t)"
-    return body, evidence
+    return body
+
+
+def _paired_deadline_reference(qualified, index, expected_cutoff):
+    """Supply the independent time predicate with the existing non-time interpretation."""
+    formula = qualified["native_projection"]["payload"]["formulas"][index]
+    declaration = qualified["interpretation"]["formulas"][index]
+    declared_bounds = {}
+    for key in _EFFECTIVE_CHOICES:
+        if key in declaration:
+            value = declaration[key]
+            declared_bounds[key] = (
+                {name: value[name] for name in ("source_index", "source_text")} if value is not None else None)
+    formula, declaration, bounds = _effective_lowering_copy(formula, declaration, declared_bounds)
+    atom, conditions, modality = _calendar_terms(formula, declaration, {})
+    interval = (f"(fun day => 1 ≤ day ∧ ∃ actionDay, day ≤ actionDay ∧ "
+                f"actionDay ≤ {expected_cutoff} ∧ {atom} actionDay)")
+    body = _calendar_modal_body(interval, conditions, modality)
+    active = [f"(1 ≤ t ∧ {bound['date_ordinal']} ≤ t)" if field == "effective_from"
+              else f"(1 ≤ t ∧ t ≤ {bound['date_ordinal']})" for field, bound in bounds.items()]
+    if active:
+        body = "(fun t => 1 ≤ t ∧ (" + " ∧ ".join(active) + f" → ({body}) t))"
+    return body
 
 
 def _effective_lowering_copy(formula, declaration, declared):
