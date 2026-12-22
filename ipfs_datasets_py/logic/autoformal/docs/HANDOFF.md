@@ -1,5 +1,13 @@
 # Current handoff
 
+### 2026-12-22 local detached-history checks and current unsigned reviewer return
+
+[Local operations](OPERATIONS.md#run-detached-source-history-checks-locally) now records the five owning selectors for paired-only replay, detached history, both archives, wrong history digest, and null history. All five passed at `bac1422bf65dec692e7eea80df60a1f5532761a9`. A separate 39-case local feedback run refused training updates when the complete typed target or governing definition changed. Rejected or inconclusive feedback remained ineligible. Local qualification digest `2b46860282f17b3cd70286883179f96792f17ae6d023c66cde1cd72984e35697`.
+
+The two unsigned Title 10 cohorts were regenerated on that producer pin. The 13-file reviewer kit preserves the three exact original markup documents, six requests and occurrence coordinates, 54 blank active answers and 42 deferred questions. The canonical checker regenerated all six templates and verified twelve refusals covering blank, stale, wrong-pin and cross-cohort returns. The kit digest is `173c8b1854256ad53f36ff3149664dab451a5b30e744fcd723c7f9c121752a29`. The governing edition, reviewer trust and independently signed decisions remain pending.
+
+The existing physical V4 CLI planned a new fictional theorem-body request from the fully detached V7 closure using the original 100,000 raw heartbeat bound. The full 40-file preparation matched the selected occurrence and both modal premises. Preparation digest `0e7ade6140760bec2a716097f025e44e899118813079353068dca09b55843015`. No body-check compiler ran for this plan. The historical heartbeat refusal remains separate and proof qualification is pending.
+
 ### 2026-12-21 detached readback of the managed Native modal fixture
 
 Fresh local Lean 4.34.1 qualification at `02b5590daeee6616da8cd1c5d97a2f892e063992` compiled ten original modules and returned 30 named declarations with empty axiom inventories. The exact same validation parent verified definitional equality of the closed original and alias types. The managed observer verified three distinct checked source occurrences and exported their three signed history witnesses. The compiler trees were reaped and the validation lease was released. The Native qualification digest is `1512c5451b9f6c0bf54c39c070dd1bde345215a4b9f655f519950b037b935b5d`.

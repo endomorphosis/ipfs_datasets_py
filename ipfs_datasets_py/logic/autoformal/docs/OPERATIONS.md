@@ -62,6 +62,38 @@ expected output. A failed build retains the observed command and output
 digests. Treat these receipts as compilation evidence and use the separate
 theorem-verification path for proof authority.
 
+## Run detached source-history checks locally
+
+Use the following five existing cases as the ordinary software roster for
+the physical V4 retained-history path. Run from the pinned Datasets checkout
+with the owning local validation request and a fresh, caller-owned JUnit path.
+
+```bash
+export IPFS_DATASETS_RUN_NATIVE_LEAN=0 IPFS_DATASETS_AUTO_INSTALL=0
+export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+owner=tests/unit/logic/autoformal/test_corpus_release_cli.py
+python -m pytest -o addopts= --noconftest --import-mode=importlib \
+  --junitxml="${JUNIT_PATH:?select a fresh JUnit path}" \
+  "$owner::test_source_bound_modal_v4_replays_portable_paired_cache[paired-only]" \
+  "$owner::test_source_bound_modal_v4_replays_portable_paired_cache[detached-history]" \
+  "$owner::test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin[dual-archives]" \
+  "$owner::test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin[history-wrong-pin]" \
+  "$owner::test_physical_v4_cli_retains_exact_checked_occurrences_archive_pin[history-null]"
+```
+
+Require one passing JUnit case per selected name, with classname
+`tests.unit.logic.autoformal.test_corpus_release_cli`. Reject missing,
+duplicate, unexpected, failed, errored, or skipped cases. Keep the raw JUnit,
+executed source pins, and terminal result together. The detached fixture removes
+the original physical and history trees before replay and checks the exported
+archive under its independent digest. The dual-archive CLI case checks
+argument and receipt binding using a fixture.
+
+Use the separate managed Native route for a fresh compiler result and
+same-parent type capture. A subsequent fenced replay can validate the exact
+retained history, paired-cache tables, and checked occurrences from a second
+checkout. Keep the Native and replay receipts with their original scope.
+
 ## Share a qualified checkpoint across worktrees
 
 Use the existing [backup command](../../../../scripts/ops/legal_ir/backup_autoformalization_progress.py)
