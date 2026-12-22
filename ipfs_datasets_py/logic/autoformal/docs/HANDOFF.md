@@ -1,5 +1,21 @@
 # Current handoff
 
+### 2026-12-22 Cycle timing evidence and conditional cues
+
+The offline cycle benchmark computes excess phase duration and unattributed
+time within each cycle before adding the results. Equal discrepancies in
+different cycles no longer cancel. The duration fields are lower bounds
+derived from elapsed durations. Exact interval intersections and isolated
+CPU and GPU compute require separate instrumentation.
+
+
+The canonical source guard recognizes punctuated biconditional wording even
+when its two cues differ, as in “if, and only when.” Strict compilation
+abstains when the condition direction cannot be represented. Partial
+compilation withholds the affected clause and can retain independently
+supported clauses. Matching quoted wording remains subject to the
+existing literal parser.
+
 ## Charge the helper and recheck both directions
 
 The conditional family in `lean/IPFSLogic/USCode/ConditionNames.lean`

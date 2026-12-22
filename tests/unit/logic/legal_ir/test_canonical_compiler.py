@@ -2370,6 +2370,8 @@ def test_condition_operator_controls_keep_plain_conditions_and_literal_titles(
     "as a condition of retaining a record",
     "when, and only when, approved",
     "where, and only where, approved",
+    "if, and only when, approved",
+    "if-and-only-when approved",
 ])
 def test_quoted_condition_markers_roundtrip_as_literal_titles(title):
     from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
@@ -2387,15 +2389,23 @@ def test_quoted_condition_markers_roundtrip_as_literal_titles(title):
     assert result.unsupported_semantics == ()
 
 
-@pytest.mark.parametrize("head", ["if", "when", "whenever", "where"])
+@pytest.mark.parametrize(("first_head", "second_head"), [
+    pytest.param("if", "if", id="if"),
+    pytest.param("when", "when", id="when"),
+    pytest.param("whenever", "whenever", id="whenever"),
+    pytest.param("where", "where", id="where"),
+    ("if", "when"),
+    ("when", "if"),
+])
 @pytest.mark.parametrize("clause_pattern", [
-    pytest.param("{head}, and only {head}, approved", id="comma"),
-    pytest.param("{head}—and only {head}— approved", id="em-dash"),
-    pytest.param("{head}-and-only-{head} approved", id="hyphenated"),
+    pytest.param("{first}, and only {second}, approved", id="comma"),
+    pytest.param("{first}—and only {second}— approved", id="em-dash"),
+    pytest.param("{first}-and-only-{second} approved", id="hyphenated"),
 ])
 @pytest.mark.parametrize("fronted", [False, True], ids=["trailing", "fronted"])
-def test_punctuated_biconditional_refuses_loss_of_condition_direction(head, clause_pattern, fronted):
-    clause = clause_pattern.format(head=head)
+def test_punctuated_biconditional_refuses_loss_of_condition_direction(
+        first_head, second_head, clause_pattern, fronted):
+    clause = clause_pattern.format(first=first_head, second=second_head)
     if fronted:
         clause = clause.capitalize()
         restricted = f"{clause}, the agency may file notice."

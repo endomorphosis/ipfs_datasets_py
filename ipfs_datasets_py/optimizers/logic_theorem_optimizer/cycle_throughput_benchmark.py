@@ -574,14 +574,16 @@ def _elapsed(summary: Mapping[str, Any]) -> float:
 
 
 def _phase_measurements(
-    summaries: Sequence[Mapping[str, Any]], total_cycle_seconds: float
+    summaries: Sequence[Mapping[str, Any]], elapsed_values: Sequence[float]
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """Report phase timings and rates, with rates requiring measured work units."""
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     coverage_gaps: list[str] = []
-    for index, summary in enumerate(summaries):
+    phase_balances: list[float] = []
+    for index, (summary, elapsed) in enumerate(zip(summaries, elapsed_values, strict=True)):
         coverage_gaps.extend(_span_coverage_gaps(_runtime_block(summary), index))
         records, unreadable = _read_phase_records(summary)
+        phase_balances.append(sum(record["duration_seconds"] for record in records) - elapsed)
         coverage_gaps.extend(f"cycle_phases.summary[{index}].{key}" for key in unreadable)
         if not records:
             coverage_gaps.append(f"cycle_phases.summary[{index}]")
@@ -631,10 +633,10 @@ def _phase_measurements(
     breakdown.update(
         {
             "observed_phase_seconds": round(observed_phase_seconds, 9),
-            "unattributed_cycle_seconds": round(
-                max(0.0, total_cycle_seconds - observed_phase_seconds), 9
-            ),
-            "overlap_seconds": round(max(0.0, observed_phase_seconds - total_cycle_seconds), 9),
+            # Duration-only lower bounds. Unattributed time in one cycle
+            # cannot offset excess observed phase time in a different cycle.
+            "unattributed_cycle_seconds": round(sum(max(0.0, -balance) for balance in phase_balances), 9),
+            "overlap_seconds": round(sum(max(0.0, balance) for balance in phase_balances), 9),
             "classification_is_exclusive": True,
         }
     )
@@ -1283,7 +1285,7 @@ def build_cycle_throughput_baseline(
     elapsed_values = [_elapsed(summary) for summary in summaries]
     total_elapsed = sum(elapsed_values)
     sample_count = len(expected) * len(summaries)
-    phases, time_breakdown, phase_gaps = _phase_measurements(summaries, total_elapsed)
+    phases, time_breakdown, phase_gaps = _phase_measurements(summaries, elapsed_values)
     resources, resource_gaps = _resource_measurement(summaries)
     state, state_gaps = _state_measurement(summaries)
     io, io_gaps = _io_measurement(summaries)

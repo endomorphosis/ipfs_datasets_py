@@ -151,6 +151,32 @@ def test_freezes_complete_matched_cold_and_warm_cycle_evidence() -> None:
     )
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["retained-spans", "legacy-timings"])
+def test_cycle_time_balance_keeps_distinct_observations_separate(legacy):
+    excess = _summary("cold", volatile_suffix="excess")
+    deficit = _summary("cold", volatile_suffix="deficit")
+    phases = {"solver_execution", "validation"}
+    for summary, seconds in ((excess, 300.0), (deficit, 200.0)):
+        runtime = summary["runtime_telemetry"]
+        if legacy:
+            runtime.pop("spans")
+            summary["latest_cycle_phase_timings"] = dict.fromkeys(sorted(phases), seconds)
+        else:
+            runtime["spans"] = [
+                {**span, "duration_seconds": seconds}
+                for span in runtime["spans"] if span["phase"] in phases
+            ]
+
+    baseline = build_cycle_throughput_baseline([excess, deficit], cache_state="cold")
+    balance = baseline.measurements["time_breakdown"]
+
+    assert baseline.complete is True
+    assert baseline.measurements["cycle"]["total_seconds"] == 1000.0
+    assert balance["observed_phase_seconds"] == 1000.0
+    assert balance["overlap_seconds"] == 100.0
+    assert balance["unattributed_cycle_seconds"] == 100.0
+
+
 @pytest.mark.parametrize("layout", ["retained-boundaries", "copied-boundaries", "latest-only", "distinct-latest"])
 def test_cycle_resources_count_summary_aliases_once(layout):
     start = {"captured_at": "2026-01-01T00:00:01Z", "cpu_percent": 10.0,

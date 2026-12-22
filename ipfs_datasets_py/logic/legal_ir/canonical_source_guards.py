@@ -90,6 +90,7 @@ _DOTTED_EFFECTIVE_MONTH = re.compile(
 _DOTTED_DEADLINE_MONTH = re.compile(
     rf"\b{CALENDAR_BOUND_RELATION}\s+{_ABBREVIATED_MONTH}\.(?=\s+[0-9])", re.IGNORECASE,
 )
+_BICONDITIONAL_HEAD = r"(?:if|when(?:ever)?|where)"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:{_EXCLUSIVE_OPERATOR}\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
     rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
@@ -98,9 +99,10 @@ _UNREPRESENTED_CONDITION = re.compile(
     r"|\bas\s+a\s+condition\s+of\b"
     r"|\b(?:(?:conditioned|contingent)\s+(?:on|upon)"
     r"|(?:under|with)\s+the\s+(?:condition|proviso)\s+that)\b(?=\s+\S)"
-    r"|\b(?P<punctuated_biconditional>(?P<biconditional_head>if|when(?:ever)?|where)"
-    r"(?:\s*[,–—]\s*and\s+only\s+(?P=biconditional_head)\s*[,–—]"
-    r"|-and-only-(?P=biconditional_head)\b))"
+    # Legal prose can mix conditional heads across the punctuation.
+    rf"|\b(?P<punctuated_biconditional>{_BICONDITIONAL_HEAD}"
+    rf"(?:\s*[,–—]\s*and\s+only\s+{_BICONDITIONAL_HEAD}\s*[,–—]"
+    rf"|-and-only-{_BICONDITIONAL_HEAD}\b))"
     # Punctuation or a modifier can make a proviso require its own scope.
     r"|\b(?P<modified_proviso>provided(?:\s*,\s*that\b"
     rf"|{_PROVISO_SEPARATOR}(?:however|further|always){_PROVISO_SEPARATOR}that\b"
