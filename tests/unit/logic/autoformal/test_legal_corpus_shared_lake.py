@@ -3427,8 +3427,46 @@ def test_whole_norm_application_counts_both_reviewed_expansions_in_one_budget(
     assert compact_size < size
     assert shared._reviewed_definition_application_lean(*args, max_bytes=compact_size) == (
         compact, names, bindings)
+    # The second proof is already compact. A smaller module can fit only
+    # if the first theorem gives up its locally fitting legacy proof.
+    smaller, smaller_names, smaller_bindings = shared._reviewed_definition_application_lean(
+        *args, max_bytes=compact_size - 1)
+    assert len(smaller.encode("utf-8")) < compact_size
+    assert (smaller_names, smaller_bindings) == (names, bindings)
     with pytest.raises(contracts.CorpusContractError, match="definition application proof exceeds"):
-        shared._reviewed_definition_application_lean(*args, max_bytes=compact_size - 1)
+        shared._reviewed_definition_application_lean(*args, max_bytes=len(smaller.encode("utf-8")) - 1)
+
+
+def test_whole_norm_application_accounts_for_all_final_project_files(
+        reviewed_definition_application_control_v1, monkeypatch):
+    control, historical = reviewed_definition_application_control_v1
+    files = dict(historical.files)
+    exact_size = sum(len(value.encode("utf-8")) for value in files.values())
+    module = historical.to_dict()["expected_modules"][-2].replace(".", "/") + ".lean"
+    build_project = shared._reviewed_definition_realization_project
+    # Run the actual assembler below the existing public policy check.
+    # Its fixed output files still count against this test-only cap.
+    limit = exact_size
+
+    def render_under_limit(*args, **kwargs):
+        with monkeypatch.context() as budget:
+            budget.setattr(shared.joint_owner, "MAX_PROJECT_BYTES", limit)
+            return build_project(*args, **kwargs)
+
+    monkeypatch.setattr(shared, "_reviewed_definition_realization_project", render_under_limit)
+    profile = {"definition_application_profile": "whole-norm-definition-expansion/v1"}
+    fitting = reviewed_definition_realization_prepare(control, **profile)
+    assert fitting.files == historical.files
+    limit -= 1
+    prepared = reviewed_definition_realization_prepare(control, **profile)
+    compact = dict(prepared.files)
+    assert compact.keys() == files.keys()
+    assert compact[module] != files[module]
+    assert sum(len(value.encode("utf-8")) for value in compact.values()) <= limit
+    assert {name: body for name, body in compact.items() if name != module} == {
+        name: body for name, body in files.items() if name != module}
+    assert prepared.to_dict()["definition_application_obligations"] == (
+        historical.to_dict()["definition_application_obligations"])
 
 
 @pytest.mark.parametrize("change", ["negated-body", "repeated-body"])

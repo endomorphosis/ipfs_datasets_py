@@ -1,5 +1,28 @@
 # Current handoff
 
+### Fit the complete reviewed definition project
+
+The existing whole-norm compiler still emits the original source when the
+entire project fits. When a proof prevents a later theorem from fitting,
+the renderer retries using the smaller constructive term for each theorem.
+The final check includes imports, both Lake files, root source and bindings.
+The complete project must fit the original byte ceiling. The narrower
+source layout leaves the theorem declarations and interpretation bindings
+unchanged.
+
+The two-use software controls reproduced both refusals. 37 current
+software cases and four installed Lean fixture cases passed. The direct
+test of the replanned project compiled ten modules and produced thirty
+empty axiom reports at the selected test-only budget. These checks do
+not establish statutory meaning or corpus admission.
+
+A separately admitted, local Legal384 fixture on Datasets `e0ac621b`
+reused the restored GTE snapshot. The GTE encoder and formula decoder ran
+on the NVIDIA GB10. Both authored inputs matched the CPU outputs. The
+device budget closed and allocations returned to zero. This was a
+two-row fixture check. The separate managed decoder still needs an
+operator resource binding.
+
 ### Keep temporal boundaries out of clockless source-family guards
 
 The ground, null-context source-family bridge now recognizes whole

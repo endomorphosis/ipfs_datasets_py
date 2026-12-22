@@ -83,6 +83,10 @@ def _fail(message):
     raise contracts.CorpusContractError(message)
 
 
+class _DefinitionApplicationByteBound(contracts.CorpusContractError):
+    """The definition application source cannot fit the remaining allowance."""
+
+
 def _pins():
     return joint_owner._pins() | {str(Path(joint_owner.__file__).resolve()):
         _sha(Path(joint_owner.__file__).read_bytes()), str(Path(__file__).resolve()):
@@ -2363,17 +2367,21 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         **({"allow_modal": True} if allow_modal else {}), **({"multi_use": True} if multi_use else {}))
     application_obligations = []
     if applications is not None:
+        def render_application(budget):
+            return _reviewed_definition_application_lean(
+                selection, manifest["units"], applications, native, module, max_bytes=budget,
+                allow_modal=allow_modal, multi_use=multi_use)
+
         # The original Lake file also remains in the finished project as a
         # companion. Other new files are counted by the final project check.
         application_budget = joint_owner.MAX_PROJECT_BYTES - len(source.encode("utf-8"))
         application_budget -= sum(len(body.encode("utf-8")) for body in files.values())
-        application_source, application_obligations, application_bindings = _reviewed_definition_application_lean(
-            selection, manifest["units"], applications, native, module, max_bytes=application_budget,
-            **({"allow_modal": True} if allow_modal else {}), **({"multi_use": True} if multi_use else {}))
+        application_source, application_obligations, application_bindings = render_application(application_budget)
         ending = "end " + module + "\n"
         if not source.endswith(ending):
             _fail("exact original realization namespace closing required")
-        source = source[:-len(ending)] + application_source + ending
+        realization_body = source[:-len(ending)]
+        source = realization_body + application_source + ending
         additions = [*additions, *application_obligations]
         theorem_bindings = [*theorem_bindings, *application_bindings]
     original_files = dict(files)
@@ -2392,7 +2400,8 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
             or len(obligations) > max_obligations
             or len(set(obligations)) != len(obligations)):
         _fail("complete realization population exceeds original modules or obligations; no unit omitted")
-    files[module_path] = "".join("import " + row["instance_module"] + "\n" for row in manifest["units"]) + source
+    imports_source = "".join("import " + row["instance_module"] + "\n" for row in manifest["units"])
+    files[module_path] = imports_source + source
     files[root_path] = "import " + REVIEWED_MIXED_PRESERVATION_ROOT + "\nimport " + module + "\n"
     files[companion_lake] = files["lakefile.toml"]
     files["lakefile.toml"] = ('name = "legal_reviewed_definition_realization"\nversion = "0.1.0"\n\n[[lean_lib]]\nname = "legal"\nroots = '
@@ -2412,9 +2421,23 @@ def _reviewed_definition_realization_project(preservation, graph, admission, rep
         bindings.update(definition_application_profile=definition_application_profile,
             definition_applications=applications, definition_application_obligations=application_obligations)
     files[bindings_path] = canonical_dag_json_bytes(bindings).decode("utf-8") + "\n"
-    if (len(files) > MAX_REVIEWED_PRESERVATION_FILES
-            or sum(len(value.encode("utf-8")) for value in files.values()) > joint_owner.MAX_PROJECT_BYTES):
+    if len(files) > MAX_REVIEWED_PRESERVATION_FILES:
         _fail("complete realization project exceeds original files or byte bound; no input truncated")
+    project_bytes = sum(len(value.encode("utf-8")) for value in files.values())
+    if project_bytes > joint_owner.MAX_PROJECT_BYTES:
+        if applications is None:
+            _fail("complete realization project exceeds original files or byte bound; no input truncated")
+        fixed_bytes = project_bytes - len(application_source.encode("utf-8"))
+        try:
+            smaller_source, smaller_names, smaller_bindings = render_application(
+                joint_owner.MAX_PROJECT_BYTES - fixed_bytes)
+        except _DefinitionApplicationByteBound:
+            _fail("complete realization project exceeds original files or byte bound; no input truncated")
+        if smaller_names != application_obligations or smaller_bindings != application_bindings:
+            _fail("definition application budget retry changed theorem bindings")
+        if fixed_bytes + len(smaller_source.encode("utf-8")) > joint_owner.MAX_PROJECT_BYTES:
+            _fail("complete realization project exceeds original files or byte bound; no input truncated")
+        files[module_path] = imports_source + realization_body + smaller_source + ending
     if any(files[name] != value for name, value in original_files.items() if name != "lakefile.toml"):
         _fail("realization cannot rewrite any original V3 child, root, binding or companion")
     imports = {**manifest["module_imports"], module: [row["instance_module"] for row in manifest["units"]],
@@ -2516,7 +2539,8 @@ def _reviewed_definition_realization_callbacks(owners, *, definition_application
             _reviewed_definition_application_prepare_rows, _reviewed_definition_application_lean_helpers,
             _reviewed_definition_application_proof, _reviewed_definition_application_abi_example,
             _reviewed_modal_congruence_premise,
-            _reviewed_definition_application_lean,
+            _reviewed_definition_application_lean, _render_reviewed_definition_application_lean,
+            _DefinitionApplicationByteBound,
             algebra.free_variables, algebra.substitute, algebra.LogicExpressionAlgebra.substitute,
             ast.TypedExpression.from_dict, ast.TypedExpression.to_dict, ast.LogicNode.from_dict,
             ast.LogicNode.to_dict, native._mixed_source_witness, native._counted_json_value,
@@ -3488,7 +3512,7 @@ def applyMixedDefinitionExpansions (source : LegalMixedRelationalAstPreservation
 
 
 def _reviewed_definition_application_proof(original, expanded, paths, *,
-        hypothesis="hSourceDefinition", hypotheses_by_path=None, modal=False, max_bytes=None):
+        hypothesis="hSourceDefinition", hypotheses_by_path=None, modal=False, max_bytes=None, shortest=False):
     """Constructive congruence over the exact original context.
 
     A head leaf uses the exact independently denoted source definition.
@@ -3588,13 +3612,16 @@ def _reviewed_definition_application_proof(original, expanded, paths, *,
                 emit(part, output)
 
     plan = visit(original, expanded, "/root", {}, "t")
-    if plan[0] > max_bytes:
+    if shortest or plan[0] > max_bytes:
         # Bounded inputs can be planned a second time without allocating the
         # expanded legacy text or changing any previously emitted bytes.
         compact, counter = True, 0
-        plan = visit(original, expanded, "/root", {}, "t")
+        alternative = visit(original, expanded, "/root", {}, "t")
+        if alternative[0] < plan[0]:
+            plan = alternative
     if plan[0] > max_bytes:
-        _fail("whole-norm definition application proof exceeds the remaining project byte bound")
+        raise _DefinitionApplicationByteBound(
+            "whole-norm definition application proof exceeds the remaining project byte bound")
     with StringIO() as output:
         emit(plan, output)
         return output.getvalue()
@@ -3661,6 +3688,22 @@ def _reviewed_definition_application_kernel_call(source, row, definition, donor_
 
 def _reviewed_definition_application_lean(selection, units, applications, native, module, *,
         max_bytes, allow_modal=False, multi_use=False):
+    options = dict(max_bytes=max_bytes, allow_modal=allow_modal, multi_use=multi_use)
+    try:
+        return _render_reviewed_definition_application_lean(selection, units, applications, native, module,
+            shortest_proofs=False, **options)
+    except _DefinitionApplicationByteBound as original_error:
+        # An early legacy proof may fit by itself and consume the room a
+        # later theorem needs. Retry the source with the smallest proofs.
+        try:
+            return _render_reviewed_definition_application_lean(selection, units, applications, native, module,
+                shortest_proofs=True, **options)
+        except _DefinitionApplicationByteBound:
+            raise original_error from None
+
+
+def _render_reviewed_definition_application_lean(selection, units, applications, native, module, *,
+        max_bytes, allow_modal, multi_use, shortest_proofs):
     obj, mix = "LegalRelationalAstPreservation", "LegalMixedRelationalAstPreservation"
     norms = [unit for unit in units if unit["kind"] == "norm"]
     chunks = []
@@ -3670,7 +3713,8 @@ def _reviewed_definition_application_lean(selection, units, applications, native
         nonlocal remaining
         remaining -= sum(len(part.encode("utf-8")) for part in parts)
         if remaining < 0:
-            _fail("whole-norm definition application source exceeds the remaining project byte bound")
+            raise _DefinitionApplicationByteBound(
+                "whole-norm definition application source exceeds the remaining project byte bound")
         chunks.extend(parts)
 
     append(_reviewed_definition_application_lean_helpers(any(unit["child_family"] == "tdfol" for unit in norms),
@@ -3812,7 +3856,8 @@ def _reviewed_definition_application_lean(selection, units, applications, native
             modal=modal, additional_definition_modules=premise_modules[1:])
         proof = _reviewed_definition_application_proof(original_expression["root"], expanded["root"],
             row["target_typed_paths"], hypothesis="hExpandedDefinition" if derived else "hSourceDefinition",
-            hypotheses_by_path=hypotheses_by_path, modal=modal, max_bytes=remaining - len(footer.encode("utf-8")))
+            hypotheses_by_path=hypotheses_by_path, modal=modal, shortest=shortest_proofs,
+            max_bytes=remaining - len(footer.encode("utf-8")))
         append(proof, footer)
         names.append(module + "." + name)
         bindings.append({"theorem": names[-1], "binding": {"kind": "whole_norm_definition_expansion", "unit_id": unit["unit_id"],
