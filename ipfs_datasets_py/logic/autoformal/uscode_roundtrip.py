@@ -20049,25 +20049,52 @@ def _conditional_slots(value):
     return fields[2], fields[5]
 
 
-def _conditional_routed_step(loaded, value, selector):
+def _conditional_ranked_steps(loaded, value, selector, count):
+    """Emit each requested transfer once, including repeated and incomplete programs."""
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
 
+    require(type(count) is int and 1 <= count <= 4, "expected one to four conditional attempts")
     slots = _conditional_slots(value)
     profile = selector["profile"]
     probabilities = hints = None
     if selector["kind"] == "lookup":
-        choice = sum(1 << j for j, slot in enumerate(slots) if slot in profile["keys"][j])
+        first = sum(1 << j for j, slot in enumerate(slots) if slot in profile["keys"][j])
+        order = [first, *(i for i in range(4) if i != first)]
     else:
-        choice, probabilities, styles = search.rank_slot_transfers(slots, profile["tables"], selector["weights"])
+        first, probabilities, styles = search.rank_slot_transfers(slots, profile["tables"], selector["weights"])
+        order = sorted(range(4), key=lambda i: (-probabilities[i], i))
+        require(order[0] == first, "conditional selector ordering mismatch")
         hints = {k: profile["names"][i] for k, i in zip(profile["contexts"], styles, strict=True)}
-    row, applied = search.infer_with_slot_transfer(
-        loaded, value, positions=profile["config"]["positions"], shifts=selector["shifts"],
-        choice=choice, max_new_tokens=64)
-    result = _conditional_result(row, "encode")
-    result["selector"] = dict(method=selector["kind"], files=selector["pins"], choice=choice, applied=applied,
-                              probabilities=probabilities, style_hints=hints, cache_access=False,
-                              proof_checked=False)
-    return result
+    for choice in order[:count]:
+        row, applied = search.infer_with_slot_transfer(
+            loaded, value, positions=profile["config"]["positions"], shifts=selector["shifts"],
+            choice=choice, max_new_tokens=64)
+        result = _conditional_result(row, "encode")
+        result["selector"] = dict(method=selector["kind"], files=selector["pins"], choice=choice, applied=applied,
+                                  probabilities=probabilities, style_hints=hints, cache_access=False,
+                                  proof_checked=False)
+        yield result
+
+
+def _conditional_routed_step(loaded, value, selector):
+    return next(_conditional_ranked_steps(loaded, value, selector, 1))
+
+
+def _conditional_proposals(loaded, value, selector, count):
+    """Keep the order and costs for Lean's family-select. No reference term is available here."""
+    attempts = []
+    calls = complete = 0
+    for item in _conditional_ranked_steps(loaded, value, selector, count):
+        reverse = None
+        if item["generated"]:
+            reverse = _conditional_step(loaded, item["value"], "decode")
+            calls += 1
+            complete += int(reverse["generated"])
+        item["reverse"] = reverse
+        item["slots_exact"] = bool(reverse and reverse["generated"] and reverse["value"] == value)
+        attempts.append(item)
+    return dict(schema="ipfslogic-conditional-proposals/v1", attempts=attempts, budget=count,
+                encode_calls=len(attempts), decode_calls=calls, complete_pairs=complete)
 
 
 def _conditional_step(loaded, value, direction):
@@ -20092,11 +20119,14 @@ def _conditional_cli(args):
 
     arm = args.conditional_arm
     kind = args.conditional_selector
+    attempts = args.conditional_attempts
+    require(attempts is None or (kind is not None and args.action == "roundtrip"),
+            "conditional attempts require a selector and roundtrip")
     require((kind is None) == (args.selector_dir is None) and
             (kind is None or (arm == "explicit" and args.action in ("files", "encode", "roundtrip"))),
             "conditional selector and directory require explicit CPU source input or files")
     permitted = {"profile", "model_dir", "conditional_arm", "device", "cuda_lock_dir", "action", "input",
-                 "conditional_selector", "selector_dir"}
+                 "conditional_selector", "selector_dir", "conditional_attempts"}
     require(args.action in ("files", "encode", "decode", "roundtrip") and args.device != "cuda"
             and all(k in permitted or v is None or v is False for k, v in vars(args).items()),
             "conditional inference supports CPU, one --input, and no overlays or exports")
@@ -20115,10 +20145,16 @@ def _conditional_cli(args):
         result = _conditional_step(loaded, args.input, "decode" if decode else "encode")
     else:
         selector = _load_conditional_selector(args.selector_dir, kind, loaded)
-        result = _conditional_routed_step(loaded, args.input, selector)
+        if attempts is not None:
+            result = _conditional_proposals(loaded, args.input, selector, attempts)
+        else:
+            result = _conditional_routed_step(loaded, args.input, selector)
     result.update(profile="conditional", arm=arm, device="cpu", checkpoint=_CONDITIONAL_CHECKPOINTS[arm],
                   input_sha256=sha(args.input.encode()), source_checked=False, meaning_selected=False,
                   proof_authority=False, training_allowed=False)
+    if attempts is not None:
+        sys.stdout.buffer.write(wire(result))
+        return 0 if result["complete_pairs"] else 1
     success = result["generated"]
     if args.action == "roundtrip":
         if success:
@@ -20148,6 +20184,8 @@ def _paired_cli(argv=None):
     parser.add_argument("--chain-windows", action="store_true", help="chain only. Use the chains/v1 multi-cue checkpoints")
     parser.add_argument("--single-arm", help="chain only. Use selected or a single-modal/v1 comparison name")
     parser.add_argument("--finite-arm",help="finite training stage, default matched for a locked release")
+    parser.add_argument("--conditional-attempts", type=int, choices=(1, 2, 3, 4),
+                        help="roundtrip only. Emit ordered conditional proposal pairs for Lean family-select")
     parser.add_argument("--conditional-selector", choices=_CONDITIONAL_SELECTORS,
                         help="experimental two-slot transfer for the explicit conditional arm")
     parser.add_argument("--selector-dir", type=Path, help="separate root of the conditional policy release")
@@ -20236,7 +20274,7 @@ def _paired_cli(argv=None):
                 "choose a conditional arm exactly for --profile conditional")
         if profile == "conditional":
             return _conditional_cli(args)
-        require(args.conditional_selector is None and args.selector_dir is None,
+        require(args.conditional_selector is None and args.selector_dir is None and args.conditional_attempts is None,
                 "selector options require the conditional profile")
         require((args.overlay is None) == (args.overlay_sha256 is None), "supply both overlay and SHA256")
         extra = None if args.overlay is None else dict(path=args.overlay,sha256=args.overlay_sha256)

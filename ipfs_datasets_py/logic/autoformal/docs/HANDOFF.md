@@ -1,5 +1,14 @@
 # Current handoff
 
+## Replay all generated conditional attempts
+
+The explicit CPU arm now takes `--conditional-attempts 1` through `4`
+with a selected policy and `roundtrip`. Without the flag, its original
+single-result format stays intact. Use the [conditional reader](guides/uscode_source_coordinates.md#check-a-ranked-list-of-conditional-proposals)
+on the original positions, including any failed or repeated generations.
+The CLI reports generation counts. Only the Lean check returns the first
+accepted position. This experiment adds no corpus review or model promotion.
+
 ## Reviewed paired deadlines through the Lean calendar build
 
 `build_reviewed_paired_deadline_legal` replays the source and occurrence
@@ -78,8 +87,8 @@ to the proposed term, inverse and all readings of the parsed clause.
 
 On [288 new fictional inputs](TRAINING_HISTORY.md#checking-a-second-proposal),
 each trained ordering reached 221 agreements within two attempts.
-The deterministic translator reached 224. Three missing readings persisted
-through all four proposals. Keep the 64 missing inputs visible and retain
+The deterministic translator reached 224. Three sentences still yielded only duty or prohibition readings
+where Lean expected applicability. Keep the 64 missing inputs visible and retain
 the independent reverse pass. A slot match alone gave false positives.
 No training, cache insertion, legal review or model promotion followed.
 
