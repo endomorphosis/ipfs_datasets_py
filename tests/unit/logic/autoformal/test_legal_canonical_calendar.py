@@ -608,6 +608,124 @@ _CIVIL_WORKDAYS = {
 }
 
 
+def _paired_civil_candidate(selector, *, effective=False):
+    before = "effective through 2024-05-31; " if effective else ""
+    source = (_EFFECTIVE_NORM + " Temporal: " + before
+              + 'within 2 business days after event "application" or '
+              + 'within 2 calendar days after event "hearing", whichever is ' + selector + ".")
+    return calendar.candidate_from_typed_calendar_prose(source, candidate_id="calendar:pair-" + selector)
+
+
+def _paired_civil_interpretation(row, hearing, hearing_cutoff, selected):
+    from datetime import date
+
+    sidecar = calendar.interpretation_skeleton(row)
+    formula, = sidecar["formulas"]
+    formula.update(activation_scope="all_conditions_at_evaluation_origin", exception_scope="activation_time_waiver")
+    formula["temporal"].update(
+        temporal_kind="compared_civil_event_deadline",
+        anchor_dates={"application": "2024-05-24", "hearing": hearing},
+        workday_calendar=deepcopy(_CIVIL_WORKDAYS),
+        alternative_cutoffs=[{"date": day, "date_ordinal": date.fromisoformat(day).toordinal()}
+                             for day in ("2024-05-29", hearing_cutoff)],
+        date=selected, date_ordinal=date.fromisoformat(selected).toordinal(),
+        origin="caller_supplied_evaluation_date_ordinal",
+        witness_lower_bound="modal_origin_inclusive", upper_inclusive=True,
+    )
+    if formula.get("effective_through") is not None:
+        formula["effective_through"].update(date="2024-05-31", date_ordinal=739037,
+            placement="activation_at_evaluation_origin_before_modality", upper_inclusive=True)
+    return sidecar
+
+
+@pytest.mark.parametrize(("hearing", "hearing_cutoff", "earlier", "later", "early_winners", "late_winners"), [
+    ("2024-05-24", "2024-05-26", "2024-05-26", "2024-05-29", [1], [0]),
+    ("2024-05-28", "2024-05-30", "2024-05-29", "2024-05-30", [0], [1]),
+    ("2024-05-27", "2024-05-29", "2024-05-29", "2024-05-29", [0, 1], [0, 1]),
+])
+@pytest.mark.parametrize("selector", ["earlier", "later"])
+def test_paired_civil_deadline_keeps_both_cutoffs_in_existing_gate(
+        selector, hearing, hearing_cutoff, earlier, later, early_winners, late_winners):
+    from datetime import date
+
+    row = _paired_civil_candidate(selector, effective=True)
+    choice = "min" if selector == "earlier" else "max"
+    date_string = earlier if selector == "earlier" else later
+    winners = early_winners if selector == "earlier" else late_winners
+    draft = calendar.interpretation_skeleton(row)
+    temporal = draft["formulas"][0]["temporal"]
+    assert temporal["anchor_dates"] is temporal["witness_lower_bound"] is temporal["alternative_cutoffs"] is None
+    assert [part["anchor"] for part in temporal["comparison"]["alternatives"]] == ["application", "hearing"]
+    declaration = _paired_civil_interpretation(row, hearing, hearing_cutoff, date_string)
+    preparation = gate.prepare_qualified_legal([{"candidate": row, "interpretation": declaration}],
+                                               toolchain="leanprover/lean4:v4.34.1")
+    gate.validate_preparation(preparation)
+    report = preparation.to_dict()
+    details = report["candidates"][0]["lowering"]
+    observed, = details["calendar_interpretations"]
+    assert observed["date"] == date_string and observed["selected_alternative_indices"] == winners
+    assert [part["date"] for part in observed["alternative_cutoffs"]] == ["2024-05-29", hearing_cutoff]
+    assert observed["comparison"]["selector"] == selector
+    assert observed["witness_lower_bound"] == "modal_origin_inclusive"
+    assert observed["original_canonical_temporal_index"] == row["canonical_ir"]["rules"][0]["temporal"].index(
+        observed["date_literal"])
+    assert details["effective_through_interpretations"][0]["date_ordinal"] == 739037
+    lean = dict(preparation.files)["LegalCalendar/Candidate0000.lean"]
+    assert (f"origin ≤ u ∧ u ≤ {choice} 739035 {date.fromisoformat(hearing_cutoff).toordinal()}") in lean
+    assert not (report["proof_authority"] or report["source_semantics_verified"] or report["admitted"])
+    assert not details["event_occurrences_attested"]
+
+
+@pytest.mark.parametrize("changed", [
+    {"anchor_dates": {"application": "2024-05-24"}},
+    {"anchor_dates": {"application": "2024-05-28", "hearing": "2024-05-24"}},
+    {"workday_calendar": None},
+    {"date_ordinal": 739036},
+    {"witness_lower_bound": None},
+    {"witness_lower_bound": "strictly_after_both_events"},
+    {"upper_inclusive": 1},
+    {"comparison": {"selector": "later", "alternatives": []}},
+    {"alternative_cutoffs": [{"date": "2024-05-30", "date_ordinal": 739036},
+                             {"date": "2024-05-29", "date_ordinal": 739035}]},
+])
+def test_paired_civil_deadline_refuses_unbound_or_inconsistent_evidence(changed):
+    row = _paired_civil_candidate("earlier")
+    declaration = _paired_civil_interpretation(row, "2024-05-28", "2024-05-30", "2024-05-29")
+    declaration["formulas"][0]["temporal"].update(changed)
+    with pytest.raises(ValueError):
+        calendar.prepare_canonical_qualified(row, declaration)
+
+
+def test_paired_civil_deadline_cannot_reuse_date_free_or_different_source_wire():
+    row = _paired_civil_candidate("earlier")
+    declaration = _paired_civil_interpretation(row, "2024-05-28", "2024-05-30", "2024-05-29")
+    dropped = deepcopy(row)
+    dropped["canonical_ir"]["rules"][0]["temporal"].clear()
+    with pytest.raises(ValueError, match="source replay differs"):
+        calendar.prepare_canonical_qualified(dropped, declaration)
+    with pytest.raises(ValueError, match="candidate/source/canonical/mapping binding differs"):
+        calendar.prepare_canonical_qualified(_paired_civil_candidate("later"), declaration)
+
+
+def test_paired_civil_deadline_can_share_one_named_event_without_a_workday_calendar():
+    source = (_EFFECTIVE_NORM + ' Temporal: within 0 calendar days after event "hearing" or '
+              'within 2 calendar days after event "hearing", whichever is earlier.')
+    row = calendar.candidate_from_typed_calendar_prose(source, candidate_id="calendar:one-event-two-offsets")
+    declaration = _paired_civil_interpretation(row, "2024-05-28", "2024-05-30", "2024-05-28")
+    temporal = declaration["formulas"][0]["temporal"]
+    temporal["anchor_dates"] = {"hearing": "2024-05-28"}
+    temporal["alternative_cutoffs"][0] = {"date": "2024-05-28", "date_ordinal": 739034}
+    temporal["workday_calendar"] = None
+    result = calendar.prepare_canonical_qualified(row, declaration)
+    observed, = result["lowering_details"]["calendar_interpretations"]
+    assert observed["selected_alternative_indices"] == [0]
+    assert observed["alternative_cutoffs"] == [
+        {"date": "2024-05-28", "date_ordinal": 739034}, {"date": "2024-05-30", "date_ordinal": 739036}]
+    temporal["workday_calendar"] = deepcopy(_CIVIL_WORKDAYS)
+    with pytest.raises(ValueError, match="requires no workday calendar"):
+        calendar.prepare_canonical_qualified(row, declaration)
+
+
 def _civil_deadline_source(unit, *, window=False, inclusive=True):
     boundary = "within" if inclusive else "less than"
     deadline = f'{boundary} 2 {unit} days after event "notice"'
@@ -1365,6 +1483,96 @@ def test_real_calendar_gate_builds_named_event_deadlines(tmp_path):
     assert [item["lowering"]["calendar_interpretations"][0]["upper_inclusive"] for item in receipt["candidates"]] == [
         True, True, False]
     assert receipt["source_semantics_verified"] is receipt["proof_authority"] is receipt["admitted"] is False
+
+
+_PAIRED_CIVIL_DEADLINE_DENOTATION = '''
+-- Independently count workdays strictly after May 24 and the two civil days
+-- after the May 28 hearing. Neither definition uses the compiler cutoff.
+def pairedWorkdays : List Nat := [739030, 739034, 739035, 739036]
+def applicationCutoff : Nat :=
+  (((pairedWorkdays.filter (fun day => 739030 < day)).drop 1).head?.getD 0)
+def hearingCutoff : Nat := 739034 + 2
+
+theorem earlierMatchesBothEndpoints (p : String → Nat → Prop) (t : Nat) :
+    Earlier.qualifiedLegalFormula_0 (toy p) t ↔
+      (1 ≤ t ∧ ∃ u, t ≤ u ∧ (u ≤ applicationCutoff ∧ u ≤ hearingCutoff) ∧ p "retain" u) := by
+  change (1 ≤ t ∧ ∃ u, t ≤ u ∧ u ≤ 739035 ∧ p "retain" u) ↔ _
+  constructor
+  · rintro ⟨start, u, origin, bound, action⟩
+    exact ⟨start, u, origin, ⟨bound, Nat.le_trans bound (by decide)⟩, action⟩
+  · rintro ⟨start, u, origin, ⟨application, _⟩, action⟩
+    exact ⟨start, u, origin, application, action⟩
+
+theorem laterMatchesEitherEndpoint (p : String → Nat → Prop) (t : Nat) :
+    Later.qualifiedLegalFormula_0 (toy p) t ↔
+      (1 ≤ t ∧ ∃ u, t ≤ u ∧ (u ≤ applicationCutoff ∨ u ≤ hearingCutoff) ∧ p "retain" u) := by
+  change (1 ≤ t ∧ ∃ u, t ≤ u ∧ u ≤ 739036 ∧ p "retain" u) ↔ _
+  constructor
+  · rintro ⟨start, u, origin, bound, action⟩
+    exact ⟨start, u, origin, Or.inr bound, action⟩
+  · rintro ⟨start, u, origin, application | hearing, action⟩
+    · exact ⟨start, u, origin, Nat.le_trans application (by decide), action⟩
+    · exact ⟨start, u, origin, hearing, action⟩
+
+-- Query the second cutoff and separately witness the explicit origin policy
+-- on May 25. The latter is earlier than the independently supplied hearing.
+example : Later.qualifiedLegalFormula_0 (toy (fun _ t => t = 739036)) 739030 := by
+  exact ⟨by decide, 739036, by decide, by decide, rfl⟩
+
+example : ¬ Earlier.qualifiedLegalFormula_0 (toy (fun _ t => t = 739036)) 739030 := by
+  rintro ⟨_, u, _, bound, occurs⟩
+  change u = 739036 at occurs
+  subst u
+  exact (by decide : ¬ 739036 ≤ 739035) bound
+
+example : Earlier.qualifiedLegalFormula_0 (toy (fun _ t => t = 739031)) 739030 := by
+  exact ⟨by decide, 739031, by decide, by decide, rfl⟩
+
+#print axioms earlierMatchesBothEndpoints
+#print axioms laterMatchesEitherEndpoint
+'''
+
+
+def paired_civil_deadline_semantic_source():
+    parts = [emitters.PRELUDE, TOY]
+    for selector, selected in (("earlier", "2024-05-29"), ("later", "2024-05-30")):
+        row = _paired_civil_candidate(selector)
+        sidecar = _paired_civil_interpretation(row, "2024-05-28", "2024-05-30", selected)
+        prepared = gate.prepare_qualified_legal([{"candidate": row, "interpretation": sidecar}],
+                                                toolchain="leanprover/lean4:v4.34.1")
+        gate.validate_preparation(prepared)
+        candidate_source = dict(prepared.files)["LegalCalendar/Candidate0000.lean"]
+        source = candidate_source.removeprefix("import LegalCalendar.Prelude\n")
+        parts.append(source.replace("LegalCalendar.Candidate0000", selector.title()))
+    return "\n".join([*parts, _PAIRED_CIVIL_DEADLINE_DENOTATION])
+
+
+def test_real_lake_paired_civil_deadline_has_independent_denotation(tmp_path):
+    result = run_lake(tmp_path, paired_civil_deadline_semantic_source())
+    assert result.returncode == 0, result.stdout + result.stderr
+    for theorem in ("earlierMatchesBothEndpoints", "laterMatchesEitherEndpoint"):
+        report = re.escape(f"'{theorem}' does not depend on any axioms")
+        logged = re.compile(r"(?:info: (?:[^:]*?/)?CalendarWitness\.lean:[0-9]+:[0-9]+: )?" + report)
+        observations = [line for line in result.stdout.splitlines() if logged.fullmatch(line.strip())]
+        assert len(observations) == 1, result.stdout
+        print(observations[0])
+
+
+@pytest.mark.parametrize("replacement", [
+    "u ≤ max 739035 739036",
+    "739034 < u ∧ u ≤ min 739035 739036",
+])
+def test_real_lake_paired_civil_deadline_rejects_selector_and_lower_bound_mutations(tmp_path, replacement):
+    body, _, _ = paired_civil_deadline_semantic_source().partition(_PAIRED_CIVIL_DEADLINE_DENOTATION)
+    original = "u ≤ min 739035 739036"
+    assert body.count(original) == 1
+    source = body.replace(original, replacement) + _PAIRED_CIVIL_DEADLINE_DENOTATION
+    result = run_lake(tmp_path, source)
+    assert result.returncode != 0
+    theorem_line = next(i for i, line in enumerate(source.splitlines(), 1)
+                        if line.startswith("theorem earlierMatchesBothEndpoints"))
+    diagnostics = result.stdout + result.stderr
+    assert re.search(rf"CalendarWitness\.lean:{theorem_line + 3}:\d+:.*", diagnostics) and "error:" in diagnostics
 
 
 def test_real_lake_effective_date_inclusive_start_and_outer_modal_guard(tmp_path):

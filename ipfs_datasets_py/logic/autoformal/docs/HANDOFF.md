@@ -1,5 +1,25 @@
 # Current handoff
 
+## Check paired civil deadlines in the existing Lean calendar gate
+
+Controlled deadline prose can now enter the canonical calendar gate with
+an explicit interpretation. The caller supplies both named event dates, a
+complete workday calendar when an arm uses business days, both cutoffs in
+source order, and the selected cutoff. The gate recomputes them and retains
+all tied alternatives. This route requires the caller to choose the supported
+modal-origin witness start. The two event dates determine upper cutoffs and
+do not introduce a witness-start or activation rule on their own. Authored
+effective bounds and existing activation and waiver scopes keep their roles.
+
+The compiler emits Lean min or max over both checked ordinal cutoffs. Local
+Lean 4.34.1 verified earlier against both endpoint inequalities and later
+against either endpoint inequality, under the fixture's explicit modal
+interpretation. Both named theorems had empty axiom reports. Exchanging the
+selector or adding an event-based lower bound failed at the independent
+theorem. The final software and Native runs passed 1,021 distinct cases.
+The earlier resource-admission timeout was retained and reached no compiler.
+Natural-language statutory event binding and legal admission remain pending.
+
 ### 2026-12-22 Held-out source scope and retained evidence
 
 Evaluation and training splits now group legacy named span keys by a

@@ -1068,7 +1068,9 @@ def test_compared_civil_deadline_requires_both_declared_events_and_current_calen
     from ipfs_datasets_py.logic.formalization.autoencoder.ir_legal_text_roundtrip import (
         score_deadline_legal_text_roundtrip,
     )
-    from ipfs_datasets_py.logic.autoformal.legal_canonical_calendar import candidate_from_typed_calendar_prose
+    from ipfs_datasets_py.logic.autoformal.legal_canonical_calendar import (
+        candidate_from_typed_calendar_prose, interpretation_skeleton, prepare_canonical_qualified,
+    )
 
     text = f"{_DEADLINE_NORM} Temporal: {_COMPARED_CLAUSE}earlier."
     reference = compile_extended(text, profile=TYPED_DEADLINE_PROSE_PROFILE)
@@ -1100,8 +1102,9 @@ def test_compared_civil_deadline_requires_both_declared_events_and_current_calen
     assert unresolved["candidate_due_dates"] is None
     assert unresolved["candidate_deadline_comparisons"] is None
     assert unresolved["measurements"]["deadline_comparisons_exact"] is None
-    with pytest.raises(ValueError, match="cannot convert this source temporal atom"):
-        candidate_from_typed_calendar_prose(text, candidate_id="fixture:paired-civil-deadline")
+    native_candidate = candidate_from_typed_calendar_prose(text, candidate_id="fixture:paired-civil-deadline")
+    with pytest.raises(ValueError, match="requires exact"):
+        prepare_canonical_qualified(native_candidate, interpretation_skeleton(native_candidate))
 
 
 def test_compared_civil_deadline_with_effective_bounds_and_scalar_deadline():

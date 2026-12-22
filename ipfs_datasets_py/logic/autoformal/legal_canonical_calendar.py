@@ -50,6 +50,15 @@ _CIVIL_DEADLINE_CHOICES = {
     "lower_inclusive": False,
     "upper_inclusive": True,
 }
+_CIVIL_COMPARISON_CHOICES = {
+    "temporal_kind": "compared_civil_event_deadline",
+    "origin": "caller_supplied_evaluation_date_ordinal",
+    "witness_lower_bound": "modal_origin_inclusive",
+    "upper_inclusive": True,
+}
+_CIVIL_COMPARISON_FIELDS = (
+    "comparison", "anchor_dates", "workday_calendar", "alternative_cutoffs", "date", "date_ordinal",
+)
 _EFFECTIVE_PLACEMENT = "activation_at_evaluation_origin_before_modality"
 _EFFECTIVE_CHOICES = {
     "effective_from": {"placement": _EFFECTIVE_PLACEMENT, "lower_inclusive": True},
@@ -188,8 +197,11 @@ def _has_typed_calendar_source(candidate):
 def _civil_deadline(literal):
     if _TYPED_DEADLINE_PREFIX.match(literal) is None:
         return None
-    from ..TDFOL.compiler_repairs import parse_temporal_deadline
+    from ..TDFOL.compiler_repairs import parse_temporal_deadline, parse_temporal_deadline_comparison
 
+    comparison = parse_temporal_deadline_comparison(literal)
+    if comparison is not None:
+        return comparison
     deadline = parse_temporal_deadline(literal)
     if (deadline is None or deadline.anchor_type != "event" or deadline.relation != "after"
             or deadline.unit not in ("calendar_days", "business_days")
@@ -249,7 +261,7 @@ def _compile_calendar_source(source_text, *, quoted_absolute=False):
 
 def _calendar_source_projection(typed):
     from ..legal_ir import extended_contracts
-    from ..TDFOL.compiler_repairs import TemporalDeadline, render_temporal_deadline
+    from ..TDFOL.compiler_repairs import TemporalDeadline, TemporalDeadlineComparison, render_temporal_deadline
 
     rules, source_occurrences = [], {}
     for source_index, statement in enumerate(typed.statements):
@@ -261,7 +273,7 @@ def _calendar_source_projection(typed):
                 temporal.append("effective from " + atom.effective_from)
             elif type(atom) is extended_contracts.EffectiveThrough:
                 temporal.append("effective through " + atom.effective_through)
-            elif type(atom) is TemporalDeadline:
+            elif type(atom) in (TemporalDeadline, TemporalDeadlineComparison):
                 literal = render_temporal_deadline(atom)
                 if _civil_deadline(literal) != atom:
                     raise ValueError("typed civil deadline differs from its exact prose")
@@ -426,9 +438,15 @@ def _declaration_skeleton(rule, formula, index, effective):
         temporal_index, literal = deadline
         civil = _civil_deadline(literal) if effective else None
         if civil is not None:
-            temporal = dict.fromkeys((*_CIVIL_DEADLINE_CHOICES, "anchor_date", "anchor_ordinal",
-                                      "date", "date_ordinal", "workday_calendar"))
-            temporal["deadline"] = civil.to_dict()
+            from ..TDFOL.compiler_repairs import TemporalDeadlineComparison
+
+            if type(civil) is TemporalDeadlineComparison:
+                temporal = dict.fromkeys((*_CIVIL_COMPARISON_CHOICES, *_CIVIL_COMPARISON_FIELDS))
+                temporal["comparison"] = civil.to_dict()
+            else:
+                temporal = dict.fromkeys((*_CIVIL_DEADLINE_CHOICES, "anchor_date", "anchor_ordinal",
+                                          "date", "date_ordinal", "workday_calendar"))
+                temporal["deadline"] = civil.to_dict()
         elif literal.startswith("before "):
             temporal = dict.fromkeys((*_CALENDAR_CHOICES, "date", "date_ordinal"))
         else:
@@ -491,8 +509,22 @@ def _explicit_civil_date(text):
     return parsed
 
 
+def _explicit_workday_calendar(supplied):
+    from ..TDFOL.compiler_repairs import CivilWorkdayCalendar
+
+    previous._closed(supplied, {"first_date", "last_date", "workdays"}, "civil workday calendar")
+    if type(supplied["workdays"]) is not list:
+        raise ValueError("complete ordered workday dates required")
+    calendar = CivilWorkdayCalendar(_explicit_civil_date(supplied["first_date"]),
+        _explicit_civil_date(supplied["last_date"]),
+        tuple(_explicit_civil_date(day) for day in supplied["workdays"]))
+    wire = {"first_date": calendar.first_date.isoformat(), "last_date": calendar.last_date.isoformat(),
+            "workdays": [day.isoformat() for day in calendar.workdays]}
+    return calendar, wire
+
+
 def _civil_deadline_interpretation(temporal, deadline):
-    from ..TDFOL.compiler_repairs import CivilWorkdayCalendar, _calendar_day_deadline_cutoff, evaluate_civil_deadline
+    from ..TDFOL.compiler_repairs import _calendar_day_deadline_cutoff, evaluate_civil_deadline
 
     previous._closed(temporal, set(_CIVIL_DEADLINE_CHOICES) |
         {"deadline", "anchor_date", "anchor_ordinal", "date", "date_ordinal",
@@ -503,14 +535,7 @@ def _civil_deadline_interpretation(temporal, deadline):
     supplied = temporal["workday_calendar"]
     calendar, observed_calendar = None, None
     if deadline.unit == "business_days":
-        previous._closed(supplied, {"first_date", "last_date", "workdays"}, "civil workday calendar")
-        if type(supplied["workdays"]) is not list:
-            raise ValueError("complete ordered workday dates required")
-        calendar = CivilWorkdayCalendar(_explicit_civil_date(supplied["first_date"]),
-            _explicit_civil_date(supplied["last_date"]),
-            tuple(_explicit_civil_date(day) for day in supplied["workdays"]))
-        observed_calendar = {"first_date": calendar.first_date.isoformat(), "last_date": calendar.last_date.isoformat(),
-                             "workdays": [day.isoformat() for day in calendar.workdays]}
+        calendar, observed_calendar = _explicit_workday_calendar(supplied)
     elif supplied is not None:
         raise ValueError("calendar-day deadline requires no workday calendar")
     choices = _CIVIL_DEADLINE_CHOICES
@@ -534,12 +559,64 @@ def _civil_deadline_interpretation(temporal, deadline):
             "origin_domain": "Nat_day_ordinals_at_least1"}
 
 
+def _civil_comparison_interpretation(temporal, comparison):
+    from ..TDFOL.compiler_repairs import TemporalDeadlineComparison, evaluate_civil_deadline_comparison
+
+    previous._closed(temporal, set(_CIVIL_COMPARISON_CHOICES) | set(_CIVIL_COMPARISON_FIELDS)
+        | {"source_index", "source_text"}, "civil deadline comparison declaration")
+    if TemporalDeadlineComparison.from_dict(temporal["comparison"]) != comparison:
+        raise ValueError("explicit civil deadline comparison differs from its typed source")
+    for field, choice in _CIVIL_COMPARISON_CHOICES.items():
+        if type(temporal[field]) is not type(choice) or temporal[field] != choice:
+            raise ValueError("explicit civil deadline comparison requires exact " + field)
+    supplied_dates = temporal["anchor_dates"]
+    previous._closed(supplied_dates, {deadline.anchor for deadline in comparison.alternatives},
+                     "civil deadline comparison event dates")
+    if any(type(name) is not str for name in supplied_dates):
+        raise ValueError("exact event names required")
+    anchors = {name: _explicit_civil_date(day) for name, day in supplied_dates.items()}
+    calendar, observed_calendar = None, None
+    if any(deadline.unit == "business_days" for deadline in comparison.alternatives):
+        calendar, observed_calendar = _explicit_workday_calendar(temporal["workday_calendar"])
+    elif temporal["workday_calendar"] is not None:
+        raise ValueError("calendar-day comparison requires no workday calendar")
+    cutoff, alternatives = evaluate_civil_deadline_comparison(comparison, anchors, workday_calendar=calendar)
+    cutoffs = [{"date": day.isoformat(), "date_ordinal": day.toordinal()} for day in alternatives]
+    observed = temporal["alternative_cutoffs"]
+    if type(observed) is not list or len(observed) != 2:
+        raise ValueError("two ordered civil deadlines required")
+    for offered, expected in zip(observed, cutoffs, strict=True):
+        previous._closed(offered, expected, "civil alternative cutoff")
+        for field, value in expected.items():
+            if type(offered[field]) is not type(value) or offered[field] != value:
+                raise ValueError("civil alternative cutoff differs: " + field)
+    date_fields = {"date": cutoff.isoformat(), "date_ordinal": cutoff.toordinal()}
+    for field, value in date_fields.items():
+        if type(temporal[field]) is not type(value) or temporal[field] != value:
+            raise ValueError("selected civil deadline comparison cutoff differs: " + field)
+    return {**_CIVIL_COMPARISON_CHOICES, **date_fields, "comparison": comparison.to_dict(),
+            "anchor_dates": {name: day.isoformat() for name, day in anchors.items()},
+            "workday_calendar": observed_calendar, "alternative_cutoffs": cutoffs,
+            "selected_alternative_indices": [index for index, day in enumerate(alternatives) if day == cutoff],
+            "interval": "origin_inclusive_selected_upper_cutoff_inclusive",
+            "expired_interval": "empty_witness_set", "origin_domain": "Nat_day_ordinals_at_least1",
+            "date_literal": temporal["source_text"]}
+
+
 def _calendar_body(formula, declaration, literal_bindings, *, civil=None):
     temporal = declaration["temporal"]
     if civil is not None:
-        evidence = _civil_deadline_interpretation(temporal, civil)
-        upper = "≤" if evidence["upper_inclusive"] else "<"
-        witness_bound = f"{evidence['anchor_ordinal']} < u ∧ u {upper} {evidence['date_ordinal']}"
+        from ..TDFOL.compiler_repairs import TemporalDeadlineComparison
+
+        if type(civil) is TemporalDeadlineComparison:
+            evidence = _civil_comparison_interpretation(temporal, civil)
+            first, second = evidence["alternative_cutoffs"]
+            selector = "min" if civil.selector == "earlier" else "max"
+            witness_bound = f"u ≤ {selector} {first['date_ordinal']} {second['date_ordinal']}"
+        else:
+            evidence = _civil_deadline_interpretation(temporal, civil)
+            upper = "≤" if evidence["upper_inclusive"] else "<"
+            witness_bound = f"{evidence['anchor_ordinal']} < u ∧ u {upper} {evidence['date_ordinal']}"
     else:
         previous._closed(temporal, set(_CALENDAR_CHOICES) | {"date", "date_ordinal", "source_index", "source_text"},
                          "calendar declaration")
@@ -676,6 +753,10 @@ def prepare_canonical_qualified(candidate, interpretation):
             if temporal is not None and (civil is not None or temporal["source_text"].startswith("before ")):
                 body, typed = _calendar_body(formula, declaration, bindings, civil=civil)
                 native_index = temporal["source_index"]
+                if "comparison" in typed:
+                    typed.update(original_canonical_temporal_index=expected_temporal["source_index"] -
+                                 len(declared["conditions"]),
+                                 source_statement_index=typed_source["canonical_to_source_statement_index"][index])
                 typed_temporal.append(dict(typed, formula_index=index,
                     canonical_temporal_index=native_index - len(declared["conditions"]),
                     native_condition_index=native_index))
@@ -728,6 +809,10 @@ def prepare_canonical_qualified(candidate, interpretation):
             lowered["assumptions"].append(
                 "For an exclusive calendar-day event deadline the caller supplies the trigger date. "
                 "A witness is strictly after the trigger, at or after the modal origin, and strictly before the computed cutoff.")
+        if any("comparison" in row for row in typed_temporal):
+            lowered["assumptions"].append(
+                "Both named event dates and any complete workday calendar are explicit inputs. The earlier "
+                "or later cutoff is inclusive. The declared witness begins at the modal origin.")
         schema, profile, profile_path = SCHEMA, PROFILE, "/explicit-calendar/v1"
         evidence = {}
         if effective:
