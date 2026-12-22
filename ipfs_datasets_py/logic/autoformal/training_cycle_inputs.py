@@ -3415,13 +3415,15 @@ def _reviewed_source_bound_ancestry_sources(consumer, splits):
 
 def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consumer, bound_implementation):
     from . import corpus_parent_occurrence_adapter as producers
+    from .legal_graph_review import _time
     from . import legal_reviewed_norm_admission_v3 as admission
 
     need = _reviewed_decoder_need
     row_ids = [row["id"] for row in rows]
     need(all(type(row_id) is str for row_id in row_ids) and len(set(row_ids)) == len(rows),
          "unique source-bound continuation stage row IDs required")
-    _reviewed_component_parent_memberships(stage["consumer_receipt"], rows, consumer, admission_version="v3")
+    memberships = _reviewed_component_parent_memberships(
+        stage["consumer_receipt"], rows, consumer, admission_version="v3")
     positions = {row_id: index for index, row_id in enumerate(row_ids)}
     receipts = stage["consumer_receipt"]["components"]
     for component in receipts:
@@ -3431,7 +3433,7 @@ def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consum
              "source-bound continuation staged component row order or split commitment differs")
     # Continuation relies on archived review evidence, without running past
     # review policy. All of its bytes join the bounded ancestry readback.
-    _reviewed_archived_assessment_pins(stage, read_artifact, admission, need)
+    assessment_times, _ = _reviewed_archived_assessment_pins(stage, read_artifact, admission, need)
     transport = _reviewed_json(read_artifact(stage["admission_transport_artifact"]))
     need(type(transport) is dict and type(transport.get("byte_leaves")) is list
          and len(transport["byte_leaves"]) <= 4096, "unsupported archived admission byte leaf capacity")
@@ -3441,13 +3443,17 @@ def _reviewed_source_bound_ancestry_transport(stage, rows, read_artifact, consum
          and all(consumer.reviewed_admission_inputs_sha256(admitted[item["component_id"]])
                  == item["admission_inputs_sha256"] for item in receipts),
          "archived admission transport differs from its observed component receipts")
+    for component_id, assessed_at in assessment_times.items():
+        component = admitted[component_id]
+        need(type(component) is dict and _time(component.get("at_time_utc")) == assessed_at,
+             "archived admission time differs from its reviewed assessment")
     bound_sha, components, _ = _reviewed_staged_bound_components(stage, read_artifact, consumer, require=need)
     for identity, _ in components.values():
         wire = identity["producer_pins"]
         profile = producers._producer_pin_profile(wire, label="bound component producer")
         need(wire == producers._scope_producer_pins(bound_implementation, profile, owner_file=__file__),
              "source-bound continuation archived bound producer Source differs")
-    return bound_sha, components
+    return bound_sha, components, assessment_times, memberships
 
 
 def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
@@ -3607,6 +3613,8 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
     lineage, implementation = chain[-1][1]["checkpoint_lineage"], chain[-1][1]["implementation"]
     replayed = []
     parent_entry = None
+    previous_assessment_times, previous_memberships = {}, {}
+    withdrawn_at = None
     for reference, stage, rows, history, manifest in reversed(chain):
         need(stage["checkpoint_lineage"] == lineage and stage["implementation"] == implementation,
              "continuation declared lineage or staged producer Source changed")
@@ -3642,21 +3650,42 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
                          "source-bound continuation withdrawal must keep its positive predecessor's frozen split")
                 need(not any(stage["transition"][key] for key in ("retained", "added", "corrected")),
                      "continuation withdrawal contains a positive transition")
-                _reviewed_withdrawal(stage["withdrawal_provenance"],
+                provenance = _reviewed_withdrawal(stage["withdrawal_provenance"],
                     hashlib.sha256(_reviewed_wire(stage["withdrawal_provenance"])).hexdigest(),
                     parent_ref, stage["transition"], stage["history_artifact"]["sha256"], lineage)
+                if source_bound:
+                    withdrawn_at = _reviewed_withdrawal_time(provenance["declared_at_utc"])
             else:
                 retained = set(stage["transition"]["retained"])
                 need(not any(row["id"] in parent_records and row["id"] not in retained for row in rows),
                      "unsupported_historical_id_reactivation")
                 if retained:
                     need(parent_rows, "withdrawn examples require fresh revision IDs and current admission")
-                    old_members = _reviewed_component_parent_memberships(parent_stage["consumer_receipt"],
-                        parent_rows, consumer, admission_version="v3")
-                    new_members = _reviewed_component_parent_memberships(stage["consumer_receipt"], rows,
-                        consumer, admission_version="v3")
+                    if source_bound:
+                        old_members = previous_memberships
+                        new_members = bound_stages[reference["sha256"]][3]
+                    else:
+                        old_members = _reviewed_component_parent_memberships(parent_stage["consumer_receipt"],
+                            parent_rows, consumer, admission_version="v3")
+                        new_members = _reviewed_component_parent_memberships(stage["consumer_receipt"], rows,
+                            consumer, admission_version="v3")
                     need(all(old_members[key] == new_members[key] for key in retained),
                          "retained continuation component identity changed")
+        if source_bound and not withdrawal:
+            _, _, assessment_times, memberships = bound_stages[reference["sha256"]]
+            if parent_entry is not None:
+                replacements = _reviewed_replacement_trust_predecessors(
+                    _reviewed_replacement_pairs(stage["transition"]), previous_memberships, memberships)
+                fallback = min(previous_assessment_times.values(), default=None) if withdrawn_at is None else None
+                for component_id, assessed_at in assessment_times.items():
+                    need(withdrawn_at is None or assessed_at >= withdrawn_at,
+                         "archived readmission assessment precedes the declared withdrawal")
+                    predecessors = (component_id, *replacements.get(component_id, ()))
+                    earliest = _reviewed_assessment_floor(previous_assessment_times, predecessors, fallback=fallback)
+                    need(earliest is None or assessed_at >= earliest,
+                         "archived admission assessment predates its reviewed predecessor")
+            previous_assessment_times, previous_memberships = assessment_times, memberships
+            withdrawn_at = None
         need(guarded == history and guard == stage["history_guard"],
              "continuation cumulative source/split history differs from canonical replay")
         parent_entry = (reference, stage, rows, history, records)
@@ -3682,7 +3711,7 @@ def _prepare_reviewed_mixed_decoder_continuation(registry, *, admission_profile,
         current_receipt = binding["current_consumer_receipt"]
         _reviewed_component_parent_memberships(current_receipt, rows, consumer, admission_version="v3")
         if source_bound:
-            bound_sha, components = bound_stages[reference["sha256"]]
+            bound_sha, components, _, _ = bound_stages[reference["sha256"]]
             need(binding["staged_bound_component_inputs_sha256"]
                  == binding["current_bound_component_inputs_sha256"] == bound_sha,
                  "source-bound continuation endpoint bound transport commitment differs")

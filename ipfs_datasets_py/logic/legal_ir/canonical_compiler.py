@@ -1105,6 +1105,7 @@ def _project_legal_norms(
         SUBJECT_EXCEPTION_UNREPRESENTED,
         _local_span,
         drops_alternative_clause,
+        has_exclusive_actor_scope,
         has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
         modal_predicate_blockers,
@@ -1330,6 +1331,14 @@ def _project_legal_norms(
             unsupported.append(_UnsupportedProjection(
                 code="typed_deontic.unrepresented_actor_cardinality",
                 message="The flat profile cannot preserve a count on the actor population.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
+        if has_exclusive_actor_scope(captured_actor):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unrepresented_exclusive_actor_scope",
+                message="The flat profile cannot preserve exclusivity over the actor population.",
                 norm=norm,
                 norm_index=norm_index,
             ))

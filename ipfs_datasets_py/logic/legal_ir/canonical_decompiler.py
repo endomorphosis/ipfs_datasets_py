@@ -60,6 +60,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     expand_abbreviated_deadline,
     fronted_case_modal_spans,
     has_effective_scope,
+    has_exclusive_actor_scope,
     punctuated_exception_head_spans,
     unresolved_duration_spans,
     unresolved_fronted_temporal_modal_spans,
@@ -539,6 +540,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         raise _UnsupportedQualifierSurface(
             "actor", "actor_cardinality",
             message="The flat canonical rule cannot preserve a count on the actor population.",
+        )
+    if has_exclusive_actor_scope(actor):
+        raise _UnsupportedQualifierSurface(
+            "actor", "exclusive_actor_scope",
+            message="The flat canonical rule cannot preserve exclusivity over the actor population.",
         )
     modal_heads = {phrase.casefold().split()[0] for phrase in _MODAL_PHRASES.values()}
     for word in actor.casefold().split():

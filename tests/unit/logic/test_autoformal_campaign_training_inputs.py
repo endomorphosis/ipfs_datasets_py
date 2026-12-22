@@ -5731,6 +5731,75 @@ def test_reviewed_source_bound_v5_ancestry_refuses_repinned_mismatch(
     assert registry.stage_calls == before
 
 
+@pytest.mark.parametrize(("mutation", "message"), [
+    ("assessment-transport-time", "archived admission time differs from its reviewed assessment"),
+    ("assessment-before-predecessor", "archived admission assessment predates its reviewed predecessor"),
+    ("readmission-before-withdrawal", "archived readmission assessment precedes the declared withdrawal"),
+])
+def test_reviewed_source_bound_v5_ancestry_refuses_inconsistent_chronology(
+        _reviewed_source_bound_ancestry_fixture, tmp_path, mutation, message):
+    from datetime import timedelta
+
+    from ipfs_datasets_py.logic.autoformal.legal_graph_review import _time
+
+    data, original, amended, retired, current, pins = _reviewed_source_bound_ancestry_fixture
+    registry = data.registry
+    options = data.deepcopy(_reviewed_stage_ancestry_kwargs(data, original, current))
+
+    def repin(document, name):
+        return _reviewed_decoder_put_json(registry, tmp_path / (name + ".json"), document)
+
+    def stamp(at):
+        return at.isoformat().replace("+00:00", "Z")
+
+    withdrawal = _reviewed_doc(registry, retired)
+    stage = _reviewed_doc(registry, current[0])
+    if mutation == "readmission-before-withdrawal":
+        assessment, = _reviewed_doc(registry, stage["admission_assessment_artifact"]).values()
+        at = _time(assessment["review_authority"]["evaluation_time_utc"])
+        assert _time(withdrawal["withdrawal_provenance"]["declared_at_utc"]) < at
+        withdrawal["withdrawal_provenance"]["declared_at_utc"] = stamp(at + timedelta(seconds=1))
+    else:
+        intermediate = _reviewed_doc(registry, amended)
+        assessments = _reviewed_doc(registry, intermediate["admission_assessment_artifact"])
+        component_id, = assessments
+        authority = assessments[component_id]["review_authority"]
+        if mutation == "assessment-transport-time":
+            authority["evaluation_time_utc"] = stamp(_time(authority["evaluation_time_utc"]) + timedelta(seconds=1))
+        else:
+            predecessor = _reviewed_doc(registry, original[0])
+            old_assessment = _reviewed_doc(registry, predecessor["admission_assessment_artifact"])[component_id]
+            at = _time(old_assessment["review_authority"]["evaluation_time_utc"]) - timedelta(seconds=1)
+            authority["evaluation_time_utc"] = stamp(at)
+            transport = _reviewed_doc(registry, intermediate["admission_transport_artifact"])
+            admitted = inputs._reviewed_restore_admission(registry, transport)
+            transport["skeleton"][component_id]["at_time_utc"] = admitted[component_id]["at_time_utc"] = stamp(at)
+            make_pin = data.fixtures.owner.reviewed_admission_inputs_sha256
+            transport["admission_inputs_sha256"] = make_pin(admitted)
+            intermediate["admission_transport_artifact"] = repin(transport, "admission-transport")
+            component, = intermediate["consumer_receipt"]["components"]
+            pin = make_pin(admitted[component_id])
+            component["admission_inputs_sha256"] = component["receipt"]["admission_inputs_sha256"] = pin
+        intermediate["admission_assessment_artifact"] = repin(assessments, "assessment")
+        component, = intermediate["consumer_receipt"]["components"]
+        component["receipt"]["admission_assessment_sha256"] = data.admission.norm_content_adjudication_sha256(
+            assessments[component_id])
+        withdrawal["parent_artifact"] = repin(intermediate, "amended")
+        withdrawal["withdrawal_provenance"]["parent_artifact_sha256"] = withdrawal["parent_artifact"]["sha256"]
+    stage["parent_artifact"] = repin(withdrawal, "withdrawn")
+    reference = repin(stage, "current")
+    options.update(stage_artifact=reference, expected_stage_sha256=reference["sha256"])
+    binding = options["current_training_binding"]
+    binding["stage_artifact_sha256"] = reference["sha256"]
+    options["expected_current_training_binding_sha256"] = data.fixtures.digest(binding)
+
+    writes = registry.stage_calls
+    with pytest.raises(ValueError, match=message):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_continuation_v5(
+            registry, **options, expected_source_sha256=pins)
+    assert registry.stage_calls == writes
+
+
 def test_reviewed_source_bound_v5_ancestry_requires_archived_admission_bytes(
         _reviewed_source_bound_ancestry_fixture, tmp_path):
     data, original, amended, _, current, pins = _reviewed_source_bound_ancestry_fixture

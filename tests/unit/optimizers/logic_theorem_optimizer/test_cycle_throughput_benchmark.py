@@ -246,6 +246,22 @@ def test_cold_and_warm_must_replay_same_ordered_canonical_sample() -> None:
         build_matched_cycle_throughput_baseline([_summary("cold")], [warm])
 
 
+@pytest.mark.parametrize("sample_ids", [pytest.param([], id="list"), pytest.param((), id="tuple")])
+@pytest.mark.parametrize("matched", [False, True], ids=["single", "matched"])
+def test_cycle_builders_refuse_explicitly_empty_sample_selection(sample_ids, matched):
+    cold = _summary("cold")
+
+    with pytest.raises(BaselineEvidenceError, match="canonical sample may not be empty"):
+        if matched:
+            build_matched_cycle_throughput_baseline(
+                [cold], [_summary("warm")], expected_sample_ids=sample_ids,
+            )
+        else:
+            build_cycle_throughput_baseline(
+                [cold], cache_state="cold", expected_sample_ids=sample_ids,
+            )
+
+
 @pytest.mark.parametrize("second_observation", [
     pytest.param({}, id="missing"),
     pytest.param({"unit_count": None}, id="null"),
@@ -543,6 +559,44 @@ def test_matched_cycle_saved_report_roundtrips_original_child_projection(strict)
     assert document["canonical_sample_digest"] == restored.cold.canonical_sample_digest
     assert document["canonical_sample_digest"] == restored.warm.canonical_sample_digest
     assert document["comparison"]["cycle_speedup_ratio"] == 2.0
+
+
+@pytest.mark.parametrize("offered_complete", [True, "false"], ids=["true", "string"])
+@pytest.mark.parametrize("matched", [False, True], ids=["single", "matched"])
+def test_cycle_saved_report_refuses_resealed_incomplete_child(offered_complete, matched):
+    warm = _summary("warm")
+    del warm["io_telemetry"]
+    if matched:
+        baseline = build_matched_cycle_throughput_baseline(
+            [_summary("cold")], [warm], strict=False,
+        )
+        restore = MatchedCycleThroughputBaseline.from_dict
+    else:
+        baseline = build_cycle_throughput_baseline([warm], cache_state="warm", strict=False)
+        restore = CycleThroughputBaseline.from_dict
+
+    original = baseline.to_dict()
+    restored = restore(original)
+    assert restored.to_dict() == original
+    assert restored.complete is False
+
+    offered = baseline.to_dict()
+    child = offered["warm"] if matched else offered
+    completeness = child["completeness"]
+    assert completeness == {
+        "complete": False,
+        "missing_measurements": ["io.bytes_read", "io.bytes_written"],
+    }
+    completeness["complete"] = offered_complete
+    child.pop("evidence_digest")
+    child["evidence_digest"] = content_digest(child)
+    if matched:
+        offered["complete"] = True
+        offered.pop("evidence_digest")
+        offered["evidence_digest"] = content_digest(offered)
+
+    with pytest.raises(BaselineEvidenceError, match="completeness"):
+        restore(offered)
 
 
 @pytest.mark.parametrize(("path", "replacement", "message"), [

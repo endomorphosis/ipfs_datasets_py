@@ -8,6 +8,8 @@ from ipfs_datasets_py.logic.legal_ir import canonical_explicit_qualifiers as sub
 from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
     CanonicalAtomVocabulary,
     CanonicalContractError,
+    CanonicalRoundTripIR,
+    CanonicalRule,
     CompilerRequest,
     CompilerResult,
     DecompilerRequest,
@@ -84,6 +86,67 @@ def test_full_compound_qualifier_identity_and_modal_polarity(vocabulary, modal, 
     rendering = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(result.canonical_ir, "withheld-render"))
     reparsed = compile_text(rendering.text, vocabulary)
     assert reparsed.canonical_ir == result.canonical_ir
+
+
+@pytest.mark.parametrize("route", ["typed", "explicit", "decompiler"])
+@pytest.mark.parametrize("actor", ["only_the_clerk", "solely_the_clerk", "the_clerk_alone"])
+def test_exclusive_actor_scope_refuses_opaque_flat_actor(route, actor):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    text = actor.replace("_", " ").capitalize() + " may file the notice."
+    if route == "decompiler":
+        ir = CanonicalRoundTripIR((CanonicalRule("P", actor, "file", "notice"),))
+        result = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(ir, "exclusive-actor"))
+        assert result.status is OperationStatus.ABSTAINED
+        assert result.text is None and result.component_trace == ()
+        assert result.error.details["delimiter"] == "exclusive_actor_scope"
+        return
+
+    vocabulary = CanonicalAtomVocabulary((actor,), ("file",), ("notice",))
+    compiler = (TypedDeonticCanonicalCompiler() if route == "typed" else
+                subject.ExplicitQualifierCanonicalCompiler())
+    result = compiler.compile(CompilerRequest(text, "exclusive-actor", vocabulary))
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.component_trace == ()
+    assert any(issue.code.endswith(".unrepresented_exclusive_actor_scope")
+               for issue in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize(("actor", "object_atom"), [
+    ("the_clerk", "notice"),
+    ("the_only_clerk", "notice"),
+    ("the_clerk", "only_the_notice"),
+])
+def test_exclusive_actor_scope_keeps_ordinary_actor_and_object_surfaces(actor, object_atom):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    vocabulary = CanonicalAtomVocabulary((actor,), ("file",), (object_atom,))
+    ir = CanonicalRoundTripIR((CanonicalRule("P", actor, "file", object_atom),))
+    rendered = SourceWithheldCanonicalDecompiler().decompile(DecompilerRequest(ir, "ordinary-actor"))
+    assert rendered.status is OperationStatus.SUCCESS
+    request = CompilerRequest(rendered.text, "ordinary-actor", vocabulary)
+    for compiler in (TypedDeonticCanonicalCompiler(), subject.ExplicitQualifierCanonicalCompiler()):
+        result = compiler.compile(request)
+        assert result.status is OperationStatus.SUCCESS
+        assert result.canonical_ir == ir
+
+
+def test_exclusive_actor_scope_preserves_archived_except_if_profile_identity():
+    archive_cid = "baguqeera3sfq6mljb76j5d3rjy2j3yfslvusbghddfqh4or3ooacc4gpnkxa"
+    archived = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=subject.PROFILE, configuration_cid=archive_cid,
+    )
+    current = subject.ExplicitQualifierCanonicalCompiler()
+    vocabulary = CanonicalAtomVocabulary(("only_the_clerk", "the_clerk"), ("file",), ("notice",), ("emergency",))
+    request = CompilerRequest("Only the clerk may file the notice except if emergency.", "archived-actor", vocabulary)
+    assert archived.configuration_cid == archive_cid != current.configuration_cid
+    historical = archived.compile(request)
+    assert historical.status is OperationStatus.SUCCESS
+    assert historical.canonical_ir.rules[0].exceptions == ("emergency",)
+    assert current.compile(request).status is OperationStatus.ABSTAINED
+
+    ordinary = CompilerRequest("The clerk may file the notice except if emergency.", "ordinary-actor", vocabulary)
+    assert current.compile(ordinary).canonical_ir == archived.compile(ordinary).canonical_ir
 
 
 @pytest.mark.parametrize("profile", [

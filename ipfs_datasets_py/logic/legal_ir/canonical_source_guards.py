@@ -366,6 +366,9 @@ _FRONTED_ACTOR_PARTICIPATION = re.compile(
     rf"|in\s+groups\s+of\s+(?:\d+|{SPELLED_SMALL_NUMBER}))\s*,",
     re.IGNORECASE,
 )
+_EXCLUSIVE_ACTOR_SCOPE = re.compile(
+    r"\A(?:only|solely)\s+(?:the|an?)\s+\S|\S\s+alone\Z", re.IGNORECASE
+)
 
 _DURATION_AMOUNT = rf"(?:\d+|a|(?:{SPELLED_SMALL_NUMBER})(?:\s+\(\d+\))?)"
 DURATION_UNIT = r"(?:(?:calendar|business)\s+)?(?:days?|weeks?|months?|years?|hours?)"
@@ -804,6 +807,11 @@ def has_unrepresented_actor_participation(
         if qualifier.start("qualifier") == subject[0] and syntax[end:subject[1]].strip():
             return True
     return False
+
+
+def has_exclusive_actor_scope(subject: str) -> bool:
+    """Recognize focus operators in a selected operative subject surface."""
+    return _EXCLUSIVE_ACTOR_SCOPE.search(_opaque_quoted_view(subject).strip()) is not None
 
 
 def separate_scope_provisos(

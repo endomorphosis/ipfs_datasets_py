@@ -1,5 +1,32 @@
 # Current handoff
 
+### Validate archived review chronology during V5 continuation
+
+Continuation now compares each restored admission clock with its pinned
+assessment. The chronological replay preserves prior assessment floors
+for retained and replaced components and enforces the archived withdrawal
+time before readmission. Three baseline mutations reproduced acceptance
+of a different archived clock, a backdated assessment and readmission
+before withdrawal. V4 keeps its original lineage format. Existing source
+pins still distinguish historical artifacts from a new producer epoch.
+
+### Preserve exclusive actor scope in the flat compiler
+
+The current typed and explicit-qualifier compilers refuse selected
+exclusive actor phrases such as “Only the clerk” and “the clerk alone”. The source-withheld
+renderer refuses the same unsupported scope in a typed actor surface.
+Plain actor phrases remain supported. Archived explicit compiler
+configurations retain their stored identities. The distinct deadline diagnostic mismatch
+also reproduced on the untouched base and remains recorded.
+
+### Check explicit cohorts and saved benchmark completeness
+
+The single and matched cycle baseline builders reject an explicitly empty
+sample selection. The saved report loader checks that its boolean
+completeness flag agrees with its recorded missing measurements.
+The report retains the same format and incomplete reports remain
+available for diagnostics.
+
 ### Recheck both numbered theorem bodies in Lean
 
 The fictional §7213 FOL and §7214 mixed TDFOL projections now use the existing

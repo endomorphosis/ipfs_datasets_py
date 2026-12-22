@@ -1147,6 +1147,16 @@ class CycleThroughputBaseline:
         if supplied and supplied != expected:
             raise BaselineEvidenceError("cycle baseline evidence digest does not match its body")
         _validate_sample_accounting(document)
+        completeness = document.get("completeness")
+        if not isinstance(completeness, Mapping):
+            raise BaselineEvidenceError("cycle baseline completeness evidence is missing")
+        missing = completeness.get("missing_measurements")
+        if (
+            not isinstance(missing, list)
+            or any(not isinstance(name, str) or not name.strip() for name in missing)
+            or completeness.get("complete") is not (not missing)
+        ):
+            raise BaselineEvidenceError("cycle baseline completeness differs from missing measurements")
         document["evidence_digest"] = expected
         object.__setattr__(self, "_document", _deep_freeze(document))
 
@@ -1168,7 +1178,7 @@ class CycleThroughputBaseline:
 
     @property
     def complete(self) -> bool:
-        return bool(self._document["completeness"]["complete"])
+        return self._document["completeness"]["complete"]
 
     def to_dict(self) -> dict[str, Any]:
         return _thaw(self._document)
@@ -1266,7 +1276,8 @@ def build_cycle_throughput_baseline(
         raise BaselineEvidenceError("cache_state must be cold or warm")
     if not summaries:
         raise BaselineEvidenceError("at least one cycle summary is required")
-    expected = tuple(str(item).strip() for item in expected_sample_ids or _sample_ids(summaries[0]))
+    selected_ids = _sample_ids(summaries[0]) if expected_sample_ids is None else expected_sample_ids
+    expected = tuple(str(item).strip() for item in selected_ids)
     if not expected:
         raise BaselineEvidenceError("canonical sample may not be empty")
     for index, summary in enumerate(summaries):
@@ -1357,7 +1368,7 @@ def build_matched_cycle_throughput_baseline(
             "matched baseline requires at least one cold and one warm summary"
         )
     _require_distinct_collector_spans((*cold_summaries, *warm_summaries))
-    expected = tuple(expected_sample_ids or _sample_ids(cold_summaries[0]))
+    expected = _sample_ids(cold_summaries[0]) if expected_sample_ids is None else tuple(expected_sample_ids)
     cold = build_cycle_throughput_baseline(
         cold_summaries,
         cache_state="cold",
