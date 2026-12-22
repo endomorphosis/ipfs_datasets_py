@@ -1,5 +1,38 @@
 # Current handoff
 
+### LIR-20 and LIR-22 · Reuse verified evidence during worker guards
+
+The aggregate TRAIN guard still reads current inputs and binding receipts on
+both sides of the policy callback. It can reuse the independently verified
+commitment when the complete current values exactly match a bounded detached
+snapshot. Changed inputs and unavailable retention use the canonical
+validator. Full signed replay, held-out source screening and prepared-batch
+checks continue to run at their original boundaries.
+
+In the rich source-bound worker, custody-only queries use the existing
+four-role group check. It still verifies the selected artifact bytes and
+ancestry between live parent acknowledgments. Full review still receives the
+detached values needed for canonical validation.
+
+With the same signed two-component fixture and a structural backend, median
+warm worker guard time fell from 143.21 to 38.42 ms across 48 measured calls
+per arm. Both arms made two fresh provider calls and one policy call per
+guard. Typed digests fell from eight to two. Observed full replays, source
+records, commitments and outputs matched. The canonical comparison arm used
+the normal retention-budget fallback. Measurement digest
+`1c09478d8d05c97854b40600f1cfbbf24b2c73d13d354f7c875f5127d4cc9ace`.
+
+All 64 local cases passed, including the generic rich fallback and the
+selected retained V16 source roles. The frozen Rust tokenizer mapping and raw
+transport checks use the current library's wrapper identity. An identity
+template introduced by the installed wrapper adds no tokens. The prior
+strict wrapper comparison refusal is retained on both source versions.
+
+The historical Llama comparison was CPU-only and used the worker directly.
+The current managed V16 launcher reported missing operator binding and made
+no admission attempt. End-to-end generation and CUDA memory and throughput
+remain unmeasured by these results.
+
 ### Bind source proposals, comparison rows, and release inputs to their producers
 
 The source-representability proposal uses the current explicit-qualifier

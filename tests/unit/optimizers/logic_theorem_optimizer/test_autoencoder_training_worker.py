@@ -9910,6 +9910,88 @@ def test_aggregate_v4_structural_factory_refuses_policy_mutation_without_public_
     assert fixture.backend.calls == []
 
 
+@pytest.mark.parametrize("retain", [True, False], ids=["retained", "budget-fallback"])
+def test_aggregate_v4_post_policy_rechecks_fresh_signed_inputs(
+        tmp_path, monkeypatch, signed_official_aggregate_training, retain):
+    from copy import deepcopy
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    fixture = _reviewed_context_structural_factory_case(tmp_path, source_bound_training=signed_official_aggregate_training)
+    provided, tracked_roles, repeated_hashes = [], [], []
+    original_policy = fixture.kwargs["context_policy_guard"]
+    digest = consumer.reviewed_admission_inputs_sha256
+
+    def current():
+        components = [{key: value if key == "binding" else deepcopy(value) for key, value in item.items()}
+                      for item in fixture.context["components"]]
+        provided.append(components)
+        if fixture.policies:
+            tracked_roles.extend(component[name] for component in components
+                                 for name in ("admission_inputs", "bound_component_inputs") if name in component)
+        return {**fixture.context, "components": components}
+
+    def policy(value):
+        original_policy(value)
+        # Subsequent observations must get newly supplied values, even when
+        # the provider offers the exact same signed inputs.
+        provided[-1][0]["admission_inputs"].clear()
+
+    def observe(value):
+        if any(value is role for role in tracked_roles):
+            repeated_hashes.append(value)
+        return digest(value)
+
+    if not retain:
+        def exceeds_budget(*_):
+            raise OverflowError("fixture has no space for the context snapshot")
+
+        monkeypatch.setattr(inference, "_source_bound_snapshot_size", exceeds_budget)
+    monkeypatch.setattr(consumer, "reviewed_admission_inputs_sha256", observe)
+    options = dict(fixture.kwargs, current_context_inputs_provider=current, context_policy_guard=policy)
+    worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **options)
+    assert fixture.policies and len(provided) == 2 * len(fixture.policies)
+    assert tracked_roles
+    assert len(repeated_hashes) == (0 if retain else len(tracked_roles))
+    assert fixture.backend.calls == []
+
+
+@pytest.mark.parametrize("change", ["admission", "bound-source", "binding-receipt", "retrieval"])
+def test_aggregate_v4_post_policy_refuses_a_new_changed_mapping(
+        tmp_path, signed_official_aggregate_training, change):
+    from copy import copy, deepcopy
+
+    fixture = _reviewed_context_structural_factory_case(tmp_path, source_bound_training=signed_official_aggregate_training)
+    original = fixture.context
+    changed = {**original, "components": [dict(item) for item in original["components"]]}
+    component = next(item for item in changed["components"] if "bound_component_inputs" in item)
+    diagnostic = "fresh TRAIN context provider differs from independent commitment"
+    if change == "admission":
+        value = deepcopy(component["admission_inputs"])
+        value["registry"]["keys"][0]["revoked_at_utc"] = "2026-01-01T00:00:00Z"
+        component["admission_inputs"] = value
+    elif change == "bound-source":
+        value = deepcopy(component["bound_component_inputs"])
+        value["expected_report_sha256"] = "0" * 64
+        component["bound_component_inputs"] = value
+        diagnostic = "current bound component inputs differ from independent commitment"
+    elif change == "binding-receipt":
+        binding = copy(component["binding"])
+        object.__setattr__(binding, "_receipt_json", worker._json_bytes({**binding.receipt(), "status": "blocked"}))
+        component["binding"] = binding
+    else:
+        changed["retrieval_rows"] = deepcopy(original["retrieval_rows"])
+        changed["retrieval_rows"][0]["retrieved_refs"].clear()
+
+    def current():
+        return changed if fixture.policies else original
+
+    options = dict(fixture.kwargs, current_context_inputs_provider=current)
+    with pytest.raises(ValueError, match=diagnostic):
+        worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **options)
+    assert len(fixture.policies) == 1 and fixture.backend.calls == []
+
+
 @pytest.mark.parametrize("damage",["unknown-profile","no-heldout","wrong-commitment","query-revoked","checkpoint-bytes"])
 def test_aggregate_v4_structural_factory_refuses_before_backend_on_invalid_custody(tmp_path,damage):
     from copy import deepcopy
@@ -9944,24 +10026,53 @@ def _aggregate_v4_existing_public_fast_tokenizer(*, require_frozen_pipeline=True
     assert frozen["transport"]==dict(body_only=True,padding=False,truncation=False)
     native=Tokenizer.from_str(worker._json_bytes(frozen["backend"]["serialization"]).decode("utf-8"))
     assert native.encode_special_tokens is False
+    if require_frozen_pipeline:
+        assert json.loads(native.to_str()) == frozen["backend"]["serialization"]
     frontend=PreTrainedTokenizerFast(tokenizer_object=native,bos_token="[BOS]",eos_token="[EOS]",
         unk_token="[UNK]",pad_token="[PAD]",model_max_length=4096,clean_up_tokenization_spaces=False)
     tokenizer=worker.ReviewedPretrainedTokenizer(frontend,bos_token_id=257,eos_token_id=0,vocab_size=53549)
     # Compare all observed mapping/frontend options. The complete current
     # pipeline also binds this worker and runtime; never reuse its old digest.
     if require_frozen_pipeline:
-        pipeline=json.loads(tokenizer.pipeline_serialization())
-        assert pipeline["backend"]==frozen["backend"]
-        assert {key:pipeline["frontend"][key] for key in frozen["frontend"]}==frozen["frontend"]
-        assert pipeline["transport"]==frozen["transport"]
+        pipeline = json.loads(tokenizer.pipeline_serialization())
+        backend = pipeline["backend"]
+        serialization = backend["serialization"]
+        single = {"Sequence": {"id": "A", "type_id": 0}}
+        identity_template = {
+            "type": "TemplateProcessing", "single": [single],
+            "pair": [single, {"Sequence": {"id": "B", "type_id": 1}}], "special_tokens": {},
+        }
+        # New frontend versions may install a template that adds no tokens.
+        # Compare the frozen Rust mapping and transport while recording the
+        # complete live wrapper and library versions in the current pipeline.
+        if (frozen["backend"]["serialization"]["post_processor"] is None
+                and serialization["post_processor"] == identity_template):
+            serialization["post_processor"] = None
+        assert {key: value for key, value in backend.items() if key != "tokenizers_version"} == {
+            key: value for key, value in frozen["backend"].items() if key != "tokenizers_version"}
+        transport_fields = ("fixed_options", "python_frontend_not_used_for_mapping", "transport_path",
+                            "wrapper_special_ids")
+        assert all(pipeline["frontend"][key] == frozen["frontend"][key] for key in transport_fields)
+        assert pipeline["transport"] == frozen["transport"]
     return tokenizer
 
 
 @pytest.mark.parametrize("compact", (False, True), ids=("complete", "compact"))
 def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tmp_path, monkeypatch, compact):
+    _assert_reviewed_smollm2_cuda_rich_context_factory(tmp_path, monkeypatch, compact=compact)
+
+
+def test_reviewed_smollm2_cuda_rich_context_factory_uses_retained_roles_at_warm_guard(tmp_path, monkeypatch):
+    _assert_reviewed_smollm2_cuda_rich_context_factory(
+        tmp_path, monkeypatch, compact=True, retain_source_roles=True)
+
+
+def _assert_reviewed_smollm2_cuda_rich_context_factory(
+        tmp_path, monkeypatch, *, compact, retain_source_roles=False):
     from dataclasses import replace
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_inference import _SourceBoundReplayRole
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     tokenizer = _aggregate_v4_existing_public_fast_tokenizer(require_frozen_pipeline=False)
@@ -10017,9 +10128,35 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
         128 * 1024**2, (12, 1), "13.0", "pristine", 0)
     backend._loaded_cuda_checkpoint_scope = scope
     policies = []
+    query_provider = fixture.runtime.current_admission_provider
+    query_source_provider = lambda: query_replay
+    checkpoint_provider = lambda: checkpoint_admission
+    checkpoint_source_provider = lambda: checkpoint_replay
+    if retain_source_roles:
+        from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_inference import _v12_fixture_transport
+
+        def acknowledge():
+            events.append("live role acknowledgment")
+
+        def reserve(_size):
+            return True
+
+        def retained_role(role, value):
+            def put(suffix, raw):
+                return _complete_reviewed_artifact(tmp_path / (role + suffix), raw)
+
+            descriptor = _v12_fixture_transport(value, put, source=role.endswith("_bound_component_inputs"))
+            provider = _SourceBoundReplayRole(role, worker.CheckpointArtifact.from_dict(descriptor),
+                                              digest(value), acknowledge, reserve)
+            assert provider() == value
+            return provider
+
+        query_provider = retained_role("query_admission", query_provider())
+        query_source_provider = retained_role("query_bound_component_inputs", query_replay)
+        checkpoint_provider = retained_role("checkpoint_admission", checkpoint_admission)
+        checkpoint_source_provider = retained_role("checkpoint_bound_component_inputs", checkpoint_replay)
     runtime = worker.ReviewedDecoderRuntime(fixture.runtime.registry, backend, tokenizer,
-        lambda: checkpoint_admission, live, policies.append,
-        current_bound_component_inputs_provider=lambda: checkpoint_replay)
+        checkpoint_provider, live, policies.append, current_bound_component_inputs_provider=checkpoint_source_provider)
     model, optimizer = options["model_checkpoint"], options["optimizer_checkpoint"]
     checkpoint_admission_pin, checkpoint_pin = digest(checkpoint_admission), digest(checkpoint_replay)
     job_sha = "a" * 64
@@ -10029,8 +10166,8 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
     object.__setattr__(runtime, "_loaded_optimizer_state_scope", (backend._optimizer_state_profile, job_sha))
     object.__setattr__(runtime, "_loaded_cuda_checkpoint_scope", scope)
     options.update(backend_identity=backend.identity(),
-        current_query_admission_provider=fixture.runtime.current_admission_provider,
-        current_query_bound_component_inputs_provider=lambda: query_replay,
+        current_query_admission_provider=query_provider,
+        current_query_bound_component_inputs_provider=query_source_provider,
         expected_query_bound_component_inputs_sha256=digest(query_replay),
         expected_checkpoint_admission_inputs_sha256=checkpoint_admission_pin,
         expected_checkpoint_bound_component_inputs_sha256=checkpoint_pin,
@@ -10038,6 +10175,18 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
         generation_policy={"schema": "reviewed-decoder-generation-policy/v1",
             "generation_profile": worker.REVIEWED_LLAMA_BOUNDED_PREFILL_GENERATION_PROFILE,
             "conditioning_profile": "chatml-complete-legal-ir/v1", "max_generation_seconds": 20.0})
+    selected_digests = (options["expected_admission_inputs_sha256"], checkpoint_admission_pin, checkpoint_pin,
+                        options["expected_query_bound_component_inputs_sha256"])
+    guard_uses, guard_matches = [], []
+    read_group = _SourceBoundReplayRole.read_retained_group
+
+    def observe_group(providers, *, guard_digests=None):
+        guard_uses.append(guard_digests)
+        result = read_group(providers, guard_digests=guard_digests)
+        guard_matches.append(result is True)
+        return result
+
+    monkeypatch.setattr(_SourceBoundReplayRole, "read_retained_group", staticmethod(observe_group))
     arguments = tuple({"id": row["id"], "source_text": row["source_text"], "context": {
         "permitted": [], "retrieved": fixture.options["retrieved_examples"][row["id"]]}}
         for row in options["rows"])
@@ -10082,14 +10231,19 @@ def test_reviewed_smollm2_cuda_rich_context_factory_owns_exact_prepared_batch(tm
         for record in records:
             phases.append({"id": record["id"], "prompt_tokens": len(record["source_token_ids"]),
                            "prefill_tokens": 0, "decode_started": False, "deadline_phase": None})
-        return fixture.backend.generate_batch(records, execution_guard=execution_guard,
-                                              max_output_tokens=max_output_tokens)
+        start = len(guard_uses)
+        output = fixture.backend.generate_batch(records, execution_guard=execution_guard,
+                                                max_output_tokens=max_output_tokens)
+        assert guard_uses[start:] == [selected_digests] * 4
+        assert guard_matches[start:] == [retain_source_roles] * 4
+        return output
 
     backend.generate_batch = generate
     with pytest.raises(ValueError, match="exact V5 job"):
         worker.make_reviewed_decoder_source_producer_v3(runtime, **options)
     producer = worker.make_reviewed_decoder_source_producer_v3(runtime, cuda_rich_context=True,
         context_projection=inputs.REVIEWED_SOURCE_EXEMPLAR_PROJECTION if compact else None, **options)
+    assert guard_uses[:2] == [None, selected_digests]
     assert all(result["outcome"] == "abstained" for result in producer(arguments))
     commitment = producer.observation()["input_commitment"]
     assert commitment["cuda_rich_context"] is True

@@ -6074,23 +6074,14 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                      "provider_checks": 0, "policy_checks": 0}
     projected_context_commitment = {}
 
-    def context_inputs():
-        value = current_context_inputs_provider()
-        context_state["provider_checks"] += 1
-        need(type(value) is dict, "closed fresh TRAIN context consumer inputs required")
+    retained_context_evidence = None
+    context_retention_attempted = False
+
+    def context_inputs_commitment(value):
         if aggregate_context:
-            need(set(value) == {"schema", "components", "split_manifest", "query_rows", "retrieval_rows"},
-                 "closed fresh TRAIN context consumer inputs required")
-            need(value["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
-                 and type(value["components"]) is list and 1 <= len(value["components"]) <= 32,
-                 "explicit complete aggregate TRAIN component contract required")
             components = []
             for component in value["components"]:
-                need(type(component) is dict
-                     and type(component.get("binding")) is consumer.ReviewedSourceSpanConsumerBinding
-                     and consumer._reviewed_binding_version(component["binding"]) == "v3",
-                     "aggregate context retains existing complete V3 TRAIN bindings")
-                receipt = component["binding"].receipt()
+                receipt = component["binding"]
                 committed = receipt.get("bound_component_inputs_sha256")
                 component_fields = {"admission_id", "binding", "training_rows", "admission_inputs", "exposure_records"}
                 if committed is not None:
@@ -6144,10 +6135,58 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                 "retrieval_rows_sha256": _digest(wire(value["retrieval_rows"]))}
         need(_digest(wire(commitment)) == expected_context_inputs_sha256,
              "fresh TRAIN context provider differs from independent commitment")
+        return commitment
+
+    def context_inputs(*, guard_only=False):
+        nonlocal retained_context_evidence, context_retention_attempted
+        value = current_context_inputs_provider()
+        context_state["provider_checks"] += 1
+        need(type(value) is dict, "closed fresh TRAIN context consumer inputs required")
+        if not aggregate_context:
+            return value, context_inputs_commitment(value)
+
+        from . import autoencoder_inference as inference
+
+        need(set(value) == {"schema", "components", "split_manifest", "query_rows", "retrieval_rows"},
+             "closed fresh TRAIN context consumer inputs required")
+        need(value["schema"] == structured.AGGREGATE_CONTEXT_V4_SCHEMA
+             and type(value["components"]) is list and 1 <= len(value["components"]) <= 32,
+             "explicit complete aggregate TRAIN component contract required")
+        components = []
+        for component in value["components"]:
+            need(type(component) is dict
+                 and type(component.get("binding")) is consumer.ReviewedSourceSpanConsumerBinding
+                 and consumer._reviewed_binding_version(component["binding"]) == "v3",
+                 "aggregate context retains existing complete V3 TRAIN bindings")
+            # Compare the fresh receipt, never just the binding's identity.
+            components.append({**component, "binding": component["binding"].receipt()})
+        evidence = {**value, "components": components}
+
+        if guard_only and retained_context_evidence is not None:
+            selected, commitment = retained_context_evidence
+            try:
+                if inference._same_source_bound_role_value(evidence, selected):
+                    return value, commitment
+            except (ValueError, KeyError, RuntimeError):
+                pass
+
+        commitment = context_inputs_commitment(evidence)
+        if not context_retention_attempted:
+            context_retention_attempted = True
+            try:
+                inference._source_bound_snapshot_size(evidence, inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+                selected = inference._copy_source_bound_replay_value(evidence)
+                inference._source_bound_snapshot_size(selected, inputs.MAX_REVIEWED_ARTIFACT_BYTES)
+                # Verify the retained bytes independently of the offered
+                # objects. A provider or policy may still mutate its own copy.
+                if context_inputs_commitment(selected) == commitment:
+                    retained_context_evidence = (selected, commitment)
+            except (ValueError, KeyError, TypeError, OverflowError, RuntimeError):
+                pass
         return value, commitment
 
     def current_context(*, replay=False, full_files=False):
-        value, commitment = context_inputs()
+        value, commitment = context_inputs(guard_only=not replay)
         if full_files:
             need({key: _digest(path.read_bytes()) for key, path in context_source_paths.items()}
                  == context_source_pins, "rich context source pins changed")
@@ -6253,7 +6292,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         context_state["policy_checks"] += 1
         # A callback may return a new revoked provider mapping, rather than
         # mutate the older mapping passed to the canonical consumer.
-        context_inputs()
+        context_inputs(guard_only=True)
         check_input_identities()
 
     def replay_inputs(admission_error="current producer admission inputs changed", *, guard_only=False):
@@ -6315,7 +6354,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         runtime.asset_policy_guard(copy_json(policy))
         guards["asset_policy"] += 1
         check_input_identities()
-        current_admission, replay_bound = replay_inputs(guard_only=not replay and not context_enabled)
+        current_admission, replay_bound = replay_inputs(guard_only=not replay)
         if full_files:
             need(_reviewed_decoder_source_pins(admission_profile=admission_profile,
                  **({"source_bound": True} if query_bound else {})) == source_pins, "producer source pins changed")
@@ -6363,7 +6402,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                 need(receipt == first_review, "reviewed producer admission changed")
         if context_enabled:
             current_context(replay=replay, full_files=full_files)
-            replay_inputs("current producer admission inputs changed after context policy")
+            replay_inputs("current producer admission inputs changed after context policy", guard_only=True)
         check_input_identities()
         return receipt
 
