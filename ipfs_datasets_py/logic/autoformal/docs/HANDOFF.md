@@ -1,5 +1,23 @@
 # Current handoff
 
+### Prepare V5 decoder inputs from retained signed source files
+
+The V5 stage and decoder now replay each selected component's signed source
+history from retained files. The caller supplies the detached history with an
+independently pinned physical custody selection. The V4 corpus handoff checks
+the exact file population and bytes against the signed component. V5 retains
+the replay scope in the component receipt and rechecks it before returning
+decoder records. Select the retained history when staging a new component.
+A successor that retains an existing component keeps that component's
+previously staged custody.
+
+The signed fictional fixture reopens three retained files and preserves all
+three typed targets after the original source and paired-cache paths are
+removed. Changed, missing and surplus bytes, a live-mode selection, a later
+change to the custody selection, and omission of staged history are refused.
+The archive is provenance for preparation. The fixture retains a zero training
+mask and does not produce model updates or statutory admission.
+
 ### Bind external benchmark predictions to selected packet revisions
 
 The external evaluator accepts the explicit

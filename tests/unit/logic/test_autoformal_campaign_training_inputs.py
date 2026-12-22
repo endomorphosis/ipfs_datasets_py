@@ -3660,6 +3660,132 @@ def test_physical_train_v5_does_not_replace_live_replay_with_retained_tables(
             expected_physical_custody_inputs_sha256=digest)
 
 
+@pytest.fixture(scope="module")
+def detached_physical_training_v5_case(tmp_path_factory):
+    from tests.unit.logic.autoformal import test_corpus_release_cli as physical
+
+    physical_root = tmp_path_factory.mktemp("detached-physical-train-handoff")
+    case = _physical_training_handoff_v5_case(
+        physical_root, tmp_path_factory.mktemp("detached-physical-train-v5"))
+    history_root = physical_root / "history"
+    history = physical._portable_fixture_source_history(
+        case.packet["source_options"]["bound_component_inputs"], history_root)
+    history_root.rename(physical_root / "unavailable-history")
+    paired_root = case.packet["original_paired_root"]
+    paired_root.rename(paired_root.with_name("unavailable-paired-cache"))
+    for path in case.packet["original_files"]:
+        path.rename(path.with_name("unavailable-" + path.name))
+    assert all(not Path(path).exists() for path in history)
+    custody = {case.data.key: dict(case.custody[case.data.key],
+        replay_retained_artifacts=True, retained_paired_cache_files=case.packet["archived_tables"],
+        retained_source_history_files=history)}
+    digest = case.data.fixtures.owner.reviewed_admission_inputs_sha256(custody)
+    return case, custody, digest
+
+
+def test_physical_train_v5_replays_detached_signed_source_history(tmp_path, detached_physical_training_v5_case):
+    case, custody, digest = detached_physical_training_v5_case
+    reference = inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+        case.data.registry, **dict(case.options, output_directory=tmp_path / "stage"),
+        physical_custody_inputs=custody,
+        expected_physical_custody_inputs_sha256=digest)
+    stage = _reviewed_doc(case.data.registry, reference)
+    component, = stage["consumer_receipt"]["components"]
+    physical = component["component_split_guard"]["physical_custody"]
+    history = custody[case.data.key]["retained_source_history_files"]
+    assert physical["source_history_replay"] == {
+        "file_count": len(history), "custody": "retained-byte-replay",
+        "original_physical_custody_reestablished": False,
+    }
+    assert physical["original_physical_custody_reestablished"] is False
+    assert _reviewed_doc(case.data.registry, stage["rows_artifact"]) == case.data.rows
+
+    prepared = inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+        case.data.registry, **case.kwargs, stage_artifact=reference,
+        expected_stage_sha256=reference["sha256"], current_physical_custody_inputs=custody,
+        expected_physical_custody_inputs_sha256=digest)
+    receipt = prepared["receipt"]
+    assert receipt["component_split_guard"][case.data.key] == component["component_split_guard"]
+    assert receipt["training_mask"] == 0 and receipt["fixture_only"] is True
+    assert all(receipt[name] is False for name in (
+        "training_executed", "weights_updated", "proof_authority", "corpus_admitted"))
+    for source, record in zip(case.data.rows, prepared["records"], strict=True):
+        assert (source["id"], source["unit_id"]) == (record["id"], record["unit_id"])
+        assert json.loads(record["target_json"]) == source["canonical_ir"]
+        assert "source_history_replay" not in json.loads(record["source_wire"])
+    assert all(not Path(path).exists() for path in history)
+
+    paired_only = case.data.deepcopy(custody)
+    del paired_only[case.data.key]["retained_source_history_files"]
+    paired_digest = case.data.fixtures.owner.reviewed_admission_inputs_sha256(paired_only)
+
+    class NoTokenizer:
+        __getattribute__ = _forbidden
+
+    with pytest.raises(ValueError, match="source-history selection differs from the staged components"):
+        inputs.prepare_reviewed_mixed_source_bound_decoder_training_inputs_v5(
+            case.data.registry, **dict(case.kwargs, tokenizer=NoTokenizer()),
+            stage_artifact=reference, expected_stage_sha256=reference["sha256"],
+            current_physical_custody_inputs=paired_only,
+            expected_physical_custody_inputs_sha256=paired_digest)
+
+
+@pytest.mark.parametrize("change,error", (
+    ("changed", "bytes differ from signed history descriptor"),
+    ("missing", "differ from signed history descriptors"),
+    ("extra", "differ from signed history descriptors"),
+    ("live-mode", "require explicit source-bound V4 retained replay"),
+))
+def test_physical_train_v5_refuses_repinned_invalid_source_history(
+        tmp_path, detached_physical_training_v5_case, change, error):
+    case, custody, _ = detached_physical_training_v5_case
+    offered = case.data.deepcopy(custody)
+    selection = offered[case.data.key]
+    history = selection["retained_source_history_files"]
+    name = next(iter(history))
+    if change == "changed":
+        raw = history[name]
+        history[name] = bytes((raw[0] ^ 1,)) + raw[1:]
+    elif change == "missing":
+        history.pop(name)
+    elif change == "extra":
+        history[name + ".extra"] = history[name]
+    else:
+        selection["replay_retained_artifacts"] = False
+    digest = case.data.fixtures.owner.reviewed_admission_inputs_sha256(offered)
+    output = tmp_path / "refused"
+    before = case.data.registry.stage_calls
+    with pytest.raises(ValueError, match=error):
+        inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+            case.data.registry, **dict(case.options, output_directory=output), physical_custody_inputs=offered,
+            expected_physical_custody_inputs_sha256=digest)
+    assert case.data.registry.stage_calls == before and not output.exists()
+
+
+def test_physical_train_v5_refuses_source_history_change_after_handoff(
+        tmp_path, detached_physical_training_v5_case, monkeypatch):
+    case, custody, digest = detached_physical_training_v5_case
+    offered = case.data.deepcopy(custody)
+    history = offered[case.data.key]["retained_source_history_files"]
+    original = case.release.prepare_reviewed_corpus_training_handoff_v1
+
+    def replay_then_replace(*args, **kwargs):
+        with monkeypatch.context() as restore:
+            restore.setattr(case.release, "prepare_reviewed_corpus_training_handoff_v1", original)
+            result = original(*args, **kwargs)
+        history.pop(next(iter(history)))
+        return result
+
+    monkeypatch.setattr(case.release, "prepare_reviewed_corpus_training_handoff_v1", replay_then_replace)
+    output = tmp_path / "refused"
+    before = case.data.registry.stage_calls
+    with pytest.raises(ValueError, match="physical custody inputs changed during staging"):
+        inputs.stage_reviewed_mixed_source_bound_cycle_inputs_v5(
+            case.data.registry, **dict(case.options, output_directory=output), physical_custody_inputs=offered,
+            expected_physical_custody_inputs_sha256=digest)
+    assert case.data.registry.stage_calls == before and not output.exists()
+
+
 def _physical_custody_with_authored_checked_archive(case, archive_raw):
     archive_sha256 = hashlib.sha256(archive_raw).hexdigest()
     return {case.data.key: dict(case.custody[case.data.key],

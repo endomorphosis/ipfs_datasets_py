@@ -847,19 +847,19 @@ def _reviewed_staged_bound_components(stage, read_artifact, consumer, *, require
     return consumer.reviewed_admission_inputs_sha256(inputs), observations, source_trust
 
 
-def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, component_ids):
+def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, bound_components):
     import hashlib
 
     if value is None and expected_sha is None:
         return {}
-    require(component_ids is not None, "reviewed physical custody requires active source-bound V5")
+    require(bound_components is not None, "reviewed physical custody requires active source-bound V5")
     snapshot, digest = consumer._reviewed_snapshot(value)
-    require(digest == expected_sha and type(snapshot) is dict and snapshot and set(snapshot) <= component_ids,
+    require(digest == expected_sha and type(snapshot) is dict and snapshot and snapshot.keys() <= bound_components.keys(),
             "reviewed physical custody needs an independent commitment covering selected component IDs")
     required = {"request_raw", "expected_request_sha256", "current_review", "expected_reviewed_corpus_graph"}
     archive_fields = {"retained_checked_corpus_archive_raw", "expected_retained_checked_corpus_archive_sha256"}
-    optional = {"replay_retained_artifacts", "retained_paired_cache_files"} | archive_fields
-    for selection in snapshot.values():
+    optional = {"replay_retained_artifacts", "retained_paired_cache_files", "retained_source_history_files"} | archive_fields
+    for key, selection in snapshot.items():
         require(type(selection) is dict and required <= set(selection) <= required | optional,
                 "reviewed physical custody requires a closed physical request and current review selection")
         raw, graph = selection["request_raw"], selection["expected_reviewed_corpus_graph"]
@@ -874,7 +874,25 @@ def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, 
             require(type(archive_raw) is bytes and 0 < len(archive_raw) <= MAX_REVIEWED_ARTIFACT_BYTES
                     and type(archive_pin) is str and hashlib.sha256(archive_raw).hexdigest() == archive_pin,
                     "reviewed physical custody checked corpus archive bytes, capacity or SHA256 differ")
+        if "retained_source_history_files" in selection:
+            from .legal_release_coordinator_v1 import _reviewed_consumer_history_snapshot
+
+            history = selection["retained_source_history_files"]
+            require(type(history) is dict and history, "reviewed physical custody requires retained source-history files")
+            bound = bound_components[key]
+            selection["retained_source_history_files"] = _reviewed_consumer_history_snapshot(
+                history, replay_retained_artifacts=selection.get("replay_retained_artifacts", False),
+                bound_component_inputs=bound,
+                expected_bound_component_inputs_sha256=consumer.reviewed_admission_inputs_sha256(bound))
     return snapshot
+
+
+def _reviewed_physical_source_scope(selection):
+    if selection is None or "retained_source_history_files" not in selection:
+        return nullcontext()
+    from .legal_parent_parquet_pages import _using_retained_history
+
+    return _using_retained_history(selection["retained_source_history_files"])
 
 
 def _reviewed_physical_custody(selection, *, binding, selected, manifest, admitted, exposures, bound, receipt, require):
@@ -901,6 +919,16 @@ def _reviewed_physical_custody(selection, *, binding, selected, manifest, admitt
                     "crosswalk_artifact", "crosswalk_profile", "rows")},
               "reviewed_corpus_graph": {key: custody["reviewed_corpus_graph"][key]
                                         for key in ("graph_sha256", "graph_cid")}}
+    if "retained_source_history_files" in request:
+        source_history = handoff.get("source_history_replay")
+        expected = {
+            "file_count": len(request["retained_source_history_files"]),
+            "custody": "retained-byte-replay",
+            "original_physical_custody_reestablished": False,
+        }
+        require(_reviewed_wire(source_history) == _reviewed_wire(expected),
+                "reviewed physical custody differs from the retained source-history replay")
+        result["source_history_replay"] = expected
     if "retained_checked_corpus_archive_raw" in request:
         checked = handoff.get("retained_checked_corpus_occurrences")
         require(type(checked) is dict
@@ -1153,7 +1181,7 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                            "current bound source replay must cover every active component")
     custody_snapshot = _reviewed_physical_custody_snapshot(
         physical_custody_inputs, expected_physical_custody_inputs_sha256, consumer, _reviewed_need,
-        set(groups) if _source_bound and not withdrawal else None)
+        bound_snapshot if _source_bound and not withdrawal else None)
     _reviewed_lineage(lineage)
     historical_artifacts = {}
 
@@ -1382,9 +1410,10 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
         _reviewed_check_assessment_time(admitted, assessment_floor, _reviewed_need,
             "current admission assessment predates the archived reviewed stage")
         replay = {} if bound is None else {"bound_component_inputs": bound}
-        receipt = admission_contract["validate"](binding, selected, split_manifest=split_manifest,
-            admission_inputs=admitted, exposure_records=exposures, **replay)
-        assessment = admission_contract["assess"](**admitted)
+        with _reviewed_physical_source_scope(custody_snapshot.get(component_id)):
+            receipt = admission_contract["validate"](binding, selected, split_manifest=split_manifest,
+                admission_inputs=admitted, exposure_records=exposures, **replay)
+            assessment = admission_contract["assess"](**admitted)
         _reviewed_need(receipt["status"] == "ready" and receipt["operation"] == "training"
                        and receipt["row_count"] == len(selected)
                        and receipt["admission_assessment_sha256"] == admission.norm_content_adjudication_sha256(assessment)
@@ -2245,12 +2274,19 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                                "current bound component inputs differ from the staged source snapshot")
     custody_snapshot = _reviewed_physical_custody_snapshot(
         current_physical_custody_inputs, expected_physical_custody_inputs_sha256, consumer,
-        _reviewed_decoder_need, set(memberships.values()) if _source_bound else None)
+        _reviewed_decoder_need, bound_copy if _source_bound else None)
     if _source_bound:
         staged_custody_components = {component["component_id"] for component in stage["consumer_receipt"]["components"]
                                     if "physical_custody" in component["component_split_guard"]}
         _reviewed_decoder_need(set(custody_snapshot) == staged_custody_components,
                                "reviewed physical custody selection differs from the staged components")
+        staged_history_components = {
+            component["component_id"] for component in stage["consumer_receipt"]["components"]
+            if "source_history_replay" in component["component_split_guard"].get("physical_custody", {})
+        }
+        _reviewed_decoder_need(staged_history_components == {
+            key for key, selected in custody_snapshot.items() if "retained_source_history_files" in selected
+        }, "reviewed physical source-history selection differs from the staged components")
     json_inputs = (stage_artifact, exposure_records, source_contexts, split_config)
     frozen_inputs = tuple(_reviewed_wire(value) for value in json_inputs)
     modules = (sys.modules[__name__], consumer, splits, admission)
@@ -2448,15 +2484,16 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
         _reviewed_check_assessment_time(admitted,
             staged_assessment_times.get(component_id, oldest_staged_assessment), _reviewed_decoder_need,
             "current admission assessment predates the archived reviewed stage")
-        binding = admission_contract["prepare"](selected,
-            expected_rows_sha256=rows_sha, split_manifest=manifest,
-            expected_split_manifest_sha256=stage["split_manifest_artifact"]["sha256"],
-            admission_inputs=admitted, expected_admission_inputs_sha256=admitted_sha,
-            exposure_records=exposed, expected_exposure_sha256=exposed_sha,
-            operation="training", allow_fictional_fixture=allow_fictional_fixture, **bound_kwargs)
-        receipt = admission_contract["validate"](binding, selected,
-            split_manifest=manifest, admission_inputs=admitted, exposure_records=exposed, **bound_kwargs)
-        assessment = admission_contract["assess"](**admitted)
+        with _reviewed_physical_source_scope(custody_snapshot.get(component_id)):
+            binding = admission_contract["prepare"](selected,
+                expected_rows_sha256=rows_sha, split_manifest=manifest,
+                expected_split_manifest_sha256=stage["split_manifest_artifact"]["sha256"],
+                admission_inputs=admitted, expected_admission_inputs_sha256=admitted_sha,
+                exposure_records=exposed, expected_exposure_sha256=exposed_sha,
+                operation="training", allow_fictional_fixture=allow_fictional_fixture, **bound_kwargs)
+            receipt = admission_contract["validate"](binding, selected,
+                split_manifest=manifest, admission_inputs=admitted, exposure_records=exposed, **bound_kwargs)
+            assessment = admission_contract["assess"](**admitted)
         _reviewed_decoder_need(receipt["status"] == "ready" and receipt["operation"] == "training"
                        and receipt["row_count"] == len(selected)
                        and receipt["admission_assessment_sha256"] == admission.norm_content_adjudication_sha256(assessment)
@@ -2500,9 +2537,10 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
 
         if _source_bound:
             check_complete_current_inputs()
-        for binding, selected, exposed, admitted, receipt, bound_kwargs in bindings:
-            current = admission_contract["validate"](binding, selected,
-                split_manifest=manifest, admission_inputs=admitted, exposure_records=exposed, **bound_kwargs)
+        for key, (binding, selected, exposed, admitted, receipt, bound_kwargs) in bindings:
+            with _reviewed_physical_source_scope(custody_snapshot.get(key)):
+                current = admission_contract["validate"](binding, selected,
+                    split_manifest=manifest, admission_inputs=admitted, exposure_records=exposed, **bound_kwargs)
             _reviewed_decoder_need(current == receipt, "current reviewed decoder admission changed " + phase)
         for key, (replay, original) in custody_checks.items():
             _reviewed_decoder_need(replay_physical_custody(key, replay) == original,
@@ -2534,8 +2572,9 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                 selected = [rows[index] for index in indices]
                 exposed = [exposure[index] for index in indices]
                 admitted_sha = consumer.reviewed_admission_inputs_sha256(admitted)
-                bound_kwargs = ({"bound_component_inputs": bound_copy[key], "_opening_reuse": source_openings}
-                                if _source_bound else {})
+                bound_kwargs = {"bound_component_inputs": bound_copy[key]} if _source_bound else {}
+                if _source_bound and "retained_source_history_files" not in custody_snapshot.get(key, {}):
+                    bound_kwargs["_opening_reuse"] = source_openings
                 binding, receipt, assessment = bind_training(selected, exposed, admitted,
                     prior_receipt["input_sha256s"]["rows"], hashlib.sha256(_reviewed_wire(exposed)).hexdigest(),
                     admitted_sha, bound_kwargs, component_id=key)
@@ -2546,7 +2585,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
                                            receipt.get("bound_component_inputs_sha256")) == staged_bound_components[key],
                                            "fresh current bound component receipt differs from staged source identity")
                 replay = (binding, selected, exposed, admitted, receipt, bound_kwargs)
-                bindings.append(replay)
+                bindings.append((key, replay))
                 if key in custody_snapshot:
                     physical_custody[key] = replay_physical_custody(key, replay)
                     custody_checks[key] = (replay, physical_custody[key])
@@ -2575,7 +2614,7 @@ def _prepare_reviewed_decoder_training_inputs(registry, *, stage_artifact, expec
     else:
         binding, receipt, assessment = bind_training(rows, exposure, admission_copy,
             stage["rows_artifact"]["sha256"], expected_exposure_sha256, admission_sha, {})
-        bindings = [(binding, rows, exposure, admission_copy, receipt, {})]
+        bindings = [(None, (binding, rows, exposure, admission_copy, receipt, {}))]
         provenance_kind = assessment["provenance_kind"]
         fixture = provenance_kind == "fictional_fixture"
         training_mask = assessment["training_mask"]
