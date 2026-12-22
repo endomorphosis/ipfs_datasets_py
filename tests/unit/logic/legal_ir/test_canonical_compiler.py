@@ -2977,7 +2977,9 @@ def test_impact_on_legal_rights_is_not_a_commencement_clause():
 @pytest.mark.parametrize("lead, separator", [
     ("In the case of an emergency", ". "),
     ("In a case in which records are sealed", ". "),
+    ("In the event of an emergency", ". "),
     ('In the case of a declaration titled "A;B, including C"', "; "),
+    ('In an event of a declaration titled "A;B, including C"', "; "),
     ("In a case in which records are sealed", "; and "),
 ])
 def test_fronted_case_scope_cannot_become_unconditional_duty(lead, separator):
@@ -3006,7 +3008,7 @@ def test_fronted_case_scope_cannot_become_unconditional_duty(lead, separator):
 
 
 @pytest.mark.parametrize("lead", [
-    "In the case of an emergency", "In a case in which records are sealed",
+    "In the case of an emergency", "In a case in which records are sealed", "In the event of an emergency",
 ])
 @pytest.mark.parametrize("saved", [False, True], ids=["fresh-parse", "legacy-readiness"])
 def test_fronted_case_scope_cannot_supply_proof_ready_formula(lead, saved):

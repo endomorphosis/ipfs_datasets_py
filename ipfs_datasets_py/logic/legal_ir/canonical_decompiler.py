@@ -51,14 +51,18 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
+    FRONTED_CASE_SCOPE_UNREPRESENTED,
+    FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
     POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
     _opaque_quoted_view,
     _quoted_mask,
     _unrepresented_actor_coordination,
     expand_abbreviated_deadline,
+    fronted_case_modal_spans,
     has_effective_scope,
     punctuated_exception_head_spans,
     unresolved_duration_spans,
+    unresolved_fronted_temporal_modal_spans,
     unresolved_modal_disjunction_spans,
     unresolved_postposed_temporal_period_spans,
 )
@@ -595,6 +599,18 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         raise _UnsupportedQualifierSurface(
             "actor", "actor_coordination",
             message="The flat canonical rule cannot preserve this coordinated actor.",
+        )
+    # Leading scope hidden in an opaque atom cannot round-trip as a flat rule.
+    # A guard overflow also leaves the rendered scope unresolved.
+    if fronted_case_modal_spans(rendered) != ():
+        raise _UnsupportedQualifierSurface(
+            "conditions", FRONTED_CASE_SCOPE_UNREPRESENTED,
+            message="The flat canonical rule cannot preserve this fronted case scope.",
+        )
+    if unresolved_fronted_temporal_modal_spans(rendered) != ():
+        raise _UnsupportedQualifierSurface(
+            "temporal", FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
+            message="The flat canonical rule cannot preserve this fronted temporal scope.",
         )
     return rendered
 

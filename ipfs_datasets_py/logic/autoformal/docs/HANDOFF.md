@@ -1,5 +1,22 @@
 # Current handoff
 
+### LIR-07 and LIR-23 · Keep fronted rule restrictions attached
+
+The shared case-scope guard now recognizes “in the event of” and “in an
+event of” before an operative clause. The old flat compiler could drop the
+event and return an unconditional duty. Strict compilation now abstains,
+partial compilation retains independent neighboring duties, and both fresh
+and retained proof-readiness checks identify the unresolved restriction.
+
+Both source-withheld rendering profiles now refuse a fronted case or temporal
+restriction hidden in an opaque actor. Ordinary actors, literal quoted text,
+and explicit postposed conditions and deadlines still round-trip.
+
+Local validation passed 2,264 cases, including all 18 new regressions that
+failed on the original code. One existing explicit-qualifier test still
+expects a narrower diagnostic for a parenthesized deadline exception. The
+original and candidate both abstain with `explicit_qualifier.unsupported_punctuation`.
+
 ### 2026-12-22 Independent evidence for bound component handoffs
 
 The reviewed V2 and V3 admission paths recognize typed bound component

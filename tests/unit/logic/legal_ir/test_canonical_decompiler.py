@@ -2615,3 +2615,82 @@ def test_opaque_event_time_scope_stays_distinct_from_a_quoted_title(
             "facet": expected_facet, "delimiter": "unrepresented_postposed_temporal_period",
         }
         assert result.text is None and result.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("fronted", [
+    "during the review", "while the review is pending", "pending final review", "after the review",
+], ids=("during", "while", "pending", "after"))
+def test_opaque_fronted_temporal_scope_is_not_an_actor(calendar_profile, fronted):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    actor = f"{fronted}, clerk".replace(" ", "_")
+    source = f"{fronted.capitalize()}, clerk must file notice."
+    rule = CanonicalRule("O", actor, "file", "notice")
+    vocabulary = CanonicalAtomVocabulary((actor, "clerk"), ("file",), ("notice",), ())
+    inverse = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(source, "fronted-period-inverse", atom_vocabulary=vocabulary),
+    )
+    assert inverse.status is OperationStatus.ABSTAINED and inverse.canonical_ir is None
+    assert [item.code for item in inverse.unsupported_semantics] == [
+        "source.unrepresented_fronted_temporal_modal_scope",
+    ]
+
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    rendered, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert rendered.status is OperationStatus.ABSTAINED
+    assert rendered.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert rendered.text is None and rendered.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("article", ["the", "an"])
+def test_source_compiler_retains_fronted_event_scope_as_unresolved(article):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    prefix = f"in {article} event of emergency"
+    source = f"{prefix.capitalize()}, clerk must file notice."
+    actor = f"{prefix}, clerk".replace(" ", "_")
+    vocabulary = CanonicalAtomVocabulary((actor, "clerk"), ("file",), ("notice",), ("emergency",))
+    result = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(source, "fronted-event-inverse", atom_vocabulary=vocabulary),
+    )
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+    issue, = result.unsupported_semantics
+    assert issue.code == "source.unrepresented_fronted_case_modal_scope"
+    assert source[issue.start:issue.end].rstrip(".") == source.rstrip(".")
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("article", ["the", "an"])
+def test_opaque_fronted_event_scope_is_not_an_actor(calendar_profile, article):
+    actor = f"in_{article}_event_of_emergency,_clerk"
+    rule = CanonicalRule("O", actor, "file", "notice")
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+    rendered, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert rendered.status is OperationStatus.ABSTAINED
+    assert rendered.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert rendered.text is None and rendered.text_cid is None and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("object_atom", "conditions", "temporal"), [
+    ("notice", (), ()),
+    ('notice titled "During the Review, Clerk Must File Notice"', (), ()),
+    ('notice titled "In the Event of Emergency, Clerk Must File Notice"', (), ()),
+    ("notice", ("board responds within 30 days",), ("within_30_days",)),
+], ids=("ordinary", "quoted-period", "quoted-event", "typed-postposed"))
+def test_fronted_scope_screen_keeps_literal_and_typed_round_trips(
+    calendar_profile, object_atom, conditions, temporal,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "clerk", "file", object_atom, conditions=conditions, temporal=temporal)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    rendered, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert rendered.status is OperationStatus.SUCCESS and receipt is not None
+    vocabulary = CanonicalAtomVocabulary((rule.actor,), (rule.action,), (rule.object,), (*conditions, *temporal))
+    inverse = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(rendered.text, "fronted-scope-control", atom_vocabulary=vocabulary),
+    )
+    assert inverse.status is OperationStatus.SUCCESS and inverse.canonical_ir == ir

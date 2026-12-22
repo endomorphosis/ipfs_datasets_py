@@ -1175,7 +1175,7 @@ def unresolved_modal_disjunction_spans(
 
 FRONTED_CASE_SCOPE_UNREPRESENTED = "unrepresented_fronted_case_scope"
 _FRONTED_CASE_HEAD = re.compile(
-    r"\bin\s+(?:(?:the\s+case\s+of|a\s+case\s+in\s+which)\s+"
+    r"\bin\s+(?:(?:the\s+case\s+of|a\s+case\s+in\s+which|(?:the|an)\s+event\s+of)\s+"
     r"|(?P<reference>such\s+a\s+case|(?:any\s+)?such\s+cases?|(?:that|this)\s+case"
     r"|(?:those|these)\s+cases)(?=\s|,))", re.I,
 )
