@@ -495,6 +495,18 @@ _SOURCE_ADJUDICATION_REPLAY_PREFIX = (
 ).encode("ascii")
 
 
+# A bound component handoff starts with the first sorted key. Optional
+# current trust sorts first and the optional revision flag sorts last.
+_BOUND_COMPONENT_REPLAY_PREFIXES = (
+    b"d3:s22:expected_report_sha256s64:",
+    b"d4:s22:expected_report_sha256s64:",
+    b"d4:s28:current_source_binding_trust",
+    b"d5:s28:current_source_binding_trust",
+)
+_BOUND_COMPONENT_REPLAY_FIELDS = frozenset({"report", "expected_report_sha256", "preparation_inputs"})
+_BOUND_COMPONENT_REPLAY_OPTIONS = frozenset({"current_source_binding_trust", "require_current_source_revision"})
+
+
 # Recognize the wire formats without importing unrelated review domains.
 # The complete source review collections have no top-level schema. Match the
 # exact component set and its manifest so an independent report can cite one.
@@ -703,9 +715,28 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
 })
 
 
+def _is_bound_component_replay(raw):
+    from . import legal_corpus_definition_use_lake_v2 as wire
+
+    try:
+        replay = wire.decode_parent_replay_value_v1(
+            raw, expected_payload_sha256=hashlib.sha256(raw).hexdigest(), max_bytes=_auth().MAX_BYTES,
+        )
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        return False
+    if (type(replay) is not dict or not _BOUND_COMPONENT_REPLAY_FIELDS <= replay.keys()
+            or replay.keys() - _BOUND_COMPONENT_REPLAY_FIELDS - _BOUND_COMPONENT_REPLAY_OPTIONS):
+        return False
+    report = replay["report"]
+    return type(report) is dict and report.get("schema") in (
+        "legal-bound-norm-component-preparation/v1", "legal-bound-norm-component-preparation/v2",
+    )
+
+
 def _is_review_input(raw, excluded_hashes):
     """Identify whole review inputs without changing the bytes covered by signatures."""
-    if type(raw) is bytes and raw.startswith(_SOURCE_ADJUDICATION_REPLAY_PREFIX):
+    if type(raw) is bytes and (raw.startswith(_SOURCE_ADJUDICATION_REPLAY_PREFIX)
+            or (raw.startswith(_BOUND_COMPONENT_REPLAY_PREFIXES) and _is_bound_component_replay(raw))):
         return True
 
     def bounded_integer(text):

@@ -4879,3 +4879,90 @@ def test_reviewed_finite_counterexample_sample_location_checks_identical_text():
     assert _reviewed_usc_sample_location_matches(selected, "usc:us:005:0551")
     assert not _reviewed_usc_sample_location_matches(other, "usc:us:005:0551")
     assert not _reviewed_usc_sample_location_matches(unrelated_cite, "usc:us:005:0551")
+
+
+@pytest.fixture(scope="module")
+def official_bound_component_review_attachments(official_bound_mixed_case, tmp_path_factory):
+    """Keep the JSON report and the exact typed handoffs from the existing CLI."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+    from scripts.ops.legal_ir import check_legal_review_admission as cli
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import _lir02_current_source_trust
+
+    inputs = official_bound_mixed_case
+    directory = tmp_path_factory.mktemp("official-bound-process-evidence")
+    report_raw = norm._wire(inputs["binding_report"])
+    report_path = directory / "binding-report"
+    report_path.write_bytes(report_raw)
+    result = {}
+    for profile in ("plain", "current-trust"):
+        options = {key: value for key, value in inputs.items() if key != "binding_report"}
+        if profile == "current-trust":
+            options.update(
+                current_source_binding_trust=_lir02_current_source_trust(
+                    {"preparation_inputs": inputs}, fixture.EVALUATED),
+                require_current_source_revision=True,
+            )
+        raw = wire.encode_parent_replay_value_v1(options)
+        input_path, output_path = directory / (profile + "-inputs"), directory / (profile + "-handoff")
+        input_path.write_bytes(raw)
+        stdout = StringIO()
+        with pytest.MonkeyPatch.context() as patch, redirect_stdout(stdout):
+            patch.setattr(sys, "argv", [
+                cli.__file__, "prepare-bound-norm-component",
+                "--binding-report", str(report_path), "--binding-report-sha256", fixture.sha(report_raw),
+                "--component-inputs", str(input_path), "--component-inputs-sha256", fixture.sha(raw),
+                "--output", str(output_path),
+            ])
+            assert cli.main() == 0
+        output_raw = output_path.read_bytes()
+        output_sha256 = json.loads(stdout.getvalue())["output_sha256"]
+        assert fixture.sha(output_raw) == output_sha256
+        handoff = wire.decode_parent_replay_value_v1(output_raw, expected_payload_sha256=output_sha256)
+        report = handoff["report"]
+        assert report["schema"] == "legal-bound-norm-component-preparation/v2"
+        assert report["semantic_use_eligible"] is report["corpus_admitted"] is False
+        assert fixture.sha(norm._wire(report)) == handoff["expected_report_sha256"]
+        result[profile] = output_raw
+        result["json"] = norm._wire(report)
+    return result
+
+
+@pytest.mark.parametrize("domain", ("v2", "v3"))
+@pytest.mark.parametrize(("attachment", "placement", "blocker"), (
+    ("plain", "sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+    ("current-trust", "definition-use", "definition_or_cross_reference_process_evidence_missing_or_changed"),
+    ("plain", "supplemental", None),
+    ("json", "sole-review-attachment",
+     "whole_body_and_independent_process_evidence_required_for_each_review_obligation"),
+))
+def test_official_bound_handoff_requires_independent_norm_review_evidence(
+        sibling, v2_saved, mixed_case, official_bound_component_review_attachments,
+        domain, attachment, placement, blocker):
+    case = cloned(v2_saved[0]) if domain == "v2" else mixed_case
+    _assess_review_attachment(sibling, case, domain, "official-bound-" + attachment,
+                              official_bound_component_review_attachments[attachment], placement, blocker)
+
+
+@pytest.mark.parametrize("option_fields", (
+    {},
+    {"require_current_source_revision": True},
+    {"current_source_binding_trust": {}},
+    {"require_current_source_revision": False, "current_source_binding_trust": {}},
+))
+def test_bound_component_wire_classification_preserves_unrelated_typed_reports(option_fields):
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
+
+    def encode(schema):
+        record = {"schema": schema}
+        return wire.encode_parent_replay_value_v1({
+            "report": record, "expected_report_sha256": fixture.sha(norm._wire(record)),
+            "preparation_inputs": {}, **option_fields,
+        })
+
+    assert legacy._is_review_input(encode("legal-bound-norm-component-preparation/v1"), set())
+    assert legacy._is_review_input(encode("legal-bound-norm-component-preparation/v2"), set())
+    assert not legacy._is_review_input(encode("fixture:independent-review-process/v1"), set())

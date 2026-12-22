@@ -1,5 +1,17 @@
 # Current handoff
 
+### 2026-12-22 Independent evidence for bound component handoffs
+
+The reviewed V2 and V3 admission paths recognize typed bound component
+handoffs emitted by the existing CLI as candidate preparation material.
+The handoff can accompany signed review evidence. An independent process
+artifact remains required for both the whole-body review and governing
+definition-use evidence.
+
+Four false acceptances reproduced before the change. The final local
+qualification passed 95 cases with signed fictional controls, including
+supplemental handoffs, current-trust options, and unrelated typed records.
+
 ### Audit which reading receives credit
 
 [Check each reading before scoring it](guides/uscode_source_coordinates.md#check-each-reading-before-scoring-it) walks through a phrase where the same three letters can enter two scans. Use the full occurrence list, retain the original, and require an unopposed review before relying on a particular interpretation. A clock interval still needs a trigger and a choice of calendar.
