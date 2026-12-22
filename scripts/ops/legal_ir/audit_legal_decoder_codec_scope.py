@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Audit inherited codec ceilings without running models or assigning legal gold.
 
-Use completed retained evaluations, selected CUDA requests, or the existing
+Use completed retained evaluations, selected decoder requests, or the existing
 exposed panels of the inherited codec audit. Source-only statutory diagnostics
 describe input bounds and literal inventories. Codec coverage makes no claim
 about legal meaning.
@@ -26,6 +26,7 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_formu
 
 FACETS = batch._FACETS
 QUALIFIERS = FACETS[4:]
+_QWEN_REFERENCE_SCHEMAS = {"reviewed-source-evaluation-request/v9", "reviewed-source-evaluation-request/v10"}
 
 
 def require(ok, message):
@@ -246,7 +247,7 @@ def _read_reviewed_artifact(artifact, *, limit=None):
         reference, limit=inference.REVIEWED_EVALUATION_OUTPUT_LIMIT if limit is None else limit))
 
 
-def _pinned_v16_train_arguments(request, references, arguments_artifact, policy_artifact):
+def _pinned_train_arguments(request, references, arguments_artifact, policy_artifact):
     """Bind saved target-free arguments to the original selected TRAIN policy."""
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
@@ -297,8 +298,8 @@ def _pinned_v16_train_arguments(request, references, arguments_artifact, policy_
     }
 
 
-def _measure_reviewed_cuda_reference_capacity(request, *, train_arguments_artifact=None,
-                                              train_context_policy_artifact=None):
+def _measure_profiled_reference_capacity(request, *, train_arguments_artifact=None,
+                                         train_context_policy_artifact=None):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
@@ -307,25 +308,30 @@ def _measure_reviewed_cuda_reference_capacity(request, *, train_arguments_artifa
 
     scope = request["schema"].rsplit("/", 1)[-1]
     target_codec = request["backend_identity"]["target_codec"]
-    require(request["schema"] in inference._CUDA_LLAMA_EVALUATION_SCHEMAS
-            and target_codec == inputs.REVIEWED_DECODER_TARGET_CODEC,
-            "reviewed V15 or V16 CUDA request with the complete target codec required")
-    source_only = scope == "v15"
+    qwen2 = request["schema"] in _QWEN_REFERENCE_SCHEMAS
+    family = "Qwen2" if qwen2 else "Llama"
+    source_only = scope in ("v9", "v15")
     if (train_arguments_artifact is None) != (train_context_policy_artifact is None):
         raise ValueError("pinned TRAIN arguments and parent context policy are both required")
     if source_only and train_arguments_artifact is not None:
-        raise ValueError("pinned TRAIN arguments require a V16 request")
+        raise ValueError("pinned TRAIN arguments require a V10 request" if qwen2
+                         else "pinned TRAIN arguments require a V16 request")
     assets = request["assets"]
     config = _read_reviewed_artifact(assets["model_config_artifact"], limit=1024**2)
-    token_keys = ("vocab_size", "bos_token_id", "eos_token_id")
-    require(type(config) is dict and config.get("model_type") == "llama"
-            and all(type(config.get(key)) is int for key in (*token_keys, "max_position_embeddings")),
-            "request-pinned Llama tokenizer IDs and model positions required")
-    tokenizer = inference._reviewed_generation_tokenizer(
-        assets, {key: config[key] for key in token_keys}, scope=scope, target_codec=target_codec)
+    token_keys = ("bos_token_id", "eos_token_id")
+    require(type(config) is dict and config.get("model_type") == family.lower()
+            and all(type(config.get(key)) is int for key in (*token_keys, "vocab_size", "max_position_embeddings")),
+            f"request-pinned {family} tokenizer IDs and model positions required")
+    expected_tokens = {key: config[key] for key in token_keys}
+    if not qwen2:
+        expected_tokens["vocab_size"] = config["vocab_size"]
+    tokenizer = inference._reviewed_generation_tokenizer(assets, expected_tokens, scope=scope, target_codec=target_codec)
+    if qwen2:
+        require(tokenizer.vocab_size <= config["vocab_size"] <= tokenizer.vocab_size + 4096,
+                "request-pinned Qwen2 output head size differs from the native tokenizer vocabulary")
     position_budget = tokenizer.tokenizer.model_max_length
     require(position_budget <= config["max_position_embeddings"],
-            "request-pinned tokenizer window exceeds the Llama position budget")
+            f"request-pinned tokenizer window exceeds the {family} position budget")
     references = _read_reviewed_artifact(request["rows_artifact"], limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
     contexts = _read_reviewed_artifact(request["source_contexts_artifact"], limit=4 * 1024**2)
     exposure = _read_reviewed_artifact(request["exposure_artifact"], limit=inputs.MAX_REVIEWED_ARTIFACT_BYTES)
@@ -348,13 +354,14 @@ def _measure_reviewed_cuda_reference_capacity(request, *, train_arguments_artifa
                       "context": {"permitted": [], "retrieved": []}} for row in references]
         prepared = inputs.prepare_reviewed_decoder_generation_inputs(arguments, **prepare_options)
     else:
-        arguments, train_context = _pinned_v16_train_arguments(
+        arguments, train_context = _pinned_train_arguments(
             request, references, train_arguments_artifact, train_context_policy_artifact)
         projection = train_context.get("context_projection")
         prepared = inputs.prepare_reviewed_decoder_context_generation_inputs(
             arguments, **prepare_options,
             expected_context_records_sha256=train_context["context_records_sha256"],
-            context_transport=request["training_context"]["transport"], context_projection=projection)
+            context_transport=request["training_context"]["transport"], context_projection=projection,
+            context_budget_profile=request["generation_policy"].get("context_budget_profile"))
         require(inference._reviewed_context_projection(prepared["receipt"])
                 == inference._reviewed_context_projection(request["training_context"]),
                 "independently selected source-exemplar projection differs from the prepared arguments")
@@ -410,6 +417,8 @@ def _measure_reviewed_cuda_reference_capacity(request, *, train_arguments_artifa
         "exposure_artifact": request["exposure_artifact"],
         **{name: assets[name] for name in ("recipe_artifact", "model_config_artifact", "tokenizer_artifact")},
         "tokenizer_contract": contract, "model_context_positions": position_budget,
+        **({"model_head_vocab_size": config["vocab_size"],
+            "context_budget_profile": request["generation_policy"]["context_budget_profile"]} if qwen2 else {}),
         "max_source_tokens": request["max_source_tokens"], "max_output_tokens": budget,
         "output_budget_includes_bos_eos": True, "reference_count": len(measured),
         "reference_fits_output_budget_count": sum(row["fits_output_budget"] for row in measured),
@@ -427,12 +436,32 @@ def audit_reviewed_cuda_reference_capacity(request_artifact, *, train_arguments_
                                             train_context_policy_artifact=None):
     """Measure selected references and optionally the saved V16 TRAIN frames."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_DECODER_TARGET_CODEC
 
     _, _, request = inference._read_reviewed_evaluation_request(request_artifact)
+    require(request["schema"] in inference._CUDA_LLAMA_EVALUATION_SCHEMAS
+            and request["backend_identity"]["target_codec"] == REVIEWED_DECODER_TARGET_CODEC,
+            "reviewed V15 or V16 CUDA request with the complete target codec required")
     return {"schema": "reviewed-cuda-reference-capacity-preflight/v1", "request_artifact": request_artifact,
             "decoder_checkpoint_sha256": request["assets"]["model_checkpoint"]["sha256"],
-            **_measure_reviewed_cuda_reference_capacity(request, train_arguments_artifact=train_arguments_artifact,
-                                                       train_context_policy_artifact=train_context_policy_artifact)}
+            **_measure_profiled_reference_capacity(request, train_arguments_artifact=train_arguments_artifact,
+                                                    train_context_policy_artifact=train_context_policy_artifact)}
+
+
+def audit_reviewed_qwen_reference_capacity(request_artifact, *, train_arguments_artifact=None,
+                                           train_context_policy_artifact=None):
+    """Measure complete Qwen V9/V10 references without opening checkpoint weights."""
+    from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_DECODER_TARGET_CODEC
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+
+    _, _, request = inference._read_reviewed_evaluation_request(request_artifact)
+    require(request["schema"] in _QWEN_REFERENCE_SCHEMAS and request["operation"] == "heldout_evaluation"
+            and request["backend_identity"]["target_codec"] == REVIEWED_DECODER_TARGET_CODEC,
+            "reviewed Qwen V9 or V10 held-out request with the complete target codec required")
+    return {"schema": "reviewed-qwen-reference-capacity-preflight/v1", "request_artifact": request_artifact,
+            "decoder_checkpoint_sha256": request["assets"]["model_checkpoint"]["sha256"],
+            **_measure_profiled_reference_capacity(request, train_arguments_artifact=train_arguments_artifact,
+                                                    train_context_policy_artifact=train_context_policy_artifact)}
 
 
 def _read_completed_reviewed_v12(request_artifact, parent_artifact):
@@ -666,6 +695,8 @@ def main():
     selection.add_argument("--reviewed-v12-request", type=Path)
     selection.add_argument("--reviewed-cuda-request", type=Path,
                            help="preflight a pinned V15/V16 request without model execution")
+    selection.add_argument("--reviewed-qwen-request", type=Path,
+                           help="preflight a pinned Qwen V9/V10 request without model execution")
     parser.add_argument("--request-sha256")
     parser.add_argument("--train-arguments", type=Path)
     parser.add_argument("--train-arguments-sha256")
@@ -696,11 +727,12 @@ def main():
     paired = any(value is not None for value in after)
     train = (args.train_arguments, args.train_arguments_sha256,
              args.train_context_policy, args.train_context_policy_sha256)
+    profiled_request = args.reviewed_cuda_request or args.reviewed_qwen_request
     train_options = {}
     if any(value is not None for value in train):
-        if (args.reviewed_cuda_request is None or any(value is None for value in train)
+        if (profiled_request is None or any(value is None for value in train)
                 or not all(map(valid_sha256, train[1::2]))):
-            parser.error("CUDA TRAIN preflight requires both independently pinned artifacts")
+            parser.error("reviewed TRAIN preflight requires both independently pinned artifacts")
         train_options = {
             "train_arguments_artifact": pinned(*train[:2]),
             "train_context_policy_artifact": pinned(*train[2:]),
@@ -712,13 +744,15 @@ def main():
             report = compare_reviewed_v12(*before_pins, *pinned_pair(*after))
         else:
             report = audit_reviewed_v12(*before_pins)
-    elif args.reviewed_cuda_request is not None:
+    elif profiled_request is not None:
         if paired or args.parent_receipt is not None or args.parent_sha256 is not None:
             parser.error("parent and after receipts apply only to the reviewed V12 audit")
         if not valid_sha256(args.request_sha256):
-            parser.error("CUDA reference preflight requires an independent lowercase request SHA-256")
-        report = audit_reviewed_cuda_reference_capacity(
-            pinned(args.reviewed_cuda_request, args.request_sha256), **train_options)
+            family = "Qwen" if args.reviewed_qwen_request is not None else "CUDA"
+            parser.error(f"{family} reference preflight requires an independent lowercase request SHA-256")
+        audit_profiled = (audit_reviewed_qwen_reference_capacity if args.reviewed_qwen_request is not None
+                          else audit_reviewed_cuda_reference_capacity)
+        report = audit_profiled(pinned(profiled_request, args.request_sha256), **train_options)
     else:
         if paired or any(value is not None for value in (args.parent_receipt, args.request_sha256, args.parent_sha256)):
             parser.error("request and receipt arguments apply only to the reviewed audits")
@@ -736,7 +770,7 @@ def main():
                 "reference_fits_output_budget_count", "max_reference_tokens_including_bos_eos")}
         print(json.dumps(summary | {"artifact": file_ref(args.output)}, sort_keys=True))
         return
-    if args.reviewed_cuda_request is not None:
+    if profiled_request is not None:
         summary = {key: report[key] for key in ("reference_count", "reference_fits_output_budget_count",
                                                 "minimum_output_tokens_for_population", "prompt_scope")}
         print(json.dumps(summary | {"artifact": file_ref(args.output)}, sort_keys=True))

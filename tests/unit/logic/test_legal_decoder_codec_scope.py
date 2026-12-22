@@ -265,10 +265,12 @@ def _pinned_train_capacity_case(case, *, compact):
     from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
 
     request, inference, inputs = case.request, case.inference, case.inputs
-    _smollm2_rich_context_fixture(case.fixture, case.rows, compact=False)
-    request["schema"] = "reviewed-source-evaluation-request/v16"
-    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
-        **inference._reviewed_evaluation_lifecycle_options(request))
+    qwen = request["schema"] == "reviewed-source-evaluation-request/v10"
+    if not qwen:
+        _smollm2_rich_context_fixture(case.fixture, case.rows, compact=False)
+        request["schema"] = "reviewed-source-evaluation-request/v16"
+        request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
+            **inference._reviewed_evaluation_lifecycle_options(request))
     train = request["training_context"]
     # A deliberately small fictional example keeps both treatments within the
     # fixed context limit of the fixture's byte-at-a-time tokenizer.
@@ -304,6 +306,13 @@ def _pinned_train_capacity_case(case, *, compact):
         "operation": request["operation"], "training_requested": False, "heldout_requested": True,
         **inference._reviewed_context_projection(train),
     }
+    if qwen:
+        budget = train["context_budget_profile"]
+        worker = case.fixture.worker
+        policy.update(schema="reviewed-decoder-rich-context-use-policy/v3", context_budget_profile=budget,
+            max_context_tokens=(worker.REVIEWED_QWEN2_EXPANDED_CONTEXT_MAX_TOKENS
+                if budget == worker.REVIEWED_QWEN2_EXPANDED_CONTEXT_BUDGET_PROFILE
+                else worker.REVIEWED_QWEN2_CONTEXT_MAX_TOKENS))
     return arguments, policy
 
 
@@ -362,6 +371,206 @@ def test_cuda_preflight_refuses_crossed_v16_train_inputs(cuda_capacity_request, 
     with pytest.raises(ValueError, match=diagnostic):
         audit.audit_reviewed_cuda_reference_capacity(case.fixture.write_request(),
             train_arguments_artifact=None if damage == "argument-role" else argument_ref,
+            train_context_policy_artifact=policy_ref)
+    assert not Path(case.request["output_directory"]).exists()
+
+
+@pytest.fixture
+def qwen_capacity_request(tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_inference as inference
+    from tests.unit.optimizers.logic_theorem_optimizer.test_autoencoder_inference import (
+        _reviewed_aggregate_request_data, _reviewed_Qwen2_request_data, _reviewed_saved_text_assets,
+    )
+    from tests.unit.optimizers.logic_theorem_optimizer.test_legal_ir_evaluation_artifacts import _producer_complete_norm
+    from tests.unit.optimizers.logic_theorem_optimizer.test_legal_span_consumer_binding import digest
+
+    def make_case(*, context_budget=None):
+        worker, consumer, request, write_request = (
+            _reviewed_Qwen2_request_data(tmp_path) if context_budget is None else
+            _reviewed_aggregate_request_data(tmp_path, qwen2_budget=context_budget))
+
+        def put(name, raw):
+            path = tmp_path / name
+            path.write_bytes(raw)
+            return {"path": str(path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+
+        def pin(name, value):
+            return put(name, worker._json_bytes(value))
+
+        assets, native, ids = _reviewed_saved_text_assets(put, qwen_recipe_version=3)
+        recipe = json.loads(Path(assets["recipe_artifact"]["path"]).read_bytes())
+        positions = recipe["max_sequence_tokens"]
+        model_config = {**ids, "model_type": "qwen2", "max_position_embeddings": positions,
+                        "vocab_size": ids["vocab_size"] + 32}
+        assets["model_config_artifact"] = pin("qwen-model-config.json", model_config)
+        request["assets"].update(assets)
+        request["backend_identity"]["target_codec"] = inputs.REVIEWED_DECODER_TARGET_CODEC
+        rows = [{"id": f"qwen-query-{i}", "unit_id": f"qwen-unit-{i}",
+                 "source_text": f"The fictional office submits report {i}.", "canonical_ir": _producer_complete_norm()}
+                for i in range(2)]
+        rows[1]["canonical_ir"]["assumptions"] = ["QWEN_REFERENCE_ONLY_MARKER" * 4]
+        token_counts = [len(inputs._reviewed_wire(row["canonical_ir"])) + 2 for row in rows]
+        request["max_output_tokens"] = token_counts[0]
+        request["rows_artifact"] = pin("qwen-capacity-rows.json", rows)
+        request["source_contexts_artifact"] = pin("qwen-capacity-contexts.json", {
+            "profile": inputs.REVIEWED_DECODER_SOURCE_PROFILE,
+            "selection_context": {"schema": "caller-known-interpretation-selection/v1",
+                                  "interpretation_id": "fixture:one", "selection_mode": "identifier_only"},
+            "rows": [{**{key: row[key] for key in ("id", "unit_id")},
+                      **{key: row["canonical_ir"][key] for key in ("governing_context", "source_binding")}}
+                     for row in rows],
+        })
+        request["exposure_artifact"] = pin("qwen-capacity-exposure.json", [
+            {"id": row["id"], "source_text_sha256": hashlib.sha256(row["source_text"].encode()).hexdigest(),
+             "canonical_ir_sha256": digest(row["canonical_ir"]),
+             "target_exposure": consumer.REVIEWED_HELDOUT_EXPOSURE, "provenance_ref": "fictional:qwen-capacity"}
+            for row in rows])
+        request["split_manifest_artifact"] = pin("qwen-capacity-split.json", {"selection": "fictional:qwen-capacity"})
+
+        read_artifact = worker._reviewed_decoder_artifact
+
+        def no_weights(reference, *args, **kwargs):
+            assert reference.path not in {request["assets"][key]["path"]
+                                          for key in ("model_checkpoint", "optimizer_checkpoint")}
+            return read_artifact(reference, *args, **kwargs)
+
+        monkeypatch.setattr(worker, "_reviewed_decoder_artifact", no_weights)
+        return SimpleNamespace(fixture=SimpleNamespace(worker=worker, write_request=write_request), request=request,
+            rows=rows, pin=pin, token_counts=token_counts, tokenizer_ids=ids, native=native,
+            model_config=model_config, inference=inference, inputs=inputs)
+
+    return make_case
+
+
+def test_qwen_preflight_verifies_v9_capacity_through_cli(qwen_capacity_request, monkeypatch, tmp_path):
+    case = qwen_capacity_request()
+    worker = case.fixture.worker
+    frame = worker.TorchReviewedDecoderBackend._chatml_frame
+    observed = []
+
+    def observe(backend, wire, profile, contract):
+        assert "QWEN_REFERENCE_ONLY_MARKER" not in wire
+        assert "canonical_ir" not in json.loads(wire)
+        assert profile == case.request["generation_policy"]["conditioning_profile"]
+        tokens = frame(backend, wire, profile, contract)
+        assert tokens.count(case.native.token_to_id("<|im_start|>")) == 3
+        assert case.tokenizer_ids["bos_token_id"] not in tokens
+        observed.append(len(tokens))
+        return tokens
+
+    monkeypatch.setattr(worker.TorchReviewedDecoderBackend, "_chatml_frame", observe)
+    artifact = case.fixture.write_request()
+    output = tmp_path / "qwen-capacity-preflight.json"
+    monkeypatch.setattr(sys, "argv", ["audit", "--reviewed-qwen-request", artifact["path"],
+        "--request-sha256", artifact["sha256"], "--output", str(output)])
+    audit.main()
+    report = json.loads(output.read_bytes())
+    assert report["schema"] == "reviewed-qwen-reference-capacity-preflight/v1"
+    assert report["request_artifact"] == artifact and report["prompt_scope"] == "source_only_chatml"
+    assert report["tokenizer_contract"]["vocab_size"] == case.tokenizer_ids["vocab_size"]
+    assert report["minimum_output_tokens_for_population"] == max(case.token_counts)
+    assert [row["prompt_tokens"] for row in report["rows"]] == observed
+    assert [row["reference_tokens_including_bos_eos"] for row in report["rows"]] == case.token_counts
+    assert [row["fits_output_budget"] for row in report["rows"]] == [True, False]
+    for row in report["rows"]:
+        assert row["context_positions_for_reference"] == row["prompt_tokens"] + row["reference_tokens_including_bos_eos"] - 1
+        assert row["context_positions_for_selected_output_budget"] == row["prompt_tokens"] + report["max_output_tokens"] - 1
+    assert report["maximum_common_output_tokens_in_context"] == case.model_config["max_position_embeddings"] - max(observed) + 1
+    assert report["model_execution_performed"] is report["training_executed"] is report["current_admission_replayed"] is False
+    assert not Path(case.request["output_directory"]).exists()
+
+
+@pytest.mark.parametrize(("budget", "compact"), [(8192, False), (16384, True)], ids=["full8192", "compact16384"])
+def test_qwen_preflight_replays_pinned_v10_train_inputs(qwen_capacity_request, monkeypatch, budget, compact):
+    case = qwen_capacity_request(context_budget=budget)
+    arguments, policy = _pinned_train_capacity_case(case, compact=compact)
+    prepare = case.inputs.prepare_reviewed_decoder_context_generation_inputs
+    observed = []
+
+    def observe(offered, **options):
+        assert offered == arguments
+        assert options["context_budget_profile"] == case.request["generation_policy"]["context_budget_profile"]
+        assert options["context_transport"] == "shared_json_v4"
+        assert "QWEN_REFERENCE_ONLY_MARKER" not in json.dumps(offered)
+        prepared = prepare(offered, **options)
+        for record in prepared["records"]:
+            context = case.inputs.unpack_reviewed_context_json_v4(json.loads(record["source_wire"])["context"])
+            example = context["retrieved"][0]["content"]
+            original = arguments[0]["context"]["retrieved"][0]["content"]
+            assert example["source_text"] == original["source_text"] and example["source_link"] == original["source_link"]
+            if compact:
+                assert context["mode"] == "compact_profile" and "canonical_ir" not in example
+            else:
+                assert example == original
+        observed.append(prepared["receipt"]["max_context_tokens"])
+        return prepared
+
+    monkeypatch.setattr(case.inputs, "prepare_reviewed_decoder_context_generation_inputs", observe)
+    argument_ref = case.pin("qwen-exact-arguments.json", arguments)
+    policy_ref = case.pin("qwen-parent-policy.json", policy)
+    report = audit.audit_reviewed_qwen_reference_capacity(case.fixture.write_request(),
+        train_arguments_artifact=argument_ref, train_context_policy_artifact=policy_ref)
+    assert observed == [budget]
+    assert report["prompt_scope"] == ("pinned_source_exemplar_chatml" if compact else "pinned_full_train_chatml")
+    assert report["train_context"]["arguments_artifact"] == argument_ref
+    assert report["train_context"]["policy_artifact"] == policy_ref
+    assert report["context_use_permission_verified"] is report["current_admission_replayed"] is False
+    assert [row["reference_tokens_including_bos_eos"] for row in report["rows"]] == case.token_counts
+    assert all(row["prompt_tokens"] > row["context_tokens_including_bos_eos"] > 0 for row in report["rows"])
+
+
+def test_qwen_preflight_counts_v10_references_without_claiming_unpinned_frames(qwen_capacity_request, monkeypatch):
+    case = qwen_capacity_request(context_budget=8192)
+
+    def unexpected_frame(*args, **kwargs):
+        pytest.fail("an unpinned rich context reached ChatML framing")
+
+    monkeypatch.setattr(case.fixture.worker.TorchReviewedDecoderBackend, "_chatml_frame", unexpected_frame)
+    report = audit.audit_reviewed_qwen_reference_capacity(case.fixture.write_request())
+    assert report["prompt_scope"] == "requires_replayed_train_context"
+    assert report["maximum_common_output_tokens_in_context"] is None
+    assert [row["reference_tokens_including_bos_eos"] for row in report["rows"]] == case.token_counts
+    assert all(row["prompt_tokens"] is row["fits_output_budget_in_context"] is None for row in report["rows"])
+
+
+@pytest.mark.parametrize("damage", ["smaller-head", "excess-head", "token-id", "position-window"])
+def test_qwen_preflight_rejects_incompatible_model_geometry(qwen_capacity_request, damage):
+    case = qwen_capacity_request()
+    config = case.model_config
+    if damage == "smaller-head":
+        config["vocab_size"] = case.tokenizer_ids["vocab_size"] - 1
+    elif damage == "excess-head":
+        config["vocab_size"] = case.tokenizer_ids["vocab_size"] + 4097
+    elif damage == "token-id":
+        config["bos_token_id"] = 0
+    else:
+        config["max_position_embeddings"] -= 1
+    case.request["assets"]["model_config_artifact"] = case.pin("qwen-changed-geometry.json", config)
+    with pytest.raises(ValueError, match="vocab|tokenizer IDs|position"):
+        audit.audit_reviewed_qwen_reference_capacity(case.fixture.write_request())
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    ("missing-argument", "pinned TRAIN arguments and parent context policy are both required"),
+    ("different-context", "TRAIN policy differs"),
+    ("different-budget", "Qwen2 context budget differs"),
+    ("wrong-projection", "independently selected source-exemplar projection differs"),
+])
+def test_qwen_preflight_refuses_crossed_v10_pins(qwen_capacity_request, damage, diagnostic):
+    case = qwen_capacity_request(context_budget=8192)
+    arguments, policy = _pinned_train_capacity_case(case, compact=damage == "wrong-projection")
+    if damage == "different-context":
+        arguments[0]["context"]["retrieved"][0]["content"]["source_text"] += " A distinct rule."
+    elif damage == "different-budget":
+        policy["context_budget_profile"] = "qwen2-full-context-16384/v1"
+    elif damage == "wrong-projection":
+        policy["projected_context_records_sha256"] = case.request["training_context"]["projected_context_records_sha256"] = "c" * 64
+    argument_ref = case.pin("qwen-offered-arguments.json", arguments)
+    policy_ref = case.pin("qwen-offered-policy.json", policy)
+    with pytest.raises(ValueError, match=diagnostic):
+        audit.audit_reviewed_qwen_reference_capacity(case.fixture.write_request(),
+            train_arguments_artifact=None if damage == "missing-argument" else argument_ref,
             train_context_policy_artifact=policy_ref)
     assert not Path(case.request["output_directory"]).exists()
 

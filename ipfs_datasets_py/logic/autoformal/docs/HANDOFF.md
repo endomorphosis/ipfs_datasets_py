@@ -1,5 +1,31 @@
 # Current handoff
 
+## LIR-20 · Preflight complete reviewed Qwen references
+
+The existing codec audit accepts `--reviewed-qwen-request` with an independent
+request SHA-256. It measures complete v9 and v10 held-out references against the
+selected output limit and uses the decoder's actual ChatML framing to measure
+position use. The Qwen model head and native tokenizer vocabulary are checked
+independently, including the configured BOS, EOS and model position limit.
+
+For v10, pass both independently pinned TRAIN arguments and context policy to
+measure the selected full or compact frame. Without those inputs, the audit
+counts complete reference tokens and leaves the frame measurements unset.
+Reference content stays out of the prompt. These are offline tokenizer checks.
+
+The official Qwen tokenizer measured the same three original fictional
+references at 1,638, 1,950 and 2,452 tokens, including BOS and EOS. Source-only
+prompts used 405–410 tokens. Compact and full prompts used 836–1,106 and
+2,667–3,635, respectively, with the same retained TRAIN arguments from the
+matched SmolLM2 exercise. All three treatments fit the 3,500-token output cap
+and 32,768-position model window. The largest full prompt reserved 7,134
+positions. Managed generation on this matched Qwen panel still requires
+current admission and an approved operator binding.
+
+Local qualification passed all twelve new Qwen cases and fifteen existing
+CUDA-profile preflight cases on the same source snapshot.
+
+
 ### 2026-12-22 Graph cache freshness and standalone Lean diagnostics
 
 The graph store applies the configured evaluation cache age limit to the
