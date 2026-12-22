@@ -559,6 +559,15 @@ def test_reviewed_parent_callback_source_denial_preserves_original_error_and_sen
 
 @pytest.fixture
 def reviewed_callback_channel(monkeypatch, request):
+    yield from _reviewed_callback_channel(monkeypatch, cuda_selection=getattr(request, "param", None))
+
+
+@pytest.fixture
+def reviewed_train_callback_channel(monkeypatch):
+    yield from _reviewed_callback_channel(monkeypatch, rich_context=True)
+
+
+def _reviewed_callback_channel(monkeypatch, *, cuda_selection=None, rich_context=False):
     """Synthetic live-owner observations plus real private FDs; no native grant."""
     import socket
     clock = [100.0]
@@ -584,7 +593,6 @@ def reviewed_callback_channel(monkeypatch, request):
         owner_pid=parent["pid"], parent_lease_id=None, requires_gpu=False,
         _released=False, cpu_slots=1, memory_mb=64, child_process_slots=2)
     cuda_args = {}
-    cuda_selection = getattr(request, "param", None)
     if cuda_selection is not None:
         from dataclasses import asdict
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer.autoencoder_daemon_resources import (
@@ -607,6 +615,14 @@ def reviewed_callback_channel(monkeypatch, request):
     source = [lambda: events.append("source")]
     asset = [lambda policy: events.append(("asset", policy))]
     admission = [{"review_bytes": b"synthetic-private-review-not-for-transport", "generation": 0}]
+    training = {"review_bytes": b"fixture:private TRAIN evidence", "typed": [False, -0.0, 1],
+                "registry": {"revoked_at_utc": None}}
+    training_provider = [lambda: training]
+    context_policy = [lambda policy: events.append(("context", policy))]
+    context_args = ({
+        "current_training_admission_provider": lambda: training_provider[0](),
+        "context_policy_guard": lambda policy: context_policy[0](policy),
+    } if rich_context else {})
     left, peer = socket.socketpair()
     descriptor = left.detach()
     server = None
@@ -615,7 +631,8 @@ def reviewed_callback_channel(monkeypatch, request):
         return module._ReviewedParentCallbackServer(descriptor, owner=owner,
             child_identity=child, owner_identity=parent, request_sha256="a" * 64,
             deadline=110.0, source_guard=lambda: source[0](),
-            asset_policy_guard=lambda policy: asset[0](policy), current_admission_provider=lambda: admission[0], **cuda_args)
+            asset_policy_guard=lambda policy: asset[0](policy), current_admission_provider=lambda: admission[0],
+            **cuda_args, **context_args)
     try:
         if cuda_selection in ("implicit", "conflicting"):
             match = "mutually exclusive" if cuda_selection == "conflicting" else "CUDA"
@@ -627,7 +644,8 @@ def reviewed_callback_channel(monkeypatch, request):
         server = construct()
         yield SimpleNamespace(server=server, peer=peer, owner=owner, parent=parent, child=child,
             processes=processes, group=group, source=source, asset=asset,
-            admission=admission, clock=clock, events=events)
+            admission=admission, clock=clock, events=events, training=training,
+            training_provider=training_provider, context_policy=context_policy)
     finally:
         if server is None:
             os.close(descriptor)
@@ -649,6 +667,112 @@ def _reviewed_callback_roundtrip(channel, operation="GUARD", payload=None):
     raw = os.read(channel.peer.fileno(), 1024)
     assert len(raw) <= 1024
     return json.loads(raw), raw
+
+
+@pytest.mark.parametrize("retained", [True, False], ids=["retained", "budget-fallback"])
+def test_reviewed_parent_train_uses_fresh_exact_input_without_rebuilding_warm_commitment(
+        reviewed_train_callback_channel, monkeypatch, retained):
+    from copy import deepcopy
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    channel = reviewed_train_callback_channel
+    expected = consumer.reviewed_admission_inputs_sha256(channel.training)
+    provided, full, detached = [], [], []
+    canonical = consumer.reviewed_admission_inputs_sha256
+    snapshot = consumer._reviewed_snapshot
+
+    def provide():
+        value = {key: deepcopy(channel.training[key]) for key in reversed(channel.training)}
+        provided.append(value)
+        return value
+
+    def record_full(value):
+        full.append(value)
+        return canonical(value)
+
+    def record_detached(value):
+        detached.append(value)
+        return snapshot(value)
+
+    channel.training_provider[0] = provide
+    if not retained:
+        monkeypatch.setattr(inputs, "MAX_REVIEWED_ARTIFACT_BYTES", 1)
+    monkeypatch.setattr(consumer, "reviewed_admission_inputs_sha256", record_full)
+    monkeypatch.setattr(consumer, "_reviewed_snapshot", record_detached)
+    payload = {"expected_sha256": expected}
+    first, raw = _reviewed_callback_roundtrip(channel, "TRAIN_ADMISSION", payload)
+    assert first["admission_sha256"] == expected and b"private TRAIN evidence" not in raw
+    provided[0]["typed"].clear()
+    policy = {"fixture": "current TRAIN remains authorized"}
+    _reviewed_callback_roundtrip(channel, "CONTEXT", policy)
+    second, _ = _reviewed_callback_roundtrip(channel, "TRAIN_ADMISSION", payload)
+    assert second["admission_sha256"] == expected
+    assert len(provided) == 2 and provided[1] == channel.training
+    assert (len(detached), len(full)) == ((1, 0) if retained else (0, 2))
+    _reviewed_callback_roundtrip(channel, "FINISH")
+    observed = channel.server.observation()
+    assert observed["operations"]["TRAIN_ADMISSION"] == 2 and observed["operations"]["CONTEXT"] == 1
+    assert observed["finished"] and observed["closed"] and observed["last_error"] is None
+
+
+@pytest.mark.parametrize("change", ["same-length-bytes", "bool-to-int", "signed-zero", "list-order",
+                                    "revocation", "expected-digest", "provider-denial",
+                                    "closing-custody", "opening-custody"])
+def test_reviewed_parent_train_retained_value_never_acknowledges_changed_inputs_or_custody(
+        reviewed_train_callback_channel, change):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    channel = reviewed_train_callback_channel
+    expected = consumer.reviewed_admission_inputs_sha256(channel.training)
+    _reviewed_callback_roundtrip(channel, "TRAIN_ADMISSION", {"expected_sha256": expected})
+    denied = PermissionError("original TRAIN provider denied the review")
+    error, diagnostic = RuntimeError, "current TRAIN admission digest differs"
+    if change == "same-length-bytes":
+        channel.training["review_bytes"] = b"fixture:changed TRAIN evidence"
+    elif change == "bool-to-int":
+        channel.training["typed"][0] = 0
+    elif change == "signed-zero":
+        channel.training["typed"][1] = 0.0
+    elif change == "list-order":
+        channel.training["typed"].reverse()
+    elif change == "revocation":
+        def revoke(_policy):
+            channel.training["registry"]["revoked_at_utc"] = "2026-12-22T00:00:00Z"
+
+        channel.context_policy[0] = revoke
+        _reviewed_callback_roundtrip(channel, "CONTEXT", {"fixture": "changed current review"})
+    elif change == "expected-digest":
+        expected = "0" * 64
+    elif change == "provider-denial":
+        def refuse():
+            raise denied
+
+        channel.training_provider[0] = refuse
+        error, diagnostic = PermissionError, "original TRAIN provider denied"
+    elif change == "closing-custody":
+        def revoke_custody():
+            channel.owner._lease.cancelled = True
+            return channel.training
+
+        channel.training_provider[0] = revoke_custody
+        diagnostic = "cancelled"
+    else:
+        channel.owner._lease.cancelled = True
+        channel.training_provider[0] = lambda: pytest.fail("lost custody reached the provider")
+        diagnostic = "cancelled"
+
+    before = channel.server.observation()["acknowledged_requests"]
+    frame = _reviewed_callback_frame(channel, "TRAIN_ADMISSION", {"expected_sha256": expected})
+    os.write(channel.peer.fileno(), module.canonical(frame) + b"\n")
+    with pytest.raises(error, match=diagnostic) as captured:
+        channel.server.poll()
+    if change == "provider-denial":
+        assert captured.value is denied
+    observed = channel.server.observation()
+    assert observed["acknowledged_requests"] == before and observed["closed"]
+    assert observed["operations"]["TRAIN_ADMISSION"] == 1 and not observed["finished"]
+    assert os.read(channel.peer.fileno(), 1024) == b""
 
 
 def test_reviewed_parent_callback_checks_all_operations_and_finish_without_releasing_owner(reviewed_callback_channel):

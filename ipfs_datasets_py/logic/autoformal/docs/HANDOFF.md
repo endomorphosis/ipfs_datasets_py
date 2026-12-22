@@ -1,5 +1,28 @@
 # Current handoff
 
+### LIR-20 and LIR-22 · Compare live TRAIN inputs at the parent
+
+The original parent still calls the TRAIN provider on each request. A bounded
+private snapshot is retained only after its canonical commitment matches the
+requested digest. An exact fresh match can reuse that commitment. Changes and
+inputs outside the retention budget use the original verifier. The parent still
+checks custody before servicing the operation and before acknowledging it.
+The channel drops the snapshot on close, and the original post-wait check
+still hashes the fresh TRAIN inputs independently.
+
+On the same signed fixture bytes, median warm private-socket round-trip time
+fell from 67.58 to 7.58 ms for complete V8 and from 68.15 to 7.62 ms for compact
+Qwen2. Each arm used seven rounds of eight measured exchanges and two
+separate instrumented exchanges. Both code versions called the live provider
+once per exchange. The fixture used synthetic owner observations. Production
+decoder latency and CUDA throughput remain outside this measurement.
+
+All 113 local checks passed. The baseline recomputed the typed commitment
+on a second fresh match. The current tests also exercise mutable inputs,
+same-length bytes, scalar types, changed review decisions, capacity fallback,
+and custody loss before an acknowledgment. Comparison digest
+`c83a2eafa89ac347056f844de19927060145ab946c75c2ef82541a1acc940271`.
+
 ### LIR-20 and LIR-22 · Replay authenticated aggregate TRAIN context
 
 The child decoder reuses its private decoded TRAIN inputs after the original

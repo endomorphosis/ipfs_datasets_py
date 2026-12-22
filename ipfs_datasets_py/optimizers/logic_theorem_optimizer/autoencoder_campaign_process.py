@@ -516,6 +516,8 @@ class _ReviewedParentCallbackServer:
         self._source_guard, self._asset_policy = source_guard, asset_policy_guard
         self._admission_provider = current_admission_provider
         self._training_admission_provider, self._context_policy = context_callbacks
+        self._retained_training_admission = None
+        self._training_retention_attempted = False
         self._protocol = protocol
         self._next_heartbeat = 0.0
         self._sequence = 0
@@ -691,6 +693,30 @@ class _ReviewedParentCallbackServer:
         remaining_ms = int((self._deadline - time.monotonic()) * 1000)
         poller.poll(max(0, min(10, remaining_ms)))
 
+    def _current_training_admission_digest(self, expected):
+        from . import autoencoder_inference as inference
+        from .legal_span_consumer_binding import reviewed_admission_inputs_sha256
+
+        current = self._training_admission_provider()
+        retained = self._retained_training_admission
+        if retained is not None:
+            digest, snapshot = retained
+            try:
+                if digest == expected and inference._same_source_bound_role_value(current, snapshot):
+                    return digest
+            except (ValueError, KeyError, RuntimeError):
+                pass
+        elif not self._training_retention_attempted:
+            self._training_retention_attempted = True
+            # Retain only a bounded private copy whose canonical digest
+            # matches this exchange. Every repeat still calls the provider.
+            selected = inference._retain_current_source_bound_roles(
+                {"training": current}, {"training": expected})
+            if selected is not None:
+                self._retained_training_admission = (expected, selected["training"])
+                return expected
+        return reviewed_admission_inputs_sha256(current)
+
     def poll(self):
         """Process one available frame; return False while idle or incomplete."""
         try:
@@ -743,10 +769,14 @@ class _ReviewedParentCallbackServer:
             elif operation == "CONTEXT":
                 _require(self._context_policy(payload) is None, "original TRAIN context policy must return None or raise")
             elif operation in ("ADMISSION", "TRAIN_ADMISSION"):
-                from .legal_span_consumer_binding import reviewed_admission_inputs_sha256
-                provider = self._training_admission_provider if operation == "TRAIN_ADMISSION" else self._admission_provider
-                admission_sha256 = reviewed_admission_inputs_sha256(provider())
-                _require(admission_sha256 == payload["expected_sha256"],
+                expected = payload["expected_sha256"]
+                if operation == "TRAIN_ADMISSION":
+                    admission_sha256 = self._current_training_admission_digest(expected)
+                else:
+                    from .legal_span_consumer_binding import reviewed_admission_inputs_sha256
+
+                    admission_sha256 = reviewed_admission_inputs_sha256(self._admission_provider())
+                _require(admission_sha256 == expected,
                          "parent current admission digest differs from child expectation" if operation == "ADMISSION"
                          else "parent current TRAIN admission digest differs from child expectation")
             reply = {"schema": self._protocol._REVIEWED_CALLBACK_REPLY,
@@ -765,6 +795,7 @@ class _ReviewedParentCallbackServer:
     def close(self):
         if not self._closed:
             self._closed = True
+            self._retained_training_admission = None
             try:
                 info = os.fstat(self._fd)
             except OSError:
