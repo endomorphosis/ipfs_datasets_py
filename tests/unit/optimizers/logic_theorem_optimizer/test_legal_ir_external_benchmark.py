@@ -1447,6 +1447,35 @@ def test_benchmark_jsonl_loader_reports_malformed_requirement_collection(tmp_pat
         load_external_expert_benchmark_packets(fixture)
 
 
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"], ids=["nel", "ls", "ps"])
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize("escape_source", [False, True], ids=["raw", "escaped"])
+def test_benchmark_jsonl_preserves_unicode_separators_in_source(tmp_path, separator, line_ending, escape_source):
+    import json
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_external_benchmark import (
+        EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY,
+    )
+
+    original, control = _packets()
+    selected = replace(original, source_text=original.source_text + separator + "The clerk may confer.")
+    packets = (selected, control)
+    encoded = line_ending.join(json.dumps(packet.to_dict(), ensure_ascii=escape_source) for packet in packets)
+    fixture = tmp_path / "benchmarks.jsonl"
+    fixture.write_bytes(encoded.encode("utf-8"))
+
+    loaded = load_external_expert_benchmark_packets(fixture)
+
+    assert [packet.to_dict() for packet in loaded] == [packet.to_dict() for packet in packets]
+    assert loaded[0].source_text.encode("utf-8") == selected.source_text.encode("utf-8")
+    assert external_benchmark_split_manifest(loaded).to_dict() == external_benchmark_split_manifest(packets).to_dict()
+    predictions = [{**_prediction(packet), "packet_digest": packet.digest} for packet in packets]
+    policy = EXTERNAL_BENCHMARK_PREDICTION_REVISION_POLICY
+    direct = evaluate_external_legal_expert_benchmark(packets, predictions, prediction_revision_policy=policy)
+    observed = evaluate_external_legal_expert_benchmark(loaded, predictions, prediction_revision_policy=policy)
+    assert direct.accepted and observed.to_dict() == direct.to_dict()
+
+
 @pytest.mark.parametrize("route", ["typed", "jsonl"])
 @pytest.mark.parametrize("shape", ["null", "empty-array", "reference-array", "encoded-reference", "boolean", "number"])
 def test_external_benchmark_refuses_malformed_reference_ir(tmp_path, route, shape):

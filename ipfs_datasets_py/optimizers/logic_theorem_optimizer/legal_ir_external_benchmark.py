@@ -734,7 +734,8 @@ def load_external_expert_benchmark_packets(
 
     packets: list[ExternalLegalExpertBenchmarkPacket] = []
     source = Path(path)
-    for line_number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), start=1):
+    # Text I/O normalizes file newlines. Unicode separators inside JSON strings are data.
+    for line_number, line in enumerate(source.read_text(encoding="utf-8").split("\n"), start=1):
         if not line.strip():
             continue
         try:

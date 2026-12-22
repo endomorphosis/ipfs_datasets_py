@@ -1,5 +1,26 @@
 # Current handoff
 
+## Keep Unicode line separators inside benchmark source text
+
+External benchmark JSONL now recognizes only file newlines between records.
+The Unicode NEL, line separator and paragraph separator characters remain
+part of a quoted source field. The six raw-Unicode cases previously failed,
+while the six escaped controls passed. All twelve now preserve exact source
+bytes, packet order, the protected split and revision-bound scores. Both LF
+and CRLF files are covered. The local benchmark and promotion suites passed
+812 cases, including both promotion CLIs, using software fixtures.
+
+## Fit the six complete fictional targets in the Qwen token budget
+
+The six checked occurrences archived at `98a67def79d4` were measured with
+the locally retained Qwen2.5-0.5B-Instruct tokenizer at `7ae557604adf`.
+The complete targets survived tokenization byte-for-byte. The longest used
+2,923 of 3,500 output tokens including BOS and EOS. The largest source-only
+ChatML request reserved 3,925 of 32,768 positions. The existing shared
+source-context codec used 1,010–1,464 target tokens and reconstructed the
+original typed targets byte-for-byte. This establishes capacity for this
+fictional corpus and codec. Model inference and quality measurements are pending.
+
 ### Verify held-out membership before promoting an external benchmark
 
 When the rollout gate validates a full split manifest, it checks the
