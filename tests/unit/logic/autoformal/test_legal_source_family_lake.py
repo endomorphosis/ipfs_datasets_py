@@ -4372,7 +4372,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 6063 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 6381 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4792,7 +4792,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 6063
+    assert len(verified) == len(set(verified)) >= 6381
     _exercise_until_emitter(executable, run)
 
 
@@ -6363,3 +6363,78 @@ def test_lean_logic_library_requires_signed_proofs_and_clean_cache_replay():
     assert "import IPFSLogic.Constitution.CaseReview" in tool.splitlines()
     assert "import IPFSLogic.GateCredit" in tool.splitlines()
     assert tool.count("def main ") == 1
+
+
+def test_lean_logic_library_uses_explicit_signed_slots_and_prices_complete_reports():
+    """Check that the library exports the coverage, signed projection and pricing interfaces."""
+    import re
+    import tomllib
+
+    root = Path(gate.__file__).parent / "lean"
+    data = gate.lean_logic_sources()
+    imports = data["IPFSLogic.lean"].splitlines()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 23, 0)
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    assert len(audit) == len(set(audit))
+    clients = {
+        "GatePenalty": {"addition", "branch_ok", "clean"},
+        "GateBallot": {"high", "wait_cut", "conflict_first", "admissible"},
+        "GateChampion": {"unbeaten", "optimum", "nobody"},
+        "GateDecision": {"picked", "too_big", "resolves"},
+        "GateDispatch": {"proper", "reuse", "paid", "consequences"},
+        "Constitution.CaseBallot": {"optimal", "checked", "settles", "needs_review"},
+        "GateMenu": {"complete", "generated"},
+        "GateExtent": {"bounded", "room", "fits"},
+        "GatePriority": {"exact_cost", "allows", "cheaper", "relative"},
+        "GateAdaptive": {"passes_iff", "optimal", "absent", "why_wait"},
+        "GateRepair": {"improvement", "genuine", "full_price", "attains_baseline"},
+        "ReportChain": {"affirmed", "denied", "positive_read", "negative_read"},
+        "ReportProjection": {"ordered", "relevant", "copied", "no_conflict"},
+        "ReportConcord": {"confirms", "contradicts", "consistency"},
+        "ReportDecision": {"alert", "pending", "exact_positive", "exact_negative"},
+        "ReportSize": {"required", "cutoff", "edited", "lost"},
+        "USCode.ClausePaths": {"waiting", "warning", "exception", "missed"},
+        "USCode.ClausePay": {"bilateral", "endorses", "rejects", "overproof", "repetition"},
+        "USCode.ClauseJudgment": {"guard", "ongoing", "temporal", "required_limit"},
+        "ReportTable": {"distinct", "single", "exact_table"},
+        "USCode.ClauseTotal": {"aligned_table", "unknown", "conflict", "support", "counter"},
+    }
+    inspected = set()
+    for suffix, expected in clients.items():
+        ns = f"IPFSLogic.{suffix}"
+        path = ns.replace(".", "/") + ".lean"
+        assert imports.count(f"import {ns}") == 1
+        src = data[path]
+        assert (root / path).read_bytes() == src.encode()
+        thms = set(re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE))
+        values = set(re.findall(r"^(?:def|abbrev|structure|inductive) ([\w.]+)", src, re.MULTILINE))
+        assert expected <= thms and not thms.intersection(values)
+        assert values or suffix == "ReportConcord"
+        inspected.update(f"{ns}.{name}" for name in thms | values)
+    assert len(inspected) >= 234 and inspected <= set(audit)
+
+    for name, cases in {
+        "ProofPolicy": {
+            "stale_miss", "blocked", "left_tie", "unvalued", "wrong_text", "forbidden_skip",
+        },
+        "EvidenceSelection": {
+            "no_skipping", "missing", "shifted", "changed_branch", "wrong_edition",
+            "forged", "conflict_erasure", "repeated_clause", "no_inverse", "counter_if_bound",
+        },
+    }.items():
+        source = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        declarations = re.findall(r"^theorem ([\w.]+)", source, re.MULTILINE)
+        queries = re.findall(r"^#print axioms ([\w.]+)$", source, re.MULTILINE)
+        assert cases <= set(declarations)
+        assert len(queries) == len(set(queries)) == len(declarations)
+        assert [key.rsplit(".", 1)[-1] for key in queries] == declarations
+
+    for tool, modules in {
+        "InspectGateBallot": ("Constitution.CaseBallot", "GateMenu"),
+        "InspectRequirements": ("USCode.ClauseJudgment",),
+        "InspectReportPolicy": ("GateMenu", "ReportTable", "ReportDecision", "GateRepair"),
+    }.items():
+        source = (root / "Tools" / (tool + ".lean")).read_text(encoding="utf-8")
+        assert all(f"import IPFSLogic.{module}" in source.splitlines() for module in modules)
+        assert source.count("def main ") == 1

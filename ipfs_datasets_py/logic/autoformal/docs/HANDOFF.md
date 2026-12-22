@@ -1,5 +1,11 @@
 # Current handoff
 
+### Keep required steps when shortening a proof
+
+[Check complete reports and length costs](guides/uscode_source_coordinates.md#check-complete-reports-and-length-costs) explains how to replay the evidence inventory, constitutional choices and proof curriculum. Separate a blocked reading from an unsupported one. Require the exact forward term and inverse text before awarding proof credit. Price the additional steps and check whether the candidate preserves all conditions, exceptions and restrictions.
+
+Retain the source interval and revision, reading, world, actor, time and ordered reports for each replay. The inventory covers all splits for structural accounting only. The training panel uses artificial reports. Its performance cannot establish legal accuracy. Report shortest-path selection and bilateral reconstruction separately.
+
 ## Keep Unicode line separators inside benchmark source text
 
 External benchmark JSONL now recognizes only file newlines between records.

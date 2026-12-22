@@ -1,5 +1,54 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check complete reports and length costs
+
+A length penalty can reward silence. Consider a conjunction with nine mandatory leaves. A positive proof needs nine reports and eight joins. The earlier policy pays 32, charges 17 for that proof and offers 16 for waiting. The shorter action wins even if the reader supplies every required report.
+
+IPFSLogic 0.23 separates the cost of the required tree from the cost of taking extra steps. `GateExtent` bounds valid paths. `GatePriority` adds the excess of the full path over 15 to the positive credit, the fault penalties and the conflict score. In the example a correct proof now scores 17. A missing condition earns no positive proof. A conflicting report blocks selection even if it sits in an unused arm. `GateAdaptive` and `GateRepair` prove the selection and minimum length properties for this grammar. A cache hit still requires replay.
+
+### Which reports are needed
+
+`USCode.ClausePaths` retains the reading and its ordered requirements. `ReportProjection` checks the signed reports in context. Failure to find an exception in the supplied reports cannot satisfy a request to rule it out. Limits on what the rule permits or requires remain separate. `USCode.ClauseTotal` connects the evidence table to support, refutation, uncertainty or contradiction. `USCode.ClausePay` requires both directions of the reference and prices excess proof steps and repeated clauses. `USCode.ClauseJudgment` relates a selected reading to the logic interpretations under explicit premises. Lean verifies consequences of those premises. Whether a reading and its facts are correct remains open.
+
+The [inventory](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/c4839bcd26890e6a64814e30e6504261a22156bd/experiments/20261222-ipfs-uscode-evidence-requirements-v1) covers 541,565 positions from 62,931 physical source occurrences in [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9). There are 98,695 positions without a template, 114,814 without a recognized modal cue and 328,056 with proposed modal readings. The latter yield 1,538,312 alternatives. Among them, 26,469 at 1,690 positions would exceed the old budget for a positive path. These are proposed evidence requirements. The full inventory crosses data partitions, so keep it separate from model fitting. Preserve cue comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+
+Run from its own checkout.
+
+```sh
+printf '%s  %s\n' 3beb27a500fa56b51c05bdb7addb4475bb57afe03a3707d7a719e4cacd7e83c9 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt 20148a92dcce84fddac6baf4f288df598842489e5cb0e3ea497b7dcd297e8479
+```
+
+### Reproduce the comparison
+
+The [constitutional comparison](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/1f1df483bc26fc0662a370f62f1572398ca09474/experiments/20261222-ipfs-uscode-constitutional-weight-readout-v1) checks the earlier fixed policy on 10,948 artificial assignments to 410 proposed readings. It reuses 139 paragraphs. Its 197,064 choices include repeated evaluations of the same cases. The supplied trees remove the need to infer a reading from the text.
+
+Run from its own checkout.
+
+```sh
+printf '%s  %s\n' 6d32b61d4b7e04e8d1fb2e549de591de0612ae1130d990ee4e2d371318388d23 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt c48c106b2c48e7cf7b4831220fea1a583e752b03663d2e722f9f1772ebbc292f
+```
+
+The [new price tables](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/6e2cd389bf2ca06c4b7e8b0c5dd9dd4a67f8b352/experiments/20261222-ipfs-uscode-logic-report-prices-v1) use generated signed observations on 1,744 short examples and 1,536 longer examples. There are 776 decisive long cases. The original fixed policy refused 79 of them. The length adjustment retained a shortest path on all 776.
+
+Run from its own checkout.
+
+```sh
+printf '%s  %s\n' f3abaaca401213ecfdc3cf33c3fc553754caa3c5bb4be171991f6d32a0eb016d verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt d5b54d3a0d56ace1e8c685caf170a246ec31389ac187bc1dde4561ce6e180310
+```
+
+The [GB10 checkpoints](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/df2c7a419b10a33f2da69e1e4ed79df26b70823b/experiments/20261222-ipfs-uscode-logic-proof-width-gb10-v1) transfer 438 parameters from each earlier proof policy. After cost-aware training, the three seeds picked shortest paths on 776, 776 and 726 decisive long cases. Their supervised counterparts reached 773, 771 and 752. All started at 551 out of 551 shortest on the short training panel. Keep the separately edited copies distinct from this learning result. The optional numeric check needs NumPy and compares the recorded decisions against an independent calculation.
+
+Run from its own checkout.
+
+```sh
+printf '%s  %s\n' 278d470186a529a905ec3b457331878d1295456c38d6b6f3cfd8bb639018ead8 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt 342053709aba4c6a8b132c13c9cdd8f198c20d82b08717aec78373d205d061bd
+python3 -B verify.py.txt 342053709aba4c6a8b132c13c9cdd8f198c20d82b08717aec78373d205d061bd --numeric
+```
+
 ## Replay signed evidence and short proofs
 
 Suppose a candidate rule says an agent must register an event if it occurs, unless notice has already been given. The report that an event occurred supplies only part of the evidence. Silence about notice leaves an exception unresolved. A negative report about notice is a separate claim. A report from a different edition or a different agent cannot supply it.

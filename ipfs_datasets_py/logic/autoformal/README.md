@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check complete reports and length costs](docs/guides/uscode_source_coordinates.md#check-complete-reports-and-length-costs). IPFSLogic 0.23 checks signed evidence, abstention and proof length. The companion inventory measures how often a fixed cutoff would hide a longer statutory reading.
+
 [Replay signed evidence and short proofs](docs/guides/uscode_source_coordinates.md#replay-signed-evidence-and-short-proofs). IPFSLogic 0.22 checks proof paths against the supplied facts. The local training exercise compares checkpoint choices with independently replayed paths.
 
 [Trace a condition across interrupted text](docs/guides/uscode_source_coordinates.md#trace-a-condition-across-interrupted-text). IPFSLogic 0.21 records possible attachments across intervening references and checks a reversible word edit against the existing GPU files. Both readers run offline.
