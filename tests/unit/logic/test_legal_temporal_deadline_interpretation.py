@@ -697,8 +697,8 @@ def _pair_scope(text, pair_literal, pair_bounds, *, drop_condition=False):
     return {**result, "content_sha256": scope._digest(result)}
 
 
-def _pair_inputs(*, drop_condition=False, source_text=_PAIR_TEXT):
-    receipt, document = _pair_receipt(source_text)
+def _pair_inputs(*, drop_condition=False, source_text=_PAIR_TEXT, source_receipt=None):
+    receipt, document = _pair_receipt(source_text) if source_receipt is None else source_receipt
     raw_pair, = [row for row in receipt["occurrences"] if any(
         "alternatives" in observed["parser_fields"] for observed in row["parser_observations"])]
     parsed = raw_pair["parser_observations"][0]["parser_fields"]

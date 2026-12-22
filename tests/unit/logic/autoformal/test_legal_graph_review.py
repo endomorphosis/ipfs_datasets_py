@@ -129,6 +129,225 @@ def test_external_policy_wire_shape_only_satisfies_review_prerequisites_and_stil
     assert result["human_identity_verified"] is False and result["human_independence_verified"] is False
 
 
+def _paired_graph_inputs(occurrence_index=0):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+    from tests.unit.logic.test_legal_temporal_deadline_interpretation import (
+        _PAIR_TEXT, _PAIR_TOOLCHAIN, _pair_inputs, _prepare_pair,
+    )
+    raw = ('<h3 class="section-head">§1. Fictional paired calendar</h3>'
+           f'<p class="statutory-body">(a) É. {_PAIR_TEXT}</p>'
+           f'<p class="statutory-body">(b) É. {_PAIR_TEXT}</p>').encode()
+    document = contexts.extract_document(raw,
+        url="https://www.govinfo.gov/content/pkg/USCODE-2024-title10/html/USCODE-2024-title10-sec1.htm",
+        edition=2024, legal_id="usc:us:10:1")
+    selector = contexts.exact_view_occurrences(document, raw, text=_PAIR_TEXT)[occurrence_index]
+    receipt = deadline.until.provenance.build_occurrence_receipt(_PAIR_TEXT,
+        source_id="fixture:deadline-clause", document_id=document["document_id"], document_text=document["document_text"],
+        clause_start=selector["char_start"], clause_end=selector["char_end"])
+    body, _, _, records = _pair_inputs(source_receipt=(receipt, document["document_text"]))
+    calendar = _prepare_pair(body, receipt, document["document_text"], records)
+    scope = graphs.bind_scope(jurisdiction="US", instrument="fictional-calendar", edition=2024,
+        applicability="fixture-only", definition_scope="fictional-section")
+    inputs = {"expected_declaration_sha256": deadline.digest(body),
+        "expected_occurrence_receipt_sha256": receipt["receipt_sha256"], "document": document, "raw_html": raw,
+        "document_revision": "fictional-calendar-edition", "scope": scope, "event_records": records,
+        "toolchain": _PAIR_TOOLCHAIN}
+    return calendar, receipt, inputs, selector
+
+
+def _paired_signed_case(case, *, temporal_citation="exact", additional_dependencies=None):
+    from ipfs_datasets_py.logic.autoformal import legal_source_graph_proposals as proposals
+
+    calendar, receipt, inputs, _ = _paired_graph_inputs()
+    if additional_dependencies is not None:
+        inputs["additional_dependencies"] = additional_dependencies
+    prepared = proposals.prepare_paired_deadline_graph(calendar, receipt, **inputs)
+    subject = prepared["subject"]
+    packet = prepared["context_packet"]
+    scope_id = subject["scope_id"]
+    case["registry"]["mode"] = case["policy"]["mode"] = "external_pinned_trust"
+    for key in case["registry"]["keys"]:
+        key["scope_ids"] = [scope_id]
+    temporal = next(row["slot_id"] for row in packet["dependency_slots"] if row["kind"] == "temporal_origin")
+    primary = {"artifact_id": prepared["calendar_evidence_id"],
+               "sha256": review.digest(prepared["evidence_documents"][prepared["calendar_evidence_id"]])}
+    for claim in case["reviews"]:
+        claim["subject"] = deepcopy(subject)
+        claim["interpretation"].update(reviewed_graph_sha256=subject["graph_sha256"],
+                                       reviewed_ast_sha256=subject["ast_sha256"])
+        for slot, obligation in zip(subject["context_slot_ids"], claim["context_closure"]["obligations"], strict=True):
+            obligation["slot_id"] = slot
+            if slot == temporal:
+                if temporal_citation != "not_applicable":
+                    obligation["disposition"] = "resolved_by_evidence"
+                if temporal_citation != "other_body":
+                    obligation["evidence_refs"] = [primary]
+    refresh(case)
+    case.update(subject=subject, manifest=prepared["dependency_manifest"])
+    case["observed_artifacts"] = {row["artifact_id"]: row["artifact_sha256"] for row in subject["dependency_artifacts"]}
+    case["evidence"].update({key: review.wire(value) for key, value in prepared["evidence_documents"].items()})
+    case["observed_pins"] = {kind: {} for kind in dependencies.PIN_KINDS}
+    return prepared, calendar, receipt, inputs
+
+
+def _assess_paired(case, bundle, *, current_registry=None):
+    from ipfs_datasets_py.logic.autoformal import legal_source_graph_proposals as proposals
+
+    prepared, calendar, receipt, inputs = bundle
+    registry = current_registry if current_registry is not None else deepcopy(case["registry"])
+    policy = {**case["policy"], "registry_sha256": review.digest(registry)}
+    current = {"registry": registry, "policy": policy,
+               "expected_registry_sha256": review.digest(registry), "expected_policy_sha256": review.digest(policy)}
+    _, options = arguments(case)
+    options.pop("expected_manifest_sha256")
+    return proposals.assess_paired_deadline_graph_reviews(prepared, calendar, receipt, case["registry"], case["policy"],
+        case["reviews"], preparation_inputs=inputs, current_trust=current, **options)
+
+
+def test_paired_deadline_graph_uses_original_spans_and_actual_temporal_review(case):
+    bundle = _paired_signed_case(case)
+    prepared, calendar, _, _ = bundle
+    assert prepared["graph"]["profile"] == "normative_scope_v1"
+    assert graphs.graph_to_ast(prepared["graph"]) == calendar["declaration"]["scope_declaration"]
+    body = prepared["evidence_documents"][prepared["calendar_evidence_id"]]
+    assert body["file_sha256"] == calendar["calendar_manifest"]["file_sha256"]
+    assert [record["event_record"]["date"] for record in body["pairs"][0]["event_bindings"]] == [
+        "2024-05-24", "2024-05-28"]
+    checked = _assess_paired(case, bundle)
+    assert checked["paired_review_prerequisites_satisfied_under_selected_trust"] is True
+    assert checked["assessment"]["authenticated_evidence_count"] == 2
+    assert all(value is False for value in checked["authority"].values())
+
+
+@pytest.mark.parametrize("temporal_citation", ["other_body", "not_applicable"])
+def test_paired_deadline_graph_requires_the_signed_temporal_citation(case, temporal_citation):
+    bundle = _paired_signed_case(case, temporal_citation=temporal_citation)
+    checked = _assess_paired(case, bundle)
+    assert checked["assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert checked["paired_review_prerequisites_satisfied_under_selected_trust"] is False
+    assert "paired_temporal_origin_review_evidence_missing" in checked["blockers"]
+
+
+@pytest.mark.parametrize("change", ["event_drift", "calendar_drift", "missing_event_body", "revocation", "saved_graph"])
+def test_paired_deadline_graph_refuses_stale_evidence_and_later_revocation(case, change):
+    bundle = _paired_signed_case(case)
+    prepared = bundle[0]
+    event = next(key for key in prepared["evidence_documents"] if key.startswith("legal-civil-event-date-record:"))
+    if change == "saved_graph":
+        prepared["graph"]["dependency_refs"].clear()
+        with pytest.raises(ValueError, match="differs from exact replay"):
+            _assess_paired(case, bundle)
+        return
+    registry = None
+    if change in ("event_drift", "calendar_drift"):
+        affected = event if change == "event_drift" else next(
+            key for key in prepared["evidence_documents"] if key.startswith("legal-civil-workday-calendar:"))
+        case["observed_artifacts"][affected] = "0" * 64
+        invalidation = dependencies.invalidate_dependencies(prepared["dependency_manifest"],
+            expected_manifest_sha256=case["manifest"]["manifest_sha256"],
+            observed_artifact_sha256s=case["observed_artifacts"], observed_pins=case["observed_pins"])
+        assert {affected, prepared["calendar_evidence_id"], prepared["graph"]["graph_id"]} <= set(
+            invalidation["stale_artifact_ids"])
+        reason = "required_dependency_closure_not_current"
+    elif change == "missing_event_body":
+        del case["evidence"][event]
+        reason = "paired_temporal_evidence_body_missing_or_changed"
+    else:
+        registry = deepcopy(case["registry"])
+        registry["revocation_generation"] += 1
+        registry["keys"][0]["revoked_at_utc"] = NOW
+        reason = "current_trust_key_revoked"
+    checked = _assess_paired(case, bundle, current_registry=registry)
+    assert checked["paired_review_prerequisites_satisfied_under_selected_trust"] is False
+    assert reason in checked["blockers"]
+    if change in ("missing_event_body", "revocation"):
+        assert checked["assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+
+
+def test_paired_deadline_graph_includes_declared_definition_dependencies(case):
+    evidence = b"Fictional defined term."
+    bound = artifact("fixture:calendar-definition", hashlib.sha256(evidence).hexdigest())
+    extra = {"references": [{"artifact_id": bound["artifact_id"], "artifact_sha256": bound["artifact_sha256"],
+                             "role": "governing_definition"}],
+             "artifacts": [bound], "edges": []}
+    bundle = _paired_signed_case(case, additional_dependencies=extra)
+    assert bound["artifact_id"] in bundle[0]["subject"]["required_dependency_ids"]
+    case["evidence"][bound["artifact_id"]] = evidence
+    for claim in case["reviews"]:
+        slot = next(row for row in claim["context_closure"]["obligations"]
+                    if row["slot_id"] == bundle[0]["temporal_slot_id"])
+        slot["evidence_refs"].append({"artifact_id": bound["artifact_id"], "sha256": bound["artifact_sha256"]})
+    refresh(case)
+    assert _assess_paired(case, bundle)["paired_review_prerequisites_satisfied_under_selected_trust"] is True
+    case["observed_artifacts"][bound["artifact_id"]] = None
+    checked = _assess_paired(case, bundle)
+    assert checked["paired_review_prerequisites_satisfied_under_selected_trust"] is False
+    assert "required_dependency_closure_not_current" in checked["blockers"]
+
+
+def test_paired_deadline_graph_cannot_reuse_review_at_a_second_identical_clause(case):
+    from ipfs_datasets_py.logic.autoformal import legal_source_graph_proposals as proposals
+
+    first, _, _, _ = _paired_signed_case(case)
+    calendar, receipt, inputs, selector = _paired_graph_inputs(occurrence_index=1)
+    second = proposals.prepare_paired_deadline_graph(calendar, receipt, **inputs)
+    assert second["graph"]["source"]["selector"] == selector
+    assert first["subject"]["source_text_sha256"] == second["subject"]["source_text_sha256"]
+    assert first["subject"]["source_occurrence_id"] != second["subject"]["source_occurrence_id"]
+    case.update(subject=second["subject"], manifest=second["dependency_manifest"])
+    case["observed_artifacts"] = {row["artifact_id"]: row["artifact_sha256"]
+                                  for row in second["subject"]["dependency_artifacts"]}
+    case["evidence"].update({key: review.wire(value) for key, value in second["evidence_documents"].items()})
+    checked = _assess_paired(case, (second, calendar, receipt, inputs))
+    assert checked["paired_review_prerequisites_satisfied_under_selected_trust"] is False
+    assert all("signed_subject_differs" in row["blockers"] for row in checked["assessment"]["reviews"])
+
+
+def test_paired_deadline_graph_binds_the_selected_occurrence_receipt_even_with_identical_lean():
+    from ipfs_datasets_py.logic.autoformal import legal_source_graph_proposals as proposals
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_deadline_interpretation as deadline
+
+    calendar, receipt, inputs, selector = _paired_graph_inputs()
+    first = proposals.prepare_paired_deadline_graph(calendar, receipt, **inputs)
+    rows = [{"rule": None, "status": "fictional-retained-diagnostic"}]
+    binding = receipt["source_binding"]
+    document_text = inputs["document"]["document_text"]
+    replacement = deadline.until.provenance.build_occurrence_receipt(selector["text"],
+        source_id=binding["source_id"], document_id=binding["document_id"], document_text=document_text,
+        clause_start=selector["char_start"], clause_end=selector["char_end"], rule_rows=rows)
+    assert replacement["receipt_sha256"] != receipt["receipt_sha256"]
+    declaration = deepcopy(calendar["declaration"])
+    declaration["occurrence_receipt_sha256"] = replacement["receipt_sha256"]
+    inputs.update(expected_occurrence_receipt_sha256=replacement["receipt_sha256"],
+                  expected_declaration_sha256=deadline.digest(declaration), rule_rows=rows)
+    regenerated = deadline.prepare_paired_civil_deadline_calendar(replacement, declaration,
+        expected_occurrence_receipt_sha256=inputs["expected_occurrence_receipt_sha256"],
+        expected_declaration_sha256=inputs["expected_declaration_sha256"], source_text=selector["text"],
+        document_text=document_text, event_records=inputs["event_records"], toolchain=inputs["toolchain"], rule_rows=rows)
+    second = proposals.prepare_paired_deadline_graph(regenerated, replacement, **inputs)
+    evidence = lambda value: value["evidence_documents"][value["calendar_evidence_id"]]
+    assert evidence(first)["file_sha256"] == evidence(second)["file_sha256"]
+    assert first["subject"]["ast_sha256"] == second["subject"]["ast_sha256"]
+    assert first["subject_sha256"] != second["subject_sha256"]
+
+
+def test_paired_deadline_graph_requires_current_supplementary_temporal_evidence(case):
+    bundle = _paired_signed_case(case)
+    prepared = bundle[0]
+    content = b"Fictional supplemental temporal interpretation."
+    identity = "fixture:other-temporal-source"
+    case["evidence"][identity] = content
+    for claim in case["reviews"]:
+        slot = next(row for row in claim["context_closure"]["obligations"]
+                    if row["slot_id"] == prepared["temporal_slot_id"])
+        slot["evidence_refs"].append({"artifact_id": identity, "sha256": hashlib.sha256(content).hexdigest()})
+    refresh(case)
+    checked = _assess_paired(case, bundle)
+    assert checked["assessment"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert checked["paired_review_prerequisites_satisfied_under_selected_trust"] is False
+    assert "paired_temporal_origin_review_evidence_missing" in checked["blockers"]
+
+
 @pytest.mark.parametrize("field", ["graph_sha256", "ast_sha256", "source_binding_sha256", "source_occurrence_id",
     "document_revision", "scope_id", "context_packet_sha256", "dependency_manifest_sha256"])
 def test_resigned_wrong_subject_cannot_retarget_selected_graph_context_or_revision(case, field):

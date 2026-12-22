@@ -1,5 +1,27 @@
 # Current handoff
 
+## Review the exact source and calendar evidence for paired deadlines
+
+The source graph proposer can replay a paired civil deadline preparation
+against its original codified source occurrence. It uses the existing
+normative-scope graph profile, preserving source anchors, declared qualifiers,
+and the independent context obligations. The graph review subject binds the
+selected occurrence receipt, declaration, event-date records, workday calendar,
+and emitted calendar file hashes. A changed date record or calendar triggers
+reverse invalidation of the preparation and graph.
+
+Legal and formal review claims use the existing graph review contract.
+Authenticated supporting claims must resolve the temporal-origin obligation
+by citing the exact paired evidence. Supplemental citations must also be
+reachable in the current dependency manifest. The assessment replays the
+independently pinned current trust selection and records revocation blockers.
+
+Local tests use fictional legal and formal reviewers. They test repeated
+identical clauses, a reselected occurrence receipt with identical Lean,
+stale event and calendar records, supplemental evidence, and revocation.
+The reported review prerequisites remain distinct from verified statutory
+meaning, kernel admission, corpus release, and training.
+
 ### Keep explicit actor populations out of the flat rule profile
 
 The canonical compiler and source-withheld inverse withhold “both officers”, “a pair of officers”, “a total of three officers”, “each of the three officers”, and “only the two officers”. The flat actor atom has no cardinality or distributive scope field. Explicit partial compilation keeps neighboring independent rules and records the unsupported source span. Coordinated actors keep the coordination diagnostic, and quoted titles remain literal. Twelve fictional compiler and inverse controls exposed the gap. All 1,956 local compiler, inverse and reconstruction cases pass with the corrected precedence.

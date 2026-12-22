@@ -22,6 +22,9 @@ from . import legal_span_section_bridge as bridge_owner
 from . import legal_statutory_context as contexts
 
 SCHEMA = "legal-source-primary-graph-proposals/v1"
+PAIRED_GRAPH_SCHEMA = "legal-source-paired-deadline-graph/v1"
+PAIRED_EVIDENCE_SCHEMA = "legal-source-paired-deadline-evidence/v1"
+PAIRED_REVIEW_SCHEMA = "legal-source-paired-deadline-review-assessment/v1"
 MAX_ROWS = 128
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
 INPUT_FIELDS = {"record_sha256", "semantic_declarations", "expected_scope_id", "expected_graph_sha256",
@@ -236,5 +239,157 @@ def validate_source_graph_proposals(report, bridge, rows, **trusted_inputs):
     return expected
 
 
+def _paired_review_dependencies(paired):
+    """Name review evidence by canonical bytes, independent of producer paths."""
+    documents, references = {}, {}
+
+    def add(kind, document):
+        digest = review.digest(document)
+        identity = kind + ":sha256:" + digest
+        documents[identity] = document
+        references[identity] = {"artifact_id": identity, "artifact_sha256": digest, "role": kind}
+        return identity
+
+    declaration = paired["declaration"]
+    manifest = paired["calendar_manifest"]
+    primary = add("legal-paired-deadline-evidence", {"schema": PAIRED_EVIDENCE_SCHEMA,
+        "source_binding": paired["source_binding"], "scope_sha256": review.digest(declaration["scope_declaration"]),
+        "declaration_sha256": paired["declaration_sha256"],
+        "occurrence_receipt_sha256": declaration["occurrence_receipt_sha256"],
+        "calendar_input": declaration["calendar_input"], "pairs": paired["pairs"],
+        "toolchain": manifest["toolchain"], "file_sha256": manifest["file_sha256"]})
+    for pair in paired["pairs"]:
+        for event in pair["event_bindings"]:
+            add("legal-civil-event-date-record", event["event_record"])
+    for candidate in manifest["candidates"]:
+        for temporal in candidate["lowering"]["calendar_interpretations"]:
+            schedule = temporal.get("workday_calendar")
+            if schedule is not None:
+                add("legal-civil-workday-calendar", schedule)
+    return primary, documents, list(references.values())
+
+
+def prepare_paired_deadline_graph(calendar_preparation, occurrence_receipt, *, expected_declaration_sha256,
+        expected_occurrence_receipt_sha256, document, raw_html, document_revision, scope, event_records,
+        toolchain, context_dependency_requests=None, additional_dependencies=None, rule_rows=()):
+    """Replay the paired calendar preparation and build the existing review subject."""
+    from . import legal_temporal_deadline_interpretation as deadline
+
+    _need(type(raw_html) is bytes and len(raw_html) <= review.MAX_BYTES, "bounded exact raw HTML required")
+    _need(type(document) is dict, "exact source document required")
+    document, scope = json.loads(contexts._context_wire(document)), json.loads(review.wire(scope))
+    occurrence_receipt = json.loads(review.wire(occurrence_receipt))
+    binding = occurrence_receipt.get("source_binding") if type(occurrence_receipt) is dict else None
+    _need(type(binding) is dict and binding.get("document_id") == document.get("document_id")
+          and binding.get("document_text_sha256") == document.get("document_text_sha256"),
+          "paired deadline document identity differs")
+    requests = json.loads(review.wire(context_dependency_requests))
+    packet = contexts.build_context_packet(document, raw_html, char_start=binding.get("clause_start_in_document"),
+        char_end=binding.get("clause_end_in_document"), dependency_requests=requests)
+    selector = packet["selection"]
+    _need(selector["text_sha256"] == binding.get("source_text_sha256"),
+          "paired deadline clause differs from the exact document selector")
+    paired = deadline.validate_paired_civil_deadline_calendar(calendar_preparation, occurrence_receipt,
+        expected_declaration_sha256=expected_declaration_sha256,
+        expected_occurrence_receipt_sha256=expected_occurrence_receipt_sha256,
+        source_text=selector["text"], document_text=document["document_text"], event_records=event_records,
+        toolchain=toolchain, rule_rows=rule_rows)
+    source = graphs.bind_source_occurrence(document, raw_html, selector=selector, document_revision=document_revision)
+    _need(document["paragraphs"][source["paragraph_index"]]["kind"] == "codified_body",
+          "paired deadline review requires a codified body occurrence")
+
+    primary, evidence, refs = _paired_review_dependencies(paired)
+    refs.extend([{"artifact_id": document["document_id"], "artifact_sha256": document["html_sha256"],
+                  "role": "source_html"},
+                 {"artifact_id": packet["packet_id"], "artifact_sha256": review.digest(packet),
+                  "role": "declared_context_packet"}])
+    additional = {"references": [], "artifacts": [], "edges": []} if additional_dependencies is None else json.loads(
+        review.wire(additional_dependencies))
+    review._closed(additional, {"references", "artifacts", "edges"}, "additional paired graph dependencies")
+    _need(all(type(additional[key]) is list for key in additional), "ordered additional dependency lists required")
+    scope_declaration = paired["declaration"]["scope_declaration"]
+    graph = graphs.build_graph(scope_declaration, profile="normative_scope_v1", source=source, scope=scope,
+                               scope_request=scope_declaration["input"], dependency_refs=refs + additional["references"])
+    graph_id, graph_pin = graph["graph_id"], review.digest(graph)
+    rows = [{"artifact_id": graph_id, "artifact_sha256": graph_pin},
+            *[{key: row[key] for key in ("artifact_id", "artifact_sha256")} for row in refs]]
+    artifacts = [{**row, "dependency_pins": {kind: [] for kind in dependencies.PIN_KINDS}}
+                 for row in rows] + additional["artifacts"]
+    edges = [{"dependent_id": graph_id, "dependency_id": ref["artifact_id"]} for ref in graph["dependency_refs"]]
+    # A reusable calendar preparation is itself stale if an arm record,
+    # workday schedule, or the original physical source changes.
+    edges.extend({"dependent_id": primary, "dependency_id": key}
+                 for key in (*evidence, document["document_id"]) if key != primary)
+    manifest = dependencies.build_dependency_manifest(artifacts, edges + additional["edges"],
+        expected_artifact_ids=[row["artifact_id"] for row in artifacts])
+    required, _ = review._closure(manifest, graph_id, graph_pin)
+    _need(not manifest["cycles"] and not manifest["missing_dependencies"]
+          and set(required) == set(manifest["expected_artifact_ids"]),
+          "paired graph has a missing, cyclic or unreachable dependency")
+    subject = review.build_review_subject(graph, packet, manifest,
+        expected_graph_sha256=graph_pin, expected_context_sha256=review.digest(packet),
+        expected_manifest_sha256=manifest["manifest_sha256"], document=document, raw_html=raw_html,
+        required_dependency_ids=required, context_dependency_requests=requests)
+    temporal = next(row["slot_id"] for row in packet["dependency_slots"] if row["kind"] == "temporal_origin")
+    return {"schema": PAIRED_GRAPH_SCHEMA, "graph": graph, "dependency_manifest": manifest,
+            "context_packet": packet, "subject": subject, "subject_sha256": review.digest(subject),
+            "temporal_slot_id": temporal, "calendar_evidence_id": primary, "evidence_documents": evidence,
+            "status": "review_request_prepared", "authority": dict(AUTHORITY)}
+
+
+def assess_paired_deadline_graph_reviews(prepared, calendar_preparation, occurrence_receipt,
+        registry, policy, reviews, *, preparation_inputs, expected_subject_sha256,
+        expected_registry_sha256, expected_policy_sha256, expected_reviews_sha256,
+        at_time_utc, observed_artifact_sha256s, observed_pins, evidence_artifacts, current_trust):
+    """Replay review and revocation, with a required citation to the paired evidence."""
+    prepared_bytes = review.wire(prepared)
+    signed = json.loads(review.wire({"registry": registry, "policy": policy, "reviews": reviews,
+        "current_trust": current_trust, "observed_artifact_sha256s": observed_artifact_sha256s,
+        "observed_pins": observed_pins}))
+    _need(type(evidence_artifacts) is dict and len(evidence_artifacts) <= review.MAX_EVIDENCE,
+          "bounded independent paired evidence bodies required")
+    artifacts = evidence_artifacts.copy()
+    expected = prepare_paired_deadline_graph(calendar_preparation, occurrence_receipt, **preparation_inputs)
+    _need(review.wire(expected) == prepared_bytes, "paired deadline graph preparation differs from exact replay")
+    claims = signed["reviews"]
+    assessment = review.assess_graph_reviews(expected["subject"], signed["registry"], signed["policy"], claims,
+        expected["dependency_manifest"], expected_subject_sha256=expected_subject_sha256,
+        expected_registry_sha256=expected_registry_sha256, expected_policy_sha256=expected_policy_sha256,
+        expected_reviews_sha256=expected_reviews_sha256,
+        expected_manifest_sha256=expected["subject"]["dependency_manifest_sha256"], at_time_utc=at_time_utc,
+        observed_artifact_sha256s=signed["observed_artifact_sha256s"], observed_pins=signed["observed_pins"],
+        evidence_artifacts=artifacts)
+    current = review._current_trust_veto(signed["registry"], signed["policy"], expected_registry_sha256,
+        claims, signed["current_trust"], evaluation_text=at_time_utc, action=review.ACTION, audience=review.AUDIENCE)
+
+    primary = expected["calendar_evidence_id"]
+    citation = {"artifact_id": primary, "sha256": review.digest(expected["evidence_documents"][primary])}
+    reachable = {row["artifact_id"]: row["artifact_sha256"] for row in expected["subject"]["dependency_artifacts"]}
+    temporal_support = []
+    for claim, row in zip(claims, assessment["reviews"], strict=True):
+        if row["status"] != "authenticated" or row["declared_decision"] != "support" or row["declared_ambiguity"]:
+            continue
+        _need(row["review_id"] == claim["review_id"] and row["review_sha256"] == review.digest(claim),
+              "paired deadline review association differs from replay")
+        obligations = [obligation for obligation in claim["context_closure"]["obligations"]
+                       if obligation["slot_id"] == expected["temporal_slot_id"]]
+        temporal_support.append(len(obligations) == 1
+            and obligations[0]["disposition"] == "resolved_by_evidence"
+            and citation in obligations[0]["evidence_refs"]
+            and all(reachable.get(ref["artifact_id"]) == ref["sha256"] for ref in obligations[0]["evidence_refs"]))
+    blockers = set(current["blockers"])
+    if not temporal_support or not all(temporal_support):
+        blockers.add("paired_temporal_origin_review_evidence_missing")
+    if any(artifacts.get(key) != review.wire(value) for key, value in expected["evidence_documents"].items()):
+        blockers.add("paired_temporal_evidence_body_missing_or_changed")
+    satisfied = assessment["review_prerequisites_satisfied_under_selected_trust"] and not blockers
+    result = {"schema": PAIRED_REVIEW_SCHEMA, "subject_sha256": expected_subject_sha256,
+        "assessment": assessment, "current_trust": current,
+        "paired_review_prerequisites_satisfied_under_selected_trust": satisfied,
+        "blockers": sorted(blockers | set(assessment["blockers"])), "authority": dict(AUTHORITY)}
+    return {**result, "assessment_sha256": review.digest(result)}
+
+
 __all__ = ["SourceGraphProposalError", "proposal_inputs_sha256", "required_primary_artifacts",
-           "prepare_source_graph_proposals", "validate_source_graph_proposals"]
+           "prepare_source_graph_proposals", "validate_source_graph_proposals",
+           "prepare_paired_deadline_graph", "assess_paired_deadline_graph_reviews"]
