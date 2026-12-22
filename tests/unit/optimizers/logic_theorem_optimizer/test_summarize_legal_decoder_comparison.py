@@ -128,6 +128,10 @@ def saved_comparison(tmp_path, request):
     frozen = _write(run / "frozen-heads.json", heads)
     entries.extend([{"name": "existing_source", "kind": "source"},
                     {"name": "existing_latent", "kind": "latent"}])
+    source_ids = {row["source_sha256"]: row["id"]
+                  for split in ("challenge", "heldout", "regression", "tuning", "oov")
+                  for row in splits[split]}
+
     def generation(rows, checkpoint_pin, control, *, arm=None, vectors=None):
         latent_baseline = checkpoint_pin == model_pins["existing_latent"]
         schema = ("hybrid-legal-formula-inference/v1" if arm is not None else
@@ -140,7 +144,8 @@ def saved_comparison(tmp_path, request):
                  "decoded_count": decoded, "status": disposition}
         checkpoint_codec = latent_codec if latent_baseline else codec
         if latent_baseline:
-            rows = [{**row, "projection_id": modal_latent_formula.PROJECTION_ID} for row in rows]
+            rows = [{**row, "id": source_ids[row["source_sha256"]],
+                     "projection_id": modal_latent_formula.PROJECTION_ID} for row in rows]
         rows = [{**row, "generated_token_ids": legal_formula_codec.encode_target(
             checkpoint_codec, row["canonical_ir"])} if row["status"] == "decoded" else row for row in rows]
         if arm is not None:
@@ -586,8 +591,8 @@ def test_comparison_requires_the_latent_baseline_projection(saved_comparison, pa
     ("heldout", "heldout", 1),
     ("dataset-transfer", "oov", 0),
 ])
-@pytest.mark.parametrize("matching_id", [True, False], ids=["matches", "different-row"])
-def test_saved_latent_prediction_join_checks_declared_id(saved_comparison, panel, split, row_index, matching_id):
+@pytest.mark.parametrize("identity", ["matches", "different-row", "missing"])
+def test_saved_latent_prediction_join_checks_producer_id(saved_comparison, panel, split, row_index, identity):
     run = saved_comparison
     sources = _read(run.parent / "prepared/corpus.json")["splits"][split]
     prediction_path = run / "existing_latent" / f"{panel}.json"
@@ -595,15 +600,21 @@ def test_saved_latent_prediction_join_checks_declared_id(saved_comparison, panel
     prediction = report["generation"]["rows"][row_index]
     # The latent producer reports its own row ID. Keep the source digest,
     # tokens, outcome and checkpoint evidence exact in both copies.
-    prediction["id"] = sources[row_index]["id"] if matching_id else "authored-other-row"
+    assert prediction["id"] == sources[row_index]["id"]
+    if identity == "different-row":
+        prediction["id"] = "authored-other-row"
+    elif identity == "missing":
+        del prediction["id"]
     report["generation"]["reports"][0]["rows"][row_index] = deepcopy(prediction)
     _write(prediction_path, report)
-    if matching_id:
+    if identity == "matches":
         result = comparison.summarize(run)
         assert result["models"]["existing_latent"]["exact"] == 1
         assert result["models"]["existing_latent"]["abstained"] == 1
     else:
-        with pytest.raises(ValueError, match="saved generation id differs from ordered source"):
+        message = ("saved latent baseline generation id is missing" if identity == "missing"
+                   else "saved generation id differs from ordered source")
+        with pytest.raises(ValueError, match=message):
             comparison.summarize(run)
 
 
@@ -1307,6 +1318,7 @@ def test_unversioned_saved_comparison_preserves_descriptive_results(saved_compar
     generation = legacy_heldout["generation"]
     for rows in (generation["rows"], generation["reports"][0]["rows"]):
         del rows[0]["projection_id"]
+        del rows[0]["id"]
     _write(path, legacy_heldout)
 
     legacy = comparison.summarize(saved_comparison)

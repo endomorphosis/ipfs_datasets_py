@@ -2205,6 +2205,35 @@ def test_omitted_counterexamples_cannot_supply_explicit_credit(omitted_side, sce
     assert not result.complete
 
 
+@pytest.mark.parametrize("metadata_location", ["root", "rule", "node"])
+@pytest.mark.parametrize("explicit_collection", [False, True], ids=["legacy-omitted", "reported"])
+def test_counterexample_scores_ignore_custody_metadata(metadata_location, explicit_collection):
+    reference, candidate = _reference_ir(), _isomorphic_ir()
+    for value, marker in ((reference, "counterexample"), (candidate, "witness_model")):
+        if not explicit_collection:
+            del value["counterexamples"]
+        record = {
+            "root": value,
+            "rule": value["rules"][0],
+            "node": value["graph"]["nodes"][0],
+        }[metadata_location]
+        record["metadata"] = {marker: {"diagnostic": f"custody note for {marker}"}}
+
+    pair = {"reference_ir": reference, "candidate_ir": candidate}
+    measured = semantic_equivalence_from_metrics({**_all_semantic_scores(), **pair}, family="deontic")
+    assert measured.complete
+    assert measured.scores[COUNTEREXAMPLE_EQUIVALENCE] == 1.0
+    expected_size = int(explicit_collection)
+    assert measured.detail["counterexample_signature_sizes"] == {
+        "reference": expected_size, "candidate": expected_size,
+    }
+    assert measured.detail["counterexample_collections_reported"] == {
+        "reference": explicit_collection, "candidate": explicit_collection,
+    }
+    wrapped = {"view_family_metrics": {"deontic": pair}}
+    assert compare_legal_ir_semantic_equivalence(wrapped, wrapped, families=("deontic",)).accepted
+
+
 @pytest.mark.parametrize("omitted_side", ["reference", "candidate"])
 @pytest.mark.parametrize("empty_graph", [True, False], ids=["explicit-empty", "nonempty"])
 def test_omitted_graph_leaves_isomorphism_unmeasured(omitted_side, empty_graph):

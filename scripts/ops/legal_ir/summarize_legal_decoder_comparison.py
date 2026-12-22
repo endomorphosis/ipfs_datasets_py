@@ -458,6 +458,8 @@ def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, l
 
         for row in rows:
             require(type(row) is dict, "saved generation row must be an object")
+            if current_receipt:
+                require("id" in row, "saved latent baseline generation id is missing")
             if current_receipt or "projection_id" in row:
                 require(row.get("projection_id") == PROJECTION_ID,
                         "saved latent baseline projection differs or is missing")

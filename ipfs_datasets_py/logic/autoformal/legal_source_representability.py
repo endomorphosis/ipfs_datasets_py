@@ -231,10 +231,17 @@ def propose_source_representability(unit: Mapping[str, Any], document_text: str,
         if unit["region_kind"] == "notes_or_other":
             add("ambiguous", "notes_may_have_legal_effect_require_separate_interpretation", basis="declared_region")
     context_required = bool(context_reasons)
+    # Evaluate the same current grammar as the caller-vocabulary route.
+    if vocabulary is None:
+        analyze_source = preflight.analyze_decoder_source
+        preflight_profile = preflight.SOURCE_PROFILE
+    else:
+        analyze_source = preflight.analyze_explicit_qualifier_source
+        preflight_profile = preflight.EXPLICIT_QUALIFIER_SOURCE_PROFILE
     warning_record = None
     preflight_context_fits = len(context_text) <= preflight.MAX_CONTEXT_CHARS
     if len(source) <= preflight.MAX_SOURCE_CHARS:
-        warning_record = preflight.analyze_decoder_source(
+        warning_record = analyze_source(
             source, context_text=context_text if preflight_context_fits else "",
             requires_context_resolution=context_required if preflight_context_fits else False)
         for diagnostic in warning_record["diagnostics"]:
@@ -290,7 +297,7 @@ def propose_source_representability(unit: Mapping[str, Any], document_text: str,
                   else "complete_supplied_text_diagnostic" if preflight_context_fits
                   else "not_assessed_exceeds_context_bound"),
               "source_preflight_owner": _owner(
-                  "ipfs_datasets_py.logic.legal_ir.canonical_decoder_preflight", preflight.SOURCE_PROFILE),
+                  "ipfs_datasets_py.logic.legal_ir.canonical_decoder_preflight", preflight_profile),
               "routes": routes,
               "selected_flat_profile_blockers": blockers, "disposition": disposition,
               "limitations": ["Cue labels are proposals; absent cues do not establish representability.",

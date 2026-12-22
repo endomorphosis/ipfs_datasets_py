@@ -1261,9 +1261,9 @@ def _counterexample_signature(
     if any(path.startswith(("/counterexamples:", "/counterexamples/")) for path in unsupported_paths):
         return None
     if not isinstance(value, Mapping) or "counterexamples" not in value:
-        if require_collection:
-            return None
-        return frozenset(_contextual_values(value, ("counterexample", "cex", "witness_model")))
+        # Keep the legacy both-omitted case empty. Only the explicit
+        # collection can bind an assignment to a reported violation.
+        return None if require_collection else frozenset()
     # Keep each reported obligation joined to its typed assignment. Scenario
     # order and the insertion order of variables have no scoring significance.
     return frozenset(
@@ -1581,29 +1581,6 @@ def _rule_proof_bindings(value: Any) -> dict[str, Counter[frozenset[str]]]:
             rule_digest = _reported_rule_signature(rule)
             bindings.setdefault(rule_digest, Counter())[identifiers] += 1
     return bindings
-
-
-def _contextual_values(value: Any, key_markers: Sequence[str]) -> set[str]:
-    values: set[str] = set()
-
-    def visit(item: Any, active: bool = False, key_hint: str = "") -> None:
-        marker_active = active or any(marker in key_hint for marker in key_markers)
-        if isinstance(item, Mapping):
-            for key, child in item.items():
-                visit(child, marker_active, _normalize_token(key))
-            return
-        if isinstance(item, Sequence) and not isinstance(
-            item,
-            (str, bytes, bytearray),
-        ):
-            for child in item:
-                visit(child, marker_active, key_hint)
-            return
-        if marker_active:
-            values.add(_normalize_scalar(item))
-
-    visit(value)
-    return {item for item in values if item}
 
 
 def _triple_signature(triple: Any) -> str:

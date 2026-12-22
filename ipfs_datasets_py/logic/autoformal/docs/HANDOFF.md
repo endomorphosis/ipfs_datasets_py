@@ -1,5 +1,41 @@
 # Current handoff
 
+### Bind source proposals, comparison rows, and release inputs to their producers
+
+The source-representability proposal uses the current explicit-qualifier
+preflight when the caller supplies the controlled parser's vocabulary. The
+proposal and inventory can retain both exceptions in `except if … or …`
+with exact source offsets. The ordinary `if … or …` and exception conjunction
+blockers still apply. Vocabulary-free proposals and the pinned standalone
+decoder retain their v1 preflight behavior.
+
+Saved comparison replay requires the source row ID that the current latent
+producer supplies for decoded and abstained rows. A missing or mismatched ID
+refuses the current receipt. The existing positional and historical formats
+keep their established joins.
+
+The reported counterexample facet now reads only the explicit counterexample
+collection. Provenance metadata embedded in a root, rule or graph node no
+longer changes the score when both legacy payloads omit that collection.
+Explicit assignments and their reported violations still compare together.
+One-sided omission remains unmeasured. The three reproduced metadata failures
+and the positive controls are retained in the local qualification.
+
+Build-manifest verification recomputes the embedded pass-graph digest, the
+input commitment, and the build ID. The verifier checks the payload and its
+seal from one file read. Cache bindings, tool versions, and graph edges can no
+longer change under the original build identity. The established output pin
+still has its original scope. The positive fixture is byte-identical and
+the proof-carrying consumer passes its existing checks.
+
+The four units qualified 906 distinct local cases. The counted baselines
+reproduced two preflight/profile failures, four missing latent row IDs, three
+custody metadata effects, and five build-manifest failures. An initial
+manifest compatibility run passed pytest and failed its source-role guard.
+The qualified rerun used the exact current source-guard bytes. These are
+software results on controlled inputs. Independent statutory review and the
+matched CUDA-trained comparison are still pending.
+
 ### LIR-22 and LIR-23 · Require the reverse reading before paying for brevity
 
 Use [the checked comparison](guides/uscode_source_coordinates.md#check-both-directions-before-rewarding-short-answers)

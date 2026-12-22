@@ -335,6 +335,47 @@ class LegalIRBuildManifest:
         return validate_legal_ir_build_manifest(self)
 
 
+def _build_input_digest(
+    *,
+    source_digests: Sequence[LegalIRBuildDigest],
+    cache_digests: Sequence[LegalIRBuildDigest],
+    model_export_ids: Sequence[Mapping[str, Any]],
+    proof_tool_versions: Sequence[Mapping[str, Any]],
+    runtime_configuration: Mapping[str, Any],
+    pass_graph_sha256: str | None,
+) -> str:
+    return _stable_hash(
+        {
+            "cache_digests": [item.to_dict() for item in cache_digests],
+            "model_export_ids": model_export_ids,
+            "pass_graph_sha256": pass_graph_sha256,
+            "proof_tool_versions": proof_tool_versions,
+            "runtime_configuration": runtime_configuration,
+            "source_digests": [item.to_dict() for item in source_digests],
+        }
+    )
+
+
+def _build_identifier(
+    *,
+    compiler_commit: str,
+    input_digest: str,
+    output_digest: str,
+    pass_replay_digest: str,
+    schema_versions: Mapping[str, Any],
+) -> str:
+    digest = _stable_hash(
+        {
+            "compiler_commit": compiler_commit,
+            "input_digest": input_digest,
+            "output_digest": output_digest,
+            "pass_replay_digest": pass_replay_digest,
+            "schema_versions": schema_versions,
+        }
+    )
+    return f"legal-ir-build-{digest[:16]}"
+
+
 def build_legal_ir_build_manifest(
     *,
     sources: Mapping[str, Any] | Sequence[Any],
@@ -382,15 +423,13 @@ def build_legal_ir_build_manifest(
     normalized_proof_tools = _proof_tool_bindings(proof_tools)
     normalized_runtime = _runtime_configuration(runtime_config)
     commit = compiler_commit or _detect_git_commit(repo_root)
-    input_digest = _stable_hash(
-        {
-            "cache_digests": [item.to_dict() for item in cache_digests],
-            "model_export_ids": normalized_model_exports,
-            "pass_graph_sha256": pass_graph.get("pass_graph_sha256"),
-            "proof_tool_versions": normalized_proof_tools,
-            "runtime_configuration": normalized_runtime,
-            "source_digests": [item.to_dict() for item in source_digests],
-        }
+    input_digest = _build_input_digest(
+        source_digests=source_digests,
+        cache_digests=cache_digests,
+        model_export_ids=normalized_model_exports,
+        proof_tool_versions=normalized_proof_tools,
+        runtime_configuration=normalized_runtime,
+        pass_graph_sha256=pass_graph.get("pass_graph_sha256"),
     )
     output_digest = _stable_hash(
         {
@@ -398,16 +437,13 @@ def build_legal_ir_build_manifest(
             "pass_final_digest": pass_final_digest,
         }
     )
-    build_core_digest = _stable_hash(
-        {
-            "compiler_commit": commit,
-            "input_digest": input_digest,
-            "output_digest": output_digest,
-            "pass_replay_digest": pass_replay_digest,
-            "schema_versions": schema_versions,
-        }
+    build_id = _build_identifier(
+        compiler_commit=commit,
+        input_digest=input_digest,
+        output_digest=output_digest,
+        pass_replay_digest=pass_replay_digest,
+        schema_versions=schema_versions,
     )
-    build_id = f"legal-ir-build-{build_core_digest[:16]}"
     replay_argv = _replay_command(
         manifest_path=manifest_path,
         expected_output_digest=output_digest,
@@ -528,7 +564,9 @@ def validate_legal_ir_build_manifest(
                 f"schema_versions.{key}",
             )
         )
-    if not value.pass_graph.get("ordered_pass_ids"):
+    pass_graph = dict(value.pass_graph)
+    pass_graph_sha256 = pass_graph.pop("pass_graph_sha256", None)
+    if not pass_graph.get("ordered_pass_ids"):
         diagnostics.append(
             _diagnostic(
                 "pass_graph_missing",
@@ -536,7 +574,15 @@ def validate_legal_ir_build_manifest(
                 "pass_graph.ordered_pass_ids",
             )
         )
-    if value.pass_graph.get("valid") is False:
+    elif pass_graph_sha256 != _stable_hash(pass_graph):
+        diagnostics.append(
+            _diagnostic(
+                "pass_graph_digest_mismatch",
+                "Pass graph digest differs from the recorded graph.",
+                "pass_graph.pass_graph_sha256",
+            )
+        )
+    if pass_graph.get("valid") is False:
         diagnostics.append(
             _diagnostic(
                 "pass_graph_invalid",
@@ -544,7 +590,8 @@ def validate_legal_ir_build_manifest(
                 "pass_graph.valid",
             )
         )
-    if not value.input_digest or not _SHA256_HEX(value.input_digest):
+    input_digest_valid = _SHA256_HEX(value.input_digest)
+    if not input_digest_valid:
         diagnostics.append(
             _diagnostic(
                 "input_digest_invalid",
@@ -552,7 +599,23 @@ def validate_legal_ir_build_manifest(
                 "input_digest",
             )
         )
-    if not value.output_digest or not _SHA256_HEX(value.output_digest):
+    elif value.input_digest != _build_input_digest(
+        source_digests=value.source_digests,
+        cache_digests=value.cache_digests,
+        model_export_ids=value.model_export_ids,
+        proof_tool_versions=value.proof_tool_versions,
+        runtime_configuration=value.runtime_configuration,
+        pass_graph_sha256=pass_graph_sha256,
+    ):
+        diagnostics.append(
+            _diagnostic(
+                "input_digest_mismatch",
+                "Build input digest differs from the recorded input bindings.",
+                "input_digest",
+            )
+        )
+    output_digest_valid = _SHA256_HEX(value.output_digest)
+    if not output_digest_valid:
         diagnostics.append(
             _diagnostic(
                 "output_digest_invalid",
@@ -560,12 +623,35 @@ def validate_legal_ir_build_manifest(
                 "output_digest",
             )
         )
-    if value.pass_replay_digest and not _SHA256_HEX(value.pass_replay_digest):
+    pass_replay_digest_valid = not value.pass_replay_digest or _SHA256_HEX(value.pass_replay_digest)
+    if not pass_replay_digest_valid:
         diagnostics.append(
             _diagnostic(
                 "pass_replay_digest_invalid",
                 "Pass replay digest must be a SHA-256 hex digest when present.",
                 "pass_replay_digest",
+            )
+        )
+    if (
+        value.build_id
+        and value.compiler_commit
+        and input_digest_valid
+        and output_digest_valid
+        and pass_replay_digest_valid
+        and not missing_schema
+        and value.build_id != _build_identifier(
+            compiler_commit=value.compiler_commit,
+            input_digest=value.input_digest,
+            output_digest=value.output_digest,
+            pass_replay_digest=value.pass_replay_digest,
+            schema_versions=value.schema_versions,
+        )
+    ):
+        diagnostics.append(
+            _diagnostic(
+                "build_id_mismatch",
+                "Build id differs from the recorded compiler, digests and schema versions.",
+                "build_id",
             )
         )
     if not value.deterministic_replay_command or not value.replay_command:
@@ -671,8 +757,9 @@ def load_legal_ir_build_manifest(
     manifest_path = Path(path)
     if not manifest_path.is_file():
         raise LegalIRBuildManifestError(f"LegalIR build manifest does not exist: {manifest_path}")
-    manifest = LegalIRBuildManifest.from_dict(json.loads(manifest_path.read_text(encoding="utf-8")))
-    expected = json.loads(manifest_path.read_text(encoding="utf-8")).get("manifest_sha256")
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = LegalIRBuildManifest.from_dict(payload)
+    expected = payload.get("manifest_sha256")
     if expected and expected != manifest.manifest_sha256():
         raise LegalIRBuildManifestError(
             f"LegalIR build manifest digest mismatch: expected {expected}, got {manifest.manifest_sha256()}"

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+from pathlib import Path
 
 import pytest
 
@@ -234,6 +236,53 @@ def test_manifest_round_trips_and_replay_command_verifies_output(tmp_path) -> No
             path,
             expected_output_digest="0" * 64,
         )
+
+
+@pytest.mark.parametrize(("changed", "diagnostic"), (
+    ("cache", "input_digest_mismatch:input_digest"),
+    ("proof_tool", "input_digest_mismatch:input_digest"),
+    ("pass_graph", r"pass_graph_digest_mismatch:pass_graph\.pass_graph_sha256"),
+    ("build_id", "build_id_mismatch:build_id"),
+))
+def test_verify_command_rejects_resealed_manifest_with_stale_build_identity(tmp_path, changed, diagnostic):
+    from ipfs_datasets_py.logic.integration.reasoning.legal_ir_build_manifest import _main
+
+    manifest = _manifest()
+    payload = json.loads(manifest.canonical_json())
+    if changed == "cache":
+        payload["cache_digests"][0]["sha256"] = "0" * 64
+    elif changed == "proof_tool":
+        tool = next(item for item in payload["proof_tool_versions"] if item["tool"] == "lean")
+        tool["version"] = "4.12.1"
+    elif changed == "pass_graph":
+        payload["pass_graph"]["edges"].pop()
+    else:
+        payload["build_id"] = "legal-ir-build-0000000000000000"
+    payload = LegalIRBuildManifest.from_dict(payload).to_dict()
+    assert payload["manifest_sha256"] != manifest.manifest_sha256()
+    assert payload["input_digest"] == manifest.input_digest
+    assert payload["output_digest"] == manifest.output_digest
+    path = tmp_path / "reissued-manifest.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(LegalIRBuildManifestError, match=diagnostic):
+        _main(["verify", "--manifest", str(path), "--expected-output-digest", manifest.output_digest])
+
+
+def test_verify_loads_manifest_and_its_digest_from_one_snapshot(tmp_path, monkeypatch):
+    manifest = _manifest()
+    path = save_legal_ir_build_manifest(manifest, tmp_path / "legal-ir-build-manifest.json")
+    original_read_text = Path.read_text
+    reads = []
+
+    def observe_read(file, *args, **kwargs):
+        if file == path:
+            reads.append(file)
+        return original_read_text(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", observe_read)
+    assert verify_legal_ir_build_manifest(path, expected_output_digest=manifest.output_digest).valid
+    assert reads == [path]
 
 
 def test_validation_rejects_incomplete_manifest() -> None:

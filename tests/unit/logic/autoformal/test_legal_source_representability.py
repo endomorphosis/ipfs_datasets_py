@@ -251,3 +251,58 @@ def test_detached_inventory_regenerates_exactly_with_public_api():
     detached = json.loads(json.dumps(result))
     assert subject.validate_representability_inventory(detached, [request],
         expected_unit_sha256s=[request["unit"]["unit_sha256"]]) == result
+
+
+@pytest.mark.parametrize(("suffix", "blocker"), (
+    pytest.param("except if emergency or legal hold", None, id="except-if"),
+    pytest.param("unless emergency or legal hold", None, id="unless"),
+    pytest.param("if emergency or legal hold", "source.condition_disjunction", id="plain-if-disjunction"),
+    pytest.param("except if emergency and legal hold", "source.exception_conjunction", id="exception-conjunction"),
+))
+def test_selected_controlled_preflight_agrees_with_its_full_source_parser(suffix, blocker):
+    from pathlib import Path
+
+    from ipfs_datasets_py.logic.legal_ir import canonical_decoder_preflight as preflight
+
+    text = "The clerk must file notice " + suffix + "."
+    request = {**bound(text), "vocabulary": vocabulary(qualifiers=["emergency", "legal_hold"])}
+    report = subject.propose_source_representability(**request)
+    route = report["routes"][0]
+
+    if blocker is None:
+        assert route["status"] == "declared_syntax_accepted"
+        rule, = route["canonical_ir"]["rules"]
+        assert (rule["conditions"], rule["exceptions"]) == ([], ["emergency", "legal_hold"])
+        assert route["complete_source_consumption"] is True
+        assert report["disposition"] == "declared_syntax_candidate"
+        assert report["selected_flat_profile_blockers"] == []
+    else:
+        assert route["status"] == "outside_profile" and route["canonical_ir"] is None
+        assert report["disposition"] == "outside_selected_profile"
+        assert blocker in report["selected_flat_profile_blockers"]
+        diagnostic, = report["source_preflight"]["diagnostics"]
+        assert diagnostic["code"] == blocker
+        assert diagnostic["source_text"] == text[diagnostic["start"]:diagnostic["end"]]
+
+    observed = report["source_preflight"]
+    assert observed == preflight.analyze_explicit_qualifier_source(text)
+    assert report["source_preflight_owner"]["profile"] == observed["source_profile"]
+    assert report["source_preflight_owner"]["owner_sha256"] == hashlib.sha256(
+        Path(preflight.__file__).read_bytes()
+    ).hexdigest()
+    assert all(report[key] is False for key in subject._FALSE)
+    assert subject.validate_source_representability(report, **request) == report
+    result = inventory([request])
+    assert result["outside_selected_profile_presentations"] == ([] if blocker is None else [0])
+    assert result["rows"][0]["proposal"] == report
+
+
+def test_unselected_vocabulary_preserves_legacy_source_warning_profile():
+    from ipfs_datasets_py.logic.legal_ir import canonical_decoder_preflight as preflight
+
+    text = "The clerk must file notice except if emergency or legal hold."
+    report = propose(text)
+    legacy = preflight.analyze_decoder_source(text)
+    assert report["routes"][0]["status"] == "not_assessed"
+    assert report["source_preflight"] == legacy
+    assert report["source_preflight_owner"]["profile"] == legacy["source_profile"] == preflight.SOURCE_PROFILE
