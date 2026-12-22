@@ -2988,7 +2988,7 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
 
 
 def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2,
-                                      rich_transport="shared_json_v2", rich_expanded=False, compact=False):
+                                      rich_transport="shared_json_v2", rich_expanded=False, compact=False, llama_markers=False):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
@@ -3017,7 +3017,8 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
         path.write_bytes(raw)
         return {"path": str(path), "bytes": len(raw), "sha256": _sha(path)}
 
-    assets, native, special = _reviewed_saved_text_assets(put, qwen_recipe_version=recipe_version)
+    assets, native, special = _reviewed_saved_text_assets(put, qwen_recipe_version=None if llama_markers else recipe_version,
+                                                        llama_markers=llama_markers)
     request["assets"].update(assets)
     policy["assets"] = [request["assets"][key] for key in (
         "recipe_artifact", "model_config_artifact", "tokenizer_artifact", "license_artifact",
@@ -6300,12 +6301,16 @@ def test_reviewed_inference_v12_parent_admission_retention_counts_container_alia
     assert inference._source_bound_snapshot_size(aliased, both_copies) == both_copies
 
 
-def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_tilde=False, qwen_recipe_version=None):
+def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_tilde=False, qwen_recipe_version=None,
+                                llama_markers=False):
     """Build a lossless local tokenizer fixture without a model or checkpoint."""
     from tokenizers import Tokenizer, decoders, models, pre_tokenizers
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_training_worker as worker
 
-    bos, eos = ("[BOS]", "[EOS]") if qwen_recipe_version is None else ("<|endoftext|>", "<|im_end|>")
+    if llama_markers:
+        bos, eos = "<|im_start|>", "<|im_end|>"
+    else:
+        bos, eos = ("[BOS]", "[EOS]") if qwen_recipe_version is None else ("<|endoftext|>", "<|im_end|>")
     vocabulary = {"[UNK]": 0, bos: 1, eos: 2}
     vocabulary.update({symbol: index for index, symbol in enumerate(sorted(pre_tokenizers.ByteLevel.alphabet()), 3)})
     special_tokens = [bos, eos, "[UNK]"]
@@ -6317,11 +6322,12 @@ def _reviewed_saved_text_assets(put, *, digest_omitted=False, strip_tilde=False,
     native.decoder = (decoders.Sequence([decoders.ByteLevel(), decoders.Replace("~", "")])
                       if strip_tilde else decoders.ByteLevel())
     native.add_special_tokens(special_tokens)
-    positions = 4096 if qwen_recipe_version is None else 8192
+    positions = 4096 if qwen_recipe_version is None and not llama_markers else 8192
     options = {"bos_token": bos, "eos_token": eos, "unk_token": "[UNK]", "pad_token": None,
                "model_max_length": positions, "clean_up_tokenization_spaces": False}
     tokens = {"vocab_size": len(vocabulary), "bos_token_id": 1, "eos_token_id": 2}
-    recipe = {"schema": "reviewed-local-decoder-recipe/v1", "max_sequence_tokens": positions, "tokenizer": options}
+    recipe = {"schema": "reviewed-local-decoder-recipe/v2" if llama_markers else "reviewed-local-decoder-recipe/v1",
+              "max_sequence_tokens": positions, "tokenizer": options}
     if qwen_recipe_version is not None:
         assert qwen_recipe_version in (2, 3) and not digest_omitted
         options["unk_token"] = None  # Qwen supports the exact native mapping without a fallback token.
@@ -8548,13 +8554,13 @@ def test_reviewed_inference_v12_replays_live_train_custody_without_exposing_targ
     assert not Path(spec.output_directory).exists()
 
 
-def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_transport=None):
+def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_transport=None, with_progress=False):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     plain_context = rich_transport == "plain_json_v1"
     worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
-        tmp_path, rich=rich, complete=True,
+        tmp_path, rich=rich, complete=True, llama_markers=with_progress,
         rich_transport=("shared_json_v2" if plain_context else
                         rich_transport or ("shared_json_v4" if bounded else "shared_json_v2")))
     request["schema"] = "reviewed-source-evaluation-request/v8" if rich else "reviewed-source-evaluation-request/v7"
@@ -8614,17 +8620,28 @@ def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_tra
         expected_source_contexts_sha256=commitment["source_contexts_sha256"],
         tokenizer=decoder, max_source_tokens=request["max_source_tokens"])
     if rich:
-        receipt = inputs.prepare_reviewed_decoder_context_generation_inputs(payload["producer_arguments"],
+        prepared = inputs.prepare_reviewed_decoder_context_generation_inputs(payload["producer_arguments"],
             **source_options, expected_context_records_sha256=commitment["context_records_sha256"],
-            context_transport=context.get("transport", "plain_json_v1"))["receipt"]
+            context_transport=context.get("transport", "plain_json_v1"))
         if inference._reviewed_aggregate_training_context(context):
             context_records = [{key: argument[key] for key in ("id", "context")}
                                for argument in payload["producer_arguments"]]
             commitment["rich_payload_sha256"] = worker._digest(inputs._reviewed_wire({"rows": context_records}))
     else:
-        receipt = inputs.prepare_reviewed_decoder_generation_inputs(
-            payload["producer_arguments"], **source_options)["receipt"]
+        prepared = inputs.prepare_reviewed_decoder_generation_inputs(payload["producer_arguments"], **source_options)
+    receipt = prepared["receipt"]
     call.update(input_receipt=receipt, source_records_sha256=receipt["prepared_records_sha256"])
+    if with_progress:
+        framing = SimpleNamespace(tokenizer=decoder, target_codec=request["backend_identity"]["target_codec"])
+        phase = []
+        for record, (decode_started, deadline_phase) in zip(
+                prepared["records"], [(True, None), (False, None), (False, "after_prefill")], strict=True):
+            prompt = worker.TorchReviewedDecoderBackend._chatml_frame(
+                framing, record["source_wire"], request["generation_policy"]["conditioning_profile"],
+                receipt["tokenizer_contract"])
+            phase.append({"id": record["id"], "prompt_tokens": len(prompt), "prefill_tokens": len(prompt),
+                          "decode_started": decode_started, "deadline_phase": deadline_phase})
+        call["row_phase_observation"] = {"schema": "reviewed-bounded-prefill-row-progress/v1", "rows": phase}
     commitment_sha = worker._digest(worker._json_bytes(commitment))
     generation.update(schema="reviewed-decoder-source-producer-observation/v3",
         input_commitment_sha256=commitment_sha,
@@ -8712,6 +8729,78 @@ def test_reviewed_inference_llama_readback_checks_saved_producer_timing(tmp_path
     else:
         with pytest.raises(ValueError, match=diagnostic):
             inference._check_reviewed_evaluation_outputs(saved, request)
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v9", "rich-v10"])
+def test_profiled_qwen_readback_refuses_unissued_llama_progress(tmp_path, rich):
+    _, request, generation, evaluation, _ = _reviewed_Qwen2_saved_output_case(tmp_path, rich=rich, complete=True)
+    digest = evaluation["metadata"]["source_generation_input_commitment_sha256"]
+    cycle = {"input_count": len(generation["last_call"]["raw_generation_outputs"])}
+    inference._check_profiled_evaluation_outputs(cycle, request, evaluation, generation, digest)
+    generation["last_call"]["row_phase_observation"] = {
+        "schema": "reviewed-bounded-prefill-row-progress/v1", "rows": [],
+    }
+    with pytest.raises(ValueError, match="Qwen2 generation cannot contain bounded Llama row progress"):
+        inference._check_profiled_evaluation_outputs(cycle, request, evaluation, generation, digest)
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["source-v7", "rich-v8"])
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    (None, None),
+    ("wrong-length", "saved prompt progress differs"),
+    ("decode-before-token", "contradicts saved generation progress"),
+    ("wrong-row", "misaligned row phase"),
+])
+def test_profiled_llama_saved_progress_binds_pinned_chatml_frame(tmp_path, rich, damage, diagnostic):
+    _, request, generation, _, write = _reviewed_llama_saved_output_case(
+        tmp_path, rich=rich, bounded=True, with_progress=True)
+    progress = generation["last_call"]["row_phase_observation"]["rows"]
+    if damage == "wrong-length":
+        # Keep prefill internally complete while changing the claimed frame.
+        progress[0]["prompt_tokens"] += 1
+        progress[0]["prefill_tokens"] += 1
+    elif damage == "decode-before-token":
+        progress[1]["decode_started"] = True
+    elif damage == "wrong-row":
+        progress[0]["id"] = "fixture:other-row"
+    saved = write()
+    if rich:
+        saved["current_training_policy_admission_sha256"] = inference._reviewed_context_policy_admission_sha256(
+            request["training_context"])
+    if diagnostic is None:
+        inference._check_reviewed_evaluation_outputs(saved, request)
+    else:
+        with pytest.raises(ValueError, match=diagnostic):
+            inference._check_reviewed_evaluation_outputs(saved, request)
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    (None, None),
+    ("wrong-length", "saved prompt progress differs"),
+    ("missing-progress", "requires bounded-prefill row observations"),
+    ("position-budget", "exceeds the complete ChatML and output position budget"),
+])
+def test_source_bound_llama_saved_progress_uses_exact_output_budget(tmp_path, damage, diagnostic):
+    worker, request, generation, _, _ = _reviewed_llama_saved_output_case(
+        tmp_path, rich=False, bounded=True, with_progress=True)
+    request["schema"] = inference.REVIEWED_FITTED_LLAMA_EVALUATION_REQUEST_SCHEMA
+    call = generation["last_call"]
+    progress = call["row_phase_observation"]["rows"]
+    if damage == "wrong-length":
+        progress[0]["prompt_tokens"] += 1
+        progress[0]["prefill_tokens"] += 1
+    elif damage == "missing-progress":
+        del call["row_phase_observation"]
+    elif damage == "position-budget":
+        longest = max(row["prompt_tokens"] for row in progress)
+        request["max_output_tokens"] = 8192 - longest + 2
+    rows = worker._parse_json(Path(request["rows_artifact"]["path"]).read_bytes())
+    arguments = (generation, request, rows, request["source_contexts_artifact"]["sha256"])
+    if diagnostic is None:
+        inference._check_source_bound_generation_rows(*arguments)
+    else:
+        with pytest.raises(ValueError, match=diagnostic):
+            inference._check_source_bound_generation_rows(*arguments)
 
 
 @pytest.mark.parametrize("rich", [False, True], ids=["source-v7", "full-v8"])

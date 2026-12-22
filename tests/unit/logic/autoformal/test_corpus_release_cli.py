@@ -12842,6 +12842,76 @@ def test_source_bound_checked_archive_accepts_pinned_archived_selection(
     assert retained["proof_authority"] is retained["native_execution_performed"] is False
 
 
+@pytest.mark.parametrize("trust_field", ("current_source_binding_trust", "current_trust"))
+def test_retained_checked_corpus_requires_monotonic_current_trust(
+        source_bound_physical_multi_use_packet, retained_grouped_corpus_projection, trust_field):
+    from copy import deepcopy
+
+    from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth, legal_release_coordinator_v1 as release
+
+    packet = source_bound_physical_multi_use_packet
+    options, _, projection = retained_grouped_corpus_projection
+    archived = deepcopy(options["current_review"])
+
+    def advance(registry, policy):
+        registry["generation"] += 1
+        registry_pin = auth.digest(registry)
+        policy["registry_sha256"] = registry_pin
+        return {"registry": registry, "policy": policy, "expected_registry_sha256": registry_pin,
+                "expected_policy_sha256": auth.digest(policy)}
+
+    if trust_field == "current_trust":
+        case = packet["control"]["case"]
+        archived[trust_field] = advance(deepcopy(case["registry"]), deepcopy(case["policy"]))
+        # Bind the authored projection to this independently replayed signed
+        # review. The checked files and physical source selection stay fixed.
+        original = release._replay_uscode_release_closure_v4(
+            packet["raw"], _checked_grouped_corpus=True, **{**options, "current_review": archived})
+        observed = original["current_review_observation"]
+        record, _, checked, units, grouped = projection
+        historical = seal_record({
+            **{key: value for key, value in observed.items() if key not in {"record_cid", "cid_scope", "request_sha256"}},
+            "schema": "legal-corpus-source-bound-physical-current-review-observation/v1",
+            "physical_request_sha256": packet["request_sha256"],
+        })
+        checked = seal_record({
+            **{key: value for key, value in checked.items() if key not in {"record_cid", "cid_scope"}},
+            "current_review_observation_cid": historical["record_cid"],
+        })
+        record = seal_record({
+            **{key: value for key, value in record.items() if key not in {"record_cid", "cid_scope"}},
+            "current_review_observation_cid": historical["record_cid"],
+            "checked_whole_project_observation_cid": checked["record_cid"],
+        })
+        projection = (record, historical, checked, units, grouped)
+
+    current = deepcopy(archived)
+    current["at_time_utc"] = _physical_v4_review_time_offset(archived["at_time_utc"], 1)
+    previous = archived[trust_field]
+    current[trust_field] = advance(deepcopy(previous["registry"]), deepcopy(previous["policy"]))
+    current["retained_checked_corpus_historical_review"] = {
+        "selection": archived,
+        "expected_selection_sha256": hashlib.sha256(release._canonical(archived)).hexdigest(),
+    }
+    accepted = _replay_grouped_historical_fixture(packet, {**options, "current_review": current}, projection)
+    retained = accepted["retained_checked_corpus_occurrences"]
+    assert retained["record"] == projection[0] and retained["proof_authority"] is False
+    assert retained["record"]["training_mask"] == retained["record"]["evaluation_gold_mask"] == 0
+
+    for trust in (None, previous):
+        # The same approved predecessor still works. Falling back to
+        # the signed baseline drops the explicit archived trust observation.
+        offered = {**current}
+        if trust is None:
+            del offered[trust_field]
+            with pytest.raises(release.ReleaseCoordinatorError, match="current trust is required"):
+                _replay_grouped_historical_fixture(packet, {**options, "current_review": offered}, projection)
+        else:
+            offered[trust_field] = trust
+            unchanged = _replay_grouped_historical_fixture(packet, {**options, "current_review": offered}, projection)
+            assert unchanged["retained_checked_corpus_occurrences"]["record"] == projection[0]
+
+
 @pytest.mark.parametrize(("damage", "message"), [
     ("no-archive", "historical review selection requires a retained checked corpus archive"),
     ("wrong-pin", "historical review differs from the independently selected commitment"),

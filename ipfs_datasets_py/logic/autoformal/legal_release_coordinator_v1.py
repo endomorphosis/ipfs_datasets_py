@@ -4069,21 +4069,28 @@ def _replay_retained_checked_corpus_review(context, selection, current_review, a
     if (archived_time == current_review["at_time_utc"]
             and archived_selection_pin == current_review["caller_observation_sha256"]):
         return None
-    if historical_selection is not None:
-        return _observe_physical_v4_current_review(context, historical_selection,
-            source_options=source_options, opening_reuse=opening_reuse)
-    # Current trust has already vetted reuse. An overlay supplied for that
-    # check may have been absent when the archived observation was issued.
-    # Reopen only a selection proved by the archived caller commitment.
     overlays = ("current_trust", "current_source_binding_trust")
+
+    def reopen(historical):
+        from .training_cycle_inputs import _reviewed_check_trust_successor
+
+        replayed = _observe_physical_v4_current_review(
+            context, historical, source_options=source_options, opening_reuse=opening_reuse)
+        for name in overlays:
+            _reviewed_check_trust_successor(historical.get(name), selection.get(name), _need)
+        return replayed
+
+    if historical_selection is not None:
+        return reopen(historical_selection)
+    # Recover the exact archived selection from the current inputs and the
+    # archived caller commitment before comparing their trust histories.
     for omitted in ((), (overlays[0],), (overlays[1],), overlays):
         if any(key not in selection for key in omitted):
             continue
         historical_selection = {key: value for key, value in selection.items() if key not in omitted}
         historical_selection["at_time_utc"] = archived_time
         if hashlib.sha256(_canonical(historical_selection)).hexdigest() == archived_selection_pin:
-            return _observe_physical_v4_current_review(context, historical_selection,
-                source_options=source_options, opening_reuse=opening_reuse)
+            return reopen(historical_selection)
     raise ReleaseCoordinatorError("retained checked corpus archive differs from current review or verified corpus rows")
 
 

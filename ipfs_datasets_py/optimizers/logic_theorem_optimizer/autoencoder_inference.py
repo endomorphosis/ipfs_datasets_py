@@ -369,6 +369,8 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
                 generation["input_commitment"], expected_tokens, scope=scope, include_records=True)
         policy = request["generation_policy"]
         if profiled_qwen:
+            if "row_phase_observation" in last:
+                raise ValueError("Qwen2 generation cannot contain bounded Llama row progress")
             framing = SimpleNamespace(tokenizer=decoder, target_codec=request["backend_identity"]["target_codec"])
             for record in prepared_records:
                 prompt = worker.TorchReviewedDecoderBackend._chatml_frame(
@@ -402,8 +404,12 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
                         raise ValueError(f"{scope} saved token sequence violates the selected JSON envelope")
             _replay_reviewed_generation_text(item, decoder, scope=scope)
             _check_reviewed_full_generation_body(item, scope=scope)
-    elif last.get("producer_outputs") is not None:
-        raise ValueError(f"{family} failed generation cannot contain successful producer outputs")
+        # Earlier observations may omit row progress altogether. When it is
+        # recorded, reconcile it with the rebuilt frames and raw emissions.
+        if not profiled_qwen and "row_phase_observation" in last:
+            _check_saved_llama_generation_frames(last, request, decoder, prepared_records, tokenizer)
+    elif last.get("producer_outputs") is not None or "row_phase_observation" in last:
+        raise ValueError(f"{family} failed generation cannot contain successful producer outputs or row progress")
 
 
 def _build_parent_typed_structure_audit(cycle, request, cycle_reference, request_sha256, source_pins):
@@ -1794,22 +1800,25 @@ def _check_reviewed_full_generation_body(item, *, scope, **assembly_options):
         raise ValueError(f"{scope} saved noncomplete output contradicts generated body or candidate evidence")
 
 
-def _check_fitted_llama_generation_frames(call, request, decoder, prepared_records, contract):
+def _check_saved_llama_generation_frames(call, request, decoder, prepared_records, contract):
+    """Verify the recorded progress against the original prompt and output reservation."""
     from types import SimpleNamespace
     from . import autoencoder_training_worker as worker
     from .legal_ir_evaluation_artifacts import _check_observed_row_phase_progress
 
     scope = request["schema"].rsplit("/", 1)[-1]
     policy = request["generation_policy"]
-    phase = _check_observed_row_phase_progress(call, generation_profile=policy["generation_profile"])
+    phase = _check_observed_row_phase_progress(
+        call, generation_profile=policy["generation_profile"], max_output_tokens=request["max_output_tokens"],
+        sequence_token_limit=decoder.tokenizer.model_max_length,
+    )
     if phase is None:
         raise ValueError(f"{scope} completed generation requires bounded-prefill row observations")
     framing = SimpleNamespace(tokenizer=decoder, target_codec=request["backend_identity"]["target_codec"])
     for record, observation in zip(prepared_records, phase["rows"], strict=True):
         prompt = worker.TorchReviewedDecoderBackend._chatml_frame(
             framing, record["source_wire"], policy["conditioning_profile"], contract)
-        if (record["id"] != observation["id"] or len(prompt) != observation["prompt_tokens"]
-                or len(prompt) + request["max_output_tokens"] - 1 > decoder.tokenizer.model_max_length):
+        if record["id"] != observation["id"] or len(prompt) != observation["prompt_tokens"]:
             raise ValueError(f"{scope} saved prompt progress differs from the exact bounded ChatML frame")
 
 
@@ -1902,7 +1911,7 @@ def _check_source_bound_generation_rows(generation, request, rows, contexts_sha2
             "expected_source_wire_sha256": source["source_wire_sha256"]} if shared_target else {})
         _check_reviewed_full_generation_body(item, scope=scope, **assembly_options)
     if smollm2:
-        _check_fitted_llama_generation_frames(call, request, decoder, prepared_records, tokenizer)
+        _check_saved_llama_generation_frames(call, request, decoder, prepared_records, tokenizer)
 
 
 _RETAINED_QUERY_SOURCE_HISTORY = "retained_query_source_history_artifact"

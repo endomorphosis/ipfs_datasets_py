@@ -1,5 +1,24 @@
 # Current handoff
 
+### Check saved bounded-prefill progress against the original prompt
+
+The profiled Llama readback now reconstructs each recorded ChatML prompt
+with the request-pinned tokenizer and source or TRAIN context. It checks
+row identity, the actual prompt length, saved token emissions, and the
+complete reserved output budget. Earlier v7 and v8 observations may omit
+progress. Source-bound Llama replay passes the actual output and sequence
+limits to the existing progress checker. Failed calls and Qwen2 reports
+cannot supply Llama progress. The local tests reopen fictional tokenizer
+and request bytes. Model execution and legal authority remain separate.
+
+### Preserve archived trust when reusing checked corpus evidence
+
+The existing V4 release handoff replays the independently pinned archived
+selection before checking its source-binding and meaning-review trust
+successors. A current handoff cannot omit an explicitly retained prior
+trust package. The signed fictional cases verify unchanged and advancing
+trust and keep both training and evaluation gold masks at zero.
+
 ### Prepare V5 decoder inputs from retained signed source files
 
 The V5 stage and decoder now replay each selected component's signed source
