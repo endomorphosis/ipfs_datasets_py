@@ -1,5 +1,13 @@
 # Current handoff
 
+### Refuse conflicting benchmark family alternatives
+
+The external benchmark reconciles alternative-family declarations before
+checking the reference packet digest. Canonical and legacy aliases preserve
+the same packet identity when their ordered alternatives agree. Conflicting
+targets and differing priority orders are refused. All 513 owning tests and
+15 promotion and compiler replay controls passed locally.
+
 ### Preserve archived trust across V5 continuation
 
 V5 continuation verifies the saved meaning-review trust package against

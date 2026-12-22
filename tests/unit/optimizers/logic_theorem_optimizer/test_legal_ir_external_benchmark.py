@@ -3262,3 +3262,48 @@ def test_external_benchmark_preserves_nested_proof_declaration_scope_and_conflic
             "missing_required_proof_obligation", "conflicting_proof_obligation_declaration",
             "semantic_equivalence_failed",
         )
+
+
+@pytest.mark.parametrize("reverse_keys", [False, True], ids=["canonical-first", "alias-first"])
+@pytest.mark.parametrize(("targets", "alias_targets", "agree"), [
+    pytest.param(["frame_logic"], ["frame_logic"], True, id="exact-agreement"),
+    pytest.param(["frame_logic"], ["frame"], True, id="normalized-target-agreement"),
+    pytest.param(["frame_logic"], ["deontic"], False, id="contradictory-target"),
+    pytest.param(["frame_logic"], ["frame_logic", "deontic"], False, id="extra-target"),
+    pytest.param(["frame_logic", "deontic"], ["deontic", "frame_logic"], False, id="different-priority"),
+])
+def test_pinned_external_benchmark_reconciles_family_policy_aliases(targets, alias_targets, agree, reverse_keys):
+    packet = _packets()[1]
+    if targets != packet.acceptable_ambiguity["acceptable_family_alternatives"]["cec"]:
+        packet = replace(packet, acceptable_ambiguity={
+            **packet.acceptable_ambiguity, "acceptable_family_alternatives": {"cec": targets},
+        })
+    authored = packet.to_dict()
+    aliases = [("cec", targets), ("CEC", alias_targets)]
+    authored["acceptable_ambiguity"]["acceptable_family_alternatives"] = dict(
+        reversed(aliases) if reverse_keys else aliases
+    )
+
+    if not agree:
+        with pytest.raises(LegalIRExternalBenchmarkError, match="conflicting benchmark family alternatives for cec"):
+            ExternalLegalExpertBenchmarkPacket.from_mapping(authored)
+        return
+
+    selected = ExternalLegalExpertBenchmarkPacket.from_mapping(authored)
+    assert selected.digest == packet.digest
+    assert selected.to_dict() == packet.to_dict()
+    prediction = {**_prediction(selected), "predicted_ir_families": ["deontic", "frame_logic"],
+                  "packet_digest": packet.digest}
+    result, = evaluate_external_legal_expert_benchmark((selected,), (prediction,)).packet_results
+    assert result.accepted
+    assert result.detail["expected_ir_families"]["acceptable_alternative_hits"] == {"cec": "frame_logic"}
+
+
+def test_pinned_external_benchmark_preserves_a_single_legacy_family_policy_alias():
+    packet = _packets()[1]
+    authored = packet.to_dict()
+    authored["acceptable_ambiguity"]["acceptable_family_alternatives"] = {"CEC": ["frame"]}
+
+    selected = ExternalLegalExpertBenchmarkPacket.from_mapping(authored)
+    assert selected.digest == packet.digest
+    assert selected.to_dict() == packet.to_dict()

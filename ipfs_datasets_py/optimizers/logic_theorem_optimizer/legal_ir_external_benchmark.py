@@ -838,9 +838,10 @@ def _normalize_ambiguity(value: Mapping[str, Any]) -> Mapping[str, Any]:
     alternatives: dict[str, list[str]] = {}
     raw_alternatives = _mapping(payload.get("acceptable_family_alternatives"))
     for family, raw_values in raw_alternatives.items():
-        alternatives[_canonical_family(family)] = [
-            _canonical_family(item) for item in _strings(raw_values)
-        ]
+        canonical = _canonical_family(family)
+        targets = [_canonical_family(item) for item in _strings(raw_values)]
+        if alternatives.setdefault(canonical, targets) != targets:
+            raise LegalIRExternalBenchmarkError(f"conflicting benchmark family alternatives for {canonical}")
     optional = [_canonical_family(item) for item in _strings(payload.get("optional_families"))]
     return {
         **dict(payload),
