@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects-counted-actors/v62"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects-counted-actor-populations/v63"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -172,9 +172,10 @@ _CARDINAL_WORD: Final = (
     rf"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|{_CARDINAL_TENS})"
 )
 _CARDINAL_VALUE: Final = rf"(?:[0-9]+|{_CARDINAL_WORD})"
+_ACTOR_COUNT_VALUE: Final = rf"(?:{_CARDINAL_TENS}-{_CARDINAL_ONES}|{_CARDINAL_VALUE})"
 _ACTOR_COUNT: Final = (
-    rf"(?:the +)?(?:(?:{_CARDINAL_COMPARATOR}|between|up to|only) +)?"
-    rf"(?:{_CARDINAL_TENS}-{_CARDINAL_ONES}|{_CARDINAL_VALUE})"
+    rf"(?:(?:(?:only +)?the +)?(?:(?:{_CARDINAL_COMPARATOR}|between|up to|only) +)?"
+    rf"{_ACTOR_COUNT_VALUE}|(?:a +total +of|each +of +the) +{_ACTOR_COUNT_VALUE}|a +pair +of)"
 )
 _COUNTED_ACTOR_HEAD_RE: Final = re.compile(rf"\A{_ACTOR_COUNT}(?= )")
 _ACTOR_COUNT_PREFIX_RE: Final = re.compile(_ACTOR_COUNT)
@@ -888,7 +889,12 @@ def _has_cardinality(predicate: str, object_surface: str, *, allow_literal_decim
 
 def _has_counted_actor_scope(surface: str) -> bool:
     """Recognize an explicit leading count on an actor population."""
-    return _COUNTED_ACTOR_HEAD_RE.match(_readable_atom_key(surface)) is not None
+    actor = _readable_atom_key(surface)
+    if _COUNTED_ACTOR_HEAD_RE.match(actor):
+        return True
+    # A two-member population differs from "both A and B", which already
+    # has a dedicated coordination diagnostic in the compiler and inverse.
+    return actor.startswith("both ") and not _unrepresented_actor_coordination(actor, actor, (actor,))
 
 
 def _is_direct_counted_object(surface: str) -> bool:

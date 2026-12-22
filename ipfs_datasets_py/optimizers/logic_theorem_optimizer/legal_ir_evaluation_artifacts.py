@@ -48,7 +48,6 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_family_evaluat
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_metric_lineage import (
     LATENT_DIAGNOSTIC_ALLOWED_SPLITS,
-    LATENT_DIAGNOSTIC_PROHIBITED_SPLITS,
     LATENT_DIAGNOSTIC_SPLIT_IDENTITY,
     LegalIRMetricLineage,
     attach_metric_lineage,
@@ -1374,14 +1373,8 @@ def materialize_latent_diagnostic_report(
 
     policy = config or CollapseTriggerConfig()
     batch = coerce_latent_records(records)
-    prohibited = [item for item in batch if item.split in LATENT_DIAGNOSTIC_PROHIBITED_SPLITS]
-    allowed = [
-        item
-        for item in batch
-        if item.split in LATENT_DIAGNOSTIC_ALLOWED_SPLITS
-        or item.split not in LATENT_DIAGNOSTIC_PROHIBITED_SPLITS
-    ]
-    diagnostic_batch = allowed if not prohibited else allowed
+    diagnostic_batch = [item for item in batch if item.split in LATENT_DIAGNOSTIC_ALLOWED_SPLITS]
+    prohibited_split_count = len(batch) - len(diagnostic_batch)
     latent = evaluate_latent_diagnostics(diagnostic_batch, neighbor_k=policy.neighbor_k)
     clustering = evaluate_latent_clustering_strata(
         diagnostic_batch,
@@ -1407,7 +1400,7 @@ def materialize_latent_diagnostic_report(
         latent=latent_payload,
         clustering=clustering_payload,
         calibration=calibration_payload,
-        prohibited_split_count=len(prohibited),
+        prohibited_split_count=prohibited_split_count,
         config=policy,
     )
     unknown = list(latent.spectrum.unknown_denominators)
@@ -1424,7 +1417,7 @@ def materialize_latent_diagnostic_report(
         unknown_denominators=tuple(dict.fromkeys(unknown)),
         metric_lineage=lineage.to_dict(),
         representation_digest=representation_content_digest(diagnostic_batch),
-        prohibited_split_count=len(prohibited),
+        prohibited_split_count=prohibited_split_count,
     )
     return report
 

@@ -4554,7 +4554,7 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
         expected_reviewed_corpus_graph, training_binding, training_rows, split_manifest,
         admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None,
         retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None,
-        include_physical_custody_cross_references=False):
+        include_physical_custody_cross_references=False, retained_source_history_files=None):
     """Bind current local corpus row evidence to existing reviewed V3 training rows.
 
     Replay both owners. A ready consumer must already permit training for the
@@ -4565,6 +4565,8 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
     evidence to the exact selected rows without changing their training scope.
     The custody opt-in records the exact signed crosswalk reference for each
     reviewed physical unit, including any unit outside the selected TRAIN rows.
+    Supply the same signed source-history files accepted by V4 to replay the
+    consumer binding and physical rows after those original files are gone.
     """
     from . import corpus_contracts as contracts
 
@@ -4582,7 +4584,8 @@ def prepare_reviewed_corpus_training_handoff_v1(request_raw, *, expected_request
         replay_retained_artifacts=replay_retained_artifacts,
         retained_paired_cache_files=retained_paired_cache_files, retained_checked_corpus_archive=checked_archive,
         checked_archive_sha256=expected_retained_checked_corpus_archive_sha256,
-        include_physical_custody_cross_references=include_physical_custody_cross_references)
+        include_physical_custody_cross_references=include_physical_custody_cross_references,
+        retained_source_history_files=retained_source_history_files)
     return contracts.seal_record({
         "schema": "legal-reviewed-corpus-training-handoff/v1", **fields,
         "training_mask": prepared["training_mask"],
@@ -4594,13 +4597,16 @@ def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_reque
         current_review, bound_component_inputs, expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph, evaluation_binding, evaluation_rows, split_manifest,
         admission_inputs, exposure_records, replay_retained_artifacts=False, retained_paired_cache_files=None,
-        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None):
+        retained_checked_corpus_archive_raw=None, expected_retained_checked_corpus_archive_sha256=None,
+        retained_source_history_files=None):
     """Attach exact physical corpus provenance to a complete heldout component.
 
     This binds the independently replayed review and frozen split to the
     physical rows, including rows reconstructed from an explicit V4 archive.
     An independently pinned checked archive can attach conditional evidence
     to each reference occurrence. The evaluator owns context and scoring.
+    For detached replay, the same signed source-history files bind both
+    the consumer and physical row checks.
     """
     from . import corpus_contracts as contracts
 
@@ -4615,7 +4621,8 @@ def prepare_reviewed_corpus_evaluation_handoff_v1(request_raw, *, expected_reque
         admission_inputs=admission_inputs, exposure_records=exposure_records,
         replay_retained_artifacts=replay_retained_artifacts,
         retained_paired_cache_files=retained_paired_cache_files, retained_checked_corpus_archive=checked_archive,
-        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256)
+        checked_archive_sha256=expected_retained_checked_corpus_archive_sha256,
+        retained_source_history_files=retained_source_history_files)
     return contracts.seal_record({
         "schema": "legal-reviewed-corpus-evaluation-handoff/v1", **fields,
         "heldout_evaluation": prepared["heldout_evaluation"],
@@ -4629,7 +4636,9 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         expected_reviewed_corpus_graph, operation, consumer_binding, consumer_rows, split_manifest,
         admission_inputs, exposure_records, replay_retained_artifacts, retained_paired_cache_files,
         retained_checked_corpus_archive=None, checked_archive_sha256=None,
-        include_physical_custody_cross_references=False):
+        include_physical_custody_cross_references=False, retained_source_history_files=None):
+    from contextlib import nullcontext
+
     from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     from ...optimizers.logic_theorem_optimizer.resource_scheduler import _check_resource_operation_deadline
@@ -4639,6 +4648,16 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     clock_label = "training" if operation == "training" else "heldout"
     _need(expected_reviewed_corpus_graph is not None, "independently selected reviewed corpus graph required")
     archive = _physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files)
+    history_scope, history_snapshot = nullcontext(), None
+    if retained_source_history_files is not None:
+        from .legal_parent_parquet_pages import _using_retained_history
+
+        source_options = _physical_bound_source_selection(
+            bound_component_inputs, expected_bound_component_inputs_sha256)
+        _need(replay_retained_artifacts and source_options is not None,
+              "retained source-history files require explicit source-bound V4 retained replay")
+        history_snapshot = _physical_source_history_snapshot(retained_source_history_files, source_options)
+        history_scope = _using_retained_history(history_snapshot)
     selection, historical = _physical_v4_review_selections(current_review, source_bound=True,
         checked_archive=retained_checked_corpus_archive is not None)
     admitted, admission_inputs_sha256 = consumer._reviewed_snapshot(admission_inputs)
@@ -4647,9 +4666,10 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
     # The consumer and physical replay each validate their inputs. They may
     # use the same bounded source opening within this one handoff.
     openings = _physical_source_openings()
-    validated_receipt = consumer.validate_reviewed_source_span_consumer_binding_v3(
-        consumer_binding, consumer_rows, split_manifest=split_manifest, admission_inputs=admitted,
-        exposure_records=exposure_records, bound_component_inputs=bound_component_inputs, _opening_reuse=openings)
+    with history_scope:
+        validated_receipt = consumer.validate_reviewed_source_span_consumer_binding_v3(
+            consumer_binding, consumer_rows, split_manifest=split_manifest, admission_inputs=admitted,
+            exposure_records=exposure_records, bound_component_inputs=bound_component_inputs, _opening_reuse=openings)
     # Physical replay has its own reads and observers. Build the handoff from
     # the validated consumer receipt as it stood before that work.
     receipt_raw = consumer._preflight(validated_receipt)
@@ -4672,7 +4692,7 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
         expected_bound_component_inputs_sha256=expected_bound_component_inputs_sha256,
         expected_reviewed_corpus_graph=expected_reviewed_corpus_graph,
         replay_retained_artifacts=replay_retained_artifacts, retained_paired_cache_files=archive,
-        opening_reuse=openings, **replay_options)
+        opening_reuse=openings, retained_source_history_files=history_snapshot, **replay_options)
     _check_resource_operation_deadline()
     review = closure["current_review_observation"]
     _need(prepared["admission_assessment_sha256"] == review["current_assessment_sha256"]
@@ -4705,6 +4725,11 @@ def _prepare_reviewed_corpus_consumer_handoff(request_raw, *, expected_request_s
           f"{label} consumer implementation changed during physical replay")
     _need(_physical_v4_retained_input_snapshot(replay_retained_artifacts, retained_paired_cache_files) == archive,
           f"{label} retained paired-cache selection changed during physical replay")
+    if history_snapshot is not None:
+        _need(len(retained_source_history_files) == len(history_snapshot)
+              and all(type(path) is str and type(body) is bytes and history_snapshot.get(path) == body
+                      for path, body in retained_source_history_files.items()),
+              "retained source-history selection changed during physical replay")
     fields = {
         "request_sha256": closure["request_sha256"],
         "reviewed_corpus_graph": closure["reviewed_corpus_graph"],

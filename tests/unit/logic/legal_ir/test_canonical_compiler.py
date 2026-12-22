@@ -5748,6 +5748,12 @@ def test_flat_projection_binds_original_quoted_reference(facet, change):
     ("Three officers", "three_officers"),
     ("3 officers", "3_officers"),
     ("The 3 officers", "3_officers"),
+    ("Both officers", "both_officers"),
+    ("Both of the officers", "both_of_the_officers"),
+    ("A pair of officers", "a_pair_of_officers"),
+    ("A total of three officers", "a_total_of_three_officers"),
+    ("Each of the three officers", "each_of_the_three_officers"),
+    ("Only the two officers", "only_the_two_officers"),
 ])
 def test_counted_subject_cannot_be_lowered_as_a_single_flat_actor(subject, actor):
     source = f"{subject} must file notice. The clerk must retain record."
@@ -5769,7 +5775,11 @@ def test_counted_subject_cannot_be_lowered_as_a_single_flat_actor(subject, actor
     assert source[issue.start:issue.end].rstrip(".") == f"{subject} must file notice"
 
 
-@pytest.mark.parametrize("actor", ["at_least_one_officer", "exactly_three_officers", "three_officers"])
+@pytest.mark.parametrize("actor", [
+    "at_least_one_officer", "exactly_three_officers", "three_officers",
+    "both_officers", "both_of_the_officers", "a_pair_of_officers",
+    "a_total_of_three_officers", "each_of_the_three_officers", "only_the_two_officers",
+])
 def test_counted_subject_cannot_be_reconstituted_from_a_flat_actor_atom(actor):
     from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
 

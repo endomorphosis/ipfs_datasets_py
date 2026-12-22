@@ -270,6 +270,47 @@ def test_hidden_test_split_is_rejected_and_does_not_tune_calibration() -> None:
     assert report.calibration["labeled_count"] == 0
 
 
+@pytest.mark.parametrize(
+    "split",
+    ["temporal", "statute_family", "jurisdiction", "rare_operator", "unknown-split"],
+)
+def test_undeclared_diagnostic_split_leaves_metrics_and_lineage_unchanged(split) -> None:
+    allowed = [
+        {
+            "sample_id": f"allowed-{index}",
+            "vector": (float(index), 1.0),
+            "family": "deontic",
+            "success": True,
+            "confidence": 0.75,
+            **({"split": label} if label is not None else {}),
+        }
+        for index, label in enumerate(("development", "dev", "validation", "calibration", None))
+    ]
+    baseline = materialize_latent_diagnostic_report(allowed)
+    prohibited = {
+        "sample_id": "excluded",
+        "vector": (100.0, -50.0),
+        "family": "tdfol",
+        "split": split,
+        "success": False,
+        "confidence": 0.99,
+    }
+
+    report = materialize_latent_diagnostic_report([*allowed, prohibited])
+
+    assert baseline.prohibited_split_count == 0
+    assert baseline.calibration["labeled_count"] == len(allowed)
+    assert report.prohibited_split_count == 1
+    trigger, = [item for item in report.collapse_triggers if item.trigger_id == TRIGGER_HIDDEN_TEST_SPLIT]
+    assert trigger.severity == "hard"
+    assert trigger.actual == 1
+    assert report.calibration == baseline.calibration
+    assert report.clustering == baseline.clustering
+    assert report.latent == baseline.latent
+    assert report.metric_lineage == baseline.metric_lineage
+    assert report.representation_digest == baseline.representation_digest
+
+
 def test_unknown_denominator_trigger_is_explicit_when_ece_cannot_be_formed() -> None:
     report = materialize_latent_diagnostic_report(synthetic_unknown_denominator_fixture())
 

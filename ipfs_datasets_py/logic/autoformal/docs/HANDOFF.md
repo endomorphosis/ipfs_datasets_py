@@ -1,5 +1,30 @@
 # Current handoff
 
+### Keep explicit actor populations out of the flat rule profile
+
+The canonical compiler and source-withheld inverse withhold “both officers”, “a pair of officers”, “a total of three officers”, “each of the three officers”, and “only the two officers”. The flat actor atom has no cardinality or distributive scope field. Explicit partial compilation keeps neighboring independent rules and records the unsupported source span. Coordinated actors keep the coordination diagnostic, and quoted titles remain literal. Twelve fictional compiler and inverse controls exposed the gap. All 1,956 local compiler, inverse and reconstruction cases pass with the corrected precedence.
+
+### Keep protected evaluation strata out of latent diagnostics
+
+The latent diagnostic report uses development, dev, validation, and calibration rows. Inputs without a split label retain the development default. Other labels, including protected temporal, statute family, jurisdiction, and rare operator strata, produce the existing hard split trigger and are excluded from spectrum, clustering, calibration, and metric lineage.
+
+Five fictional leakage controls failed on the previous implementation. All 22 local tests in the owning diagnostic suite passed after the correction. The controls measure diagnostic input selection.
+
+### Installed Lean relational O and F fixture preservation
+
+Both relational fixtures passed on Datasets ee9f58df with installed Lean 4.34.1. The execution covered 14 exact Lean inputs, eight compiled artifacts and ten empty axiom reports. The local CPU lease closed and its observed descendants were gone. The 35 archived files were independently read back byte-for-byte. The scope is fictional relational fixtures at ee9f58df. [Immutable proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/70ea8ef8e524bc4342d446fab29e628b4090b10a/experiments/20261222-lean-v13-relational-OF-preservation-ee9f58df-v1).
+
+### Replay consumer handoffs after signed source files move
+
+The V4 training and held-out evaluation handoffs accept the signed
+`retained_source_history_files` selection with
+`replay_retained_artifacts=True`. Both the reviewed consumer binding and
+physical row checks use the same retained bytes. Every file must match
+its signed history path, length and digest. The handoff refuses changes
+to that selection during replay. Live and detached checks of the same
+fictional inputs produce the same sealed handoff. Existing review,
+eligibility and conditional proof evidence retain their original scope.
+
 ## Check ordered conditional proposals in Lean
 
 `family-select` in [the conditional reader](../lean/Tools/InspectModal.lean)
