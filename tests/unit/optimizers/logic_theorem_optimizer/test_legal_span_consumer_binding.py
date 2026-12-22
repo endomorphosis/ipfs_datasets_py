@@ -2165,6 +2165,193 @@ def direct_official_mixed_source_handoff():
                      "preparation_inputs": inputs}
 
 
+@pytest.mark.parametrize("coordinates", ["training-alias", "heldout-alias", "unrelated-document"])
+def test_direct_official_training_blocks_overlapping_heldout_source_alias(
+        direct_official_mixed_source_handoff, coordinates):
+    from dataclasses import replace
+
+    current, handoff = direct_official_mixed_source_handoff
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=current)
+    preparation_inputs = options["admission_inputs"]["preparation_inputs"]
+    units = {unit["unit_id"]: unit for unit in preparation_inputs["declaration"]["units"]}
+    target_id = rows[-1]["unit_id"]
+    unit = units[target_id]
+    occurrence = unit["occurrence"]
+    version = unit["source_version"]["record_cid"]
+    source_id = unit["source_version"]["source_id"]
+    assert source_id != version
+    assert {row["source_version"]["record_cid"] for row in units.values()
+            if row["source_version"]["source_id"] == source_id} == {version}
+    start, end = occurrence["start_char"], occurrence["end_char"]
+    excerpt_end = start + (end - start) // 3
+    assert start < excerpt_end < end
+    exact_view = preparation_inputs["source_inputs"][target_id]["extracted_text"]
+    excerpt = exact_view[start:excerpt_end]
+    assert exact_view[start:end] == rows[-1]["source_text"]
+    assert excerpt.strip() and all(row["source_text"] != excerpt for row in rows)
+
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    by_sample = {row["id"]: units[row["unit_id"]] for row in rows}
+    examples = []
+    for example in original.examples:
+        selected = by_sample[example.sample_id]
+        selected_document = selected["source_version"]["record_cid"]
+        if selected["unit_id"] == target_id and coordinates == "training-alias":
+            selected_document = source_id
+        source = selected["occurrence"]
+        identity = splits.LegalIRSourceSpanIdentity(selected_document, source["start_char"], source["end_char"])
+        examples.append(replace(example, source_span_key=identity.legacy_key, source_span_identity=identity))
+    heldout_document = {
+        "training-alias": version,
+        "heldout-alias": source_id,
+        "unrelated-document": "fixture:independent-document",
+    }[coordinates]
+    heldout_id = "fixture:overlapping-heldout-excerpt"
+    heldout = splits.LegalIRSplitExample.from_sample({"sample_id": heldout_id, "text": excerpt})
+    identity = splits.LegalIRSourceSpanIdentity(heldout_document, start, excerpt_end)
+    examples.append(replace(heldout, source_span_key=identity.legacy_key, source_span_identity=identity))
+    manifest = replace(original, examples=tuple(examples),
+        assignments={**original.assignments, heldout_id: splits.HOLDOUT_SPLIT})
+    assert manifest.guard_result().passed
+    selected_manifest = manifest.to_dict()
+    options.update(split_manifest=selected_manifest, expected_split_manifest_sha256=digest(selected_manifest))
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, **options, bound_component_inputs=handoff)
+    calls = []
+
+    def consume():
+        return owner.consume_reviewed_source_span_binding_v3(
+            binding, rows, **reviewed_validation_inputs(options), bound_component_inputs=handoff, consumer=calls.append)
+
+    if coordinates == "unrelated-document":
+        assert binding.receipt()["status"] == "ready"
+        consume()
+        assert calls == [rows]
+    else:
+        with pytest.raises(owner.SourceSpanConsumerBindingError) as blocked:
+            consume()
+        assert calls == []
+        assert any(item["reason"] == "reviewed_component_protected_source_overlap"
+                   and item["sample_id"] == heldout_id for item in blocked.value.receipt["blockers"])
+
+
+@pytest.fixture(scope="module")
+def direct_official_source_with_disjoint_excerpt():
+    from ipfs_datasets_py.logic.autoformal import (
+        corpus_source, corpus_source_bindings as bindings, legal_norm_interpretation_review_v1 as norm,
+        legal_reviewed_norm_admission_v3 as admission,
+    )
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as fixture
+
+    current = fixture.mixed_base.__wrapped__(admission, None)
+    units = current["declaration"]["units"]
+    permission = units[-1]
+    previous_version, previous_occurrence = permission["source_version"], permission["occurrence"]
+    extracted = current["source_inputs"][permission["unit_id"]]["extracted_text"]
+    view = extracted + "\nSeparate fictional archive records describe a blue box."
+    raw = view.encode("utf-8")
+    selected = corpus_source.build_source_version(
+        **{key: previous_version[key] for key in ("source_id", "release_id", "edition", "provision_id")},
+        raw_bytes=raw, expected_raw_sha256=source_digest(view), extracted_text=view,
+        expected_extracted_sha256=source_digest(view), extraction_profile="identity/v1",
+        normalization_profile="identity/v1", media_type="text/plain",
+    )
+    occurrence = corpus_source.build_source_occurrence(selected, expected_raw_sha256=source_digest(view),
+        extracted_text=view, expected_extracted_sha256=source_digest(view),
+        **{key: previous_occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
+    source_bindings = {unit["unit_id"]: {**current["source_inputs"][unit["unit_id"]],
+        "source_version": unit["source_version"], "occurrence": unit["occurrence"]} for unit in units}
+    source_bindings[permission["unit_id"]] = {
+        "raw_bytes": raw, "extracted_text": view, "source_version": selected, "occurrence": occurrence,
+    }
+    fixture.bind_reviewed_occurrences(current, source_bindings)
+    current["preparation"] = fixture.prepare(admission, current)
+    fixture.refresh_signed_reviews(current, admission)
+    inputs = fixture._build_official_bound_mixed_case(current)
+    report = bindings.prepare_bound_norm_component_v2(**inputs)
+    return current, {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+                     "preparation_inputs": inputs}
+
+
+@pytest.mark.parametrize(("selection", "expected_blocker"), [
+    ("structured-named", "reviewed_component_protected_source_unlocated"),
+    ("structured-whole", "reviewed_component_protected_source_unlocated"),
+    ("legacy-whole", "reviewed_component_protected_source_unlocated"),
+    ("opaque-legacy-name", None),
+    ("outside-view", "reviewed_component_protected_source_excerpt_unverified"),
+    ("wrong-disjoint-text", "reviewed_component_protected_source_excerpt_unverified"),
+    ("disjoint", None),
+])
+def test_direct_official_training_requires_verified_disjoint_protected_source_excerpt(
+        direct_official_source_with_disjoint_excerpt, selection, expected_blocker):
+    from dataclasses import replace
+
+    current, handoff = direct_official_source_with_disjoint_excerpt
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=current)
+    inputs = options["admission_inputs"]["preparation_inputs"]
+    by_unit = {unit["unit_id"]: unit for unit in inputs["declaration"]["units"]}
+    unit = by_unit[rows[-1]["unit_id"]]
+    source_id = unit["source_version"]["source_id"]
+    version = unit["source_version"]["record_cid"]
+    assert source_id != version
+    source = unit["occurrence"]
+    start, end = source["start_char"], source["end_char"]
+    view = inputs["source_inputs"][unit["unit_id"]]["extracted_text"]
+    assert view[start:end] == rows[-1]["source_text"] and end < len(view)
+
+    original = splits.LegalIRSplitManifest.from_mapping(options["split_manifest"])
+    by_sample = {row["id"]: by_unit[row["unit_id"]] for row in rows}
+    manifest_rows = []
+    for example in original.examples:
+        selected = by_sample[example.sample_id]
+        occurrence = selected["occurrence"]
+        identity = splits.LegalIRSourceSpanIdentity(selected["source_version"]["record_cid"],
+            occurrence["start_char"], occurrence["end_char"])
+        manifest_rows.append(replace(example, source_span_key=identity.legacy_key, source_span_identity=identity))
+
+    if selection == "structured-named":
+        identity = splits.LegalIRSourceSpanIdentity(source_id, span_id="unlocated-excerpt")
+    elif selection == "structured-whole":
+        identity = splits.LegalIRSourceSpanIdentity(source_id)
+    elif selection in ("legacy-whole", "opaque-legacy-name"):
+        identity = None
+    elif selection == "outside-view":
+        identity = splits.LegalIRSourceSpanIdentity(source_id, len(view) + 1, len(view) + 10)
+    else:
+        identity = splits.LegalIRSourceSpanIdentity(source_id, end, len(view))
+    legacy_key = (source_id + ":unlocated-excerpt" if selection == "opaque-legacy-name" else source_id)
+    if identity is not None:
+        legacy_key = identity.legacy_key
+    text = view[start:start + (end - start) // 3] if selection == "wrong-disjoint-text" else view[end:]
+    assert text.strip() and all(text != row["source_text"] for row in rows)
+    sample_id = "fixture:protected-source-claim"
+    protected = splits.LegalIRSplitExample.from_sample({"sample_id": sample_id, "text": text})
+    manifest_rows.append(replace(protected, source_span_key=legacy_key, source_span_identity=identity))
+    manifest = replace(original, examples=tuple(manifest_rows),
+        assignments={**original.assignments, sample_id: splits.HOLDOUT_SPLIT})
+    assert manifest.guard_result().passed
+    serialized = manifest.to_dict()
+    options.update(split_manifest=serialized, expected_split_manifest_sha256=digest(serialized))
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, **options, bound_component_inputs=handoff)
+    calls = []
+
+    def consume():
+        return owner.consume_reviewed_source_span_binding_v3(
+            binding, rows, **reviewed_validation_inputs(options), bound_component_inputs=handoff, consumer=calls.append)
+
+    if expected_blocker is None:
+        assert binding.receipt()["status"] == "ready"
+        consume()
+        assert calls == [rows]
+    else:
+        with pytest.raises(owner.SourceSpanConsumerBindingError) as blocked:
+            consume()
+        assert calls == []
+        assert any(item["reason"] == expected_blocker and item["sample_id"] == sample_id
+                   for item in blocked.value.receipt["blockers"])
+
+
 @pytest.mark.parametrize("operation", ("training", "heldout_evaluation", "hparam_selection"))
 def test_direct_official_history_reaches_only_permitted_consumer_uses(direct_official_mixed_source_handoff, operation):
     current, handoff = direct_official_mixed_source_handoff

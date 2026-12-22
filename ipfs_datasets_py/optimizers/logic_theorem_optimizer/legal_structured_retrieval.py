@@ -278,7 +278,7 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
     import re
 
     from ...processors.legal_data.uscode_identity import (
-        logical_occurrence_provision_id, parse_legal_id, split_section_path,
+        logical_occurrence_provision_id, logical_occurrence_release_id, parse_legal_id, split_section_path,
     )
     from . import legal_span_consumer_binding as bound
 
@@ -319,8 +319,10 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
     # than caller-supplied split groups or inferred text aliases.
     from ipfs_datasets_py.logic.autoformal import corpus_contracts
     source_fields = ("source_id", "release_id", "edition", "provision_id")
-    training_sources = {logical_provision_key(unit["source_version"][key] for key in source_fields)
-                        for unit in training_units}
+    training_sources = {
+        (logical_provision_key(source[key] for key in source_fields), source["raw_artifact"]["sha256"])
+        for source in (unit["source_version"] for unit in training_units)
+    }
     heldout_sources = set()
     for unit in group["source_units"]:
         identity = unit.get("source_identity")
@@ -328,8 +330,10 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         for key in source_fields:
             corpus_contracts.require_text(identity[key], "reviewed heldout source " + key)
         corpus_contracts.require_sha256(unit.get("source_extracted_sha256"), "reviewed heldout extracted view")
-        heldout_sources.add(logical_provision_key(identity[key] for key in source_fields))
-    require(not training_sources.intersection(heldout_sources),
+        heldout_sources.add((logical_provision_key(identity[key] for key in source_fields),
+                             unit["source_raw_sha256"]))
+    require({identity for identity, _ in training_sources}.isdisjoint(
+                identity for identity, _ in heldout_sources),
              "heldout and TRAIN share a reviewed declared legal source identity")
     # A parent provision can disclose a descendant's text even when the
     # source releases and archived views differ.
@@ -344,10 +348,16 @@ def _require_disjoint_reviewed_dependency_sources(group, subject, dependencies, 
         numbered_sections = {}
         section_ranges = {}
         compound_numbers = {}
-        for *_, provision in identities:
+        for (_, release, _, provision), raw_sha256 in identities:
             if not provision.startswith("usc:"):
                 continue
             identity = replace(parse_legal_id(provision, strict_qualifiers=True), edition=None)
+            if identity.granule and identity.kind in ("section", "subsection"):
+                acquisition = logical_occurrence_release_id(release, raw_sha256=raw_sha256)
+                if isinstance(acquisition, tuple) and identity.granule == acquisition[1].lower():
+                    # The exact acquisition locator is already in the source
+                    # identity. Group by the statutory address across editions.
+                    identity = replace(identity, granule=None)
             exact.add(identity.legal_id)
             if identity.kind not in ("section", "subsection"):
                 continue

@@ -711,6 +711,8 @@ jobs:
           'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_fake_native_build_requires_every_definition_norm_axiom_and_unchanged_binary' \
           'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_mixed_preservation_binds_the_reviewed_nested_definition_choice' \
           'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_nested_governing_definition_reaches_source_bound_project_and_consumer' \
+          'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_whole_norm_application_counts_both_reviewed_expansions_in_one_budget' \
+          'tests/unit/logic/autoformal/test_legal_corpus_shared_lake.py::test_whole_norm_application_accounts_for_all_final_project_files' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_elaboration_v2.py::test_checked_release_type_capture_refuses_errors_in_selected_inputs' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_changes_to_the_proposed_entry_during_store_io' \
           'tests/unit/logic/autoformal/test_legal_corpus_definition_use_preservation_index_v2.py::test_official_index_refuses_a_miss_when_the_selected_key_changes' \
@@ -767,6 +769,13 @@ jobs:
             raise SystemExit("expected unique passing preservation and proof-report contracts")
         if {name for classname, name in identities if classname == module} != expected:
             raise SystemExit("expected the exact archive, report and modal selection controls to pass without skips")
+        shared_lake_module = "tests.unit.logic.autoformal.test_legal_corpus_shared_lake"
+        aggregate_budget_controls = {
+            (shared_lake_module, "test_whole_norm_application_counts_both_reviewed_expansions_in_one_budget"),
+            (shared_lake_module, "test_whole_norm_application_accounts_for_all_final_project_files"),
+        }
+        if not aggregate_budget_controls.issubset(identities):
+            raise SystemExit("expected both shared Lean aggregate budget controls to pass without skips")
         NATIVE_ARCHIVE_CONTRACTS_JUNIT
       if: ${{ matrix.group == 'contracts' }}
     - name: Run Hammer and proof-feedback trust boundaries

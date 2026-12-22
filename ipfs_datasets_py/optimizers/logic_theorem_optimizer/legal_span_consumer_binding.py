@@ -232,6 +232,57 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, v
                                   and (interval is None or interval[1:] == occurrence[1:]))
 
 
+def _reviewed_protected_source_blockers(manifest, occurrences, versions_by_source_id, source_inputs):
+    """Corroborate protected excerpt separation against authenticated source views."""
+    ranges_by_version, unit_by_version = {}, {}
+    for unit_id, (version, start, end) in occurrences.items():
+        ranges_by_version.setdefault(version, []).append((start, end))
+        unit_by_version.setdefault(version, unit_id)
+
+    protected_splits = manifest.effective_protected_splits
+    for example in manifest.examples:
+        partition = manifest.assignments[example.sample_id]
+        if partition not in protected_splits:
+            continue
+        interval = splits._example_source_interval(example)
+        identity = example.source_span_identity
+        if identity is not None:
+            document = identity.document_id
+        elif interval is not None:
+            document = interval[0]
+        else:
+            # Only an exact bare identity is meaningful without a structured
+            # document or range. Leave opaque legacy span labels untouched.
+            document = example.source_span_key
+        canonical = splits._source_document_group_id(document)
+        versions = ((canonical,) if canonical in ranges_by_version
+                    else versions_by_source_id.get(document, ()))
+        if not versions:
+            continue
+
+        location = {"sample_id": example.sample_id, "split": partition}
+        if interval is None:
+            yield {**location, "reason": "reviewed_component_protected_source_unlocated"}
+            continue
+
+        _, start, end = interval
+        # A signed source ID can denote several versions. Any overlapping
+        # candidate prevents a disjointness claim for the protected excerpt.
+        if any(start < reviewed_end and reviewed_start < end
+               for version in versions
+               for reviewed_start, reviewed_end in ranges_by_version[version]):
+            yield {**location, "reason": "reviewed_component_protected_source_overlap"}
+            continue
+        try:
+            for version in versions:
+                view = source_inputs[unit_by_version[version]]["extracted_text"]
+                _require(end <= len(view), "protected source interval exceeds the authenticated view")
+                _check_split_example_source(example, view[start:end], manifest.metadata, reviewed=True)
+        except SourceSpanConsumerBindingError as error:
+            yield {**location, "reason": "reviewed_component_protected_source_excerpt_unverified",
+                   "details": str(error)}
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class SourceSpanConsumerBinding:
     """Privately retained immutable input snapshots and preflight receipt."""
@@ -793,6 +844,11 @@ def _prepare_reviewed_source_span_consumer_binding(rows, *, expected_rows_sha256
                 global_blockers.append(blocker)
     except splits.LegalIRSplitLeakageError as error:
         global_blockers.append({"reason": "split_guard_failed", "details": error.result.to_dict()})
+    else:
+        if _admission_version == "v3" and operation == splits.TRAINING_OPERATION:
+            global_blockers.extend(_reviewed_protected_source_blockers(
+                manifest, occurrences, versions_by_source_id,
+                admission_copy["preparation_inputs"]["source_inputs"]))
     blockers = list(global_blockers)
     for record in records:
         record["status"] = "blocked" if global_blockers or record["blockers"] else "ready"

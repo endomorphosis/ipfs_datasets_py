@@ -3670,7 +3670,7 @@ def _fixture_reprofile_unicode_split(splits, manifest, rows):
 
 def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id, *,
         selected_release="fixture:shared-release", selected_edition="fictional-edition-1",
-        permission_bom=False):
+        permission_bom=False, acquisition_granule=None):
     from ipfs_datasets_py.logic.autoformal import corpus_source
 
     instrument = "fixture:rich-mixed-" + prefix.lower()
@@ -3683,9 +3683,13 @@ def _rich_heldout_provision_alias_bindings(texts, prefix, provision_id, *,
         raw = text.encode("utf-8-sig") if has_bom else extracted_bytes
         raw_sha256 = hashlib.sha256(raw).hexdigest()
         extracted_sha256 = hashlib.sha256(extracted_bytes).hexdigest()
+        release_id = selected_release if selected else instrument
+        if selected and acquisition_granule is not None:
+            package = f"USCODE-{selected_edition}-title10"
+            release_id = f"govinfo:{package};granule={acquisition_granule};raw-sha256={raw_sha256}"
         source = corpus_source.build_source_version(
             source_id="fixture:shared-permission" if selected else unit_id,
-            release_id=selected_release if selected else instrument,
+            release_id=release_id,
             edition=selected_edition if selected else "fictional-edition-1",
             provision_id=provision_id if selected else unit_id,
             raw_bytes=raw, expected_raw_sha256=raw_sha256, extracted_text=text,
@@ -4181,17 +4185,36 @@ def test_reviewed_rich_heldout_checks_logical_subsections_before_producer(same_i
     pytest.param("9999.1(b)", "9998-10000", True, id="compound-interior-holdout-range"),
     pytest.param("9998-10000", "10001a-2(b)", False, id="compound-interior-exterior-control"),
     pytest.param("9998-10000", "10000a-2(b)", False, id="compound-interior-boundary-control"),
+    pytest.param("9999;granule=uscode-2023-title10-chap1-sec9999",
+                 "9999;granule=uscode-2024-title10-chap1-sec9999", True, id="archive-granule-same-section"),
+    pytest.param("9999(b);granule=uscode-2023-title10-chap1-sec9999",
+                 "9999(b)(2);granule=uscode-2024-title10-chap1-sec9999", True, id="archive-granule-parent"),
+    pytest.param("9999;granule=uscode-2023-title10-chap1-sec9999",
+                 "9999(b)", True, id="archive-granule-unqualified-child"),
+    pytest.param("9999;granule=uscode-2023-title10-chap1-sec9999",
+                 "10000;granule=uscode-2024-title10-chap1-sec10000", False, id="archive-granule-distinct-section"),
+    pytest.param("9999(b)(2);granule=uscode-2023-title10-chap1-sec9999",
+                 "9999(b)(3);granule=uscode-2024-title10-chap1-sec9999", False, id="archive-granule-siblings"),
+    pytest.param("9999;granule=series-one", "9999;granule=series-two", False, id="archive-granule-opaque-control"),
 ])
 def test_reviewed_rich_heldout_groups_usc_occurrences_across_editions(
         version, train_provision, holdout_provision, overlap):
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import parse_legal_id
+
     train_id = f"usc:us:10:{train_provision};edition=2023"
     holdout_id = f"usc:us:10:{holdout_provision};edition=2024"
+    revisions = {}
+    for partition, legal_id in (("train", train_id), ("holdout", holdout_id)):
+        identity = parse_legal_id(legal_id, strict_qualifiers=True)
+        revisions[partition] = {
+            "selected_release": f"fixture:release-{identity.edition}",
+            "selected_edition": identity.edition,
+        }
+        if identity.granule and identity.granule.startswith("uscode-"):
+            revisions[partition]["acquisition_granule"] = "USCODE-" + identity.granule.removeprefix("uscode-")
     ch, options, _, _, components = _rich_v3_heldout_case(
         version=version, provision_ids={"train": train_id, "holdout": holdout_id},
-        provision_revisions={
-            "train": {"selected_release": "fixture:release-2023", "selected_edition": "2023"},
-            "holdout": {"selected_release": "fixture:release-2024", "selected_edition": "2024"},
-        },
+        provision_revisions=revisions,
         defer_heldout_check=True,
     )
     dispositions = [components[partition]["declaration"] for partition in ("train", "holdout")]

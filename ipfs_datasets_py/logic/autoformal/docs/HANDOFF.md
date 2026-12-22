@@ -1,5 +1,26 @@
 # Current handoff
 
+### Keep reviewed statutory excerpts out of their own holdout
+
+Rich-context evaluation groups a reviewed U.S. Code section or subsection
+across editions even when its provision ID repeats the GovInfo granule
+from its byte-bound acquisition record. The signed locator stays in the
+source record. The split check uses the statutory address and preserves
+distinct sections, sibling subsections, and opaque granules.
+
+The direct reviewed training consumer checks protected excerpts in the
+verified source view. An overlap still withholds training when one split
+row names the SourceVersion CID and the other uses its unique signed
+source alias. A known protected document without a located range also
+withholds training. A disjoint excerpt must lie inside the verified view
+and match its text and any split fingerprint required by the profile.
+
+The existing preservation-contracts workflow includes the published
+shared-Lake regressions for aggregate expansion and final project
+accounting. Its JUnit check requires all five shared-Lake selections.
+
+The local alignment and admission tests used fictional review inputs.
+
 ## LIR-17 and LIR-20 · Rank current reviewed examples without refitting
 
 An authenticated V4 TRAIN index can supply structural examples when its only
