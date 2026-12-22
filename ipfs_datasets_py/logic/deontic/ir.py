@@ -316,6 +316,10 @@ def duration_blockers(
         for kind, reason in DURATION_REASONS.items():
             if item.get("temporal_kind") == kind:
                 reasons.add(reason)
+        if item.get("temporal_kind") in {"whichever_is_earlier", "whichever_is_later"} or _temporal_alternatives(item):
+            # The formula can retain the selector as evidence. It cannot
+            # discharge a comparison of two event-relative endpoints.
+            reasons.add(DEADLINE_ATTACHMENT_UNREPRESENTED)
     modifiers = unresolved_duration_spans(source)
     events = set(within_event_spans(source))
     calendar_starts = set(abbreviated_deadline_starts(source))

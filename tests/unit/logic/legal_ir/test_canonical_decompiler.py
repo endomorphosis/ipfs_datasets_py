@@ -1763,6 +1763,7 @@ def test_condition_direction_controls_round_trip(object_atom, conditions, text):
     "within_10_days_excluding_applications", "within_10_days_of_filing_or_receipt",
     "within_10_days,_whichever_is_sooner", "within_10_days,_whichever_deadline_comes_first",
     "within_10_days_of_detection,_whichever_comes_sooner",
+    "within_10_days_after_application_or_5_days_after_hearing,_whichever_is_earlier",
 ])
 def test_deadline_attachment_cannot_hide_in_a_controlled_atom(atom):
     from ipfs_datasets_py.logic.legal_ir.canonical_explicit_qualifiers import ExplicitQualifierCanonicalCompiler
