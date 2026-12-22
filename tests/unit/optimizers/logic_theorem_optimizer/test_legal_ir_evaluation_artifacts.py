@@ -2248,6 +2248,34 @@ def test_reviewed_source_contrast_joins_the_saved_rows_and_retains_unpaired_obse
     assert report["proof_authority"] is report["generator_invoked_by_scorer"] is False
 
 
+
+def test_reviewed_source_contrast_replays_the_single_saved_observation_once(
+        reviewed_source_contrast_controls, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    artifact = reviewed_source_contrast_controls["complete"]
+    rows, pairs, pins = _reviewed_source_contrast_arguments(artifact)
+    sizes, receipts = [], []
+    score = legal_ir_semantic_metrics.evaluate_complete_norm_payloads
+    check = _producer_owner._check_observed_source_only_retention_receipt
+
+    def count_score(examples):
+        sizes.append(len(examples))
+        return score(examples)
+
+    def count_receipt(receipt, references):
+        receipts.append([row["id"] for row in references])
+        return check(receipt, references)
+
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads", count_score)
+    monkeypatch.setattr(_producer_owner, "_check_observed_source_only_retention_receipt", count_receipt)
+    report = _producer_owner.evaluate_reviewed_source_contrasts(artifact, pairs, **pins)
+    assert report["observation_denominator"] == report["observation_outcome_counts"]["complete"] == 3
+    assert report["contrast"]["example_count"] == 2
+    assert receipts == [[row["id"] for row in rows]]
+    assert sizes.count(len(rows)) == 1
+
+
 @pytest.mark.parametrize(("variant", "outcome", "reason", "eos_reached"), [
     ("complete", "complete", None, True),
     ("incomplete", "incomplete", "output_limit_without_eos", False),

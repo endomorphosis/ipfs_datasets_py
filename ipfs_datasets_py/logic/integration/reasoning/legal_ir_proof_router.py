@@ -551,6 +551,8 @@ class LegalIRProofRouter:
                 cancellation_event, route_finished, total_deadline
             )
             attempt_cancellation = ""
+            # Keep the attempt diagnostics, but withhold results returned
+            # after cancellation or deadline expiry from proof and receipt consumers.
             if post_cancellation:
                 outcome = replace(
                     outcome,
@@ -561,6 +563,7 @@ class LegalIRProofRouter:
                     ),
                     trust_level=ProofTrustLevel.NONE,
                     reason=post_cancellation,
+                    hammer_result=None,
                 )
                 attempt_cancellation = post_cancellation
             elif route_finished > stage_deadline:
@@ -569,6 +572,7 @@ class LegalIRProofRouter:
                     status=ProofRouteStatus.TIMEOUT,
                     trust_level=ProofTrustLevel.NONE,
                     reason=outcome.reason or "stage deadline exhausted",
+                    hammer_result=None,
                 )
                 attempt_cancellation = "stage_deadline_exhausted"
             attempts.append(

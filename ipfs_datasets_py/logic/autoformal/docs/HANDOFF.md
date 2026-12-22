@@ -1,5 +1,26 @@
 # Current handoff
 
+### 2026-12-22 Source contrast replay and proof deadlines
+
+The source-contrast evaluator validates and scores the single frozen producer
+observation once. It still checks the complete saved input, admission,
+generation and metric evidence before it scores the declared pairs. The
+single-observation path requires the same artifact and independent digest in
+both internal slots. Two-observation comparisons retain both replays.
+
+The proof router drops the result of a backend call that returns after its
+stage deadline, the route deadline or operator cancellation. The terminal
+attempt still records its diagnostic, but the late result cannot enter
+reconstruction or support a proof receipt. Earlier timely results remain
+available.
+
+The historical fictional six-case fixture now has a runner-format input
+panel for source-only, compact and full context. All variants use the same
+six references and a 3,680-token output allowance. The largest complete
+request reserves 7,819 of 8,192 positions. The held-out source binding
+reopens with the same typed commitment in the runner's JSON and binary-leaf
+transport. Checkpoint, owner and device selections remain pending.
+
 ## Keep unresolved citations in repair and malformed references out of scoring
 
 Same-document section lookup supplies provenance for the cited occurrence.

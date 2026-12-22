@@ -795,6 +795,112 @@ def test_expired_stage_result_is_cancelled_by_its_budget() -> None:
     assert not result.trust_satisfied
 
 
+@pytest.mark.parametrize("disposition", [
+    "in-budget", "stage-timeout", "total-timeout", "cancelled", "late-reconstruction",
+])
+def test_portfolio_evidence_follows_the_route_deadline_and_disposition(disposition):
+    now = 0.0
+    cancelled = threading.Event()
+    reconstruction_calls = []
+
+    def portfolio_finished():
+        nonlocal now
+        now = {"stage-timeout": 0.3, "total-timeout": 1.1}.get(disposition, 0.1)
+        if disposition == "cancelled":
+            cancelled.set()
+
+    def verify(itp, script, goal, premises):
+        nonlocal now
+        reconstruction_calls.append(goal.name)
+        if disposition == "late-reconstruction":
+            now = 0.6
+        return HammerVerification(verified=True, checker="fictional-verifier", elapsed_seconds=0.01)
+
+    obligation = _obligation()
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[_proved_backend(on_call=portfolio_finished)], kernel_verifier=verify),
+        policy=ProofRoutingPolicy(
+            required_trust="kernel",
+            total_timeout_seconds=1.0,
+            stage_timeout_seconds={
+                ProofRouteStage.DETERMINISTIC: 0.1,
+                ProofRouteStage.NATIVE_LOGIC: 0.1,
+                ProofRouteStage.SMT_ATP: 0.2,
+                ProofRouteStage.LEAN_RECONSTRUCTION: 0.4,
+            },
+            enabled_routes=("smt_atp_portfolio", "native_lean_reconstruction"),
+        ),
+        clock=lambda: now,
+    )
+
+    result = router.route(
+        obligation, _goal(obligation), _premises(), cancellation_event=cancelled,
+    )
+    portfolio = next(attempt for attempt in result.attempts if attempt.route == "smt_atp_portfolio")
+    if disposition == "in-budget":
+        assert result.trust_satisfied
+        assert portfolio.status is ProofRouteStatus.PROVED
+        assert reconstruction_calls == [obligation.obligation_id]
+        assert result.hammer_result.reconstruction.checked_verification()
+    elif disposition == "late-reconstruction":
+        assert portfolio.status is ProofRouteStatus.PROVED
+        assert result.attempts[-1].status is ProofRouteStatus.TIMEOUT
+        assert reconstruction_calls == [obligation.obligation_id]
+        assert result.trust_level is ProofTrustLevel.BACKEND
+        assert not result.trust_satisfied
+        assert result.hammer_result.backend_results[0].proved
+        assert not result.hammer_result.reconstruction.checked_verification()
+    else:
+        expected = ProofRouteStatus.CANCELLED if disposition == "cancelled" else ProofRouteStatus.TIMEOUT
+        assert portfolio.status is result.status is expected
+        assert portfolio.elapsed_seconds == now
+        assert portfolio.metadata["backend_results"][0]["status"] == "proved"
+        assert reconstruction_calls == []
+        assert not result.trust_satisfied
+        assert result.hammer_result.status is HammerStatus.UNPROVED
+        assert result.hammer_result.backend_results == []
+        assert result.hammer_result.reconstruction is None
+
+
+def test_stage_timeout_does_not_emit_a_backend_proof_receipt():
+    now = 0.0
+
+    def backend_finished():
+        nonlocal now
+        now = 0.3
+
+    obligation = _obligation()
+    router = LegalIRProofRouter(
+        HammerPipeline(backends=[_proved_backend(on_call=backend_finished)]),
+        policy=ProofRoutingPolicy(
+            required_trust="backend",
+            total_timeout_seconds=1.0,
+            stage_timeout_seconds={
+                ProofRouteStage.DETERMINISTIC: 0.1,
+                ProofRouteStage.NATIVE_LOGIC: 0.1,
+                ProofRouteStage.SMT_ATP: 0.2,
+                ProofRouteStage.LEAN_RECONSTRUCTION: 0.4,
+            },
+            enabled_routes=("smt_atp_portfolio",),
+        ),
+        clock=lambda: now,
+    )
+    report = run_legal_ir_hammer(
+        {},
+        obligations=[obligation],
+        premises=_premises(),
+        config=LegalIRHammerConfig(enable_coverage_report=False),
+        proof_router=router,
+    )
+    route, = report.route_results
+    receipt, = report.reconstruction_receipts
+    assert route.status is ProofRouteStatus.TIMEOUT
+    assert report.proved_count == report.trusted_count == 0
+    assert receipt.outcome.value == "no_backend_proof"
+    assert not receipt.backend_proved
+    assert not receipt.native_reconstruction_verified
+
+
 def test_pre_cancelled_request_records_cancellation_for_all_routes() -> None:
     cancelled = threading.Event()
     cancelled.set()

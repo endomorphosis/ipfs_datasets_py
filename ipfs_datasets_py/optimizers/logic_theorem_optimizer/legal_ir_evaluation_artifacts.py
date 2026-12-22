@@ -3311,6 +3311,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
 
     require(type(include_paired_complete_payload_coverage) is bool,
             "explicit boolean paired complete payload coverage selection required")
+    if single_observation_replay:
+        require(before is after and expected_before_sha256 == expected_after_sha256
+                and all(option is None for option in (cache_source_epoch_profile, llama_cache_profiles,
+                    source_conditioning_family, matched_context_inputs, compact_panel, rich_conditioning_inputs)),
+                "single-observation replay requires one identical pinned producer observation")
 
     def capture_rich_training_context(payload, config, heldout, references):
         # This is a saved observation check, not a fresh TRAIN review replay.
@@ -3613,8 +3618,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 "complete declared retention checkpoint identities required")
         return offered, payload, config, observation
 
-    previous, prior_payload, prior_config, prior_observation = capture(before, expected_before_sha256)
-    current, next_payload, next_config, next_observation = capture(after, expected_after_sha256)
+    prior_panel = capture(before, expected_before_sha256)
+    previous, prior_payload, prior_config, prior_observation = prior_panel
+    current, next_payload, next_config, next_observation = (
+        prior_panel if single_observation_replay else capture(after, expected_after_sha256))
     observed_decodings: dict[tuple[str, str], str | None] = {}
     observed_checkpoint_manifests = {}
 
@@ -4198,7 +4205,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     matched_checkpoint_selections = None
     matched_checkpoint_lineage = None
     prior_generation, prior_row_phase = normal_source_observation(previous, prior_payload, prior_config)
-    next_generation, next_row_phase = normal_source_observation(current, next_payload, next_config)
+    next_generation, next_row_phase = (
+        (prior_generation, prior_row_phase) if single_observation_replay
+        else normal_source_observation(current, next_payload, next_config))
     require((prior_generation is None) == (next_generation is None), "retention producer routes differ")
     cuda_pair = prior_generation is not None and any("cuda_checkpoint_phase" in generation["fixed_commitment"]
                                                     for generation in (prior_generation, next_generation))
@@ -4215,12 +4224,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     "CUDA context comparison requires source-only and complete aggregate TRAIN observations in order")
             require(prior_generation["checkpoint_selection"] == next_generation["checkpoint_selection"],
                     "CUDA context comparison requires the same checkpoint selection")
-        elif single_observation_replay:
-            # Source contrasts score one exact snapshot rather than a
-            # pristine-to-fitted transition. All per-observation checks apply.
-            require(before is after and expected_before_sha256 == expected_after_sha256 and not other_comparison,
-                    "CUDA single-observation replay requires the identical pinned checkpoint observation")
-        else:
+        elif not single_observation_replay:
             require(phases == ("pristine", "fitted") and not other_comparison,
                     "CUDA retention requires ordered pristine and fitted checkpoint observations")
             require(all(prior_generation["fixed_commitment"].get(key) == next_generation["fixed_commitment"].get(key)
@@ -4475,7 +4479,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     # Authenticate both saved observations before any scorer call, including
     # validation of retained TRAIN references in a rich comparison.
     validate_panel(before, prior_payload, prior_config)
-    validate_panel(after, next_payload, next_config)
+    if not single_observation_replay:
+        validate_panel(after, next_payload, next_config)
     context_comparison = None
     if matched_context_inputs is not None:
         context_comparison = _compare_context_inputs(prior_generation, next_generation,
@@ -4515,8 +4520,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 and stable_digest(compact_receipt) == stable_digest(full_receipt),
                 "compact and full context require the same frozen TRAIN inputs, checkpoint, transport and budgets")
     if prior_generation is not None:
-        for generation, payload, config in ((prior_generation, prior_payload, prior_config),
-                                            (next_generation, next_payload, next_config)):
+        panels = [(prior_generation, prior_payload, prior_config)]
+        if not single_observation_replay:
+            panels.append((next_generation, next_payload, next_config))
+        for generation, payload, config in panels:
             if "rich_training_context" in config:
                 continue
             receipt = generation["input_receipt"]
@@ -4594,7 +4601,9 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                 "complete canonical saved TRAIN reference payloads required") from error
 
     prior_scores, prior_typed, prior_candidate = rescore(previous, prior_payload, prior_config)
-    next_scores, next_typed, next_candidate = rescore(current, next_payload, next_config)
+    next_scores, next_typed, next_candidate = (
+        copy.deepcopy((prior_scores, prior_typed, prior_candidate)) if single_observation_replay
+        else rescore(current, next_payload, next_config))
 
     def complete_payload_coverage(report):
         denominator = report["denominator"]
