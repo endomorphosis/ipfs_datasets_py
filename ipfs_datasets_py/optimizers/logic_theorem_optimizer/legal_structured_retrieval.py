@@ -1304,7 +1304,7 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
             supplemental_context_status="selected_indexed_TRAIN_examples_only_no_supplemental_lookup",
             context_policy_status="candidate_grants_no_decoder_context_permission",
             decoder_integration_status="requires_separate_live_reviewed_decoder_context_admission/v3")
-    if current.get("reviewed_objective_mask_ready") is not True:
+    if not joint._reviewed_ranking_ready(current, _admission_version=_admission_version):
         return _rich_bounded_candidate({**common, "status": "abstained_current_index_unavailable", "rows": [],
             "candidate_count": 0, "abstention_count": len(frozen["query_rows"]),
             "blockers": current.get("objective_blockers", []), "model_forward_executed": False}), []

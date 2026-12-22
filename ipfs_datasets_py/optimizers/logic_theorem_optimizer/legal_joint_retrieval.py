@@ -429,7 +429,8 @@ _PRE_QUERY_CENSUS_OWNER_SHA256 = "fe698d2c0974f78a23bd5cfc0664ea8e7a1bf1c19ffdfd
 _PRE_BACKEND_PRECISION_OWNER_SHA256 = "815ca294935145c09b4bb3b79423fd7b216a756199222277e20a3d36b55e5b2d"
 _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256 = "5baba0f639e58d5e49f23c042099dc981f04a9f5813e2fecc4c18bb6e0ba88d0"
 _PRE_REVIEWED_RELOCATION_OWNER_SHA256 = "37038dc7f5a09f0d6ea657386d600106d3fdb1f695d6ec464f40f4f2618520fe"
-_COMPATIBLE_REVIEWED_READER_AST_SHA256 = "093cec5039e273a22beebb1a83f2ed939a9b268e522901b9bb7168980c04853f"
+_PRE_SPARSE_RANKING_OWNER_SHA256 = "cd2f3a5f68f776eb01a7cd91f2598d01d61f0c02cf289935b6ee445c66944043"
+_COMPATIBLE_REVIEWED_READER_AST_SHA256 = "6bb0689788c02970a2a81ac2bc37b2d612dc7f5718e010c8514da1e9bcb4bce3"
 
 
 def _reviewed_contract(version="v2"):
@@ -487,7 +488,8 @@ def _reviewed_cpu_reader_ast_sha256():
     tree = ast.parse(Path(__file__).read_bytes())
     names = {"_raw", "checkpoint_digest", "_config", "_model", "_state", "_reviewed_contract",
              "_reviewed_checkpoint_version", "_reviewed_config", "_validate_reviewed_mask_grid",
-             "_reviewed_arrays", "_require_distinguishable_reviewed_inputs", "_reviewed_input_tensors"}
+             "_reviewed_arrays", "_reviewed_ranking_ready",
+             "_require_distinguishable_reviewed_inputs", "_reviewed_input_tensors"}
     selected = {node.name: ast.dump(node, include_attributes=False) for node in tree.body
                 if isinstance(node, ast.FunctionDef) and node.name in names}
     reader = next(node for node in tree.body
@@ -543,11 +545,12 @@ def _reviewed_implementation_compatible(checkpoint, current):
     if type(config) is not dict:
         return False
     legacy_owner = current["legacy_numerical_owner"]
-    # These predecessors use the same CPU reader. Only the exact retrieval
-    # owner pin may differ from the current implementation.
+    # These predecessors use the same numerical reader. Only the exact
+    # retrieval owner pin may differ from the current implementation.
     if any(offered == {**current, "legacy_numerical_owner": _legacy_owner_with_retrieval_pin(legacy_owner, pin)}
            for pin in (_PRE_QUERY_CENSUS_OWNER_SHA256, _PRE_BACKEND_PRECISION_OWNER_SHA256,
-                       _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256, _PRE_REVIEWED_RELOCATION_OWNER_SHA256)):
+                       _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256, _PRE_REVIEWED_RELOCATION_OWNER_SHA256,
+                       _PRE_SPARSE_RANKING_OWNER_SHA256)):
         return _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     if "fit_execution_profile" in config:
         return False
@@ -627,7 +630,23 @@ def _validate_reviewed_mask_grid(handoff, endpoints, positive, negative):
              "saved reviewed relation counts differ from the ordered mask grid")
 
 
-def _reviewed_arrays(handoff, *, _admission_version="v2"):
+def _reviewed_ranking_ready(handoff, *, _admission_version):
+    """Check whether the handoff can supply structural examples."""
+    if handoff.get("reviewed_pair_labels_authenticated") is not True:
+        return False
+    ready = handoff.get("reviewed_objective_mask_ready")
+    if ready is True:
+        return handoff.get("status") == "reviewed_objective_mask_ready"
+    blockers = handoff.get("objective_blockers")
+    # A V4 index may carry independently reviewed TRAIN endpoints even if
+    # the relation grid cannot supply positives for every training example.
+    return (_admission_version == "v4" and ready is False
+            and handoff.get("status") == "mask_preflight_blocked"
+            and type(blockers) is list and bool(blockers)
+            and all(reason in ("missing_positive_rows", "missing_positive_columns") for reason in blockers))
+
+
+def _reviewed_arrays(handoff, *, _admission_version="v2", _for_ranking=False):
     """Check a numerical asset's internal layout, without granting review authority."""
     _, owner, declarations, admission = _reviewed_owners(_admission_version)
     _require(type(handoff) is dict and len(_raw(handoff)) <= MAX_BYTES // 2,
@@ -637,11 +656,11 @@ def _reviewed_arrays(handoff, *, _admission_version="v2"):
                "v4": (getattr(owner, "REVIEWED_V4_SCHEMA", None),
                       getattr(declarations, "REVIEWED_V4_PROFILE", None))}
     schema, profile = domains[_admission_version]
+    objective_ready = handoff.get("reviewed_objective_mask_ready") is True
     _require(schema is not None and profile is not None
              and handoff.get("schema") == schema and handoff.get("profile") == profile
-             and handoff.get("status") == "reviewed_objective_mask_ready"
-             and handoff.get("reviewed_objective_mask_ready") is True
-             and handoff.get("reviewed_pair_labels_authenticated") is True,
+             and (objective_ready or _for_ranking)
+             and _reviewed_ranking_ready(handoff, _admission_version=_admission_version),
              "complete reviewed relation objective is not ready")
     body = {key: value for key, value in handoff.items() if key != "content_sha256"}
     _require(handoff.get("content_sha256") == admission.norm_content_adjudication_sha256(body),
@@ -663,14 +682,26 @@ def _reviewed_arrays(handoff, *, _admission_version="v2"):
                  "reviewed " + name + " mask has an invalid rectangular layout")
     _require(all(not (positive[i][j] and negative[i][j]) for i in range(len(source))
                  for j in range(len(formal))), "reviewed positive/negative masks overlap")
-    _require(all(any(row) for row in positive)
-             and all(any(positive[i][j] for i in range(len(source))) for j in range(len(formal))),
-             "reviewed rows and columns require positive coverage")
+    if objective_ready:
+        _require(all(any(row) for row in positive)
+                 and all(any(positive[i][j] for i in range(len(source))) for j in range(len(formal))),
+                 "reviewed rows and columns require positive coverage")
     endpoints = {name: handoff.get(name + "_endpoints") for name in ("source", "formal")}
     _require(all(type(endpoints[name]) is list and len(endpoints[name]) == len(values)
                  for name, values in (("source", source), ("formal", formal))),
              "complete reviewed mask endpoint populations required")
     _validate_reviewed_mask_grid(handoff, endpoints, positive, negative)
+    if not objective_ready:
+        missing = {
+            "rows": [row["id"] for row, cells in zip(endpoints["source"], positive, strict=True) if not any(cells)],
+            "columns": [row["id"] for row, cells in zip(endpoints["formal"], zip(*positive, strict=True), strict=True)
+                        if not any(cells)],
+        }
+        blockers = sorted("missing_positive_" + axis for axis, ids in missing.items() if ids)
+        _require(blockers and handoff.get("objective_blockers") == blockers
+                 and handoff.get("missing_positive_row_ids") == missing["rows"]
+                 and handoff.get("missing_positive_column_ids") == missing["columns"],
+                 "reviewed ranking coverage differs from the complete mask grid")
     if _admission_version == "v4":
         _require(handoff.get("endpoint_admission_version") == "v3",
                  "reviewed V4 handoff endpoint admission domain differs")
@@ -1136,11 +1167,20 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
         accepted = tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
             _PREDECESSOR_CPU_OWNER_SHA256, _PRE_QUERY_CENSUS_OWNER_SHA256,
             _PRE_BACKEND_PRECISION_OWNER_SHA256, _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256,
-            _PRE_REVIEWED_RELOCATION_OWNER_SHA256))
+            _PRE_REVIEWED_RELOCATION_OWNER_SHA256, _PRE_SPARSE_RANKING_OWNER_SHA256))
         return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)
     return type(source_profile) is dict and _raw(source_profile) == _raw(expected)
+
+
+def _random_ranking_implementation_compatible(offered):
+    """Bind a saved random ranking to an exact compatible ranking owner."""
+    current = _implementation()
+    return (offered == current or (
+        offered == _legacy_owner_with_retrieval_pin(current, _PRE_SPARSE_RANKING_OWNER_SHA256)
+        and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
+    ))
 
 
 class ReviewedLegalJointRetriever:
@@ -1275,14 +1315,14 @@ class ReviewedLegalJointRetriever:
             # candidates must not reappear through an unfiltered context table.
             common.update(endpoint_admission_version="v3", context_set_sha256=current.get("context_set_sha256"),
                 controlling_authority=False)
-        if current.get("reviewed_objective_mask_ready") is not True:
+        if not _reviewed_ranking_ready(current, _admission_version=version):
             return {**common, "status": "abstained_current_index_unavailable",
                 "rows": [{"id": query["id"], "status": "abstained", "context": None, "retrieved_ids": [],
                     "abstention_reasons": ["current_index_unavailable"]} for query in frozen["query_rows"]],
                 "abstention_count": len(frozen["query_rows"]), "retrieved_count": 0,
                 "abstention_reasons": current.get("objective_blockers", []), "training_executed": False,
                 "model_forward_executed": False}
-        _, formal_rows, _, _ = _reviewed_arrays(current, _admission_version=version)
+        _, formal_rows, _, _ = _reviewed_arrays(current, _admission_version=version, _for_ranking=True)
         history = self._checkpoint["training_handoff"]
         if not all(current[name] == history[name] for name in ("source_profile_sha256", "formal_profile_sha256")):
             return {**common, "status": "abstained_representation_profile_incompatible",

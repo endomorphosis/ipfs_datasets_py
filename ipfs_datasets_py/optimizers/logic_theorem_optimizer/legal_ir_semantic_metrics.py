@@ -3020,7 +3020,7 @@ def _retained_random_seed(checkpoint, expected_pin, producer):
         raise ValueError("random baseline training handoff differs from the selected checkpoint")
     implementation = checkpoint.get("implementation")
     if (type(implementation) is not dict
-            or implementation.get("legacy_numerical_owner") != retrieval._implementation()):
+            or not retrieval._random_ranking_implementation_compatible(implementation.get("legacy_numerical_owner"))):
         raise ValueError("random baseline ranking implementation differs from the checkpoint")
     config = checkpoint.get("config")
     seed = config.get("seed") if type(config) is dict else None
@@ -4100,19 +4100,21 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
 
     indexed_endpoints = {}
     if has_index:
+        from . import legal_joint_retrieval as retrieval
+
         # The producer uses the same sorted compact ASCII checkpoint wire.
         # Its internal content_sha256 is a different commitment.
         need(sha(index) == expected_current_index_handoff_sha256,
              'independent current index handoff digest differs')
         need(index.get('schema') == 'alignment-reviewed-train-relation-mask-handoff/v4'
              and index.get('endpoint_admission_version') == 'v3'
-             and index.get('status') == 'reviewed_objective_mask_ready'
-             and index.get('reviewed_objective_mask_ready') is True
-             and index.get('reviewed_pair_labels_authenticated') is True
+             and retrieval._reviewed_ranking_ready(index, _admission_version="v4")
              and index.get('legal_applicability_verified') is False
              and index.get('controlling_authority') is False
              and pin(index.get('context_set_sha256')),
              'ready reviewed V4 index handoff required')
+        if index["reviewed_objective_mask_ready"] is False:
+            retrieval._reviewed_arrays(index, _admission_version="v4", _for_ranking=True)
         endpoints = index.get('formal_endpoints')
         need(type(endpoints) is list and len(endpoints) == len(bank)
              and type(index.get('formal_row_count')) is int
@@ -4378,7 +4380,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if replay_random:
         from . import legal_joint_retrieval as retrieval
 
-        need(frozen[6]["implementation"]["legacy_numerical_owner"] == retrieval._implementation(),
+        need(retrieval._random_ranking_implementation_compatible(
+             frozen[6]["implementation"]["legacy_numerical_owner"]),
              "random ranking implementation changed during replay")
     if replay_joint:
         retriever._integrity()

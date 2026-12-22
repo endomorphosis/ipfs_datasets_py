@@ -1,5 +1,25 @@
 # Current handoff
 
+## LIR-17 and LIR-20 · Rank current reviewed examples without refitting
+
+An authenticated V4 TRAIN index can supply structural examples when its only
+fit blockers are source rows or formal columns that lack a positive relation.
+Current endpoint and pair review, source and representation identity, protected
+splits, dependency exclusions and reference-target exclusions still apply.
+Unknown and analogy pairs retain zero values in both objective masks. Fitting
+and checkpoint restore still require complete positive coverage.
+
+Lexical, raw, random and learned ranking, rich context construction and saved
+evaluation use the same ranking eligibility. The prior reader's exact source
+pin remains valid for compatible checkpoints. A checkpoint produced by that
+reader on a signed fictional fixture restored with exact weights and bytes.
+
+The baseline reproduced four unavailable ranking modes, a rich-context
+abstention and a saved-evaluation refusal. The full joint-retrieval suite and
+eight rich-context controls passed locally, including stale-source and
+reference-exclusion checks. These checks cover the software with authored
+vectors and fictional reviews.
+
 ## Compare proof-feedback arms on matched evidence
 
 Proof-feedback write admission checks the observed support for each retained

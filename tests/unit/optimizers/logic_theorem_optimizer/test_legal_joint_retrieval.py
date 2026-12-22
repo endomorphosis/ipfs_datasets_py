@@ -1991,7 +1991,8 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
                                   split_metadata=None, exclude_artifact=False, retain_formal_lane=False, query=None,
                                   random_checkpoint_out=None, joint_checkpoint_out=None,
                                   retained_query_statute_family=None,
-                                  training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True):
+                                  training_jurisdiction=None, query_jurisdiction=None, query_vector_available=True,
+                                  sparse_objective=False):
     """Exercise signed admission on fixed vectors, optionally with a tiny joint fit."""
     from tests.unit.logic.formalization.autoencoder import test_alignment_relation_mask_handoff as owner
 
@@ -2003,6 +2004,13 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
         retained_query_statute_family=retained_query_statute_family,
         training_jurisdiction=training_jurisdiction, query_jurisdiction=query_jurisdiction,
         query_vector_available=query_vector_available)
+    if sparse_objective:
+        body = indexed["preparation_inputs"]["body"]
+        endpoint_id = body["formal_endpoints"][-1]["id"]
+        for relation in body["pairs"]:
+            if relation["right_id"] == endpoint_id:
+                relation.update(relation="unknown", evidence_refs=[])
+        owner._refresh_reviewed_pair_ledger(indexed, "v4")
     forbidden = {query["id"]: []}
     if exclude_artifact:
         forbidden[query["id"]].append(indexed["preparation"]["formal_endpoints"][-1]["formal_view_sha256"])
@@ -2020,7 +2028,10 @@ def _reviewed_v4_fixed_comparison(*, share_first_statute_family=False, evidence_
                 "formal_lane", "expected_formal_lane_bindings")}))
 
     current_index_handoff = owner.reviewed_mask_compile_v4(indexed)
-    assert current_index_handoff["reviewed_objective_mask_ready"] is True
+    assert current_index_handoff["reviewed_pair_labels_authenticated"] is True
+    assert current_index_handoff["reviewed_objective_mask_ready"] is not sparse_objective
+    if sparse_objective:
+        assert current_index_handoff["missing_positive_column_ids"] == [endpoint_id]
     current_index_sha256 = retrieval.checkpoint_digest(current_index_handoff)
     assert current_index_sha256 != retrieval.checkpoint_digest(historical_handoff)
 
@@ -2171,6 +2182,32 @@ def _score_v4_fixed_comparison(
         expected_rankings_sha256=pin(rankings), expected_reference_rows_sha256=pin(references),
         expected_candidate_rows_sha256=pin(candidates), ranking_depth=ranking_depth, cutoffs=(1, ranking_depth),
         **evidence, **evidence_checks)
+
+
+def test_reviewed_v4_saved_rankings_replay_current_sparse_objective():
+    evidence, checkpoint = {}, {}
+    retrieve, references, candidates, index, historical = _reviewed_v4_fixed_comparison(
+        evidence_out=evidence, retain_formal_lane=True, random_checkpoint_out=checkpoint,
+        sparse_objective=True,
+    )
+    assert historical["reviewed_objective_mask_ready"] is True
+    assert index["reviewed_objective_mask_ready"] is False
+    digest = retrieval.checkpoint_digest
+    rankings = retrieve(("lexical", "raw", "random"), 6)
+    report = _score_v4_fixed_comparison(
+        rankings, references, candidates, ranking_depth=6,
+        current_index_handoff=index, expected_current_index_handoff_sha256=digest(index),
+        eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence),
+        random_order_checkpoint=checkpoint, expected_random_order_checkpoint_sha256=digest(checkpoint),
+        replay_raw_cosine=True,
+    )
+    assert report["random_order_replayed"] is True
+    assert report["raw_cosine_replay"]["queries_recomputed"] == 1
+    weak_endpoint, = index["missing_positive_column_ids"]
+    for mode in rankings:
+        row, = rankings[mode]["rows"]
+        assert row["status"] == "retrieved"
+        assert weak_endpoint in row["retrieved_ids"]
 
 
 @pytest.mark.parametrize("recorded_history", [True, False], ids=["recorded", "older-unreported"])
@@ -2976,7 +3013,7 @@ def test_reviewed_v4_posthoc_cosine_geometry_uses_eligible_cpu_matrix():
 @pytest.mark.parametrize("change", [
     None, "reported", "abstained", "reversed", "different-pair", "bad-pin", "missing-pin", "missing-checkpoint",
     "without-eligibility", "without-random", "unmatched-checkpoint", "other-history", "stale-history",
-    "ranker-changed", "v3", "negative", "large", "boolean", "fraction", "no-seed", "late-seed",
+    "ranker-changed", "immediate-predecessor", "v3", "negative", "large", "boolean", "fraction", "no-seed", "late-seed",
 ])
 def test_reviewed_v4_posthoc_random_order(reviewed_v4_random_comparison, change, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
@@ -3009,6 +3046,9 @@ def test_reviewed_v4_posthoc_random_order(reviewed_v4_random_comparison, change,
         checkpoint["training_handoff"]["formal_endpoints"].reverse()
     elif change == "ranker-changed":
         checkpoint["implementation"]["legacy_numerical_owner"]["files"]["legal_joint_retrieval.py"] = "0" * 64
+    elif change == "immediate-predecessor":
+        checkpoint["implementation"]["legacy_numerical_owner"]["files"]["legal_joint_retrieval.py"] = (
+            "cd2f3a5f68f776eb01a7cd91f2598d01d61f0c02cf289935b6ee445c66944043")
     elif change == "v3":
         checkpoint["schema"] = retrieval.REVIEWED_V3_SCHEMA
     elif change in ("negative", "large", "boolean", "fraction"):
@@ -3040,14 +3080,14 @@ def test_reviewed_v4_posthoc_random_order(reviewed_v4_random_comparison, change,
             rankings, refs, bank, ranking_depth=depth, current_index_handoff=index,
             expected_current_index_handoff_sha256=digest(index), **kwargs)
 
-    if change not in (None, "reported", "abstained"):
+    if change not in (None, "reported", "abstained", "immediate-predecessor"):
         message = ("seeded order" if change in ("reversed", "different-pair") else
                    "input changed" if change == "late-seed" else "random")
         with pytest.raises(ValueError, match=message):
             score()
         return
     result = score()
-    assert result["random_order_replayed"] is (change is None)
+    assert result["random_order_replayed"] is (change in (None, "immediate-predecessor"))
     assert result["lexical_ranking_replayed"] is (change != "abstained")
     assert result["input_commitments"].get("random_order_checkpoint") == (
         None if change == "reported" else digest(checkpoint))
@@ -3758,12 +3798,15 @@ def test_reviewed_v4_query_census_preserves_prior_source_pins_without_checkpoint
     assert not retrieval._reviewed_implementation_compatible({"implementation": altered, "config": {}}, current)
 
 
-def test_reviewed_role_relocation_preserves_immediate_source_predecessor():
+@pytest.mark.parametrize("owner_sha256", [
+    "37038dc7f5a09f0d6ea657386d600106d3fdb1f695d6ec464f40f4f2618520fe",
+    "cd2f3a5f68f776eb01a7cd91f2598d01d61f0c02cf289935b6ee445c66944043",
+], ids=["pre-role-relocation", "pre-sparse-retrieval"])
+def test_reviewed_role_relocation_preserves_immediate_source_predecessor(owner_sha256):
     current = retrieval._reviewed_implementation("v4")
     prior = copy.deepcopy(current)
     legacy = prior["legacy_numerical_owner"]
-    legacy["files"]["legal_joint_retrieval.py"] = (
-        "37038dc7f5a09f0d6ea657386d600106d3fdb1f695d6ec464f40f4f2618520fe")
+    legacy["files"]["legal_joint_retrieval.py"] = owner_sha256
     fit = {"fit_execution_profile": retrieval.REVIEWED_V4_CUDA_FIT_PROFILE}
     assert retrieval._reviewed_implementation_compatible({"implementation": prior, "config": {}}, current)
     assert retrieval._reviewed_implementation_compatible({"implementation": prior, "config": fit}, current)
@@ -3825,3 +3868,86 @@ def test_reviewed_v4_cuda_fit_reads_effective_matmul_precision(
         cuda_matmul.fp32_precision = "tf32"
     with pytest.raises(ValueError, match="numerical or allocator profile changed"):
         guard()
+
+
+@pytest.fixture(scope="module")
+def reviewed_v4_sparse_retrieval_bank(reviewed_v4_inference_precision):
+    model, owner, indexed, query, lane, expected = reviewed_v4_inference_precision
+    sparse = owner.reviewed_pair_clone_v2(indexed)
+    analogy_only_id = "formal:a:1"
+    pairs = sparse["preparation_inputs"]["body"]["pairs"]
+    column = [pair for pair in pairs if pair["right_id"] == analogy_only_id]
+    equivalent, = [pair for pair in column if pair["relation"] == "equivalent"]
+    equivalent.update(relation="analogy", evidence_refs=[])
+    owner._refresh_reviewed_pair_ledger(sparse, "v4")
+
+    current = owner.reviewed_mask_compile_v4(sparse)
+    assert current["reviewed_pair_labels_authenticated"] is True
+    assert current["reviewed_objective_mask_ready"] is False
+    assert current["objective_blockers"] == ["missing_positive_columns"]
+    assert current["missing_positive_column_ids"] == [analogy_only_id]
+    assert not current["missing_positive_row_ids"]
+    sparse_pairs = [pair for pair in current["pair_rows"] if pair["right_id"] == analogy_only_id]
+    assert {pair["relation"] for pair in sparse_pairs} == {"analogy", "unknown"}
+    assert all(pair["objective_positive"] is pair["objective_permitted_negative"] is False
+               for pair in sparse_pairs)
+    return model, owner, sparse, query, lane, expected, current
+
+
+@pytest.mark.parametrize("mode", ("raw", "joint", "random", "lexical"))
+def test_reviewed_v4_ranks_authenticated_bank_with_a_non_objective_endpoint(reviewed_v4_sparse_retrieval_bank, mode):
+    model, owner, sparse, query, lane, expected, current = reviewed_v4_sparse_retrieval_bank
+    checkpoint = model.checkpoint
+    endpoint_ids = {endpoint["id"] for endpoint in current["formal_endpoints"]}
+    ranked = _structural_call(model, owner, sparse, query, lane, expected, mode=mode, top_k=len(endpoint_ids))
+
+    assert ranked["status"] == "retrieval_completed"
+    assert ranked["current_index_handoff_sha256"] == retrieval.checkpoint_digest(current)
+    assert ranked["checkpoint_sha256"] == retrieval.checkpoint_digest(checkpoint)
+    assert ranked["current_index_differs_from_training"] is True
+    assert ranked["model_forward_executed"] is (mode == "joint")
+    assert ranked["query_target_access"] is ranked["decoder_context_admitted"] is False
+    assert ranked["legal_applicability_verified"] is ranked["controlling_authority"] is False
+    row, = ranked["rows"]
+    assert row["status"] == "retrieved"
+    assert row["eligible_rows"] == len(endpoint_ids)
+    assert len(row["retrieved_ids"]) == len(endpoint_ids)
+    assert set(row["retrieved_ids"]) == endpoint_ids
+    assert model.checkpoint == checkpoint
+
+
+def test_reviewed_v4_sparse_retrieval_bank_cannot_fit(reviewed_v4_sparse_retrieval_bank, monkeypatch):
+    _, owner, sparse, _, _, _, _ = reviewed_v4_sparse_retrieval_bank
+    args, options = owner.reviewed_mask_arguments_v2(sparse)
+
+    def forbid_model(*args, **kwargs):
+        pytest.fail("an objective-incomplete bank reached model construction")
+
+    monkeypatch.setattr(retrieval, "_model", forbid_model)
+    with pytest.raises(ValueError, match="objective|positive coverage"):
+        retrieval.train_reviewed_retriever_v4(*args, **options, steps=1, joint_dimension=8)
+
+
+@pytest.mark.parametrize("damage", ("pair-review-withdrawn", "stale-endpoint"))
+def test_reviewed_v4_sparse_retrieval_bank_still_requires_current_custody(reviewed_v4_sparse_retrieval_bank, damage):
+    model, owner, sparse, query, lane, expected, _ = reviewed_v4_sparse_retrieval_bank
+    damaged = owner.reviewed_pair_clone_v2(sparse)
+    if damage == "pair-review-withdrawn":
+        damaged["reviews"] = []
+    else:
+        identity = "fixture:v4-admission-a"
+        entry = damaged["preparation_inputs"]["endpoint_admissions"][identity]
+        artifact = entry["kwargs"]["preparation_inputs"]["declaration"]["units"][0]["source_artifact_id"]
+        damaged["current_endpoint_observations"][identity]["observed_artifact_sha256s"][artifact] = "0" * 64
+
+    current = owner.reviewed_mask_compile_v4(damaged)
+    assert current["reviewed_pair_labels_authenticated"] is False
+    ranked = _structural_call(model, owner, damaged, query, lane, expected, mode="lexical", top_k=1)
+
+    assert ranked["current_index_handoff_sha256"] == retrieval.checkpoint_digest(current)
+    assert ranked["status"] == "abstained_current_index_unavailable"
+    assert ranked["model_forward_executed"] is False
+    assert ranked["retrieved_count"] == 0
+    row, = ranked["rows"]
+    assert row["retrieved_ids"] == []
+    assert row["context"] is None

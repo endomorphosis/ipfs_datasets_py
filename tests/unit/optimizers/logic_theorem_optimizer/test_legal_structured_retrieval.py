@@ -1765,13 +1765,13 @@ def source_bound_ranked_fixture(tmp_path_factory, rich_fixture_owners):
     }
 
 
-def _fixed_vector_ranked_call(owner, query_owner, case, version):
+def _fixed_vector_ranked_call(owner, query_owner, case, version, *, current_case=None):
     torch = pytest.importorskip("torch")
     compile_masks = getattr(owner.subject, "compile_reviewed_train_relation_masks_" + version)
     mask_args, mask_options = owner.reviewed_mask_arguments_v2(case)
     historical = compile_masks(*mask_args, **mask_options)
     indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
-        owner, case, admission_version=version)
+        owner, case if current_case is None else current_case, admission_version=version)
 
     class NoLearnedProjection:
         def state_dict(self):
@@ -1796,11 +1796,12 @@ def _fixed_vector_ranked_call(owner, query_owner, case, version):
     return args, kwargs
 
 
-def _source_bound_ranked_call(seed, version):
+def _source_bound_ranked_call(seed, version, *, current_case=None):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as bound
 
     owner, query_owner, replay, cases = seed
-    args, kwargs = _fixed_vector_ranked_call(owner, query_owner, cases[version], version)
+    args, kwargs = _fixed_vector_ranked_call(
+        owner, query_owner, cases[version], version, current_case=current_case)
     identity = "fixture:norm-admission" if version == "v3" else "fixture:v4-admission-a"
     supplied = kwargs["example_consumer_inputs"][identity]
     supplied.update(bound_component_inputs=copy.deepcopy(replay),
@@ -1823,6 +1824,52 @@ def test_ranked_context_preserves_current_signed_source_replay(source_bound_rank
     assert component["bound_component_inputs"] == offered["bound_component_inputs"]
     assert prepared["selection_provenance"]["decoder_context_admitted"] is False
     assert prepared["selection_provenance"]["legal_applicability_verified"] is False
+
+
+def test_ranked_v4_rich_context_retains_reviewed_example_without_objective_positive(source_bound_ranked_fixture):
+    owner, _, _, cases = source_bound_ranked_fixture
+    current_case = owner.reviewed_pair_clone_v2(cases["v4"])
+    body = current_case["preparation_inputs"]["body"]
+    endpoint = next(row for row in body["formal_endpoints"] if row["admission_id"] == "fixture:v4-admission-a")
+    pairs = [pair for pair in body["pairs"] if pair["right_id"] == endpoint["id"]]
+    assert any(pair["relation"] in ("corresponding", "equivalent") for pair in pairs)
+    for position, pair in enumerate(pairs):
+        pair.update(
+            relation="analogy" if position == 0 else "unknown",
+            reason="Fictional whole-ledger review supplies no objective label for this pair.",
+            evidence_refs=[],
+        )
+    owner._refresh_reviewed_pair_ledger(current_case, "v4")
+    args, kwargs, identity = _source_bound_ranked_call(
+        source_bound_ranked_fixture, "v4", current_case=current_case)
+    current_inputs = kwargs["retrieval_inputs"]
+    ranking_only = {"query_source_lane", "expected_query_lane_bindings", "expected_query_split",
+                    "forbidden_reference_formal_sha256s", "expected_forbidden_reference_sha256", "top_k", "mode"}
+    handoff = owner.subject.compile_reviewed_train_relation_masks_v4(
+        *args[2:], **{key: value for key, value in current_inputs.items() if key not in ranking_only})
+    historical = args[0].checkpoint["training_handoff"]
+    assert historical["reviewed_objective_mask_ready"] is True
+    assert handoff["reviewed_pair_labels_authenticated"] is True
+    assert handoff["reviewed_objective_mask_ready"] is False
+    assert handoff["missing_positive_column_ids"] == [endpoint["id"]]
+    assert set(handoff["objective_blockers"]) <= {"missing_positive_rows", "missing_positive_columns"}
+
+    candidate = structured.build_reviewed_rich_context_candidates_v4(*args, **kwargs)
+    assert candidate["status"] == "candidate_only" and candidate["candidate_count"] == 1, candidate["blockers"]
+    assert candidate["current_index_handoff_sha256"] == structured.joint.checkpoint_digest(handoff)
+    assert candidate["checkpoint_sha256"] == structured.joint.checkpoint_digest(args[0].checkpoint)
+    [row] = candidate["rows"]
+    [example] = [example for example in row["examples"]
+                 if any(ref["id"] == endpoint["id"] for ref in example["selected_endpoint_refs"])]
+    assert example["admission_id"] == identity and example["unit_id"] == endpoint["unit_id"]
+    [original] = [item for item in kwargs["example_consumer_inputs"][identity]["rows"]
+                  if item["unit_id"] == example["unit_id"]]
+    assert example["source_text"] == original["source_text"]
+    assert example["canonical_ir"] == original["canonical_ir"]
+    assert example["TRAIN_consumer_custody"]["status"] == "ready"
+    assert example["training_mask"] == example["evaluation_gold_mask"] == 0
+    assert not any(candidate[name] for name in ("legal_applicability_verified", "decoder_context_admitted",
+                                               "model_forward_executed", "proof_authority", "training_executed"))
 
 
 @pytest.mark.parametrize("version", ("v3", "v4"))
