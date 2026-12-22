@@ -1,5 +1,20 @@
 # Current handoff
 
+### LIR-22 and LIR-23 · Preserve the whole set of conditional readings
+
+Use [the family reader](guides/uscode_source_coordinates.md#encode-all-readings-of-a-conditional)
+when the single-reading exercise cannot express the input. The two
+notations stay separate. On the historical panel, the new deterministic
+route recovered 1,281 of 1,314 occurrences, with 33 unresolved and no
+governing interpretation selected. Keep the [old model comparison](TRAINING_HISTORY.md#conditional-coverage-before-fitting-the-larger-grammar)
+separate from this number.
+
+Lean 4.34.1 reported no axiom dependencies for 5,370 library declarations
+and 59 modal checks. Both deliberate mutations failed. The CLI accepted
+20 controls, refused 21 malformed terms and rejected 81 mismatched checks.
+All 225 compiled library objects were retained separately. No statutory
+admission, new model fit or proof reward follows from this replay.
+
 ### Keep reviewed statutory excerpts out of their own holdout
 
 Rich-context evaluation groups a reviewed U.S. Code section or subsection

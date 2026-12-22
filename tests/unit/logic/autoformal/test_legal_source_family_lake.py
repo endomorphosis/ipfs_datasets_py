@@ -4301,7 +4301,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 5340 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 5370 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4359,6 +4359,8 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("DCECFormula", "| _, .cognitive _ _ _ => none", "| _, .cognitive _ _ p => project p"),
     ("DCECFormula", "attitude m.minds op (value m.base v a)", "attitude m.minds .belief (value m.base v a)"),
     ("DCECFormula", "m.clock (value m.base v instant)", "0"),
+    ("USCode/ConditionNames", "readSlots x = some c ∧ readSlots z = some c", "readSlots x = some c ∧ readSlots x = some c"),
+    ("USCode/ConditionNames", "let choices ← names.mapM viewOf", "let choices ← names.reverse.mapM viewOf"),
     ("USCode/ConditionTraining", "inverseCode shorter = some returned", "inverseCode shorter = some s"),
     ("USCode/ConditionTraining", "def shortest (r : Rule) : Offer := ⟨r,.simple,false⟩", "def shortest (r : Rule) : Offer := ⟨r,.explicit,true⟩"),
     ("USCode/ConditionTraining", "if reverseCheck x.chosen t others then", "if completeReturn x.chosen t then"),
@@ -4696,7 +4698,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 5340
+    assert len(verified) == len(set(verified)) >= 5370
 
 
 def test_lean_logic_library_has_named_examples_for_the_current_catalog():
@@ -5309,6 +5311,32 @@ def test_lean_logic_library_checks_controlled_answers_before_pricing():
     emitter = (root / "Tools/EmitModal.lean").read_text(encoding="utf-8")
     assert "readCode v" in emitter and "inverseCode v == some row.source" in emitter
     assert "pay row ⟨row,vs⟩" in emitter and "t == v" in emitter
+
+
+def test_lean_logic_library_checks_full_conditional_family_both_directions():
+    files = gate.lean_logic_sources()
+    core = files["IPFSLogic/USCode/ConditionNames.lean"]
+    assert "let choices ← names.mapM viewOf" in core
+    assert "Recovery.restoreAll ps" in core
+    assert "let ps ← Recovery.collect result.1" in core
+    assert "let d ← Recovery.decodeAll ps result.2" in core
+    assert "render c = s ∧ readSlots x = some c ∧ readSlots z = some c" in core
+    checks = files["Tests/Axioms.lean"].splitlines()
+    scope = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family"
+    for goal in ("lexical_iff", "program_iff", "checked", "exact_term", "same_readings",
+                 "all_meanings", "agreement", "unambiguous"):
+        assert checks.count(f"#print axioms {scope}.{goal}") == 1
+
+    root = Path(gate.__file__).parent / "lean"
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert "theorem guardDirection : (family argument >>= invert) = some question" in controls
+    assert "#print axioms IPFSLogic.Tests.ConditionalFamily.guardDirection" in controls
+    inspector = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    for mode, function in (("slots", "lexical"), ("expand", "expand"),
+                           ("term", "target"), ("inverse", "inverse")):
+        assert f'"family-{mode}" => pure (Names.Family.{function} s)' in inspector
+    assert 'mode == "family-check"' in inspector
+    assert 'Names.Family.check (w original) (w input) (w candidate) (w returned)' in inspector
 
 
 def test_lean_logic_library_checks_shortening_and_independent_cycle():

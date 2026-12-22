@@ -660,3 +660,64 @@ theorem origin {b : Book} {a : Use} {k : Target} (h : LocalUse.lookup b a .expli
 end IPFSLogic.Tests.RelativeConditions
 
 #print axioms IPFSLogic.Tests.RelativeConditions.origin
+
+namespace IPFSLogic.Tests.ConditionalFamily
+open USCode USCode.Surface
+open USCode.TrailingCondition (readings)
+open USCode.TrailingCondition.Controlled.Names.Family
+
+def question := w "The clerk may serve a notice only if the file is complete."
+private def fields := w "_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete"
+def argument := " ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete "
+private def answer := application (w argument)
+private def agreement := check question fields answer fields
+
+#guard (family argument >>= invert) == some question
+#guard agreement.isSome
+#guard (agreement.map readings) == some [.rule .permission,.prerequisite]
+
+theorem guardDirection : (family argument >>= invert) = some question := by
+  exact (exact_term (c := ⟨⟨[],[],.named,w "The clerk",.may,false,false,
+    w "serve a notice"⟩,false,.onlyIf,w "the file is complete"⟩)
+    (arg := argument) (s := question) (x := fields) (z := fields) (by decide)).2
+
+private def preserves (s : String) (n : Nat) : Bool :=
+  let text := w s
+  match lexical text, target text with
+  | some x, some y => expand x == some text && inverse y == some text &&
+    ((check text x y x).map fun c => (readings c).length) == some n
+  | _, _ => false
+
+#guard preserves "Each guard shall record all reports if the depot is open." 2
+#guard preserves "Any steward may not keep a key unless the lock is open." 6
+#guard preserves "The clerk may not keep a key only if the lock is open." 3
+#guard preserves "No clerk shall publish a notice if the office opens." 6
+#guard preserves "No clerk must retain a docket if the office closes." 4
+#guard preserves "No clerk may register a notice unless the office closes." 4
+#guard preserves "This section shall not apply if the file is missing." 1
+#guard preserves "Under subsection (2), every clerk must record an entry, provided that the office opens." 2
+#guard preserves "The Z–8 custodian must record the 47 reports if the office opens." 2
+
+-- Even internally reversible alternative spellings, qualifiers and subjects
+-- cannot replace the independent original or its reconstituted English.
+private def substitute (s : String) :=
+  match lexical (w s), target (w s) with
+  | some x, some y =>
+    inverse y == some (w s) && (check question fields y fields).isNone &&
+    (check question x answer fields).isNone && (check question fields answer x).isNone
+  | _, _ => false
+#guard substitute "The clerk may serve a notice if the file is complete."
+#guard substitute "The clerk may serve a notice, only if the file is complete."
+#guard substitute "The clerk may serve a notice only if the file is incomplete."
+#guard substitute "The clerk may not serve a notice only if the file is complete."
+#guard substitute "Each clerk may serve a notice only if the file is complete."
+#guard substitute "If authorized, the clerk may serve a notice only if the file is complete."
+#guard substitute "The clerk may serve a report only if the file is complete."
+
+#guard (analyze (w "family \" ruleallowed_prerequisite_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \"")).isNone
+#guard (analyze (w "family \" ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \" junk")).isNone
+#guard (analyze (w "family \" ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete \"\n#check main")).isNone
+
+end IPFSLogic.Tests.ConditionalFamily
+
+#print axioms IPFSLogic.Tests.ConditionalFamily.guardDirection

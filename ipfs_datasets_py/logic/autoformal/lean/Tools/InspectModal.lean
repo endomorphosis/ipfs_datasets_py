@@ -57,10 +57,7 @@ private def name : View → String
   | .applicability => "applicability"
   | .prerequisite => "prerequisite"
 
-private def choices : List View :=
-  let ks : List Modality.Sense := [.obligation,.permission,.prohibition,
-    .requiredOmission,.noDuty,.noPermission,.permitOmission]
-  [.applicability,.prerequisite] ++ ks.map View.rule ++ ks.map View.act
+private def choices := Names.Family.views
 
 private def flag (x : Bool) : Text := if x then [49] else [48]
 
@@ -163,6 +160,7 @@ def modes := ["cited","cited-analysis","cited-inverse","cited-normal","cited-ori
               "condition-read-answer","condition-compact","condition-observed",
               "condition-grade","condition-prices","condition-trials",
               "condition-cycle-prices","condition-cycle-trials",
+              "family-slots","family-expand","family-term","family-inverse","family-check",
               "name-prose","name-program","expand-prose","expand-program","name-check",
               "condition-profile","condition-style","profile-text","profile-original",
               "profiles-text","profiles-original","profiles-check"]
@@ -248,6 +246,10 @@ private def one (mode : String) (s : Text) : IO Text := do
     | "condition-profile" => pure (ConditionalProfile.projectAll s)
     | "condition-style" => pure (ConditionalProfile.spelling s)
     | "profile-text" => pure (ConditionalProfile.normalize s)
+    | "family-slots" => pure (Names.Family.lexical s)
+    | "family-expand" => pure (Names.Family.expand s)
+    | "family-term" => pure (Names.Family.target s)
+    | "family-inverse" => pure (Names.Family.inverse s)
     | "name-prose" => pure (Names.pack .prose s)
     | "name-program" => pure (Names.pack .program s)
     | "expand-prose" => pure (Names.unpack .prose s)
@@ -276,7 +278,8 @@ def batch (mode path dest : String) : IO Unit := do
   let mut previous := 0
   let mut sources : List Text := []
   let mut output := ByteArray.empty
-  let bound := if ["profiles-text","profiles-original","profiles-check"].contains mode then
+  let bound := if mode == "family-check" then 4 * 4096 + 3
+    else if ["profiles-text","profiles-original","profiles-check"].contains mode then
       4096 + 6 * (4352 + 1)
     else if ["profile-original","profile-text","cited-normal","cited-inverse",
       "cited-original"].contains mode then 4352 else 4096
@@ -298,6 +301,12 @@ def batch (mode path dest : String) : IO Unit := do
       pure ((ConditionalProfile.originalFamily line).getD (w "open/condition"))
     else if mode == "profiles-check" then
       pure ((ConditionalProfile.checkFamily line).getD (w "open/condition"))
+    else if mode == "family-check" then do
+      let [original,input,candidate,returned] := line.splitOn "\t" | throw (IO.userError "family fields")
+      unless [original,input,candidate,returned].all (fun x => x.utf8ByteSize ≤ 4096) do
+        throw (IO.userError "family size")
+      let checked := Names.Family.check (w original) (w input) (w candidate) (w returned)
+      pure ((checked.map TrailingCondition.encode).getD (w "open/condition"))
     else if mode == "name-check" then do
       let [original,input,candidate] := line.splitOn "\t" | throw (IO.userError "name fields")
       unless original.utf8ByteSize ≤ 256 && input.utf8ByteSize ≤ 400 && candidate.utf8ByteSize ≤ 400 do

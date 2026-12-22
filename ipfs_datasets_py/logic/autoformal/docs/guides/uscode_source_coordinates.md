@@ -1055,6 +1055,62 @@ The evaluator in `ConditionTests.lean` uses a single potential bearer, two ideal
 
 In the retained House 119-102 corpus, `Tests/Modal.lean` uses `usc10.xml` block 4948 and `usc28.xml` block 901 from the projected text inventory. The report permission and the council attendance duty illustrate two proposed interpretations. `forceChanged` and `excuseChanged` distinguish mutations. `dualDoesNotRestore` is an independent fictional control. No resolution of “this subsection”, legal scope or current authority follows from these checks.
 
+## Encode all readings of a conditional
+
+Use `Tools/InspectModal.lean` with a mode, an input file and a new output
+path. Records are UTF-8 separated by NUL. Each field is limited to 4,096
+bytes. Keep the source and the reference program out of the reverse call.
+
+| Mode | Input | Successful output |
+| --- | --- | --- |
+| `family-slots` | Original sentence | Nine lexical fields for the forward model |
+| `family-expand` | Lexical fields | Reconstructed sentence |
+| `family-term` | Original sentence | Deterministic reference program for all offered readings |
+| `family-inverse` | Program only | Wording recovered through the relational formulas and spelling code |
+| `family-check` | Original, input slots, proposed program, returned slots, separated by tabs | Exact TC1 term for that occurrence |
+
+For example, consider a fictional notice rule.
+
+```text
+The clerk may serve a notice only if the file is complete.
+```
+
+The lexical representation has no field naming the interpretation.
+
+```text
+_ bare _The_clerk may positive _serve_a_notice joined only_if _the_file_is_complete
+```
+
+The following application uses
+`IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family`.
+
+```lean
+family " ruleallowed_prerequisite necessary bare may positive joined _ _The_clerk _serve_a_notice _the_file_is_complete "
+```
+
+The first token inside the quotes requires both the permission reading
+with a necessary condition and the prerequisite reading, in that order.
+The remaining tokens identify guard direction, binder spelling, modal,
+sign, punctuation, context, actor, action and test. The spelling code is
+less than 256. The context can include a heading. Predicate phrases remain
+opaque and role assignments follow this grammar.
+
+A copied atom starts with an underscore. Inside it, an underscore means
+space. ASCII letters and digits appear directly except for `Z`. Encode
+other bytes and `Z` itself as `Z` followed by two digits A through P
+representing nibbles zero through fifteen. Empty context is one underscore.
+Alternative escapes, invalid UTF-8, altered punctuation, missing readings
+and trailing program text fail the canonical check. The reader treats a
+candidate as data and never evaluates user code.
+
+Use `family-check` on the model's actual two outputs. A different rule can
+make a valid round trip on its own. The `agreement` theorem requires the
+formal inverse and both lexical inverses to identify the same original
+bytes. The `all_meanings` theorem covers each offered reading under the
+given interpretation. An unresolved subject can have valid slots but no
+program. Keep `open/condition` in the denominator. There is no automatic
+selection of legal meaning, review status or training credit.
+
 ## Shorten a checked conditional and check its return
 
 Use `condition-compact` on a generated Lean term alone. It accepts the

@@ -1,5 +1,28 @@
 # Training and experiment history
 
+## Conditional coverage before fitting the larger grammar
+
+The historical 119-102 trailing-condition panel has 1,314 occurrences
+and 1,252 distinct texts. This is a selected subset from an older edition.
+In the original named exercise, all five frozen CPU checkpoints had the
+same bottleneck. Only 448 sources could be encoded, and the deterministic
+reference could represent just two. Each arm completed 448 forward and
+448 reverse calls. Four English returns were byte-exact. Ranks 70 and 71
+failed the program check despite returning the words. Only ranks 175 and
+853 passed both directions. Both programs compiled in Lean 4.34.1, with
+24 axiom-free declaration checks including scope counterexamples. Neither
+example resolves which reading governs. See the [frozen comparison](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/c7aa4debf1a3e165f9bfe4b0b6875b65871ca9f8/releases/20261222-ipfslogic-conditional-historical-baseline-3b9af469).
+
+The separate [complete-family notation](guides/uscode_source_coordinates.md#encode-all-readings-of-a-conditional)
+preserved all 1,314 lexical inputs. Lean matched 1,281 occurrences to the
+prior ordered profiles, then recovered their exact UTF-8 and TC1 bytes.
+Those occurrences contain 1,221 distinct program strings and 3,539 readings.
+The other 33 still have no offered interpretation. The readings per source
+were one for 185 occurrences, two for 716, four for 179 and six for 201.
+This is deterministic coverage. The measured programs used no model weights.
+The comparison supplies no legal labels. For the next model fit use separate
+fictional training inputs and count incomplete and unsupported returns.
+
 ## Shorter programs exposed a polarity error
 
 A 23,334-parameter CPU pointer model learned both directions of a
