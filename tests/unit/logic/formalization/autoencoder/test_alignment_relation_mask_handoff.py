@@ -1346,6 +1346,121 @@ def test_reviewed_pair_masks_respect_enrolled_governing_definition(request, vers
         assert report["objective_permitted_negative_pair_count"] > 0
 
 
+@pytest.mark.parametrize(("locator", "partition", "blocked"), [
+    ("version_overlap", "holdout", True),
+    ("alias_overlap", "holdout", True),
+    ("legacy_alias_overlap", "holdout", True),
+    ("alias_named", "holdout", True),
+    ("legacy_alias_document", "holdout", True),
+    ("alias_overlap", "train", False),
+    ("opaque_overlap", "holdout", False),
+])
+def test_reviewed_v4_mask_checks_signed_governing_source_alias(reviewed_pair_case_v4, locator, partition, blocked):
+    from dataclasses import replace
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    case = reviewed_pair_clone_v2(reviewed_pair_case_v4)
+    inputs = case["preparation_inputs"]
+    body = inputs["body"]
+    entry = next(iter(inputs["endpoint_admissions"].values()))
+    prepared = entry["kwargs"]["preparation_inputs"]
+    definition = next(unit for unit in prepared["declaration"]["units"] if unit["kind"] == "definition")
+    unit_id = definition["unit_id"]
+    assert all(endpoint["unit_id"] != unit_id
+               for side in ("source", "formal") for endpoint in body[side + "_endpoints"])
+    version = definition["source_version"]
+    alias = version["source_id"]
+    assert alias != version["record_cid"]
+    occurrence = definition["occurrence"]
+    start = occurrence["start_char"]
+    end = start + 5
+    assert end < occurrence["end_char"]
+    excerpt = prepared["source_inputs"][unit_id]["extracted_text"][start:end]
+    document = version["record_cid"] if locator == "version_overlap" else alias
+    if locator == "opaque_overlap":
+        document += ":other"
+    span = {"start": start, "end": end}
+    if locator == "alias_named":
+        span = {"span_id": f"{end + 2}:{end + 3}"}
+    elif locator == "legacy_alias_document":
+        span = {}
+
+    example = splits.LegalIRSplitExample.from_sample({
+        "sample_id": "fixture:short-governing-excerpt",
+        "source_text": excerpt,
+        "source_document_id": document,
+        "source_span": span,
+        "lineage_group_id": "fixture:independently-enrolled-excerpt",
+    })
+    if locator.startswith("legacy_"):
+        example = replace(example, source_span_identity=None)
+    manifest = splits.LegalIRSplitManifest.from_mapping(inputs["split_manifest"])
+    manifest = replace(manifest, examples=(*manifest.examples, example),
+                       assignments={**manifest.assignments, example.sample_id: partition})
+    assert manifest.guard_result().passed
+    assert all(splits._content_hash(unit["source_text"]) != example.content_hash
+               for admitted in inputs["endpoint_admissions"].values() for unit in admitted["report"]["units"])
+
+    split = manifest.to_dict()
+    split_pin = subject._digest(split)
+    inputs.update(split_manifest=split, expected_split_manifest_sha256=split_pin)
+    body["split_manifest_sha256"] = split_pin
+    split_id = body["ledger_id"] + ":split"
+    next(row for row in inputs["dependency_manifest"]["artifacts"]
+         if row["artifact_id"] == split_id)["artifact_sha256"] = split_pin
+    case["observed_artifacts"][split_id] = split_pin
+    _refresh_reviewed_pair_ledger(case, "v4")
+
+    report = reviewed_mask_compile_v4(case)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert not any(report["current_endpoint_blockers"].values())
+    assert report["reviewed_objective_mask_ready"] is not blocked
+    if blocked:
+        assert "reviewed_component_source_outside_training_split" in report["objective_blockers"]
+        assert not any(map(any, report["objective_positive_mask"]))
+        assert not any(map(any, report["objective_permitted_negative_mask"]))
+    else:
+        assert report["objective_positive_mask"] == case["expected_positive_mask"]
+        assert report["objective_permitted_negative_pair_count"] > 0
+
+
+@pytest.mark.parametrize(("document", "blocked"), [
+    ("fixture:reused-source", True),
+    ("fixture-explicit-first-version", False),
+    ("fixture:unrelated-source", False),
+])
+def test_reviewed_component_resolves_every_version_of_protected_source_alias(document, blocked):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    declared = []
+    source_inputs = {}
+    reports = []
+    view = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for name, start, end in (("first", 0, 5), ("second", 9, 19)):
+        unit = {
+            "unit_id": f"fixture:{name}",
+            "source_version": {
+                "record_cid": f"fixture-explicit-{name}-version",
+                "provision_id": f"fixture:{name}",
+                "source_id": "fixture:reused-source",
+            },
+            "occurrence": {"start_char": start, "end_char": end},
+        }
+        declared.append(unit)
+        source_inputs[unit["unit_id"]] = {"extracted_text": view}
+        reports.append({"source_text": view[start:end]})
+    endpoint_admissions = {"fixture": {
+        "kwargs": {"preparation_inputs": {"declaration": {"units": declared}, "source_inputs": source_inputs}},
+        "report": {"units": reports},
+    }}
+    protected = splits.LegalIRSplitExample.from_sample({
+        "sample_id": "fixture:heldout", "source_text": view[10:13], "source_document_id": document,
+        "source_span": {"start": 10, "end": 13},
+    })
+    split = {"examples": [protected.to_dict()], "assignments": {protected.sample_id: "holdout"}, "metadata": {}}
+    assert subject._reviewed_component_crosses_training_split(endpoint_admissions, split, splits) is blocked
+
+
 @pytest.mark.parametrize(("text", "blocked"), [
     ("Zebras migrate across grasslands.", False),
     ("Turtles return to sandy beaches.", True),
@@ -1362,7 +1477,7 @@ def test_disjoint_reviewed_component_interval_requires_matching_content(text, bl
         "kwargs": {"preparation_inputs": {
             "declaration": {"units": [{
                 "unit_id": unit_id,
-                "source_version": {"record_cid": version, "provision_id": unit_id},
+                "source_version": {"record_cid": version, "provision_id": unit_id, "source_id": unit_id},
                 "occurrence": {"start_char": 0, "end_char": len(unit_text)},
             }]},
             "source_inputs": {unit_id: {"extracted_text": view}},

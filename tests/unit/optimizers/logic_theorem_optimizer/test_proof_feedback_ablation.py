@@ -1082,6 +1082,67 @@ def test_saved_feedback_ablation_requires_the_observed_holdout_denominator(repor
     assert (report.production_writes_allowed, permits_replay) == (allowed, allowed)
 
 
+@pytest.mark.parametrize(("changed_arm", "family_key"), [
+    (NO_FEEDBACK_ARM, "legal_ir_view_family_metrics"),
+    (VERIFIED_LEANSTRAL_HAMMER_ARM, "view_family_metrics"),
+])
+@pytest.mark.parametrize(("reported_count", "allowed"), [
+    (1, True), (1.0, True), (0, False), (-1, False),
+    (1.9, False), (True, False), ("1", False), (float("inf"), False),
+])
+def test_saved_ablation_requires_valid_family_sample_denominators(changed_arm, family_key, reported_count, allowed):
+    train = {"sample_id": "training", "source_text": "An agency must file a notice."}
+    holdout = {"sample_id": "heldout", "source_text": "A clerk may retain a record."}
+    cfg = ProofFeedbackAblationConfig(holdout_id="fictional-family-denominator", repeat_count=1)
+    versions = _versions()
+    items = [_hammer("training", versions), _leanstral("training", versions)]
+    trial = {
+        "training_inputs": _bound_cohort(_cohort_source_identity((train,)), _cohort_input_digests((train,))),
+        "holdout_inputs": _bound_cohort(_cohort_source_identity((holdout,)), _cohort_input_digests((holdout,))),
+        "hammer_count": 1, "verified_count": 2,
+        "feedback_sha256": proof_feedback_content_digest(items),
+        "version_fingerprint": versions.fingerprint,
+        "repeat_count": cfg.repeat_count, "learning_rate": cfg.learning_rate,
+        "minimum_improvement": cfg.minimum_improvement, "metric_tolerance": cfg.metric_tolerance,
+    }
+
+    def observe(model, rows, arm, repeat):
+        payload = _evaluator(model, rows, arm, repeat)
+        payload["sample_count"] = len(rows)
+        if arm == changed_arm:
+            families = payload.pop("view_family_metrics")
+            families["deontic"]["sample_count"] = reported_count
+            payload[family_key] = families
+        return payload
+
+    results = []
+    for arm, count in zip(PROOF_FEEDBACK_ABLATION_ARMS, (0, 1, 2, 2), strict=True):
+        metrics, families, origin = _evaluate_holdout(
+            None, (holdout,), arm=arm, repeat_index=0, config=cfg, evaluator=observe,
+        )
+        applied = {} if not count else {
+            "candidate_count": count, "accounted_count": count, "applied_count": count,
+            "applied_feedback_ids": [f"fictional-{index}" for index in range(count)],
+            "write_to_autoencoder_weights": True,
+        }
+        results.append(ProofFeedbackAblationArmResult(
+            arm, 0, ("training",), ("heldout",), metrics, families, applied, compiler_loss_origin=origin,
+        ))
+
+    report = _summarize_trial(
+        results, cfg, cfg.holdout_id, ("training",), ("heldout",), "a" * 64, trial,
+        fixed_sample_set=True, holdout_overlap=False,
+    )
+    assert report.heldout_improvement > cfg.minimum_improvement
+    assert ("heldout_family_sample_support_invalid" in report.block_reasons) is not allowed
+    assert report.production_writes_allowed is allowed
+    saved = json.loads(json.dumps(report.to_dict(), allow_nan=False))
+    assert _replay_for_update(
+        saved, items, {"training": train}, learning_rate=cfg.learning_rate,
+        version_fingerprint=versions.fingerprint,
+    ) is allowed
+
+
 @pytest.mark.parametrize(("metric", "guard", "reason"), (
     ("source_copy_penalty", "source_copy_guard_passed", "source_copy_family_support_mismatch"),
     ("symbolic_validity_success_rate", "symbolic_validity_guard_passed", "symbolic_validity_family_support_mismatch"),

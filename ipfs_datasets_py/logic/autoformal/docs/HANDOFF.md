@@ -1,5 +1,11 @@
 # Current handoff
 
+### Reviewed retrieval refusals and proof-feedback support
+
+- Reviewed retrieval validates the exact protected query and opaque reference exclusions before reporting an unavailable index or an incompatible representation profile. Each refusal identifies the checked query and replays current admission evidence before return, with projection marked as unexecuted.
+- TRAIN mask compilation resolves signed governing-source aliases before checking protected excerpts. Overlap or an unresolved identity withholds the affected labels. Exact historical checkpoint weights remain readable, and live ranking uses a freshly replayed index.
+- Proof-feedback evaluation validates raw family sample counts before normalization and preserves invalid-count evidence during report replay. Nonnegative integral evaluator counts retain their existing representation and behavior.
+
 ## Continuing conditions and trailing exceptions
 
 The flat compiler now refuses to drop continuing conditions when a line break separates them from the operative rule, including quoted event values with punctuation. A comma-introduced barring exception stays attached across LF and CRLF. Opaque inverse fields cannot turn those conditions into unconditional rules. Explicit partial mode retains independent rules, and the guard preserves the existing treatment of literal locations.

@@ -430,7 +430,10 @@ _PRE_BACKEND_PRECISION_OWNER_SHA256 = "815ca294935145c09b4bb3b79423fd7b216a75619
 _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256 = "5baba0f639e58d5e49f23c042099dc981f04a9f5813e2fecc4c18bb6e0ba88d0"
 _PRE_REVIEWED_RELOCATION_OWNER_SHA256 = "37038dc7f5a09f0d6ea657386d600106d3fdb1f695d6ec464f40f4f2618520fe"
 _PRE_SPARSE_RANKING_OWNER_SHA256 = "cd2f3a5f68f776eb01a7cd91f2598d01d61f0c02cf289935b6ee445c66944043"
-_COMPATIBLE_REVIEWED_READER_AST_SHA256 = "6bb0689788c02970a2a81ac2bc37b2d612dc7f5718e010c8514da1e9bcb4bce3"
+_PRE_REFUSAL_REPLAY_OWNER_SHA256 = "bc1b0ed1fba0a6efe096dacf6eab508fdb6d96447987ea5077fb04626c32d5da"
+_PRE_GOVERNING_ALIAS_HANDOFF_SHA256 = "0156c2a268ea09a06390663d2c12ca794dd83c2bea3c75563c1bddb6bda8c5e3"
+_GOVERNING_ALIAS_HANDOFF_SHA256 = "e7f53e3aeafad21da06b00131a6030d14629a5f2fd5294ec7b94911b7b162955"
+_COMPATIBLE_REVIEWED_READER_AST_SHA256 = "510b51bdedf90c743f53e4f33e28f05d61fc9fe668e5fb9b0fb1ad63f859b96a"
 
 
 def _reviewed_contract(version="v2"):
@@ -545,12 +548,17 @@ def _reviewed_implementation_compatible(checkpoint, current):
     if type(config) is not dict:
         return False
     legacy_owner = current["legacy_numerical_owner"]
-    # These predecessors use the same numerical reader. Only the exact
-    # retrieval owner pin may differ from the current implementation.
+    # The alias check changes fresh admission only. Recognize the exact old
+    # handoff for historical weights while keeping all other owner pins bound.
+    handoffs = [role for role, digest in current_roles.items()
+                if Path(role).name == "alignment_relation_mask_handoff.py" and digest == _GOVERNING_ALIAS_HANDOFF_SHA256]
+    if len(handoffs) == 1 and offered_roles[handoffs[0]] == _PRE_GOVERNING_ALIAS_HANDOFF_SHA256:
+        offered = {**offered, "reviewed_owners": {**offered_roles, handoffs[0]: current_roles[handoffs[0]]}}
+    # These predecessors use the same numerical reader.
     if any(offered == {**current, "legacy_numerical_owner": _legacy_owner_with_retrieval_pin(legacy_owner, pin)}
            for pin in (_PRE_QUERY_CENSUS_OWNER_SHA256, _PRE_BACKEND_PRECISION_OWNER_SHA256,
                        _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256, _PRE_REVIEWED_RELOCATION_OWNER_SHA256,
-                       _PRE_SPARSE_RANKING_OWNER_SHA256)):
+                       _PRE_SPARSE_RANKING_OWNER_SHA256, _PRE_REFUSAL_REPLAY_OWNER_SHA256)):
         return _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     if "fit_execution_profile" in config:
         return False
@@ -1167,7 +1175,8 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
         accepted = tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
             _PREDECESSOR_CPU_OWNER_SHA256, _PRE_QUERY_CENSUS_OWNER_SHA256,
             _PRE_BACKEND_PRECISION_OWNER_SHA256, _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256,
-            _PRE_REVIEWED_RELOCATION_OWNER_SHA256, _PRE_SPARSE_RANKING_OWNER_SHA256))
+            _PRE_REVIEWED_RELOCATION_OWNER_SHA256, _PRE_SPARSE_RANKING_OWNER_SHA256,
+            _PRE_REFUSAL_REPLAY_OWNER_SHA256))
         return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)
@@ -1178,7 +1187,8 @@ def _random_ranking_implementation_compatible(offered):
     """Bind a saved random ranking to an exact compatible ranking owner."""
     current = _implementation()
     return (offered == current or (
-        offered == _legacy_owner_with_retrieval_pin(current, _PRE_SPARSE_RANKING_OWNER_SHA256)
+        offered in tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
+            _PRE_SPARSE_RANKING_OWNER_SHA256, _PRE_REFUSAL_REPLAY_OWNER_SHA256))
         and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     ))
 
@@ -1298,59 +1308,6 @@ class ReviewedLegalJointRetriever:
         current = compile_masks(
             preparation, registry, policy, reviews, **dict(replay, preparation_inputs=ranking_inputs),
         )
-        common = dict(schema="legal-joint-retrieval-result/" + version, purpose="structural_contrastive_training_examples",
-            checkpoint_sha256=self._checkpoint_sha256,
-            historical_training_handoff_sha256=self._checkpoint["training_handoff_sha256"],
-            current_index_handoff_sha256=checkpoint_digest(current), current_index_scope="freshly_replayed_TRAIN_endpoints_only",
-            model_ranking_authority="untrusted", historical_training_requalification_performed=False,
-            model_use_and_resource_admission_scope="caller_owned_not_validated_here",
-            legal_applicability_verified=False, controlling_authority_selected=False,
-            governing_definition_or_proof_context_modified=False, decoder_context_admitted=False,
-            query_target_payload_accessed=False, reference_identifier_exclusions_used=True,
-            inference_reference_content_forwarded=False, heldout_evaluation_performed=False,
-            input_embedding_runtime_computation_proven=False,
-            historical_training_dependency_revalidation="not_performed_historical_weights_only", **_FALSE)
-        if version == "v4":
-            # Keep the whole index's scopes internal: excluded reference/lineage
-            # candidates must not reappear through an unfiltered context table.
-            common.update(endpoint_admission_version="v3", context_set_sha256=current.get("context_set_sha256"),
-                controlling_authority=False)
-        if not _reviewed_ranking_ready(current, _admission_version=version):
-            return {**common, "status": "abstained_current_index_unavailable",
-                "rows": [{"id": query["id"], "status": "abstained", "context": None, "retrieved_ids": [],
-                    "abstention_reasons": ["current_index_unavailable"]} for query in frozen["query_rows"]],
-                "abstention_count": len(frozen["query_rows"]), "retrieved_count": 0,
-                "abstention_reasons": current.get("objective_blockers", []), "training_executed": False,
-                "model_forward_executed": False}
-        _, formal_rows, _, _ = _reviewed_arrays(current, _admission_version=version, _for_ranking=True)
-        history = self._checkpoint["training_handoff"]
-        if not all(current[name] == history[name] for name in ("source_profile_sha256", "formal_profile_sha256")):
-            return {**common, "status": "abstained_representation_profile_incompatible",
-                "rows": [{"id": query["id"], "status": "abstained", "context": None, "retrieved_ids": [],
-                    "abstention_reasons": ["representation_profile_incompatible"]} for query in frozen["query_rows"]],
-                "abstention_count": len(frozen["query_rows"]), "retrieved_count": 0,
-                "model_forward_executed": False}
-        lexical_profile = None
-        if mode == "lexical":
-            from . import frame_bm25_selector as lexical
-            lexical_path = Path(lexical.__file__).resolve()
-            _require(lexical_path == Path(__file__).with_name("frame_bm25_selector.py").resolve(),
-                     "canonical lexical ranker source required")
-            lexical_lane = copy.deepcopy(preparation_inputs["formal_lane"])
-            lexical_check = lanes.validate_lane_bundle(lexical_lane,
-                expected_bindings=copy.deepcopy(preparation_inputs["expected_formal_lane_bindings"]))
-            _require(lexical_check["profile_sha256"] == current["formal_profile_sha256"]
-                and lexical_check["producer_receipt_sha256"] == current["formal_producer_receipt_sha256"]
-                and [row["id"] for row in lexical_lane["rows"]] == [row["id"] for row in current["formal_endpoints"]],
-                "lexical documents must match the currently reviewed formal producer")
-            lexical_texts = [row["encoder_text"] for row in lexical_lane["rows"]]
-            lexical_profile = {"schema":"reviewed-formal-lexical-baseline/v1",
-                "owner":"frame_bm25_selector.BM25FrameSelector", "source_sha256":hashlib.sha256(lexical_path.read_bytes()).hexdigest(),
-                "candidate_view":"complete_TRAIN_formal_encoder_text", "query_view":"exact_source_text",
-                "fit_scope":"eligible_current_TRAIN_candidates_per_query", "k1":1.5, "b":0.75,
-                "matched_term_bonus":0.05, "score_decimal_places":6,
-                "max_document_bytes":2*1024*1024, "max_token_comparisons":4_000_000,
-                "truncation_permitted":False, "legal_applicability_verified":False}
         manifest = splits.LegalIRSplitManifest.from_mapping(split_view)
         _require(splits.validate_legal_ir_eval_splits(manifest).passed, "current source population has split leakage")
         replay_fingerprints = any(field in manifest.metadata for field in (
@@ -1380,7 +1337,13 @@ class ReviewedLegalJointRetriever:
             _require(row["input"]["source_text"] == text and row["input"]["context"] == {
                 "role": "none_required", "text": "", "bindings": {}, "sha256": hashlib.sha256(b"").hexdigest()},
                 "query input cannot carry hidden target or undeclared context")
-            queries.append((query, row, sample))
+            query_binding = {
+                "id": identifier, "source_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                "source_split": expected_query_split, "split_sample_id": sample.sample_id,
+                "source_exposure_group": sample.lineage_group_id, "query_input_sha256": row["input_sha256"],
+                "query_vector_sha256": row["vector_sha256"],
+            }
+            queries.append((query, row, sample, query_binding))
         exclusions = frozen["forbidden_reference_formal_sha256s"]
         _require(type(exclusions) is dict and set(exclusions) == ids
                  and type(expected_forbidden_reference_sha256) is str
@@ -1392,14 +1355,76 @@ class ReviewedLegalJointRetriever:
                      and all(type(value) is str and _SHA.fullmatch(value) for value in values)
                      and len(values) == len(set(values)),
                      "bounded unique reference artifact digests required")
+        common = dict(schema="legal-joint-retrieval-result/" + version, purpose="structural_contrastive_training_examples",
+            checkpoint_sha256=self._checkpoint_sha256,
+            historical_training_handoff_sha256=self._checkpoint["training_handoff_sha256"],
+            current_index_handoff_sha256=checkpoint_digest(current), current_index_scope="freshly_replayed_TRAIN_endpoints_only",
+            model_ranking_authority="untrusted", historical_training_requalification_performed=False,
+            model_use_and_resource_admission_scope="caller_owned_not_validated_here",
+            legal_applicability_verified=False, controlling_authority_selected=False,
+            governing_definition_or_proof_context_modified=False, decoder_context_admitted=False,
+            mode=mode, query_input_sha256=query_input_sha256, query_lane_bundle_sha256=lane_check["bundle_sha256"],
+            query_split_guard_verified=True, query_source_runtime_computation_proven=False, query_target_access=False,
+            query_target_payload_accessed=False, reference_identifier_exclusions_used=True,
+            inference_reference_content_forwarded=False, heldout_evaluation_performed=False,
+            input_embedding_runtime_computation_proven=False,
+            historical_training_dependency_revalidation="not_performed_historical_weights_only", **_FALSE)
+        if version == "v4":
+            # Keep the whole index's scopes internal: excluded reference/lineage
+            # candidates must not reappear through an unfiltered context table.
+            common.update(endpoint_admission_version="v3", context_set_sha256=current.get("context_set_sha256"),
+                controlling_authority=False)
+
+        def finish(result):
+            after = compile_masks(preparation, registry, policy, reviews, **replay)
+            _require(_raw(after) == _raw(current), "current index eligibility changed during inference")
+            _require(checkpoint_digest(payload) == query_input_sha256 and checkpoint_digest(frozen) == query_input_sha256,
+                     "source-only query or exclusion inputs changed during inference")
+            self._integrity()
+            return {**common, **result}
+
+        def abstention_rows(reason):
+            return [{**binding, "status": "abstained", "context": None, "retrieved_ids": [],
+                     "abstention_reasons": [reason]} for _, _, _, binding in queries]
+
+        if not _reviewed_ranking_ready(current, _admission_version=version):
+            return finish({"status": "abstained_current_index_unavailable",
+                "rows": abstention_rows("current_index_unavailable"),
+                "abstention_count": len(queries), "retrieved_count": 0,
+                "abstention_reasons": current.get("objective_blockers", []), "training_executed": False,
+                "model_forward_executed": False})
+        _, formal_rows, _, _ = _reviewed_arrays(current, _admission_version=version, _for_ranking=True)
+        history = self._checkpoint["training_handoff"]
+        if not all(current[name] == history[name] for name in ("source_profile_sha256", "formal_profile_sha256")):
+            return finish({"status": "abstained_representation_profile_incompatible",
+                "rows": abstention_rows("representation_profile_incompatible"),
+                "abstention_count": len(queries), "retrieved_count": 0,
+                "model_forward_executed": False})
+        lexical_profile = None
+        if mode == "lexical":
+            from . import frame_bm25_selector as lexical
+            lexical_path = Path(lexical.__file__).resolve()
+            _require(lexical_path == Path(__file__).with_name("frame_bm25_selector.py").resolve(),
+                     "canonical lexical ranker source required")
+            lexical_lane = copy.deepcopy(preparation_inputs["formal_lane"])
+            lexical_check = lanes.validate_lane_bundle(lexical_lane,
+                expected_bindings=copy.deepcopy(preparation_inputs["expected_formal_lane_bindings"]))
+            _require(lexical_check["profile_sha256"] == current["formal_profile_sha256"]
+                and lexical_check["producer_receipt_sha256"] == current["formal_producer_receipt_sha256"]
+                and [row["id"] for row in lexical_lane["rows"]] == [row["id"] for row in current["formal_endpoints"]],
+                "lexical documents must match the currently reviewed formal producer")
+            lexical_texts = [row["encoder_text"] for row in lexical_lane["rows"]]
+            lexical_profile = {"schema":"reviewed-formal-lexical-baseline/v1",
+                "owner":"frame_bm25_selector.BM25FrameSelector", "source_sha256":hashlib.sha256(lexical_path.read_bytes()).hexdigest(),
+                "candidate_view":"complete_TRAIN_formal_encoder_text", "query_view":"exact_source_text",
+                "fit_scope":"eligible_current_TRAIN_candidates_per_query", "k1":1.5, "b":0.75,
+                "matched_term_bonus":0.05, "score_decimal_places":6,
+                "max_document_bytes":2*1024*1024, "max_token_comparisons":4_000_000,
+                "truncation_permitted":False, "legal_applicability_verified":False}
         torch, results = self._torch, []
         endpoints = current["formal_endpoints"]
-        for query, row, sample in queries:
-            raw_source_sha256 = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
-            query_binding = {"id": query["id"], "source_sha256": raw_source_sha256,
-                             "source_split": expected_query_split, "split_sample_id": sample.sample_id,
-                             "source_exposure_group": sample.lineage_group_id, "query_input_sha256": row["input_sha256"],
-                             "query_vector_sha256": row["vector_sha256"]}
+        for query, row, sample, query_binding in queries:
+            raw_source_sha256 = query_binding["source_sha256"]
             query_jurisdiction = splits._safe_key(sample.jurisdiction)
             query_family = splits._safe_key(sample.statute_family) or sample.statute_family
             reasons = []
@@ -1497,25 +1522,18 @@ class ReviewedLegalJointRetriever:
         if lexical_profile is not None:
             _require(hashlib.sha256(lexical_path.read_bytes()).hexdigest() == lexical_profile["source_sha256"],
                      "lexical ranker source changed during inference")
-        after = compile_masks(preparation, registry, policy, reviews, **replay)
-        _require(_raw(after) == _raw(current), "current index eligibility changed during inference")
-        _require(checkpoint_digest(payload) == query_input_sha256 and checkpoint_digest(frozen) == query_input_sha256,
-                 "source-only query or exclusion inputs changed during inference")
-        self._integrity()
-        return {**common, **({"lexical_profile":lexical_profile} if lexical_profile is not None else {}),
-            "status": "retrieval_completed", "rows": results, "mode": mode,
+        return finish({**({"lexical_profile":lexical_profile} if lexical_profile is not None else {}),
+            "status": "retrieval_completed", "rows": results,
             # The same pair body can carry newly reviewed endpoint admissions
             # when a governing definition changes outside the ranked rows.
             "current_index_differs_from_training": (
                 current["body_sha256"] != history["body_sha256"]
                 or current["ordered_endpoint_sha256"] != history.get("ordered_endpoint_sha256")
             ),
-            "query_input_sha256": query_input_sha256, "query_lane_bundle_sha256": lane_check["bundle_sha256"],
-            "query_split_guard_verified": True, "query_source_runtime_computation_proven": False,
-            "query_target_access": False, "training_target_exemplars_accessed": True,
+            "training_target_exemplars_accessed": True,
             "retrieved_count": sum(row["status"] == "retrieved" for row in results),
             "abstention_count": sum(row["status"] == "abstained" for row in results),
-            "model_forward_executed": any(row["status"] == "retrieved" and mode == "joint" for row in results)}
+            "model_forward_executed": any(row["status"] == "retrieved" and mode == "joint" for row in results)})
 
 
 def train_reviewed_retriever(

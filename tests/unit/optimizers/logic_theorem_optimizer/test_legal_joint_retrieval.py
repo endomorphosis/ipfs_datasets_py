@@ -924,22 +924,156 @@ def test_reviewed_rank_uses_the_same_split_view_as_its_admission_replay(
     assert replays == [True] and projections == []
 
 
-def test_reviewed_inference_replays_current_revocations_and_abstains_without_using_history(
-        reviewed_trained, reviewed_fixture_owner, reviewed_query_case, monkeypatch):
+@pytest.fixture
+def reviewed_revoked_query_case(reviewed_fixture_owner, reviewed_query_case):
     original_case, query, lane, expected = reviewed_query_case
     case = reviewed_fixture_owner.reviewed_pair_clone_v2(original_case)
-    model = retrieval.ReviewedLegalJointRetriever(reviewed_trained["checkpoint"],
-        expected_checkpoint_sha256=retrieval.checkpoint_digest(reviewed_trained["checkpoint"]))
-    assert _structural_call(model, reviewed_fixture_owner, case, query, lane, expected, top_k=1)["retrieved_count"] == 1
     case["registry"]["keys"][0]["revoked_at_utc"] = case["at_time_utc"]
     reviewed_fixture_owner.reviewed_pair_resign_v2(case)
+    return case, query, lane, expected
+
+
+def test_reviewed_inference_replays_current_revocations_and_abstains_without_using_history(
+        reviewed_trained, reviewed_fixture_owner, reviewed_query_case, reviewed_revoked_query_case, monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    original_case, _, _, _ = reviewed_query_case
+    case, query, lane, expected = reviewed_revoked_query_case
+    checkpoint = reviewed_trained["checkpoint"]
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint,
+        expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    assert _structural_call(model, reviewed_fixture_owner, original_case, query, lane, expected,
+                            top_k=1)["retrieved_count"] == 1
+    current = reviewed_fixture_owner.reviewed_mask_compile_v2(case)
+    revoked_review = next(row for row in current["review_authority"]["reviews"]
+                          if row["key_id"] == case["registry"]["keys"][0]["key_id"])
+    assert revoked_review["signature_status"] == "valid" and "key_revoked" in revoked_review["blockers"]
+
     def forbidden(*args, **kwargs): raise AssertionError("revoked current index reached projection")
+
     monkeypatch.setattr(model._model, "forward", forbidden)
-    outcome = _structural_call(model, reviewed_fixture_owner, case, query, lane, expected, top_k=1)
+    exclusions = {query["id"]: [case["preparation"]["formal_endpoints"][0]["formal_view_sha256"]]}
+    outcome = _structural_call(model, reviewed_fixture_owner, case, query, lane, expected,
+                               forbidden=exclusions, top_k=1, mode="joint")
     assert outcome["status"] == "abstained_current_index_unavailable"
     assert outcome["abstention_count"] == 1 and outcome["retrieved_count"] == 0
-    assert outcome["rows"][0]["context"] is None and outcome["model_forward_executed"] is False
-    assert model.checkpoint == reviewed_trained["checkpoint"]
+    assert outcome["mode"] == "joint" and outcome["model_forward_executed"] is False
+    assert outcome["current_index_handoff_sha256"] == retrieval.checkpoint_digest(current)
+    assert outcome["query_split_guard_verified"] is True
+    assert outcome["query_lane_bundle_sha256"] == lanes._digest(lane)
+    assert outcome["query_input_sha256"] == retrieval.checkpoint_digest({
+        "query_rows": [query],
+        "query_source_lane": lane,
+        "expected_query_lane_bindings": expected,
+        "forbidden_reference_formal_sha256s": exclusions,
+    })
+    row, = outcome["rows"]
+    assert row["status"] == "abstained" and row["abstention_reasons"] == ["current_index_unavailable"]
+    assert row["context"] is None and row["retrieved_ids"] == []
+    assert row["id"] == query["id"] and row["split_sample_id"] == query["split_sample_id"]
+    assert row["source_split"] == splits.HOLDOUT_SPLIT
+    assert row["source_exposure_group"] == "fixture:heldout-unrelated-family"
+    assert row["source_sha256"] == hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
+    assert row["query_input_sha256"] == lane["rows"][0]["input_sha256"]
+    assert row["query_vector_sha256"] == lane["rows"][0]["vector_sha256"]
+    assert model.checkpoint == checkpoint
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ("raw-source", "query input cannot carry hidden target or undeclared context"),
+    ("heldout-split", "query source/exposure identity or declared held-out split differs"),
+    ("reference-pin", "complete independently pinned opaque reference exclusions required"),
+])
+def test_reviewed_inference_rejects_unbound_queries_when_current_index_revoked(
+        reviewed_trained, reviewed_fixture_owner, reviewed_revoked_query_case, monkeypatch, damage, message):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_eval_splits as splits
+
+    case, query, lane, expected = reviewed_revoked_query_case
+    query = dict(query)
+    checkpoint = reviewed_trained["checkpoint"]
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint,
+        expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    monkeypatch.setattr(model._model, "forward", lambda *_: pytest.fail("unbound query reached projection"))
+    args, inputs = reviewed_fixture_owner.reviewed_mask_arguments_v2(case)
+    exclusions = {query["id"]: [case["preparation"]["formal_endpoints"][0]["formal_view_sha256"]]}
+    reference_pin = retrieval.checkpoint_digest(exclusions)
+    if damage == "raw-source":
+        # The split content hash normalizes whitespace. The lane binds the exact bytes.
+        query["source_text"] += " "
+    elif damage == "heldout-split":
+        query["split_sample_id"] = case["preparation"]["source_endpoints"][0]["split_sample_id"]
+    else:
+        reference_pin = "0" * 64
+
+    with pytest.raises(ValueError, match=message):
+        model.retrieve([query], *args, **inputs, query_source_lane=lane, expected_query_lane_bindings=expected,
+            expected_query_split=splits.HOLDOUT_SPLIT, forbidden_reference_formal_sha256s=exclusions,
+            expected_forbidden_reference_sha256=reference_pin, top_k=1)
+
+
+def test_reviewed_inference_rejects_index_evidence_drift_after_a_blocked_replay(
+        reviewed_trained, reviewed_fixture_owner, reviewed_revoked_query_case, monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_relation_mask_handoff as handoff
+
+    case, query, lane, expected = reviewed_revoked_query_case
+    checkpoint = reviewed_trained["checkpoint"]
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint,
+        expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    monkeypatch.setattr(model._model, "forward", lambda *_: pytest.fail("blocked index reached projection"))
+    compile_masks = handoff.compile_reviewed_train_relation_masks_v2
+    ledger_id = case["preparation_inputs"]["body"]["ledger_id"]
+    replays = []
+
+    def replace_evidence_after_first_replay(*args, **kwargs):
+        current = compile_masks(*args, **kwargs)
+        assert current["reviewed_objective_mask_ready"] is False
+        replays.append(retrieval.checkpoint_digest(current))
+        if len(replays) == 1:
+            kwargs["evidence_artifacts"][ledger_id] += b"\n"
+        return current
+
+    monkeypatch.setattr(handoff, "compile_reviewed_train_relation_masks_v2", replace_evidence_after_first_replay)
+    with pytest.raises(ValueError, match="current index eligibility changed during inference"):
+        _structural_call(model, reviewed_fixture_owner, case, query, lane, expected, top_k=1)
+    assert len(replays) == 2 and replays[0] != replays[1]
+
+
+def test_reviewed_inference_binds_queries_when_current_index_profile_is_incompatible(
+        reviewed_fixture_owner, tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_relation_mask_handoff as handoff
+
+    owner = reviewed_fixture_owner
+    raw = owner.fixtures.reviewed_pair_fixture_v3()
+    args, options = owner.reviewed_mask_arguments_v2(raw)
+    checkpoint = retrieval.train_reviewed_retriever_v3(*args, **options, steps=0, joint_dimension=8)["checkpoint"]
+    _, query, lane, expected = _reviewed_structural_query_fixture(owner, raw, admission_version="v3")
+    composed = owner.fixtures.declared_composed_reviewed_pair_fixture_v3(tmp_path)
+    current_case, _, _, _ = _reviewed_structural_query_fixture(
+        owner, composed, query=query, admission_version="v3")
+    args, options = owner.reviewed_mask_arguments_v2(current_case)
+    current = handoff.compile_reviewed_train_relation_masks_v3(*args, **options)
+    assert current["reviewed_objective_mask_ready"] is True
+    assert current["source_profile_sha256"] != checkpoint["training_handoff"]["source_profile_sha256"]
+
+    model = retrieval.ReviewedLegalJointRetriever(checkpoint,
+        expected_checkpoint_sha256=retrieval.checkpoint_digest(checkpoint))
+    monkeypatch.setattr(model._model, "forward", lambda *_: pytest.fail("incompatible index reached projection"))
+    outcome = _structural_call(model, owner, current_case, query, lane, expected, top_k=1, mode="joint")
+    assert outcome["status"] == "abstained_representation_profile_incompatible"
+    assert outcome["mode"] == "joint" and outcome["model_forward_executed"] is False
+    assert outcome["query_split_guard_verified"] is True
+    assert outcome["query_lane_bundle_sha256"] == lanes._digest(lane)
+    row, = outcome["rows"]
+    assert row["status"] == "abstained" and row["abstention_reasons"] == ["representation_profile_incompatible"]
+    assert row["context"] is None and row["retrieved_ids"] == []
+    assert row["split_sample_id"] == query["split_sample_id"]
+    assert row["source_sha256"] == hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
+
+    unbound = dict(query, source_text=query["source_text"] + " ")
+    with pytest.raises(ValueError, match="query input cannot carry hidden target or undeclared context"):
+        _structural_call(model, owner, current_case, unbound, lane, expected, top_k=1)
 
 
 def test_reviewed_inference_abstains_on_unavailable_query_without_zero_filling(
@@ -3951,3 +4085,30 @@ def test_reviewed_v4_sparse_retrieval_bank_still_requires_current_custody(review
     row, = ranked["rows"]
     assert row["retrieved_ids"] == []
     assert row["context"] is None
+
+@pytest.mark.parametrize("config", [{}, {"fit_execution_profile": retrieval.REVIEWED_V4_CUDA_FIT_PROFILE}],
+                         ids=["cpu", "cuda"])
+def test_reviewed_v4_checkpoint_accepts_exact_previous_owner_pins(config):
+    current = retrieval._reviewed_implementation("v4")
+    predecessor = copy.deepcopy(current)
+    predecessor["legacy_numerical_owner"]["files"]["legal_joint_retrieval.py"] = (
+        "bc1b0ed1fba0a6efe096dacf6eab508fdb6d96447987ea5077fb04626c32d5da"
+    )
+    handoff = next(path for path in predecessor["reviewed_owners"]
+                   if Path(path).name == "alignment_relation_mask_handoff.py")
+    predecessor["reviewed_owners"][handoff] = (
+        "0156c2a268ea09a06390663d2c12ca794dd83c2bea3c75563c1bddb6bda8c5e3"
+    )
+    assert predecessor["reviewed_owners"][handoff] != current["reviewed_owners"][handoff]
+    assert retrieval._reviewed_implementation_compatible({"implementation": predecessor, "config": config}, current)
+    assert retrieval._legacy_implementation_compatible({"implementation": predecessor["legacy_numerical_owner"]}, None)
+    assert retrieval._random_ranking_implementation_compatible(predecessor["legacy_numerical_owner"])
+
+    for path in predecessor["reviewed_owners"]:
+        invalid = copy.deepcopy(predecessor)
+        invalid["reviewed_owners"][path] = "0" * 64
+        assert not retrieval._reviewed_implementation_compatible({"implementation": invalid, "config": config}, current)
+    for path in predecessor["legacy_numerical_owner"]["files"]:
+        invalid = copy.deepcopy(predecessor)
+        invalid["legacy_numerical_owner"]["files"][path] = "0" * 64
+        assert not retrieval._reviewed_implementation_compatible({"implementation": invalid, "config": config}, current)

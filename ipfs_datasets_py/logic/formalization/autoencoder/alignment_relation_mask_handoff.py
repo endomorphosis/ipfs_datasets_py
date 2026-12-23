@@ -429,11 +429,13 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
     }
     component_spans = {}
     component_views = {}
+    versions_by_source_id = {}
     for entry in endpoint_admissions.values():
         preparation = entry["kwargs"]["preparation_inputs"]
         for unit in preparation["declaration"]["units"]:
             source_version = unit["source_version"]
             version = source_version["record_cid"]
+            versions_by_source_id.setdefault(source_version["source_id"], set()).add(version)
             occurrence = unit["occurrence"]
             component_spans.setdefault(version, []).append(
                 (occurrence["start_char"], occurrence["end_char"]))
@@ -452,24 +454,36 @@ def _reviewed_component_crosses_training_split(endpoint_admissions, split_manife
     for row in nontraining:
         example = splits.LegalIRSplitExample.from_mapping(row)
         identity = example.source_span_identity
-        document_id = identity.document_id if identity is not None else example.source_span_key.partition(":")[0]
-        version = document_id
-        if version not in component_spans:
-            version = relations._canonical_reviewed_split_source_version(document_id)
-        if version not in component_spans:
-            continue
         interval = splits._example_source_interval(example)
+        if identity is not None:
+            document_id = identity.document_id
+        elif example.source_span_key in versions_by_source_id:
+            # A literal signed source ID can itself end in numeric segments.
+            document_id, interval = example.source_span_key, None
+        else:
+            document_id = interval[0] if interval is not None else example.source_span_key
+        versions = versions_by_source_id.get(document_id, ())
+        version = splits._source_document_group_id(document_id)
+        if identity is None and not versions and version not in component_spans:
+            # Keep the legacy handling of named and unusable CID ranges.
+            document_id = example.source_span_key.partition(":")[0]
+            version = splits._source_document_group_id(document_id)
+        if version in component_spans:
+            versions = (version,)
+        if not versions:
+            continue
         # A document or named excerpt of this version does not establish
         # disjointness. Only a complete interval for the same version can.
         if interval is None or interval[0] != document_id:
             return True
         _, start, end = interval
-        if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans[version]):
-            return True
-        # Confirm that the apparent disjoint interval describes this exact view.
-        view = component_views[version]
-        if end > len(view) or splits._content_hash(view[start:end]) != example.content_hash:
-            return True
+        # A reused source ID must be disjoint in every signed view it names.
+        for version in versions:
+            if any(start < unit_end and unit_start < end for unit_start, unit_end in component_spans[version]):
+                return True
+            view = component_views[version]
+            if end > len(view) or splits._content_hash(view[start:end]) != example.content_hash:
+                return True
 
     # Legacy manifests have no near-duplicate policy. An identical nonempty
     # fingerprint still identifies content present in both populations.
