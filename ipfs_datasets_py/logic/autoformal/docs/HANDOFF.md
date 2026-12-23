@@ -1,5 +1,24 @@
 # Current handoff
 
+### Prepare a grouped decoder regression from retained observations
+
+Use the existing comparison preparer with `--retained-corpus` and
+`--retained-corpus-sha256` to select an exact archived authored corpus.
+It replays group membership against the pinned fixture and validates
+original source and vector receipts. It regenerates the challenge target
+commitment without opening the archived seal, then writes a separate
+version 2 plan and seal. The source receipts keep their production
+provenance.
+
+The October archive replay verified 468 rows, four native embedding
+receipts, and the original 216 challenge target commitments. The fresh plan
+marks challenge as a previously exposed regression cohort. The producer
+carries that history into its saved run, and the summarizer verifies the
+same record against the pinned corpus before opening targets. The data
+preparation needed no embedding or training run. All 301 local tests passed,
+including four cases that exposed lost or inconsistent exposure records.
+A measured fit still requires an approved managed resource binding.
+
 ## Carry ranked context evidence through managed decoder evaluation
 
 Aggregate V8, V10 and V16 evaluation requests can carry an independently

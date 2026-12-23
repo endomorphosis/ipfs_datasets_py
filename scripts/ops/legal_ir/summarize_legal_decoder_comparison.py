@@ -752,6 +752,10 @@ def summarize(directory, *, corpus_path=None, target_path=None, expected_summary
     target_path = Path(target_path) if target_path else directory.parent / "prepared/sealed-evaluation-targets.json"
     corpus, corpus_ref = _read_artifact(corpus_path)
     require(corpus_ref["sha256"] == plan["corpus_sha256"], "source corpus digest differs")
+    retained_preparation = corpus.get("retained_preparation") if require_decoded_tokens else None
+    if require_decoded_tokens:
+        require(plan.get("retained_preparation") == summary.get("retained_preparation") == retained_preparation,
+                "retained comparison provenance differs from the pinned corpus")
     prepared_fit = frozen_inputs.get("prepared_fitting_inputs")
     if prepared_fit is not None:
         expected_panels = {split: digest(target_rows(corpus["splits"][split]))
@@ -905,6 +909,8 @@ def summarize(directory, *, corpus_path=None, target_path=None, expected_summary
             "checkpoint_selection": "all predeclared branches reported; no winner promoted"},
         "training_executed": False, "admitted": False, "qualified": False,
         "statutory_semantic_accuracy_verified": False, "promotion_performed": False}
+    if retained_preparation is not None:
+        result["retained_preparation"] = retained_preparation
     if panel_pins:
         result["evaluation_panel_selection"] = {
             "expected_summary_sha256": expected_summary_sha256,

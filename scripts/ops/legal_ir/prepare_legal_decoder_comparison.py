@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Freeze a compositional decoder comparison and source-only native embeddings.
+"""Freeze a compositional decoder comparison and its source-only embeddings.
 
 The generated targets specify an authored toy grammar, not reviewed legal
 semantics. Sealed targets are written separately before any model is evaluated.
-The existing 99 vectors are reused only after source and receipt verification.
+The native producer and archived regression route verify their reusable
+vectors against the recorded source and embedding receipts.
 """
 from __future__ import annotations
 
@@ -174,6 +175,31 @@ def frozen_plan_rows(splits):
     return planned
 
 
+def _sealed_targets(plan_ref, challenge):
+    return {"schema": "legal-decoder-comparison-sealed-targets/v1", "split": "challenge",
+            "frozen_plan": plan_ref, "label_origin": LABEL,
+            "targets": [{"id": row["id"], "canonical_ir": row["canonical_ir"],
+                         "source_sha256": sha(row["source_text"].encode()),
+                         "canonical_target_sha256": sha(canonical_bytes(row["canonical_ir"]))}
+                        for row in challenge]}
+
+
+def _save_preparation(output, corpus):
+    corpus_ref = save(output / "corpus.json", corpus)
+    splits = corpus["splits"]
+    summary = {"corpus": corpus_ref, "frozen_plan": corpus["frozen_plan"],
+               "sealed_targets": corpus["sealed_targets"],
+               "split_counts": {key: len(value) for key, value in splits.items()},
+               "leakage_checks": corpus["leakage_checks"],
+               "oov_codec_rejections": sum(row["source_codec_rejection"] is not None for row in splits["oov"]),
+               "oov_embedding_statuses": dict(Counter(row["embedding_status"] for row in splits["oov"])),
+               "preparation_seconds": corpus["preparation_seconds"]}
+    if "retained_preparation" in corpus:
+        summary["retained_preparation"] = corpus["retained_preparation"]
+    save(output / "preparation-summary.json", summary)
+    return summary
+
+
 def prepare(output_directory, *, fixture=FIXTURE, prior_corpus=PRIOR, review_queue=QUEUE):
     from ipfs_datasets_py.logic.autoformal.tree_pin import require_workspace_logic_tree
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embedding_production as receipt_codec
@@ -215,13 +241,7 @@ def prepare(output_directory, *, fixture=FIXTURE, prior_corpus=PRIOR, review_que
             }}
     plan_ref = save(output / "frozen-plan.json", plan)
     save(output / "frozen-training-codec.json", frozen_codec)
-    sealed_rows = [{"id": row["id"], "canonical_ir": row["canonical_ir"],
-                    "source_sha256": sha(row["source_text"].encode()),
-                    "canonical_target_sha256": sha(canonical_bytes(row["canonical_ir"]))}
-                   for row in panels["challenge"]]
-    sealed_ref = save(output / "sealed-evaluation-targets.json", {
-        "schema": "legal-decoder-comparison-sealed-targets/v1", "split": "challenge",
-        "frozen_plan": plan_ref, "label_origin": LABEL, "targets": sealed_rows})
+    sealed_ref = save(output / "sealed-evaluation-targets.json", _sealed_targets(plan_ref, panels["challenge"]))
 
     sources_dir = output / "sources"
     sources_dir.mkdir()
@@ -334,14 +354,78 @@ def prepare(output_directory, *, fixture=FIXTURE, prior_corpus=PRIOR, review_que
         "dataset": {"repository": queue["repository"], "revision": queue["revision"], "review_queue": queue_ref},
         "independently_reviewed": False, "training_executed": False, "qualified": False, "admitted": False,
         "preparation_seconds": time.monotonic() - started}
-    corpus_ref = save(output / "corpus.json", corpus)
-    summary = {"corpus": corpus_ref, "frozen_plan": plan_ref, "sealed_targets": sealed_ref,
-               "split_counts": {key: len(value) for key, value in splits.items()}, "leakage_checks": leakage,
-               "oov_codec_rejections": sum(row["source_codec_rejection"] is not None for row in splits["oov"]),
-               "oov_embedding_statuses": dict(Counter(row["embedding_status"] for row in splits["oov"])),
-               "preparation_seconds": corpus["preparation_seconds"]}
-    save(output / "preparation-summary.json", summary)
-    return summary
+    return _save_preparation(output, corpus)
+
+
+def prepare_retained_comparison(output_directory, *, corpus_path, expected_corpus_sha256, fixture=FIXTURE):
+    """Replay the authored grouping against a pinned, previously evaluated corpus."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
+    from scripts.ops.legal_ir.validate_legal_decoder_comparison_inputs import (
+        FROZEN_PLAN_SCHEMA, GROUP_FIELDS, LEGACY_FROZEN_PLAN_SCHEMA, _bytes, _parse, _verified,
+        validate_inputs,
+    )
+
+    started = time.monotonic()
+    raw = _bytes(corpus_path)
+    corpus_sha256 = sha(raw)
+    if corpus_sha256 != expected_corpus_sha256:
+        raise ValueError("retained corpus differs from its independent SHA-256")
+    corpus_ref = {"path": str(Path(corpus_path).resolve()), "sha256": corpus_sha256, "bytes": len(raw)}
+    corpus = _parse(raw)
+    old_plan_ref = corpus["frozen_plan"]
+    old_plan = _parse(_verified(old_plan_ref))
+    if (old_plan["schema"] != LEGACY_FROZEN_PLAN_SCHEMA
+            or old_plan["target_origin"] != LABEL or old_plan["independently_reviewed"] is not False):
+        raise ValueError("retained comparison requires the authored V1 frozen plan")
+    fixture_bytes = _bytes(fixture)
+    fixture_ref = {"path": str(Path(fixture).resolve()), "sha256": sha(fixture_bytes), "bytes": len(fixture_bytes)}
+    if any(fixture_ref[key] != old_plan["fixture"][key] or fixture_ref[key] != corpus["fixture"][key]
+           for key in ("sha256", "bytes")):
+        raise ValueError("authored fixture differs from the retained preparation")
+    authored = _parse(fixture_bytes)
+    panels = make_panels(authored)
+    splits = corpus["splits"]
+    expected = {**{split: authored[split] for split in ORIGINAL_SPLITS}, **panels, "oov": splits["oov"]}
+    plan_rows = frozen_plan_rows(expected)
+    if [{key: value for key, value in row.items() if key not in GROUP_FIELDS} for row in plan_rows] != old_plan["rows"]:
+        raise ValueError("retained frozen rows differ from the authored study")
+    for split, rows in expected.items():
+        visible = splits[split]
+        if len(visible) != len(rows) or any(
+            any(retained.get(key) != value for key, value in authored_row.items()
+                if split != "challenge" or key != "canonical_ir")
+            for retained, authored_row in zip(visible, rows)
+        ):
+            raise ValueError(f"retained {split} rows differ from the ordered authored inputs")
+    old_seal_ref = corpus["sealed_targets"]
+    old_seal_bytes = canonical_bytes(_sealed_targets(old_plan_ref, panels["challenge"]))
+    if (len(old_seal_bytes), sha(old_seal_bytes)) != (old_seal_ref["bytes"], old_seal_ref["sha256"]):
+        raise ValueError("authored challenge rows differ from the retained sealed target commitment")
+    validate_inputs(corpus)
+
+    retained = {"corpus": corpus_ref, "frozen_plan": old_plan_ref, "sealed_targets": old_seal_ref,
+                "challenge_previously_exposed": True, "embedding_production_reexecuted": False}
+    policy = old_plan["policy"]
+    exposed_panels = list(dict.fromkeys([*policy["previously_exposed_diagnostic_panels"], "challenge"]))
+    output = Path(output_directory).resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    preparer = file_ref(__file__)
+    plan = {**old_plan, "schema": FROZEN_PLAN_SCHEMA, "created_at": datetime.now(timezone.utc).isoformat(),
+            "fixture": fixture_ref, "preparer": preparer, "rows": plan_rows, "retained_preparation": retained,
+            "policy": {**policy, "fixed_before_model_evaluation": False,
+                       "sealed_final_evaluation": [],
+                       "previously_exposed_diagnostic_panels": exposed_panels}}
+    plan_ref = save(output / "frozen-plan.json", plan)
+    save(output / "frozen-training-codec.json", legal_formula_codec.fit_codec(authored["train"]))
+    seal_path = output / "sealed-evaluation-targets.json"
+    sealed_ref = save(seal_path, _sealed_targets(plan_ref, panels["challenge"]))
+    prepared = {**corpus, "frozen_plan": plan_ref, "sealed_targets": sealed_ref,
+                "fixture": fixture_ref, "preparer": preparer, "retained_preparation": retained,
+                "embedding_reused_count": sum(row["embedding"] is not None for rows in splits.values() for row in rows),
+                "embedding_new_count": 0, "training_executed": False, "qualified": False, "admitted": False}
+    save(output / "input-integrity-validation.json", validate_inputs(prepared, seal_path))
+    prepared["preparation_seconds"] = time.monotonic() - started
+    return _save_preparation(output, prepared)
 
 
 def main(argv=None):
@@ -350,9 +434,21 @@ def main(argv=None):
     parser.add_argument("--fixture", type=Path, default=FIXTURE)
     parser.add_argument("--prior-corpus", type=Path, default=PRIOR)
     parser.add_argument("--review-queue", type=Path, default=QUEUE)
+    parser.add_argument("--retained-corpus", type=Path)
+    parser.add_argument("--retained-corpus-sha256")
     args = parser.parse_args(argv)
-    print(json.dumps(prepare(args.output_directory, fixture=args.fixture, prior_corpus=args.prior_corpus,
-                             review_queue=args.review_queue), sort_keys=True))
+    if (args.retained_corpus is None) != (args.retained_corpus_sha256 is None):
+        parser.error("--retained-corpus and --retained-corpus-sha256 are required together")
+    if args.retained_corpus is not None:
+        if args.prior_corpus != PRIOR or args.review_queue != QUEUE:
+            parser.error("retained preparation uses the previously recorded corpus and queue")
+        summary = prepare_retained_comparison(
+            args.output_directory, corpus_path=args.retained_corpus,
+            expected_corpus_sha256=args.retained_corpus_sha256, fixture=args.fixture)
+    else:
+        summary = prepare(args.output_directory, fixture=args.fixture, prior_corpus=args.prior_corpus,
+                          review_queue=args.review_queue)
+    print(json.dumps(summary, sort_keys=True))
 
 
 if __name__ == "__main__":

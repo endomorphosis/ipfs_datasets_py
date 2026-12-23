@@ -506,6 +506,16 @@ def test_run_opens_challenge_seal_once_after_all_fits_and_before_scoring(tmp_pat
         row["canonical_target_sha256"] for row in corpus["splits"]["challenge"]]
 
 
+def test_run_records_retained_challenge_exposure(tmp_path, monkeypatch):
+    args, corpus, _, _ = compare_run_case(tmp_path, monkeypatch)
+    history = {"challenge_previously_exposed": True, "embedding_production_reexecuted": False}
+    corpus["retained_preparation"] = history
+    args.corpus.write_text(json.dumps(corpus))
+    result = comparison.run(args)
+    plan = json.loads((args.output / "plan.json").read_bytes())
+    assert plan["retained_preparation"] == result["retained_preparation"] == history
+
+
 def test_run_refuses_stale_valid_seal_after_all_fits_without_generation(tmp_path, monkeypatch):
     args, corpus, events, manifests_at_open = compare_run_case(tmp_path, monkeypatch)
     # Keep valid JSON, unchanged parsed targets, and even the committed length.

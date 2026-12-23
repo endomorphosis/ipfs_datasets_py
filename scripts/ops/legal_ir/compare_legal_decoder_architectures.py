@@ -259,6 +259,7 @@ def run(args):
     prepared, prepared_ref, latent_decoder = preparation(
         args, output, source, package, joint, latent_module, corpus=corpus)
     sealed_ref = corpus["sealed_targets"]
+    retained_preparation = corpus.get("retained_preparation")
     train = training_rows(prepared["train"] + prepared["development"])
     tune = training_rows(prepared["tuning"])
     fit_manifests = {"training_manifest_sha256": hybrid.checkpoint_digest(train),
@@ -285,6 +286,8 @@ def run(args):
             "data_replay": "original train plus new development; original tuning for observations only",
             "selection": "none; all predeclared arms reported", "torch_version": str(torch.__version__),
             "producer_pins": pins, **FALSE}
+    if retained_preparation is not None:
+        plan["retained_preparation"] = retained_preparation
     plan_ref = write(output / "plan.json", plan)
     frozen = []
     for seed in args.seeds:
@@ -372,6 +375,8 @@ def run(args):
               "runs": summaries, "existing_parent_checkpoints_preserved": True,
               "label_scope": "authored synthetic compositions, not statutory semantic qualification",
               "dimensions_executed": [384], "new_challenge_target_access_after_all_training": True, **FALSE}
+    if retained_preparation is not None:
+        result["retained_preparation"] = retained_preparation
     selected = evaluation_panel_pins(result, required=True)
     require(all(sha(output / name / (panel + ".json")) == pin
                 for name, panels in selected.items() for panel, pin in panels.items()),

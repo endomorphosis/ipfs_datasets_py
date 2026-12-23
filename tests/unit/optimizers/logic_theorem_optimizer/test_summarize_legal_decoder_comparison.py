@@ -251,6 +251,34 @@ def test_frozen_comparison_credits_each_model_on_its_own_saved_outputs(saved_com
     assert report["statutory_semantic_accuracy_verified"] is False
 
 
+@pytest.mark.parametrize("missing", [None, "plan", "summary"])
+def test_saved_comparison_binds_retained_provenance_before_scoring(saved_comparison, monkeypatch, missing):
+    corpus_path = saved_comparison.parent / "prepared" / "corpus.json"
+    plan_path, summary_path = saved_comparison / "plan.json", saved_comparison / "summary.json"
+    corpus, plan, summary = map(_read, (corpus_path, plan_path, summary_path))
+    history = {"challenge_previously_exposed": True, "embedding_production_reexecuted": False}
+    corpus["retained_preparation"] = history
+    plan["corpus_sha256"] = _write(corpus_path, corpus)["sha256"]
+    if missing != "plan":
+        plan["retained_preparation"] = history
+    summary["plan_sha256"] = _write(plan_path, plan)["sha256"]
+    if missing != "summary":
+        summary["retained_preparation"] = history
+    _write(summary_path, summary)
+    if missing is None:
+        assert comparison.summarize(saved_comparison)["retained_preparation"] == history
+    else:
+        read_artifact = comparison._read_artifact
+
+        def check_read(path, **kwargs):
+            assert Path(path).name != "sealed-evaluation-targets.json"
+            return read_artifact(path, **kwargs)
+
+        monkeypatch.setattr(comparison, "_read_artifact", check_read)
+        with pytest.raises(ValueError, match="retained comparison provenance differs"):
+            comparison.summarize(saved_comparison)
+
+
 def test_archived_frozen_challenge_distinguishes_reported_length_limit_from_rejection(saved_comparison):
     plan_path, summary_path = (saved_comparison / "plan.json", saved_comparison / "summary.json")
     plan, summary = _read(plan_path), _read(summary_path)
