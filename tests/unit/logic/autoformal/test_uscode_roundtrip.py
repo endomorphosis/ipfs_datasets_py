@@ -5782,3 +5782,183 @@ def test_conditional_repair_preserves_original_selector_and_unverified_status(tm
     assert answer["checkpoint"] == pins[648]
     assert answer["repair"]["selector_on_original"] is True
     assert all(answer[k] is False for k in ("source_checked", "meaning_selected", "proof_authority", "training_allowed"))
+
+
+_STOP_INPUT = "_ bare _Such_sums shall positive _remain_available joined until _expended"
+_STOP_TERM = ('stopping " rulerequired_conductrequired_stateavailable '
+              'optionalBefore_optionalThrough_requiredBefore_requiredThrough '
+              'bare shall positive joined _ _Such_sums _remain_available _expended "')
+
+
+def _stopping_options(path):
+    return ["--model-dir", str(path), "--profile", "stopping", "--stopping-model", "mapped-192"]
+
+
+@pytest.mark.parametrize("arm", ["mapped", "plain"])
+@pytest.mark.parametrize("step", [0, 96, 192])
+def test_stopping_cli_pins_one_snapshot_and_never_opens_it_for_files(tmp_path, capsys, arm, step):
+    args = _stopping_options(tmp_path)
+    args[-1] = f"{arm}-{step}"
+    assert p._paired_cli([*args, "files"]) == 0
+    [name] = capsys.readouterr().out.splitlines()
+    assert name == f"stopping/{arm}/{step}/model.json"
+    spec = p._STOPPING_CHECKPOINTS[args[-1]]
+    assert 400000 < spec["bytes"] < 420000 and p.re.fullmatch("[0-9a-f]{64}", spec["sha256"])
+    assert len(set(i["sha256"] for i in p._STOPPING_CHECKPOINTS.values())) == 6
+
+
+@pytest.mark.parametrize("change", [
+    "wrong-verb", "not-stopping", "missing-interval", "multiword-slot", "non-ascii",
+    "bad-quote", "extra-space", "separate-sentence", "legacy",
+])
+def test_stopping_envelope_identifies_only_the_declared_transport(change):
+    x, y = _STOP_INPUT, _STOP_TERM
+    if change == "wrong-verb":
+        x = x.replace(" until ", " unless ")
+    elif change == "not-stopping":
+        y = y.replace("stopping", "family")
+    elif change == "missing-interval":
+        y = y.replace(y.split(" ")[3] + " ", "")
+    elif change == "multiword-slot":
+        x = x.replace("_Such_sums", "_Such sums")
+    elif change == "non-ascii":
+        x = x.replace("sums", "süms")
+    elif change == "bad-quote":
+        y = y[:-1] + "'"
+    elif change == "extra-space":
+        x = " " + x
+    elif change == "separate-sentence":
+        x = x.replace("_expended", "_expended.")
+    else:
+        assert not p._conditional_frame(y, program=True)
+        assert p._conditional_frame(y.replace("stopping", "family"), program=True)
+        return
+    assert p._conditional_frame(_STOP_INPUT, program=False, stopping=True)
+    assert p._conditional_frame(_STOP_TERM, program=True, stopping=True)
+    assert not (p._conditional_frame(x, program=False, stopping=True)
+                and p._conditional_frame(y, program=True, stopping=True))
+
+
+@pytest.mark.parametrize("bad", ["no-arm", "selector", "cuda", "override", "legacy", "family", "until", "train"])
+def test_stopping_cli_scope_fails_before_model_access(tmp_path, monkeypatch, bad, capsys):
+    monkeypatch.setattr(p.source, "_snapshot_read", lambda *a: pytest.fail("reached a checkpoint"))
+    args = _stopping_options(tmp_path)
+    opts = ["encode", "--input", _STOP_INPUT]
+    if bad == "no-arm":
+        args = args[:-2]
+    elif bad == "selector":
+        args += ["--conditional-selector", "reward", "--selector-dir", str(tmp_path)]
+    elif bad == "cuda":
+        args += ["--device", "cuda"]
+    elif bad == "override":
+        args += ["--conditional-arm", "explicit"]
+    elif bad == "legacy":
+        args[3] = "conditional"
+        args += ["--conditional-arm", "explicit"]
+    elif bad == "family":
+        opts = ["decode", "--input", _STOP_TERM.replace("stopping", "family")]
+    elif bad == "until":
+        opts[-1] = _STOP_INPUT.replace("until", "if")
+    else:
+        opts = ["retrain", "--output", str(tmp_path)]
+    with pytest.raises(SystemExit) as exc:
+        p._paired_cli(args + opts)
+    assert exc.value.code == 2 and "unrecognized arguments" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fault", ["none", "dropped-state", "wrong-method", "unfinished", "wrong-reverse", "decode"])
+def test_stopping_uses_only_the_predicted_program_for_reverse(tmp_path, monkeypatch, capsys, fault):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
+
+    sessions = []
+    loaded = object()
+    monkeypatch.setattr(p, "_load_stopping", lambda d, key: loaded)
+    raw = _STOP_TERM
+    if fault == "dropped-state":
+        raw = raw.replace("_stateavailable", "")
+    elif fault == "wrong-method":
+        raw = raw.replace("stopping", "family")
+
+    def generate(model, values, direction, *, max_new_tokens):
+        assert model is loaded and max_new_tokens == 64
+        sessions.append((values, direction))
+        output = raw if direction == "encode" else _STOP_INPUT
+        if direction == "decode" and fault == "wrong-reverse":
+            output = output.replace("joined", "comma")
+        ended = fault != "unfinished"
+        return [dict(tokens=output.split(" "), status="generated" if ended else "invalid_or_incomplete_output",
+                     ended=ended, teacher_forcing=False, target_access=False)]
+
+    monkeypatch.setattr(search, "infer_paired_copy_batch", generate)
+    options = _stopping_options(tmp_path)
+    if fault == "decode":
+        assert p._paired_cli(options + ["decode", "--input", raw]) == 0
+        assert sessions == [([raw], "decode")]
+        out = p.json.loads(capsys.readouterr().out)
+        assert out["value"] == _STOP_INPUT and "reverse" not in out
+    else:
+        ok = fault in ("none", "dropped-state")
+        assert p._paired_cli(options + ["roundtrip", "--input", _STOP_INPUT]) == int(not ok)
+        out = p.json.loads(capsys.readouterr().out)
+        assert out["slots_exact"] is ok
+        assert sessions[0] == ([_STOP_INPUT], "encode")
+        if fault in ("wrong-method", "unfinished"):
+            assert len(sessions) == 1 and out["value"] is None and "reverse" not in out
+        else:
+            assert sessions[1:] == [([raw], "decode")]
+    assert out["profile"] == "stopping" and out["arm"] == "mapped-192"
+    assert out["checkpoint"] == p._STOPPING_CHECKPOINTS["mapped-192"]
+    assert not any(out[k] for k in ("training_allowed", "meaning_selected", "source_checked", "proof_authority"))
+    assert out["requires_lean_check"] is True
+
+
+@pytest.mark.parametrize("direction", ["encode", "decode"])
+def test_stopping_rejects_any_target_or_teacher_forcing_flag(direction):
+    text = _STOP_TERM if direction == "encode" else _STOP_INPUT
+    for bad in ["teacher_forcing", "target_access"]:
+        row = dict(tokens=text.split(), ended=True, status="generated", teacher_forcing=False, target_access=False)
+        row[bad] = True
+        with pytest.raises(ValueError, match="unassisted"):
+            p._conditional_result(row, direction, stopping=True)
+
+
+@pytest.mark.parametrize("fault", ["none", "wrong-arm", "bool-step", "parent", "origin", "authority", "design", "format"])
+def test_stopping_replays_the_snapshot_lineage_before_tensor_use(tmp_path, monkeypatch, fault):
+    model = dict(schema="ipfslogic-stop-experiment/cpu-v1", arm="plain", steps=0,
+                 prior=p._CONDITIONAL_CHECKPOINTS["explicit"]["sha256"], authority=False,
+                 origin=p._CONDITIONAL_CHECKPOINTS["explicit"]["sha256"], identity="a" * 64,
+                 source_commit="1cb3e0a45d63d200181b5667437b9c254bba7162",
+                 lean_labels="5b716fb5af75d3e073c9e41207599ca3a3d93073",
+                 design="3e4f4a29cec992e6c887d938b53f0be27a67cfdbc70fb9e9ad01b213fb4a0209")
+    model.update({"none": {}, "wrong-arm": dict(arm="mapped"), "bool-step": dict(steps=False),
+                  "parent": dict(prior="9" * 64), "origin": dict(origin="f" * 64),
+                  "authority": dict(authority=True), "design": dict(design="b" * 64),
+                  "format": dict(schema="ipfslogic-family-copy-cpu/v1")}[fault])
+    accesses = []
+
+    def read(directory, name, spec):
+        accesses.append((directory, name, spec))
+        return p.wire(model)
+
+    def load(state):
+        assert fault == "none" and state["model_sha256"] == model["identity"]
+        return "tensor reader"
+
+    monkeypatch.setattr(p.source, "_snapshot_read", read)
+    monkeypatch.setattr(p, "_conditional_cpu", load)
+    if fault == "none":
+        assert p._load_stopping(tmp_path, "plain-0") == "tensor reader"
+    else:
+        with pytest.raises(ValueError, match="stopping checkpoint"):
+            p._load_stopping(tmp_path, "plain-0")
+    assert accesses == [(tmp_path, "stopping/plain/0/model.json", p._STOPPING_CHECKPOINTS["plain-0"])]
+
+
+def test_stopping_rejects_substituted_bytes_without_tensor_import(tmp_path, monkeypatch):
+    name = "mapped-192"
+    path = tmp_path / "stopping" / "mapped" / "192" / "model.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"x" * p._STOPPING_CHECKPOINTS[name]["bytes"])
+    monkeypatch.setattr(p, "_conditional_cpu", lambda *a: pytest.fail("accepted changed bytes"))
+    with pytest.raises(ValueError):
+        p._load_stopping(tmp_path, name)

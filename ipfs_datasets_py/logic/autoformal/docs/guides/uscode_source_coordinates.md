@@ -1867,6 +1867,58 @@ in those keys. Equal projections from two wordings do not establish how
 an external model interprets their distinct keys. Keep the source version,
 occurrence and legal review separate.
 
+### Replay the stopping models
+
+The `stopping` profile reads one local checkpoint. Use the directory
+containing `stopping/` as `$MODEL`. The available identifiers pair
+`plain` or `mapped` with step `0`, `96` or `192`. The files command
+lists the relative path without importing PyTorch. Use the repository
+root or an installed copy of this revision.
+
+```bash
+model=(python -m ipfs_datasets_py.logic.autoformal.uscode_roundtrip
+  --model-dir "$MODEL" --profile stopping --stopping-model mapped-192)
+"${model[@]}" files
+"${model[@]}" roundtrip --input '_ bare _Such_sums shall positive _remain_available joined until _expended'
+```
+
+This example gives `slots_exact=true` and `requires_lean_check=true`.
+The forward output omits `stateavailable`. Pass the emitted `value`
+and `reverse.value` to the four-field check below alongside the original
+sentence and input slots. Lean returns `open/condition` here, even
+though the reverse model copies all nine fields. A successful command
+exit records exact wording for a round trip. It grants no proof,
+training or legal authority. The separate `encode` and `decode` commands
+take slots and a quoted program respectively. Both models use only CPU
+inference. The loader checks file bytes, parent and experiment identity,
+vocabulary, lexical table and tensor digest. The existing conditional
+repairs and selectors are unavailable for this profile.
+
+The shared parent had 576 updates. Both continuations keep every old
+token by name. The vocabulary grows from 49 to 61 and the parameter
+count from 19,066 to 20,230. Only the mapped run copies eleven added
+structural rows from analogous old tokens, including “if” for “until”.
+Both start the new lexical cue from the same fresh weights. Both use
+864 authored stopping examples, 864 earlier conditional examples, both
+directions, the same batch order, a fresh Adam optimizer and four
+epochs. Step 192 resumes the saved step 96 state. Lean checked training
+pairs and later scored generated applications. Neither arm receives
+proof rewards in this comparison.
+
+| Exact ordered application and recovery | Both initial | Plain 96 | Mapped 96 | Plain 192 | Mapped 192 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Authored stopping cases (432) | 0 | 264 | 384 | 312 | 396 |
+| Additional phrase variants (36) | 0 | 36 | 36 | 36 | 36 |
+| Previously seen statutory occurrences (349) | 0 | 193 | 302 | 237 | 316 |
+| Earlier conditionals (312 including 24 unsupported) | 243 | 231 | 156 | 234 | 228 |
+
+Predictions were saved before opening the stopping references for
+scoring. The reverse model saw only generated applications. The mapped
+final model lost 27 previously correct conditionals and gained 12.
+All 129 rejected programs with correct wording missed the scope token.
+A separate mechanical inverse of a proposed reading cannot establish
+whether the model kept every interpretation of the original text.
+
 ### Check an “until” program in both directions
 
 `ConditionNames.lean` defines `stopping` alongside `family`. Both fit

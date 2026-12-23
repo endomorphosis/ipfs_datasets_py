@@ -19955,6 +19955,46 @@ def _load_conditional(directory, arm):
     state = json.loads(raw)
     require(state["schema"] == "ipfslogic-family-copy-cpu/v1" and state["arm"] == arm
             and state["completed"] == 576 and state["authority"] is False, "conditional checkpoint mismatch")
+    return _conditional_cpu(state)
+
+
+# Independent experimental fits with the same 32-unit architecture and a
+# larger token alphabet. The parent is for provenance only. Loading a new
+# state never consults a training record, proof cache or reference program.
+_STOPPING_CHECKPOINTS = {
+    "plain-0": dict(bytes=412639, sha256="766baf15c0795f95e803fe6ef707f2b6a87bd6108e1de07f9f5d02faaf439147"),
+    "plain-96": dict(bytes=412414, sha256="25eb6dc7d377553de992d5d7e06e65f55916d7f38386ea6f2ad308a691e61495"),
+    "plain-192": dict(bytes=412229, sha256="e5789643713f3af4ebd505ba902b1851ba33042282ef180e1c0f371326f28963"),
+    "mapped-0": dict(bytes=412113, sha256="be80e01908cbe66b3d403afeb6678a6fa7411fb26a41c376d3d16f62d84f05fc"),
+    "mapped-96": dict(bytes=412118, sha256="405413224bd068d01a72456523e8f17d5449cf19d2bd790f418565c83308d6ba"),
+    "mapped-192": dict(bytes=411856, sha256="c299a2adc8fbf7c1317cf6600cf99c465eed4c5bf815ce9bd7e5545032c69aa6"),
+}
+
+
+def _stopping_path(name):
+    require(name in _STOPPING_CHECKPOINTS, "unknown stopping checkpoint")
+    arm, steps = name.split("-")
+    return f"stopping/{arm}/{steps}/model.json"
+
+
+def _load_stopping(directory, name):
+    path = _stopping_path(name)
+    state = json.loads(source._snapshot_read(directory, path, _STOPPING_CHECKPOINTS[name]))
+    arm, steps = name.split("-")
+    donor = _CONDITIONAL_CHECKPOINTS["explicit"]["sha256"]
+    previous = donor if steps == "0" else _STOPPING_CHECKPOINTS[f"{arm}-{int(steps) - 96}"]["sha256"]
+    require(state["schema"] == "ipfslogic-stop-experiment/cpu-v1" and state["arm"] == arm
+            and type(state["steps"]) is int and state["steps"] == int(steps)
+            and state["authority"] is False and state["origin"] == donor and state["prior"] == previous
+            and state["source_commit"] == "1cb3e0a45d63d200181b5667437b9c254bba7162"
+            and state["lean_labels"] == "5b716fb5af75d3e073c9e41207599ca3a3d93073"
+            and state["design"] == "3e4f4a29cec992e6c887d938b53f0be27a67cfdbc70fb9e9ad01b213fb4a0209",
+            "stopping checkpoint provenance mismatch")
+    return _conditional_cpu(dict(state, model_sha256=state["identity"]))
+
+
+def _conditional_cpu(state):
+    """Reopen a pinned paired inference state and verify its tensor identity."""
     import torch
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_copy_cuda as paired
 
@@ -20074,16 +20114,16 @@ def _load_conditional_repair(directory, method, donor):
                         training_allowed=False)
 
 
-def _conditional_frame(value, *, program):
+def _conditional_frame(value, *, program, stopping=False):
     """Check the transport envelope only. Lean owns interpretation and canonical spelling."""
     if type(value) is not str or not 0 < len(value) <= 4096 or not value.isascii():
         return False
     fields = value.split(" ")
     if program:
-        if len(fields) != 13 or fields[:2] != ["family", '"'] or fields[-1] != '"':
+        if len(fields) != 13 or fields[:2] != ["stopping" if stopping else "family", '"'] or fields[-1] != '"':
             return False
         fields = fields[2:-1]
-    elif len(fields) != 9:
+    elif len(fields) != 9 or (stopping and fields[7] != "until"):
         return False
     return all(re.fullmatch(r"[a-zA-Z0-9_]+", field) for field in fields)
 
@@ -20194,19 +20234,19 @@ def _conditional_proposals(loaded, value, selector, count):
                 encode_calls=len(attempts), decode_calls=calls, complete_pairs=complete)
 
 
-def _conditional_step(loaded, value, direction):
+def _conditional_step(loaded, value, direction, *, stopping=False):
     from ...optimizers.logic_theorem_optimizer import autoencoder_paired_search as search
 
     row, = search.infer_paired_copy_batch(loaded, [value], direction, max_new_tokens=64)
-    return _conditional_result(row, direction)
+    return _conditional_result(row, direction, stopping=stopping)
 
 
-def _conditional_result(row, direction):
+def _conditional_result(row, direction, *, stopping=False):
     require(row["teacher_forcing"] is False and row["target_access"] is False,
             "conditional inference must be unassisted")
     output = " ".join(row["tokens"])
     generated = (row["ended"] is True and row["status"] == "generated"
-                 and _conditional_frame(output, program=direction == "encode"))
+                 and _conditional_frame(output, program=direction == "encode", stopping=stopping))
     return dict(direction=direction, generated=generated, value=output if generated else None, trace=row)
 
 
@@ -20214,7 +20254,8 @@ def _conditional_cli(args):
     """Pass only the proposed program to the reverse model, never the original wording."""
     import sys
 
-    arm = args.conditional_arm
+    stopping = args.profile == "stopping"
+    arm = args.stopping_model if stopping else args.conditional_arm
     kind = args.conditional_selector
     attempts = args.conditional_attempts
     method = args.conditional_repair
@@ -20228,39 +20269,42 @@ def _conditional_cli(args):
     require((kind is None) == (args.selector_dir is None) and
             (kind is None or (arm == "explicit" and args.action in ("files", "encode", "roundtrip"))),
             "conditional selector and directory require explicit CPU source input or files")
-    permitted = {"profile", "model_dir", "conditional_arm", "device", "cuda_lock_dir", "action", "input",
+    permitted = {"profile", "model_dir", "conditional_arm", "stopping_model", "device", "cuda_lock_dir", "action", "input",
                  "conditional_selector", "selector_dir", "conditional_attempts", "conditional_repair", "repair_dir"}
     require(args.action in ("files", "encode", "decode", "roundtrip") and args.device != "cuda"
             and all(k in permitted or v is None or v is False for k, v in vars(args).items()),
             "conditional inference supports CPU, one --input, and no overlays or exports")
     if args.action == "files":
-        print(_conditional_path(arm))
+        print(_stopping_path(arm) if stopping else _conditional_path(arm))
         if method is not None:
             print(*_conditional_repair_files(method), sep="\n")
         if kind is not None:
             print(*_conditional_selector_files(kind), sep="\n")
         return 0
     decode = args.action == "decode"
-    require(_conditional_frame(args.input, program=decode),
+    require(_conditional_frame(args.input, program=decode, stopping=stopping),
+            "stopping input requires nine until-slots fields or a quoted stopping program" if stopping else
             "conditional input requires nine family-slots fields or a quoted family program for decode")
     if kind is not None:
         _conditional_slots(args.input)
-    loaded = _load_conditional(args.model_dir, arm)
+    loaded = _load_stopping(args.model_dir, arm) if stopping else _load_conditional(args.model_dir, arm)
     # Recompute shifts from the original model before trying them on a different network.
     selector = _load_conditional_selector(args.selector_dir, kind, loaded) if kind is not None else None
     if method is not None:
         loaded, repair = _load_conditional_repair(args.repair_dir, method, loaded)
     if selector is None:
-        result = _conditional_step(loaded, args.input, "decode" if decode else "encode")
+        result = _conditional_step(loaded, args.input, "decode" if decode else "encode", stopping=stopping)
     elif attempts is not None:
         result = _conditional_proposals(loaded, args.input, selector, attempts)
     else:
         result = _conditional_routed_step(loaded, args.input, selector)
-    checkpoint = _CONDITIONAL_CHECKPOINTS[arm]
+    checkpoint = (_STOPPING_CHECKPOINTS if stopping else _CONDITIONAL_CHECKPOINTS)[arm]
+    if stopping:
+        result["requires_lean_check"] = True
     if method is not None:
         result["repair"] = dict(repair, selector_on_original=selector is not None)
         checkpoint = repair["checkpoint"]
-    result.update(profile="conditional", arm=arm, device="cpu", checkpoint=checkpoint,
+    result.update(profile=args.profile, arm=arm, device="cpu", checkpoint=checkpoint,
                   input_sha256=sha(args.input.encode()), source_checked=False, meaning_selected=False,
                   proof_authority=False, training_allowed=False)
     if attempts is not None:
@@ -20269,7 +20313,7 @@ def _conditional_cli(args):
     success = result["generated"]
     if args.action == "roundtrip":
         if success:
-            reverse = result["reverse"] = _conditional_step(loaded, result["value"], "decode")
+            reverse = result["reverse"] = _conditional_step(loaded, result["value"], "decode", stopping=stopping)
             success = reverse["generated"] and reverse["value"] == args.input
         result["slots_exact"] = success
     sys.stdout.buffer.write(wire(result))
@@ -20284,7 +20328,9 @@ def _paired_cli(argv=None):
 
     parser = argparse.ArgumentParser(description="Offline U.S. Code paired decoders")
     parser.add_argument("--model-dir", type=Path, required=True, help="directory containing checkpoints/")
-    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation","finite","conditional"), required=True)
+    parser.add_argument("--profile", choices=(*_FILES_PROFILES,"collection","effect","negative","citation","finite","conditional","stopping"), required=True)
+    parser.add_argument("--stopping-model", choices=tuple(_STOPPING_CHECKPOINTS),
+                        help="stopping only. Pick a CPU checkpoint for Lean until-slots and stopping programs")
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto",
                         help="prefer CUDA for inference, score and fit. Historical replay stays on CPU")
     parser.add_argument("--cuda-lock-dir", type=Path, default=Path.cwd(),
@@ -20386,7 +20432,9 @@ def _paired_cli(argv=None):
     try:
         require((profile == "conditional") == (args.conditional_arm is not None),
                 "choose a conditional arm exactly for --profile conditional")
-        if profile == "conditional":
+        require((profile == "stopping") == (args.stopping_model is not None),
+                "choose a stopping model exactly for --profile stopping")
+        if profile in ("conditional", "stopping"):
             return _conditional_cli(args)
         require(args.conditional_repair is None and args.repair_dir is None,
                 "conditional repair options require the conditional profile")

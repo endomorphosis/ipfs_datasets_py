@@ -511,6 +511,28 @@ consistent archive with exchanged operative entry IDs. The projections keep
 zero proof authority, training and evaluation gold masks. Independent
 statutory review and governing-edition selection remain open.
 
+## Replay the learned stopping clauses
+
+[LIR-19, LIR-21 and LIR-23](guides/uscode_source_coordinates.md#replay-the-stopping-models)
+now have an offline CPU replay for two continuations of the explicit
+conditional model. Both kept the hidden width at 32. Initializing eleven
+structural tokens from old rows improved the final exact application
+count on fresh fictional cases from 312 to 396 out of 432. The same
+change took the count from 237 to 316 on 349 previously seen statutory
+occurrences. These checks measure agreement with the controlled Lean
+translation. The statutes still need independent interpretation.
+
+All 1,105 supported inputs in the mapped run came back in the original
+words. Lean refused 129 of the programs. For example, the model can
+copy “remain available” and still omit the corresponding state from
+the alternatives. Neither arm got both members of any of the 36
+availability contrasts right. The mapped model also retained only
+228 of the 312 earlier conditionals versus 243 at initialization.
+Keep the old model available. First try teaching that distinction
+with checked negative **training** examples and require gains on fresh
+contrasts without further loss on conditionals. Do not use the exposed
+examples as a blind test again.
+
 ## Decode a family of temporal readings
 
 The [paired format for stopping clauses](guides/uscode_source_coordinates.md#check-an-until-program-in-both-directions)
