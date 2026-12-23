@@ -2287,6 +2287,56 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
 __all__ += ["evaluate_reviewed_source_span_producer_artifact"]
 
 
+def _bind_reviewed_aggregate_ranking_observation(
+    artifact: LegalIREvaluationArtifact, *, observation: dict[str, Any], expected_sha256: str,
+) -> LegalIREvaluationArtifact:
+    """Join request-pinned ranking evidence to a completed V4 evaluation."""
+    from . import legal_structured_retrieval as structured
+
+    if type(artifact) is not LegalIREvaluationArtifact or type(observation) is not dict:
+        raise InvalidEvaluationArtifactError("a completed evaluation and ranking observation are required")
+    observation = copy.deepcopy(observation)
+    if type(expected_sha256) is not str or stable_digest(observation) != expected_sha256:
+        raise InvalidEvaluationArtifactError("ranking observation differs from the independently selected digest")
+
+    saved = artifact.to_dict()
+    try:
+        payload = saved["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        configuration = payload["configuration"]
+        receipt = configuration["rich_training_context"]
+        heldout = payload["heldout_evaluation"]
+        rows = payload["reference_population"]
+        arguments = payload["producer_arguments"]
+        if (configuration["profile"] != "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
+                or saved["metadata"]["profile"] != configuration["profile"]
+                or type(receipt) is not dict
+                or {"ranking_observation", "ranking_observation_sha256"}.intersection(receipt)
+                or configuration["heldout_evaluation"] != heldout
+                or saved["metadata"]["content_sha256"] != stable_digest(payload)):
+            raise ValueError("inconsistent or already ranked V4 evaluation")
+        key_parts = dict(compiler_commit=artifact.key.compiler_commit, state_hash=artifact.key.state_hash,
+                         metric_schema=artifact.key.metric_schema)
+        if artifact.key != LegalIREvaluationCacheKey.for_sample(
+                {"rows": rows}, configuration=configuration, **key_parts):
+            raise ValueError("original evaluation cache key differs")
+        query_rows = [{name: row[name] for name in ("id", "source_text")} for row in rows]
+        if [{name: row[name] for name in ("id", "source_text")} for row in arguments] != query_rows:
+            raise ValueError("ordered producer query sources differ")
+        retrieval = {row["id"]: row["context"]["retrieved"] for row in arguments}
+        if stable_digest(retrieval) != stable_digest(configuration["retrieved_examples"]):
+            raise ValueError("producer context differs from the saved evaluation configuration")
+        structured._validate_aggregate_ranking_observation(observation,
+            split_sha256=heldout["split_manifest_sha256"], query_rows=query_rows, retrieved_examples=retrieval)
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        raise InvalidEvaluationArtifactError("ranking observation refused: " + str(error)) from error
+
+    receipt.update(ranking_observation=observation, ranking_observation_sha256=expected_sha256)
+    saved["key"] = LegalIREvaluationCacheKey.for_sample(
+        {"rows": rows}, configuration=configuration, **key_parts).to_dict()
+    saved["metadata"]["content_sha256"] = stable_digest(payload)
+    return LegalIREvaluationArtifact.from_dict(saved)
+
+
 def _reviewed_retention_source_contexts(rows, expected_sha256, source_profile, *, scope):
     interpretations = {row["canonical_ir"]["interpretation_id"] for row in rows}
     if len(interpretations) != 1:

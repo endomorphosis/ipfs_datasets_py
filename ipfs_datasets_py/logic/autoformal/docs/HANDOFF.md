@@ -1,5 +1,21 @@
 # Current handoff
 
+## Carry ranked context evidence through managed decoder evaluation
+
+Aggregate V8, V10 and V16 evaluation requests can carry an independently
+pinned ranking observation. The child matches it to the original split,
+query sources and ordered TRAIN selections before model loading. The evaluator
+attaches the evidence to the completed evaluation outside the model prompt,
+with the exact numerical worker and checkpoint identity preserved. The parent
+checks the selected receipt against the saved producer arguments, evaluation
+cache key and payload digest.
+
+The 45 local cases cover request compatibility, signed
+fictional context replay, changed selection refusal, tokenizer transport and
+altered saved scores. The V16 cases use fixture allocator and loader controls.
+Measured decoder execution still needs the approved host binding and a
+current source-bound evaluation population.
+
 ### Open comparison targets after fitting is frozen
 
 The comparison producer prepares projections from one corpus snapshot and

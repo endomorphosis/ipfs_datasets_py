@@ -1765,8 +1765,8 @@ def _aggregate_training_index(components):
     return [{"admission_id": item["admission_id"], "rows": item["training_rows"]} for item in components]
 
 
-def _validate_aggregate_ranking_observation(observation, *, split_sha256, query_rows, retrieved_examples):
-    """Join the recorded rank prefix to the primary examples in the expanded context."""
+def _aggregate_ranking_observation_references(observation, *, split_sha256, query_rows):
+    """Validate the selected observation and project the distinct ranked source units."""
     from . import legal_span_consumer_binding as bound
 
     pins = {"split_manifest_sha256", "checkpoint_sha256", "current_index_handoff_sha256", "retrieval_result_sha256"}
@@ -1779,6 +1779,7 @@ def _validate_aggregate_ranking_observation(observation, *, split_sha256, query_
     rows = observation["rows"]
     _require(type(rows) is list and 1 <= len(rows) == len(query_rows) <= 32,
              "ranking observation requires the exact bounded query population")
+    projected = []
     for query, row in zip(query_rows, rows, strict=True):
         bound._closed(row, {"id", "source_sha256", "ranked_endpoints"}, "ranking observation row")
         source_sha256 = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
@@ -1798,9 +1799,19 @@ def _validate_aggregate_ranking_observation(observation, *, split_sha256, query_
         _require(len({row["endpoint_id"] for row in endpoints}) == len(endpoints)
                  and math.isclose(math.fsum(row["weight"] for row in endpoints), 1.0, abs_tol=1e-6),
                  "ranking observation contains duplicate endpoints or incomplete weights")
-        ranked = list(dict.fromkeys((endpoint["admission_id"], endpoint["id"]) for endpoint in endpoints))
-        records = retrieved_examples[query["id"]]
-        primary = [(example["content"]["admission_id"], example["id"])
+        ranked = dict.fromkeys((endpoint["admission_id"], endpoint["id"]) for endpoint in endpoints)
+        projected.append({"id": row["id"], "retrieved_refs": [dict(admission_id=admission, id=identity)
+                          for admission, identity in ranked]})
+    return projected
+
+
+def _validate_aggregate_ranking_observation(observation, *, split_sha256, query_rows, retrieved_examples):
+    """Join the recorded rank prefix to the primary examples in the expanded context."""
+    projected = _aggregate_ranking_observation_references(observation, split_sha256=split_sha256, query_rows=query_rows)
+    for row in projected:
+        ranked = row["retrieved_refs"]
+        records = retrieved_examples[row["id"]]
+        primary = [dict(admission_id=example["content"]["admission_id"], id=example["id"])
                    for example in records
                    if example["content"]["selection_role"] == "retrieved_example"]
         _require(ranked == primary and all(example["content"]["selection_role"] == "retrieved_example"

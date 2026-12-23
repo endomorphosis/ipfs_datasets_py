@@ -9884,6 +9884,66 @@ def test_aggregate_v4_structural_factory_retains_complete_byte_context_refusal(t
     assert producer.observation()["training_or_restore_performed"] is False
 
 
+@pytest.mark.parametrize("wrong_order", (False, True), ids=("selected", "reordered"))
+def test_aggregate_v4_worker_evaluation_carries_ranked_context_observation(tmp_path, wrong_order):
+    from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
+
+    tokenizer = _aggregate_v4_existing_public_fast_tokenizer(require_frozen_pipeline=False)
+    fixture = _reviewed_context_structural_factory_case(tmp_path, tokenizer=tokenizer,
+                                                        context_transport="shared_json_v4")
+    producer = worker.make_reviewed_decoder_source_producer_v3(fixture.runtime, **fixture.kwargs)
+    observation = {"schema": "reviewed-aggregate-ranking-observation/v1", "mode": "raw",
+        "checkpoint_sha256": "a" * 64, "current_index_handoff_sha256": "b" * 64,
+        "retrieval_result_sha256": "c" * 64,
+        "split_manifest_sha256": evaluation.stable_digest(fixture.context["split_manifest"]),
+        "rows": [{"id": row["id"], "source_sha256": row["source_sha256"],
+            "ranked_endpoints": [{**ref, "endpoint_id": "fixture:endpoint:" + ref["id"],
+                                  "score": 1.0 - index / 4, "weight": 1 / len(row["retrieved_refs"])}
+                                 for index, ref in enumerate(row["retrieved_refs"])]}
+            for row in fixture.context["retrieval_rows"]]}
+    if wrong_order:
+        observation["rows"][0]["ranked_endpoints"].reverse()
+    pin = evaluation.stable_digest(observation)
+    declarations = {"encoder": {"id": "fixture:encoder", "sha256": "b" * 64},
+        "decoder": {"id": fixture.backend.identity()["backend_id"], "sha256": fixture.kwargs["model_checkpoint"].sha256}}
+    unranked = producer.evaluate(compiler_commit="fixture:ranked-aggregate-source",
+                                 checkpoint_declarations=declarations)
+    original = unranked.to_dict()
+    if wrong_order:
+        with pytest.raises(ValueError, match="ranking observation.*ordered primary"):
+            evaluation._bind_reviewed_aggregate_ranking_observation(
+                unranked, observation=observation, expected_sha256=pin)
+        assert unranked.to_dict() == original
+        return
+
+    ranked = evaluation._bind_reviewed_aggregate_ranking_observation(
+        unranked, observation=observation, expected_sha256=pin)
+    artifact = ranked.to_dict()
+    assert unranked.to_dict() == original
+    assert artifact["metrics"] == original["metrics"]
+    assert ranked.key.sample_hash == unranked.key.sample_hash
+    assert ranked.key.state_hash == unranked.key.state_hash
+    assert ranked.key.config_hash != unranked.key.config_hash
+    assert artifact["metadata"]["source_generation_observation"] == original["metadata"]["source_generation_observation"]
+    payload = artifact["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    assert artifact["metadata"]["content_sha256"] == evaluation.stable_digest(payload)
+    assert evaluation.LegalIREvaluationArtifact.from_dict(artifact).to_dict() == artifact
+    with pytest.raises(ValueError, match="already ranked"):
+        evaluation._bind_reviewed_aggregate_ranking_observation(
+            ranked, observation=observation, expected_sha256=pin)
+    receipt = payload["configuration"]["rich_training_context"]
+    assert receipt["ranking_observation"] == observation and receipt["ranking_observation_sha256"] == pin
+    assert payload["comparison"]["outcome_counts"]["abstained"] == 3
+    records, = fixture.backend.calls
+    for record, row in zip(records, fixture.options["rows"], strict=True):
+        source = json.loads(record["source_wire"])
+        assert source["source_text"] == row["source_text"]
+        assert inputs.unpack_reviewed_context_json_v4(source["context"]) == {
+            "permitted": [], "retrieved": fixture.options["retrieved_examples"][row["id"]]}
+        assert "ranking_observation" not in record["source_wire"]
+
+
 def test_aggregate_v4_structural_factory_refuses_policy_mutation_without_public_context_consumer(
         tmp_path, monkeypatch):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
