@@ -1099,3 +1099,56 @@ end IPFSLogic.Tests.TemporalEnd
 
 #print axioms IPFSLogic.Tests.TemporalEnd.endRestored
 #print axioms IPFSLogic.Tests.TemporalEnd.stateRestored
+
+namespace IPFSLogic.Tests.TemporalEnd
+open USCode USCode.Surface USCode.TrailingCondition.Until
+open USCode.TrailingCondition.Controlled.Names.Family
+
+private def four := "optionalBefore_optionalThrough_requiredBefore_requiredThrough"
+private def full := "rulerequired_conductrequired_stateavailable"
+private def spell := " bare shall positive joined _ _Such_sums _remain_available _expended "
+private def wordsIn := w "_ bare _Such_sums shall positive _remain_available joined until _expended"
+private def arg (a b : String) := " " ++ a ++ " " ++ b ++ spell
+private def attempt (a b : String) := Stop.application (w (arg a b))
+
+#guard Stop.slots cash == wordsIn
+#guard Stop.term cash == attempt full four
+#guard Stop.lexical funds == some wordsIn
+#guard Stop.expand wordsIn == some funds
+#guard Stop.target funds == some (attempt full four)
+#guard Stop.inverse (attempt full four) == some funds
+#guard ((stopping (arg full four)).map fun r => r.1.length) == some 12
+#guard (stopping (arg full four) >>= Stop.invert) == some funds
+#guard (stopping (arg "rulerequired_conductrequired" four)).isNone
+#guard (stopping (arg full "optionalBefore_optionalThrough_requiredBefore")).isNone
+#guard (stopping (arg full "optionalBefore_optionalThrough_requiredThrough_requiredBefore")).isNone
+#guard (stopping (arg (full ++ "_stateavailable") four)).isNone
+#guard (stopping (arg full four ++ " ")).isNone
+#guard (Stop.analyze (Stop.term cash ++ w " junk")).isNone
+#guard (Stop.readSlots (wordsIn ++ [32])).isNone
+#guard (Stop.readSlots (w "_ bare _Such_sums shall positive _remain_available joined unless _expended")).isNone
+#guard (Stop.inverse (write cash)).isNone
+#guard (Stop.readSlots (Stop.term cash)).isNone
+#guard (Stop.lexical (w "Each clerk shall wait if the board acts.")).isNone
+#guard (Stop.target (w "Each clerk shall wait until notice unless the board acts.")).isNone
+#guard (Stop.inverse (Stop.term ref)) == some cited
+#guard (Stop.inverse (Stop.term stop)) == some duty
+#guard (Stop.check duty (Stop.slots stop) (Stop.term stop) (Stop.slots stop)) == some stop
+#guard (Stop.check funds wordsIn (attempt full four) wordsIn) == some cash
+#guard (Stop.check cited (Stop.slots ref) (Stop.term ref) (Stop.slots ref)) == some ref
+#guard (Stop.check cited (Stop.slots ref) (Stop.term {ref with comma := false}) (Stop.slots ref)).isNone
+#guard (Stop.check cited (Stop.slots ref) (Stop.term ref)
+  (Stop.slots {ref with endpoint := w "paragraph (3) expires"})).isNone
+#guard (Stop.check duty (Stop.slots {stop with stem := {stop.stem with negative := false}})
+  (Stop.term stop) (Stop.slots stop)).isNone
+
+private def cashTerms := (Stop.translation cash).1
+private def changedKey := (Stop.translation {cash with comma := true}).1
+#guard (Stop.recover (cashTerms.drop 1, spelling cash)).isNone
+#guard (Stop.recover (cashTerms.reverse, spelling cash)).isNone
+#guard (Stop.recover (cashTerms ++ cashTerms, spelling cash)).isNone
+#guard (Stop.recover (cashTerms, 256)).isNone
+#guard (cashTerms.map project) == (changedKey.map project)
+#guard (Stop.recover (cashTerms.take 11 ++ changedKey.drop 11, spelling cash)).isNone
+#guard (Stop.recover (changedKey, spelling cash)).isNone
+end IPFSLogic.Tests.TemporalEnd

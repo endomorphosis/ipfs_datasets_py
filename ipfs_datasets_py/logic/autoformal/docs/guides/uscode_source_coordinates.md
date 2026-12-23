@@ -1867,6 +1867,63 @@ in those keys. Equal projections from two wordings do not establish how
 an external model interprets their distinct keys. Keep the source version,
 occurrence and legal review separate.
 
+### Check an “until” program in both directions
+
+`ConditionNames.lean` defines `stopping` alongside `family`. Both fit
+the existing paired tokenizer. In this fictional example a state of
+availability is possible alongside two placements of the duty.
+
+```text
+Such sums shall remain available until expended.
+_ bare _Such_sums shall positive _remain_available joined until _expended
+stopping " rulerequired_conductrequired_stateavailable optionalBefore_optionalThrough_requiredBefore_requiredThrough bare shall positive joined _ _Such_sums _remain_available _expended "
+```
+
+Only the second line goes to the forward model. The third line is a
+closed Lean application. Its first word inside the quotes gives the
+scope alternatives in order. Its second gives the four intervals.
+For each scope the event can be optional or required, and the claim can
+end before the event or include it. The result in this example has twelve
+temporal deontic first-order sentences and a spelling code. The compact
+form uses thirteen tokens even when the labels occupy several lines on
+screen. Line breaks must stay outside the application.
+
+To exercise the deterministic reference without fitting a model, start
+in the built Lean project and use a fresh directory.
+
+```bash
+work="$(mktemp -d)"
+printf '%s' 'Such sums shall remain available until expended.' > "$work/source"
+lake env lean --run Tools/InspectModal.lean until-slots "$work/source" "$work/x"
+lake env lean --run Tools/InspectModal.lean until-expand "$work/x" "$work/prose"
+cmp "$work/source" "$work/prose"
+lake env lean --run Tools/InspectModal.lean until-term "$work/source" "$work/y"
+lake env lean --run Tools/InspectModal.lean until-term-inverse "$work/y" "$work/back"
+cmp "$work/source" "$work/back"
+printf '%s\t%s\t%s\t%s' "$(cat "$work/source")" "$(cat "$work/x")" \
+  "$(cat "$work/y")" "$(cat "$work/x")" > "$work/cycle"
+lake env lean --run Tools/InspectModal.lean until-term-check "$work/cycle" "$work/checked"
+lake env lean --run Tools/InspectModal.lean until "$work/source" "$work/expected"
+cmp "$work/checked" "$work/expected"
+```
+
+For a learned cycle substitute the actual generated application and
+the independently returned slots for the third and fourth fields.
+Generate the returned slots with only the generated application as
+input. Never give the original sentence or the reference program to
+that decoder. Each of the four fields is limited to 4,096 UTF-8 bytes.
+Separate multiple records with NUL and omit a final separator. Count
+`open/condition`, missing EOS and malformed records as unresolved.
+
+`until-term-inverse` reads the program as data. It projects the sentences,
+reconstructs the wording and then checks every hidden period key.
+`Stop.period_in_result` rules out splicing in a sentence from another
+period, including one that projects to the same tree. `until-term-check`
+requires exact input and returned slots and emits the expanded TU1
+record, which retains the complete order and all printed references.
+The older `until-inverse` takes TU1. Neither route chooses a legally
+governing interpretation or resolves a reference to its target.
+
 ### Interpret a reconstructed period
 
 The spelling-free inverse [recovered 349 ordered formula families](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/4e443690f158eb9cbf7320d051c5e9e94acf0ba3/releases/20261223-ipfslogic-temporal-formulas-c1198b64).

@@ -489,6 +489,32 @@ consistent archive with exchanged operative entry IDs. The projections keep
 zero proof authority, training and evaluation gold masks. Independent
 statutory review and governing-edition selection remain open.
 
+## Decode a family of temporal readings
+
+The [paired format for stopping clauses](guides/uscode_source_coordinates.md#check-an-until-program-in-both-directions)
+connects LIR-07 and LIR-12 to the LIR-23 reconstruction checks. The
+conditional decoder previously refused even a simple “until” duty,
+a funding example and a permission with a citation. Use the new modes
+only for the bounded stopping grammar. The input still has nine lexical
+tokens. Lean checks the scope and interval alternatives in the thirteen
+output tokens, including any availability reading. An earlier spelling
+with periods took 27 tokens on the funding example and was discarded.
+
+On the [retained 119-102 panel](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/faecfb977e45d1f29d0ec33002a546ea87e3fdc4/releases/20261222-ipfslogic-until-modules-176b5899),
+each of 349 occurrences (330 distinct texts) expanded to its initial bytes.
+The inverse received only the compact application and returned the same
+bytes for all 349. The checked TU1 records matched all 4,476 proposed
+readings in order. Across the panel the applications used 131,791 bytes
+and the expanded records used 248,836, excluding batch separators.
+Both counts include field values. Neither includes the shared library.
+
+This is a deterministic encoding result. The other 1,450 passages in the
+screen remain open. Keep legal review and reference resolution separate.
+For a model comparison, freeze the terms before opening the reference
+side and score complete bidirectional checks in addition to surface
+reconstruction. Keep the old conditional and citation cases in the
+denominator.
+
 ## Check the meaning of a normalized stopping clause
 
 LIR-07, LIR-12 and LIR-23 now have a test for the distinction between

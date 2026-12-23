@@ -191,16 +191,18 @@ def slots (c : Clause) : Text :=
   words [atom (Modal.context m),subject m.binder,atom m.actor,m.op.word,sign m.negative,
     atom m.actionPhrase,pause c.comma,connective c.cue,atom c.test]
 
+private def readFrame (ctx b a o n f : Text) : Option Modal.Packet := do
+  let who ← single (Modal.bindings.filter fun v => subject v == b)
+  let parts := (← readAtom ctx).splitOn 10
+  let prior := if parts.dropLast.isEmpty then [] else List.intercalate [10] parts.dropLast ++ [10]
+  return ⟨prior,← parts.getLast?,who,← readAtom a,← Modal.operatorOf o,n == sign true,false,
+    ← readAtom f⟩
+
 private def scanSlots (x : Text) : Option Clause := do
   guard (x.length ≤ 4096)
   let [ctx,b,a,o,n,f,p,k,t] := x.splitOn 32 | none
-  let who ← single (Modal.bindings.filter fun v => subject v == b)
   let cue ← single (cues.filter fun v => connective v == k)
-  let parts := (← readAtom ctx).splitOn 10
-  let prior := if parts.dropLast.isEmpty then [] else List.intercalate [10] parts.dropLast ++ [10]
-  let m : Modal.Packet :=
-    ⟨prior,← parts.getLast?,who,← readAtom a,← Modal.operatorOf o,n == sign true,false,← readAtom f⟩
-  return ⟨m,p == pause true,cue,← readAtom t⟩
+  return ⟨← readFrame ctx b a o n f,p == pause true,cue,← readAtom t⟩
 
 /-- Prefer the original plain grammar. The only fallback is the existing
     address grammar, with at least one checked parenthesized reference
@@ -1449,4 +1451,204 @@ private def subjectText := w "No inspector in the borough"
 #guard (target exampleText subjectText >>= Family.inverse).isNone
 end
 end Subject
+end IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family
+
+namespace IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family
+open Surface
+set_option backward.match.sparseCases false
+
+namespace Stop
+open Until (Period)
+
+/-- Nine source tokens. Neither the number of competing modal scopes nor
+    the four endpoint conventions are supplied as model input. -/
+def slots (p : Period) : Text :=
+  let m := p.stem
+  words [atom (Modal.context m),subject m.binder,atom m.actor,m.op.word,sign m.negative,
+    atom m.payload,pause p.comma,w "until",atom p.endpoint]
+
+private def readInput (x : Text) : Option Period := do
+  guard (x.length ≤ 4096)
+  let [ctx,b,a,o,n,f,c,k,t] := x.splitOn 32 | none
+  guard (k == w "until")
+  return ⟨← readFrame ctx b a o n f,c == pause true,← readAtom t⟩
+
+private def scopeToken : Until.Scope → Text
+  | .rule k => viewWord (.rule k)
+  | .conduct k => w "conduct" ++ w k.label
+  | .availability => w "stateavailable"
+
+def scopeWords (p : Period) : Text :=
+  List.intercalate [95] ((Until.scopes p).map scopeToken)
+
+def edges : Text :=
+  List.intercalate [95] (Until.intervals.map fun i =>
+    w (if i.reach == .required then "required" else "optional") ++
+    w (if i.edge == .through then "Through" else "Before"))
+
+def application (arg : Text) : Text := w "stopping \"" ++ arg ++ [34]
+
+/-- A compact product of scopes and intervals. Use the same number of
+    output tokens as the conditional decoder, retaining every reading. -/
+def term (p : Period) : Text :=
+  let m := p.stem
+  application ([32] ++ words [scopeWords p,edges,subject m.binder,m.op.word,sign m.negative,
+    pause p.comma,atom (Modal.context m),atom m.actor,atom m.payload,atom p.endpoint] ++ [32])
+
+private def readProgram (x : Text) : Option Period := do
+  guard (x.length ≤ 4096)
+  let [_,_,vs,k,b,o,n,c,ctx,a,f,t,_] := x.splitOn 32 | none
+  let p : Period := ⟨← readFrame ctx b a o n f,c == pause true,← readAtom t⟩
+  guard (vs == scopeWords p && k == edges)
+  return p
+
+private def source : Partial.Grammar Period := ⟨Until.parse, Until.render, slots, readInput⟩
+private def program : Partial.Grammar Period := ⟨Until.parse, Until.render, term, readProgram⟩
+
+def readSlots := Partial.read source
+def lexical (s : Text) := (Partial.forward source s).map slots
+def expand := Partial.inverse source
+def analyze := Partial.read program
+def target (s : Text) := (Partial.forward program s).map term
+
+abbrev Result := List (TDFOL.Sentence Until.signature) × Nat
+
+def translation (p : Period) : Result :=
+  ((Until.readings p).map (Until.statement p), Until.spelling p)
+
+/-- Select the wording from the ordered projected formulas and one
+    spelling byte. Check the key in every predicate only afterwards. -/
+def recover (r : Result) : Option Period :=
+  Surface.filter (Until.replay (r.1.map Until.project) r.2) fun p =>
+    r.1.all (Until.agrees p) = true
+
+def invert (r : Result) := (recover r).map Until.render
+
+def inverse (t : Text) := analyze t >>= fun p => invert (translation p)
+
+def check (s x y z : Text) : Option Period :=
+  Surface.filter (analyze y) fun p =>
+    Until.render p = s ∧ readSlots x = some p ∧ readSlots z = some p
+
+end Stop
+
+def stopping (arg : String) : Option Stop.Result :=
+  (Stop.analyze (Stop.application (w arg))).map Stop.translation
+
+namespace Stop
+open Until (Period)
+variable {s x y z : Text} {p q : Period}
+
+private theorem paired (g : Partial.Grammar Period) (s t : Text) :
+    (Partial.forward g s).map g.encode = some t ↔ Partial.inverse g t = some s := by
+  constructor
+  · intro h
+    cases a : Partial.forward g s with
+    | none => rw [a] at h; contradiction
+    | some p =>
+      rw [a] at h
+      have same : g.encode p = t := Option.some.inj h
+      rw [← same]
+      exact Partial.roundTrip g a
+  · intro h
+    unfold Partial.inverse at h
+    cases a : Partial.read g t with
+    | none => rw [a] at h; contradiction
+    | some p =>
+      rw [a] at h
+      have same : g.render p = s := Option.some.inj h
+      rw [← same,(Partial.fromCode g a).1]
+      exact congrArg some (Partial.fromCode g a).2
+
+theorem lexical_iff : lexical s = some x ↔ expand x = some s :=
+  paired source s x
+
+theorem from_program (h : analyze y = some p) :
+    term p = y ∧ Until.parse (Until.render p) = some p :=
+  ⟨(Partial.term program h).2.1, (Partial.text program (Partial.term program h).2.2).1⟩
+
+private theorem keys (p : Period) (vs : List Until.Reading) :
+    (vs.map (Until.statement p)).all (Until.agrees p) = true := by
+  induction vs with
+  | nil => rfl
+  | cons v _ ih =>
+    erw [List.map_cons,List.all_cons,(Until.agreement p p v).mpr rfl,ih]
+    rfl
+
+private theorem splitKeys {a b : Bool} (h : (a && b) = true) : a = true ∧ b = true := by
+  cases a <;> cases b <;> first | exact ⟨rfl,rfl⟩ | contradiction
+
+private theorem eachKey {f : TDFOL.Sentence Until.signature} {fs : List (TDFOL.Sentence Until.signature)}
+    (m : f ∈ fs) (h : fs.all (Until.agrees p) = true) : Until.agrees p f = true := by
+  induction m with
+  | head =>
+    erw [List.all_cons] at h
+    exact (splitKeys h).1
+  | tail _ _ ih =>
+    erw [List.all_cons] at h
+    exact ih (splitKeys h).2
+
+/-- A sentence from a different period cannot be spliced into a result
+    even at a position where both period keys project to the same tree. -/
+theorem period_in_result {r : Result} {v : Until.Reading}
+    (h : recover r = some p) (m : Until.statement q v ∈ r.1) : q = p := by
+  have a := (Surface.evidence (v := Until.replay (r.1.map Until.project) r.2)
+    (p := fun d => r.1.all (Until.agrees d) = true) h).2
+  exact (Until.agreement p q v).mp (eachKey m a)
+
+private theorem trees (p : Period) (vs : List Until.Reading) :
+    (vs.map (Until.statement p)).map Until.project =
+    vs.map (fun v => Until.project (Until.statement p v)) := by
+  induction vs with
+  | nil => rfl
+  | cons v _ ih => exact congrArg (List.cons (Until.project (Until.statement p v))) ih
+
+theorem recovered (h : analyze y = some p) : recover (translation p) = some p := by
+  have ok := Until.replay_original (from_program h).2
+  unfold recover translation
+  dsimp only
+  rw [trees]
+  exact Surface.accept (v := Until.replay (Until.projections p) (Until.spelling p))
+    (p := fun q => ((Until.readings p).map (Until.statement p)).all (Until.agrees q) = true)
+    ok (keys p _)
+
+theorem reparse (h : analyze y = some p) :
+    invert (translation p) = some (Until.render p) := by
+  rw [invert,recovered h]
+  rfl
+
+theorem program_iff : target s = some y ↔ inverse y = some s := by
+  have eq : inverse y = Partial.inverse program y := by
+    unfold inverse Partial.inverse
+    change (analyze y >>= _) = (analyze y).map Until.render
+    cases a : analyze y with
+    | none => rfl
+    | some p => exact reparse a
+  rw [eq]
+  exact paired program s y
+
+theorem checked (h : check s x y z = some p) :
+    Until.parse s = some p ∧ lexical s = some x ∧ target s = some y ∧
+    x = z ∧ expand z = some s ∧ inverse y = some s ∧
+    ∀ a ∈ Until.sites p, Until.atSite p a := by
+  obtain ⟨a,b,k,l⟩ := Surface.evidence h
+  have same : x = z := (Partial.term source k).2.1.symm.trans (Partial.term source l).2.1
+  have e : expand z = some s := by
+    change (readSlots z).map Until.render = _
+    rw [l]
+    exact congrArg some b
+  have r : inverse y = some s := by
+    rw [inverse,a]
+    exact (reparse a).trans (congrArg some b)
+  have f : Until.parse s = some p := b ▸ (from_program a).2
+  exact ⟨f, lexical_iff.mpr (same.symm ▸ e), program_iff.mpr r, same,e,r,
+    fun _ m => Until.printed f m⟩
+
+theorem exact_term {arg : String} (h : check s x (application (w arg)) z = some p) :
+    stopping arg = some (translation p) ∧ (stopping arg >>= invert) = some s := by
+  obtain ⟨a,b,_⟩ := Surface.evidence h
+  have r : stopping arg = some (translation p) := by rw [stopping,a]; rfl
+  exact ⟨r,by rw [r]; exact (reparse a).trans (congrArg some b)⟩
+
+end Stop
 end IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family

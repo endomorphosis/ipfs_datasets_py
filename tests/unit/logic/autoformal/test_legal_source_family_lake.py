@@ -4502,6 +4502,9 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/ConditionRecovery", "  available := fun t => e.available (if t = q then p else t)", "  available := fun t => e.available t"),
     ("USCode/ConditionRecovery", "  | .binary .implies _ (.every _) => true", "  | .binary .implies _ (.every _) => false"),
     ("USCode/CitedCondition", "    ∃ u, ((readings q).drop i).head? = some u ∧ canonical v = canonical u ∧\n      project (statement p v) = project (statement q u) := by", "    ∃ u, ((readings q).drop (i+1)).head? = some u ∧ canonical v = canonical u ∧\n      project (statement p v) = project (statement q u) := by"),
+    ("USCode/ConditionNames", "    Until.render p = s ∧ readSlots x = some p ∧ readSlots z = some p", "    Until.render p = s ∧ readSlots x = some p ∧ True"),
+    ("USCode/ConditionNames", "    r.1.all (Until.agrees p) = true", "    r.1.all (fun _ => true) = true"),
+    ("USCode/ConditionNames", "  ((Until.readings p).map (Until.statement p), Until.spelling p)", "  ((Until.readings p).reverse.map (Until.statement p), Until.spelling p)"),
     ("USCode/ConditionIndex", "    match check s t with", "    match parse s with"),
     ("USCode/ConditionIndex", "m.reaches b a z r", "m.reaches b a u r"),
     ("USCode/ConditionIndex", "Fires (e.condition c actor) v n c.cue ∧ events.history.happens events.action v n", "Fires (e.condition c actor) world n c.cue ∧ events.history.happens events.action v n"),
@@ -5592,6 +5595,40 @@ def test_until_formula_inverse_recovers_the_ordered_readings_and_checks_keys_las
     assert "alternatives stop halt == [sustained,absent]" in examples
     assert "alternatives deny halt == [sustained]" in examples
     assert "compareStatement (statement alteredCash state) (spelling cash)).isNone" in examples
+
+
+def test_until_decoder_requires_every_interval_scope_and_two_ordered_directions():
+    files = gate.lean_logic_sources()
+    queries = files["Tests/Axioms.lean"].splitlines()
+    family = "IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family."
+    for name in (
+        "stopping", "Stop.translation", "Stop.recover", "Stop.lexical_iff", "Stop.from_program",
+        "Stop.recovered", "Stop.reparse", "Stop.period_in_result",
+        "Stop.program_iff", "Stop.checked", "Stop.exact_term",
+    ):
+        assert queries.count("#print axioms " + family + name) == 1
+    core = files["IPFSLogic/USCode/ConditionNames.lean"].split("namespace Stop\n", 1)[1]
+    assert "((Until.readings p).map (Until.statement p), Until.spelling p)" in core
+    inverse = core.split("def recover (r : Result)", 1)[1].split("def invert ", 1)[0]
+    assert "Until.replay (r.1.map Until.project) r.2" in inverse
+    assert "r.1.all (Until.agrees p) = true" in inverse
+    assert "readSlots x = some p ∧ readSlots z = some p" in core
+    root = Path(gate.__file__).parent / "lean"
+    client = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    for mode in ("until-slots", "until-expand", "until-term", "until-term-inverse", "until-term-check"):
+        assert client.count(f'"{mode}"') >= 2
+    assert "Names.Family.Stop.check (w original) (w input) (w candidate) (w returned)" in client
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert "cashTerms.take 11 ++ changedKey.drop 11" in controls
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_paired_copy as owner
+    example = (
+        'stopping " rulerequired_conductrequired_stateavailable '
+        'optionalBefore_optionalThrough_requiredBefore_requiredThrough '
+        'bare shall positive joined _ _Such_sums _remain_available _expended "'
+    )
+    assert owner.tokenize(example) == example.split()
+    assert len(owner.tokenize(example)) == 13
+    assert "(stopping (arg full four) >>= Stop.invert) == some funds" in controls
 
 
 def test_temporal_meaning_after_recovering_words_depends_on_both_period_keys():

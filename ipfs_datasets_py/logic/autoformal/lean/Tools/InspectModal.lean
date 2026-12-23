@@ -296,6 +296,7 @@ open TrailingCondition.Controlled.Exercise
 
 def modes := ["until","until-analysis","until-inverse","until-check",
               "until-project", "until-restore", "until-normal",
+              "until-slots","until-expand","until-term","until-term-inverse","until-term-check",
               "cited","cited-analysis","cited-inverse","cited-normal","cited-original",
               "condition-rule","condition-expanded","condition-inverse","condition-answer",
               "condition-read-answer","condition-compact","condition-observed",
@@ -485,6 +486,10 @@ private def one (mode : String) (s : Text) : IO Text := do
     | "until-inverse" => pure (TrailingCondition.Until.inverse s)
     | "until-check" => pure (ConditionalProfile.durationCheck s)
     | "until-project" => pure (ConditionalProfile.PeriodTree.projectAll s)
+    | "until-slots" => pure (Names.Family.Stop.lexical s)
+    | "until-expand" => pure (Names.Family.Stop.expand s)
+    | "until-term" => pure (Names.Family.Stop.target s)
+    | "until-term-inverse" => pure (Names.Family.Stop.inverse s)
     | "cited" => pure ((TrailingCondition.Cited.parse s).map TrailingCondition.Cited.write)
     | "cited-analysis" => pure (ConditionalProfile.cited s)
     | "cited-inverse" => pure (TrailingCondition.Cited.inverse s)
@@ -541,7 +546,7 @@ def batch (mode path dest : String) : IO Unit := do
     else if mode == "family-raised-check" then 3 * 4096 + 259
     else if mode == "family-subject" then 2 * 4096 + 1
     else if mode == "family-subject-check" then 3 * 4096 + 2
-    else if mode == "family-check" then 4 * 4096 + 3
+    else if mode == "family-check" || mode == "until-term-check" then 4 * 4096 + 3
     else if ["profiles-text","profiles-original","profiles-check"].contains mode then
       4096 + 6 * (4352 + 1)
     else if ["profile-original","profile-text","cited-normal","cited-inverse",
@@ -583,6 +588,12 @@ def batch (mode path dest : String) : IO Unit := do
       let checked := Names.Family.Subject.check (w original) (w subject) (w candidate)
       pure ((checked.map Names.Family.certificate).getD (w "open/condition"))
     else if mode == "family-select" then selectFamily line
+    else if mode == "until-term-check" then do
+      let [original,input,candidate,returned] := line.splitOn "\t" | throw (IO.userError "until fields")
+      unless [original,input,candidate,returned].all (fun x => x.utf8ByteSize ≤ 4096) do
+        throw (IO.userError "until size")
+      let checked := Names.Family.Stop.check (w original) (w input) (w candidate) (w returned)
+      pure ((checked.map TrailingCondition.Until.write).getD (w "open/condition"))
     else if mode == "family-check" then do
       let [original,input,candidate,returned] := line.splitOn "\t" | throw (IO.userError "family fields")
       unless [original,input,candidate,returned].all (fun x => x.utf8ByteSize ≤ 4096) do

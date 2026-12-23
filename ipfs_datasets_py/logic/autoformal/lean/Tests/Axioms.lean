@@ -6526,3 +6526,15 @@ end ReaderChecks
 #print axioms IPFSLogic.USCode.TrailingCondition.Until.reconnected_meaning
 #print axioms IPFSLogic.USCode.TrailingCondition.Until.reconnected_projection
 #print axioms IPFSLogic.USCode.TrailingCondition.Until.reconnect
+
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.lexical_iff
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.from_program
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.recovered
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.reparse
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.program_iff
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.checked
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.exact_term
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.period_in_result
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.stopping
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.translation
+#print axioms IPFSLogic.USCode.TrailingCondition.Controlled.Names.Family.Stop.recover
