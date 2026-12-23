@@ -2988,7 +2988,8 @@ def test_reviewed_inference_Qwen2_context_transport_matches_explicit_budget(dama
 
 
 def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, complete=False, recipe_version=2,
-                                      rich_transport="shared_json_v2", rich_expanded=False, compact=False, llama_markers=False):
+                                      rich_transport="shared_json_v2", rich_expanded=False, compact=False,
+                                      llama_markers=False, ranked_train=False):
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluator
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
@@ -3029,6 +3030,8 @@ def _reviewed_Qwen2_saved_output_case(tmp_path, *, rich=False, failure=None, com
              "canonical_ir": evaluator._producer_complete_norm()} for i in range(3)]
     request["rows_artifact"] = save(tmp_path / "rows.json", rows)
     example = {"fixture_note": "Fictional TRAIN example."}
+    if ranked_train:
+        example.update(admission_id="fixture:train-admission", selection_role="retrieved_example")
     if compact:
         ir = evaluator._producer_complete_norm()
         example = {"id": "fictional-train", "unit_id": "training-unit",
@@ -3956,6 +3959,46 @@ def _reviewed_aggregate_request_data(tmp_path, *, qwen2_budget=None):
     return worker, consumer, value, write
 
 
+def _reviewed_fixture_ranking_selection(split_sha256, selections):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legal_ir_evaluation_artifacts as evaluation, legal_structured_retrieval as structured,
+    )
+
+    observation = dict(schema=structured.AGGREGATE_RANKING_OBSERVATION_SCHEMA, mode="raw",
+        checkpoint_sha256="8" * 64, current_index_handoff_sha256="9" * 64,
+        retrieval_result_sha256="a" * 64, split_manifest_sha256=split_sha256, rows=[
+            dict(id=row["id"], source_sha256=row["source_sha256"], ranked_endpoints=[
+                dict(**reference, endpoint_id=f"fixture:rank:{index}", score=float(-index),
+                     weight=1 / len(row["retrieved_refs"]))
+                for index, reference in enumerate(row["retrieved_refs"])])
+            for row in selections])
+    return dict(ranking_observation=observation, ranking_observation_sha256=evaluation.stable_digest(observation))
+
+
+@pytest.mark.parametrize("budget", [None, 8192], ids=["llama-v8", "qwen-v10"])
+@pytest.mark.parametrize("selection", ["legacy", "ranked", "wrong-pin", "missing-pin", "missing-observation"])
+def test_reviewed_inference_aggregate_request_requires_exact_ranking_pair(tmp_path, budget, selection):
+    _, _, value, write = _reviewed_aggregate_request_data(tmp_path, qwen2_budget=budget)
+    context = value["training_context"]
+    if selection != "legacy":
+        context.update(_reviewed_fixture_ranking_selection("b" * 64, [
+            dict(id="fixture:query", source_sha256="c" * 64,
+                 retrieved_refs=[dict(admission_id="fixture:train-a", id="fixture:train-row")])]))
+    if selection == "wrong-pin":
+        context["ranking_observation_sha256"] = "0" * 64
+    elif selection == "missing-pin":
+        del context["ranking_observation_sha256"]
+    elif selection == "missing-observation":
+        del context["ranking_observation"]
+
+    if selection in ("legacy", "ranked"):
+        assert inference._read_reviewed_evaluation_request(write())[2] == value
+    else:
+        with pytest.raises(ValueError, match="ranking observation"):
+            inference._read_reviewed_evaluation_request(write())
+    assert not Path(value["output_directory"]).exists()
+
+
 @pytest.mark.parametrize("damage", [
     None, "old-version", "source-only", "unordered", "duplicate-id", "duplicate-review",
     "missing-bound-pin", "aliased-role", "flattened-rows", "byte-bound",
@@ -4036,10 +4079,20 @@ def test_reviewed_inference_aggregate_request_pins_compact_source_exemplars(tmp_
     assert not Path(value["output_directory"]).exists()
 
 
-@pytest.mark.parametrize("damage", [None, "context-inputs", "context-profile", "context-transport", "policy-admission"])
+@pytest.mark.parametrize("damage", [None, "context-inputs", "context-profile", "context-transport", "policy-admission",
+                                     "unselected-ranking", "ranked", "ranked-stale-key", "ranked-stale-content"])
 def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path, damage):
+    from hashlib import sha256
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_cache import (
+        LegalIREvaluationCacheKey, stable_digest,
+    )
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_semantic_metrics import (
+        COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA,
+    )
+
+    ranked = damage in {"ranked", "ranked-stale-key", "ranked-stale-content"}
     worker, request, generation, evaluation, write = _reviewed_llama_saved_output_case(
-        tmp_path, rich=True, bounded=True)
+        tmp_path, rich=True, bounded=True, ranked_train=ranked)
     context = request["training_context"]
     policy_sha = inference._reviewed_context_policy_admission_sha256(context)
     commitment = generation["input_commitment"]
@@ -4051,16 +4104,50 @@ def test_reviewed_inference_v8_binds_saved_aggregate_context_to_request(tmp_path
         commitment["context_transport"] = "shared_json_v3"
     elif damage == "policy-admission":
         policy_sha = context["admission_inputs_sha256"]
+    elif damage == "unselected-ranking":
+        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        receipt = payload.setdefault("configuration", {}).setdefault("rich_training_context", {})
+        receipt.update(ranking_observation={"mode": "raw"}, ranking_observation_sha256="f" * 64)
+    elif ranked:
+        split = {"fixture_split": "TRAIN and held-out"}
+        raw = worker._json_bytes(split)
+        path = tmp_path / "ranked-split.json"
+        path.write_bytes(raw)
+        request["split_manifest_artifact"] = dict(path=str(path), bytes=len(raw), sha256=sha256(raw).hexdigest())
+        payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        rows = payload["reference_population"]
+        rank = _reviewed_fixture_ranking_selection(stable_digest(split), [
+            {"id": row["id"], "source_sha256": sha256(row["source_text"].encode()).hexdigest(),
+             "retrieved_refs": [{"admission_id": "fixture:train-admission", "id": "fictional-train"}]}
+            for row in rows])
+        context.update(rank)
+        settings = payload["configuration"]
+        settings.update(profile="reviewed-source-span-producer-heldout-aggregate-TRAIN/v4",
+            reviewed_training_context_profile=context["profile"], rich_training_context={},
+            retrieved_examples={row["id"]: row["context"]["retrieved"] for row in payload["producer_arguments"]})
+        def key():
+            return LegalIREvaluationCacheKey.for_sample(
+                {"rows": rows}, compiler_commit=request["compiler_commit"],
+                state_hash=stable_digest(request["checkpoint_declarations"]),
+                metric_schema=COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, configuration=settings).to_dict()
+        unranked_key, unranked_digest = key(), stable_digest(payload)
+        settings["rich_training_context"].update(rank)
+        evaluation["key"] = unranked_key if damage == "ranked-stale-key" else key()
+        evaluation["metadata"].update(profile=settings["profile"],
+            content_sha256=unranked_digest if damage == "ranked-stale-content" else stable_digest(payload))
     digest = worker._digest(worker._json_bytes(commitment))
     generation.update(input_commitment_sha256=digest,
         input_profile_id="reviewed-decoder-profiled-producer/v1:" + digest)
     evaluation["metadata"]["source_generation_input_commitment_sha256"] = digest
     cycle = write()
     cycle["current_training_policy_admission_sha256"] = policy_sha
-    if damage is None:
+    if damage in (None, "ranked"):
         inference._check_reviewed_evaluation_outputs(cycle, request)
     else:
-        with pytest.raises(ValueError, match="saved aggregate TRAIN context commitments differ"):
+        message = ("saved ranking observation differs from the evaluation identity" if ranked
+                   else "saved ranking observation differs from the original request" if damage == "unselected-ranking"
+                   else "saved aggregate TRAIN context commitments differ")
+        with pytest.raises(ValueError, match=message):
             inference._check_reviewed_evaluation_outputs(cycle, request)
 
 
@@ -4079,10 +4166,15 @@ def test_reviewed_inference_aggregate_replays_without_retention_budget(tmp_path,
     _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, retain=False)
 
 
+def test_reviewed_inference_aggregate_forwards_pinned_ranking_only_to_evaluator(tmp_path, monkeypatch):
+    _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, ranked=True)
+
+
 def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwen2_budget=None, compact=False,
-                                                 retain=True):
+                                                 retain=True, ranked=False):
     from types import SimpleNamespace
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import stable_digest
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as fixtures
     from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
@@ -4161,6 +4253,11 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
     context.update(components=components, admission_inputs_sha256=digest(live_training),
         context_inputs_sha256=worker._digest(inputs._reviewed_wire(commitment)),
         retrieval_rows_artifact=put_json("aggregate-selection.json", aggregate["retrieval_rows"]))
+    ranking = (_reviewed_fixture_ranking_selection(
+        stable_digest(aggregate["split_manifest"]), aggregate["retrieval_rows"])
+        if ranked else {})
+    unranked = SimpleNamespace(to_dict=lambda: {})
+    context.update(ranking)
     projected_context = {}
     if compact:
         population = [{"id": row["id"], "context": {"permitted": [], "retrieved": [
@@ -4250,6 +4347,7 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         if retain:
             assert len(reads) == len(physical)
         assert repeated == current
+        assert set(current) == {"schema", "components", "split_manifest", "query_rows", "retrieval_rows"}
         repeated["components"][0]["admission_inputs"].clear()
         next(item for item in repeated["components"] if "bound_component_inputs" in item)[
             "bound_component_inputs"].clear()
@@ -4315,11 +4413,39 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
                 assert inputs.unpack_reviewed_context_json_v4(
                     inputs.pack_reviewed_context_json_v4(decoder_context)) == decoder_context
         calls.append("COMPLETE_SIGNED_CONTEXT")
-        return SimpleNamespace(evaluate=lambda **_: SimpleNamespace(to_dict=lambda: {}),
+
+        def evaluate(**offered):
+            assert offered == dict(compiler_commit=request["compiler_commit"],
+                                   checkpoint_declarations=request["checkpoint_declarations"])
+            if ranked:
+                calls.append("EVALUATED")
+            return unranked
+
+        return SimpleNamespace(evaluate=evaluate,
                                observation=lambda: {"scope": "fixture-only producer substitute"})
 
     monkeypatch.setattr(worker, "load_local_reviewed_decoder_runtime_v3", load_runtime)
     monkeypatch.setattr(worker, "make_reviewed_decoder_source_producer_v3", make_producer)
+    if ranked:
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as artifacts
+
+        def bind_ranked(artifact, *, observation, expected_sha256):
+            assert artifact is unranked and calls[-1] == "EVALUATED"
+            assert observation == ranking["ranking_observation"]
+            assert expected_sha256 == ranking["ranking_observation_sha256"]
+            calls.append("RANKING_BOUND")
+            return artifact
+
+        monkeypatch.setattr(artifacts, "_bind_reviewed_aggregate_ranking_observation", bind_ranked)
+        crossed = _reviewed_fixture_ranking_selection(ranking["ranking_observation"]["split_manifest_sha256"],
+            [dict(row, retrieved_refs=list(reversed(row["retrieved_refs"]))) for row in aggregate["retrieval_rows"]])
+        assert crossed != ranking
+        context.update(crossed)
+        with pytest.raises(ValueError, match="ranking observation"):
+            inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
+        assert "LOAD" not in calls and not Path(request["output_directory"]).exists()
+        context.update(ranking)
+        calls.clear()
     identity = components[1]["admission_id"]
     saved = live_training.pop(identity)
     with pytest.raises(ValueError, match="original parent current aggregate TRAIN replay differs"):
@@ -4366,7 +4492,8 @@ def _assert_reviewed_aggregate_child_signed_replay(tmp_path, monkeypatch, *, qwe
         path.write_bytes(raw)
         calls.clear()
     cycle = inference._execute_reviewed_evaluation_request(write(), parent_client=parent)
-    assert calls == ["TRAIN_ADMISSION", "LOAD", *(["TRAIN_ADMISSION"] * (7 + retain)), "COMPLETE_SIGNED_CONTEXT"]
+    assert calls == ["TRAIN_ADMISSION", "LOAD", *(["TRAIN_ADMISSION"] * (7 + retain)), "COMPLETE_SIGNED_CONTEXT",
+                     *(["EVALUATED", "RANKING_BOUND"] if ranked else [])]
     assert cycle["current_training_admission_sha256"] == context["admission_inputs_sha256"]
     assert cycle["current_training_policy_admission_sha256"] == policy_sha
     assert cycle["context_inputs_sha256"] == context["context_inputs_sha256"]
@@ -8554,13 +8681,14 @@ def test_reviewed_inference_v12_replays_live_train_custody_without_exposing_targ
     assert not Path(spec.output_directory).exists()
 
 
-def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_transport=None, with_progress=False):
+def _reviewed_llama_saved_output_case(tmp_path, *, rich, bounded=False, rich_transport=None, with_progress=False,
+                                      ranked_train=False):
     from ipfs_datasets_py.logic.autoformal import training_cycle_inputs as inputs
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
 
     plain_context = rich_transport == "plain_json_v1"
     worker, request, generation, evaluation, write = _reviewed_Qwen2_saved_output_case(
-        tmp_path, rich=rich, complete=True, llama_markers=with_progress,
+        tmp_path, rich=rich, complete=True, llama_markers=with_progress, ranked_train=ranked_train,
         rich_transport=("shared_json_v2" if plain_context else
                         rich_transport or ("shared_json_v4" if bounded else "shared_json_v2")))
     request["schema"] = "reviewed-source-evaluation-request/v8" if rich else "reviewed-source-evaluation-request/v7"
@@ -9398,6 +9526,7 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
         _select_cuda_smollm2_heldout(fixture, "pristine" if pristine else "fitted")
         grant, budget, budget_events = _mock_smollm2_cuda_grant(monkeypatch, request)
     rich = None
+    ranking = {}
     compact = rich_case in ("compact", "compact-crossed-pin", "compact-missing-pin")
     if rich_case is not None:
         rich = _smollm2_rich_context_fixture(fixture, retained.query_rows, compact=compact)
@@ -9406,6 +9535,13 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             context["projected_context_records_sha256"] = "f" * 64
         elif rich_case == "compact-missing-pin":
             context.pop("projected_context_records_sha256")
+        elif rich_case == "ranked":
+            from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_evaluation_artifacts import stable_digest
+
+            manifest = worker._parse_json(Path(request["split_manifest_artifact"]["path"]).read_bytes())
+            selections = worker._parse_json(Path(context["retrieval_rows_artifact"]["path"]).read_bytes())
+            ranking = _reviewed_fixture_ranking_selection(stable_digest(manifest), selections)
+            context.update(ranking)
         request["schema"] = "reviewed-source-evaluation-request/v16"
         request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(
             **inference._reviewed_evaluation_lifecycle_options(request))
@@ -9649,7 +9785,27 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             source_generation_observation=deepcopy(generation), source_generation_input_commitment_sha256=digest))
         calls.append("profiled heldout producer")
         artifact = SimpleNamespace(to_dict=lambda: evaluation)
-        return SimpleNamespace(evaluate=lambda **_: artifact, observation=lambda: generation)
+
+        def evaluate(**offered):
+            assert offered == dict(compiler_commit=request["compiler_commit"],
+                                   checkpoint_declarations=request["checkpoint_declarations"])
+            return artifact
+
+        if ranking:
+            from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as artifacts
+
+            def bind_ranked(completed, *, observation, expected_sha256):
+                assert completed is artifact
+                assert observation == ranking["ranking_observation"]
+                assert expected_sha256 == ranking["ranking_observation_sha256"]
+                saved_payloads[0]["configuration"] = {"rich_training_context": deepcopy(ranking),
+                    "retrieved_examples": {arg["id"]: deepcopy(arg["context"]["retrieved"])
+                                           for arg in saved_payloads[0]["producer_arguments"]}}
+                return completed
+
+            monkeypatch.setattr(artifacts, "_bind_reviewed_aggregate_ranking_observation", bind_ranked)
+
+        return SimpleNamespace(evaluate=evaluate, observation=lambda: generation)
 
     def legacy_loader(**_options):
         pytest.fail("source-bound SmolLM2 fell through to legacy T5/V3 loading")
@@ -9700,6 +9856,21 @@ def _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, *, pristine=False, li
             cycle, request, generation, saved_payloads[0], manifest, approved_context[0])
         assert restored["profile"] == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
         assert list(restored["retrieved_examples"]) == [row["id"] for row in retained.query_rows]
+        if ranking:
+            receipt = restored["rich_training_context"]
+            assert {key: receipt[key] for key in ranking} == ranking
+            changed = deepcopy(saved_payloads[0])
+            saved_ranking = changed["configuration"]["rich_training_context"]
+            saved_ranking["ranking_observation"]["rows"][0]["ranked_endpoints"][0]["score"] += 1
+            saved_ranking["ranking_observation_sha256"] = stable_digest(saved_ranking["ranking_observation"])
+            with pytest.raises(ValueError, match="ranking observation"):
+                inference._check_saved_cuda_rich_context(
+                    cycle, request, generation, changed, manifest, approved_context[0])
+            changed = deepcopy(saved_payloads[0])
+            del changed["configuration"]["rich_training_context"]["ranking_observation_sha256"]
+            with pytest.raises(ValueError, match="ranking observation"):
+                inference._check_saved_cuda_rich_context(
+                    cycle, request, generation, changed, manifest, approved_context[0])
         if compact:
             assert (generation["input_commitment"]["projected_context_records_sha256"]
                     == approved_context[0]["projected_context_records_sha256"]
@@ -9847,6 +10018,10 @@ def test_reviewed_smollm2_v16_child_composes_signed_train_with_owned_cuda(tmp_pa
 
 def test_reviewed_smollm2_v16_child_refuses_crossed_live_train_before_cuda(tmp_path, monkeypatch):
     _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, cuda=True, rich_case="crossed-train")
+
+
+def test_reviewed_smollm2_v16_saved_context_rejects_crossed_ranking(tmp_path, monkeypatch):
+    _check_smollm2_v5_heldout_route(tmp_path, monkeypatch, pristine=True, cuda=True, rich_case="ranked")
 
 
 @pytest.mark.parametrize("selection", ("compact", "compact-crossed-pin", "compact-missing-pin"))
