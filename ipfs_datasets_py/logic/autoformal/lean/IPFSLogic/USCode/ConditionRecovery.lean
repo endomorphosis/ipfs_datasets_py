@@ -729,3 +729,354 @@ theorem profile_at {c d : Clause} {v : View} (a : profiles d = profiles c)
   exact (uv ▸ b : profile d v = profile c v).symm
 
 end IPFSLogic.USCode.TrailingCondition.Recovery
+
+/- Strip the period keys from the event and availability symbols before
+   decoding. Only the printed endpoint of a reaches symbol survives. In
+   particular this tree has no slot for a Period, Packet, source, operator
+   spelling, hypothesis list or reading identifier. -/
+namespace IPFSLogic.USCode.TrailingCondition.Until
+open TDFOL Surface
+open Modality (Sense)
+open Recovery (Argument)
+set_option backward.match.sparseCases false
+
+inductive Tree where
+  | context (text : Text)
+  | member (x : Argument) (text : Text)
+  | act (x : Argument) (text : Text)
+  | ends (x : Argument) (text : Text)
+  | available (x : Argument)
+  | unary (op : Unary) (body : Tree)
+  | binary (op : Binary) (left right : Tree)
+  | every (body : Tree)
+  | other
+  deriving Repr, DecidableEq
+
+variable {Γ : List Kind}
+
+def argument : Term signature Γ .object → Argument
+  | .var _ => .bound
+  | .app f _ => match (show Status.Name _ _ from f) with
+    | .referent s => .named s
+
+def leaf {ks : List Kind} (a : Symbol ks) (xs : Values (Term signature Γ) ks) : Tree :=
+  match a with
+  | .available _ => .available (argument (xs _ .here))
+  | .reaches p => .ends (argument (xs _ .here)) p.endpoint
+  | .ordinary b => match b with
+    | .applicable s => .context s
+    | .inClass s => .member (argument (xs _ .here)) s
+    | .acts s => .act (argument (xs _ .here)) s
+    | .statusOf .. | .fiscalWording .. => .other
+
+def project {Γ : List Kind} : Formula signature Γ → Tree
+  | .atom a xs => leaf a xs
+  | .unary op p => .unary op (project p)
+  | .binary op p q => .binary op (project p) (project q)
+  | .all .object p => .every (project p)
+  | _ => .other
+
+/-- A conduct prohibition and an obligation of sustained omission
+    have identical syntax. Do not identify the two rule forms. -/
+def canonical (v : Reading) : Reading :=
+  match v.scope with
+  | .conduct .prohibition => ⟨v.interval,.conduct .requiredOmission⟩
+  | _ => v
+
+theorem canonical_statement (p : Period) (v : Reading) :
+    statement p (canonical v) = statement p v := by
+  obtain ⟨i,k⟩ := v
+  cases k with
+  | rule | availability => rfl
+  | conduct s =>
+    cases s <;> rfl
+
+structure Action where
+  scope : Scope
+  who : Argument
+  verb : Text
+  deriving Repr, DecidableEq
+
+def ruleAction : Tree → Option Action
+  | .unary .obligatory (.act x a) => some ⟨.rule .obligation,x,a⟩
+  | .unary .permissible (.act x a) => some ⟨.rule .permission,x,a⟩
+  | .unary .forbidden (.act x a) => some ⟨.rule .prohibition,x,a⟩
+  | .unary .obligatory (.unary .negate (.act x a)) => some ⟨.rule .requiredOmission,x,a⟩
+  | .unary .permissible (.unary .negate (.act x a)) => some ⟨.rule .permitOmission,x,a⟩
+  | .unary .negate (.unary .obligatory (.act x a)) => some ⟨.rule .noDuty,x,a⟩
+  | .unary .negate (.unary .permissible (.act x a)) => some ⟨.rule .noPermission,x,a⟩
+  | .available x => some ⟨.availability,x,w "remain available"⟩
+  | _ => none
+
+def conductAction (yes : Sense) (omission : Option Sense) : Tree → Option Action
+  | .act x a => some ⟨.conduct yes,x,a⟩
+  | .unary .negate (.act x a) => omission.map fun k => ⟨.conduct k,x,a⟩
+  | _ => none
+
+structure Run where
+  reading : Reading
+  who : Argument
+  verb : Text
+  event : Text
+  deriving Repr, DecidableEq
+
+def boundary : Tree → Option (Edge × Text)
+  | .ends _ t => some (.before,t)
+  | .binary .both (.ends _ t) _ => some (.through,t)
+  | _ => none
+
+def readClock (extract : Tree → Option Action) : Tree → Option Run
+  | .binary op a b => do
+    let reach ← match op with
+      | .until => some End.required
+      | .weakUntil => some End.optional
+      | _ => none
+    let act ← extract a
+    let pair ← boundary b
+    return ⟨⟨⟨reach,pair.1⟩,act.scope⟩,act.who,act.verb,pair.2⟩
+  | _ => none
+
+def readRun : Tree → Option Run
+  | .unary .obligatory f => readClock (conductAction .obligation (some .requiredOmission)) f
+  | .unary .permissible f => readClock (conductAction .permission (some .permitOmission)) f
+  | .unary .negate (.unary .obligatory f) => readClock (conductAction .noDuty none) f
+  | .unary .negate (.unary .permissible f) => readClock (conductAction .noPermission none) f
+  | f => readClock ruleAction f
+
+def activity (p : Period) (v : Reading) : Text :=
+  match v.scope with
+  | .availability => w "remain available"
+  | _ => p.stem.actionPhrase
+
+theorem read_at (p : Period) (v : Reading) (x : Term signature Γ .object) :
+    readRun (project (atObject p v x)) =
+      some ⟨canonical v,argument x,activity p v,p.endpoint⟩ := by
+  obtain ⟨⟨r,e⟩,k⟩ := v
+  cases k with
+  | rule s | conduct s => cases s <;> cases e <;> cases r <;> rfl
+  | availability => cases e <;> cases r <;> rfl
+
+structure Profile where
+  reading : Reading
+  context : Text
+  actor : Text
+  verb : Text
+  event : Text
+  deriving Repr, DecidableEq
+
+def withActor (ctx : Text) (cls : Option Text) (r : Run) : Option Profile :=
+  match cls, r.who with
+  | some t, .bound | none, .named t => some ⟨r.reading,ctx,t,r.verb,r.event⟩
+  | _, _ => none
+
+/-- Recognize the projected syntax. Before using recovered words, check
+    the complete tree including every argument and repeated subtree. -/
+def recoverReading : Tree → Option Profile
+  | .binary .implies (.context ctx) f => match f with
+    | .every (.binary .implies (.member .bound t) b) => readRun b >>= withActor ctx (some t)
+    | _ => readRun f >>= withActor ctx none
+  | _ => none
+
+def profile (p : Period) (v : Reading) : Profile :=
+  ⟨canonical v,Modal.context p.stem,p.stem.actor,activity p v,p.endpoint⟩
+
+private theorem namedRun {f : Tree} {r : Run} (ctx : Text) (h : readRun f = some r) :
+    recoverReading (.binary .implies (.context ctx) f) = withActor ctx none r := by
+  cases f with
+  | every => cases h
+  | _ => exact congrArg (fun a => a >>= withActor ctx none) h
+
+theorem recovered (p : Period) (v : Reading) :
+    recoverReading (project (statement p v)) = some (profile p v) := by
+  unfold statement core
+  cases h : p.stem.binder.quantifies with
+  | false => exact namedRun (Modal.context p.stem) (read_at p v (named p))
+  | true =>
+    let x : Term signature [.object] .object := .var .here
+    change (readRun (project (atObject p v x)) >>= withActor (Modal.context p.stem)
+      (some p.stem.actor)) = _
+    rw [read_at]
+    rfl
+
+theorem same_reading {p q : Period} {v u : Reading}
+    (h : project (statement p v) = project (statement q u)) :
+    canonical v = canonical u :=
+  congrArg Profile.reading (Option.some.inj (((recovered p v).symm.trans
+    (congrArg recoverReading h)).trans (recovered q u)))
+
+theorem statement_iff (p : Period) (v u : Reading) :
+    statement p v = statement p u ↔ canonical v = canonical u := by
+  constructor
+  · intro h
+    exact same_reading (congrArg project h)
+  · intro h
+    exact ((canonical_statement p v).symm.trans (congrArg (statement p) h)).trans
+      (canonical_statement p u)
+
+private theorem scope_of {v : Reading} {ks : List Scope}
+    (m : v ∈ ks.flatMap (fun s => intervals.map fun i => Reading.mk i s)) :
+    v.scope ∈ ks := by
+  induction ks with
+  | nil => cases m
+  | cons k ks ih =>
+    change v ∈ (intervals.map fun i => Reading.mk i k) ++ _ at m
+    cases ReadingIndex.joined.mp m with
+    | inl a =>
+      obtain ⟨i,_,rfl⟩ := ReadingIndex.map_image.mp a
+      exact .head _
+    | inr b => exact .tail _ (ih b)
+
+private theorem bothTrue {x y : Bool} (h : (x && y) = true) : x = true ∧ y = true := by
+  cases x <;> cases y <;> cases h
+  exact ⟨rfl,rfl⟩
+
+private theorem sameBytes {a b : Text} (h : (a == b) = true) : a = b := by
+  induction a generalizing b with
+  | nil => cases b <;> first | rfl | cases h
+  | cons x xs ih =>
+    cases b with
+    | nil => cases h
+    | cons y ys =>
+      change (x == y && xs == ys) = true at h
+      obtain ⟨v,w⟩ := bothTrue h
+      have xy : x = y := of_decide_eq_true v
+      rw [xy,ih w]
+
+theorem availability_only {p : Period} (h : Scope.availability ∈ scopes p) :
+    p.stem.payload = w "remain available" := by
+  unfold scopes at h
+  dsimp only at h
+  rcases ReadingIndex.joined.mp h with a | a
+  · rcases ReadingIndex.joined.mp a with b | b
+    all_goals obtain ⟨_,_,bad⟩ := ReadingIndex.map_image.mp b; cases bad
+  · split at a
+    · rename_i ok
+      exact sameBytes (bothTrue ok).2
+    · cases a
+
+def style (p : Period) : Recovery.Style :=
+  ⟨p.stem.binder,p.stem.op,p.stem.negative,p.comma,false⟩
+
+def wording (a : Profile) (m : Recovery.Style) : Text :=
+  let stem : Modal.Packet := ⟨[],a.context,m.binder,a.actor,m.op,m.negative,false,a.verb⟩
+  render ⟨stem,m.comma,a.event⟩
+
+theorem quoted {p : Period} {v : Reading} (m : v ∈ readings p)
+    (u : p.stem.interrupted = false) : wording (profile p v) (style p) = render p := by
+  have act : activity p v = p.stem.payload := by
+    unfold activity
+    cases b : v.scope with
+    | availability => exact (availability_only (b ▸ scope_of m)).symm
+    | rule | conduct =>
+      change p.stem.actionPhrase = _
+      unfold Modal.Packet.actionPhrase
+      rw [u]
+      rfl
+  unfold wording profile style
+  rw [act]
+  unfold render Period.original Modal.render
+  dsimp only
+  rw [u]
+  rfl
+
+/-- Recover all matching labels, in the order in which the grammar
+    offered them. Equality checks both copies of the body at an
+    inclusive endpoint and every occurrence of the bearer. -/
+def matching (p : Period) (q : Tree) : List Reading → List Reading
+  | [] => []
+  | u :: vs =>
+    if project (statement p u) = q then u :: matching p q vs else matching p q vs
+
+theorem in_matching {p : Period} {q : Tree} {u : Reading} {vs : List Reading} :
+    u ∈ matching p q vs ↔ u ∈ vs ∧ project (statement p u) = q := by
+  induction vs with
+  | nil =>
+    constructor
+    · intro h
+      cases h
+    · intro ⟨h,_⟩
+      cases h
+  | cons v vs ih =>
+    rw [matching]
+    by_cases eq : project (statement p v) = q
+    · rw [ite_eq_left eq]
+      constructor
+      · intro h
+        cases h with
+        | head => exact ⟨.head _,eq⟩
+        | tail _ a =>
+          obtain ⟨b,c⟩ := ih.mp a
+          exact ⟨.tail _ b,c⟩
+      · intro ⟨m,a⟩
+        cases m with
+        | head => exact .head _
+        | tail _ b => exact .tail _ (ih.mpr ⟨b,a⟩)
+    · rw [ite_eq_right eq]
+      constructor
+      · intro h
+        obtain ⟨m,a⟩ := ih.mp h
+        exact ⟨.tail _ m,a⟩
+      · intro ⟨m,a⟩
+        cases m with
+        | head => exact False.elim (eq a)
+        | tail _ b => exact ih.mpr ⟨b,a⟩
+
+def alternatives (p : Period) (q : Tree) : List Reading :=
+  matching p q (readings p)
+
+theorem alternatives_iff {p : Period} {v u : Reading} :
+    u ∈ alternatives p (project (statement p v)) ↔
+      u ∈ readings p ∧ statement p u = statement p v := by
+  constructor
+  · intro h
+    obtain ⟨m,a⟩ := in_matching.mp h
+    exact ⟨m,(statement_iff p u v).mpr (same_reading a)⟩
+  · intro ⟨m,a⟩
+    exact in_matching.mpr ⟨m,congrArg project a⟩
+
+/-- Bind the keys discarded before decoding in a separate check against
+    the recovered wording. No key enters the tree or the search. -/
+def agrees {Γ : List Kind} (p : Period) : Formula signature Γ → Bool
+  | .atom k _ => match (show Symbol _ from k) with
+    | .ordinary _ => true
+    | .reaches q | .available q => decide (q = p)
+  | .all _ a | .some _ a | .unary _ a => agrees p a
+  | .binary _ a b => agrees p a && agrees p b
+  | .equal .. => false
+
+private theorem andTwice (x y : Bool) : (x && (y && x)) = (x && y) := by
+  cases x <;> cases y <;> rfl
+
+private theorem checked_clock (p : Period) (i : Interval) (a b : Formula signature Γ) :
+    agrees p (during i a b) = (agrees p a && agrees p b) := by
+  obtain ⟨r,e⟩ := i
+  cases r <;> cases e <;> first | rfl | exact andTwice _ _
+
+private theorem checked_at (p q : Period) (v : Reading) (x : Term signature Γ .object) :
+    agrees p (atObject q v x) = decide (q = p) := by
+  obtain ⟨i,k⟩ := v
+  cases k with
+  | rule s =>
+    rw [atObject]
+    dsimp only
+    rw [checked_clock]
+    cases s <;> rfl
+  | conduct s =>
+    cases s <;> exact checked_clock _ _ _ _
+  | availability =>
+    change agrees p (during i _ _) = _
+    rw [checked_clock]
+    change (decide (q = p) && decide (q = p)) = _
+    cases decide (q = p) <;> rfl
+
+theorem agreement (p q : Period) (v : Reading) :
+    agrees p (statement q v) = true ↔ q = p := by
+  have a : agrees p (statement q v) = decide (q = p) := by
+    unfold statement core
+    cases q.stem.binder.quantifies with
+    | false => exact checked_at p q v (named q)
+    | true => exact checked_at p q v (.var (Γ := [.object]) .here)
+  rw [a]
+  exact ⟨of_decide_eq_true,fun h => decide_eq_true h⟩
+
+end IPFSLogic.USCode.TrailingCondition.Until

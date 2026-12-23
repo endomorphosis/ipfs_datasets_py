@@ -1808,6 +1808,65 @@ source. Keep a versioned map from each rank to its source, interval
 and input digest. A rank alone establishes neither provenance nor
 which reading governs. Use shorter batches for large passages.
 
+### Recover the wording from a projected temporal formula
+
+Use the single sentence in `$work/text` above. In this experiment the
+reverse step receives the logical tree with its literal predicate arguments.
+It receives no source sentence, TU1 record, reading label or citation.
+The first run also supplies a spelling code. The second run drops that code
+and supplies every projected reading in the original order.
+
+```bash
+lake env lean --run Tools/InspectModal.lean until-project "$work/text" "$work/projections"
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+base = Path(sys.argv[1])
+spelling, family = (base / "projections").read_bytes().split(bytes([31]))
+first = family.split(bytes([30]))[0]
+assert first.startswith(b"UQ1\t")
+(base / "one").write_bytes(spelling + bytes([31]) + first)
+(base / "all").write_bytes(family)
+PY
+lake env lean --run Tools/InspectModal.lean until-restore "$work/one" "$work/reading"
+lake env lean --run Tools/InspectModal.lean until-normal "$work/all" "$work/normalized"
+lake env lean --run Tools/InspectModal.lean until-project "$work/normalized" "$work/again"
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+base = Path(sys.argv[1])
+labels, sentence = (base / "reading").read_bytes().split(bytes([31]))
+assert sentence == (base / "text").read_bytes()
+assert (base / "again").read_bytes().split(bytes([31]))[1] == (base / "all").read_bytes()
+print(labels.decode(), sentence.decode())
+print((base / "normalized").read_text(encoding="utf-8"))
+PY
+```
+
+The decimal prefix represents one byte. It selects grammatical details
+such as a determiner and the spelling of a modal. Byte 31 separates it
+from a formula. Byte 30 separates the trees of a family. Each tree starts
+with `UQ1` and uses tab-separated tokens in prefix order. The tokens
+retain literal actors, actions, classes, activation contexts and stopping
+events where they occur in the formula. They do not carry the complete
+period key used by the model. Multiple input records use a zero byte
+between them and no final separator.
+
+`until-restore` returns all matching labels in order, then byte 31 and
+the reconstructed sentence. In particular, the conduct readings of
+“Each clerk shall not file until the board acts” can have two labels
+for a single projected formula. `until-normal` tries spelling codes in
+order and accepts a sentence only if reparsing it regenerates the entire
+ordered family. Missing, repeated or reordered alternatives can change
+the family. Treat `open/condition` as an abstention.
+
+Use `Until.compareStatement` on the **original typed sentence** to check
+that the keys in the event and availability predicates also agree with the
+recovered period. A projected tree alone cannot reveal a substitution
+in those keys. Equal projections from two wordings do not establish how
+an external model interprets their distinct keys. Keep the source version,
+occurrence and legal review separate.
+
 ## Read a condition after a modal
 
 Consider “Each worker may file only if service ends.” The worker, act of filing, and end of service play different roles. A permission can require prior satisfaction of a condition. The end of service alone does not grant permission. In this example the available readings constrain permission at the point of evaluation or require the implication from filing to the condition in every ideal history. Neither asserts that filing happened.

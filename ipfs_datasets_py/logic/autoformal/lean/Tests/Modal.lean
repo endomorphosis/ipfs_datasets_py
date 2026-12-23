@@ -978,3 +978,44 @@ end IPFSLogic.Tests.TemporalEnd
 #print axioms IPFSLogic.Tests.TemporalEnd.bothReadings
 #print axioms IPFSLogic.Tests.TemporalEnd.onlyRule
 #print axioms IPFSLogic.Tests.TemporalEnd.onlyConduct
+
+namespace IPFSLogic.Tests.TemporalEnd
+open USCode USCode.Surface USCode.TrailingCondition.Until
+
+def follow (p : Period) : Bool :=
+  (readings p).all fun v =>
+    let f := statement p v
+    reconstruct (project f) (spelling p) == some p &&
+      compareStatement f (spelling p) == some p
+
+def sustained : Reading := ⟨⟨.required,.through⟩,.conduct .prohibition⟩
+def absent : Reading := ⟨sustained.interval,.conduct .requiredOmission⟩
+def halt := project (statement stop sustained)
+def late : Period := {stop with endpoint := w "the clerk acts"}
+def deny : Period := {stop with stem := {stop.stem with op := .may}}
+def alteredCash := {cash with stem := {cash.stem with op := .must}}
+def state : Reading := ⟨⟨.optional,.before⟩,.availability⟩
+
+#guard follow cash && follow ref && follow stop
+#guard parse (render deny) == some deny
+#guard halt == project (statement stop absent)
+#guard alternatives stop halt == [sustained,absent]
+#guard alternatives deny halt == [sustained]
+#guard (project (statement stop ⟨sustained.interval,.rule .prohibition⟩)) !=
+  project (statement stop ⟨sustained.interval,.rule .requiredOmission⟩)
+#guard project (statement late sustained) != halt
+#guard (reconstruct halt 256).isNone
+#guard (reconstruct halt (spelling stop + 1)).isNone
+#guard (reconstruct .other (spelling stop)).isNone
+#guard project (statement cash state) == project (statement alteredCash state)
+#guard reconstruct (project (statement alteredCash state)) (spelling cash) == some cash
+#guard (compareStatement (statement alteredCash state) (spelling cash)).isNone
+#guard ((normalize (projections stop)).map projections) == some (projections stop)
+#guard ((normalize (projections ref)).map projections) == some (projections ref)
+#guard ((normalize (projections cash)).map projections) == some (projections cash)
+#guard (replay (projections stop).reverse (spelling stop)).isNone
+#guard (replay ((projections stop).dropLast ++ [(projections stop).headD .other]) (spelling stop)).isNone
+#guard (replay (projections cash).dropLast (spelling cash)).isNone
+#guard (normalize []).isNone
+
+end IPFSLogic.Tests.TemporalEnd

@@ -4492,6 +4492,12 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/ConditionMeaning", "| .conduct k => inHistory v.interval a q k", "| .conduct k => during v.interval (modalOver a k) q"),
     ("USCode/ConditionFragment", "| .availability => false", "| .availability => true"),
     ("USCode/CitedCondition", "  filter (parse s) (fun p => write p = t)", "  filter (parse s) (fun _ => True)"),
+    ("USCode/ConditionRecovery", "| .reaches p => .ends (argument (xs _ .here)) p.endpoint", "| .reaches p => .ends (argument (xs _ .here)) p.stem.payload"),
+    ("USCode/ConditionRecovery", "| .binary .both (.ends _ t) _ => some (.through,t)", "| .binary .both (.ends _ t) _ => some (.before,t)"),
+    ("USCode/ConditionRecovery", "| .conduct .prohibition => ⟨v.interval,.conduct .requiredOmission⟩", "| .conduct .prohibition => ⟨v.interval,.conduct .obligation⟩"),
+    ("USCode/ConditionRecovery", "| .reaches q | .available q => decide (q = p)", "| .reaches _ | .available _ => true"),
+    ("USCode/CitedCondition", "filter (reconstruct q n) (fun p => projections p = qs)", "filter (reconstruct q n) (fun p => (projections p).length = qs.length)"),
+    ("USCode/CitedCondition", "  parse (wording r m)", "  parse (wording r {m with negative := false})"),
     ("USCode/ConditionIndex", "    match check s t with", "    match parse s with"),
     ("USCode/ConditionIndex", "m.reaches b a z r", "m.reaches b a u r"),
     ("USCode/ConditionIndex", "Fires (e.condition c actor) v n c.cue ∧ events.history.happens events.action v n", "Fires (e.condition c actor) world n c.cue ∧ events.history.happens events.action v n"),
@@ -5546,6 +5552,42 @@ def test_temporal_period_requires_a_separate_clock_and_reading():
     ):
         name = "IPFSLogic.USCode.TrailingCondition.Until." + symbol
         assert queries.count("#print axioms " + name) == 1
+
+
+def test_until_formula_inverse_recovers_the_ordered_readings_and_checks_keys_last():
+    files = gate.lean_logic_sources()
+    queries = files["Tests/Axioms.lean"].splitlines()
+    tag = "IPFSLogic.USCode.TrailingCondition.Until."
+    for symbol in (
+        "project", "recoverReading", "reconstruct", "compareStatement", "normalize",
+        "canonical_statement", "read_at", "recovered", "same_reading", "statement_iff",
+        "availability_only", "quoted", "in_matching", "alternatives_iff", "agreement",
+        "spelling_bound", "contiguous", "returned", "reconstruct_exact", "reconstruct_text",
+        "compare_original", "key_preserved", "projections", "found", "replay_original",
+        "normalizes", "stable",
+    ):
+        assert queries.count("#print axioms " + tag + symbol) == 1
+    recovery = files["IPFSLogic/USCode/ConditionRecovery.lean"]
+    tree = recovery.split("inductive Tree where", 1)[1].split("deriving", 1)[0]
+    for forbidden in ("Period", "Packet", "Reading", "Scope", "Style", "Formula"):
+        assert forbidden not in tree
+    assert "| .available _ => .available (argument (xs _ .here))" in recovery
+    assert "| .reaches p => .ends (argument (xs _ .here)) p.endpoint" in recovery
+    grammar = files["IPFSLogic/USCode/CitedCondition.lean"]
+    assert "filter (reconstruct (project f) n) (fun p => agrees p f = true)" in grammar
+    assert "filter (reconstruct q n) (fun p => projections p = qs)" in grammar
+    root = Path(gate.__file__).parent / "lean"
+    client = (root / "Tools/InspectModal.lean").read_text(encoding="utf-8")
+    for mode in ("until-project", "until-restore", "until-normal"):
+        assert client.count(f'"{mode}"') >= 2
+    reader = client.split("namespace PeriodTree", 1)[1].split("end PeriodTree", 1)[0]
+    assert "guard (decoded text == some q)" in reader
+    assert "let p ← Until.normalize qs" in reader
+    assert "let p ← reconstruct q n" in reader
+    examples = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    assert "alternatives stop halt == [sustained,absent]" in examples
+    assert "alternatives deny halt == [sustained]" in examples
+    assert "compareStatement (statement alteredCash state) (spelling cash)).isNone" in examples
 
 
 def test_duration_reader_does_not_assign_an_interpretation():

@@ -321,4 +321,180 @@ theorem sourceReading {W : Type} (e : Evaluation W) (x : W) (n : Nat)
       meaning e p v x n) :=
   ⟨(exactReturn h).1,fun _ a => printed (check_iff.mp h).1 a,offered,embeddedSemantics e p v x n⟩
 
+
+/- The input is a projection of a TDFOL tree and one byte of spelling
+   information. Regenerate the entire projection from the proposed text.
+   The inverse makes no claim for deliberately erased period identities
+   in an arbitrary formula from outside the image of statement. -/
+
+def spelling (p : Period) : Nat := Recovery.code (style p)
+
+theorem spelling_bound (p : Period) : spelling p < 256 :=
+  (Recovery.style_roundtrip (style p)).2
+
+theorem contiguous {s : Text} {p : Period} (h : parse s = some p) :
+    p.stem.interrupted = false := by
+  cases hi : p.stem.interrupted with
+  | false => rfl
+  | true =>
+    have bad : splitEnd Cited.phrase p.original = none := by
+      have a : p.original.interrupted = true := hi
+      unfold splitEnd
+      rw [a]
+      rfl
+    have q := (fromSource h).1.2.2.2.2
+    rw [bad] at q
+    cases q
+
+def candidate (q : Tree) (n : Nat) : Option Period := do
+  let r ← recoverReading q
+  let m ← Recovery.decodeStyle n
+  parse (wording r m)
+
+def reconstruct (q : Tree) (n : Nat) : Option Period :=
+  filter (candidate q n) (fun p => spelling p = n ∧ alternatives p q ≠ [])
+
+theorem returned {q : Tree} {n : Nat} {p : Period} (h : reconstruct q n = some p) :
+    parse (render p) = some p ∧ spelling p = n ∧ alternatives p q ≠ [] ∧
+      ∀ v ∈ alternatives p q, v ∈ readings p ∧ project (statement p v) = q := by
+  obtain ⟨a,b,c⟩ := Surface.evidence (v := candidate q n)
+    (p := fun p => spelling p = n ∧ alternatives p q ≠ []) h
+  refine ⟨?_,b,c,fun _ m => in_matching.mp m⟩
+  unfold candidate at a
+  cases r : recoverReading q with
+  | none => rw [r] at a; cases a
+  | some x =>
+    rw [r] at a
+    cases d : Recovery.decodeStyle n with
+    | none => rw [d] at a; cases a
+    | some y =>
+      rw [d] at a
+      change parse (wording x y) = some p at a
+      rw [(fromSource a).2.1]
+      exact a
+
+theorem reconstruct_exact {s : Text} {p : Period} {v : Reading}
+    (h : parse s = some p) (m : v ∈ readings p) :
+    reconstruct (project (statement p v)) (spelling p) = some p := by
+  apply Surface.accept
+  · unfold candidate spelling
+    rw [recovered,(Recovery.style_roundtrip (style p)).1]
+    change parse (wording (profile p v) (style p)) = _
+    rw [quoted m (contiguous h),(fromSource h).2.1]
+    exact h
+  · refine ⟨rfl,?_⟩
+    intro bad
+    have hit := (alternatives_iff (p := p) (v := v) (u := v)).mpr ⟨m,rfl⟩
+    rw [bad] at hit
+    cases hit
+
+theorem reconstruct_text {s : Text} {p : Period} {v : Reading}
+    (h : parse s = some p) (m : v ∈ readings p) :
+    (reconstruct (project (statement p v)) (spelling p)).map render = some s := by
+  rw [reconstruct_exact h m]
+  exact congrArg some (fromSource h).2.1
+
+/-- The formal term can be checked after decoding. The retained keys
+    can veto an inconsistent reconstruction, but cannot suggest one. -/
+def compareStatement (f : Sentence signature) (n : Nat) : Option Period :=
+  filter (reconstruct (project f) n) (fun p => agrees p f = true)
+
+theorem compare_original {s : Text} {p : Period} {v : Reading}
+    (h : parse s = some p) (m : v ∈ readings p) :
+    compareStatement (statement p v) (spelling p) = some p :=
+  Surface.accept (v := reconstruct (project (statement p v)) (spelling p))
+    (p := fun d => agrees d (statement p v) = true)
+    (reconstruct_exact h m) ((agreement p p v).mpr rfl)
+
+theorem key_preserved {p d : Period} {v : Reading} {n : Nat}
+    (h : compareStatement (statement p v) n = some d) :
+    p = d ∧ parse (render d) = some d ∧ spelling d = n := by
+  obtain ⟨r,b⟩ := Surface.evidence (v := reconstruct (project (statement p v)) n)
+    (p := fun q => agrees q (statement p v) = true) h
+  exact ⟨(agreement d p v).mp b,(returned r).1,(returned r).2.1⟩
+
+/-- A second inverse with no spelling byte. Include every proposed formula
+    in order, including aliases, and accept only a matching retranslation. -/
+def projections (p : Period) : List Tree :=
+  (readings p).map fun v => project (statement p v)
+
+def replay (qs : List Tree) (n : Nat) : Option Period := do
+  let q ← qs.head?
+  filter (reconstruct q n) (fun p => projections p = qs)
+
+def seek (qs : List Tree) : Nat → Option Period
+  | 0 => none
+  | n+1 =>
+    match seek qs n with
+    | some p => some p
+    | none => replay qs n
+
+def normalize (qs : List Tree) : Option Period := seek qs 256
+
+theorem found {qs : List Tree} {n : Nat} {p : Period} (h : seek qs n = some p) :
+    parse (render p) = some p ∧ projections p = qs := by
+  induction n with
+  | zero => cases h
+  | succ n ih =>
+    rw [seek] at h
+    cases a : seek qs n with
+    | some t =>
+      rw [a] at h
+      cases h
+      exact ih a
+    | none =>
+      rw [a] at h
+      change replay qs n = some p at h
+      unfold replay at h
+      cases b : qs.head? with
+      | none => rw [b] at h; cases h
+      | some q =>
+        rw [b] at h
+        obtain ⟨ok,eq⟩ := Surface.evidence (v := reconstruct q n) (p := fun d => projections d = qs) h
+        exact ⟨(returned ok).1,eq⟩
+
+private theorem exists_match {qs : List Tree} {p : Period} {n k : Nat}
+    (m : replay qs k = some p) (bound : k < n) : ∃ d, seek qs n = some d := by
+  induction n with
+  | zero => cases bound
+  | succ n ih =>
+    rw [seek]
+    cases a : seek qs n with
+    | some t => exact ⟨t,rfl⟩
+    | none =>
+      cases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ bound) with
+      | inl l =>
+        obtain ⟨d,b⟩ := ih l
+        rw [a] at b
+        cases b
+      | inr eq =>
+        rw [eq] at m
+        exact ⟨p,m⟩
+
+theorem replay_original {s : Text} {p : Period} (h : parse s = some p) :
+    replay (projections p) (spelling p) = some p := by
+  have ex : ∃ v, v ∈ readings p ∧ (projections p).head? = some (project (statement p v)) := by
+    unfold projections
+    cases a : readings p with
+    | nil =>
+      have ne := (fromSource h).1.2.1
+      rw [a] at ne
+      cases ne
+    | cons v vs => exact ⟨v,.head _,rfl⟩
+  obtain ⟨v,m,r⟩ := ex
+  unfold replay
+  rw [r]
+  exact Surface.accept (v := reconstruct (project (statement p v)) (spelling p))
+    (p := fun d => projections d = projections p) (reconstruct_exact h m) rfl
+
+theorem normalizes {s : Text} {p : Period} (h : parse s = some p) :
+    ∃ d, normalize (projections p) = some d ∧ parse (render d) = some d ∧ projections d = projections p := by
+  obtain ⟨d,a⟩ := exists_match (replay_original h) (spelling_bound p)
+  exact ⟨d,a,found a⟩
+
+theorem stable {qs : List Tree} {p : Period} (h : normalize qs = some p) :
+    normalize (projections p) = some p := by
+  rw [(found h).2]
+  exact h
+
 end IPFSLogic.USCode.TrailingCondition.Until

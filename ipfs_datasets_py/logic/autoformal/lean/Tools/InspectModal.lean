@@ -166,6 +166,126 @@ def checkFamily (line : String) : Option Text := do
   let _ ← Recovery.checkAll (w s) rows
   return w "ok"
 
+
+/- A prefix program with one token per constructor. Predicate fields
+   contain neither the period key nor the spelling code. A single
+   projection can have several labels in the recovered sentence. -/
+namespace PeriodTree
+open IPFSLogic.TDFOL
+open TrailingCondition.Until
+open TrailingCondition.Recovery (Argument)
+
+private def arg : Argument → List Text
+  | .bound => [w "var"]
+  | .named s => [w "name",s]
+
+private def tokensOf : Tree → List Text
+  | .context s => [w "ctx",s]
+  | .member x s => w "class" :: s :: arg x
+  | .act x s => w "act" :: s :: arg x
+  | .ends x s => w "event" :: s :: arg x
+  | .available x => w "available" :: arg x
+  | .every t => w "all" :: tokensOf t
+  | .unary op t =>
+    let tag := match op with
+      | .obligatory => "O"
+      | .permissible => "P"
+      | .forbidden => "F"
+      | .negate => "not"
+      | _ => "?"
+    w tag :: tokensOf t
+  | .binary op a b =>
+    let tag := match op with
+      | .implies => "implies"
+      | .both => "and"
+      | .weakUntil => "W"
+      | .until => "U"
+      | _ => "?"
+    w tag :: (tokensOf a ++ tokensOf b)
+  | .other => [w "?"]
+
+private def encoded (t : Tree) : Text := List.intercalate [9] (w "UQ1" :: tokensOf t)
+
+private def takeArg : List String → Option (Argument × List String)
+  | "var" :: rest => some (.bound,rest)
+  | "name" :: s :: rest => some (.named (w s),rest)
+  | _ => none
+
+private def takeTree : Nat → List String → Option (Tree × List String)
+  | 0, _ | _, [] => none
+  | n+1, t :: ts => do
+    match t, ts with
+    | "ctx", s :: rest => return (.context (w s),rest)
+    | "class", s :: tail =>
+      let (x,rest) ← takeArg tail
+      return (.member x (w s),rest)
+    | "act", s :: tail =>
+      let (x,rest) ← takeArg tail
+      return (.act x (w s),rest)
+    | "event", s :: tail =>
+      let (x,rest) ← takeArg tail
+      return (.ends x (w s),rest)
+    | "available", tail =>
+      let (x,rest) ← takeArg tail
+      return (.available x,rest)
+    | "all", tail =>
+      let (a,rest) ← takeTree n tail
+      return (.every a,rest)
+    | _, tail =>
+      let (a,rest) ← takeTree n tail
+      match t with
+      | "not" => return (.unary .negate a,rest)
+      | "O" => return (.unary .obligatory a,rest)
+      | "P" => return (.unary .permissible a,rest)
+      | "F" => return (.unary .forbidden a,rest)
+      | _ =>
+        let op ← match t with
+          | "W" => some Binary.weakUntil
+          | "U" => some Binary.until
+          | "implies" => some Binary.implies
+          | "and" => some Binary.both
+          | _ => none
+        let (b,after) ← takeTree n rest
+        return (.binary op a b,after)
+
+private def decoded (s : String) : Option Tree := do
+  guard (s.utf8ByteSize ≤ 24576)
+  let "UQ1" :: ts := s.splitOn "\t" | none
+  guard (ts.length ≤ 64)
+  let (t,[]) ← takeTree 16 ts | none
+  guard (encoded t == w s)
+  return t
+
+def projectAll (s : Text) : Option Text := do
+  let p ← Until.parse s
+  let vs := projections p
+  guard (!vs.isEmpty && vs.length ≤ 32)
+  let results ← vs.mapM fun q => do
+    let row := encoded q
+    guard (!row.contains 30 && !row.contains 31)
+    let text ← String.fromUTF8? ⟨(row.map Nat.toUInt8).toArray⟩
+    guard (decoded text == some q)
+    return row
+  return w (toString (Until.spelling p)) ++ [31] ++ List.intercalate [30] results
+
+def original (record : String) : Option Text := do
+  let [m,row] := record.splitOn "\x1f" | none
+  guard (m.utf8ByteSize ≤ 3)
+  let n ← m.toNat?
+  guard (toString n == m && n < 256)
+  let q ← decoded row
+  let p ← reconstruct q n
+  return words ((alternatives p q).map label) ++ [31] ++ Until.render p
+
+def normal (record : String) : Option Text := do
+  let rows := record.splitOn "\x1e"
+  guard (rows.length ≤ 32)
+  let qs ← rows.mapM decoded
+  let p ← Until.normalize qs
+  return Until.render p
+
+end PeriodTree
+
 end ConditionalProfile
 
 /- For the controlled exercise, use closed Latin-letter terms only.
@@ -175,6 +295,7 @@ open TrailingCondition.Controlled TrailingCondition.Controlled.Terms
 open TrailingCondition.Controlled.Exercise
 
 def modes := ["until","until-analysis","until-inverse","until-check",
+              "until-project", "until-restore", "until-normal",
               "cited","cited-analysis","cited-inverse","cited-normal","cited-original",
               "condition-rule","condition-expanded","condition-inverse","condition-answer",
               "condition-read-answer","condition-compact","condition-observed",
@@ -363,6 +484,7 @@ private def one (mode : String) (s : Text) : IO Text := do
     | "until-analysis" => pure (ConditionalProfile.duration s)
     | "until-inverse" => pure (TrailingCondition.Until.inverse s)
     | "until-check" => pure (ConditionalProfile.durationCheck s)
+    | "until-project" => pure (ConditionalProfile.PeriodTree.projectAll s)
     | "cited" => pure ((TrailingCondition.Cited.parse s).map TrailingCondition.Cited.write)
     | "cited-analysis" => pure (ConditionalProfile.cited s)
     | "cited-inverse" => pure (TrailingCondition.Cited.inverse s)
@@ -412,6 +534,8 @@ def batch (mode path dest : String) : IO Unit := do
     else if mode == "family-select" then 10 * 4096 + 9
     else if mode == "until-inverse" then 6144
     else if mode == "until-check" then 4096 + 6144 + 1
+    else if mode == "until-restore" then 24576 + 4
+    else if mode == "until-normal" then 32 * (24576 + 1)
     else if mode == "script-layer" then 131072 + 64 * 257
     else if mode == "family-raised" then 2 * 4096 + 258
     else if mode == "family-raised-check" then 3 * 4096 + 259
@@ -430,6 +554,10 @@ def batch (mode path dest : String) : IO Unit := do
       previous := n
       sources := x :: sources
       pure t
+    else if mode == "until-restore" then
+      pure ((ConditionalProfile.PeriodTree.original line).getD (w "open/condition"))
+    else if mode == "until-normal" then
+      pure ((ConditionalProfile.PeriodTree.normal line).getD (w "open/condition"))
     else if mode == "cited-original" then
       pure ((ConditionalProfile.restoreWith TrailingCondition.Cited.parse line).getD (w "open/condition"))
     else if mode == "profile-original" then

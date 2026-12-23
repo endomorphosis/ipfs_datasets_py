@@ -361,6 +361,32 @@ consistent archive with exchanged operative entry IDs. The projections keep
 zero proof authority, training and evaluation gold masks. Independent
 statutory review and governing-edition selection remain open.
 
+## Read back a temporal formula without the original sentence
+
+For LIR-07, LIR-12 and LIR-23, try the [projected formula
+example](guides/uscode_source_coordinates.md#recover-the-wording-from-a-projected-temporal-formula).
+Start with `Until.project` on a typed statement, keep the literal
+predicate arguments, and discard the embedded period keys. A spelling
+code below 256 suffices for exact wording on the supported image.
+Use `compareStatement` to recheck the dropped keys against the full
+typed input. Label collisions are explicit in `alternatives_iff`.
+
+The [House 119-102 input](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/faecfb977e45d1f29d0ec33002a546ea87e3fdc4/releases/20261222-ipfslogic-until-modules-176b5899)
+covers 349 occurrences, 330 distinct passages. All 4,476 shuffled
+single-formula returns with spelling restored the exact sentence
+and every matching label. Of these, 536 had two possible labels.
+A second reverse run received only the 349 ordered families, shuffled
+across passages. All projections survived re-parsing, including their
+multiplicities. Original bytes matched at 291 occurrences. The total
+byte edit distance was 156 over 79,765 summed maximum lengths.
+One output changed “Any funds” to “Each funds”. Treat that wording as
+a reconstruction error even though its controlled formula is unchanged.
+
+Use the installed guards in `Tests/Modal.lean` and the library mutation
+cases for the projection, interval boundary, period keys and alternative
+order. No model was fit. The reading, interpretation of keys and
+applicability remain open. This exercise supplies no statutory approval.
+
 ## Check generated Lean for each stopping event
 
 For LIR-07, LIR-12 and LIR-23, follow the [period emission example](guides/uscode_source_coordinates.md#check-a-generated-module-for-the-same-occurrence).
