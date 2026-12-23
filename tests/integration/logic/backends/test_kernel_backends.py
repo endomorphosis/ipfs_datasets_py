@@ -674,6 +674,59 @@ def test_lean_output_requires_an_admission_observation_when_selected(observed):
     assert bool(diagnostics) is (not observed)
 
 
+@pytest.mark.parametrize("stream", ("stdout", "stderr"))
+@pytest.mark.parametrize("over_by", (0, 1), ids=("exact", "one-byte-over"))
+@pytest.mark.parametrize(("observed", "require_admission"), [
+    pytest.param(False, False, id="optional-missing"),
+    pytest.param(True, False, id="optional-present"),
+    pytest.param(False, True, id="required-missing"),
+    pytest.param(True, True, id="required-present"),
+])
+def test_lean_output_checks_explicit_utf8_stream_limit(stream, over_by, observed, require_admission):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+
+    stdout = _axiom_message("'wanted' does not depend on any axioms",
+                           fileName="Main.lean", pos={"line": 3, "column": 0})
+    stdout += json.dumps({"severity": "information", "data": "é"}, ensure_ascii=False) + "\n"
+    cap = len(stdout.encode("utf-8"))
+    stderr = ""
+    if stream == "stdout":
+        stdout += " " * over_by
+    else:
+        prefix = "warning: "
+        pairs, remainder = divmod(cap + over_by - len(prefix.encode("utf-8")), 2)
+        stderr = prefix + "é" * pairs + "x" * remainder
+    checked = stdout if stream == "stdout" else stderr
+    assert len(checked) < len(checked.encode("utf-8")) == cap + over_by
+
+    output = _lean_output(stdout, stderr=stderr)
+    limits = ToolRunLimits(max_output_bytes=cap)
+    if observed:
+        telemetry = process._tool_resource_observation(limits, dispatched=True, returncode=0)
+        output = replace(output, resource_observation=telemetry)
+        if require_admission:
+            requested = ToolRunRequest(output.command, runtime=ToolRuntime.NATIVE, limits=limits)
+            output = ResourceAdmittedToolRunner._observe_resource_admission(
+                output, requested, False, 100.0,
+            )
+
+    scope = {"declaration": "wanted", "expected_source_path": "Main.lean", "expected_source_line": 3}
+    if not observed and not require_admission:
+        legacy, legacy_report, _ = evaluate_lean_kernel_output(output, **scope)
+        assert legacy and legacy_report is not None
+
+    accepted, report, diagnostics = evaluate_lean_kernel_output(
+        output, expected_limits=limits, require_resource_admission=require_admission, **scope,
+    )
+    expected = over_by == 0 and (observed or not require_admission)
+    assert accepted is expected
+    assert (report is not None) is expected
+    assert bool(diagnostics) is (not expected)
+
+
 def test_lean_approved_policy_is_explicit_and_sorry_cannot_be_approved():
     stdout = _axiom_message("'wanted' depends on axioms: [Classical.choice]")
     assert evaluate_lean_kernel_output(_lean_output(stdout), declaration="wanted")[0] is False
@@ -1854,6 +1907,42 @@ def test_lean_v3_version_and_compiler_share_the_original_output_and_plain_runner
     assert not outcome.receipt.accepted and outcome.result.status is ResultStatus.ERROR
     assert outcome.result.usage.output_bytes>cap and "aggregate" in outcome.result.reason
 
+
+
+def test_lean_version_over_output_limit_cannot_seed_identity_cache(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    cap = 512
+    version = "Lean (version test)\n"
+    oversized = " " * (cap + 1 - len(version.encode("utf-8"))) + version
+    executable = tmp_path / "modeled-lean"
+    executable.write_bytes(b"fictional executable identity fixture")
+    executable.chmod(0o700)
+    runner, compiler_requests = _process_runner(_axiom_message("'wanted' does not depend on any axioms"))
+    original_run = runner.run
+    version_requests = []
+
+    def modeled_result(tool_request, **kwargs):
+        if tool_request.argv[-1] != "--version":
+            return original_run(tool_request, **kwargs)
+        version_requests.append(tool_request)
+        output = oversized if len(version_requests) == 1 else version
+        return replace(_lean_output(output), command=tool_request.argv)
+
+    monkeypatch.setattr(runner, "run", modeled_result)
+    backend = LeanKernelBackend(executable=str(executable), runner=runner,
+        native_probe=lambda: _available_native("lean", str(executable)))
+    request = _request(family="lean4", encoding="lean4", source="theorem wanted : True := by trivial\n",
+        expected_declaration="wanted", expected_proposition="True",
+        bounds=ExecutionBounds(timeout_ms=2000, max_output_bytes=cap))
+
+    refused = backend.run(request)
+    assert refused.result.status is ResultStatus.ERROR and not refused.receipt.accepted
+    assert len(version_requests) == 1 and version_requests[0].limits.max_output_bytes == cap
+    assert not compiler_requests and backend._native_identity_cache is None
+
+    healthy = backend.run(request)
+    assert healthy.receipt.accepted and len(version_requests) == 2 and len(compiler_requests) == 1
 
 
 def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity():

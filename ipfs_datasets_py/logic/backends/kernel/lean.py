@@ -1686,8 +1686,12 @@ def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLim
                                       *, require_admission: bool) -> bool:
     """Reconcile live observations before caching a version or accepting a proof."""
     observed = process.resource_observation
-    if observed is None:
+    if observed is None and limits is None:
         return not require_admission
+    # Returned stream sizes can be verified even when telemetry is optional.
+    output_bytes = max(len(process.stdout.encode("utf-8")), len(process.stderr.encode("utf-8")))
+    if observed is None:
+        return not require_admission and output_bytes <= limits.max_output_bytes
     if (type(observed) is not ToolResourceObservation or observed.dispatched is not True
             or observed.cause_known is not True or observed.observed_trigger != "completed"
             or observed.trigger_stage != "process_exit" or observed.signal_number is not None):
@@ -1739,7 +1743,7 @@ def _lean_resource_completion_matches(process: ToolRunResult, limits: ToolRunLim
     except (KeyError, ValueError, OverflowError):
         return False
 
-    if max(len(process.stdout.encode()), len(process.stderr.encode())) > limits.max_output_bytes:
+    if output_bytes > limits.max_output_bytes:
         return False
     current, peak = observed.rss_current_bytes, observed.rss_peak_sampled_bytes
     # A fast process can exit between samples. Neither the cap nor an

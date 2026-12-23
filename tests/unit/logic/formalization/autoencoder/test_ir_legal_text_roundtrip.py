@@ -3152,3 +3152,58 @@ def test_source_withheld_quoted_split_atoms_refuse_whitespace_variant(bundle, ac
     assert refused["recompilation"]["status"] == "unavailable"
     assert ordinary["rendering"]["status"] == "rendered"
     assert result["counts"]["decoded"] == 2
+
+
+@pytest.mark.parametrize("last_slot", ("object", "conditions"), ids=("core-slots", "core-to-qualifier"))
+def test_source_withheld_quoted_rendering_refuses_source_split_across_core_slots(
+        bundle, actual_roundtrip_owner, monkeypatch, last_slot):
+    rows = bundle["corpus"]["rows"]
+    original = rows[0]["source_text"]
+    subject, predicate = original.split(" must ", 1)
+    verb, object_text = predicate.split(" ", 1)
+    copied = clone(rows[0]["target"])
+    copied_rule = copied["rules"][0]
+    if last_slot == "object":
+        copied_rule.update(actor=subject + " must", action=verb, object=object_text)
+    else:
+        copied_rule.update(object=f"{subject} must {verb}", conditions=[object_text])
+    replace_candidate(bundle["report"]["rows"][0], copied)
+
+    owner = actual_roundtrip_owner
+    render = owner._render_quoted_predicted_ir
+    preview = render(copied, "fictional-core-source-control")
+    assert preview["status"] == "rendered"
+    inverse = owner._recompile_quoted_prose(preview["text"], "fictional-core-source-control")
+    assert inverse["status"] == "recompiled"
+    restored = inverse["candidate_ir"]["rules"][0]
+    atoms = [restored["actor"], restored["action"], restored["object"], *restored["conditions"]]
+    assert all(original not in atom for atom in atoms)
+    assert original in " ".join(atoms)
+
+    calls = []
+
+    def observe_rendering(predicted, request):
+        calls.append(clone(predicted))
+        return render(predicted, request)
+
+    monkeypatch.setattr(owner, "_render_quoted_predicted_ir", observe_rendering)
+    forward = _score_actual_roundtrip(owner, bundle)
+    assert forward["rows"][0]["outcome"] == "decoded" and not calls
+    result = _score_actual_roundtrip(
+        owner, bundle, render_canonical=True,
+        rendering_profile=_QUOTED_ROUNDTRIP_PROFILE, recompile_rendered=True,
+    )
+    refused, ordinary = result["rows"]
+    assert refused["rendering"]["status"] == "refused", refused["rendering"]
+    assert refused["rendering"]["reason"] == "complete_original_source_across_predicted_slots"
+    assert refused["rendering"]["text"] is None
+    assert refused["outcome"] == "decoded"
+    assert refused["candidate_ir_sha256"] == forward["rows"][0]["candidate_ir_sha256"] == digest(copied)
+    assert refused["recompilation"]["status"] == "unavailable"
+    assert ordinary["rendering"]["status"] == "rendered"
+    assert ordinary["recompilation"]["output_ir"] == rows[1]["target"]
+    assert calls == [rows[1]["target"]]
+    assert result["counts"]["attempted"] == result["counts"]["decoded"] == 2
+    assert result["counts"]["rendering_refused"] == 1
+    assert result["prose_recompilation"]["callback_calls"] == 1
+    assert result["valid_evaluation"] and not result["operational_complete"]

@@ -235,6 +235,7 @@ def _predicted_source_copy_reason(predicted_ir, original_source, *, quoted):
     if len(source.split(maxsplit=1)) < 2:
         return None
     rule = predicted_ir["rules"][0]
+    core = tuple(rule[field] for field in ("actor", "action", "object"))
     qualifiers = tuple(rule[field] for field in ("conditions", "exceptions", "temporal"))
 
     def carries_source(atom):
@@ -243,13 +244,17 @@ def _predicted_source_copy_reason(predicted_ir, original_source, *, quoted):
         # Only the default canonical renderer reads underscores as word separators.
         return not quoted and source in " ".join(atom.replace("_", " ").split())
 
-    if (any(carries_source(rule[field]) for field in ("actor", "action", "object"))
+    if (any(carries_source(atom) for atom in core)
             or any(carries_source(atom) for atoms in qualifiers for atom in atoms)):
         return "complete_original_source_in_predicted_atom"
     if quoted:
         qualifier_text = " ".join(atom for atoms in qualifiers for atom in atoms)
         if source in " ".join(qualifier_text.split()):
             return "complete_original_source_across_predicted_qualifiers"
+        # Quoted prose emits the core literals before the qualifier lists.
+        literal_text = " ".join((*core, qualifier_text))
+        if source in " ".join(literal_text.split()):
+            return "complete_original_source_across_predicted_slots"
     return None
 
 
@@ -536,8 +541,8 @@ def score_legal_original_text_roundtrip(corpus_pin, captured_inputs, candidate_r
     no learned prose head. Built-in rendering refuses when one predicted atom
     carries the complete original multiword source across whitespace changes or
     the default renderer's underscore separators. The quoted renderer also
-    refuses when joining adjacent atoms in one qualifier list reconstructs the
-    complete source after collapsing whitespace. Forward scoring retains both
+    refuses when its ordered literal slots reconstruct the complete source
+    after collapsing whitespace. Forward scoring retains both
     kinds of predictions. Missing/duplicate/invalid outputs receive zero credit
     in all selected-row accuracy denominators, with coverage recorded separately.
     Completed candidates must match their retained lexical tokens and have no

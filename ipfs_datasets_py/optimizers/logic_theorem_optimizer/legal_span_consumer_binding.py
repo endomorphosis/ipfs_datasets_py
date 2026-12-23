@@ -240,8 +240,6 @@ def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, v
             return True
         if interval is not None and interval[0] != version:
             canonical = _reviewed_split_source_version(interval[0])
-        elif interval is None and ":" in suffix:
-            return True
     return canonical is None or (canonical == occurrence[0]
                                   and (interval is None or interval[1:] == occurrence[1:]))
 
@@ -262,6 +260,9 @@ def _reviewed_protected_source_blockers(manifest, occurrences, versions_by_sourc
         identity = example.source_span_identity
         if identity is not None:
             document = identity.document_id
+        elif example.source_span_key in versions_by_source_id:
+            # An exact signed source ID can end in numeric segments.
+            document, interval = example.source_span_key, None
         elif interval is not None:
             document = interval[0]
         else:

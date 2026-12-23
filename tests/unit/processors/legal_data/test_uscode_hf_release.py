@@ -1124,3 +1124,51 @@ def test_remote_viewer_refuses_wrong_revision_and_over_budget_before_member_fetc
             recipe={"budgets": {"max_shards": len(metadata)}},
         )
     assert fetched == [item["path_in_repo"] for item in json.loads(raw)["files"]]
+
+
+_RELEASE_CONTROL_MISMATCHES = [
+    (MANIFEST_FILENAME, "lineage_report", LINEAGE_REPORT_PATH + ".stale"),
+    (MANIFEST_FILENAME, "lineage_report", {"path": LINEAGE_REPORT_PATH}),
+    (MANIFEST_FILENAME, "default_config", "missing-default"),
+    (RELEASE_METADATA_FILENAME, "lineage_report", "reports/different-lineage.json"),
+    (RELEASE_METADATA_FILENAME, "lineage_is_control_plane", True),
+    (RELEASE_METADATA_FILENAME, "lineage_is_control_plane", 0),
+    (RELEASE_METADATA_FILENAME, "default_config", "missing-default"),
+    (RELEASE_METADATA_FILENAME, "default_excludes_recovery", False),
+    (RELEASE_METADATA_FILENAME, "default_excludes_recovery", 1),
+]
+
+
+def _release_with_resealed_control(release, path, field, value):
+    manifest = release.manifest_dict()
+    if path == MANIFEST_FILENAME:
+        manifest[field] = value
+        return _replace_release_manifest(release, manifest, reseal=True)
+    metadata = release.release_metadata_dict()
+    metadata[field] = value
+    return _replace_release_metadata(release, metadata, manifest)
+
+
+@pytest.mark.parametrize("wire_profile", [False, True], ids=["default", "wire"])
+@pytest.mark.parametrize("path,field,value", _RELEASE_CONTROL_MISMATCHES)
+def test_release_control_references_must_match_packaged_corpus(path, field, value, wire_profile):
+    release = _wire_profile_fixture() if wire_profile else _build_fixture_release()
+    assert validate_uscode_hf_release(release)["valid"]
+    bad = _release_with_resealed_control(release, path, field, value)
+    assert bad.release_root_cid == release.release_root_cid
+    with pytest.raises(UscodeHFReleaseIntegrityError, match=field):
+        validate_uscode_hf_release(bad)
+
+
+@pytest.mark.parametrize("path,field,value", _RELEASE_CONTROL_MISMATCHES)
+def test_wire_reissue_requires_parent_corpus_control_references(path, field, value):
+    from ipfs_datasets_py.processors.legal_data.uscode_hf_release import prepare_uscode_wire_metadata_reissue
+
+    parent = _release_with_resealed_control(_build_fixture_release(), path, field, value)
+    controls, pins = _wire_reissue_inputs(parent)
+
+    def load_parquet(_path):
+        pytest.fail("inconsistent parent controls reached Parquet measurement")
+
+    with pytest.raises(UscodeHFReleaseIntegrityError, match=field):
+        prepare_uscode_wire_metadata_reissue(controls, load_parquet=load_parquet, **pins)

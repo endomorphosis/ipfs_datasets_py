@@ -1,5 +1,12 @@
 # Current handoff
 
+### Bind split identities, proof output, and release controls
+
+- Reviewed span consumers retain the full signed document ID when a legacy split key ends in numbers. Protected documents still need a verified disjoint excerpt. A recognized but unrelated source-version CID fails the occurrence check even when its range is malformed.
+- The Lean output evaluator enforces an explicitly selected byte limit on each returned UTF-8 stream when resource telemetry is optional. The owned runner keeps its aggregate output accounting, and an over-limit version probe cannot seed the identity cache.
+- Source-withheld quoted rendering checks whether the complete original source is distributed across actor, action, object, and qualifier literals. These refusals preserve forward IR scoring.
+- Corpus release validation and metadata reissue require the published lineage path, default Viewer configuration, and exact control-plane and recovery declarations. Reissue validates those controls before processing the parent's shards.
+
 ## Keep named calendar deadlines attached to their original duty
 
 The deontic parser now attaches a complete named calendar boundary across a physical line break, including a year that follows its day on the next line. Known fronted and trailing boundaries can both survive on the same rule. Segmentation keeps chapter captions and separate paragraphs intact, and source maps still select the original physical text. The named-calendar inverse profile returns the same typed calendar rule.

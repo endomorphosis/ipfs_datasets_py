@@ -1763,6 +1763,24 @@ def _validate_admission_report_identity(report: Any, metadata: Mapping[str, Any]
             raise UscodeHFReleaseIntegrityError(f"release admission {field} mismatch")
 
 
+def _validate_release_control_identity(manifest: Mapping[str, Any], metadata: Mapping[str, Any]) -> None:
+    """Require both public controls to name the packaged lineage and default Viewer."""
+    for label, control in (("manifest", manifest), ("release metadata", metadata)):
+        if control.get("lineage_report") != LINEAGE_REPORT_PATH:
+            raise UscodeHFReleaseIntegrityError(f"{label} lineage_report mismatch")
+        if control.get("lineage_is_control_plane") is not False:
+            raise UscodeHFReleaseIntegrityError(f"{label} lineage_is_control_plane must be false")
+        if control.get("default_config") != DEFAULT_CONFIG_NAME:
+            raise UscodeHFReleaseIntegrityError(f"{label} default_config mismatch")
+
+    if manifest.get("default_excludes_recovery") is not True:
+        raise UscodeHFReleaseSafetyError(
+            "manifest must declare default_excludes_recovery=true"
+        )
+    if metadata.get("default_excludes_recovery") is not True:
+        raise UscodeHFReleaseIntegrityError("release metadata default_excludes_recovery must be true")
+
+
 def prepare_uscode_wire_metadata_reissue(
     parent_controls: Mapping[str, bytes],
     *,
@@ -1806,6 +1824,7 @@ def prepare_uscode_wire_metadata_reissue(
     if README_FILENAME not in descriptors:
         raise UscodeHFReleaseIntegrityError("parent card descriptor required")
     legacy_metadata = records[RELEASE_METADATA_FILENAME]
+    _validate_release_control_identity(manifest, legacy_metadata)
     config_record = records[DATASET_CONFIGS_FILENAME]
     report_paths = ADMISSION_REPORT_PATH, QUALITY_REPORT_PATH, REPRODUCIBILITY_REPORT_PATH
     configs = [ViewerConfig(**row) for row in manifest["configs"]]
@@ -2099,14 +2118,6 @@ def validate_uscode_hf_release(
             "lineage path must not be a control-plane path"
         )
     manifest = release.manifest_dict()
-    if manifest.get("lineage_is_control_plane") is not False:
-        raise UscodeHFReleaseIntegrityError(
-            "manifest must declare lineage_is_control_plane=false"
-        )
-    if LINEAGE_REPORT_PATH not in str(manifest.get("lineage_report", "")):
-        raise UscodeHFReleaseIntegrityError(
-            "manifest must point lineage_report at reports/lineage.json"
-        )
     # Reuse decodes only for immutable package records. Subclass accessors
     # still run at their original validation points.
     reuse_control_plane = type(release) is UscodeHuggingFaceRelease and all(
@@ -2200,6 +2211,7 @@ def validate_uscode_hf_release(
         if reuse_control_plane
         else release.release_metadata_dict()
     )
+    _validate_release_control_identity(manifest, metadata)
     shared_identity = {
         "build_config_cid": release.build_config_cid,
         "package_version": release.package_version,
@@ -2282,11 +2294,6 @@ def validate_uscode_hf_release(
         != release.build_config_cid
     ):
         raise UscodeHFReleaseIntegrityError("build configuration digest mismatch")
-    if manifest.get("default_excludes_recovery") is not True:
-        raise UscodeHFReleaseSafetyError(
-            "manifest must declare default_excludes_recovery=true"
-        )
-
     # 6. Dataset card documents configs and recovery exclusion.
     card = release.dataset_card_text()
     if "configs:" not in card:
@@ -2630,7 +2637,7 @@ def _validate_viewer_metadata(release, manifest, metadata):
            for record in records):
         raise UscodeHFReleaseIntegrityError("wire metadata differs from measured Parquet population")
     if (configs.get("configs") != [cfg.to_dict() for cfg in release.configs]
-            or any(record.get("default_config") != DEFAULT_CONFIG_NAME for record in records)):
+            or configs.get("default_config") != DEFAULT_CONFIG_NAME):
         raise UscodeHFReleaseIntegrityError("wire profile logical configurations differ")
     if canonical_json_bytes(infos) != canonical_json_bytes(_wire_dataset_infos(expected)):
         raise UscodeHFReleaseIntegrityError("wire DatasetInfosDict differs from measured envelope")

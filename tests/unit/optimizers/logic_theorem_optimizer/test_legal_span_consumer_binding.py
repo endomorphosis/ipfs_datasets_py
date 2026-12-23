@@ -1914,6 +1914,7 @@ def test_current_signed_v3_split_coordinates_bind_the_admitted_occurrence(
     ("legacy_interval", "empty"),
     ("legacy_interval", "nonnumeric"),
     ("legacy_interval", "empty_label"),
+    ("legacy_interval", "off_component_invalid_range"),
 ])
 def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, source_form, selection):
     from dataclasses import replace
@@ -1933,6 +1934,11 @@ def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, sou
                        if item["source_version"]["record_cid"] != version)
     if selection == "different_interval":
         start, end = start + 1, end + 1
+    if selection == "off_component_invalid_range":
+        from ipfs_datasets_py.utils.cid_utils import cid_for_dag_json
+
+        version = cid_for_dag_json({"fixture": "source-version-outside-reviewed-component"})
+        assert version not in {unit["source_version"]["record_cid"] for unit in units.values()}
     encoded_version = CID.decode(version).encode("base58btc")
     assert encoded_version != version and CID.decode(encoded_version) == CID.decode(version)
 
@@ -1941,6 +1947,7 @@ def test_signed_v3_split_source_cid_encoding_preserves_occurrence(operation, sou
         "empty": f"{start}:{start}",
         "nonnumeric": f"unlocated:{end}",
         "empty_label": "",
+        "off_component_invalid_range": f"unlocated:{end}",
     }
     if selection in legacy_suffixes:
         key = f"{encoded_version}:{legacy_suffixes[selection]}"
@@ -2292,6 +2299,10 @@ def test_direct_official_training_blocks_overlapping_heldout_source_alias(
 
 @pytest.fixture(scope="module")
 def direct_official_source_with_disjoint_excerpt():
+    return _direct_official_source_with_disjoint_excerpt()
+
+
+def _direct_official_source_with_disjoint_excerpt(source_id=None):
     from ipfs_datasets_py.logic.autoformal import (
         corpus_source, corpus_source_bindings as bindings, legal_norm_interpretation_review_v1 as norm,
         legal_reviewed_norm_admission_v3 as admission,
@@ -2305,8 +2316,11 @@ def direct_official_source_with_disjoint_excerpt():
     extracted = current["source_inputs"][permission["unit_id"]]["extracted_text"]
     view = extracted + "\nSeparate fictional archive records describe a blue box."
     raw = view.encode("utf-8")
+    source_context = {key: previous_version[key] for key in ("source_id", "release_id", "edition", "provision_id")}
+    if source_id is not None:
+        source_context["source_id"] = source_id
     selected = corpus_source.build_source_version(
-        **{key: previous_version[key] for key in ("source_id", "release_id", "edition", "provision_id")},
+        **source_context,
         raw_bytes=raw, expected_raw_sha256=source_digest(view), extracted_text=view,
         expected_extracted_sha256=source_digest(view), extraction_profile="identity/v1",
         normalization_profile="identity/v1", media_type="text/plain",
@@ -2341,11 +2355,24 @@ def direct_official_source_with_disjoint_excerpt():
 ])
 def test_direct_official_training_requires_verified_disjoint_protected_source_excerpt(
         direct_official_source_with_disjoint_excerpt, selection, expected_blocker):
+    _assert_direct_official_training_protected_excerpt(
+        direct_official_source_with_disjoint_excerpt, selection, expected_blocker)
+
+
+def test_direct_official_training_requires_location_for_a_literal_numeric_source_id():
+    # The complete signed identifier is a document, even if the split
+    # parser also recognizes its suffix as legacy range coordinates.
+    package = _direct_official_source_with_disjoint_excerpt("fictional:archive:101:7214")
+    _assert_direct_official_training_protected_excerpt(
+        package, "legacy-whole", "reviewed_component_protected_source_unlocated")
+
+
+def _assert_direct_official_training_protected_excerpt(package, selection, expected_blocker):
     from dataclasses import replace
 
     from multiformats import CID
 
-    current, handoff = direct_official_source_with_disjoint_excerpt
+    current, handoff = package
     _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=current)
     inputs = options["admission_inputs"]["preparation_inputs"]
     by_unit = {unit["unit_id"]: unit for unit in inputs["declaration"]["units"]}
