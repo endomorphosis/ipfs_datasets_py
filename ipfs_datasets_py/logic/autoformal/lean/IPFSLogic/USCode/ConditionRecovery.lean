@@ -1080,3 +1080,201 @@ theorem agreement (p q : Period) (v : Reading) :
   exact ⟨of_decide_eq_true,fun h => decide_eq_true h⟩
 
 end IPFSLogic.USCode.TrailingCondition.Until
+
+/- Reconstructing the ordered syntax does not make the two period keys
+   interchangeable. Compare their atomic interpretations separately.
+   Only an availability reading uses both symbols. -/
+namespace IPFSLogic.USCode.TrailingCondition.Until
+open TDFOL
+variable {W : Type} {p q : Period} {v u : Reading}
+
+private def quantifier : Tree → Bool
+  | .binary .implies _ (.every _) => true
+  | _ => false
+
+theorem quantified_projection (p : Period) (v : Reading) :
+    quantifier (project (statement p v)) = p.stem.binder.quantifies := by
+  unfold statement core
+  cases p.stem.binder.quantifies with
+  | true => rfl
+  | false =>
+    have check := read_at p v (named p)
+    change quantifier (.binary .implies (.context (Modal.context p.stem))
+      (project (atObject p v (named p)))) = false
+    generalize project (atObject p v (named p)) = t at check ⊢
+    cases t <;> first | rfl | cases check
+
+theorem same_profile (h : project (statement p v) = project (statement q u)) :
+    profile p v = profile q u :=
+  Option.some.inj (((recovered p v).symm.trans
+    (congrArg recoverReading h)).trans (recovered q u))
+
+/-- Agreement of the two omitted event keys at every relevant sort of
+    argument. History accessibility and all ordinary predicates are
+    supplied by the common interpretation, without frame assumptions. -/
+structure KeyAgreement (e : Evaluation W) (p q : Period) (v : Reading) : Prop where
+  endpoint : ∀ x i n, e.reaches p x i n ↔ e.reaches q x i n
+  state : v.scope = .availability → ∀ x i n, e.available p x i n ↔ e.available q x i n
+
+theorem KeyAgreement.refl (e : Evaluation W) (p : Period) (v : Reading) :
+    KeyAgreement e p p v :=
+  ⟨fun _ _ _ => Iff.rfl,fun _ _ _ _ => Iff.rfl⟩
+
+section RunTransport
+variable {a b c d : Claim W}
+
+private theorem moveBound (e : Edge) (ab : Entails a b) (cd : Entails c d)
+    (w : W) (t : Nat) : bounded e a c w t → bounded e b d w t := by
+  rintro ⟨s,le,stop,prior⟩
+  refine ⟨s,le,?_,fun n lo hi => ab w n (prior n lo hi)⟩
+  cases e with
+  | before => exact cd w s stop
+  | through => exact ⟨cd w s stop.1,ab w s stop.2⟩
+
+theorem run_mono (i : Interval) (ab : Entails a b) (cd : Entails c d) :
+    Entails (runs i a c) (runs i b d) := by
+  intro w t
+  unfold runs
+  cases i.reach with
+  | required => exact moveBound i.edge ab cd w t
+  | optional =>
+    exact Or.imp (moveBound i.edge ab cd w t) (fun h j le => ab w j (h j le))
+
+theorem runs_congr (i : Interval) (ab : Valid (bicond a b)) (cd : Valid (bicond c d)) :
+    Valid (bicond (runs i a c) (runs i b d)) :=
+  fun w t =>
+    ⟨run_mono i (fun j k => (ab j k).mp) (fun j k => (cd j k).mp) w t,
+     run_mono i (fun j k => (ab j k).mpr) (fun j k => (cd j k).mpr) w t⟩
+
+private theorem passBox (r : Access W) (ab : Valid (bicond a b)) :
+    Valid (bicond (box r a) (box r b)) :=
+  fun w n => ⟨box_mono r (fun i j => (ab i j).mp) w n,box_mono r (fun i j => (ab i j).mpr) w n⟩
+
+private theorem passDiamond (r : Access W) (ab : Valid (bicond a b)) :
+    Valid (bicond (diamond r a) (diamond r b)) := by
+  intro w n
+  constructor
+  · rintro ⟨i,h,u⟩
+    exact ⟨i,h,(ab i n).mp u⟩
+  · rintro ⟨i,h,u⟩
+    exact ⟨i,h,(ab i n).mpr u⟩
+
+theorem histories_congr (i : Interval) (r : Access W) (a : Claim W) (k : Modality.Sense)
+    (cd : Valid (bicond c d)) :
+    Valid (bicond (histories i r a c k) (histories i r a d k)) := by
+  have yes := runs_congr (a := a) (b := a) i (fun _ _ => Iff.rfl) cd
+  have noAct := runs_congr (a := neg a) (b := neg a) i (fun _ _ => Iff.rfl) cd
+  cases k with
+  | obligation => exact passBox r yes
+  | permission => exact passDiamond r yes
+  | prohibition | requiredOmission => exact passBox r noAct
+  | noDuty => exact fun w n => not_congr (passBox r yes w n)
+  | noPermission => exact fun w n => not_congr (passDiamond r yes w n)
+  | permitOmission => exact passDiamond r noAct
+
+end RunTransport
+
+theorem effect_congr (e : Evaluation W) (same : project (statement p v) = project (statement q v))
+    (keys : KeyAgreement e p q v) (x : e.law.domain .object) :
+    Valid (bicond (effect e p v x) (effect e q v x)) := by
+  have act : activity p v = activity q v := congrArg Profile.verb (same_profile same)
+  have stop : Valid (bicond (e.reaches p x) (e.reaches q x)) := keys.endpoint x
+  unfold effect
+  cases h : v.scope with
+  | rule k =>
+    have words : p.stem.actionPhrase = q.stem.actionPhrase := by
+      unfold activity at act
+      rw [h] at act
+      exact act
+    rw [words]
+    exact runs_congr v.interval (fun _ _ => Iff.rfl) stop
+  | conduct k =>
+    have words : p.stem.actionPhrase = q.stem.actionPhrase := by
+      unfold activity at act
+      rw [h] at act
+      exact act
+    rw [words]
+    exact histories_congr v.interval _ _ k stop
+  | availability => exact runs_congr v.interval (keys.state h x) stop
+
+theorem content_congr (e : Evaluation W) (same : project (statement p v) = project (statement q v))
+    (keys : KeyAgreement e p q v) : Valid (bicond (content e p v) (content e q v)) := by
+  have who : p.stem.actor = q.stem.actor := congrArg Profile.actor (same_profile same)
+  have binders : p.stem.binder.quantifies = q.stem.binder.quantifies :=
+    ((quantified_projection p v).symm.trans (congrArg quantifier same)).trans
+      (quantified_projection q v)
+  intro w n
+  change content e p v w n ↔ content e q v w n
+  unfold content
+  rw [who,binders]
+  cases q.stem.binder.quantifies with
+  | false => exact effect_congr e same keys _ w n
+  | true =>
+    exact ⟨fun h x mem => (effect_congr e same keys x w n).mp (h x mem),
+      fun h x mem => (effect_congr e same keys x w n).mpr (h x mem)⟩
+
+/-- Transfer between projected readings, including the two conduct
+    labels that can share one formula. -/
+theorem projection_truth (e : Evaluation W) (same : project (statement p v) = project (statement q u))
+    (keys : KeyAgreement e p q v) (w : W) (n : Nat) :
+    holds (model e) empty (statement p v) w n ↔ holds (model e) empty (statement q u) w n := by
+  have eq := (statement_iff q v u).mpr (same_reading same)
+  rw [← eq] at same ⊢
+  have ctx : Modal.context p.stem = Modal.context q.stem :=
+    congrArg Profile.context (same_profile same)
+  refine (toSorted e p v w n).trans (Iff.trans ?_ (toSorted e q v w n).symm)
+  unfold meaning
+  rw [ctx]
+  exact imp_congr_right (fun _ => content_congr e same keys w n)
+
+
+/-- Restore both interpreted symbols for one reconstructed period. The
+    source period is an independent input, outside the projection.
+    Use this evaluation for a single reconstruction. Other source
+    occurrences keep their own evaluations. -/
+def reconnect (e : Evaluation W) (p q : Period) : Evaluation W where
+  law := e.law
+  reaches := fun t => e.reaches (if t = q then p else t)
+  available := fun t => e.available (if t = q then p else t)
+
+private theorem original (p q : Period) : (if p = q then p else p) = p := by
+  split <;> rfl
+
+theorem reconnect_outside (e : Evaluation W) {r : Period} (h : r ≠ q) :
+    (reconnect e p q).reaches r = e.reaches r ∧
+    (reconnect e p q).available r = e.available r := by
+  change e.reaches (if r = q then p else r) = _ ∧
+    e.available (if r = q then p else r) = _
+  rw [ite_eq_right h]
+  exact ⟨rfl,rfl⟩
+
+theorem reconnect_agrees (e : Evaluation W) (p q : Period) (v : Reading) :
+    KeyAgreement (reconnect e p q) p q v := by
+  constructor
+  · intro x i n
+    change e.reaches (if p = q then p else p) x i n ↔
+      e.reaches (if q = q then p else q) x i n
+    rw [original, ite_eq_left rfl]
+  · intro _ x i n
+    change e.available (if p = q then p else p) x i n ↔
+      e.available (if q = q then p else q) x i n
+    rw [original, ite_eq_left rfl]
+
+theorem original_meaning (e : Evaluation W) (p q : Period) (v : Reading) :
+    meaning (reconnect e p q) p v = meaning e p v := by
+  unfold meaning content effect
+  dsimp only [reconnect]
+  rw [original]
+
+/-- Substitute the independently retained period in just the two symbol
+    interpretations. This also works for a single matching projection. -/
+theorem reconnected_projection (e : Evaluation W)
+    (same : project (statement p v) = project (statement q u)) (w : W) (n : Nat) :
+    holds (model e) empty (statement p v) w n ↔
+      holds (model (reconnect e p q)) empty (statement q u) w n := by
+  have h := (toSorted (reconnect e p q) p v w n).symm.trans
+    (projection_truth (reconnect e p q) same (reconnect_agrees e p q v) w n)
+  rw [original_meaning] at h
+  exact (toSorted e p v w n).trans h
+
+end IPFSLogic.USCode.TrailingCondition.Until

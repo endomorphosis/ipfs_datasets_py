@@ -1019,3 +1019,83 @@ def state : Reading := ⟨⟨.optional,.before⟩,.availability⟩
 #guard (normalize []).isNone
 
 end IPFSLogic.Tests.TemporalEnd
+
+namespace IPFSLogic.Tests.TemporalEnd
+open USCode USCode.Surface USCode.TrailingCondition.Until TDFOL
+
+def straight : Period := { ref with comma := false }
+def punctuated : Period := { cash with comma := true }
+def atStart : Reading := ⟨⟨.required,.before⟩,.availability⟩
+
+/-- Countermodels keep every ordinary predicate fixed. Just the
+    key used to look up the end or the state changes. -/
+def endByKey : Evaluation Bool where
+  law := exampleLaw
+  reaches := fun p _ _ n => if p.comma then n = 1 else n = 2
+  available := fun _ _ _ _ => False
+
+def stateByKey : Evaluation Bool where
+  law := exampleLaw
+  reaches := fun _ _ _ n => n = 1
+  available := fun p _ _ _ => p.comma = false
+
+theorem endContrast :
+    parse (render straight) = some straight ∧
+    projections ref = projections straight ∧
+    holds (model endByKey) empty (statement ref asRule) false 0 ∧
+    ¬holds (model endByKey) empty (statement straight asRule) false 0 := by
+  refine ⟨by decide +kernel,rfl,?_,?_⟩
+  · apply (toSorted _ _ _ _ _).mpr
+    intro _
+    exact ⟨1,Nat.zero_le 1,rfl,fun j _ lt =>
+      ⟨true,rfl,Nat.eq_zero_of_le_zero (Nat.le_of_lt_succ lt)⟩⟩
+  · intro ok
+    obtain ⟨n,_,ends,steps⟩ := (toSorted _ _ _ _ _).mp ok trivial
+    have eq : n = 2 := ends
+    subst n
+    obtain ⟨_,_,bad⟩ := steps 1 (Nat.zero_le 1) (Nat.lt_succ_self 1)
+    exact Nat.noConfusion (show 1 = 0 from bad)
+
+theorem stateContrast :
+    parse (render punctuated) = some punctuated ∧
+    projections cash = projections punctuated ∧
+    holds (model stateByKey) empty (statement cash atStart) false 0 ∧
+    ¬holds (model stateByKey) empty (statement punctuated atStart) false 0 := by
+  refine ⟨by decide +kernel,rfl,?_,?_⟩
+  · apply (toSorted _ _ _ _ _).mpr
+    intro _
+    exact ⟨1,Nat.zero_le 1,rfl,fun _ _ _ => rfl⟩
+  · intro ok
+    obtain ⟨n,_,ends,steps⟩ := (toSorted _ _ _ _ _).mp ok trivial
+    have eq : n = 1 := ends
+    subst n
+    have bad : true = false := steps 0 (Nat.zero_le _) (Nat.lt_succ_self 0)
+    cases bad
+
+
+theorem endRestored :
+    holds (model (reconnect endByKey ref straight)) empty (statement straight asRule) false 0 :=
+  (reconnected_projection (p := ref) (q := straight) (v := asRule) (u := asRule) endByKey rfl false 0).mp
+    endContrast.2.2.1
+
+theorem stateRestored :
+    ¬holds (model (reconnect stateByKey punctuated cash)) empty (statement cash atStart) false 0 :=
+  fun ok => stateContrast.2.2.2
+    ((reconnected_projection (p := punctuated) (q := cash) (v := atStart) (u := atStart)
+      stateByKey rfl false 0).mpr ok)
+
+#guard render ref != render straight
+#guard render cash != render punctuated
+#guard parse (render ref) == some ref && parse (render cash) == some cash
+#guard (readings ref)[2]? == some asRule && (readings straight)[2]? == some asRule
+#guard (readings cash)[10]? == some atStart && (readings punctuated)[10]? == some atStart
+#guard normalize (projections ref) == some straight
+#guard normalize (projections punctuated) == some cash
+
+end IPFSLogic.Tests.TemporalEnd
+
+#print axioms IPFSLogic.Tests.TemporalEnd.endContrast
+#print axioms IPFSLogic.Tests.TemporalEnd.stateContrast
+
+#print axioms IPFSLogic.Tests.TemporalEnd.endRestored
+#print axioms IPFSLogic.Tests.TemporalEnd.stateRestored

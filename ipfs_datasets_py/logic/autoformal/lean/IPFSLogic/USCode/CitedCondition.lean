@@ -498,3 +498,80 @@ theorem stable {qs : List Tree} {p : Period} (h : normalize qs = some p) :
   exact h
 
 end IPFSLogic.USCode.TrailingCondition.Until
+
+namespace IPFSLogic.USCode.TrailingCondition.Until
+open TDFOL
+variable {W : Type} {p q : Period} {v : Reading} {i : Nat}
+
+private theorem pairAt {l r : List Reading}
+    (same : (l.map fun a => project (statement p a)) =
+      (r.map fun b => project (statement q b)))
+    (pos : (l.drop i).head? = some v) :
+    ∃ u, (r.drop i).head? = some u ∧ project (statement p v) = project (statement q u) := by
+  induction l generalizing i r with
+  | nil => cases i <;> cases pos
+  | cons x xs ih =>
+    cases r with
+    | nil => cases same
+    | cons y ys =>
+      obtain ⟨head,tail⟩ := List.cons.inj same
+      cases i with
+      | zero =>
+        have eq : x = v := Option.some.inj pos
+        cases eq
+        exact ⟨y,rfl,head⟩
+      | succ k => exact ih (i := k) (r := ys) tail pos
+
+/-- Recover the reading at its original position. Duplicated formulas
+    have separate positions, even when the interpretation is the same. -/
+theorem normalized_position (ok : normalize (projections p) = some q)
+    (pos : ((readings p).drop i).head? = some v) :
+    ∃ u, ((readings q).drop i).head? = some u ∧ canonical v = canonical u ∧
+      project (statement p v) = project (statement q u) := by
+  obtain ⟨u,whereAt,same⟩ := pairAt (p := p) (q := q) (r := readings q)
+    (found ok).2.symm pos
+  exact ⟨u,whereAt,same_reading same,same⟩
+
+/-- The statement in the original wording and both embeddings of the
+    reconstructed one agree at every history and time, provided the two
+    omitted predicates agree on their arguments. -/
+theorem normalized_meaning (e : Evaluation W)
+    (ok : normalize (projections p) = some q) (pos : ((readings p).drop i).head? = some v)
+    (keys : KeyAgreement e p q v) :
+    ∃ u, ((readings q).drop i).head? = some u ∧ canonical v = canonical u ∧
+      ∀ w n,
+        (meaning e p v w n ↔ holds (model e) empty (statement q u) w n) ∧
+        (meaning e p v w n ↔ DCEC.denotes (extensionForProof (model e)) empty
+          (DCEC.embed (statement q u)) w n) ∧
+        (meaning e p v w n ↔ RelationalFO.holds
+          (RelationalFO.reduct (extensionForProof (model e))) empty
+          (RelationalFO.unit w) (RelationalFO.unit n) (RelationalFO.sentence (statement q u))) := by
+  obtain ⟨u,place,labelEq,same⟩ := normalized_position ok pos
+  refine ⟨u,place,labelEq,?_⟩
+  intro w n
+  have sem := (toSorted e p v w n).symm.trans (projection_truth e same keys w n)
+  have word := sem.trans (toSorted e q u w n)
+  exact ⟨sem,word.trans (embeddedSemantics e q u w n).symm,
+    word.trans (sortedSemantics e q u w n).symm⟩
+
+
+/-- With an independently retained original key, every reconstructed
+    position can be interpreted without hypothesizing that punctuation
+    or determiner changes are already invisible to the model. -/
+theorem reconnected_meaning (e : Evaluation W)
+    (ok : normalize (projections p) = some q)
+    (pos : ((readings p).drop i).head? = some v) :
+    ∃ u, ((readings q).drop i).head? = some u ∧ canonical v = canonical u ∧
+      ∀ w n,
+        (meaning e p v w n ↔ holds (model (reconnect e p q)) empty (statement q u) w n) ∧
+        (meaning e p v w n ↔ DCEC.denotes (extensionForProof (model (reconnect e p q))) empty
+          (DCEC.embed (statement q u)) w n) ∧
+        (meaning e p v w n ↔ RelationalFO.holds
+          (RelationalFO.reduct (extensionForProof (model (reconnect e p q)))) empty
+          (RelationalFO.unit w) (RelationalFO.unit n) (RelationalFO.sentence (statement q u))) := by
+  obtain ⟨u,atPos,h,s⟩ := normalized_meaning (reconnect e p q) ok pos (reconnect_agrees e p q v)
+  refine ⟨u,atPos,h,?_⟩
+  rw [original_meaning] at s
+  exact s
+
+end IPFSLogic.USCode.TrailingCondition.Until

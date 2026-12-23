@@ -438,6 +438,29 @@ consistent archive with exchanged operative entry IDs. The projections keep
 zero proof authority, training and evaluation gold masks. Independent
 statutory review and governing-edition selection remain open.
 
+## Check the meaning of a normalized stopping clause
+
+LIR-07, LIR-12 and LIR-23 now have a test for the distinction between
+equal formulas after projection and equal truth before projection.
+In two small models, moving a comma changes the key of one predicate
+and reverses truth at the same world and time. The fixed logic and
+world are identical in both evaluations of each example.
+
+Use [the interpretation check](guides/uscode_source_coordinates.md#interpret-a-reconstructed-period)
+for a single reading or a whole ordered family. An application can supply
+an explicit proof of agreement on the hidden predicates. If it kept the
+original period separately, it can instead use that occurrence's own
+event and availability interpretations. Both constructions preserve
+the temporal formula, its DCEC embedding and the relational first-order
+translation. Neither resolves an ambiguous legal reading.
+
+The full local Lean 4.34.1 audit reported 6,425 distinct declarations
+with no axiom dependencies. The modal examples passed 395 guards and
+68 axiom checks. Dropping either key correction, treating the universal
+form as unquantified or shifting the reading position broke the proof
+in each case. Earlier drafts with `propext` dependencies or linter
+warnings were excluded.
+
 ## Read back a temporal formula without the original sentence
 
 For LIR-07, LIR-12 and LIR-23, try the [projected formula

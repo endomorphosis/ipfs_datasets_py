@@ -1867,6 +1867,54 @@ in those keys. Equal projections from two wordings do not establish how
 an external model interprets their distinct keys. Keep the source version,
 occurrence and legal review separate.
 
+### Interpret a reconstructed period
+
+The spelling-free inverse [recovered 349 ordered formula families](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/4e443690f158eb9cbf7320d051c5e9e94acf0ba3/releases/20261223-ipfslogic-temporal-formulas-c1198b64).
+It recovered the original wording in 291 cases. A full temporal formula
+indexes a stopping predicate by the original period. The projection
+carries the words describing the event. It discards that index. Rebuilding
+the period with a different comma can therefore change which predicate
+the interpretation evaluates.
+
+For a concrete example, open `Tests/Modal.lean` at `endContrast`.
+One model makes the event occur at instant 1 with a comma and 2 without
+it. The clerk can act at 0 only. Permission lasts through every instant
+before 1 but fails at 1 on the longer interval. The same projection
+supports both results. In `stateContrast`, the end stays fixed and
+only the interpretation of availability changes.
+
+Work in `IPFSLogic.USCode.TrailingCondition.Until`. Given an original
+period `p`, its normalized result `q` and a zero-based index `i`, use
+`normalized_position` to locate the corresponding reading. The position
+matters when two labels give the same conduct formula.
+
+* For a fixed evaluation `e`, prove `KeyAgreement e p q v`. This compares
+  stopping events for each object, history and time. For an availability
+  reading, it also compares availability at those same arguments.
+  `normalized_meaning` then relates the original time-based specification to
+  the normalized TDFOL statement, its DCEC image and its first-order
+  history-and-time interpretation.
+* If the original period is independently retained, use
+  `reconnected_meaning` for the family or `reconnected_projection` for
+  one matching formula. They interpret the output in
+  `reconnect e p q`, which redirects the two lookups at `q` to `p`.
+  `reconnect_outside` leaves other periods alone. Keep this evaluation
+  local to the occurrence. Two originals can normalize to the same period.
+
+To inspect the countermodels and both repairs from the Lean project,
+run the following commands after building the library.
+
+```bash
+lake env lean Tests/Modal.lean
+lake env lean Tests/Axioms.lean
+```
+
+The second command checks the library declarations, including
+`projection_truth` and `reconnected_meaning`. A projection alone supplies
+neither an independently verified source key nor a legal interpretation.
+If the source period has been lost and agreement is unknown, keep the
+meaning comparison unresolved.
+
 ## Read a condition after a modal
 
 Consider “Each worker may file only if service ends.” The worker, act of filing, and end of service play different roles. A permission can require prior satisfaction of a condition. The end of service alone does not grant permission. In this example the available readings constrain permission at the point of evaluation or require the implication from filing to the condition in every ideal history. Neither asserts that filing happened.

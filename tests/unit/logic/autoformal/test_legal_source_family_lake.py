@@ -4498,6 +4498,10 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
     ("USCode/ConditionRecovery", "| .reaches q | .available q => decide (q = p)", "| .reaches _ | .available _ => true"),
     ("USCode/CitedCondition", "filter (reconstruct q n) (fun p => projections p = qs)", "filter (reconstruct q n) (fun p => (projections p).length = qs.length)"),
     ("USCode/CitedCondition", "  parse (wording r m)", "  parse (wording r {m with negative := false})"),
+    ("USCode/ConditionRecovery", "  reaches := fun t => e.reaches (if t = q then p else t)", "  reaches := fun t => e.reaches t"),
+    ("USCode/ConditionRecovery", "  available := fun t => e.available (if t = q then p else t)", "  available := fun t => e.available t"),
+    ("USCode/ConditionRecovery", "  | .binary .implies _ (.every _) => true", "  | .binary .implies _ (.every _) => false"),
+    ("USCode/CitedCondition", "    ∃ u, ((readings q).drop i).head? = some u ∧ canonical v = canonical u ∧\n      project (statement p v) = project (statement q u) := by", "    ∃ u, ((readings q).drop (i+1)).head? = some u ∧ canonical v = canonical u ∧\n      project (statement p v) = project (statement q u) := by"),
     ("USCode/ConditionIndex", "    match check s t with", "    match parse s with"),
     ("USCode/ConditionIndex", "m.reaches b a z r", "m.reaches b a u r"),
     ("USCode/ConditionIndex", "Fires (e.condition c actor) v n c.cue ∧ events.history.happens events.action v n", "Fires (e.condition c actor) world n c.cue ∧ events.history.happens events.action v n"),
@@ -5588,6 +5592,37 @@ def test_until_formula_inverse_recovers_the_ordered_readings_and_checks_keys_las
     assert "alternatives stop halt == [sustained,absent]" in examples
     assert "alternatives deny halt == [sustained]" in examples
     assert "compareStatement (statement alteredCash state) (spelling cash)).isNone" in examples
+
+
+def test_temporal_meaning_after_recovering_words_depends_on_both_period_keys():
+    files = gate.lean_logic_sources()
+    queries = files["Tests/Axioms.lean"].splitlines()
+    tag = "IPFSLogic.USCode.TrailingCondition.Until."
+    for name in (
+        "quantified_projection", "same_profile", "KeyAgreement.refl", "run_mono",
+        "runs_congr", "histories_congr", "effect_congr", "content_congr", "projection_truth",
+        "normalized_position", "normalized_meaning", "reconnect_outside",
+        "reconnect_agrees", "original_meaning", "reconnected_projection",
+        "reconnected_meaning", "reconnect",
+    ):
+        assert queries.count("#print axioms " + tag + name) == 1
+    owner = files["IPFSLogic/USCode/ConditionRecovery.lean"]
+    assert "reaches := fun t => e.reaches (if t = q then p else t)" in owner
+    assert "available := fun t => e.available (if t = q then p else t)" in owner
+    inverse = files["IPFSLogic/USCode/CitedCondition.lean"]
+    ordinary, restored = inverse.split("theorem reconnected_meaning", 1)
+    assert "(keys : KeyAgreement e p q v)" in ordinary
+    assert "normalize (projections p) = some q" in restored
+    assert "((readings q).drop i).head? = some u" in restored
+    for logic in ("holds (model ", "DCEC.denotes ", "RelationalFO.holds"):
+        assert logic in ordinary.split("theorem normalized_meaning", 1)[1]
+        assert logic in restored
+    root = Path(gate.__file__).parent / "lean"
+    controls = (root / "Tests/Modal.lean").read_text(encoding="utf-8")
+    for name in ("endContrast", "stateContrast", "endRestored", "stateRestored"):
+        assert controls.count(f"#print axioms IPFSLogic.Tests.TemporalEnd.{name}") == 1
+    assert "normalize (projections ref) == some straight" in controls
+    assert "normalize (projections punctuated) == some cash" in controls
 
 
 def test_duration_reader_does_not_assign_an_interpretation():
