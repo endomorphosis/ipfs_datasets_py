@@ -1,5 +1,22 @@
 # Current handoff
 
+### Verify frozen fitting lineage before decoder comparison builds
+
+The current comparison build checker shares the summary's checks for the
+parent checkpoint, prepared training and tuning manifests, and per-seed
+initial model commitments. It compares each branch and its evaluation
+entry's arm, seed, checkpoint, and optimizer count with the frozen row.
+The checks consume the checker's saved snapshots
+before candidate selection or Lake and preserve historical v1 receipts.
+
+The local checker and summary suites passed 278 tests, including 16 cases
+that reproduced gaps in the previous checker. The current v2 qualification
+uses software fixtures and verifies recorded fitting commitments without
+opening sealed challenge references.
+
+An offline replay of a measured historical v1 comparison also matched all
+3,024 saved challenge rows across 14 model runs against its archived analysis.
+
 ### Verify frozen decoder arms before preparing comparison builds
 
 Current comparison builds replay the same saved producer checks as the

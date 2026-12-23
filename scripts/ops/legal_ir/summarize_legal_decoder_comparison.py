@@ -92,7 +92,7 @@ def read(path):
     return _read_artifact(path)[0]
 
 
-def _frozen_fit_anchor(plan):
+def _frozen_fit_anchor(plan, *, source_checkpoint=_UNPINNED):
     """Capture the versioned producer's shared fitting inputs before targets."""
     options = plan.get("options")
     require(type(options) is dict and set(options) == {"learning_rate", "batch_size", "projection_width"},
@@ -110,8 +110,11 @@ def _frozen_fit_anchor(plan):
             and contract.get("encoder_sha256") == latent_ref["sha256"],
             "comparison latent contract differs from the pinned package")
     ref = plan.get("source_checkpoint")
-    require(type(ref) is dict and type(ref.get("path")) is str, "frozen source checkpoint reference required")
-    source, _ = _read_artifact(Path(ref["path"]), expected_sha256=ref.get("sha256"))
+    require(type(ref) is dict, "frozen source checkpoint reference required")
+    source = source_checkpoint
+    if source is _UNPINNED:
+        require(type(ref.get("path")) is str, "frozen source checkpoint reference required")
+        source, _ = _read_artifact(Path(ref["path"]), expected_sha256=ref.get("sha256"))
     steps = plan.get("source_parent_optimizer_steps")
     progress = source.get("progress") if type(source) is dict else None
     require(type(progress) is dict and type(steps) is int and steps >= 0
@@ -129,14 +132,19 @@ def _frozen_fit_anchor(plan):
 
 
 def _prepared_fitting_inputs(directory, plan):
-    """Replay the exact fitting and evaluation views committed before fitting."""
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
-    from scripts.ops.legal_ir.prepare_legal_decoder_comparison import normalized_source
-
     reference = plan.get("prepared_inputs")
     require(type(reference) is dict, "frozen comparison requires pinned prepared inputs")
     prepared, artifact = _read_artifact(directory / "prepared-inputs.json",
                                         expected_sha256=reference.get("sha256"))
+    manifests, observations = _replay_prepared_fitting_inputs(prepared, plan)
+    return manifests, {"artifact": artifact, **observations}
+
+
+def _replay_prepared_fitting_inputs(prepared, plan):
+    """Replay fitting and evaluation commitments from an authenticated snapshot."""
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import _latent
+    from scripts.ops.legal_ir.prepare_legal_decoder_comparison import normalized_source
+
     counts = plan["counts"]
     splits = {"train", "development", *_EVALUATION_SPLITS.values()}
     require(type(prepared) is dict and set(prepared) == set(counts) == splits
@@ -187,7 +195,7 @@ def _prepared_fitting_inputs(directory, plan):
         split: digest([{k: v for k, v in row.items() if k not in ("latent", "raw_latent")} for row in rows])
         for split, rows in prepared.items()
     }
-    return manifests, {"artifact": artifact, "corpus_panels_sha256": source_panels,
+    return manifests, {"corpus_panels_sha256": source_panels,
                        "evaluation_panels": evaluation_panels, "copied_rows_sha256": copied}
 
 
@@ -237,6 +245,20 @@ def _validate_frozen_hybrid_branch(checkpoint, row, name, requested_steps):
     return config, steps
 
 
+def _observe_frozen_branch_fit(checkpoint, config, row, anchor, initial_by_seed):
+    initial = row.get("initial_model_sha256")
+    require(type(initial) is str and _SHA256.fullmatch(initial) is not None
+            and initial_by_seed.setdefault(row["seed"], initial) == initial,
+            "frozen branches differ in initial model commitments")
+    return _branch_fitting_commitment(checkpoint, config, anchor)
+
+
+def _validate_frozen_run_entry(row, frozen):
+    require(type(row.get("optimizer_steps")) is int and all(
+        row.get(field) == frozen[field] for field in ("arm", "seed", "checkpoint", "optimizer_steps")),
+            "completed evaluation entry differs from frozen checkpoint: " + row["name"])
+
+
 def frozen_run(directory, *, checkpoint_codecs=None, expected_summary_sha256=None):
     """Authenticate completion before any sealed-reference access."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import SCHEMA as HYBRID_CHECKPOINT_SCHEMA
@@ -279,11 +301,7 @@ def frozen_run(directory, *, checkpoint_codecs=None, expected_summary_sha256=Non
         if checkpoint_codecs is not None:
             checkpoint_codecs[name] = checkpoint.get("codec")
         if anchor is not None:
-            initial = row.get("initial_model_sha256")
-            require(type(initial) is str and _SHA256.fullmatch(initial) is not None
-                    and initial_by_seed.setdefault(row["seed"], initial) == initial,
-                    "frozen branches differ in initial model commitments")
-            observed_fit.add(_branch_fitting_commitment(checkpoint, config, anchor))
+            observed_fit.add(_observe_frozen_branch_fit(checkpoint, config, row, anchor, initial_by_seed))
     require(len(observed_steps) == 1, "saved decoder comparison requires equal observed optimizer counts")
     require(schema != PRODUCER_SCHEMA or observed_steps == {requested_steps},
             "frozen branches did not complete the requested optimizer budget")
@@ -295,9 +313,7 @@ def frozen_run(directory, *, checkpoint_codecs=None, expected_summary_sha256=Non
     for row in summary["runs"]:
         name = row["name"]
         if name in by_name:
-            require(type(row.get("optimizer_steps")) is int and all(
-                row.get(field) == by_name[name][field] for field in ("arm", "seed", "checkpoint", "optimizer_steps")),
-                    "completed evaluation entry differs from frozen checkpoint: " + name)
+            _validate_frozen_run_entry(row, by_name[name])
     inputs = {"summary": summary_ref, "plan": plan_ref, "frozen_heads": frozen_ref}
     if prepared_fit is not None:
         inputs["prepared_fitting_inputs"] = prepared_fit

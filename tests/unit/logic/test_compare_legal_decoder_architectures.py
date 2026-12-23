@@ -384,9 +384,25 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         }
     ]
     challenge[0]["source_sha256"] = hashlib.sha256(challenge[0]["source_text"].encode()).hexdigest()
-    prepared_ref = comparison.write(directory / "prepared-inputs.json", {"challenge": challenge})
-
     current = comparison_schema == comparison.SCHEMA
+    prepared = {"challenge": challenge}
+    if current:
+        for split, text in {
+            "train": "The clerk shall publish the schedule.",
+            "development": "The archivist may borrow the register.",
+            "tuning": "The council shall meet on Monday.",
+            "heldout": "The treasurer may deposit receipts.",
+            "regression": "The inspector shall review the notice.",
+            "oov": "Unreviewed wording for transfer only.",
+        }.items():
+            row = {"id": f"fictional-{split}", "source_text": text,
+                   "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+                   "latent": [0.125] * 384, "raw_latent": [0.25] * 384}
+            if split != "oov":
+                row["canonical_ir"] = rule(object=f"{split} record")
+            prepared[split] = [row]
+    prepared_ref = comparison.write(directory / "prepared-inputs.json", prepared)
+
     names = ["existing_source", "existing_latent", *(f"{arm}-7" for arm in comparison.ARMS)]
     codec = legal_formula_codec.fit_codec([
         {"id": name, "source_text": challenge[0]["source_text"], "canonical_ir": rule(object=name)}
@@ -403,6 +419,7 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
     source_path = directory / "source-checkpoint.json"
     source_checkpoint = {"schema": legal_formula_learning.SCHEMA, "codec": codec, "model_state": {"fixture": [0.0]}}
     if current:
+        source_checkpoint.update(config={"hidden_size": 16}, progress={"optimizer_steps": 3})
         source_path.write_bytes(legal_formula_learning._raw(source_checkpoint))
     source_pin = legal_formula_learning.checkpoint_digest(source_checkpoint)
     latent_pin = modal_latent_formula.checkpoint_digest(latent_checkpoint)
@@ -412,6 +429,15 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         "existing_latent": ("latent", latent_pin, {}),
     }
     optimizer_steps = 1
+    latent_contract = {"dimension": 384, "representation_id": "published_legal384_learned_projection/v1",
+                       "encoder_sha256": comparison.sha(package)}
+    if current:
+        options = {"learning_rate": 0.001, "batch_size": 12, "projection_width": 16}
+        training = comparison.training_rows(prepared["train"] + prepared["development"])
+        tuning = comparison.training_rows(prepared["tuning"])
+        fit_manifests = {"training_manifest_sha256": comparison.digest(training),
+                         "tuning_manifest_sha256": comparison.digest(tuning)}
+        initial_model_sha256 = comparison.digest(source_checkpoint["model_state"])
     for i, (arm, (latent_enabled, loss_mode)) in enumerate(comparison.ARMS.items(), start=2):
         name = f"{arm}-7"
         folder = directory / name
@@ -420,8 +446,16 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         checkpoint = {"schema": legal_hybrid_formula.SCHEMA, "codec": codec, "model_state": {"fixture": [float(i)]}}
         if current:
             checkpoint.update(
-                config={"seed": 7, "latent_enabled": latent_enabled, "loss_mode": loss_mode},
+                config={"seed": 7, "latent_enabled": latent_enabled, "loss_mode": loss_mode,
+                        "source_config": source_checkpoint["config"], "residual_scale": 0.25, **options},
                 progress={"optimizer_steps": optimizer_steps},
+                source_parent_checkpoint_sha256=source_pin,
+                source_parent_optimizer_steps=source_checkpoint["progress"]["optimizer_steps"],
+                latent_contract=latent_contract,
+                latent_contract_sha256=comparison.digest(latent_contract),
+                training_count=len(training),
+                tuning_count=len(tuning),
+                **fit_manifests,
             )
             checkpoint_path.write_bytes(legal_hybrid_formula._raw(checkpoint))
         checkpoint_pin = legal_hybrid_formula.checkpoint_digest(checkpoint)
@@ -429,7 +463,7 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
             "path": str(checkpoint_path), "sha256": checkpoint_pin,
         }}
         if current:
-            entry["optimizer_steps"] = optimizer_steps
+            entry.update(optimizer_steps=optimizer_steps, initial_model_sha256=initial_model_sha256)
         frozen.append(entry)
         models[name] = ("hybrid", checkpoint_pin, entry)
 
@@ -438,14 +472,15 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         "schema": comparison_schema,
         "source_checkpoint": {"path": str(source_path), "sha256": source_pin},
         "latent_package": {"path": str(package), "sha256": comparison.sha(package)},
-        "latent_contract": {"dimension": 384, "representation_id": "published_legal384_learned_projection/v1",
-                            "encoder_sha256": comparison.sha(package)},
-        "counts": {"challenge": len(challenge)},
+        "latent_contract": latent_contract,
+        "counts": {split: len(rows) for split, rows in prepared.items()},
         "arms": comparison.ARMS,
         "seeds": [7],
     }
     if current:
-        plan.update(prepared_inputs=prepared_ref, new_steps_per_arm=optimizer_steps)
+        plan.update(prepared_inputs=prepared_ref, new_steps_per_arm=optimizer_steps, options=options,
+                    source_parent_optimizer_steps=source_checkpoint["progress"]["optimizer_steps"],
+                    fit_manifests=fit_manifests, challenge_targets_read_for_fit=False)
     plan_ref = comparison.write(directory / "plan.json", plan)
     runs = []
     schema = {
@@ -857,9 +892,29 @@ def test_comparison_build_accepts_checkpoint_bound_wire(tmp_path, monkeypatch, s
     elif relocate == "source":
         source_checkpoint = source_checkpoint.rename(tmp_path / "restored-source-checkpoint.json")
         args.source_checkpoint = str(source_checkpoint)
-    prepared, builds = record_comparison_preparation(monkeypatch)
+    from collections import Counter
+    from scripts.ops.legal_ir import summarize_legal_decoder_comparison
 
+    prepared, builds = record_comparison_preparation(monkeypatch)
+    reads = Counter()
+    read_snapshot = checker._read_snapshot
+
+    def observe_snapshot(path, **kwargs):
+        reads[Path(path)] += 1
+        return read_snapshot(path, **kwargs)
+
+    def unexpected_reopen(*args, **kwargs):
+        pytest.fail("build preflight must replay its authenticated snapshots")
+
+    monkeypatch.setattr(checker, "_read_snapshot", observe_snapshot)
+    monkeypatch.setattr(summarize_legal_decoder_comparison, "_read_artifact", unexpected_reopen)
     result = checker.run(args)
+
+    assert reads and all(count == 1 for count in reads.values())
+    assert reads[directory / "prepared-inputs.json"] == 1
+    assert reads[package] == 1
+    if schema == comparison.SCHEMA:
+        assert reads[source_checkpoint] == 1
 
     assert not builds and len(prepared) == len(models)
     assert [row["canonical_ir"]["rules"][0]["object"] for row in prepared] == list(models)
@@ -946,10 +1001,23 @@ def test_current_comparison_build_checks_latent_input_state_from_frozen_arm(tmp_
     ("loss_mode", "facet_balanced", "branch configuration differs"),
     ("optimizer_steps", 2, "optimizer"),
     ("requested_budget", 2, "optimizer"),
+    ("source_parent_checkpoint_sha256", "f" * 64, "parent source checkpoint differs"),
+    ("source_parent_optimizer_steps", 4, "parent source checkpoint differs"),
+    ("codec", None, "source codec differs"),
+    ("source_config", {"hidden_size": 24}, "source codec differs"),
+    ("latent_contract", "different-representation", "latent contract differs"),
+    ("batch_size", 8, "branch options differ"),
+    ("training_count", 1, "fitting counts differ"),
+    ("tuning_count", 2, "fitting counts differ"),
+    ("training_manifest_sha256", "f" * 64, "fitting inputs differ from the prepared population"),
+    ("tuning_manifest_sha256", "f" * 64, "fitting inputs differ from the prepared population"),
+    ("residual_scale", 0.5, "frozen branch fitting inputs differ"),
+    ("initial_model_sha256", "f" * 64, "initial model commitments"),
+    ("summary_optimizer_steps", 2, "completed evaluation entry differs from frozen checkpoint"),
 ])
 def test_current_comparison_build_checks_physical_hybrid_checkpoint_before_preparation(
         tmp_path, monkeypatch, field, value, reason):
-    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_hybrid_formula
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec, legal_hybrid_formula
     from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
 
     args, directory, _ = build_comparison_case(tmp_path)
@@ -970,19 +1038,42 @@ def test_current_comparison_build_checks_physical_hybrid_checkpoint_before_prepa
         plan["new_steps_per_arm"] = value
         plan_path.write_text(json.dumps(plan), encoding="utf-8")
         summary["plan_sha256"] = comparison.sha(plan_path)
-    else:
+    elif field == "initial_model_sha256":
+        selected[field] = value
+    elif field == "codec":
+        challenge_row = comparison.read(directory / "prepared-inputs.json")["challenge"][0]
+        checkpoint["codec"] = legal_formula_codec.fit_codec([
+            {"id": challenge_row["id"], "source_text": challenge_row["source_text"],
+             "canonical_ir": rule(object=model)},
+        ])
+    elif field == "latent_contract":
+        checkpoint[field]["representation_id"] = value
+        checkpoint["latent_contract_sha256"] = comparison.digest(checkpoint[field])
+    elif field in checkpoint:
+        checkpoint[field] = value
+    elif field != "summary_optimizer_steps":
         checkpoint["config"][field] = value
     checkpoint_path.write_bytes(legal_hybrid_formula._raw(checkpoint))
     selected["checkpoint"]["sha256"] = comparison.sha(checkpoint_path)
     frozen_path.write_text(json.dumps(frozen), encoding="utf-8")
     summary["frozen_heads"]["sha256"] = comparison.sha(frozen_path)
-    next(row for row in summary["runs"] if row["name"] == model).update(selected)
+    run = next(row for row in summary["runs"] if row["name"] == model)
+    run.update(selected)
+    if field == "summary_optimizer_steps":
+        run["optimizer_steps"] = value
     summary_path.write_text(json.dumps(summary), encoding="utf-8")
 
     path = directory / model / "challenge.json"
     payload = comparison.read(path)
-    for batch in payload["generation"]["reports"]:
+    generation = payload["generation"]
+    for batch in generation["reports"]:
         batch["checkpoint_sha256"] = selected["checkpoint"]["sha256"]
+        if field == "codec":
+            for row in batch["rows"]:
+                row["generated_token_ids"] = legal_formula_codec.encode_target(checkpoint["codec"], row["canonical_ir"])
+    if field == "codec":
+        for row in generation["rows"]:
+            row["generated_token_ids"] = legal_formula_codec.encode_target(checkpoint["codec"], row["canonical_ir"])
     path.write_text(json.dumps(payload), encoding="utf-8")
     args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
     prepared, builds = record_comparison_preparation(monkeypatch)
@@ -991,6 +1082,35 @@ def test_current_comparison_build_checks_physical_hybrid_checkpoint_before_prepa
         checker.run(args)
 
     assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize("split", ("train", "development", "tuning"))
+def test_current_comparison_build_replays_prepared_fit_population_before_preparation(tmp_path, monkeypatch, split):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    prepared_path = directory / "prepared-inputs.json"
+    plan_path = directory / "plan.json"
+    summary_path = directory / "summary.json"
+    prepared = comparison.read(prepared_path)
+    plan = comparison.read(plan_path)
+    summary = comparison.read(summary_path)
+
+    # Rebind the changed prepared file, while retaining the fit manifest used by the checkpoints.
+    prepared[split][0]["latent"][0] = 0.5
+    prepared_path.write_text(json.dumps(prepared), encoding="utf-8")
+    plan["prepared_inputs"].update(sha256=comparison.sha(prepared_path), bytes=prepared_path.stat().st_size)
+    plan_path.write_text(json.dumps(plan), encoding="utf-8")
+    summary["plan_sha256"] = comparison.sha(plan_path)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    prepared_rows, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match="prepared fitting inputs differ from the plan"):
+        checker.run(args)
+
+    assert prepared_rows == builds == []
     assert not Path(args.output_directory).exists()
 
 

@@ -4,8 +4,8 @@
 Preflight joins the saved generation to the frozen checkpoint and ordered
 challenge inputs before selection. Current comparisons check batch receipts
 and replay saved tokens with the frozen checkpoint codec. Each current
-branch must match its declared optimizer budget and generation identity. Historical v1
-retains its receipt checks.
+branch must match its parent, prepared fitting inputs, optimizer budget,
+and generation identity. Historical v1 retains its receipt checks.
 Selection uses no canonical references or semantic scores. Every challenge
 row is accounted for, and the exact
 ``lake build legal`` gate receives only the supported, unqualified deontic
@@ -85,16 +85,20 @@ def _read_checkpoint(path, expected_sha256, pins, owner, label):
 
 
 def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
-                            prepared_sha256, source_checkpoint_path=None):
+                            prepared, prepared_sha256, source_checkpoint_path=None):
     """Join the completed comparison to its plan and frozen model identities."""
     from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
         legal_formula_codec, legal_formula_learning, legal_hybrid_formula, modal_latent_formula,
     )
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import ARMS, LEGACY_SCHEMA, SCHEMA as comparison_schema
-    from scripts.ops.legal_ir.summarize_legal_decoder_comparison import _validate_frozen_hybrid_branch
+    from scripts.ops.legal_ir.summarize_legal_decoder_comparison import (
+        _frozen_fit_anchor, _observe_frozen_branch_fit, _replay_prepared_fitting_inputs,
+        _validate_frozen_hybrid_branch, _validate_frozen_run_entry,
+    )
 
     schema = summary.get("schema")
+    current = schema == comparison_schema
     require(schema in (LEGACY_SCHEMA, comparison_schema)
             and summary.get("new_challenge_target_access_after_all_training") is True,
             "completed comparison freeze is required")
@@ -104,7 +108,7 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
         label="comparison plan")
     require(plan.get("schema") == schema, "comparison plan schema differs")
     requested_steps = plan.get("new_steps_per_arm")
-    if schema == comparison_schema:
+    if current:
         require(type(requested_steps) is int and requested_steps > 0,
                 "positive requested optimizer step count required")
         prepared_ref = plan.get("prepared_inputs")
@@ -146,26 +150,36 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
         "existing_latent": ("latent", formula_sha256, None),
     }
     codecs = {}
-    if schema == comparison_schema:
+    if current:
         source_path = source_checkpoint_path or source_ref.get("path")
         require(type(source_path) is str and bool(source_path), "source checkpoint path required")
         source_checkpoint = _read_checkpoint(
             Path(source_path).resolve(), source_sha256, pins, legal_formula_learning, "source checkpoint")
         codecs["existing_source"] = source_checkpoint.get("codec")
         codecs["existing_latent"] = formula.get("codec")
-    for row in frozen:
-        name = f"{row['arm']}-{row['seed']}"
+        fit_anchor = _frozen_fit_anchor(plan, source_checkpoint=source_checkpoint)
+        del source_checkpoint
+        fit_anchor["manifests"], _ = _replay_prepared_fitting_inputs(prepared, plan)
+    frozen_by_name = {f"{row['arm']}-{row['seed']}": row for row in frozen}
+    observed_fit, initial_by_seed = set(), {}
+    for name, row in frozen_by_name.items():
         checkpoint_sha256 = _digest_pin(row["checkpoint"].get("sha256"), "hybrid checkpoint")
         latent_enabled = None
-        if schema == comparison_schema:
+        if current:
             checkpoint = _read_checkpoint(
                 directory / name / "checkpoint.json", checkpoint_sha256, pins, legal_hybrid_formula,
                 "hybrid checkpoint")
             config, steps = _validate_frozen_hybrid_branch(checkpoint, row, name, requested_steps)
             require(steps == requested_steps, "frozen branch did not complete the requested optimizer budget: " + name)
+            observed_fit.add(_observe_frozen_branch_fit(checkpoint, config, row, fit_anchor, initial_by_seed))
             latent_enabled = config["latent_enabled"]
             codecs[name] = checkpoint.get("codec")
         checkpoints[name] = ("hybrid", checkpoint_sha256, latent_enabled)
+    if current:
+        require(len(observed_fit) == 1, "frozen branch fitting inputs differ")
+        for item in summary["runs"]:
+            if item["name"] in frozen_by_name:
+                _validate_frozen_run_entry(item, frozen_by_name[item["name"]])
     for codec in codecs.values():
         legal_formula_codec.validate_codec(codec)
     return checkpoints, codecs, plan, package_path
@@ -303,7 +317,8 @@ def run(args):
     panel_pins = evaluation_panel_pins(summary, required=expected_summary_sha256 is not None)
     pins = {summary_path: summary_sha256, prepared_path: prepared_sha256, Path(__file__).resolve(): sha(__file__)}
     checkpoints, codecs, plan, package_path = _comparison_checkpoints(
-        run_directory, summary, getattr(args, "latent_package", None), pins, prepared_sha256=prepared_sha256,
+        run_directory, summary, getattr(args, "latent_package", None), pins,
+        prepared=prepared, prepared_sha256=prepared_sha256,
         source_checkpoint_path=getattr(args, "source_checkpoint", None))
     current_receipt = plan["schema"] == comparison_schema
     source_rows = prepared["challenge"]
