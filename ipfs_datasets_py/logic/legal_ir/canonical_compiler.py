@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects-counted-actor-populations/v63"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects-counted-actor-populations/v64"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -1437,6 +1437,19 @@ def _project_legal_norms(
             for item in temporal
             if _clean_text(" ".join(_flatten_strings(item)))
         ]
+        if any(
+            not atom and isinstance(item, Mapping) and item.get("temporal_kind") in (
+                *_NAMED_CALENDAR_KINDS, "by_numeric_date", "unsupported_named_date", "unsupported_numeric_date",
+            )
+            for item, atom in temporal_matches
+        ):
+            unsupported.append(_UnsupportedProjection(
+                code="typed_deontic.unmapped_temporal",
+                message="The complete calendar qualifier must map before the affected rule can be emitted.",
+                norm=norm,
+                norm_index=norm_index,
+            ))
+            continue
         if any(isinstance(item, Mapping) and item.get("temporal_kind") == "explicit_recurrence"
                and not (atom and source_object and object_atom) for item, atom in temporal_matches):
             # With no distinct object, "record every month" can take every

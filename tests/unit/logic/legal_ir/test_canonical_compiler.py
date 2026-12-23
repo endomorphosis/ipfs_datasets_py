@@ -5731,7 +5731,160 @@ def test_excepting_scope_retains_literal_titles_and_adjectival_actor(actor, obje
     assert replay.canonical_ir == ir
 
 
-@pytest.mark.parametrize("instrument", ["mail", "e-mail", "fax", "hand", "noon"])
+@pytest.mark.parametrize(("deadline", "atom"), [
+    ("by January 15 2027", "by_january_15_2027"),
+    ("on or before January 15, 2027", "on_or_before_january_15_2027"),
+    ("by Jan. 15 2027", "by_january_15_2027"),
+])
+@pytest.mark.parametrize("position", ["fronted", "postposed", "postposed-without-comma"])
+@pytest.mark.parametrize("line_break", ["\n", "\r\n"], ids=("lf", "crlf"))
+def test_wrapped_named_calendar_deadline_retains_the_rule_and_exact_source(
+    deadline, atom, position, line_break,
+):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CALENDAR_DATE_DECOMPILER_CONFIG
+    from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import SourceWithheldCanonicalDecompiler
+
+    clause = "the clerk must file notice"
+    if position == "fronted":
+        wrapped = f"{deadline.capitalize()},{line_break}  {clause}."
+        inline = f"{deadline.capitalize()}, {clause}."
+    else:
+        punctuation = "," if position == "postposed" else ""
+        wrapped = f"{clause.capitalize()}{punctuation}{line_break}  {deadline}."
+        inline = f"{clause.capitalize()}{punctuation} {deadline}."
+    neighbor = "The agency may retain copy."
+    source = f"{wrapped}{line_break}{neighbor}"
+    rule = CanonicalRule("O", "clerk", "file", "notice", temporal=(atom,))
+    other = CanonicalRule("P", "agency", "retain", "copy")
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency"), actions=("file", "retain"),
+        objects=("notice", "copy"), qualifiers=(atom,),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    inline_result = compiler.compile(_request(inline, vocabulary=vocabulary))
+    assert inline_result.status is OperationStatus.SUCCESS
+    assert inline_result.canonical_ir == CanonicalRoundTripIR((rule,))
+
+    parsed, independent = extract_normative_elements(source)
+    start, end = parsed["source_span"]
+    assert source[start:end].rstrip(".") == wrapped.rstrip(".")
+    start, end = independent["source_span"]
+    assert source[start:end].rstrip(".") == neighbor.rstrip(".")
+    assert len(parsed["temporal_constraint_details"]) == 1
+
+    request = _request(source, vocabulary=vocabulary)
+    compiled = compiler.compile(request)
+    assert compiled.status is OperationStatus.SUCCESS
+    assert compiled.canonical_ir == CanonicalRoundTripIR((rule, other))
+    assert compiled.unsupported_semantics == ()
+    assert {source[item.start:item.end].rstrip(".") for item in compiled.source_map
+            if item.rule_cid == rule.rule_cid} == {wrapped.rstrip(".")}
+    assert all(item.source_cid == request.source_cid for item in compiled.source_map)
+
+    inverse = DecompilerRequest(
+        compiled.canonical_ir, "wrapped-calendar-roundtrip", config=CALENDAR_DATE_DECOMPILER_CONFIG,
+    )
+    decompiled = SourceWithheldCanonicalDecompiler(profile=inverse.profile).decompile(inverse)
+    assert decompiled.status is OperationStatus.SUCCESS
+    returned = compiler.compile(_request(decompiled.text, vocabulary=vocabulary))
+    assert returned.status is OperationStatus.SUCCESS
+    assert returned.canonical_ir == compiled.canonical_ir
+
+
+@pytest.mark.parametrize("join", [" ", "\n", "\r\n"], ids=("inline", "lf", "crlf"))
+@pytest.mark.parametrize(("date", "offered"), [
+    ("February 30 2027", "by_february_30_2027"),
+    ("January 15 2027", "by_january_15_2028"),
+    ("02/30/2027", "by_02/30/2027"),
+], ids=("impossible-name", "different-year", "impossible-numeric"))
+def test_unmapped_calendar_deadline_cannot_become_an_unconditional_rule(join, date, offered):
+    invalid = f"The clerk must file notice,{join}by {date}."
+    independent = "The agency may retain copy."
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency"), actions=("file", "retain"),
+        objects=("notice", "copy"), qualifiers=(offered,),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(invalid, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+    assert {issue.code for issue in strict.unsupported_semantics} == {"typed_deontic.unmapped_temporal"}
+    source = f"{invalid}{join}{independent}"
+    partial = compiler.compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir == CanonicalRoundTripIR((CanonicalRule("P", "agency", "retain", "copy"),))
+    assert {source[entry.start:entry.end].rstrip(".") for entry in partial.source_map} == {
+        independent.rstrip("."),
+    }
+
+
+@pytest.mark.parametrize("join", ["\n", "\r\n"], ids=("lf", "crlf"))
+@pytest.mark.parametrize(("layout", "temporal"), [
+    ("On or after January 1, 2027,{join}the clerk must file notice,{join}by January 15 2027.",
+     ("by_january_15_2027", "on_or_after_january_1_2027")),
+    ("The clerk must file notice by January 15,{join}2027.", ("by_january_15_2027",)),
+    ("By January 15,{join}2027,{join}the clerk must file notice.", ("by_january_15_2027",)),
+], ids=("two-deadlines", "trailing-year-wrap", "fronted-year-wrap"))
+def test_multiline_calendar_keeps_the_full_date_and_all_typed_boundaries(join, layout, temporal):
+    wrapped = layout.format(join=join)
+    neighbor = "The agency may retain copy."
+    source = f"{wrapped}{join}{neighbor}"
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency"), actions=("file", "retain"), objects=("notice", "copy"),
+        qualifiers=(*temporal, "by_january_15"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    reference = compiler.compile(_request(layout.format(join=" "), vocabulary=vocabulary))
+    exact = CanonicalRule("O", "clerk", "file", "notice", temporal=temporal)
+    assert reference.status is OperationStatus.SUCCESS
+    assert reference.canonical_ir == CanonicalRoundTripIR((exact,))
+
+    result = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.SUCCESS and result.unsupported_semantics == ()
+    assert result.canonical_ir == CanonicalRoundTripIR((exact, CanonicalRule("P", "agency", "retain", "copy")))
+    assert {source[row.start:row.end].rstrip(".") for row in result.source_map
+            if row.rule_cid == exact.rule_cid} == {wrapped.rstrip(".")}
+
+
+def test_wrapped_calendar_join_does_not_cross_independent_or_numbered_source():
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import segment_legal_text
+
+    first = "The clerk must file notice."
+    second = "By January 15 2027, the agency may retain copy."
+    rows = segment_legal_text(f"{first}\n{second}")
+    assert [row["text"] for row in rows] == [first.rstrip("."), second.rstrip(".")]
+
+    source = "By January 15 2027,\n(b) The agency may retain copy."
+    rows = segment_legal_text(source)
+    assert len(rows) == 2
+    assert rows[0]["text"] == "By January 15 2027,"
+    assert rows[1]["hierarchy_path"] == ["paragraph:b"]
+
+
+def test_calendar_line_join_retains_chapter_captions_and_independent_rules():
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements, segment_legal_text
+
+    source = (
+        "Chapter 1 The clerk must file notice\n"
+        "By January 15 2027. The agency may retain copy.\n"
+        "The recorder shall preserve minutes."
+    )
+    rows = segment_legal_text(source)
+    assert [row["hierarchy_path"] for row in rows] == [["chapter:1"]] * 3
+    assert [source[slice(*row["span"])] for row in rows] == [
+        "By January 15 2027", "The agency may retain copy", "The recorder shall preserve minutes",
+    ]
+    assert [item["subject"] for item in extract_normative_elements(source)] == [["agency"], ["recorder"]]
+
+
+_PASSIVE_NOMINAL_DEADLINES = (
+    "the applicable deadline", "the filing deadline", "the prescribed deadline",
+    "the specified deadline", "the statutory deadline",
+)
+
+
+@pytest.mark.parametrize("instrument", ["mail", "e-mail", "fax", "hand", "noon", "the deadline",
+                                        *_PASSIVE_NOMINAL_DEADLINES])
 def test_passive_method_or_deadline_cannot_be_the_actor_of_a_flat_rule(instrument):
     target = f"The notice shall be filed by {instrument}."
     neighbor = "The clerk must retain record."
@@ -5759,7 +5912,7 @@ def test_passive_method_or_deadline_cannot_be_the_actor_of_a_flat_rule(instrumen
 
 @pytest.mark.parametrize("instrument", [
     "certified mail", "electronic transmission", "personal delivery",
-    "noon", "the deadline", "the end of the month", "5 p.m.",
+    "noon", "the deadline", "the end of the month", "5 p.m.", *_PASSIVE_NOMINAL_DEADLINES,
 ])
 def test_passive_non_actor_filing_qualifiers_withhold_live_and_hydrated_proof(instrument):
     from dataclasses import replace
@@ -5791,8 +5944,11 @@ def test_passive_non_actor_filing_qualifiers_withhold_live_and_hydrated_proof(in
     ("The notice shall be filed by the clerk.", "clerk"),
     ("The notice shall be filed by the Mail Division.", "Mail Division"),
     ("The notice shall be filed by the Deadline Office.", "Deadline Office"),
+    ("The notice shall be filed by the Applicable Deadline Office.", "Applicable Deadline Office"),
+    ("The notice shall be filed by the Filing Deadline and Review Office.", "Filing Deadline and Review Office"),
     ("The clerk shall file the notice by mail.", "clerk"),
     ('The clerk shall file a note titled "Be Filed by Mail".', "clerk"),
+    ('The clerk shall file a note titled "Be Filed by the Applicable Deadline".', "clerk"),
 ])
 def test_passive_filing_guard_preserves_explicit_actor_and_opaque_titles(source, actor):
     from ipfs_datasets_py.logic.deontic.ir import LegalNormIR

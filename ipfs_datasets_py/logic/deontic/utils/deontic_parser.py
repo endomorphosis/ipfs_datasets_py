@@ -10,7 +10,7 @@ import hashlib
 from datetime import date
 import json
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence
 
 from ipfs_datasets_py.logic.deontic.ir import (
     ACTION_UPPER_BOUND_TIME_PATTERN,
@@ -188,13 +188,22 @@ _EXPLICIT_RECURRENCE = (
 _RECURRENCE_END = (
     r"(?=\s*(?:[.;!?]|$)|,?\s+(?:if|when|where|provided\s+that|unless|except|without|subject\s+to)\b)"
 )
+_CALENDAR_QUALIFIER = (
+    rf"(?:(?:(?:on\s+or\s+)?(?:before|after)|on|by)\s+{_NAMED_CALENDAR_DATE}"
+    r"|by\s+(?:\d{1,2}/\d{1,2}/|\d{1,2}-\d{1,2}-)\d{2,4}\w*)"
+)
+_ACTION_QUALIFIER_END = (
+    r"(?=\s*(?:[.;]|$)|,?\s+(?:if|when|where|provided\s+that|unless|except|without|subject\s+to)\b)"
+)
+_CALENDAR_QUALIFIER_RE = re.compile(_CALENDAR_QUALIFIER, re.IGNORECASE)
+_TERMINAL_CALENDAR_QUALIFIER_RE = re.compile(_CALENDAR_QUALIFIER + _ACTION_QUALIFIER_END, re.IGNORECASE)
+_CALENDAR_BEFORE_YEAR_BREAK_RE = re.compile(rf"\b{_CALENDAR_QUALIFIER},\Z", re.IGNORECASE)
+_CALENDAR_YEAR_CONTINUATION_RE = re.compile(r"\d{4,}\w*(?=\s*(?:[,.;!?]|\Z))")
 _ACTION_TEMPORAL_CUT = (
     # Cut only a complete calendar or hearing phrase. A medial date
     # (e.g. "file by June 1 and retain a copy") must not hide later words.
-    rf"(?:(?:(?:on\s+or\s+)?(?:before|after)|on|by)\s+{_NAMED_CALENDAR_DATE}"
-    r"|by\s+(?:\d{1,2}/\d{1,2}/|\d{1,2}-\d{1,2}-)\d{2,4}\w*"
-    r"|after\s+(?:public\s+)?notice\s+and\s+hearing)"
-    r"(?=\s*(?:[.;]|$)|,?\s+(?:if|when|where|provided\s+that|unless|except|without|subject\s+to)\b)"
+    rf"(?:{_CALENDAR_QUALIFIER}|after\s+(?:public\s+)?notice\s+and\s+hearing)"
+    rf"{_ACTION_QUALIFIER_END}"
     r"|after\s+consultation"
     rf"|{_EXPLICIT_RECURRENCE}{_RECURRENCE_END}"
     rf"|within\s+(?:{_DIGIT_DURATION}|every\s+subsequent\s+term\s+of\s+{_SPELLED_DURATION}|{_SPELLED_DURATION})"
@@ -1537,6 +1546,72 @@ def _split_legal_sentences(text: str) -> List[str]:
     return [sentence for sentence, _, _ in _legal_sentence_spans(text)]
 
 
+def _calendar_line_attachment(previous: str, following: str) -> Literal["year", "fronted", "postposed", ""]:
+    """Recognize existing calendar syntax across a physical line break."""
+    left, right = previous.strip(), following.strip()
+    if not left or not right or left.endswith((".", ";", "!", "?", ":")):
+        return ""
+    year = _CALENDAR_YEAR_CONTINUATION_RE.match(right)
+    terminal = _TERMINAL_CALENDAR_QUALIFIER_RE.match(right)
+    if not (year or terminal or left.endswith(",")):
+        return ""
+    header = _SECTION_HEADER_RE.match(left)
+    if _HIERARCHY_HEADER_RE.match(left) or (header is not None and _looks_like_section_header(left, header)):
+        return ""
+    if year:
+        date_head = _CALENDAR_BEFORE_YEAR_BREAK_RE.search(left)
+        next_header = _SECTION_HEADER_RE.match(right)
+        # A comma after the year can close the date, even though a standalone
+        # number and punctuation can look like a section without context.
+        heading = (next_header is not None and any(char.isalpha() for char in next_header[2])
+                   and _looks_like_section_header(right, next_header))
+        if (date_head is not None and date_head["calendar_month"] is not None
+                and date_head["calendar_year"] is None and not heading
+                and date_head.start() in _duty_top_level_offsets(left)):
+            return "year"
+    if left.endswith(",") and _CALENDAR_QUALIFIER_RE.fullmatch(left[:-1].rstrip()):
+        modal = _EXPLICIT_MODAL_HEAD_RE.match(right)
+        if modal is not None and right[modal.end():].strip():
+            return "fronted"
+    if terminal is None:
+        return ""
+    # A trailing qualifier belongs to the final operative clause, if any.
+    # Leave a complete sentence, a heading and quoted text on their own lines.
+    sentences = _legal_sentence_spans(left)
+    if not sentences:
+        return ""
+    _, start, end = sentences[-1]
+    tail = left[start:end]
+    top_level = _duty_top_level_offsets(tail)
+    if any(modal.start("modal") in top_level for modal in _OPERATIVE_MODAL_RE.finditer(tail)):
+        return "postposed"
+    return ""
+
+
+def _legal_source_lines(source: str) -> Iterator[str]:
+    """Join selected calendar continuations, retaining their source bytes."""
+    pieces: list[str] = []
+    previous = ""
+    for line in source.splitlines(keepends=True):
+        attachment = _calendar_line_attachment(previous, line)
+        if attachment:
+            pieces.append(line)
+            if attachment == "postposed":
+                yield "".join(pieces)
+                pieces = []
+                previous = ""
+            else:
+                # Retain just the field pair or the new norm as lookbehind.
+                previous = pieces[-2] + line if attachment == "year" else line
+        else:
+            if pieces:
+                yield "".join(pieces)
+            pieces = [line]
+            previous = line
+    if pieces:
+        yield "".join(pieces)
+
+
 def segment_legal_text(text: str) -> List[Dict[str, Any]]:
     """Split legal text into statute-aware segments with hierarchy metadata."""
     source = str(text or "")
@@ -1549,10 +1624,10 @@ def segment_legal_text(text: str) -> List[Dict[str, Any]]:
     hierarchy_details: List[Dict[str, Any]] = []
     cursor = 0
 
-    for raw_with_end in source.splitlines(keepends=True) or [source]:
+    for raw_with_end in _legal_source_lines(source):
         line_start = cursor
         cursor += len(raw_with_end)
-        raw_line = raw_with_end.splitlines()[0] if raw_with_end else ""
+        raw_line = raw_with_end.rstrip("\r\n")
         line = raw_line.strip()
         if not line:
             continue

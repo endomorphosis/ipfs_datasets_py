@@ -175,6 +175,9 @@ _PASSIVE_NON_ACTOR_BY = re.compile(
     r"(?:(?:(?:certified|registered|first[- ]class|postal)\s+)?mail|e-?mail|fax|facsimile"
     r"|hand(?:\s+delivery)?|personal\s+delivery|(?:electronic|facsimile)\s+transmission"
     r"|(?:the\s+)?(?:deadline|close\s+of\s+business|end\s+of\s+the\s+(?:day|week|month|quarter|year))"
+    # Require a closed temporal phrase so names such as Filing Deadline and Review Office survive.
+    r"|(?:the\s+)?(?:applicable|filing|prescribed|specified|statutory)\s+deadline"
+    r"(?=\s*(?:[.,;:!?]|$)|\s+(?:if|when|unless|before|after|within)\b)"
     r"|noon|midnight|(?:[01]?[0-9]|2[0-3])(?::[0-5][0-9])?(?:\s*[ap](?:\.?m\.?)?)?)"
     r"(?=\s*(?:[.,;:!?]|$)|\s+(?:and|or|if|when|unless|before|after|within|as|on|to)\b)",
     re.IGNORECASE,

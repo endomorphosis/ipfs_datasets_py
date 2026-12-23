@@ -1,5 +1,13 @@
 # Current handoff
 
+## Keep named calendar deadlines attached to their original duty
+
+The deontic parser now attaches a complete named calendar boundary across a physical line break, including a year that follows its day on the next line. Known fronted and trailing boundaries can both survive on the same rule. Segmentation keeps chapter captions and separate paragraphs intact, and source maps still select the original physical text. The named-calendar inverse profile returns the same typed calendar rule.
+
+Projection v64 withholds the affected rule when an observed calendar qualifier is impossible or lacks an exact vocabulary binding. Explicit partial mode keeps independent rules. A finite set of nominal deadline phrases, including the applicable deadline, cannot be assigned as the actor of a passive duty or promoted from a hydrated record. Named institutional actors such as Deadline Office retain their previous treatment. On published 1fbe8612, the same 67 focused tests improved from 24 to 67 passing. All 2,953 selected local regression tests passed. Three reproduced baseline failures and one subprocess-dependent case were outside the local selection.
+
+Separately, the unchanged retained V5 TRAIN software adapter requalified six archived physical occurrences against all 225 current role pins on 1fbe8612. The source and target token records matched the prior run in order. The TRAIN mask and retained evaluation mask both remained zero. This fictional fixture grants no new proof, training or statutory admission.
+
 ### Reviewed retrieval refusals and proof-feedback support
 
 - Reviewed retrieval validates the exact protected query and opaque reference exclusions before reporting an unavailable index or an incompatible representation profile. Each refusal identifies the checked query and replays current admission evidence before return, with projection marked as unexecuted.
