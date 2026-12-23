@@ -1,5 +1,31 @@
 # Current handoff
 
+## Compare two ranked TRAIN contexts on the same held-out cases
+
+The saved evaluator can now compare two ranking modes with the same
+retrieval index and checkpoint, full reviewed split, decoder checkpoint,
+tokenizer, transport, and generation budget. Each arm has an independently
+selected ranking receipt. It checks shared endpoint and example identities
+before rescoring, and records when a mode actually changes the ordered
+examples or the context seen by the decoder. Cases also report ranked
+endpoint counts, primary-example counts, token use, and paired outcomes.
+
+The 13 local controls include reordered retrieval, identical supplied
+context under distinct modes, and a saved CUDA-profile fixture. All 33
+selected saved-retention controls passed. Five additional tests require
+loading local model classes and stopped under the tokenizer-only test
+guard. Matched real decoder comparisons still require the approved host
+binding and eligible held-out artifacts.
+
+## Refuse unsupported passive filing methods during source-withheld reconstruction
+
+Both current source-withheld profiles now abstain when a passive filing
+clause includes a method that the flat compiler cannot represent as a
+responsible actor. Active filing clauses and quoted titles still render.
+Six reproduced errors now pass, along with 2,728 other selected local
+compiler and renderer cases. Two reproduced baseline failures and one
+subprocess case are preserved in the qualification record.
+
 ### Prepare a grouped decoder regression from retained observations
 
 Use the existing comparison preparer with `--retained-corpus` and

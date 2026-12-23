@@ -8296,7 +8296,7 @@ def reviewed_aggregate_rich_retention_artifacts():
 
 
 def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_only=False,
-                                         include_compact=False, **context_options):
+                                         include_compact=False, pair_ranked=False, **context_options):
     from pathlib import Path
 
     from tests.unit.optimizers.logic_theorem_optimizer import test_autoencoder_training_worker as models
@@ -8332,6 +8332,19 @@ def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_on
 
     options = {**fixture.kwargs, "backend_identity": identity, **context_options}
     before = observed(options)
+
+    def observe_reordered(selected):
+        reordered = dict(fixture.context, retrieval_rows=[
+            dict(row, retrieved_refs=list(reversed(row["retrieved_refs"])))
+            for row in fixture.context["retrieval_rows"]
+        ])
+        commitment = models._aggregate_v4_context_commitment_fixture(reordered, options["context_profile"])
+        return observed(dict(selected, current_context_inputs_provider=lambda: reordered,
+                             expected_context_inputs_sha256=_producer_digest(commitment)))
+
+    if pair_ranked:
+        return SimpleNamespace(pair=(before, observe_reordered(options)),
+                               split_manifest=options["split_manifest"])
     if pair_source_only:
         from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
             legal_ir_eval_splits as splits, legal_span_consumer_binding as consumer,
@@ -8369,14 +8382,7 @@ def _observed_shared_rich_retention_pair(directory, tokenizer, *, pair_source_on
         def observe_reordered_compact():
             from ipfs_datasets_py.logic.autoformal.training_cycle_inputs import REVIEWED_SOURCE_EXEMPLAR_PROJECTION
 
-            reordered = dict(fixture.context, retrieval_rows=[
-                dict(row, retrieved_refs=list(reversed(row["retrieved_refs"])))
-                for row in fixture.context["retrieval_rows"]
-            ])
-            commitment = models._aggregate_v4_context_commitment_fixture(reordered, options["context_profile"])
-            return observed(dict(options, context_projection=REVIEWED_SOURCE_EXEMPLAR_PROJECTION,
-                current_context_inputs_provider=lambda: reordered,
-                expected_context_inputs_sha256=_producer_digest(commitment)))
+            return observe_reordered(dict(options, context_projection=REVIEWED_SOURCE_EXEMPLAR_PROJECTION))
 
         return SimpleNamespace(
             pair=(observed(source_options), before), source_only_split_manifest=source_manifest,
@@ -8429,6 +8435,143 @@ def current_rich_retention_tokenizer():
     )
     return models.worker.ReviewedPretrainedTokenizer(
         frontend, bos_token_id=257, eos_token_id=0, vocab_size=53549)
+
+
+@pytest.fixture(scope="module")
+def observed_ranked_context_pair(tmp_path_factory, current_rich_retention_tokenizer):
+    return _observed_shared_rich_retention_pair(
+        tmp_path_factory.mktemp("matched-ranked-context"), current_rich_retention_tokenizer, pair_ranked=True)
+
+
+def _bind_fixture_rank(artifact, mode, *, index="b" * 64, checkpoint="a" * 64, extra_endpoint=False,
+                       swap_endpoints=False, result_digest=None):
+    payload = _producer_payload(artifact)
+    settings = payload["configuration"]
+    rows = []
+    for argument in payload["producer_arguments"]:
+        primary = [record["content"] for record in argument["context"]["retrieved"]
+                   if record["content"]["selection_role"] == "retrieved_example"]
+        endpoints = [{"endpoint_id": "fixture:endpoint:" + row["id"],
+                      "id": row["id"], "admission_id": row["admission_id"],
+                      "score": 1 / (position + 1), "weight": 1 / len(primary)}
+                     for position, row in enumerate(primary)]
+        if extra_endpoint:
+            endpoints.append(dict(endpoints[0], endpoint_id=endpoints[0]["endpoint_id"] + ":alias", weight=0))
+        if swap_endpoints and not rows:
+            first, second = endpoints
+            first["endpoint_id"], second["endpoint_id"] = second["endpoint_id"], first["endpoint_id"]
+        rows.append({"id": argument["id"], "source_sha256": _producer_text_digest(argument["source_text"]),
+                     "ranked_endpoints": endpoints})
+    ranking = dict(schema="reviewed-aggregate-ranking-observation/v1", mode=mode, checkpoint_sha256=checkpoint,
+                   current_index_handoff_sha256=index,
+                   retrieval_result_sha256=result_digest or _producer_digest({"mode": mode, "rows": rows}),
+                   split_manifest_sha256=settings["heldout_evaluation"]["split_manifest_sha256"], rows=rows)
+    pin = _producer_digest(ranking)
+    return _producer_owner._bind_reviewed_aggregate_ranking_observation(
+        artifact, observation=ranking, expected_sha256=pin), pin
+
+
+def _compare_ranked_fixture(before, after, pins, manifest):
+    return _producer_owner.compare_reviewed_ranked_context_profiles(
+        before, after, expected_before_sha256=_producer_digest(before.to_dict()),
+        expected_after_sha256=_producer_digest(after.to_dict()),
+        expected_before_ranking_sha256=pins[0], expected_after_ranking_sha256=pins[1],
+        reviewed_context_split_manifest=manifest)
+
+
+@pytest.mark.parametrize("profile", ["reordered", "same-context", "cuda"])
+def test_reviewed_ranked_context_comparison_replays_real_prepared_arms(observed_ranked_context_pair, profile):
+    before, after = observed_ranked_context_pair.pair
+    if profile == "same-context":
+        after = before
+    if profile == "cuda":
+        before, after = _ranked_cuda_data(before), _ranked_cuda_data(after)
+    before, lexical_sha = _bind_fixture_rank(before, "lexical")
+    after, raw_sha = _bind_fixture_rank(after, "raw")
+    report = _compare_ranked_fixture(before, after, (lexical_sha, raw_sha), observed_ranked_context_pair.split_manifest)
+    assert report["schema"] == "reviewed-ranked-context-comparison/v1"
+    assert report["denominator"] == report["paired_exactness_transitions"]["denominator"] == 3
+    assert report["before_outcome_counts"]["abstained"] == report["after_outcome_counts"]["abstained"] == 3
+    assert report["proof_authority"] is report["loaded_checkpoint_identity_verified"] is False
+    baseline, candidate = (report["context_comparison"][arm] for arm in ("before", "after"))
+    assert baseline["ranking_observation"]["mode"] == "lexical"
+    assert candidate["ranking_observation"]["mode"] == "raw"
+    assert baseline["ranking_observation_sha256"] == lexical_sha
+    assert candidate["ranking_observation_sha256"] == raw_sha
+    _assert_saved_context_case_commitments(baseline, before.to_dict())
+    _assert_saved_context_case_commitments(candidate, after.to_dict())
+    changes = report["context_selection_observations"]
+    assert changes["changed_expanded_context_count"] == (0 if profile == "same-context" else 2)
+    assert changes["changed_ordered_primary_selection_count"] == changes["changed_expanded_context_count"]
+    assert all(row["before_ranked_endpoint_count"] == row["after_ranked_endpoint_count"] == 2
+               for row in changes["rows"][:2])
+    assert all(row["before_primary_example_count"] == row["after_primary_example_count"] == 2
+               for row in changes["rows"][:2])
+    assert report["supplied_context_token_observations"]["before"]["total_tokens"] > 0
+    if profile == "cuda":
+        left, right = [report[arm + "_source_generation"] for arm in ("before", "after")]
+        assert left["checkpoint_selection"] == right["checkpoint_selection"]
+        assert left["fixed_commitment"]["cuda_checkpoint_phase"] == "pristine"
+
+
+@pytest.mark.parametrize(("damage", "diagnostic"), [
+    ("ranking-pin", "independently selected ranking"),
+    ("index", "same retrieval checkpoint and index"),
+    ("retrieval-checkpoint", "same retrieval checkpoint and index"),
+    ("different-depth", "same per-query ranked endpoint count"),
+    ("same-mode", "distinct ranking modes"),
+    ("split", "split replay refused"),
+    ("training-admission", "same frozen TRAIN admission and dependencies"),
+    ("endpoint-identity", "one ranked endpoint to different TRAIN identities"),
+    ("result-digest", "distinct result digests for distinct ranking modes"),
+])
+def test_reviewed_ranked_context_comparison_refuses_unmatched_inputs(
+        observed_ranked_context_pair, damage, diagnostic, monkeypatch):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics
+
+    before, after = observed_ranked_context_pair.pair
+    manifest = deepcopy(observed_ranked_context_pair.split_manifest)
+    before, baseline_pin = _bind_fixture_rank(before, "lexical")
+    baseline_result = _producer_payload(before)["configuration"]["rich_training_context"][
+        "ranking_observation"]["retrieval_result_sha256"]
+    after, candidate_pin = _bind_fixture_rank(after, "lexical" if damage == "same-mode" else "raw",
+        index="c" * 64 if damage == "index" else "b" * 64,
+        checkpoint="d" * 64 if damage == "retrieval-checkpoint" else "a" * 64,
+        extra_endpoint=damage == "different-depth", swap_endpoints=damage == "endpoint-identity",
+        result_digest=baseline_result if damage == "result-digest" else None)
+    if damage == "ranking-pin":
+        candidate_pin = baseline_pin
+    elif damage == "split":
+        manifest["metadata"]["foreign_epoch"] = "changed split"
+    elif damage == "training-admission":
+        wire = after.to_dict()
+        saved = wire["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+        saved["configuration"]["rich_training_context"]["training_admission_inputs_sha256"] = "e" * 64
+        after = _reseal_reviewed_retention(after, wire)
+    monkeypatch.setattr(legal_ir_semantic_metrics, "evaluate_complete_norm_payloads",
+                        lambda *_args, **_kwargs: pytest.fail("unmatched ranked inputs reached scoring"))
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=diagnostic):
+        _compare_ranked_fixture(before, after, (baseline_pin, candidate_pin), manifest)
+
+
+def _ranked_cuda_data(artifact, *, changed_length=False):
+    wire, fixed, _, call = _cuda_saved_retention_wire(artifact, "pristine")
+    fixed["cuda_rich_context"] = True
+    if changed_length:
+        row = call["row_phase_observation"]["rows"][0]
+        row["prompt_tokens"] += 1
+        row["prefill_tokens"] += 1
+    return _recommit_profiled_retention(artifact, wire, prefix=_CUDA_SAVED_PRODUCER_PREFIX)
+
+
+def test_reviewed_ranked_context_comparison_refuses_conflicting_cuda_prompt_lengths(
+        observed_ranked_context_pair):
+    before, _ = observed_ranked_context_pair.pair
+    after = _ranked_cuda_data(before, changed_length=True)
+    before, lexical_sha = _bind_fixture_rank(_ranked_cuda_data(before), "lexical")
+    after, raw_sha = _bind_fixture_rank(after, "raw")
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="different prompt lengths"):
+        _compare_ranked_fixture(before, after, (lexical_sha, raw_sha), observed_ranked_context_pair.split_manifest)
 
 
 @pytest.fixture(scope="module")

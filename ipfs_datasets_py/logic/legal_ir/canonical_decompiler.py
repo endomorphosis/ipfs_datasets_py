@@ -313,13 +313,16 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
                 start = end + 1
 
     from .canonical_source_guards import (
+        MODAL_PREDICATE_BLOCKER_MESSAGES,
         NESTED_MODAL_PREDICATE_UNREPRESENTED,
+        UNREPRESENTED_PASSIVE_BY_PHRASE,
         UNREPRESENTED_PERFECT_MODAL_PREDICATE,
         has_deemed_predicate,
         has_unrepresented_actor_participation,
         has_unrepresented_condition_direction,
         has_unrepresented_nested_modal_predicate,
         has_unrepresented_perfect_modal_predicate,
+        passive_by_has_non_actor,
     )
 
     modal_start = len(actor) + 1
@@ -375,7 +378,13 @@ def _require_unambiguous_clause_boundaries(sentence: str, parts: list[tuple[str,
         raise _UnsupportedQualifierSurface(
             "action", "deemed", message="a deeming clause cannot be rendered as an ordinary action",
         )
-    if extract_action_recipient(_opaque_quoted_view(predicate)):
+    predicate_syntax = _opaque_quoted_view(predicate)
+    if passive_by_has_non_actor(predicate_syntax):
+        raise _UnsupportedQualifierSurface(
+            "action", UNREPRESENTED_PASSIVE_BY_PHRASE,
+            message=MODAL_PREDICATE_BLOCKER_MESSAGES[UNREPRESENTED_PASSIVE_BY_PHRASE],
+        )
+    if extract_action_recipient(predicate_syntax):
         raise _UnsupportedQualifierSurface(
             "action", "recipient",
             message="The flat canonical rule cannot preserve the predicate's recipient.",

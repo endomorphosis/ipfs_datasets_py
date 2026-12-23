@@ -2695,3 +2695,48 @@ def test_fronted_scope_screen_keeps_literal_and_typed_round_trips(
         CompilerRequest(rendered.text, "fronted-scope-control", atom_vocabulary=vocabulary),
     )
     assert inverse.status is OperationStatus.SUCCESS and inverse.canonical_ir == ir
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "text"), [
+    ("be_filed", "by_mail", "Notice must be filed by mail."),
+    ("be", "filed_by_certified_mail", "Notice must be filed by certified mail."),
+    ("be_sent_by", "fax", "Notice must be sent by fax."),
+])
+def test_source_withheld_refuses_passive_filing_method_as_an_actor(calendar_profile, action, object_atom, text):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    rule = CanonicalRule("O", "notice", action, object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    vocabulary = CanonicalAtomVocabulary(actors=("notice",), actions=(action,), objects=(object_atom,))
+    forward = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(text, "passive-filing-method", atom_vocabulary=vocabulary)
+    )
+    assert forward.status is OperationStatus.ABSTAINED
+    assert forward.canonical_ir is None
+    assert "typed_deontic.unrepresented_passive_by_phrase" in [
+        issue.code for issue in forward.unsupported_semantics
+    ]
+
+    inverse, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert inverse.status is OperationStatus.ABSTAINED
+    assert inverse.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert inverse.error.details == {"facet": "action", "delimiter": "unrepresented_passive_by_phrase"}
+    assert inverse.text is inverse.text_cid is None
+    assert inverse.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("object_atom", "text"), [
+    ("notice", "Clerk must file notice."),
+    ("notice_by_mail", "Clerk must file notice by mail."),
+    ('notice_titled_"Be_Filed_By_Mail"', 'Clerk must file notice titled "Be Filed By Mail".'),
+])
+def test_source_withheld_keeps_active_actors_and_quoted_filing_methods(calendar_profile, object_atom, text):
+    rule = CanonicalRule("O", "clerk", "file", object_atom)
+    ir = CanonicalRoundTripIR((rule,))
+    request = _calendar_request(ir) if calendar_profile else _request(rule)
+    inverse, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert inverse.status is OperationStatus.SUCCESS
+    assert inverse.text == text and inverse.text_cid is not None and receipt is not None

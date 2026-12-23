@@ -3095,6 +3095,43 @@ def compare_reviewed_llama_context_profiles(
     )
 
 
+def compare_reviewed_ranked_context_profiles(
+        before, after, *, expected_before_sha256, expected_after_sha256,
+        expected_before_ranking_sha256, expected_after_ranking_sha256, reviewed_context_split_manifest,
+        include_paired_complete_payload_coverage=False):
+    """Replay two ranked TRAIN contexts on the same reviewed decoder and heldout rows.
+
+    Each arm supplies its own independent ranking commitment. Both arms retain
+    the same retrieval index, rank depth, checkpoint pair, context transport
+    and generation budgets. Scores use the saved producer outputs.
+    """
+    result = _compare_reviewed_source_span_artifacts(
+        before, after, expected_before_sha256=expected_before_sha256,
+        expected_after_sha256=expected_after_sha256, cache_source_epoch_profile=None,
+        llama_cache_profiles=None,
+        ranked_context_inputs=(reviewed_context_split_manifest,
+                               (expected_before_ranking_sha256, expected_after_ranking_sha256)),
+        include_paired_complete_payload_coverage=include_paired_complete_payload_coverage,
+    )
+    result.update(schema="reviewed-ranked-context-comparison/v1",
+                  scope="paired_ranked_TRAIN_contexts_on_one_frozen_heldout_component")
+    result["supplied_context_token_observations"] = {
+        "scope": "saved_standalone_context_tokens_including_bos_eos",
+        **{arm: _observed_reviewed_context_tokens(result[arm + "_source_generation"])
+           for arm in ("before", "after")},
+    }
+    result["paired_generation_dispositions"] = _paired_context_generation_dispositions(
+        result["generation_disposition_observations"])
+    del result["retention_rate"]
+    return result
+
+
+def _observed_reviewed_context_tokens(generation):
+    rows = [{"id": row["id"], "tokens_including_bos_eos": row["context_tokens_including_bos_eos"]}
+            for row in generation["input_receipt"]["row_commitments"]]
+    return {"total_tokens": sum(row["tokens_including_bos_eos"] for row in rows), "rows": rows}
+
+
 def _compare_reviewed_context_profiles(
         source_only, reviewed_context, expected_source_only_sha256, expected_reviewed_context_sha256,
         source_only_split_manifest, reviewed_context_split_manifest, expected_reviewed_context_records_sha256,
@@ -3118,21 +3155,16 @@ def _compare_reviewed_context_profiles(
     result["reviewed_context_records_sha256"] = expected_reviewed_context_records_sha256
     source_rows = result["before_source_generation"]["input_receipt"]["row_commitments"]
 
-    def context_tokens(generation):
-        rows = [{"id": row["id"], "tokens_including_bos_eos": row["context_tokens_including_bos_eos"]}
-                for row in generation["input_receipt"]["row_commitments"]]
-        return {"total_tokens": sum(row["tokens_including_bos_eos"] for row in rows), "rows": rows}
-
     result["supplied_context_token_observations"] = {
         "scope": "saved_standalone_context_tokens_including_bos_eos",
         "before": {"total_tokens": 0, "rows": [
             {"id": row["id"], "tokens_including_bos_eos": 0} for row in source_rows]},
-        "after": context_tokens(result["after_source_generation"]),
+        "after": _observed_reviewed_context_tokens(result["after_source_generation"]),
     }
     if compact_context is not None:
         result["schema"] = f"reviewed-{producer}-context-comparison/v2"
         result["scope"] = "matched_source_only_source_exemplars_and_full_TRAIN_context_on_one_frozen_heldout_component"
-        result["supplied_context_token_observations"]["compact"] = context_tokens(
+        result["supplied_context_token_observations"]["compact"] = _observed_reviewed_context_tokens(
             result["compact_context"]["source_generation"])
     result["paired_generation_dispositions"] = _paired_context_generation_dispositions(
         result["generation_disposition_observations"])
@@ -3328,6 +3360,113 @@ def _compare_context_inputs(prior, current, configs, payloads, split_manifests,
     }
 
 
+def _compare_ranked_context_inputs(prior, current, configs, payloads, manifest, rank_pins):
+    scope = "ranked context comparison"
+    if (prior is None or current is None
+            or any(config["profile"] != "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
+                   for config in configs)
+            or any(arm["input_receipt"] is None for arm in (prior, current))):
+        raise InvalidEvaluationArtifactError(scope + " requires two tokenized aggregate TRAIN observations")
+
+    def without(mapping, fields):
+        return {key: value for key, value in mapping.items() if key not in fields}
+
+    receipts = [config["rich_training_context"] for config in configs]
+    for receipt, pin in zip(receipts, rank_pins, strict=True):
+        if (type(pin) is not str or re.fullmatch(r"[0-9a-f]{64}", pin) is None
+                or receipt.get("ranking_observation_sha256") != pin):
+            raise InvalidEvaluationArtifactError(scope + " differs from the independently selected ranking")
+    baseline, candidate = [receipt["ranking_observation"] for receipt in receipts]
+    if baseline["mode"] == candidate["mode"]:
+        raise InvalidEvaluationArtifactError(scope + " requires distinct ranking modes")
+    if baseline["retrieval_result_sha256"] == candidate["retrieval_result_sha256"]:
+        raise InvalidEvaluationArtifactError(scope + " requires distinct result digests for distinct ranking modes")
+    if any(baseline[key] != candidate[key] for key in
+           ("checkpoint_sha256", "current_index_handoff_sha256", "split_manifest_sha256")):
+        raise InvalidEvaluationArtifactError(scope + " requires the same retrieval checkpoint and index on the common split")
+    endpoint_owners = {}
+    for ranking in (baseline, candidate):
+        for row in ranking["rows"]:
+            for endpoint in row["ranked_endpoints"]:
+                identity = (endpoint["admission_id"], endpoint["id"])
+                if endpoint_owners.setdefault(endpoint["endpoint_id"], identity) != identity:
+                    raise InvalidEvaluationArtifactError(scope + " assigns one ranked endpoint to different TRAIN identities")
+
+    variable_rich = {"context_payload_sha256", "retrieved_example_ids", "ranking_observation",
+                     "ranking_observation_sha256"}
+    if without(receipts[0], variable_rich) != without(receipts[1], variable_rich):
+        raise InvalidEvaluationArtifactError(scope + " requires the same frozen TRAIN admission and dependencies")
+    variable_config = {"retrieved_examples", "producer_arguments_sha256", "producer_outputs_sha256",
+                       "rich_training_context", "input_profile"}
+    if (stable_digest(without(configs[0], variable_config)) != stable_digest(without(configs[1], variable_config))
+            or without(configs[0]["input_profile"], {"profile_id"}) != without(configs[1]["input_profile"], {"profile_id"})):
+        raise InvalidEvaluationArtifactError(scope + " differs in frozen query admission, checkpoints or evaluator inputs")
+
+    variable_selection = {"context_records_sha256", "projected_context_records_sha256"}
+    variable_policy = variable_selection | {"context_inputs_sha256", "rich_payload_sha256"}
+    variable_input = variable_selection | {"source_arguments_sha256", "prepared_records_sha256", "row_commitments"}
+    if (any(prior.get(field) != current.get(field) for field in
+            ("checkpoint_pair", "checkpoint_source_commitments", "checkpoint_selection"))
+            or stable_digest(without(prior["fixed_commitment"], variable_policy))
+                != stable_digest(without(current["fixed_commitment"], variable_policy))
+            or stable_digest(without(prior["input_receipt"], variable_input))
+                != stable_digest(without(current["input_receipt"], variable_input))):
+        raise InvalidEvaluationArtifactError(scope + " requires matched decoder custody, tokenizer, transport and budgets")
+
+    shared_examples = {}
+    for config, payload in zip(configs, payloads, strict=True):
+        _check_reviewed_context_split(manifest, config, payload["reference_population"], scope=scope)
+        for records in config["retrieved_examples"].values():
+            for record in records:
+                identity = record["id"]
+                digest = stable_digest(without(record["content"], {"selection_role"}))
+                if shared_examples.setdefault(identity, digest) != digest:
+                    raise InvalidEvaluationArtifactError(scope + " has conflicting source or typed IR for one TRAIN identity")
+
+    arms = {}
+    for label, config, observation, payload, receipt in zip(
+            ("before", "after"), configs, (prior, current), payloads, receipts, strict=True):
+        arms[label] = {**_context_comparison_arm(config, observation, payload),
+                       "context_records_sha256": observation["fixed_commitment"]["context_records_sha256"],
+                       **{key: receipt[key] for key in ("context_payload_sha256", "training_admission_inputs_sha256",
+                                                        "training_dependency_manifest_sha256")},
+                       "ranking_observation": receipt["ranking_observation"],
+                       "ranking_observation_sha256": receipt["ranking_observation_sha256"]}
+    changes = []
+    observed_wires, observed_contexts = {}, {}
+    for left, right, left_tokens, right_tokens in zip(
+            baseline["rows"], candidate["rows"], prior["input_receipt"]["row_commitments"],
+            current["input_receipt"]["row_commitments"], strict=True):
+        counts = [len(row["ranked_endpoints"]) for row in (left, right)]
+        if counts[0] != counts[1]:
+            raise InvalidEvaluationArtifactError(scope + " requires the same per-query ranked endpoint count")
+        for tokens in (left_tokens, right_tokens):
+            wire, token_ids = tokens["source_wire_sha256"], tokens["source_token_ids_sha256"]
+            context, count = tokens["context_sha256"], tokens["context_tokens_including_bos_eos"]
+            if (observed_wires.setdefault(wire, token_ids) != token_ids
+                    or observed_contexts.setdefault(context, count) != count):
+                raise InvalidEvaluationArtifactError(scope + " has conflicting token observations for the same wire")
+        selections, records = [], []
+        for config in configs:
+            retrieved = config["retrieved_examples"][left["id"]]
+            records.append(stable_digest(retrieved))
+            selections.append([(record["content"]["admission_id"], record["id"]) for record in retrieved
+                               if record["content"]["selection_role"] == "retrieved_example"])
+        changes.append({
+            "id": left["id"],
+            "before_ranked_endpoint_count": counts[0], "after_ranked_endpoint_count": counts[1],
+            "before_primary_example_count": len(selections[0]), "after_primary_example_count": len(selections[1]),
+            "ordered_primary_selection_changed": selections[0] != selections[1],
+            "expanded_context_changed": records[0] != records[1],
+            "prepared_context_changed": left_tokens["context_sha256"] != right_tokens["context_sha256"],
+        })
+    return arms, {
+        "rows": changes, "denominator": len(changes),
+        **{"changed_" + field + "_count": sum(row[field + "_changed"] for row in changes)
+           for field in ("ordered_primary_selection", "expanded_context", "prepared_context")},
+    }
+
+
 def _paired_complete_payload_coverage(prior, current):
     labels = {(True, True): "both", (True, False): "before_only",
               (False, True): "after_only", (False, False): "neither"}
@@ -3381,7 +3520,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                                              expected_after_sha256, cache_source_epoch_profile,
                                              llama_cache_profiles, source_conditioning_family=None,
                                              matched_context_inputs=None, compact_panel=None,
-                                             rich_conditioning_inputs=None, include_paired_complete_payload_coverage=False,
+                                             rich_conditioning_inputs=None, ranked_context_inputs=None,
+                                             include_paired_complete_payload_coverage=False,
                                              single_observation_replay=False):
     import json
     from hashlib import sha256
@@ -3407,7 +3547,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     if single_observation_replay:
         require(before is after and expected_before_sha256 == expected_after_sha256
                 and all(option is None for option in (cache_source_epoch_profile, llama_cache_profiles,
-                    source_conditioning_family, matched_context_inputs, compact_panel, rich_conditioning_inputs)),
+                    source_conditioning_family, matched_context_inputs, compact_panel, rich_conditioning_inputs,
+                    ranked_context_inputs)),
                 "single-observation replay requires one identical pinned producer observation")
 
     def capture_rich_training_context(payload, config, heldout, references):
@@ -4336,7 +4477,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     "CUDA context comparison requires source-only and complete aggregate TRAIN observations in order")
             require(prior_generation["checkpoint_selection"] == next_generation["checkpoint_selection"],
                     "CUDA context comparison requires the same checkpoint selection")
-        elif not single_observation_replay:
+        elif ranked_context_inputs is None and not single_observation_replay:
             require(phases == ("pristine", "fitted") and not other_comparison,
                     "CUDA retention requires ordered pristine and fitted checkpoint observations")
             require(all(prior_generation["fixed_commitment"].get(key) == next_generation["fixed_commitment"].get(key)
@@ -4416,7 +4557,8 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     next_generation.get("checkpoint_source_commitments")
                 and prior_config["checkpoint_declarations"] == next_config["checkpoint_declarations"],
                 f"{source_conditioning_family} conditioning comparison requires the same checkpoint pair, source and declarations")
-    if prior_generation is not None and matched_context_inputs is None:
+    selection_comparison = matched_context_inputs is not None or ranked_context_inputs is not None
+    if prior_generation is not None and not selection_comparison:
         require(("checkpoint_source_commitments" in prior_generation) == ("checkpoint_source_commitments" in next_generation),
                 "retention checkpoint provenance routes differ")
         if "checkpoint_source_commitments" in prior_generation:
@@ -4484,7 +4626,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         return fixed
     require(stable_digest(prior_payload["reference_population"]) == stable_digest(next_payload["reference_population"])
             and before.key.compiler_commit == after.key.compiler_commit
-            and (matched_context_inputs is not None or (
+            and (selection_comparison or (
                 stable_digest(fixed_configuration(prior_config)) == stable_digest(fixed_configuration(next_config))
                 and prior_config["checkpoint_declarations"]["encoder"] == next_config["checkpoint_declarations"]["encoder"]
                 and stable_digest(prior_payload["producer_arguments"]) == stable_digest(next_payload["producer_arguments"]))),
@@ -4594,9 +4736,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     if not single_observation_replay:
         validate_panel(after, next_payload, next_config)
     context_comparison = None
+    context_selection_observations = None
     if matched_context_inputs is not None:
         context_comparison = _compare_context_inputs(prior_generation, next_generation,
             (prior_config, next_config), (prior_payload, next_payload), *matched_context_inputs)
+    elif ranked_context_inputs is not None:
+        context_comparison, context_selection_observations = _compare_ranked_context_inputs(
+            prior_generation, next_generation, (prior_config, next_config),
+            (prior_payload, next_payload), *ranked_context_inputs)
     row_phases = {"before": prior_row_phase, "after": next_row_phase}
     if compact_panel is not None:
         compact_artifact, compact_digest = compact_panel
@@ -4646,7 +4793,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                     raise
                 except (ValueError, TypeError, KeyError, RecursionError, OverflowError) as error:
                     raise InvalidEvaluationArtifactError("normal retention source-only wire could not be replayed") from error
-    if matched_context_inputs is not None:
+    if selection_comparison:
         # The input owner hashes the ordered prepared records, including their
         # exact source wires and token IDs. A single digest cannot identify
         # different record projections across context treatments.
@@ -4654,13 +4801,19 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         if compact_panel is not None:
             generations.append(compact_generation)
         observed_prepared_records = {}
-        for generation in generations:
+        observed_prompt_lengths = {}
+        for arm, generation in zip(row_phases, generations, strict=True):
             receipt = generation["input_receipt"]
             record_fields = ("id", "unit_id", "source_wire_sha256", "source_token_ids_sha256")
             rows = tuple(tuple(row[field] for field in record_fields) for row in receipt["row_commitments"])
             digest = receipt["prepared_records_sha256"]
             require(observed_prepared_records.setdefault(digest, rows) == rows,
                     "one prepared record digest describes different saved rows")
+            if ranked_context_inputs is not None and row_phases[arm] is not None:
+                for prepared, observed in zip(receipt["row_commitments"], row_phases[arm]["rows"], strict=True):
+                    wire, tokens = prepared["source_wire_sha256"], observed["prompt_tokens"]
+                    require(observed_prompt_lengths.setdefault(wire, tokens) == tokens,
+                            "ranked context comparison reports different prompt lengths for the same input wire")
     if llama_cache_profiles:
         profile_schema, candidate_label = {
             _LLAMA_CACHE_COMPARISON: ("reviewed-llama-cache-profile-token-comparison/v1", "shared_prefix"),
@@ -4699,9 +4852,11 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         return result
     if rich_retention or context_comparison is not None:
         training_references = {}
-        for records in next_config["retrieved_examples"].values():
-            for record in records:
-                training_references[record["id"]] = record["content"]["canonical_ir"]
+        training_configs = (prior_config, next_config) if ranked_context_inputs is not None else (next_config,)
+        for config in training_configs:
+            for records in config["retrieved_examples"].values():
+                for record in records:
+                    training_references[record["id"]] = record["content"]["canonical_ir"]
         try:
             training_items = list(training_references.items())
             for offset in range(0, len(training_items), 4096):
@@ -4869,11 +5024,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
     if context_comparison is not None:
         result.update(
             context_comparison=context_comparison,
-            rich_training_context=copy.deepcopy(next_config["rich_training_context"]),
             current_training_admission_replayed=False,
             training_review_signatures_reverified=False,
         )
-    if rich_retention:
+        if context_selection_observations is None:
+            result["rich_training_context"] = copy.deepcopy(next_config["rich_training_context"])
+        else:
+            result["context_selection_observations"] = context_selection_observations
+    if rich_retention and ranked_context_inputs is None:
         result.update(
             inference_context_profile=prior_config["heldout_evaluation"]["inference_context_profile"],
             rich_training_context=copy.deepcopy(prior_config["rich_training_context"]),
@@ -4958,7 +5116,7 @@ def _compare_reviewed_llama_token_traces(references, baseline, candidate, *, can
 __all__ += ["compare_reviewed_source_span_retention", "compare_reviewed_llama_cache_profiles",
             "compare_reviewed_llama_prefill_profiles", "compare_reviewed_llama_context_profiles",
             "compare_reviewed_llama_source_conditioning_profiles", "compare_reviewed_llama_envelope_profiles",
-            "compare_reviewed_llama_rich_conditioning_profiles",
+            "compare_reviewed_llama_rich_conditioning_profiles", "compare_reviewed_ranked_context_profiles",
             "compare_reviewed_llama_typed_record_envelope_profiles"]
 
 
