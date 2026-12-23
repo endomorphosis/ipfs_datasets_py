@@ -6700,6 +6700,131 @@ def test_reviewed_v4_rich_candidate_replays_actual_signed_masks_before_any_ranki
         expected_candidate_sha256=structured.joint.checkpoint_digest(result),**options)==result
 
 
+def test_aggregate_v4_lexical_and_raw_rankings_reach_the_same_signed_heldout_evaluator():
+    """Compare real ranking routes with authored vectors and an abstaining producer."""
+    from ipfs_datasets_py.logic.formalization.autoencoder import alignment_lane_bundle as lanes
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_structured_retrieval as structured
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_structured_retrieval as rich
+
+    owner, query_owner = rich._load_rich_fixture_owners()
+    ch, options, populations, _, _ = _rich_v3_heldout_case()
+    reference_rows = populations["holdout"]
+
+    def component_with_definitions(**kwargs):
+        return owner.fixtures.reviewed_pair_fixture_v3(include_definition=True, **kwargs)
+
+    case = owner.fixtures.reviewed_pair_fixture_v4(fixture_factory=component_with_definitions)
+    model = rich._fixed_vector_retriever(owner, case, "v4")
+    indexed = case
+    queries, lane_rows, producer_rows, expected_inputs = [], [], [], []
+    for position, row in enumerate(reference_rows):
+        query = {"id": f"fixture:common-v4-query:{position}", "split_sample_id": row["id"],
+                 "source_text": row["source_text"]}
+        indexed, query, single, expected = query_owner._reviewed_structural_query_fixture(
+            owner, indexed, query=query, admission_version="v4")
+        queries.append(query)
+        lane_rows.extend(single["rows"])
+        producer_rows.extend(single["producer_receipt"]["rows"])
+        expected_inputs.extend(expected["inputs"])
+    profile = single["profile"]
+    role = owner.fixtures.role
+    query_producer = role(lanes.PRODUCER_SCHEMA, profile_sha256=lanes._digest(profile), rows=producer_rows,
+        artifact_binding=single["producer_receipt"]["artifact_binding"])
+    query_lane = role(lanes.SCHEMA, profile=profile, producer_receipt=query_producer, rows=lane_rows)
+    lane_pins = {"profile_sha256": lanes._digest(profile),
+                 "producer_receipt_sha256": lanes._digest(query_producer), "inputs": expected_inputs}
+
+    args, rank_inputs = owner.reviewed_mask_arguments_v2(indexed)
+    manifest = rank_inputs["preparation_inputs"]["split_manifest"]
+    manifest_sha = ch.digest(manifest)
+    options["split_manifest"] = manifest
+    options["binding"] = ch.owner.prepare_reviewed_source_span_consumer_binding_v3(reference_rows,
+        expected_rows_sha256=ch.digest(reference_rows), split_manifest=manifest,
+        expected_split_manifest_sha256=manifest_sha, admission_inputs=options["admission_inputs"],
+        expected_admission_inputs_sha256=ch.owner.reviewed_admission_inputs_sha256(options["admission_inputs"]),
+        exposure_records=options["exposure_records"], expected_exposure_sha256=ch.digest(options["exposure_records"]),
+        operation="heldout_evaluation", allow_fictional_fixture=True, allow_heldout_evaluation=True,
+        heldout_evaluation_purpose=ch.owner.REVIEWED_V3_HELDOUT_CONTEXT_PURPOSE)
+    heldout = options["binding"].receipt()["heldout_evaluation"]
+    assert options["binding"].receipt()["status"] == "ready"
+    options["reviewed_training_context_profile"] = structured.AGGREGATE_CONTEXT_V4_PROFILE
+
+    endpoints = indexed["preparation"]["formal_endpoints"]
+    # In addition to the independently bound reference target, exclude a real
+    # indexed norm so both ranking paths encounter a candidate they must omit.
+    forbidden_norm = endpoints[-1]["formal_view_sha256"]
+    forbidden_ids = {entry["id"] for entry in endpoints if entry["formal_view_sha256"] == forbidden_norm}
+    exclusions = {query["id"]: [ch.digest(row["canonical_ir"]), forbidden_norm]
+                  for query, row in zip(queries, reference_rows, strict=True)}
+    rank_inputs.update(query_source_lane=query_lane, expected_query_lane_bindings=lane_pins,
+        expected_query_split=ch.splits.HOLDOUT_SPLIT, forbidden_reference_formal_sha256s=exclusions,
+        expected_forbidden_reference_sha256=structured.joint.checkpoint_digest(exclusions),
+        top_k=len(endpoints) - len(forbidden_ids))
+    offered = rich._rich_consumer_inputs(owner, indexed, version="v4")
+    checkpoint_sha = structured.joint.checkpoint_digest(model.checkpoint)
+    options["checkpoint_declarations"]["encoder"] = {"id": "fixture:authored-v4-vector-bank", "sha256": checkpoint_sha}
+
+    for mode in ("lexical", "raw"):
+        inputs = dict(rank_inputs, mode=mode)
+        ranking = model.retrieve(queries, *args, **inputs)
+        assert ranking["mode"] == mode and ranking["retrieved_count"] == len(reference_rows)
+        assert ranking["model_forward_executed"] is ranking["query_target_access"] is False
+        for ranked in ranking["rows"]:
+            assert ranked["excluded_examples"] == [
+                {"id": entry["id"], "reason": "forbidden_reference_artifact"}
+                for entry in endpoints if entry["id"] in forbidden_ids]
+            assert not forbidden_ids.intersection(ranked["retrieved_ids"])
+
+        prepared = structured.prepare_reviewed_ranked_training_context_v4(model, queries, *args,
+            retrieval_inputs=inputs, example_consumer_inputs=offered)
+        context = prepared["context_inputs"]
+        provenance = prepared["selection_provenance"]
+        observation = provenance["ranking_observation"]
+        observation_sha = structured.reviewed_context_inputs_sha256(observation)
+        assert observation["mode"] == mode
+        assert observation["retrieval_result_sha256"] == structured.joint.checkpoint_digest(ranking)
+        assert context["split_manifest"] == options["split_manifest"]
+        assert provenance["current_index_handoff_sha256"] == ranking["current_index_handoff_sha256"]
+        for ranked, selected, observed in zip(ranking["rows"], provenance["query_identity_bindings"],
+                                             observation["rows"], strict=True):
+            assert selected["query_id"] == ranked["id"]
+            assert selected["split_sample_id"] == ranked["split_sample_id"]
+            assert selected["endpoint_refs"] == ranked["retrieved_endpoint_refs"]
+            assert selected["ranking_weights"] == ranked["weights"]
+            assert [endpoint["endpoint_id"] for endpoint in observed["ranked_endpoints"]] == ranked["retrieved_ids"]
+            assert [endpoint["score"] for endpoint in observed["ranked_endpoints"]] == ranked["scores"]
+
+        complete = structured.consume_reviewed_contexts_v4(**context,
+            expected_query_rows_sha256=ch.digest(context["query_rows"]),
+            expected_retrieval_rows_sha256=ch.digest(context["retrieval_rows"]),
+            heldout_evaluation=heldout, consumer=lambda value: value)
+        retrieved = {row["id"]: [{"id": example["id"], "content": example} for example in row["examples"]]
+                     for row in complete["rows"]}
+        seen = []
+
+        def abstain(arguments):
+            seen.append([row["id"] for row in arguments])
+            for row, query in zip(arguments, queries, strict=True):
+                assert set(row) == {"id", "source_text", "context"}
+                assert row["id"] == query["split_sample_id"] and row["source_text"] == query["source_text"]
+                assert row["context"] == {"permitted": [], "retrieved": retrieved[row["id"]]}
+                examples = row["context"]["retrieved"]
+                assert {example["content"]["admission_id"] for example in examples} == set(offered)
+                assert all(ch.digest(example["content"]["canonical_ir"]) not in exclusions[query["id"]]
+                           for example in examples)
+            return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+        artifact = _producer_evaluate(dict(options, reviewed_training_context=context, retrieved_examples=retrieved,
+            reviewed_ranking_observation=observation, expected_reviewed_ranking_observation_sha256=observation_sha), abstain)
+        payload = _producer_payload(artifact)
+        saved = payload["configuration"]["rich_training_context"]
+        assert saved["ranking_observation"] == observation and saved["ranking_observation_sha256"] == observation_sha
+        assert seen == [[row["id"] for row in reference_rows]]
+        assert payload["comparison"]["outcome_counts"]["abstained"] == len(reference_rows)
+        assert artifact.to_dict()["metrics"]["complete_norm_payload"]["denominator"] == len(reference_rows)
+        assert payload["corpus_admitted"] is payload["heldout_generalization_established"] is False
+
+
 @pytest.mark.parametrize("damage",[None,"abstention","source","selected-body"])
 def test_aggregate_v4_ranked_recipe_reaches_evaluator_with_genuine_component_custody(monkeypatch,damage):
     """Simulated rank output; genuine V3 bindings/context/evaluator, no model."""
@@ -6733,7 +6858,7 @@ def test_aggregate_v4_ranked_recipe_reaches_evaluator_with_genuine_component_cus
         ranked.append(dict(id=query["id"],split_sample_id=query["split_sample_id"],
             source_sha256=ch.source_digest(query["source_text"]),examples=examples))
     candidate=dict(status="candidate_only",abstention_count=0,rows=ranked,
-        checkpoint_sha256="a"*64,current_index_handoff_sha256="b"*64)
+        checkpoint_sha256="a"*64,current_index_handoff_sha256="b"*64,retrieval_result_sha256="c"*64)
     if damage=="abstention":candidate["abstention_count"]=1
     elif damage=="source":ranked[0]["source_sha256"]="c"*64
     elif damage=="selected-body":ranked[0]["examples"][0]["source_text"]="Changed ranked source."
@@ -6743,7 +6868,8 @@ def test_aggregate_v4_ranked_recipe_reaches_evaluator_with_genuine_component_cus
         ranking_evidence = []
         for row in ranked:
             refs = [ref for example in row["examples"] for ref in example["selected_endpoint_refs"]]
-            ranking_evidence.append(dict(endpoint_refs=refs, ranking_weights=[1 / len(refs)] * len(refs)))
+            ranking_evidence.append(dict(endpoint_refs=refs, ranking_weights=[1 / len(refs)] * len(refs),
+                                         ranking_scores=[0.0] * len(refs), mode="joint"))
         return deepcopy((candidate, ranking_evidence))
     monkeypatch.setattr(structured,"_build_reviewed_rich_context_candidates",simulated_rank)
     retrieval_inputs=dict(preparation_inputs=dict(endpoint_admissions=endpoint_admissions,
@@ -6780,6 +6906,73 @@ def test_aggregate_v4_ranked_recipe_reaches_evaluator_with_genuine_component_cus
     artifact=_producer_evaluate(options,producer)
     assert len(seen)==1
     assert _producer_payload(artifact)["comparison"]["outcome_counts"]["abstained"]==3
+
+
+@pytest.mark.parametrize("damage", [None, "missing-pin", "changed-mode", "wrong-split", "wrong-order", "late-score"])
+def test_ranked_aggregate_observation_binds_the_dispatched_context(aggregate_v4_callback_case, damage):
+    _, original, _ = aggregate_v4_callback_case
+    options = deepcopy(original)
+    context = options["reviewed_training_context"]
+    digest = _producer_owner.stable_digest
+    observation = {"schema": "reviewed-aggregate-ranking-observation/v1", "mode": "raw",
+        "checkpoint_sha256": "a" * 64, "current_index_handoff_sha256": "b" * 64,
+        "retrieval_result_sha256": "c" * 64, "split_manifest_sha256": digest(context["split_manifest"]),
+        "rows": [{"id": row["id"], "source_sha256": row["source_sha256"],
+            "ranked_endpoints": [{**reference, "endpoint_id": "fixture:endpoint:" + reference["id"],
+                                  "score": 1.0 - index / 4, "weight": 1 / len(row["retrieved_refs"])}
+                                 for index, reference in enumerate(row["retrieved_refs"])]}
+            for row in context["retrieval_rows"]]}
+    expected = digest(observation)
+    if damage == "missing-pin":
+        expected = None
+    elif damage == "changed-mode":
+        observation["mode"] = "lexical"
+    elif damage == "wrong-split":
+        observation["split_manifest_sha256"] = "d" * 64
+        expected = digest(observation)
+    elif damage == "wrong-order":
+        observation["rows"][0]["ranked_endpoints"].reverse()
+        expected = digest(observation)
+    calls = []
+
+    def producer(arguments):
+        calls.append(arguments)
+        if damage == "late-score":
+            observation["rows"][0]["ranked_endpoints"][0]["score"] = 0.25
+        return [dict(id=row["id"], outcome="abstained", candidate=None) for row in arguments]
+
+    options.update(reviewed_ranking_observation=observation, expected_reviewed_ranking_observation_sha256=expected)
+    if damage is not None:
+        with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="ranking observation"):
+            _producer_evaluate(options, producer)
+        assert len(calls) == int(damage == "late-score")
+        return
+
+    artifact = _producer_evaluate(options, producer)
+    assert len(calls) == 1
+    assert all(set(arg) == {"id", "source_text", "context"} for arg in calls[0])
+    receipt = _producer_payload(artifact)["configuration"]["rich_training_context"]
+    assert receipt["ranking_observation"] == observation
+    assert receipt["ranking_observation_sha256"] == expected
+    assert _producer_owner.compare_reviewed_source_span_retention(artifact, artifact,
+        expected_before_sha256=digest(artifact.to_dict()), expected_after_sha256=digest(artifact.to_dict()))
+    offered = artifact.to_dict()
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    for case_id, examples in payload["configuration"]["retrieved_examples"].items():
+        definition = next((index for index, example in enumerate(examples)
+                           if example["content"]["selection_role"] == "governing_definition_of_training_example"), None)
+        if definition is not None:
+            examples.insert(0, examples.pop(definition))
+            argument = next(row for row in payload["producer_arguments"] if row["id"] == case_id)
+            argument["context"]["retrieved"] = deepcopy(examples)
+            break
+    else:
+        pytest.fail("ranked fixture requires a governing definition appended after the primary examples")
+    changed = _reseal_reviewed_retention(artifact, offered)
+    changed_sha = digest(changed.to_dict())
+    with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match="ranking observation.*ordered primary"):
+        _producer_owner.compare_reviewed_source_span_retention(changed, changed,
+            expected_before_sha256=changed_sha, expected_after_sha256=changed_sha)
 
 
 @pytest.fixture(scope="module", params=["v2", "v3", "v4"])

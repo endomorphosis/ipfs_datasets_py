@@ -1,5 +1,20 @@
 # Current handoff
 
+## Retain the ranking that selected each held-out context
+
+The V4 ranked-context adapter now records the selected mode, checkpoint and
+ranked result commitments, along with the ordered endpoint scores and weights.
+An evaluator can independently pin this observation. It checks the exact
+held-out sources and common split, then joins the ordered primary TRAIN
+examples before their governing definitions. The saved evaluator checks the
+same join when replaying the observation. The producer continues to receive
+only its existing source and context arguments.
+
+Local qualification passed 27 cases. Actual lexical BM25 and raw cosine
+on authored vectors used the same signed fictional split, excluded pinned
+references, and dispatched all three held-out cases per arm. The callback
+returned authored abstentions. Decoder quality and statutory review remain open.
+
 ### Bind revision-selected benchmark reports to held-out source intervals
 
 The revision-bound benchmark producer captures an ordered projection of

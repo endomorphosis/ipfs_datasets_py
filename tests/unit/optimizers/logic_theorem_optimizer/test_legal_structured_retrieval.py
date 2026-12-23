@@ -1765,13 +1765,11 @@ def source_bound_ranked_fixture(tmp_path_factory, rich_fixture_owners):
     }
 
 
-def _fixed_vector_ranked_call(owner, query_owner, case, version, *, current_case=None):
+def _fixed_vector_retriever(owner, case, version):
     torch = pytest.importorskip("torch")
     compile_masks = getattr(owner.subject, "compile_reviewed_train_relation_masks_" + version)
     mask_args, mask_options = owner.reviewed_mask_arguments_v2(case)
     historical = compile_masks(*mask_args, **mask_options)
-    indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
-        owner, case if current_case is None else current_case, admission_version=version)
 
     class NoLearnedProjection:
         def state_dict(self):
@@ -1790,9 +1788,16 @@ def _fixed_vector_ranked_call(owner, query_owner, case, version, *, current_case
     model._checkpoint_sha256 = joint.checkpoint_digest(model._checkpoint)
     model._model, model._torch = NoLearnedProjection(), torch
     model._state_sha256 = joint.checkpoint_digest({})
+    return model
+
+
+def _fixed_vector_ranked_call(owner, query_owner, case, version, *, current_case=None):
+    model = _fixed_vector_retriever(owner, case, version)
+    indexed, query, lane, expected = query_owner._reviewed_structural_query_fixture(
+        owner, case if current_case is None else current_case, admission_version=version)
     args, kwargs = _rich_call_arguments((owner, indexed, query, lane, expected, model), version=version)
     # Select the whole available bank so every component and alias is exercised.
-    kwargs["retrieval_inputs"]["top_k"] = len(historical["formal_endpoints"])
+    kwargs["retrieval_inputs"]["top_k"] = len(model.checkpoint["training_handoff"]["formal_endpoints"])
     return args, kwargs
 
 
@@ -2013,12 +2018,14 @@ def test_ranked_context_preserves_endpoint_weights_in_retained_rank_order(versio
     manifest = rank_inputs["preparation_inputs"]["split_manifest"]
     enrolled = next(row for row in manifest["examples"] if row["sample_id"] == query["split_sample_id"])
     rank_inputs["top_k"] = len(refs)
+    scores = [float(index) for index in range(len(refs), 0, -1)]
     ranked = dict(current_index_handoff_sha256=joint.checkpoint_digest(current),
         checkpoint_sha256=joint.checkpoint_digest(retriever.checkpoint), model_forward_executed=False,
+        mode=rank_inputs.get("mode", "joint"),
         rows=[dict(id=query["id"], status="retrieved", split_sample_id=query["split_sample_id"],
             source_sha256=hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
             source_exposure_group=enrolled["lineage_group_id"], query_input_sha256=lane["rows"][0]["input_sha256"],
-            retrieved_endpoint_refs=refs, retrieved_ids=[ref["id"] for ref in refs], weights=weights)])
+            retrieved_endpoint_refs=refs, retrieved_ids=[ref["id"] for ref in refs], weights=weights, scores=scores)])
     # Script the ranking boundary, then use the actual custody replay and adapter.
     monkeypatch.setattr(retriever, "retrieve", lambda *_args, **_kwargs: copy.deepcopy(ranked))
     prepare = getattr(structured, "prepare_reviewed_ranked_training_context_" + version)
@@ -2028,6 +2035,9 @@ def test_ranked_context_preserves_endpoint_weights_in_retained_rank_order(versio
     record, = records
     assert record["endpoint_refs"] == refs
     assert record["ranking_weights"] == weights
+    if version == "v4":
+        observed, = provenance["ranking_observation"]["rows"]
+        assert [endpoint["score"] for endpoint in observed["ranked_endpoints"]] == scores
     assert len(prepared["context_inputs"]["retrieval_rows"]) == 1
     assert provenance["decoder_context_admitted"] is False
 

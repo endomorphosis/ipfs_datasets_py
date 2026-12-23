@@ -1732,6 +1732,7 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         allow_heldout_evaluation=False, reviewed_training_context=None, context_policy_guard=None,
         typed_structure_profile=None, candidate_syntax_profile=None, known_candidate_inputs=None,
         reviewed_training_context_profile=None, bound_component_inputs=None, physical_corpus_inputs=None,
+        reviewed_ranking_observation=None, expected_reviewed_ranking_observation_sha256=None,
         _opening_reuse=None):
     """Evaluate one opt-in validation callback against replayed reviewed targets.
 
@@ -1764,6 +1765,9 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
     route over complete V3 endpoint components. This does not upgrade the heldout
     purpose or grant model/context permission: present TRAIN reviews, the exact
     union population and the existing independent context policy are replayed.
+    An optional independently pinned V4 ranking observation binds exact queries
+    and ordered primary examples to the dispatched context. This records the
+    supplied observation without rerunning the ranker.
     A source-bound single-component V3 TRAIN context supplies its complete
     source handoff and independent SHA256 with the context inputs.
     When supplied, bound_component_inputs is replayed by the existing consumer
@@ -1857,6 +1861,11 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
         require(type(reviewed_training_context_profile) is str
                 and reviewed_training_context_profile == structured_context.AGGREGATE_CONTEXT_V4_PROFILE
                 and rich_heldout, "explicit supported aggregate reviewed TRAIN context profile required")
+    ranked = reviewed_ranking_observation is not None or expected_reviewed_ranking_observation_sha256 is not None
+    require(not ranked or (aggregate_rich and reviewed_ranking_observation is not None
+                and type(expected_reviewed_ranking_observation_sha256) is str
+                and re.fullmatch(r"[0-9a-f]{64}", expected_reviewed_ranking_observation_sha256) is not None),
+            "aggregate ranked context requires the ranking observation and its independent digest")
     originals = [rows, split_manifest, exposure_records, input_profile,
                  checkpoint_declarations, permitted_context, retrieved_examples]
     frozen = snapshot(originals)
@@ -2025,13 +2034,25 @@ def evaluate_reviewed_source_span_producer_artifact(*, binding, rows, split_mani
             require(retrieval == {row["id"]: [{"id": example["id"], "content": example}
                     for example in row["examples"]] for row in payload["rows"]},
                     "offered examples differ from complete aggregate TRAIN context")
-            return {"profile": reviewed_training_context_profile,
+            receipt = {"profile": reviewed_training_context_profile,
                 "endpoint_context_profile": heldout["inference_context_profile"],
                 "heldout_dependency_group_sha256": payload["heldout_dependency_group_sha256"],
                 "training_dependency_manifest_sha256": payload["training_dependency_manifest_sha256"],
                 "training_admission_inputs_sha256": payload["training_admission_inputs_sha256"],
                 "context_payload_sha256": structured.reviewed_context_inputs_sha256(payload),
                 "retrieved_example_ids": sorted({record["id"] for records in retrieval.values() for record in records})}
+            if ranked:
+                observation = snapshot(reviewed_ranking_observation)
+                require(stable_digest(observation) == expected_reviewed_ranking_observation_sha256,
+                        "ranking observation differs from the independently selected digest")
+                try:
+                    structured._validate_aggregate_ranking_observation(observation,
+                        split_sha256=heldout["split_manifest_sha256"], query_rows=row_copy, retrieved_examples=retrieval)
+                except (ValueError, TypeError, KeyError, OverflowError) as error:
+                    raise InvalidEvaluationArtifactError("ranking observation refused: " + str(error)) from error
+                receipt.update(ranking_observation=observation,
+                               ranking_observation_sha256=expected_reviewed_ranking_observation_sha256)
+            return receipt
         train_fields = {"binding", "training_rows", "split_manifest", "admission_inputs",
                         "exposure_records", "query_rows", "retrieval_rows"}
         train_binding = inputs.get("binding") if type(inputs) is dict else None
@@ -3343,7 +3364,7 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         # This is a saved observation check, not a fresh TRAIN review replay.
         from .legal_ir_eval_splits import _content_hash as split_source_content_hash
         from .legal_structured_retrieval import (
-            AGGREGATE_CONTEXT_V4_PROFILE, _screen_reviewed_heldout_context,
+            AGGREGATE_CONTEXT_V4_PROFILE, _screen_reviewed_heldout_context, _validate_aggregate_ranking_observation,
         )
 
         aggregate = config["profile"] == "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
@@ -3362,6 +3383,10 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
                   "training_admission_inputs_sha256", "context_payload_sha256", "retrieved_example_ids"}
         if aggregate:
             fields.add("endpoint_context_profile")
+        ranking_fields = {"ranking_observation", "ranking_observation_sha256"}
+        ranked = aggregate and type(receipt) is dict and bool(ranking_fields.intersection(receipt))
+        if ranked:
+            fields.update(ranking_fields)
         require(type(receipt) is dict and set(receipt) == fields,
                 "closed saved reviewed TRAIN context commitment required")
         hashes = ("heldout_dependency_group_sha256", "training_dependency_manifest_sha256",
@@ -3481,6 +3506,14 @@ def _compare_reviewed_source_span_artifacts(before, after, *, expected_before_sh
         require(heldout_source_hashes.isdisjoint(
                     split_source_content_hash(example["source_text"]) for example in complete_examples.values()),
                 "retention TRAIN examples share heldout source text")
+        if ranked:
+            require(stable_digest(receipt["ranking_observation"]) == receipt["ranking_observation_sha256"],
+                    "retention ranking observation commitment differs")
+            try:
+                _validate_aggregate_ranking_observation(receipt["ranking_observation"],
+                    split_sha256=heldout["split_manifest_sha256"], query_rows=references, retrieved_examples=retrieval)
+            except (ValueError, TypeError, KeyError, OverflowError) as error:
+                raise InvalidEvaluationArtifactError("retention ranking observation refused: " + str(error)) from error
         try:
             _screen_reviewed_heldout_context(
                 list(retrieval.values()), heldout_evaluation=heldout, reference_rows=references)

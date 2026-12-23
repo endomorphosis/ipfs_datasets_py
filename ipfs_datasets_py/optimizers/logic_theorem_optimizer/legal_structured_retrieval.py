@@ -1512,7 +1512,9 @@ def _build_reviewed_rich_context_candidates(retriever, query_rows, preparation, 
         "abstention_count": sum(row["status"] == "abstained" for row in result_rows),
         "model_forward_executed": retrieval["model_forward_executed"]})
     return result, [
-        {"endpoint_refs": row.get("retrieved_endpoint_refs", []), "ranking_weights": row.get("weights", [])}
+        {"endpoint_refs": row.get("retrieved_endpoint_refs", []), "ranking_weights": row.get("weights", []),
+         **({"ranking_scores": row.get("scores", []), "mode": retrieval["mode"]}
+            if _admission_version == "v4" and _allow_complete_component_custody else {})}
         for row in retrieval["rows"]
     ]
 
@@ -1744,6 +1746,7 @@ RICH_V4_SCHEMA = "legal-reviewed-full-example-context-candidate/v4"
 RICH_V4_PROFILE = "complete-reviewed-context-set-training-examples/v4"
 AGGREGATE_CONTEXT_V4_SCHEMA = "legal-reviewed-multi-component-TRAIN-context/v4"
 AGGREGATE_CONTEXT_V4_PROFILE = "explicit-reviewed-multi-component-TRAIN-context/v4"
+AGGREGATE_RANKING_OBSERVATION_SCHEMA = "reviewed-aggregate-ranking-observation/v1"
 
 
 def build_reviewed_rich_context_candidates_v4(*args, **kwargs):
@@ -1760,6 +1763,49 @@ def validate_reviewed_rich_context_candidates_v4(candidate, *args, expected_cand
 
 def _aggregate_training_index(components):
     return [{"admission_id": item["admission_id"], "rows": item["training_rows"]} for item in components]
+
+
+def _validate_aggregate_ranking_observation(observation, *, split_sha256, query_rows, retrieved_examples):
+    """Join the recorded rank prefix to the primary examples in the expanded context."""
+    from . import legal_span_consumer_binding as bound
+
+    pins = {"split_manifest_sha256", "checkpoint_sha256", "current_index_handoff_sha256", "retrieval_result_sha256"}
+    bound._closed(observation, pins | {"schema", "mode", "rows"}, "ranking observation")
+    _require(observation["schema"] == AGGREGATE_RANKING_OBSERVATION_SCHEMA
+             and observation["mode"] in ("lexical", "raw", "joint", "random")
+             and all(type(observation[key]) is str and joint._SHA.fullmatch(observation[key]) for key in pins)
+             and observation["split_manifest_sha256"] == split_sha256,
+             "ranking observation schema, mode, or split commitment differs")
+    rows = observation["rows"]
+    _require(type(rows) is list and 1 <= len(rows) == len(query_rows) <= 32,
+             "ranking observation requires the exact bounded query population")
+    for query, row in zip(query_rows, rows, strict=True):
+        bound._closed(row, {"id", "source_sha256", "ranked_endpoints"}, "ranking observation row")
+        source_sha256 = hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest()
+        _require((row["id"], row["source_sha256"]) == (query["id"], source_sha256),
+                 "ranking observation does not name the exact ordered query source")
+        endpoints = row["ranked_endpoints"]
+        _require(type(endpoints) is list and 1 <= len(endpoints) <= 16,
+                 "ranking observation requires bounded ranked endpoints")
+        for endpoint in endpoints:
+            bound._closed(endpoint, {"endpoint_id", "admission_id", "id", "score", "weight"},
+                          "ranking observation endpoint")
+            for key in ("endpoint_id", "admission_id", "id"):
+                bound._text(endpoint[key], "ranking observation " + key, 512)
+            _require(all(type(endpoint[key]) in (int, float) and math.isfinite(endpoint[key])
+                         for key in ("score", "weight")) and 0 <= endpoint["weight"] <= 1,
+                     "ranking observation scores and weights must be finite")
+        _require(len({row["endpoint_id"] for row in endpoints}) == len(endpoints)
+                 and math.isclose(math.fsum(row["weight"] for row in endpoints), 1.0, abs_tol=1e-6),
+                 "ranking observation contains duplicate endpoints or incomplete weights")
+        ranked = list(dict.fromkeys((endpoint["admission_id"], endpoint["id"]) for endpoint in endpoints))
+        records = retrieved_examples[query["id"]]
+        primary = [(example["content"]["admission_id"], example["id"])
+                   for example in records
+                   if example["content"]["selection_role"] == "retrieved_example"]
+        _require(ranked == primary and all(example["content"]["selection_role"] == "retrieved_example"
+                 for example in records[:len(ranked)]),
+                 "ranking observation differs from ordered primary TRAIN examples")
 
 
 def consume_reviewed_contexts_v4(*, schema, components, split_manifest, query_rows, retrieval_rows,
@@ -1943,7 +1989,7 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
     """Adapt fresh V4 ranking to complete per-component V3 TRAIN bindings.
 
     This recipe retains all offered components and full governing definitions,
-    and records endpoint references and weights in rank order in provenance.
+    and records the observed ranking mode, scores and weights in rank order.
     It grants no heldout policy, model, resource or legal authority. The actual
     evaluator must explicitly select the aggregate context profile and replay
     it against the independently frozen heldout component and live policy.
@@ -1981,7 +2027,8 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
             admission_inputs=admission_inputs, exposure_records=supplied["exposure_records"], **source_replay))
     row_map = {(item["admission_id"], row["unit_id"]): row for item in components for row in item["training_rows"]}
     index_sha = bound._guard(_aggregate_training_index(components)).sha256
-    queries, selections, provenance = [], [], []
+    queries, selections, provenance, observed_rows = [], [], [], []
+    mode = inputs.get("mode", "joint")
     for query, ranked, evidence in zip(frozen["query_rows"], candidate["rows"], ranking_evidence, strict=True):
         _require(ranked["id"] == query["id"] and ranked["split_sample_id"] == query["split_sample_id"]
                  and ranked["source_sha256"] == hashlib.sha256(query["source_text"].encode("utf-8")).hexdigest(),
@@ -1995,7 +2042,14 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
         queries.append(dict(id=query["split_sample_id"], source_text=query["source_text"]))
         selections.append(dict(id=query["split_sample_id"], source_sha256=ranked["source_sha256"],
             index_sha256=index_sha, retrieved_refs=refs))
-        provenance.append(dict(query_id=query["id"], split_sample_id=query["split_sample_id"], **evidence))
+        _require(evidence["mode"] == mode, "ranking observation mode differs from the selected mode")
+        endpoints, weights = evidence["endpoint_refs"], evidence["ranking_weights"]
+        provenance.append(dict(query_id=query["id"], split_sample_id=query["split_sample_id"],
+                               endpoint_refs=endpoints, ranking_weights=weights))
+        observed_rows.append(dict(id=query["split_sample_id"], source_sha256=ranked["source_sha256"],
+            ranked_endpoints=[dict(endpoint_id=endpoint["id"], admission_id=endpoint["admission_id"],
+                id=row_map[(endpoint["admission_id"], endpoint["unit_id"])]["id"], score=score, weight=weight)
+                for endpoint, score, weight in zip(endpoints, evidence["ranking_scores"], weights, strict=True)]))
     context = dict(schema=AGGREGATE_CONTEXT_V4_SCHEMA, components=components, split_manifest=manifest,
         query_rows=queries, retrieval_rows=selections)
     payload = _prepare_reviewed_contexts_v4(**context,
@@ -2006,11 +2060,19 @@ def prepare_reviewed_ranked_training_context_v4(retriever, query_rows, preparati
              and admission.norm._snapshot(frozen)[1] == input_sha,
              "ranked aggregate inputs changed during preparation")
     _require(pins == _rich_implementation("v4"), "ranked aggregate owners changed during preparation")
+    observation = dict(schema=AGGREGATE_RANKING_OBSERVATION_SCHEMA, mode=mode,
+        retrieval_result_sha256=candidate["retrieval_result_sha256"], checkpoint_sha256=candidate["checkpoint_sha256"],
+        current_index_handoff_sha256=candidate["current_index_handoff_sha256"],
+        split_manifest_sha256=inputs["preparation_inputs"]["expected_split_manifest_sha256"], rows=observed_rows)
+    _validate_aggregate_ranking_observation(observation, split_sha256=bound._guard(manifest).sha256,
+        query_rows=queries, retrieved_examples={row["id"]: [dict(id=example["id"], content=example)
+            for example in row["examples"]] for row in payload["rows"]})
     return dict(context_inputs=context, selection_provenance=dict(
         schema="legal-reviewed-ranked-training-context-preparation/v4",
         ranking_scope="fresh_at_preparation_only_not_later_context_authority",
         candidate_sha256=joint.checkpoint_digest(candidate), checkpoint_sha256=candidate["checkpoint_sha256"],
         current_index_handoff_sha256=candidate["current_index_handoff_sha256"],
         context_payload_sha256=bound._guard(payload).sha256, query_identity_bindings=provenance,
+        ranking_observation=observation,
         decoder_context_admitted=False, heldout_evaluation_performed=False,
         legal_applicability_verified=False, proof_authority=False, corpus_admitted=False))
