@@ -1,4 +1,4 @@
-"""Validate comparison evidence without opening sealed target JSON for parsing."""
+"""Validate visible comparison evidence and verify sealed target bytes at the required boundary."""
 from __future__ import annotations
 
 from collections import Counter
@@ -14,6 +14,7 @@ LEGACY_FROZEN_PLAN_SCHEMA = "legal-decoder-comparison-frozen-plan/v1"
 FROZEN_PLAN_SCHEMA = "legal-decoder-comparison-frozen-plan/v2"
 GROUPED_SPLITS = ("development", "challenge")
 GROUP_FIELDS = ("family_group", "actor_action_group")
+_MAX_INPUT_BYTES = 64 * 1024 ** 2
 
 
 def require(condition, message):
@@ -29,14 +30,17 @@ def canonical_digest(value):
 
 def _bytes(path):
     path = Path(path)
-    require(path.stat().st_size <= 64 * 1024 ** 2, "input artifact exceeds 64MiB")
-    return path.read_bytes()
+    require(path.stat().st_size <= _MAX_INPUT_BYTES, "input artifact exceeds 64MiB")
+    with path.open("rb") as stream:
+        raw = stream.read(_MAX_INPUT_BYTES + 1)
+    require(len(raw) <= _MAX_INPUT_BYTES, "input artifact exceeds 64MiB")
+    return raw
 
 
-def _verified(ref):
+def _verified(ref, *, mismatch="artifact bytes/hash differ from recorded reference"):
     raw = _bytes(ref["path"])
     require(len(raw) == ref["bytes"] and hashlib.sha256(raw).hexdigest() == ref["sha256"],
-            "artifact bytes/hash differ from recorded reference")
+            mismatch)
     return raw
 
 
@@ -52,11 +56,20 @@ def _parse(raw):
     return json.loads(raw, object_pairs_hook=unique, parse_constant=invalid)
 
 
-def validate_inputs(corpus, challenge_targets_path):
+def _sealed_bytes(reference, path):
+    return _verified({**reference, "path": path}, mismatch="sealed target file differs from frozen reference")
+
+
+def read_sealed_targets(reference, path):
+    """Parse the exact verified target snapshot after the fit is frozen."""
+    return _parse(_sealed_bytes(reference, path))
+
+
+def validate_inputs(corpus, challenge_targets_path=None):
     """Bind all visible rows/vectors to frozen plan and verified native receipts.
 
-    The sealed file is hashed as bytes only. No JSON parsing or target decoding
-    occurs until the caller finishes training and explicitly opens that file.
+    The fit validates the declared target commitment without reading the seal.
+    An explicit path also checks the seal's bytes without parsing them.
     """
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embedding_production as codec
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec as formula
@@ -66,10 +79,14 @@ def validate_inputs(corpus, challenge_targets_path):
     plan = _parse(_verified(corpus["frozen_plan"]))
     require(plan["schema"] in (LEGACY_FROZEN_PLAN_SCHEMA, FROZEN_PLAN_SCHEMA), "frozen plan schema differs")
     group_membership_bound = plan["schema"] == FROZEN_PLAN_SCHEMA
-    sealed_bytes = _bytes(challenge_targets_path)
     sealed_ref = corpus["sealed_targets"]
-    require(len(sealed_bytes) == sealed_ref["bytes"] and hashlib.sha256(sealed_bytes).hexdigest() == sealed_ref["sha256"],
-            "sealed target file differs from frozen reference")
+    require(type(sealed_ref) is dict and type(sealed_ref.get("bytes")) is int
+            and 0 <= sealed_ref["bytes"] <= _MAX_INPUT_BYTES
+            and type(sealed_ref.get("sha256")) is str
+            and re.fullmatch(r"[0-9a-f]{64}", sealed_ref["sha256"]) is not None,
+            "valid sealed target byte commitment required")
+    if challenge_targets_path is not None:
+        _sealed_bytes(sealed_ref, challenge_targets_path)
     splits = corpus["splits"]
     require({key: len(rows) for key, rows in splits.items()} == plan["split_counts"], "frozen split counts differ")
     plan_rows = {row["id"]: row for row in plan["rows"]}
@@ -173,6 +190,7 @@ def validate_inputs(corpus, challenge_targets_path):
             "native_receipts_verified": len(receipts), "embedding_statuses": dict(statuses),
             "frozen_plan_sha256": corpus["frozen_plan"]["sha256"],
             "sealed_targets_sha256": sealed_ref["sha256"], "sealed_targets_parsed": False,
+            "sealed_target_bytes_verified": challenge_targets_path is not None,
             "source_vector_binding_verified": True, "canonical_target_hashes_verified": "visible targets only",
             "training_only_vocabulary_verified": True,
             "authored_group_membership_verified": group_membership_bound,

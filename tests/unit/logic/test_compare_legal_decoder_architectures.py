@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import struct
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -155,20 +156,28 @@ validator = importlib.util.module_from_spec(validator_spec)
 validator_spec.loader.exec_module(validator)
 
 
-def validation_case(tmp_path, monkeypatch, *, group_plan=False, two_challenge=False):
+def validation_case(tmp_path, monkeypatch, *, group_plan=False, two_challenge=False, full_run=False):
     """A diagnostic receipt stub isolates the runner's binding checks."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_embedding_production as receipt_module
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_formula_codec
     fixture = json.loads((ROOT / "tests/fixtures/legal_formula_learning/v1.json").read_text())
     train = fixture["train"]
+    if full_run:
+        # These three rows cover the vocabulary used by the tiny run's panels.
+        train = [row for row in train if row["id"] in {
+            "agency-disclose-o-deadline", "agency-disclose-p-deadline", "agency-retain-f-deadline"}]
     frozen_codec = legal_formula_codec.fit_codec(train)
     challenge = {"id": "new-challenge", "source_text": "The agency shall disclose the file.",
                  "canonical_ir": rule(object="the file"), "family_group": "new-family", "actor_action_group": "new-group"}
-    rows = train + [challenge]
+    rows = [("train", row) for row in train] + [("challenge", challenge)]
     if two_challenge:
-        rows.append({**challenge, "id": "new-challenge-permission", "source_text": "The agency may disclose the file.",
-                     "canonical_ir": rule(modality="P", object="the file")})
+        rows.append(("challenge", {**challenge, "id": "new-challenge-permission",
+                     "source_text": "The agency may disclose the file.",
+                     "canonical_ir": rule(modality="P", object="the file")}))
+    if full_run:
+        rows.extend((split, fixture[split][0]) for split in ("tuning", "heldout", "regression"))
     plan_rows, bindings, receipt_inputs, receipt_results, source_paths = [], [], [], [], {}
+    sealed_rows = []
     splits = {key: [] for key in ("train", "tuning", "heldout", "regression", "development", "challenge", "oov")}
     def saved(name, payload, *, raw=False):
         content = payload if raw else json.dumps(payload, sort_keys=True).encode()
@@ -176,9 +185,8 @@ def validation_case(tmp_path, monkeypatch, *, group_plan=False, two_challenge=Fa
         path.write_bytes(content)
         return {"path": str(path), "sha256": hashlib.sha256(content).hexdigest(), "bytes": len(content)}
     receipt_ref = saved("receipt.json", b"diagnostic receipt stub", raw=True)
-    for i, row in enumerate(rows):
+    for i, (split, row) in enumerate(rows):
         row = copy.deepcopy(row)
-        split = "challenge" if i >= len(train) else "train"
         digest = hashlib.sha256(row["source_text"].encode()).hexdigest()
         row.update(source_sha256=digest, canonical_target_sha256=validator.canonical_digest(row["canonical_ir"]),
                    embedding=[0.] * 384)
@@ -191,6 +199,8 @@ def validation_case(tmp_path, monkeypatch, *, group_plan=False, two_challenge=Fa
             planned.update({field: row[field] for field in validator.GROUP_FIELDS})
         plan_rows.append(planned)
         if split == "challenge":
+            sealed_rows.append({key: row[key] for key in
+                                ("id", "source_sha256", "canonical_target_sha256", "canonical_ir")})
             del row["canonical_ir"]
         splits[split].append(row)
         bindings.append({"id": row["id"], "split": split, "input_id": str(i),
@@ -203,9 +213,15 @@ def validation_case(tmp_path, monkeypatch, *, group_plan=False, two_challenge=Fa
                                              validator.LEGACY_FROZEN_PLAN_SCHEMA),
         "split_counts": {key: len(value) for key, value in splits.items()}, "rows": plan_rows,
         "leakage_checks": {"frozen_codec_sha256": validator.canonical_digest(frozen_codec)}})
-    # This content would fail JSON parsing, proving pre-training verification
-    # only hashes the sealed file. Actual target validation happens post-freeze.
-    sealed_ref = saved("sealed.json", b"opaque sealed content intentionally not JSON", raw=True)
+    if full_run:
+        sealed_ref = saved("sealed.json", {
+            "schema": "legal-decoder-comparison-sealed-targets/v1", "split": "challenge",
+            "frozen_plan": plan_ref, "label_origin": "authored_synthetic_not_legal_authority",
+            "targets": sealed_rows,
+        })
+    else:
+        # Standalone integrity verification must accept opaque, committed bytes.
+        sealed_ref = saved("sealed.json", b"opaque sealed content intentionally not JSON", raw=True)
     data = {"execution": {"kind": "native"}, "model": {"dimension": 384}, "model_assets": [],
             "inputs": receipt_inputs, "results": receipt_results}
     class Receipt:
@@ -229,6 +245,7 @@ def test_input_validator_checks_native_bindings_without_parsing_sealed_targets(t
     result = validator.validate_inputs(corpus, sealed)
     assert result["rows_verified"] == 73
     assert result["sealed_targets_parsed"] is False
+    assert result["sealed_target_bytes_verified"] is True
     assert result["source_vector_binding_verified"] is True
     assert result["authored_group_membership_verified"] is False
 
@@ -283,6 +300,7 @@ def test_preparation_retains_frozen_group_membership_without_opening_targets(tmp
     evidence = json.loads((tmp_path / "input-validation.json").read_bytes())
     assert evidence["authored_group_membership_verified"] is True
     assert evidence["sealed_targets_parsed"] is False
+    assert evidence["sealed_target_bytes_verified"] is False
 
 
 @pytest.mark.parametrize("field", ("family_group", "actor_action_group"))
@@ -362,6 +380,164 @@ def test_input_validator_rejects_mutated_plan_or_sealed_bytes(tmp_path, monkeypa
     Path(corpus[artifact]["path"]).write_text("tampered")
     with pytest.raises(ValueError, match="differ"):
         validator.validate_inputs(corpus, sealed)
+
+
+def compare_run_case(tmp_path, monkeypatch, *, on_first_projection=None):
+    from ipfs_datasets_py.logic.formalization.autoencoder import legal_384_package
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import (
+        legal_formula_codec, legal_formula_learning, legal_hybrid_formula,
+        modal_joint_formula, modal_latent_formula,
+    )
+
+    corpus, seal, _ = validation_case(tmp_path, monkeypatch, group_plan=True,
+                                      two_challenge=True, full_run=True)
+    corpus_path = tmp_path / "corpus.json"
+    corpus_path.write_text(json.dumps(corpus))
+    relocated_seal = Path(seal).rename(tmp_path / "relocated-seal.json")
+    training = [{key: row[key] for key in ("id", "source_text", "canonical_ir")}
+                for row in corpus["splits"]["train"]]
+    source = {"codec": legal_formula_codec.fit_codec(training), "progress": {"optimizer_steps": 1}}
+    binding = {"diagnostic": "authored synthetic comparison"}
+    package = SimpleNamespace(model=object(), _payload={
+        "core_binding": binding, "embedding_contract": {},
+        "formula_checkpoint": {"progress": {"optimizer_steps": 1}},
+    })
+    args = SimpleNamespace(
+        corpus=corpus_path, challenge_targets=relocated_seal, output=tmp_path / "comparison",
+        source_checkpoint="fictional-source.json", source_sha256=legal_formula_learning.checkpoint_digest(source),
+        latent_package="fictional-latent.json", latent_sha256="a" * 64, steps=1, seconds=1, seeds=[71, 72],
+    )
+    events, manifests_at_open = [], []
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda _: None,
+                                                             __version__="fictional"))
+
+    def make_samples(rows, _contract):
+        if "project" not in events and on_first_projection is not None:
+            on_first_projection(corpus_path)
+        events.append("project")
+        return rows
+
+    class DiagnosticDecoder:
+        def __init__(self, checkpoint, **_options):
+            self.checkpoint = checkpoint
+
+        def project(self, vectors):
+            return vectors
+
+        def decode_formal_logic(self, texts, *_vectors, **_options):
+            return self.infer([{"source_text": text} for text in texts])
+
+        def infer(self, rows):
+            events.append("generate")
+            return {"rows": predictions(rows), "target_access": False, "teacher_forcing": False}
+
+    def train_decoder(checkpoint, training_rows, tuning_rows, *, max_steps, max_seconds):
+        events.append("fit")
+        assert [row["id"] for row in training_rows] == [row["id"] for row in training]
+        assert [row["id"] for row in tuning_rows] == [row["id"] for row in corpus["splits"]["tuning"]]
+        return {"checkpoint": {**checkpoint, "progress": {"optimizer_steps": max_steps}}, "report": {}}
+
+    def save_checkpoint(checkpoint, path):
+        head = comparison.write(path, checkpoint)
+        events.append("save")
+        return head
+
+    def load_checkpoint(path, *, expected_sha256):
+        assert comparison.sha(path) == expected_sha256
+        return comparison.read(path)
+
+    monkeypatch.setattr(legal_formula_learning, "load_checkpoint", lambda *_, **__: source)
+    monkeypatch.setattr(legal_formula_learning, "LearnedLegalFormulaDecoder", DiagnosticDecoder)
+    monkeypatch.setattr(legal_384_package, "load_package", lambda *_, **__: package)
+    monkeypatch.setattr(legal_384_package, "_rows", make_samples)
+    monkeypatch.setattr(modal_joint_formula, "_core_binding", lambda _: binding)
+    monkeypatch.setattr(modal_joint_formula, "raw_projection", lambda _, sample: sample["embedding"])
+    monkeypatch.setattr(modal_latent_formula, "LatentFormulaDecoder", DiagnosticDecoder)
+    monkeypatch.setattr(legal_hybrid_formula, "build_checkpoint", lambda *_, **__: {"model_state": {}})
+    monkeypatch.setattr(legal_hybrid_formula, "train_decoder", train_decoder)
+    monkeypatch.setattr(legal_hybrid_formula, "save_checkpoint", save_checkpoint)
+    monkeypatch.setattr(legal_hybrid_formula, "load_checkpoint", load_checkpoint)
+    monkeypatch.setattr(legal_hybrid_formula, "HybridLegalFormulaDecoder", DiagnosticDecoder)
+
+    open_path = Path.open
+
+    def record_open(path, mode="r", *options, **keywords):
+        if path == relocated_seal and ("r" in mode or "+" in mode):
+            events.append("seal")
+            manifest = args.output / "frozen-heads.json"
+            manifests_at_open.append(json.loads(manifest.read_bytes()) if manifest.is_file() else None)
+        return open_path(path, mode, *options, **keywords)
+
+    score = comparison.score
+
+    def record_score(*values):
+        events.append("score")
+        return score(*values)
+
+    monkeypatch.setattr(Path, "open", record_open)
+    monkeypatch.setattr(comparison, "score", record_score)
+    return args, corpus, events, manifests_at_open
+
+
+def assert_seal_opened_once_after_freeze(args, events, manifests_at_open):
+    expected = [(arm, seed) for seed in args.seeds for arm in comparison.ARMS]
+    assert events.count("seal") == 1, events
+    before, after = events[:events.index("seal")], events[events.index("seal") + 1:]
+    assert "project" in before and before.count("fit") == before.count("save") == len(expected)
+    assert set(before) <= {"project", "fit", "save"}
+    assert set(after) <= {"generate", "score"}
+    [manifest] = manifests_at_open
+    assert manifest is not None
+    assert [(row["arm"], row["seed"]) for row in manifest] == expected
+    assert all(Path(row["checkpoint"]["path"]).is_file() for row in manifest)
+
+
+def test_run_opens_challenge_seal_once_after_all_fits_and_before_scoring(tmp_path, monkeypatch):
+    args, corpus, events, manifests_at_open = compare_run_case(tmp_path, monkeypatch)
+    result = comparison.run(args)
+    assert_seal_opened_once_after_freeze(args, events, manifests_at_open)
+    assert events.index("seal") < events.index("generate") < events.index("score")
+    plan = json.loads((args.output / "plan.json").read_bytes())
+    assert plan["corpus_sha256"] == comparison.sha(args.corpus)
+    assert plan["challenge_targets_sha256"] == corpus["sealed_targets"]["sha256"]
+    assert result["new_challenge_target_access_after_all_training"] is True
+    challenge = json.loads((args.output / "existing_source" / "challenge.json").read_bytes())
+    assert [row["reference_sha256"] for row in challenge["metrics"]["rows"]] == [
+        row["canonical_target_sha256"] for row in corpus["splits"]["challenge"]]
+
+
+def test_run_refuses_stale_valid_seal_after_all_fits_without_generation(tmp_path, monkeypatch):
+    args, corpus, events, manifests_at_open = compare_run_case(tmp_path, monkeypatch)
+    # Keep valid JSON, unchanged parsed targets, and even the committed length.
+    stale = args.challenge_targets.read_bytes().replace(b'": ', b'" :', 1)
+    assert len(stale) == corpus["sealed_targets"]["bytes"]
+    assert hashlib.sha256(stale).hexdigest() != corpus["sealed_targets"]["sha256"]
+    args.challenge_targets.write_bytes(stale)
+    events.clear()
+    manifests_at_open.clear()
+
+    with pytest.raises(ValueError, match="sealed target.*(?:changed|differ)"):
+        comparison.run(args)
+    assert_seal_opened_once_after_freeze(args, events, manifests_at_open)
+    assert "generate" not in events and "score" not in events
+    assert not (args.output / "summary.json").exists()
+
+
+def test_run_refuses_corpus_replaced_during_projection(tmp_path, monkeypatch):
+    def replace_corpus(path):
+        path.write_bytes(b" " + path.read_bytes())
+
+    args, _, events, _ = compare_run_case(tmp_path, monkeypatch, on_first_projection=replace_corpus)
+    original_sha = comparison.sha(args.corpus)
+    with pytest.raises(ValueError, match="corpus changed"):
+        comparison.run(args)
+    assert "project" in events
+    assert not {"seal", "generate", "score"}.intersection(events)
+    assert comparison.sha(args.corpus) != original_sha
+    plan = args.output / "plan.json"
+    if plan.is_file():
+        assert json.loads(plan.read_bytes())["corpus_sha256"] == original_sha
+    assert not (args.output / "summary.json").exists()
 
 
 def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):

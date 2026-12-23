@@ -1,5 +1,21 @@
 # Current handoff
 
+### Open comparison targets after fitting is frozen
+
+The comparison producer prepares projections from one corpus snapshot and
+records that snapshot's digest and declared target commitment. Once every
+branch checkpoint and the frozen roster are saved, it checks the protected
+inputs, opens the explicit seal path once, and parses the same bytes whose
+size and hash it verified. Standalone input validation can still verify a
+seal's bytes without parsing the targets.
+
+All 289 local preparation, checker, and summary cases passed. The old
+producer opened the seal four times, including before fitting. Three new
+cases cover a relocated seal, a same-size replacement seal, and a corpus
+replacement during projection. The producer tests use authored data and
+fixture fits. A measured v2 fit still needs current grouped input preparation
+and resource admission.
+
 ### Verify frozen fitting lineage before decoder comparison builds
 
 The current comparison build checker shares the summary's checks for the

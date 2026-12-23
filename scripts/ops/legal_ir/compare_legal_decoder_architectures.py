@@ -190,10 +190,11 @@ def generate(kind, decoder, rows, control="normal"):
             "generation_inputs_contained_references": False}
 
 
-def preparation(args, output, source, package, joint, latent_module):
-    corpus = read(args.corpus)
+def preparation(args, output, source, package, joint, latent_module, *, corpus=None):
+    if corpus is None:
+        corpus = read(args.corpus)
     from scripts.ops.legal_ir.validate_legal_decoder_comparison_inputs import validate_inputs
-    validation = validate_inputs(corpus, args.challenge_targets)
+    validation = validate_inputs(corpus)
     require(validation["authored_group_membership_verified"] is True,
             "current comparison requires frozen authored group membership")
     write(output / "input-validation.json", validation)
@@ -251,7 +252,13 @@ def run(args):
     source_decoder = source_module.LearnedLegalFormulaDecoder(source)
     output = Path(args.output).resolve()
     output.mkdir(parents=True, exist_ok=False)
-    prepared, prepared_ref, latent_decoder = preparation(args, output, source, package, joint, latent_module)
+    corpus_bytes = validation._bytes(args.corpus)
+    corpus_sha256 = hashlib.sha256(corpus_bytes).hexdigest()
+    corpus = validation._parse(corpus_bytes)
+    del corpus_bytes
+    prepared, prepared_ref, latent_decoder = preparation(
+        args, output, source, package, joint, latent_module, corpus=corpus)
+    sealed_ref = corpus["sealed_targets"]
     train = training_rows(prepared["train"] + prepared["development"])
     tune = training_rows(prepared["tuning"])
     fit_manifests = {"training_manifest_sha256": hybrid.checkpoint_digest(train),
@@ -266,7 +273,7 @@ def run(args):
             "latent_package": {"path": args.latent_package, "sha256": args.latent_sha256},
             "source_parent_optimizer_steps": source["progress"]["optimizer_steps"],
             "latent_parent_optimizer_steps": package._payload["formula_checkpoint"]["progress"]["optimizer_steps"],
-            "corpus_sha256": sha(args.corpus), "challenge_targets_sha256": sha(args.challenge_targets),
+            "corpus_sha256": corpus_sha256, "challenge_targets_sha256": sealed_ref["sha256"],
             "challenge_targets_read_for_fit": False, "latent_contract": contract,
             "prepared_inputs": prepared_ref, "fit_manifests": fit_manifests,
             "counts": {key: len(rows) for key, rows in prepared.items()}, "arms": ARMS,
@@ -304,8 +311,8 @@ def run(args):
     frozen_ref = write(output / "frozen-heads.json", frozen)
     require(sha(output / "plan.json") == plan_ref["sha256"], "fitting plan changed")
     require(sha(output / "prepared-inputs.json") == prepared_ref["sha256"], "prepared fitting inputs changed")
-    require(sha(args.challenge_targets) == plan["challenge_targets_sha256"], "sealed targets changed")
-    targets = read(args.challenge_targets)["targets"]
+    require(sha(args.corpus) == corpus_sha256, "corpus changed")
+    targets = validation.read_sealed_targets(sealed_ref, args.challenge_targets)["targets"]
     by_id = {row["id"]: row for row in targets}
     require(len(by_id) == len(targets) == len(prepared["challenge"]), "challenge target coverage differs")
     challenge_refs = []
