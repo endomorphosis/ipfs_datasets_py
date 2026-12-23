@@ -2620,6 +2620,36 @@ def test_compiler_selects_exact_raw_quoted_object_from_the_normalized_view(space
 
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("open_quote", "close_quote"), [('“', '”'), ('"', '"')], ids=("curly", "straight"))
+@pytest.mark.parametrize("identifier", ("Form_A", "Form A"), ids=("underscore", "space"))
+def test_exact_raw_quoted_identifier_round_trips_with_both_in_vocabulary(
+    calendar_profile, open_quote, close_quote, identifier,
+):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    underscored = f"notice titled {open_quote}Form_A{close_quote}"
+    spaced = f"notice titled {open_quote}Form A{close_quote}"
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file",), (underscored, spaced), ())
+    compiler = TypedDeonticCanonicalCompiler()
+    object_atom = f"notice titled {open_quote}{identifier}{close_quote}"
+    source = f"Clerk must file {object_atom}."
+    expected_ir = CanonicalRoundTripIR((CanonicalRule("O", "clerk", "file", object_atom),))
+    forward = compiler.compile(CompilerRequest(source, "raw-quoted-identifier", atom_vocabulary=vocabulary))
+    assert forward.status is OperationStatus.SUCCESS
+    assert forward.canonical_ir == expected_ir
+
+    request = _calendar_request(expected_ir) if calendar_profile else _request(*expected_ir.rules)
+    rendered = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile(request)
+    assert rendered.status is OperationStatus.SUCCESS
+    assert rendered.text == source
+    restored = compiler.compile(
+        CompilerRequest(rendered.text, "raw-quoted-identifier-roundtrip", atom_vocabulary=vocabulary)
+    )
+    assert restored.status is OperationStatus.SUCCESS
+    assert restored.canonical_ir == expected_ir
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
 @pytest.mark.parametrize(("action", "object_atom", "expected_facet"), [
     ("file", "notice_at_the_time_of_inspection", "object"),
     ("file_notice_at_the", "time_of_inspection", "action"),

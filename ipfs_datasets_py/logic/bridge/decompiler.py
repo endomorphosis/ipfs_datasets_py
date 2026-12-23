@@ -43,6 +43,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_contracts import (
 from ipfs_datasets_py.logic.legal_ir.canonical_decompiler import (
     SourceWithheldCanonicalDecompiler,
     _UnsupportedQualifierSurface,
+    _readable_atom,
     _require_sentence_count,
     decompile_rule,
 )
@@ -77,10 +78,6 @@ def decompiler_identity_payload() -> dict[str, object]:
 
 
 CANONICAL_DECOMPILER_IDENTITY_CID: Final = cid_for_dag_json(decompiler_identity_payload())
-
-
-def _readable_atom(atom: str) -> str:
-    return " ".join(atom.replace("_", " ").split())
 
 
 def _rule_facets(rule: CanonicalRule) -> dict[str, object]:
@@ -234,6 +231,15 @@ def _quoted_literals(text: str) -> tuple[str, ...]:
     )
 
 
+def _surface_around_quoted_literals(text: str) -> tuple[str | None, ...]:
+    """Keep the ordered prose and position of each complete literal."""
+    masked = zip(text, _quoted_mask(text, include_unclosed=False), strict=True)
+    return tuple(
+        None if quoted else _normalized_surface("".join(character for character, _ in span))
+        for quoted, span in groupby(masked, key=itemgetter(1))
+    )
+
+
 def _unmatched_surface_explanations(
     rule: CanonicalRule,
     surface: str,
@@ -327,7 +333,10 @@ def detect_surface_semantic_differences(
             },)
     rendered = [_normalized_surface(unit) for unit in rendered_units]
     exact_order = normalized == " ".join(rendered)
-    if exact_order and _quoted_literals(text) == _quoted_literals(" ".join(rendered_units)):
+    rendered_text = " ".join(rendered_units)
+    expected_literals = _quoted_literals(rendered_text)
+    observed_literals = _quoted_literals(text)
+    if exact_order and observed_literals == expected_literals:
         return _check_known_surface_boundaries(rendered_units)
     quoted_difference = ({"kind": _CHANGED_QUOTED_LITERAL},)
     if any("." in unit[:-1] for unit in rendered):
@@ -359,6 +368,10 @@ def detect_surface_semantic_differences(
         for key, unit in zip(reversed(expected_units), reversed(rendered_units), strict=True):
             matching_units.setdefault(key, []).append(unit)
         return _check_known_surface_boundaries([matching_units[key].pop() for key in observed_order])
+
+    if (observed_literals and expected_literals and observed_literals != expected_literals
+            and _surface_around_quoted_literals(text) == _surface_around_quoted_literals(rendered_text)):
+        return quoted_difference
 
     # Count occurrences, not rule CIDs: identical rules remain distinct entries.
     # Cancellation is linear in the input size and never recursively matches a

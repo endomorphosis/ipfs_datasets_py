@@ -1,5 +1,25 @@
 # Current handoff
 
+### Preserve quoted identifiers in canonical round trips
+
+An explicitly written quoted identifier such as `notice titled "Form_A"`
+retains its underscore when rendered from typed IR. The existing convention
+still expands separators in legacy encoded atoms and bare quoted atoms.
+The reverse diagnostic reports a changed literal when the surrounding
+prose matches, while valid whole-rule permutations retain their association.
+
+Five authored baseline cases reproduced the lost identifier or the missing
+diagnostic. The local compiler, pipeline, decompiler, and reconstruction
+suites passed all 2,005 cases after restoring the pinned benchmark and
+workspace fixtures and incorporating the concurrent passive-voice guard.
+
+### Replay the six-case V5 training handoff
+
+The retained fictional archive reproduced all six tokenized records on
+Datasets `324b15c1`, with the same signed occurrences and zero training and
+evaluation masks. The current software replay keeps the historical Lean
+and archive identities. Independent statutory review remains pending.
+
 ## Keep Lean attempt diagnostics and signed source selection attached to evidence
 
 The proof cache now checks that the selected successful attempt and result

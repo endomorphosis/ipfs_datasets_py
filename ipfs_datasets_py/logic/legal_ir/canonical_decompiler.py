@@ -147,17 +147,18 @@ def frozen_decompiler_config() -> dict[str, str]:
 
 
 def _readable_atom(atom: str) -> str:
-    """Apply the frozen ``underscore_to_space_v1`` atom surface."""
+    """Render legacy atom separators and preserve explicitly written literals."""
 
     if atom == "if_compared":
         return "when compared"
-    # Apply legacy atom separators, but retain explicitly spelled spacing
-    # within a complete quoted literal. The mask uses the rendered spelling
-    # so an underscore immediately before a quote acts as a word separator.
+    # Keep the legacy spelling for underscore-delimited atoms and bare quoted
+    # atoms. An explicitly spelled surrounding phrase keeps its quoted data.
     quoted = _quoted_mask(atom.replace("_", " "), include_unclosed=False)
+    surrounding = "".join(character for character, inside in zip(atom, quoted, strict=True) if not inside)
+    encoded = not surrounding.strip() or "_" in surrounding
     return re.sub(
         r"[\s_]+",
-        lambda match: match[0] if quoted[match.start()] and "_" not in match[0] else " ",
+        lambda match: match[0] if quoted[match.start()] and (not encoded or "_" not in match[0]) else " ",
         atom,
     ).strip()
 

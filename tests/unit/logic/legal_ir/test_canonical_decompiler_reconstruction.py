@@ -533,6 +533,17 @@ def test_surface_detector_preserves_quoted_title_literal(quote, replacement):
     assert detect_surface_semantic_differences(ir, ordinary_prose_variant) == ()
 
 
+def test_surface_detector_classifies_underscore_removed_from_raw_quoted_identifier():
+    rule = CanonicalRule("O", "clerk", "file", "notice titled “Form_A”")
+    ir = CanonicalRoundTripIR((rule,))
+    unchanged = "Clerk must file notice titled “Form_A”."
+    changed = "Clerk must file notice titled “Form A”."
+
+    differences = detect_surface_semantic_differences(ir, changed)
+    assert any(item["kind"] == "changed_quoted_literal" for item in differences)
+    assert detect_surface_semantic_differences(ir, unchanged) == ()
+
+
 def test_quoted_literal_counts_survive_rule_reordering_and_prose_apostrophes():
     rules = tuple(
         CanonicalRule("O", "officer", "file", f"the clerk's copy of '{title}'")
