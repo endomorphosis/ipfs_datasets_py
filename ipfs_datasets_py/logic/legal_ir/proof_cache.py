@@ -495,10 +495,13 @@ def _binding_authority_matches_context(
 def _binding_matches_compiler_request(binding: Mapping[str, Any]) -> bool:
     """Check the selected request's compiler evidence at issue and reuse."""
     result = binding["result"]
+    attempt = binding["attempt"]
     kernel = result["payload"]["kernel_receipt"]
-    # Imported ProofResult envelopes can be issued without passing through
-    # LeanKernelOutcome. Replay its diagnostic agreement check here as well.
-    if tuple(result.get("diagnostics", ())) != tuple(kernel["diagnostics"]):
+    # Imported evidence can omit LeanKernelOutcome. Match its receipt to
+    # both the result and the selected successful attempt.
+    diagnostics = tuple(kernel["diagnostics"])
+    if (tuple(result.get("diagnostics", ())) != diagnostics
+            or tuple(attempt.get("diagnostics", ())) != diagnostics):
         return False
     fictional = kernel["native_identity"]["observation_kind"] == "trusted_fictional_identity_fixture"
     if not fictional:
@@ -511,7 +514,7 @@ def _binding_matches_compiler_request(binding: Mapping[str, Any]) -> bool:
             "pos": {"line": report["source_line"], "column": report["source_column"]},
             "data": report["report_text"],
         })
-        if binding["attempt"]["usage"]["output_bytes"] < len(diagnostic):
+        if attempt["usage"]["output_bytes"] < len(diagnostic):
             return False
     return _recorded_resources_match(
         kernel["toolchain"], request_memory=binding["request"]["bounds"]["max_memory_bytes"],

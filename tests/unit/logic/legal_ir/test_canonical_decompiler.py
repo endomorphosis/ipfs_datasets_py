@@ -2166,7 +2166,18 @@ def test_source_withheld_preserves_recipient_boundary(calendar_profile, action, 
     pytest.param("agency", "file", "notice_only_with_prior_permission", ("within_48_hours",), (),
                  True, id="permission-before-deadline"),
     pytest.param("only_with_approval,_the_agency", "file", "notice", (), (), True, id="fronted-opaque-actor"),
+    pytest.param("with_the_permission_of_the_director,_the_agency", "file", "notice", (), (),
+                 True, id="fronted-named-permission"),
+    pytest.param("agency", "file", "notice_with_prior_written_consent_from_the_registrar", (), (),
+                 True, id="postposed-named-consent"),
+    pytest.param("only_at_the_request_of_a_court,_the_agency", "file", "notice", (), (),
+                 True, id="fronted-exclusive-request"),
+    pytest.param("agency", "file_notice_only", "at_the_request_of_a_court", (), (),
+                 True, id="exclusive-request-across-atoms"),
     pytest.param("agency", "file", '"Notice Only With Approval"', (), (), False, id="quoted-title"),
+    pytest.param("agency", "file", '"Notice With Permission Of The Director"', (), (), False,
+                 id="quoted-named-permission"),
+    pytest.param("agency", "file", "the_approval_of_the_director", (), (), False, id="literal-approval-object"),
     pytest.param("agency", "file", "approval_document", (), (), False, id="approval-noun"),
     pytest.param("agency", "file", "notice_only_with_blue_ink", (), (), False, id="ordinary-with-phrase"),
     pytest.param("agency", "file", "notice", (), ("prior_approval_is_granted",), False, id="ordinary-condition"),
@@ -2191,6 +2202,26 @@ def test_source_withheld_approval_necessity_preserves_scope_boundary(
             expected.extend(("if", conditions[0]))
         assert result.status is OperationStatus.SUCCESS and receipt is not None
         assert result.text == " ".join(expected).replace("_", " ") + "."
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize("connector", ["along with", "together with"])
+def test_named_approval_document_accompaniment_retains_both_directions(calendar_profile, connector):
+    from ipfs_datasets_py.logic.legal_ir.canonical_compiler import TypedDeonticCanonicalCompiler
+
+    text = f"The clerk may file notice {connector} the permission of the Director."
+    object_atom = f"notice {connector} the permission of the Director".replace(" ", "_")
+    rule = CanonicalRule("P", "the_clerk", "file", object_atom)
+    vocabulary = CanonicalAtomVocabulary(actors=(rule.actor,), actions=(rule.action,), objects=(rule.object,))
+    compiled = TypedDeonticCanonicalCompiler().compile(
+        CompilerRequest(text, "approval-accompaniment-control", atom_vocabulary=vocabulary)
+    )
+    expected = CanonicalRoundTripIR((rule,))
+    assert compiled.status is OperationStatus.SUCCESS and compiled.canonical_ir == expected
+    request = _calendar_request(expected) if calendar_profile else _request(rule)
+    rendered, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+    assert rendered.status is OperationStatus.SUCCESS and receipt is not None
+    assert rendered.text == text
 
 
 @pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))

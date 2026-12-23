@@ -201,10 +201,16 @@ def _reviewed_split_source_version(document_id):
 
 
 def _matches_reviewed_split_occurrence(example, occurrence, admitted_versions, versions_by_source_id):
-    """Bind version CIDs and structured references to known signed source IDs."""
+    """Bind recognized split source references to the exact signed occurrence."""
     identity = example.source_span_identity
     if identity is None:
-        version, separator, suffix = example.source_span_key.partition(":")
+        key = example.source_span_key
+        versions = versions_by_source_id.get(key)
+        # An enrolled document may use an ID that looks like a range.
+        # Recognized version CIDs retain precedence as explicit version pins.
+        if versions is not None and _reviewed_split_source_version(key) is None:
+            return len(versions) == 1 and occurrence[0] in versions
+        version, separator, suffix = key.partition(":")
     else:
         version = identity.document_id
     canonical = version if version in admitted_versions else _reviewed_split_source_version(version)

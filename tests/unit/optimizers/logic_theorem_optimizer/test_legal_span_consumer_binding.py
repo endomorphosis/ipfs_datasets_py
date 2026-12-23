@@ -2004,6 +2004,16 @@ def test_signed_v3_legacy_numeric_source_id_binds_reviewed_split_occurrence(oper
         operation, selection, span_form="range", structured=False)
 
 
+@pytest.mark.parametrize("operation", ("training", "heldout_evaluation"))
+@pytest.mark.parametrize("selection", (
+    "exact", "other_source_id", "opaque_group", "shared_source_id", "shared_exact_version",
+    "literal_interval_source_id", "other_literal_interval_source_id",
+))
+def test_signed_v3_legacy_whole_source_id_binds_reviewed_split_document(operation, selection):
+    _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
+        operation, selection, span_form="whole_document", structured=False)
+
+
 def _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
         operation, selection, *, span_form, structured=True):
     from dataclasses import replace
@@ -2014,32 +2024,47 @@ def _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
     unit = current["declaration"]["units"][-1]
     source_id = unit["source_version"]["source_id"]
     other = current["declaration"]["units"][0]
-    if selection in ("shared_source_id", "shared_exact_version"):
+    shared = selection in ("shared_source_id", "shared_exact_version")
+    literal = selection in ("literal_interval_source_id", "other_literal_interval_source_id")
+    if shared or literal:
         # A source ID may describe more than one independently signed view.
-        # Keep the other unit's provision, revision and original bytes.
-        version = other["source_version"]
-        occurrence = other["occurrence"]
-        assert version["record_cid"] != unit["source_version"]["record_cid"]
-        assert version["source_id"] != source_id
+        # It may also look exactly like coordinates in another signed view.
+        selected = unit if selection == "literal_interval_source_id" else other
+        version = selected["source_version"]
+        occurrence = selected["occurrence"]
+        assert other["source_version"]["record_cid"] != unit["source_version"]["record_cid"]
+        assert other["source_version"]["source_id"] != source_id
+        label = source_id
+        if literal:
+            interval_parent = other if selected is unit else unit
+            start, end = unit["occurrence"]["start_char"], unit["occurrence"]["end_char"]
+            label = f"{interval_parent['source_version']['record_cid']}:{start}:{end}"
         raw_pin, view_pin = version["raw_artifact"]["sha256"], version["extracted_view"]["sha256"]
-        source = current["source_inputs"][other["unit_id"]]
-        other["source_version"] = corpus_source.build_source_version(
-            source_id=source_id, release_id=version["release_id"], edition=version["edition"],
+        source = current["source_inputs"][selected["unit_id"]]
+        selected["source_version"] = corpus_source.build_source_version(
+            source_id=label, release_id=version["release_id"], edition=version["edition"],
             provision_id=version["provision_id"], **source,
             expected_raw_sha256=raw_pin, expected_extracted_sha256=view_pin,
             extraction_profile=version["extracted_view"]["extraction_profile"],
             normalization_profile=version["extracted_view"]["normalization_profile"],
             media_type=version["raw_artifact"]["media_type"],
         )
-        other["occurrence"] = corpus_source.build_source_occurrence(
-            other["source_version"], extracted_text=source["extracted_text"],
+        selected["occurrence"] = corpus_source.build_source_occurrence(
+            selected["source_version"], extracted_text=source["extracted_text"],
             expected_raw_sha256=raw_pin, expected_extracted_sha256=view_pin,
             **{key: occurrence[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")},
         )
         assert other["source_version"]["record_cid"] != unit["source_version"]["record_cid"]
+        helper.bind_reviewed_occurrences(current, {
+            item["unit_id"]: {**current["source_inputs"][item["unit_id"]],
+                              "source_version": item["source_version"], "occurrence": item["occurrence"]}
+            for item in current["declaration"]["units"]
+        })
         current["preparation"] = helper.prepare(admission, current)
         helper.refresh_signed_reviews(current, admission)
         _, _, _, rows, options = reviewed_public_mixed_consumer_case(operation=operation, current=current)
+        if literal:
+            source_id = label
 
     occurrence = unit["occurrence"]
     start, end = occurrence["start_char"], occurrence["end_char"]
@@ -2077,7 +2102,7 @@ def _assert_signed_v3_structured_source_id_binds_reviewed_split_occurrence(
         owner.consume_reviewed_source_span_binding_v3(
             binding, rows, **reviewed_validation_inputs(options), consumer=calls.append)
 
-    if selection in ("shifted", "other_source_id", "shared_source_id"):
+    if selection in ("shifted", "other_source_id", "shared_source_id", "other_literal_interval_source_id"):
         with pytest.raises(owner.SourceSpanConsumerBindingError, match="split source coordinates differ"):
             consume()
         assert calls == []

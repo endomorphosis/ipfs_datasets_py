@@ -19,10 +19,15 @@ MAX_SOURCE_CHARS = 65_536
 MAX_DIAGNOSTICS = 128
 
 APPROVAL_NECESSITY_UNRESOLVED = "approval_necessity_unresolved"
+_APPROVAL_TERM = (
+    r"(?:(?:the|an?)\s+)?(?:(?:prior|advance|express|written)\s+){0,3}"
+    r"(?:approval|consent|authorization|permission)"
+)
 _APPROVAL_REQUIREMENT = re.compile(
-    r"(?P<negated>\bnot\s+)?\bonly\s+with\s+(?:(?:the|an?)\s+)?"
-    r"(?:(?:prior|advance|express|written)\s+){0,3}"
-    r"(?:approval|consent|authorization|permission)\b",
+    rf"(?P<negated>\bnot\s+)?\bonly\s+(?:with\s+{_APPROVAL_TERM}\b"
+    r"|at\s+(?:the\s+)?(?:written\s+)?request\s+of\b(?=\s+\S))"
+    rf"|(?:(?P<accompaniment>\b(?:along|together)\s+))?"
+    rf"\bwith\s+{_APPROVAL_TERM}\s+(?:of|from)\b(?=\s+\S)",
     re.IGNORECASE,
 )
 
@@ -766,11 +771,11 @@ def subject_exception_boundary_view(source: str) -> str:
 
 
 def approval_requirement_markers(text: str) -> tuple[tuple[int, int], ...]:
-    """Locate literal approval cues without assigning a condition direction."""
-    # "Not only with ... but also ..." does not assert necessity.
+    """Locate literal approval and request cues without assigning a scope."""
+    # Additive and accompaniment phrases leave the named document literal.
     matches = tuple(
         match.span() for match in _APPROVAL_REQUIREMENT.finditer(text)
-        if match["negated"] is None
+        if match["negated"] is None and match["accompaniment"] is None
     )
     if not matches:
         return ()

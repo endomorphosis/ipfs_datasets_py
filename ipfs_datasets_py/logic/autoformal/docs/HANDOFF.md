@@ -1,5 +1,36 @@
 # Current handoff
 
+## Keep Lean attempt diagnostics and signed source selection attached to evidence
+
+The proof cache now checks that the selected successful attempt and result
+agree with the accepted Lean receipt. An inconsistent historical record
+remains readable, and replay withholds proof credit. The pinned native
+fixture still has its original bytes. Four reproduced failures now pass,
+and all 1,017 selected software cases passed.
+
+Signed TRAIN and held-out consumer bindings now join exact legacy
+whole-document keys to the uniquely selected source version. A different
+enrolled source or an ambiguous source ID requires corrected provenance
+before dispatch. Literal enrolled IDs take precedence over interval syntax.
+Explicit version CIDs, verified intervals and opaque legacy labels retain
+their existing behavior. All 94 selected signed
+fixture and compatibility cases passed.
+
+## Preserve named approval and request scope in the flat rule profile
+
+The source compiler and both current source-withheld profiles detect
+explicit authority phrases such as “with the permission of” and exclusive
+request phrases such as “only at the request of”. When the flat profile
+cannot represent the dependency, it withholds the rule and preserves
+unrelated duties eligible for explicit partial compilation. Ordinary
+quoted titles, filing accompaniment and nominal uses of approval still pass.
+
+Fourteen reproduced failures now pass. All 2,636
+selected local cases passed. Three pre-existing failures and one subprocess
+case were excluded from that selected run. These qualifications use authored
+or fictional inputs. Native execution, statutory review and CUDA evaluation
+remain separate gates.
+
 ## Compare two ranked TRAIN contexts on the same held-out cases
 
 The saved evaluator can now compare two ranking modes with the same

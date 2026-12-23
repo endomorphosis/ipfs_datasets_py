@@ -1454,6 +1454,39 @@ def test_approval_necessity_partial_keeps_only_unrelated_rule():
     assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
 
 
+@pytest.mark.parametrize("qualifier", [
+    "with the permission of the Director",
+    "with prior written consent from the registrar",
+    "only at the request of a court",
+])
+@pytest.mark.parametrize("fronted", [False, True], ids=["postposed", "fronted"])
+def test_flat_compiler_refuses_unrepresented_named_approval_or_request(qualifier, fronted):
+    text = (f"{qualifier.capitalize()}, the clerk may file notice." if fronted
+            else f"The clerk may file notice {qualifier}.")
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency", qualifier + ", the clerk"),
+        actions=("file", "submit"),
+        objects=("notice", "backup_report", ("notice " + qualifier).replace(" ", "_")),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(text, vocabulary=vocabulary))
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+    assert [issue.code for issue in result.unsupported_semantics] == [
+        "typed_deontic.approval_necessity_unresolved",
+    ]
+
+    neighbor = "The agency must submit backup report."
+    expected = compiler.compile(_request(neighbor, vocabulary=vocabulary))
+    assert expected.status is OperationStatus.SUCCESS
+    partial = compiler.compile(_request(
+        text + " " + neighbor, vocabulary=vocabulary, allow_explicit_partial=True,
+    ))
+    assert partial.status is OperationStatus.SUCCESS and partial.canonical_ir == expected.canonical_ir
+    issue, = partial.unsupported_semantics
+    assert issue.code == "typed_deontic.approval_necessity_unresolved"
+    assert issue.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+
+
 def test_projection_preserves_approval_warning_when_scope_is_unavailable() -> None:
     norm = _Norm({
         "norm_type": "permission", "actor": "agency", "action": "file",
