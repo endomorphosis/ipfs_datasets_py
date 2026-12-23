@@ -4588,6 +4588,94 @@ def test_flat_compiler_refuses_unrepresented_conditional_clause_with_opaque_atom
     assert issue.disposition is UnsupportedDisposition.ABSTAIN
 
 
+@pytest.mark.parametrize(("clause", "join"), [
+    ("For so long as appointed", ", "),
+    ("For as long as appointed", ", "),
+    ("As long as appointed", ",\n"),
+    ("For so long as appointed", ",\r\n"),
+    ('For as long as "Emergency" applies', ",\n"),
+    ('For as long as "Emergency, Stage 2" applies', ",\n"),
+    ('For as long as "Emergency. Stage 2" applies', ",\n"),
+    ("For the duration of the appointment", ",\n"),
+    ("Throughout the appointment", ", "),
+    ("Throughout the appointment", ",\n"),
+])
+def test_continuing_scope_remains_attached_to_its_operative_rule(clause, join):
+    affected = clause + join + "the clerk may file notice."
+    neighbor = "The agency must submit backup report."
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency", f"{clause}, the clerk"),
+        actions=("file", "submit"), objects=("notice", "backup_report"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    result = compiler.compile(_request(affected, vocabulary=vocabulary))
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+    issue, = [item for item in result.unsupported_semantics
+              if item.code == "typed_deontic.unrepresented_condition_direction"]
+    assert clause in affected[issue.start:issue.end]
+    assert issue.disposition is UnsupportedDisposition.ABSTAIN
+
+    expected = compiler.compile(_request(neighbor, vocabulary=vocabulary))
+    assert expected.status is OperationStatus.SUCCESS
+    partial = compiler.compile(_request(affected + " " + neighbor, vocabulary=vocabulary,
+                                        allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS and partial.canonical_ir == expected.canonical_ir
+    assert any(item.code == issue.code and item.disposition is UnsupportedDisposition.EXPLICIT_PARTIAL
+               for item in partial.unsupported_semantics)
+
+
+@pytest.mark.parametrize("clause", ["for as long as appointed", "for the duration of the appointment",
+                                    "throughout the appointment"])
+def test_continuing_scope_wrapped_after_the_predicate_is_not_dropped(clause):
+    source = f"The clerk may file notice,\n{clause}."
+    vocabulary = _vocabulary(actors=("clerk",), actions=("file",), objects=("notice",))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary))
+    assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+    assert any(item.code == "typed_deontic.unrepresented_condition_direction"
+               for item in result.unsupported_semantics)
+
+
+@pytest.mark.parametrize("join", [", ", ",\n", ",\r\n"], ids=("inline", "lf", "crlf"))
+def test_postposed_exception_does_not_grant_an_unconditional_filing_rule(join):
+    first = f"The clerk must file notice{join}barring an emergency."
+    second = "The agency may submit backup report."
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency"), actions=("file", "submit"),
+        objects=("notice", "backup_report", "notice,_barring_an_emergency"),
+    )
+    compiler = TypedDeonticCanonicalCompiler()
+    strict = compiler.compile(_request(first, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+    assert any(item.code == "typed_deontic.unrepresented_condition_direction"
+               for item in strict.unsupported_semantics)
+    control = compiler.compile(_request(second, vocabulary=vocabulary))
+    partial = compiler.compile(_request(first + " " + second, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is control.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir == control.canonical_ir
+
+
+@pytest.mark.parametrize(("location", "expected_issue"), [
+    ("hearing room", "typed_deontic.unrepresented_procedure"),
+    ("appeal office", "typed_deontic.unrepresented_procedure"),
+    ("emergency response center", None),
+])
+def test_throughout_in_a_location_does_not_become_a_temporal_condition(location, expected_issue):
+    object_atom = f"notice throughout the {location}"
+    result = TypedDeonticCanonicalCompiler().compile(_request(
+        f"The agency may file {object_atom}.",
+        vocabulary=_vocabulary(actors=("agency",), actions=("file",), objects=(object_atom,)),
+    ))
+    if expected_issue is None:
+        assert result.status is OperationStatus.SUCCESS
+        assert result.unsupported_semantics == ()
+        assert result.canonical_ir == CanonicalRoundTripIR((
+            CanonicalRule("P", "agency", "file", object_atom),
+        ))
+    else:
+        assert result.status is OperationStatus.ABSTAINED and result.canonical_ir is None
+        assert tuple(item.code for item in result.unsupported_semantics) == (expected_issue,)
+
+
 @pytest.mark.parametrize("head", ["on condition that", "in the event that", "so long as"])
 def test_flat_compiler_preserves_quoted_conditional_title(head):
     object_atom = f'a notice titled "{head}"'
