@@ -3,7 +3,8 @@
 
 Preflight joins the saved generation to the frozen checkpoint and ordered
 challenge inputs before selection. Current comparisons check batch receipts
-and replay saved tokens with the frozen checkpoint codec. Historical v1
+and replay saved tokens with the frozen checkpoint codec. Each current
+branch must match its declared optimizer budget and generation identity. Historical v1
 retains its receipt checks.
 Selection uses no canonical references or semantic scores. Every challenge
 row is accounted for, and the exact
@@ -74,13 +75,13 @@ def _digest_pin(value, label):
     return value
 
 
-def _read_checkpoint_codec(path, expected_sha256, pins, owner, label):
+def _read_checkpoint(path, expected_sha256, pins, owner, label):
     checkpoint, pins[path] = _read_snapshot(
         path, max_bytes=owner.MAX_BYTES, expected_sha256=expected_sha256, label=label)
     require(type(checkpoint) is dict and checkpoint.get("schema") == owner.SCHEMA
             and owner.checkpoint_digest(checkpoint) == expected_sha256,
             label + " canonical identity differs")
-    return checkpoint.get("codec")
+    return checkpoint
 
 
 def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
@@ -91,6 +92,7 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
         legal_formula_codec, legal_formula_learning, legal_hybrid_formula, modal_latent_formula,
     )
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import ARMS, LEGACY_SCHEMA, SCHEMA as comparison_schema
+    from scripts.ops.legal_ir.summarize_legal_decoder_comparison import _validate_frozen_hybrid_branch
 
     schema = summary.get("schema")
     require(schema in (LEGACY_SCHEMA, comparison_schema)
@@ -101,7 +103,10 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
         plan_path, expected_sha256=_digest_pin(summary.get("plan_sha256"), "comparison plan"),
         label="comparison plan")
     require(plan.get("schema") == schema, "comparison plan schema differs")
+    requested_steps = plan.get("new_steps_per_arm")
     if schema == comparison_schema:
+        require(type(requested_steps) is int and requested_steps > 0,
+                "positive requested optimizer step count required")
         prepared_ref = plan.get("prepared_inputs")
         prepared_pin = prepared_ref.get("sha256") if isinstance(prepared_ref, dict) else None
         require(prepared_sha256 == _digest_pin(prepared_pin, "prepared inputs"),
@@ -137,24 +142,30 @@ def _comparison_checkpoints(directory, summary, latent_package_path, pins, *,
             "latent package formula checkpoint required")
     formula_sha256 = modal_latent_formula.checkpoint_digest(formula)
     checkpoints = {
-        "existing_source": ("source", source_sha256),
-        "existing_latent": ("latent", formula_sha256),
+        "existing_source": ("source", source_sha256, None),
+        "existing_latent": ("latent", formula_sha256, None),
     }
     codecs = {}
     if schema == comparison_schema:
         source_path = source_checkpoint_path or source_ref.get("path")
         require(type(source_path) is str and bool(source_path), "source checkpoint path required")
-        codecs["existing_source"] = _read_checkpoint_codec(
+        source_checkpoint = _read_checkpoint(
             Path(source_path).resolve(), source_sha256, pins, legal_formula_learning, "source checkpoint")
+        codecs["existing_source"] = source_checkpoint.get("codec")
         codecs["existing_latent"] = formula.get("codec")
     for row in frozen:
         name = f"{row['arm']}-{row['seed']}"
         checkpoint_sha256 = _digest_pin(row["checkpoint"].get("sha256"), "hybrid checkpoint")
-        checkpoints[name] = ("hybrid", checkpoint_sha256)
+        latent_enabled = None
         if schema == comparison_schema:
-            codecs[name] = _read_checkpoint_codec(
+            checkpoint = _read_checkpoint(
                 directory / name / "checkpoint.json", checkpoint_sha256, pins, legal_hybrid_formula,
                 "hybrid checkpoint")
+            config, steps = _validate_frozen_hybrid_branch(checkpoint, row, name, requested_steps)
+            require(steps == requested_steps, "frozen branch did not complete the requested optimizer budget: " + name)
+            latent_enabled = config["latent_enabled"]
+            codecs[name] = checkpoint.get("codec")
+        checkpoints[name] = ("hybrid", checkpoint_sha256, latent_enabled)
     for codec in codecs.values():
         legal_formula_codec.validate_codec(codec)
     return checkpoints, codecs, plan, package_path
@@ -168,7 +179,8 @@ def _generation_status(row):
     return status
 
 
-def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension, current_receipt):
+def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimension, current_receipt,
+                     latent_enabled=None):
     """Verify saved decoder receipts and the exact ordered rows submitted for builds."""
     from scripts.ops.legal_ir.compare_legal_decoder_architectures import INFERENCE_SCHEMAS, digest
 
@@ -205,10 +217,17 @@ def _generation_rows(generation, source_rows, *, kind, checkpoint_sha256, dimens
                     and digest(vector) == row.get("latent_sha256"),
                     "generation vector differs from prepared challenge input")
     if current_receipt:
-        from scripts.ops.legal_ir.summarize_legal_decoder_comparison import _validate_current_generation_batch
+        from scripts.ops.legal_ir.summarize_legal_decoder_comparison import (
+            _validate_current_generation_batch,
+            _validate_generation_row_identities,
+            _validate_hybrid_latent_state,
+        )
 
         for report in reports:
             _validate_current_generation_batch(report, report["rows"], schema)
+            if latent_enabled is not None:
+                _validate_hybrid_latent_state(report, report["rows"], latent_enabled, control="normal")
+        _validate_generation_row_identities(rows, source_rows, kind=kind, current_receipt=True)
     return rows
 
 
@@ -301,7 +320,7 @@ def run(args):
                 and name in checkpoints and name not in names,
                 "unique frozen comparison model name required")
         names.add(name)
-        kind, checkpoint_sha256 = checkpoints[name]
+        kind, checkpoint_sha256, latent_enabled = checkpoints[name]
         require(item.get("kind") == kind, "comparison model kind differs from frozen role")
         predictions_path = run_directory / name / "challenge.json"
         predictions, pins[predictions_path] = _read_snapshot(
@@ -309,7 +328,7 @@ def run(args):
             label="challenge output")
         rows = _generation_rows(predictions.get("generation"), source_rows, kind=kind,
                                 checkpoint_sha256=checkpoint_sha256, dimension=dimension,
-                                current_receipt=current_receipt)
+                                current_receipt=current_receipt, latent_enabled=latent_enabled)
         if name in codecs:
             _validate_saved_token_traces(rows, codecs[name], require_decoded_tokens=True)
         generations.append((name, checkpoint_sha256, rows))

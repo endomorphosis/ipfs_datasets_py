@@ -219,6 +219,24 @@ def _branch_fitting_commitment(checkpoint, config, anchor):
     return digest(fit)
 
 
+def _validate_frozen_hybrid_branch(checkpoint, row, name, requested_steps):
+    """Join optimizer progress and branch settings to a frozen roster row."""
+
+    progress = checkpoint.get("progress")
+    steps = row.get("optimizer_steps")
+    require(type(progress) is dict and type(progress.get("optimizer_steps")) is int
+            and type(steps) is int and 0 <= steps == progress["optimizer_steps"],
+            "frozen checkpoint optimizer steps differ: " + name)
+    require(steps <= requested_steps, "frozen checkpoint exceeds requested optimizer budget: " + name)
+    config = checkpoint.get("config")
+    enabled, loss = PRODUCER_ARMS[row["arm"]]
+    require(type(config) is dict and type(config.get("seed")) is int
+            and type(row["seed"]) is int and config["seed"] == row["seed"]
+            and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
+            "frozen checkpoint branch configuration differs: " + name)
+    return config, steps
+
+
 def frozen_run(directory, *, checkpoint_codecs=None, expected_summary_sha256=None):
     """Authenticate completion before any sealed-reference access."""
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_hybrid_formula import SCHEMA as HYBRID_CHECKPOINT_SCHEMA
@@ -256,19 +274,8 @@ def frozen_run(directory, *, checkpoint_codecs=None, expected_summary_sha256=Non
                                        expected_sha256=row["checkpoint"]["sha256"])
         require(type(checkpoint) is dict and checkpoint.get("schema") == HYBRID_CHECKPOINT_SCHEMA,
                 "frozen hybrid checkpoint schema differs: " + name)
-        progress = checkpoint.get("progress")
-        steps = row.get("optimizer_steps")
-        require(type(progress) is dict and type(progress.get("optimizer_steps")) is int
-                and type(steps) is int and 0 <= steps == progress["optimizer_steps"],
-                "frozen checkpoint optimizer steps differ: " + name)
-        require(steps <= requested_steps, "frozen checkpoint exceeds requested optimizer budget: " + name)
+        config, steps = _validate_frozen_hybrid_branch(checkpoint, row, name, requested_steps)
         observed_steps.add(steps)
-        config = checkpoint.get("config")
-        enabled, loss = PRODUCER_ARMS[row["arm"]]
-        require(type(config) is dict and type(config.get("seed")) is int
-                and type(row["seed"]) is int and config["seed"] == row["seed"]
-                and config.get("latent_enabled") is enabled and config.get("loss_mode") == loss,
-                "frozen checkpoint branch configuration differs: " + name)
         if checkpoint_codecs is not None:
             checkpoint_codecs[name] = checkpoint.get("codec")
         if anchor is not None:
@@ -417,6 +424,33 @@ def _validate_current_generation_batch(batch, rows, expected_schema):
             "saved generation batch disposition differs from its rows")
 
 
+def _validate_generation_row_identities(rows, source_rows, *, kind, current_receipt):
+    # The latent baseline supplies an ID; position-only producers need not.
+    require(all(type(row) is dict and ("id" not in row or row["id"] == source["id"])
+                for row, source in zip(rows, source_rows)),
+            "saved generation id differs from ordered source")
+    if kind == "latent":
+        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_latent_formula import PROJECTION_ID
+
+        for row in rows:
+            require(type(row) is dict, "saved generation row must be an object")
+            if current_receipt:
+                require("id" in row, "saved latent baseline generation id is missing")
+            if current_receipt or "projection_id" in row:
+                require(row.get("projection_id") == PROJECTION_ID,
+                        "saved latent baseline projection differs or is missing")
+
+
+def _validate_hybrid_latent_state(batch, rows, latent_enabled, *, control):
+    disabled = control == "disabled_latent"
+    expected_ablation = "disabled" if disabled else "none"
+    expected_latent_input = latent_enabled and not disabled
+    require(batch.get("latent_ablation") == expected_ablation,
+            "saved hybrid batch latent ablation differs")
+    require(all(type(row) is dict and row.get("latent_input_enabled") is expected_latent_input
+                for row in rows), "saved hybrid row latent input state differs")
+
+
 def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, latent_enabled,
                      checkpoint_codec=_UNPINNED, current_receipt=False):
     generation = report["generation"]
@@ -426,10 +460,8 @@ def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, l
     batches = generation["reports"]
     rows = generation["rows"]
     require(type(batches) is list and type(rows) is list, "saved generation batches and rows required")
-    disabled = control == "disabled_latent"
-    expected_ablation = "disabled" if disabled else "none"
-    expected_latent_input = latent_enabled and not disabled
-    expected_schema = INFERENCE_SCHEMAS[BASELINES[name][0] if name in BASELINES else "hybrid"]
+    kind = BASELINES[name][0] if name in BASELINES else "hybrid"
+    expected_schema = INFERENCE_SCHEMAS[kind]
     emitted = []
     for batch in batches:
         require(type(batch) is dict and batch.get("checkpoint_sha256") == checkpoint_sha256,
@@ -442,27 +474,11 @@ def _generation_rows(report, name, checkpoint_sha256, control, *, source_rows, l
         if current_receipt:
             _validate_current_generation_batch(batch, batch_rows, expected_schema)
         if latent_enabled is not None:
-            require(batch.get("latent_ablation") == expected_ablation,
-                    "saved hybrid batch latent ablation differs")
-            require(all(type(row) is dict and row.get("latent_input_enabled") is expected_latent_input
-                        for row in batch_rows), "saved hybrid row latent input state differs")
+            _validate_hybrid_latent_state(batch, batch_rows, latent_enabled, control=control)
         emitted.extend(batch_rows)
     require(len(rows) == len(emitted) and all(digest(row) == digest(item) for row, item in zip(rows, emitted)),
             "saved generation rows differ from batch receipts")
-    # The latent baseline supplies an ID; position-only producers need not.
-    require(all(type(row) is dict and ("id" not in row or row["id"] == source["id"])
-                for row, source in zip(rows, source_rows)),
-            "saved generation id differs from ordered source")
-    if name == "existing_latent":
-        from ipfs_datasets_py.optimizers.logic_theorem_optimizer.modal_latent_formula import PROJECTION_ID
-
-        for row in rows:
-            require(type(row) is dict, "saved generation row must be an object")
-            if current_receipt:
-                require("id" in row, "saved latent baseline generation id is missing")
-            if current_receipt or "projection_id" in row:
-                require(row.get("projection_id") == PROJECTION_ID,
-                        "saved latent baseline projection differs or is missing")
+    _validate_generation_row_identities(rows, source_rows, kind=kind, current_receipt=current_receipt)
     if checkpoint_codec is not _UNPINNED:
         _validate_saved_token_traces(rows, checkpoint_codec, require_decoded_tokens=current_receipt)
     return rows

@@ -1,5 +1,20 @@
 # Current handoff
 
+### Verify frozen decoder arms before preparing comparison builds
+
+Current comparison builds replay the same saved producer checks as the
+comparison summary. Each hybrid checkpoint must match its frozen seed,
+latent setting, loss mode, and completed optimizer budget. The latent
+baseline must supply the ordered row ID and selected projection on decoded
+and abstained rows. The hybrid rows must report the latent input state of
+the frozen arm. These checks run before candidate preparation or Lake.
+
+All 18 adversarial cases reproduced gaps in the earlier preflight. The
+corrected checker and summary suites passed 262 local tests, including
+historical v1 receipts and relocation of a pinned source checkpoint.
+The evidence covers saved checkpoint and generation identity. It uses
+software fixtures and does not open sealed challenge references.
+
 ## Retain the ranking that selected each held-out context
 
 The V4 ranked-context adapter now records the selected mode, checkpoint and

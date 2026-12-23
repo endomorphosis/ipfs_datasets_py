@@ -411,18 +411,25 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         "existing_source": ("source", source_pin, {}),
         "existing_latent": ("latent", latent_pin, {}),
     }
-    for i, arm in enumerate(comparison.ARMS, start=2):
+    optimizer_steps = 1
+    for i, (arm, (latent_enabled, loss_mode)) in enumerate(comparison.ARMS.items(), start=2):
         name = f"{arm}-7"
         folder = directory / name
         folder.mkdir()
         checkpoint_path = folder / "checkpoint.json"
         checkpoint = {"schema": legal_hybrid_formula.SCHEMA, "codec": codec, "model_state": {"fixture": [float(i)]}}
         if current:
+            checkpoint.update(
+                config={"seed": 7, "latent_enabled": latent_enabled, "loss_mode": loss_mode},
+                progress={"optimizer_steps": optimizer_steps},
+            )
             checkpoint_path.write_bytes(legal_hybrid_formula._raw(checkpoint))
         checkpoint_pin = legal_hybrid_formula.checkpoint_digest(checkpoint)
         entry = {"arm": arm, "seed": 7, "checkpoint": {
             "path": str(checkpoint_path), "sha256": checkpoint_pin,
         }}
+        if current:
+            entry["optimizer_steps"] = optimizer_steps
         frozen.append(entry)
         models[name] = ("hybrid", checkpoint_pin, entry)
 
@@ -437,8 +444,8 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         "arms": comparison.ARMS,
         "seeds": [7],
     }
-    if comparison_schema == comparison.SCHEMA:
-        plan["prepared_inputs"] = prepared_ref
+    if current:
+        plan.update(prepared_inputs=prepared_ref, new_steps_per_arm=optimizer_steps)
     plan_ref = comparison.write(directory / "plan.json", plan)
     runs = []
     schema = {
@@ -458,6 +465,10 @@ def build_comparison_case(tmp_path, comparison_schema=comparison.SCHEMA):
         }
         if kind == "latent":
             prediction["id"] = challenge[0]["id"]
+            if current:
+                prediction["projection_id"] = modal_latent_formula.PROJECTION_ID
+        if kind == "hybrid" and current:
+            prediction["latent_input_enabled"] = comparison.ARMS[entry["arm"]][0]
         if current:
             prediction["generated_token_ids"] = legal_formula_codec.encode_target(codec, prediction["canonical_ir"])
         if kind != "source":
@@ -862,6 +873,125 @@ def test_comparison_build_accepts_checkpoint_bound_wire(tmp_path, monkeypatch, s
                    for kind, pin, entry in models.values() if kind == "hybrid")
     assert all(row["challenge_count"] == row["excluded_count"] == 1 for row in result["models"])
     assert not result["admitted"] and not result["sealed_target_files_opened"]
+
+
+@pytest.mark.parametrize("status", ("decoded", "abstained"))
+@pytest.mark.parametrize(("field", "value", "reason"), [
+    ("id", None, "generation id is missing"),
+    ("id", "different-source", "id differs from ordered source"),
+    ("projection_id", None, "projection differs or is missing"),
+    ("projection_id", "different-projection", "projection differs or is missing"),
+])
+def test_current_comparison_build_checks_latent_producer_row_identity(tmp_path, monkeypatch, status, field, value, reason):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    path = directory / "existing_latent" / "challenge.json"
+    payload = comparison.read(path)
+    generation = payload["generation"]
+    batch, = generation["reports"]
+    for row in (generation["rows"][0], batch["rows"][0]):
+        if value is None:
+            del row[field]
+        else:
+            row[field] = value
+        if status == "abstained":
+            row.pop("generated_token_ids")
+            row.update(status="abstained", canonical_ir=None, reason="untrained_formula_head")
+    batch.update(status=status, decoded_count=int(status == "decoded"))
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match=reason):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize(("model", "value"), [
+    ("source_ce-7", True),
+    ("hybrid_ce-7", False),
+    ("hybrid_ce-7", 1),
+    ("hybrid_ce-7", None),
+])
+def test_current_comparison_build_checks_latent_input_state_from_frozen_arm(tmp_path, monkeypatch, model, value):
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    path = directory / model / "challenge.json"
+    payload = comparison.read(path)
+    generation = payload["generation"]
+    for row in (generation["rows"][0], generation["reports"][0]["rows"][0]):
+        if value is None:
+            del row["latent_input_enabled"]
+        else:
+            row["latent_input_enabled"] = value
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match="latent input state"):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
+
+
+@pytest.mark.parametrize(("field", "value", "reason"), [
+    ("seed", 8, "branch configuration differs"),
+    ("latent_enabled", False, "branch configuration differs"),
+    ("latent_enabled", 1, "branch configuration differs"),
+    ("loss_mode", "facet_balanced", "branch configuration differs"),
+    ("optimizer_steps", 2, "optimizer"),
+    ("requested_budget", 2, "optimizer"),
+])
+def test_current_comparison_build_checks_physical_hybrid_checkpoint_before_preparation(
+        tmp_path, monkeypatch, field, value, reason):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_hybrid_formula
+    from scripts.ops.legal_ir import check_legal_decoder_comparison_outputs as checker
+
+    args, directory, _ = build_comparison_case(tmp_path)
+    model = "hybrid_ce-7"
+    checkpoint_path = directory / model / "checkpoint.json"
+    frozen_path = directory / "frozen-heads.json"
+    summary_path = directory / "summary.json"
+    plan_path = directory / "plan.json"
+    checkpoint = comparison.read(checkpoint_path)
+    frozen = comparison.read(frozen_path)
+    selected = next(row for row in frozen if f"{row['arm']}-{row['seed']}" == model)
+    summary = comparison.read(summary_path)
+
+    if field == "optimizer_steps":
+        checkpoint["progress"]["optimizer_steps"] = value
+    elif field == "requested_budget":
+        plan = comparison.read(plan_path)
+        plan["new_steps_per_arm"] = value
+        plan_path.write_text(json.dumps(plan), encoding="utf-8")
+        summary["plan_sha256"] = comparison.sha(plan_path)
+    else:
+        checkpoint["config"][field] = value
+    checkpoint_path.write_bytes(legal_hybrid_formula._raw(checkpoint))
+    selected["checkpoint"]["sha256"] = comparison.sha(checkpoint_path)
+    frozen_path.write_text(json.dumps(frozen), encoding="utf-8")
+    summary["frozen_heads"]["sha256"] = comparison.sha(frozen_path)
+    next(row for row in summary["runs"] if row["name"] == model).update(selected)
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+    path = directory / model / "challenge.json"
+    payload = comparison.read(path)
+    for batch in payload["generation"]["reports"]:
+        batch["checkpoint_sha256"] = selected["checkpoint"]["sha256"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    args.expected_summary_sha256 = comparison.sha(pin_comparison_build_outputs(directory))
+    prepared, builds = record_comparison_preparation(monkeypatch)
+
+    with pytest.raises(ValueError, match=reason):
+        checker.run(args)
+
+    assert prepared == builds == []
+    assert not Path(args.output_directory).exists()
 
 
 @pytest.mark.parametrize(("damage", "reason"), [
