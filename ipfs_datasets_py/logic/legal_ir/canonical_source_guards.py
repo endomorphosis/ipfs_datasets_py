@@ -37,6 +37,12 @@ _EXPLICIT_QUALIFIER_MARKERS = re.compile(
     re.IGNORECASE,
 )
 _SCOPE_LIMIT_HEAD = r"(?:in\s+the\s+absence\s+of|insofar\s+as|to\s+the\s+extent)\b(?=\s+\S)"
+_CONTINUING_SCOPE_HEAD = (
+    r"(?:(?:for\s+)?(?:as|so)\s+long\s+as\b|for\s+the\s+duration\s+of\b(?=\s+\S)"
+    r"|throughout\b(?=[^\S\r\n]+(?:(?:the|this|that|an?|any)[^\S\r\n]+)?"
+    r"(?:appointment|appeal|emergency|hearing|period|tenure|term)"
+    r"(?:[^\S\r\n]*(?:[,;:.!?\r\n]|\Z)|[^\S\r\n]+of\b)))"
+)
 _EXCEPTING_HEAD = r"excepting\b(?=\s+\S)"
 _SAVE_FOR_HEAD = r"save[^\S\r\n]+for\b(?=\s+\S)"
 _SAVE_FOR_VERB_MODIFIERS = r"(?:(?:not|also|only|then|instead|\w+ly)\s+)*"
@@ -99,7 +105,8 @@ _BICONDITIONAL_HEAD = r"(?:if|when(?:ever)?|where)"
 _UNREPRESENTED_CONDITION = re.compile(
     rf"\b(?:(?P<additive>not)\s+)?(?:{_EXCLUSIVE_OPERATOR}\s+{_CONDITION_HEAD}\b|{_EXCLUSIVE_PREFIX})"
     rf"|(?:\A|(?<=;))[^\S\r\n]*{_EXCLUSIVE_SUFFIX}"
-    r"|\b(?:even\s+if|(?:as|so)\s+long\s+as|(?:irrespective|regardless)\s+of)\b"
+    r"|\b(?:even\s+if|(?:irrespective|regardless)\s+of)\b"
+    rf"|\b(?P<continuing_scope>{_CONTINUING_SCOPE_HEAD})"
     r"|\b(?:(?:on\s+(?:the\s+)?|upon\s+)condition\s+that|in\s+the\s+event\s+that)\b"
     r"|\bas\s+a\s+condition\s+of\b"
     r"|\b(?:(?:conditioned|contingent)\s+(?:on|upon)"
@@ -125,7 +132,12 @@ _UNREPRESENTED_CONDITION = re.compile(
     re.IGNORECASE,
 )
 _WRAPPED_SCOPE_LIMIT = re.compile(
-    rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*(?:{_SCOPE_LIMIT_HEAD}|{_SAVE_FOR_HEAD}|{_EXCEPTING_HEAD})",
+    rf"[^\S\r\n]*(?:,[^\S\r\n]*)?(?:\r\n?|\n)[^\S\r\n]*"
+    rf"(?:{_SCOPE_LIMIT_HEAD}|{_SAVE_FOR_HEAD}|{_EXCEPTING_HEAD}|{_CONTINUING_SCOPE_HEAD})",
+    re.IGNORECASE,
+)
+_WRAPPED_BARRING_EXCEPTION = re.compile(
+    r"(?:[^\S\r\n]*,|(?<=,))[^\S\r\n]*(?:\r\n?|\n)[^\S\r\n]*barring\b(?=\s+\S)",
     re.IGNORECASE,
 )
 _DETACHED_NECESSITY_TAIL = re.compile(
@@ -135,9 +147,11 @@ _DETACHED_NECESSITY_TAIL = re.compile(
 _WRAPPED_EXCLUSIVE_SCOPE = re.compile(
     r"(?:\A|(?<=[.!?;\r\n]))[^\S\r\n]*"
     rf"(?P<scope>{_EXCLUSIVE_PREFIX}[^\S\r\n]+[^,;.!?\r\n]+|{_EXCLUSIVE_SUFFIX}"
+    rf"|(?P<continuing_scope>{_CONTINUING_SCOPE_HEAD})[^\S\r\n]+"
+    r"(?=[^\s,;.!?])[^,;.!?\r\n]*[^\s,;.!?]"
     rf"|(?P<save_for>{_SAVE_FOR_HEAD})[^\S\r\n]+[^,;.!?\r\n]+"
     rf"|(?P<excepting>{_EXCEPTING_HEAD})[^\S\r\n]+[^,;.!?\r\n]+)"
-    r"[^\S\r\n]*,[^\S\r\n]*(?:\r\n?|\n)[^\S\r\n]*",
+    r"[^\S\r\n]*(?P<scope_separator>,)[^\S\r\n]*(?:\r\n?|\n)[^\S\r\n]*",
     re.IGNORECASE,
 )
 _SUBJECT_TO = re.compile(r"subject\s+to\b", re.IGNORECASE)
@@ -301,11 +315,14 @@ def _quoted_mask(text: str, *, include_unclosed: bool = True) -> bytearray:
     return mask
 
 
-def _opaque_quoted_view(source: str) -> str:
-    """Hide syntax inside complete quotes while preserving source offsets."""
-    if not any(delimiter in source for delimiter in ('"', "'", "“", "‘")):
+def _opaque_quoted_view(source: str, *, quoted: bytearray | None = None) -> str:
+    """Hide quoted syntax while preserving source offsets."""
+    if quoted is None:
+        if not any(delimiter in source for delimiter in ('"', "'", "“", "‘")):
+            return source
+        quoted = _quoted_mask(source, include_unclosed=False)
+    if not any(quoted):
         return source
-    quoted = _quoted_mask(source, include_unclosed=False)
     return "".join("\ufffc" if inside else char for char, inside in zip(source, quoted))
 
 
@@ -861,6 +878,8 @@ def _condition_cue_is_quoted(match: re.Match, quoted: bytearray) -> bool:
         groups = ("save_for",)
     elif match["excepting"] is not None:
         groups = ("excepting",)
+    elif match["continuing_scope"] is not None:
+        groups = ("continuing_scope",)
     else:
         return any(quoted[match.start():match.end()])
     return any(any(quoted[match.start(group):match.end(group)]) for group in groups)
@@ -963,6 +982,13 @@ def has_unrepresented_condition_direction(
                 for separator in _CLAUSE_BOUNDARY.finditer(source_text, end, subject[1])
             ):
                 return True
+            if (match["fronted_restriction"] is not None and match["fronted_restriction"].casefold() == "barring"
+                    and modal is not None and support is not None and modal[1] < start):
+                # A comma can detach the exception from the parsed predicate.
+                preceding = source_text[modal[1]:start].rstrip()
+                separator = modal[1] + len(preceding) - 1
+                if preceding.endswith(",") and support[0] <= separator <= support[1] and not quoted[separator]:
+                    return True
             if match["save_for"] is not None and any(
                 lower <= start < upper for lower, upper in scopes
             ):
@@ -1099,7 +1125,7 @@ def wrapped_scope_limit_end(
     source: str, position: int, *, quoted: bytearray, after_condition: bool = False,
 ) -> int | None:
     """Find an attached limit split off the preceding parsed source span."""
-    match = _WRAPPED_SCOPE_LIMIT.match(source, position)
+    match = _WRAPPED_SCOPE_LIMIT.match(source, position) or _WRAPPED_BARRING_EXCEPTION.match(source, position)
     if match is None and after_condition:
         match = _DETACHED_NECESSITY_TAIL.match(source, position)
     if match is not None and not any(quoted[match.start():match.end()]):
@@ -1110,8 +1136,8 @@ def wrapped_scope_limit_end(
 def wrapped_exclusive_scope_starts(source: str, *, quoted: bytearray) -> dict[int, int] | None:
     """Map the first character of the following clause to its exact scope prefix."""
     scopes = {}
-    for match in _WRAPPED_EXCLUSIVE_SCOPE.finditer(source):
-        if _condition_cue_is_quoted(match, quoted):
+    for match in _WRAPPED_EXCLUSIVE_SCOPE.finditer(_opaque_quoted_view(source, quoted=quoted)):
+        if quoted[match.start("scope_separator")] or _condition_cue_is_quoted(match, quoted):
             continue
         if len(scopes) == MAX_DIAGNOSTICS:
             return None
