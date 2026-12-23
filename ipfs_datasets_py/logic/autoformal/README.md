@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check competing definition readings](docs/guides/uscode_source_coordinates.md#check-competing-definition-readings). IPFSLogic 0.24 preserves alternatives, checks both translation directions and prices proofs only after the entire candidate list agrees.
+
 [Check complete reports and length costs](docs/guides/uscode_source_coordinates.md#check-complete-reports-and-length-costs). IPFSLogic 0.23 checks signed evidence, abstention and proof length. The companion inventory measures how often a fixed cutoff would hide a longer statutory reading.
 
 [Replay signed evidence and short proofs](docs/guides/uscode_source_coordinates.md#replay-signed-evidence-and-short-proofs). IPFSLogic 0.22 checks proof paths against the supplied facts. The local training exercise compares checkpoint choices with independently replayed paths.

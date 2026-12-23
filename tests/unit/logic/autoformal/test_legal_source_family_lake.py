@@ -4372,7 +4372,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 6381 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 6692 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4805,7 +4805,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 6381
+    assert len(verified) == len(set(verified)) >= 6692
     _exercise_until_emitter(executable, run)
 
 
@@ -6548,6 +6548,78 @@ def test_lean_logic_library_uses_explicit_signed_slots_and_prices_complete_repor
         "InspectGateBallot": ("Constitution.CaseBallot", "GateMenu"),
         "InspectRequirements": ("USCode.ClauseJudgment",),
         "InspectReportPolicy": ("GateMenu", "ReportTable", "ReportDecision", "GateRepair"),
+    }.items():
+        source = (root / "Tools" / (tool + ".lean")).read_text(encoding="utf-8")
+        assert all(f"import IPFSLogic.{module}" in source.splitlines() for module in modules)
+        assert source.count("def main ") == 1
+
+
+def test_lean_logic_library_requires_every_definition_reading_before_proof_credit():
+    """Require each referenced theorem and check all definition interfaces against the audit."""
+    import re
+    import tomllib
+
+    root = Path(gate.__file__).parent / "lean"
+    data = gate.lean_logic_sources()
+    imports = data["IPFSLogic.lean"].splitlines()
+    version = tomllib.loads(data["lakefile.toml"])["version"]
+    assert tuple(map(int, version.split("."))) >= (0, 24, 0)
+    audit = [key for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for key in page]
+    assert len(audit) == len(set(audit))
+    clients = {
+        "USCode.DefinitionSite": {"accepted", "both_views", "given", "anchored"},
+        "USCode.DefinitionAnchor": {"origin", "lossless", "within", "one_place", "mismatch"},
+        "USCode.DefinitionLink": {"grounded", "quantified", "entailment", "refutation"},
+        "USCode.DefinitionCycle": {"complete", "no_surplus", "both", "cannot_abstain"},
+        "USCode.DefinitionMemory": {"no_transfer", "pinned", "expires", "no_converse"},
+        "USCode.DefinitionList": {"exact_fields", "unique_fields", "origins", "keep"},
+        "USCode.DefinitionAssembly": {"evaluate", "quantified", "matters"},
+        "USCode.DefinitionUnfold": {"recovery", "inverse", "same_words_different_readings"},
+        "USCode.DefinitionBook": {"source_iff", "faithful", "take_all", "keepBoth", "competing"},
+        "ReportAny": {"matching_all", "matching_any", "names"},
+        "USCode.DefinitionBody": {"reading", "order", "either"},
+        "USCode.DefinitionCase": {"condition_iff", "material"},
+        "USCode.DefinitionWire": {"reconstitute", "readback", "body_only", "nonempty"},
+        "USCode.DefinitionTicket": {"precise", "exact_ledger", "paid"},
+        "USCode.DefinitionAssurance": {
+            "no_omission", "no_void", "replay", "conditional", "bounded", "proof_length", "clause_length",
+        },
+    }
+    inspected = set()
+    for suffix, expected in clients.items():
+        ns = f"IPFSLogic.{suffix}"
+        path = ns.replace(".", "/") + ".lean"
+        assert imports.count(f"import {ns}") == 1
+        src = data[path]
+        assert (root / path).read_bytes() == src.encode()
+        thms = set(re.findall(r"^theorem ([\w.]+)", src, re.MULTILINE))
+        values = set(re.findall(r"^(?:def|abbrev|structure|inductive) ([\w.]+)", src, re.MULTILINE))
+        assert expected <= thms and not thms.intersection(values)
+        assert values or suffix == "USCode.DefinitionAssurance"
+        inspected.update(f"{ns}.{name}" for name in thms | values)
+    assert len(inspected) >= 256 and inspected <= set(audit)
+
+    for name, cases in {
+        "DefinitionSites": {
+            "false_offset", "no_collapse", "no_reordering", "no_exclusion_split", "missing",
+            "wrong_cycle", "wrong_reading", "duplicate_marker", "no_skipping", "both_scales",
+            "same_start", "all_words", "ambiguity",
+        },
+        "DefinitionPolicy": {
+            "ordered_arms", "reject_shortened", "no_second_reading", "conflict", "different_reading",
+            "old_edition", "missing_cache", "wrong_path", "proof_fee", "clause_fee", "broken_list",
+        },
+    }.items():
+        source = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        declarations = re.findall(r"^theorem ([\w.]+)", source, re.MULTILINE)
+        queries = re.findall(r"^#print axioms ([\w.]+)$", source, re.MULTILINE)
+        assert cases <= set(declarations)
+        assert len(queries) == len(set(queries)) == len(declarations)
+        assert [key.rsplit(".", 1)[-1] for key in queries] == declarations
+
+    for tool, modules in {
+        "InspectDefinitionSites": ("USCode.DefinitionBook",),
+        "InspectDefinitionPolicy": ("USCode.DefinitionAssurance", "GateMenu", "GateAdaptive"),
     }.items():
         source = (root / "Tools" / (tool + ".lean")).read_text(encoding="utf-8")
         assert all(f"import IPFSLogic.{module}" in source.splitlines() for module in modules)

@@ -1,5 +1,11 @@
 # Current handoff
 
+### Preserve alternative definition readings
+
+[Check competing definition readings](guides/uscode_source_coordinates.md#check-competing-definition-readings) covers the source inventory, synthetic evidence, Lean proofs and paired GPU comparison. Keep the edition, exact byte span, literal text, candidate order, evidence and selected interpretation together. Replay cached proofs against the same question. Require complete forward and inverse translations before pricing excess work. A signed answer assumes trusted and correctly aligned reports.
+
+The fixed grammar matched 17 of 975 development views. Treat the other 958 as outside this task. Distinguish source coverage from conditional proof success. The programmed control is a separate result, and any broader accuracy claim still requires new evidence.
+
 ### Bind split identities, proof output, and release controls
 
 - Reviewed span consumers retain the full signed document ID when a legacy split key ends in numbers. Protected documents still need a verified disjoint excerpt. A recognized but unrelated source-version CID fails the occurrence check even when its range is malformed.

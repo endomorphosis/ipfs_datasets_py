@@ -1,5 +1,47 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check competing definition readings
+
+A system can reproduce the exact words of a definition while changing when it applies. The examples in IPFSLogic 0.24 keep these two checks separate. The underlying [GraphRAG release](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) supplies records and text. An edge between records does not establish that one definition controls another passage.
+
+### Read the source first
+
+For the invented sentence “soil” includes sand or clay, keep both a literal body and a split at “or”. A report that something is sand can support the disjunction. No such conclusion about the undivided phrase follows without an extra premise. Failing to establish either premise cannot refute membership in an inclusive definition. For a numbered list the three alternatives are joint, disjunctive and undivided. When a semicolon and a list yield different ends at the same start, the record must preserve both ends.
+
+* `USCode.DefinitionAnchor` checks the source and UTF-8 interval. `DefinitionList` retains labels, line endings in the grammar, connectors and punctuation. `DefinitionBook` retains the ordered candidates for each passage.
+* `DefinitionAssembly` maps each list reading to a quantified temporal deontic first-order sentence. `DefinitionLink` relates candidate occurrences and active statements to a finite Datalog query. Explicit premises connect the abstract query to the interpretation. `DefinitionMemory` records the edition and local assignments, so the same logical question alone cannot authorize reusing a source-specific answer.
+* `ReportAny` and `DefinitionBody` connect signed evidence to the conjunction or disjunction. `DefinitionCase` respects the applicable direction of entailment. `DefinitionTicket` requires the exact candidate list and all four translation legs before payment. `DefinitionAssurance` proves that omitting a required entry or sending an empty list cannot earn credit. It also proves the strict cost of extra proof steps or clause bytes for an otherwise valid fixed task. Its conditional conclusion requires trusted, aligned evidence and validity of the proposed rule.
+
+The [definition inventory](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/7fac73a25d0edf2c0b93ddafaed82ebc2e25e85d/experiments/20261222-ipfs-uscode-definition-sites-v1) covers 541,565 source views from 62,931 physical records. The scanner proposed 33,678 readings in 22,450 views of 7,914 records. It matched 24,951 of 107,945 opening double quotes. The remaining 82,994 positions may have other functions or lie outside the grammar. Treat the inventory as a cross-partition source audit. Preserve the prior cue comparison digest `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+
+### Reproduce the checks locally
+
+From the definition inventory directory, verify the reader and then the sealed files.
+
+```sh
+printf '%s  %s\n' 777b736f69c2066576ec4e9aa639e32894ba8e30ca8bb600c7b34ddc6c30cd60 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt 01dd01e9f5c8fa85038d379ca4433cf6ef44ba399d458d89720de112f43a7493
+```
+
+The [proof cache](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/b7fda45146566755236573c888f22e6f697bb113/experiments/20261223-ipfs-uscode-logic-definition-prices-v1) contains 3,155 artificial evidence scenarios. Run the following from its directory. Appending the first archive's directory rechecks all 8,511 shared source positions. The two extra source tapes documented in that archive enable comparison of the original views as well.
+
+```sh
+printf '%s  %s\n' 5b361ee8af627b717c3a8be39f2872c4c77a70a9c2c239a531126a2ab5240004 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt b499025f05c440ec7d834a5c509f039732e0904e8720ba39e661514880216a50
+```
+
+The [paired GPU policies](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/6d8dc5afc403f50b2b2c85fbb959693ea6507265/experiments/20261223-ipfs-uscode-logic-definition-cycles-gb10-v1) learned translations between supplied slots and typed terms. The input grammar fixed spans and proposed readings. A separate channel copied literals. Training used 57 matched source views and 104 constructed examples. All nine final policies recovered every reading from 17 matched development views. The other 958 development views had no target in this grammar. The binary-reward runs gave slightly lower median reconstruction losses. Only the length-priced arm consistently received full credit for all 176 provable development scenarios. A programmed control also received full credit after erasing the learned residuals.
+
+From the model directory run these commands. The last one uses NumPy to reproduce the action comparisons and losses on CPU.
+
+```sh
+printf '%s  %s\n' 7e19592a07e3c6fae4026e3c91ca42065908c77686f4a58947b03f099cbc28f2 verify.py.txt | sha256sum -c -
+python3 -BIS verify.py.txt a44d0dd839df2ba96208ae7918fc84a00bbf1e3d66fff3d954a184c2bc4a56bd
+python3 -B verify.py.txt a44d0dd839df2ba96208ae7918fc84a00bbf1e3d66fff3d954a184c2bc4a56bd --numeric
+```
+
+These checks verify recorded executions and reproduce computations from their outputs. They grant no legal authority. Keep unsupported passages, ambiguous readings, assumptions and source scope visible when reporting results.
+
 ## Check complete reports and length costs
 
 A length penalty can reward silence. Consider a conjunction with nine mandatory leaves. A positive proof needs nine reports and eight joins. The earlier policy pays 32, charges 17 for that proof and offers 16 for waiting. The shorter action wins even if the reader supplies every required report.
