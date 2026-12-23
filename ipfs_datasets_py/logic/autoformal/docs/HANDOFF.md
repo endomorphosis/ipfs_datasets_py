@@ -1,5 +1,13 @@
 # Current handoff
 
+## Continuing conditions and trailing exceptions
+
+The flat compiler now refuses to drop continuing conditions when a line break separates them from the operative rule, including quoted event values with punctuation. A comma-introduced barring exception stays attached across LF and CRLF. Opaque inverse fields cannot turn those conditions into unconditional rules. Explicit partial mode retains independent rules, and the guard preserves the existing treatment of literal locations.
+
+On the current base, the same 58 focused local tests went from 36 passing to 58 passing. The selected nine-file local suite passed 2,682 tests, with three independently reproduced baseline failures and one subprocess-dependent case excluded. The suite used fictional controlled prose.
+
+Separately, the published b2bcfbb7 proof-cache fixture passed one managed installed-Lean 4.34.1 replay. It performed a version probe and two successful compiles. Disk reopen and cache reuse returned the same current record without additional Lean commands. The physical fixture cache and qualification are [archived on Publicus](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/3dcf5d815a260ef7a63a77f9248cdb24d8f9d8a1/experiments/20261223-native-lean-v13-cache-proof-b2bcfbb7-v1).
+
 ### Preserve quoted identifiers in canonical round trips
 
 An explicitly written quoted identifier such as `notice titled "Form_A"`
