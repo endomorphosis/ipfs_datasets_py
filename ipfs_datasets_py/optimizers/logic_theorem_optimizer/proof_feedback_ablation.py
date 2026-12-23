@@ -844,7 +844,7 @@ def _replay_for_update(
             return False
         results.append(ProofFeedbackAblationArmResult(**row))
 
-    if _has_measured_empty_family(results):
+    if _invalid_family_sample_support(results):
         return False
 
     # Keep historical report bytes reproducible. When a legacy compiler
@@ -1013,9 +1013,26 @@ def _evaluate_holdout(
     metrics = _flatten_metrics(payload)
     if _holdout_observations_differ(payload, holdout):
         metrics[_INVALID_HOLDOUT_POPULATION] = 1.0
-    raw_families = payload.get("view_family_metrics")
+    family_key = "view_family_metrics"
+    raw_families = payload.get(family_key)
     if not isinstance(raw_families, Mapping):
-        raw_families = payload.get("legal_ir_view_family_metrics")
+        family_key = "legal_ir_view_family_metrics"
+        raw_families = payload.get(family_key)
+    if isinstance(raw_families, Mapping):
+        # The shared metric block coerces counts. Validate the evaluator's
+        # denominator first, retaining integral floats emitted by evaluation.
+        checked_families = {}
+        for family, row in raw_families.items():
+            count = row.get("sample_count") if isinstance(row, Mapping) else None
+            if (
+                count is not None and _legal_ir_view_family_name(str(family)) in LEGAL_IR_VIEW_FAMILIES
+                and (type(count) not in (int, float) or count < 0
+                     or (type(count) is float and not count.is_integer()))
+            ):
+                metrics[_INVALID_FAMILY_SAMPLE_SUPPORT] = 1.0
+                continue
+            checked_families[family] = row
+        payload[family_key] = raw_families = checked_families
     artifact_families = {
         family: row for family, row in raw_families.items()
         if isinstance(row, Mapping)
@@ -1251,8 +1268,10 @@ def _same_compiler_loss_support(
     return all(support == expected for support in others)
 
 
-def _has_measured_empty_family(results: Sequence[ProofFeedbackAblationArmResult]) -> bool:
+def _invalid_family_sample_support(results: Sequence[ProofFeedbackAblationArmResult]) -> bool:
     for result in results:
+        if result.holdout_metrics.get(_INVALID_FAMILY_SAMPLE_SUPPORT, 0.0) != 0.0:
+            return True
         for family in result.view_family_metrics.values():
             if "sample_count" not in family:
                 continue
@@ -1423,7 +1442,7 @@ def _block_reasons(
     ):
         reasons.append("symbolic_validity_guardrail_evidence_missing")
     if require_retained_family_observations:
-        if _has_measured_empty_family(results):
+        if _invalid_family_sample_support(results):
             reasons.append(_INVALID_FAMILY_SAMPLE_SUPPORT)
         reasons.extend(_retained_safety_family_guard_reasons(results, candidate_arm, metric_tolerance))
     control_names = {NO_FEEDBACK_ARM: "no_feedback", HAMMER_ONLY_ARM: "hammer_only",
