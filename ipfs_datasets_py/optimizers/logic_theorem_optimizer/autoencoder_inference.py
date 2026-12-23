@@ -328,6 +328,21 @@ def _check_profiled_evaluation_outputs(cycle, request, evaluation, generation, c
         row_deadline_seconds=request["generation_policy"].get("max_generation_seconds"))
 
     payload = evaluation["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    if _check_saved_ranking_observation(request, payload, rows):
+        from .legal_ir_evaluation_cache import LegalIREvaluationCacheKey, stable_digest
+        from .legal_ir_semantic_metrics import COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA
+
+        configuration = payload["configuration"]
+        expected_key = LegalIREvaluationCacheKey.for_sample(
+            {"rows": rows}, compiler_commit=request["compiler_commit"],
+            state_hash=stable_digest(request["checkpoint_declarations"]),
+            metric_schema=COMPLETE_NORM_PAYLOAD_METRICS_SCHEMA, configuration=configuration)
+        if (evaluation.get("key") != expected_key.to_dict()
+                or metadata.get("profile") != "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4"
+                or configuration.get("profile") != metadata["profile"]
+                or configuration.get("reviewed_training_context_profile") != request["training_context"]["profile"]
+                or metadata.get("content_sha256") != stable_digest(payload)):
+            raise ValueError("saved ranking observation differs from the evaluation identity")
     last = generation["last_call"]
     arguments_sha256 = last.get("source_arguments_sha256")
     if (payload.get("declared_compiler_identity") != request["compiler_commit"] or
@@ -2013,6 +2028,39 @@ def _replay_parent_physical_corpus(request, physical_inputs, live_admission):
     return {"receipt": receipt, "sha256": digest}
 
 
+def _check_saved_ranking_observation(request, payload, rows, *, manifest=None):
+    """Join saved attribution to the original request and actual decoder arguments."""
+    from .legal_ir_evaluation_cache import stable_digest
+
+    selected = _reviewed_context_ranking(request.get("training_context"))
+    configuration = payload.get("configuration")
+    receipt = configuration.get("rich_training_context") if type(configuration) is dict else None
+    observed = ({name: receipt[name] for name in _RANKING_OBSERVATION_FIELDS if name in receipt}
+                if type(receipt) is dict else {})
+    if stable_digest(observed) != stable_digest(selected):
+        raise ValueError("saved ranking observation differs from the original request")
+    if selected:
+        from . import autoencoder_training_worker as worker
+        from . import legal_structured_retrieval as structured
+
+        if manifest is None:
+            manifest = worker._parse_json(worker._reviewed_decoder_artifact(worker.CheckpointArtifact.from_dict(
+                request["split_manifest_artifact"]), limit=REVIEWED_EVALUATION_OUTPUT_LIMIT))
+        arguments = payload["producer_arguments"]
+        query_rows = [{key: row[key] for key in ("id", "source_text")} for row in rows]
+        try:
+            if [{key: row[key] for key in ("id", "source_text")} for row in arguments] != query_rows:
+                raise ValueError("ordered producer query sources differ")
+            retrieval = {row["id"]: row["context"]["retrieved"] for row in arguments}
+            if stable_digest(retrieval) != stable_digest(configuration["retrieved_examples"]):
+                raise ValueError("producer context differs from the saved evaluation configuration")
+            structured._validate_aggregate_ranking_observation(selected["ranking_observation"],
+                split_sha256=stable_digest(manifest), query_rows=query_rows, retrieved_examples=retrieval)
+        except (ValueError, TypeError, KeyError, OverflowError) as error:
+            raise ValueError("saved ranking observation refused: " + str(error)) from error
+    return selected
+
+
 def _check_saved_cuda_rich_context(cycle, request, generation, payload, manifest, approved):
     """Join saved TRAIN examples and the original parent policy."""
     from ...logic.autoformal import training_cycle_inputs as inputs
@@ -2096,6 +2144,7 @@ def _check_saved_cuda_rich_context(cycle, request, generation, payload, manifest
         "training_admission_inputs_sha256": training_digest,
         "context_payload_sha256": commitment["rich_payload_sha256"],
         "retrieved_example_ids": sorted({record["id"] for records in retrieval.values() for record in records}),
+        **_check_saved_ranking_observation(request, payload, payload["reference_population"], manifest=manifest),
     }
     return {"profile": "reviewed-source-span-producer-heldout-aggregate-TRAIN/v4",
             "retrieved_examples": retrieval, "rich_training_context": rich_receipt,
@@ -2614,6 +2663,21 @@ def _reviewed_context_projection(value):
     return projection
 
 
+_RANKING_OBSERVATION_FIELDS = ("ranking_observation", "ranking_observation_sha256")
+
+
+def _reviewed_context_ranking(context):
+    """Read the optional independently selected ranking from the original request."""
+    from .legal_ir_evaluation_cache import stable_digest
+
+    ranking = ({key: context[key] for key in _RANKING_OBSERVATION_FIELDS if key in context}
+               if type(context) is dict else {})
+    if ranking and (type(ranking.get("ranking_observation")) is not dict
+                    or ranking.get("ranking_observation_sha256") != stable_digest(ranking["ranking_observation"])):
+        raise ValueError("exact ranking observation and its independent digest required")
+    return ranking
+
+
 def _check_reviewed_aggregate_training_context(request, context):
     """Validate the closed physical envelope before reading component bodies."""
     import re
@@ -2628,6 +2692,7 @@ def _check_reviewed_aggregate_training_context(request, context):
                       "context_inputs_sha256", "retrieval_rows_artifact"}
     cuda_rich = schema == _CUDA_RICH_LLAMA_EVALUATION_REQUEST_SCHEMA
     context_fields.update(_reviewed_context_projection(context))
+    context_fields.update(_reviewed_context_ranking(context))
     if schema == "reviewed-source-evaluation-request/v10":
         context_fields.add("context_budget_profile")
         if context.get("context_budget_profile") != request["generation_policy"]["context_budget_profile"]:
@@ -3119,7 +3184,7 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
         heldout_evaluation_purpose=request["heldout_evaluation_purpose"], **binding_options)
     if binding.receipt()["status"] != "ready":
         raise ValueError("current reviewed evaluator binding is blocked before model loading")
-    context_options = {}
+    context_options, ranking = {}, {}
     context = request.get("training_context")
     if _reviewed_aggregate_training_context(context):
         from . import legal_structured_retrieval as structured
@@ -3128,6 +3193,17 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
         aggregate_sha256 = context["admission_inputs_sha256"]
         retrieval_rows = read_json(context["retrieval_rows_artifact"])
         query_rows = [{"id": row["id"], "source_text": row["source_text"]} for row in rows]
+        ranking = _reviewed_context_ranking(context)
+        if ranking:
+            observation = ranking["ranking_observation"]
+            try:
+                ranked = structured._aggregate_ranking_observation_references(
+                    observation, split_sha256=canonical_sha(manifest), query_rows=query_rows)
+                selected = [{key: row[key] for key in ("id", "retrieved_refs")} for row in retrieval_rows]
+            except (ValueError, TypeError, KeyError, OverflowError) as error:
+                raise ValueError("original ranking observation refused: " + str(error)) from error
+            if ranked != selected:
+                raise ValueError("ranking observation differs from ordered primary TRAIN examples")
 
         retained_training = None
         retention_attempted = False
@@ -3336,6 +3412,11 @@ def _execute_bound_evaluation_request(reference, request_raw, request, *, parent
         allow_heldout_evaluation=heldout, **context_options, **generation_options, **source_options)
     artifact = producer.evaluate(compiler_commit=request["compiler_commit"],
                                  checkpoint_declarations=request["checkpoint_declarations"])
+    if ranking:
+        from .legal_ir_evaluation_artifacts import _bind_reviewed_aggregate_ranking_observation
+
+        artifact = _bind_reviewed_aggregate_ranking_observation(artifact,
+            observation=ranking["ranking_observation"], expected_sha256=ranking["ranking_observation_sha256"])
     execution_guard()
     if history is not None:
         from ...logic.autoformal.legal_corpus_definition_use_lake_v2 import MAX_PARENT_REPLAY_BYTES
