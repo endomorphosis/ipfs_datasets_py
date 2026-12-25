@@ -1803,39 +1803,56 @@ def situation_document(payload):
             'Successor-state axioms and executability reasoning are refused here; situations are recorded terms only.']}
 
 
-def _prob_ground_form(node, *, depth=0):
-    require(type(node) is dict and depth <= 8, 'probabilistic_ground_form_required')
+def _bool_ground_form(node, tag, *, depth=0):
+    # Shared ground-boolean walker for the graded/claim families
+    # (probabilistic, fuzzy, relevance): nullary atoms plus and/or/not/
+    # implies/iff over the modal connectives. Each family passes its own
+    # tag so refusal codes stay family-specific.
+    require(type(node) is dict and depth <= 8, tag + '_ground_form_required')
     kind = node.get('kind')
-    require(not node.get('binders'), 'probabilistic_binders_not_lowered')
+    require(not node.get('binders'), tag + '_binders_not_lowered')
     if kind == 'predicate':
-        require(not node.get('arguments'), 'probabilistic_nullary_predicate_required')
+        require(not node.get('arguments'), tag + '_nullary_predicate_required')
         return '(fun t => i.atom ' + _modal_symbol(node.get('symbol'), 'proposition') + ' [] t)'
     if kind == 'not':
         children = node.get('arguments', []) or []
-        require(len(children) == 1, 'probabilistic_negation_arity')
-        return '(fun t => ¬ (' + _prob_ground_form(children[0], depth=depth + 1) + ' t))'
+        require(len(children) == 1, tag + '_negation_arity')
+        return '(fun t => ¬ (' + _bool_ground_form(children[0], tag, depth=depth + 1) + ' t))'
     if kind in _MODAL_CONNECTIVES:
         children = node.get('arguments', []) or []
-        require(len(children) >= 2, 'probabilistic_connective_arity')
-        parts = ['(' + _prob_ground_form(child, depth=depth + 1) + ' t)' for child in children]
+        require(len(children) >= 2, tag + '_connective_arity')
+        parts = ['(' + _bool_ground_form(child, tag, depth=depth + 1) + ' t)' for child in children]
         return '(fun t => ' + (' ' + _MODAL_CONNECTIVES[kind] + ' ').join(parts) + ')'
-    raise UnsupportedNativeLean('unsupported_probabilistic_form:' + str(kind))
+    raise UnsupportedNativeLean('unsupported_' + tag + '_form:' + str(kind))
 
 
-def _prob_grade_text(text):
+def _bool_atom_symbols(node, *, depth=0):
+    require(type(node) is dict and depth <= 32, 'bool_atom_walk_required')
+    if node.get('kind') == 'predicate':
+        symbol = node.get('symbol')
+        require(type(symbol) is str and symbol.strip(), 'bool_atom_symbol_required')
+        return {symbol}
+    found = set()
+    for child in (node.get('arguments', []) or []):
+        if isinstance(child, dict):
+            found |= _bool_atom_symbols(child, depth=depth + 1)
+    return found
+
+
+def _verbatim_grade_text(text, tag):
     # Grades are recorded verbatim as source text (String), never parsed
     # into Rat: Rat literals depend on Quot.sound via OfScientific, which
     # would break the zero-axiom bar, and any numeric reading would add
     # interpretation beyond the source assignment.
-    require(type(text) is str and text.strip(), 'probabilistic_grade_required')
+    require(type(text) is str and text.strip(), tag + '_grade_required')
     body = text.strip()
     require(all(ch.isdigit() or ch == '.' for ch in body) and body.count('.') <= 1
-            and any(ch.isdigit() for ch in body), 'probabilistic_grade_shape_required')
+            and any(ch.isdigit() for ch in body), tag + '_grade_shape_required')
     try:
         value = float(body)
     except ValueError:
-        raise UnsupportedNativeLean('probabilistic_grade_not_decimal:' + body)
-    require(0.0 <= value <= 1.0, 'probabilistic_grade_range_required')
+        raise UnsupportedNativeLean(tag + '_grade_not_decimal:' + body)
+    require(0.0 <= value <= 1.0, tag + '_grade_range_required')
     return string(body)
 
 
@@ -1868,7 +1885,7 @@ def _prob_assignment(node, index):
     require(body.get('kind') == 'assign', 'probabilistic_assign_required')
     children = ext.get('children', []) or []
     require(len(children) == 2, 'probabilistic_assign_arity')
-    rendered = _prob_ground_form(children[0])
+    rendered = _bool_ground_form(children[0], 'probabilistic')
     grade_node = children[1]
     require(type(grade_node) is dict, 'probabilistic_grade_node_required')
     gext = grade_node.get('extension', {}) if isinstance(grade_node.get('extension'), dict) else {}
@@ -1876,7 +1893,7 @@ def _prob_assignment(node, index):
             'probabilistic_grade_operator_required')
     gbody = gext.get('payload', {}) if isinstance(gext.get('payload'), dict) else {}
     require(gbody.get('kind') == 'grade', 'probabilistic_grade_kind_required')
-    literal = _prob_grade_text(gbody.get('grade'))
+    literal = _verbatim_grade_text(gbody.get('grade'), 'probabilistic')
     prop = ('def prob_formula_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + rendered)
     grade = 'def prob_grade_' + str(index) + ' : String := ' + literal
     return [prop, grade]
