@@ -22,6 +22,7 @@ from scripts.ops.legal_ir.run_legal_span_retrieval_experiment import digest
 from scripts.ops.legal_ir.summarize_legal_structured_retrieval_experiment import verify_generation
 
 POLICY = "synthetic-activation-waiver-closed-duration/v1"
+EVENT_POLICY = "synthetic-activation-waiver-matched-event-deadline/v1"
 POLICY_DESCRIPTION = {
     "id": POLICY, "independently_reviewed": False, "source_semantics_verified": False,
     "origin": "experimental caller convention applied to predicted fields, never a source translation",
@@ -32,6 +33,15 @@ POLICY_DESCRIPTION = {
     "atoms": "each qualifier literal L is explicitly declared as the atom declared_qualifier(L); no asserted truth or internal parsing",
     "modality": "O/P/F remain distinct interpretation parameters; clock annotation is explicit, unlike the old unqualified profile",
 }
+EVENT_POLICY_DESCRIPTION = {
+    **POLICY_DESCRIPTION,
+    "id": EVENT_POLICY,
+    "clock": "Nat ticks in declared units; business days, calendar dates and real-world clocks unsupported",
+    "event_deadline": "Each trigger at or after the evaluation origin starts a closed interval at its own tick.",
+    "event_source": "Require one exact eligible full and trigger source occurrence; use an uninterpreted declared_event atom.",
+    "event_scope": "Evaluate modality at the trigger; an in-window response may witness each window it belongs to.",
+}
+POLICY_DESCRIPTIONS = {POLICY: POLICY_DESCRIPTION, EVENT_POLICY: EVENT_POLICY_DESCRIPTION}
 
 
 def validate_model_coverage(summary, frozen):
@@ -48,10 +58,41 @@ def validate_model_coverage(summary, frozen):
             "challenge generation commitment required for every model")
 
 
+def _event_temporal(source, literal, event, source_index):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_event_proposer_v4
+
+    quantity, unit, trigger, trigger_offset = event
+    matches = []
+    for proposal in legal_temporal_event_proposer_v4.propose(source)["proposals"]:
+        if proposal["family"] != "within_event" or proposal["status"] != "surface_candidate":
+            continue
+        full = proposal["query"]["proposed_time_span"]
+        start, end = full["char_start"], full["char_end"]
+        trigger_span = proposal["event_span"]
+        if source[start:end] == literal and trigger_span == {"char_start": start + trigger_offset, "char_end": end}:
+            matches.append((full, trigger_span))
+    require(len(matches) == 1, "event deadline requires one exact supported source occurrence")
+    full, trigger_span = matches[0]
+    return {"source_index": source_index, "source_text": literal, "source_span": full,
+            "temporal_kind": "within_after_event", "quantity": quantity, "unit": unit,
+            "time_domain": "discrete_nat", "origin": "matched_trigger_tick",
+            "lower_inclusive": True, "upper_inclusive": True,
+            "trigger": {"source_text": trigger, "source_span": trigger_span, "expression": {
+                "op": "atom", "predicate": {"name": "declared_event", "arguments": [trigger]}}},
+            "trigger_scope": "each_trigger_at_or_after_evaluation_origin",
+            "modal_scope": "modal_at_trigger_with_fixed_window",
+            "response_reuse": "allowed_within_each_trigger_window"}
+
+
 def synthetic_interpretation(candidate, *, policy):
     """An explicit experimental assumption builder, never the bridge default."""
     from ipfs_datasets_py.logic.autoformal import legal_canonical_qualified as bridge
-    require(policy == POLICY, "explicit supported synthetic interpretation policy required")
+    from ipfs_datasets_py.logic.formalization.autoencoder.native_legal_qualified_lean import (
+        parse_duration_literal,
+        parse_event_deadline_literal,
+    )
+    require(type(policy) is str and policy in POLICY_DESCRIPTIONS,
+            "explicit supported synthetic interpretation policy required")
     sidecar = bridge.interpretation_skeleton(candidate)
     for declaration, rule in zip(sidecar["formulas"], candidate["canonical_ir"]["rules"]):
         declaration["activation_scope"] = "all_conditions_at_evaluation_origin"
@@ -63,12 +104,16 @@ def synthetic_interpretation(candidate, *, policy):
         if rule["temporal"]:
             require(len(rule["temporal"]) == 1, "multiple temporal qualifiers require a new interpretation profile")
             literal = rule["temporal"][0]
-            match = re.fullmatch(r"(within|for at least) ([1-9][0-9]*) (day|hour)(s?)", literal)
-            require(match is not None, "calendar or unsupported temporal literal requires explicit new clock semantics")
-            quantity, unit = int(match[2]), match[3]
-            require(match[4] == ("s" if quantity != 1 else ""), "exact duration plural required")
+            event = parse_event_deadline_literal(literal) if policy == EVENT_POLICY else None
+            if event is not None:
+                declaration["temporal"] = _event_temporal(
+                    candidate["source_text"], literal, event, len(rule["conditions"]))
+                continue
+            duration = parse_duration_literal(literal, allow_bare_minimum=True)
+            require(duration is not None, "calendar or unsupported temporal literal requires explicit new clock semantics")
+            kind, quantity, unit = duration
             declaration["temporal"] = {"source_index": len(rule["conditions"]), "source_text": literal,
-                "temporal_kind": "within_duration" if match[1] == "within" else "minimum_duration",
+                "temporal_kind": kind,
                 "quantity": quantity, "unit": unit, "time_domain": "discrete_nat",
                 "origin": "caller_supplied_evaluation_time", "lower_inclusive": True, "upper_inclusive": True}
     return sidecar
@@ -111,7 +156,7 @@ def select_candidates(sources, generated, *, toolchain, policy):
 
 def run(args):
     from ipfs_datasets_py.logic.autoformal import legal_qualified_lake as gate
-    require(args.interpretation_policy == POLICY, "explicit synthetic policy required")
+    require(args.interpretation_policy in POLICY_DESCRIPTIONS, "explicit synthetic policy required")
     directory, output = Path(args.run_directory).resolve(), Path(args.output_directory).resolve()
     require(not output.exists(), "fresh output directory required")
     summary_path, prepared_path = directory / "summary.json", directory / "prepared-inputs.json"
@@ -142,7 +187,7 @@ def run(args):
         print(json.dumps({"phase": "prepared", "name": name,
             "supported": selected["supported_count"], "exclusions": selected["exclusion_counts"]}), flush=True)
     output.mkdir(parents=True, exist_ok=False)
-    plan_ref = write(output / "interpretation-policy.json", POLICY_DESCRIPTION)
+    plan_ref = write(output / "interpretation-policy.json", POLICY_DESCRIPTIONS[args.interpretation_policy])
     selected_ref = write(output / "frozen-selections.json", selections)
     models = []
     for selected in selections:
@@ -187,7 +232,7 @@ def main(argv=None):
     parser.add_argument("--output-directory", required=True)
     parser.add_argument("--toolchain", required=True)
     parser.add_argument("--lake-executable", required=True)
-    parser.add_argument("--interpretation-policy", required=True, choices=[POLICY])
+    parser.add_argument("--interpretation-policy", required=True, choices=POLICY_DESCRIPTIONS)
     parser.add_argument("--timeout-seconds", type=float, default=60)
     args = parser.parse_args(argv)
     require(0 < args.timeout_seconds <= 60, "timeout must be in (0,60]")

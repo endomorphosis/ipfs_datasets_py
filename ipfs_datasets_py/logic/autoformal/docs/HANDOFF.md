@@ -7996,6 +7996,89 @@ independent source parser agreed with zero complete model representations.
 No legal meaning was approved. Retain the disagreement report, inspect
 argument and qualifier loss, and resolve duplicated text across partitions
 before treating any result as evidence of semantic generalization.
+## Qualify a rule with an event-triggered deadline
+
+The existing [qualified decoder checker](../../../../scripts/ops/legal_ir/check_legal_qualified_decoder_outputs.py)
+accepts the explicit policy
+`synthetic-activation-waiver-matched-event-deadline/v1`. Give it frozen
+source-only predictions with one complete deontic rule per event-deadline
+candidate. It binds the predicted `within N days/hours after EVENT` and
+its trigger to one exact eligible source occurrence. It excludes quoted,
+incomplete, missing, and ambiguous occurrences. The condition and waiver
+apply at the evaluation origin. Each matching trigger at or after that
+origin gets a closed response window, and the modality is evaluated at
+the trigger. A response can witness every window that contains it.
+
+The existing duration policy still handles explicit `within` intervals
+and both `at least N days/hours` and `for at least N days/hours`
+minimum-duration spellings. It continues to exclude event deadlines.
+The [posthoc verifier](../../../../scripts/ops/legal_ir/summarize_legal_qualified_decoder_outputs.py)
+reconstructs the selected convention from the frozen source and prediction,
+including the event and trigger spans. It checks selection and compiled
+coverage before opening authored references.
+
+On the latest isolated integration, 197 owning tests passed, including
+installed Lean checks. The actual checker excluded six fictional frozen
+predictions under the duration policy and built all six under the event
+policy. Independent replay verified the six persisted selections and
+their build receipt. A separate installed Lean audit checked six
+equivalences to authored fixture formulas, all with empty axiom
+dependencies. The initial selector and verifier tests reproduced the
+missing policy separately. This per-build result leaves the complete
+15-arm benchmark and statutory source review pending.
+
+The trigger predicate in this policy is an authored assumption. This
+source-only policy still requires one rule per event-deadline candidate.
+
+### Combine a typed effective date with a named event
+
+The existing `candidate_from_effective_date_prose` in
+[the calendar bridge](../legal_canonical_calendar.py) supports the
+controlled qualifier pair
+`Temporal: effective from 2000-02-29; within 4 calendar days after event "notice_received".`
+on one norm. Fill the explicit calendar interpretation and pass the
+candidate to [the existing calendar Lake gate](../legal_calendar_lake.py).
+The bridge replays the complete typed source, then binds the event and
+trigger to their own source statement even if another statement names
+the same event. The source and output retain both temporal qualifiers.
+Typed deadlines in opaque condition or exception slots are rejected.
+
+For a response window relative to each matching event, request
+`interpretation_skeleton(candidate, event_windows=True)` and complete
+the returned trigger declaration. The default skeleton still selects an
+explicit civil anchor date. A declaration must use one convention
+throughout the rule. The event window includes its trigger day.
+
+Set the event declaration's `time_domain` to `discrete_nat_days`.
+Both clauses use Gregorian day ordinals starting at one. The effective
+date gates the caller's evaluation origin, while each later event sets
+its own inclusive response window. The declaration supplies the named
+event's predicate. The rule does not model business calendars or
+conversion from hours to dates.
+
+Installed Lean checked nine independently stated witness theorems,
+including the inclusive activation and response boundaries and the
+difference between an origin waiver and a trigger-only waiver. All nine
+reported empty axiom dependencies. Lean separately rejected a response
+one day late. The source-withheld renderer recovered the authored
+controlled prose from the typed result. These fictional checks do not
+settle statutory applicability or the truth of an event.
+
+### Decode unseen dates and named events
+
+The [span adapter](../../../optimizers/logic_theorem_optimizer/legal_span_effective_event.py)
+provides the opt-in `source-span-typed-effective-event/v1` profile. Apply
+`project_training_example` to controlled source and its complete labelled
+rule, then fit the existing source-span decoder. At inference,
+`expand_prediction` requires the model to copy the complete contiguous
+temporal clause and match the other normative fields. An incomplete
+copy or wrong field yields an abstention. A valid copy expands into the
+two original qualifier strings with their exact source offsets, ready
+for the same calendar bridge. Existing single-span checkpoints and
+their numerical owner are unchanged.
+
+The first [local comparison](TRAINING_HISTORY.md#copying-unseen-effective-dates-and-event-deadlines)
+measures exact output on independently authored controlled prose.
 
 ## Checked nested definitions on a fictional source component
 

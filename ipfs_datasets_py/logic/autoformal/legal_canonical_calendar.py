@@ -1,7 +1,8 @@
 """Explicit Gregorian activation windows and deadlines for canonical legal rules.
 
 The old duration bridge is unchanged. Calendar declarations preserve absolute
-dates as day ordinals; they never replace a date with an inferred duration.
+dates as day ordinals. A typed calendar-day window can share that coordinate
+with an effective-from date when both are attached to the same rule.
 Compilation under this profile does not identify the real evaluation date,
 interpret legal calendars, or establish legal-source fidelity or norm truth.
 """
@@ -160,6 +161,20 @@ def _effective_literal(literal, direction):
     return _civil_calendar_date(match[2])
 
 
+def _typed_event_parts(literal):
+    if not literal.startswith("within "):
+        return None
+    from ..TDFOL.compiler_repairs import parse_temporal_deadline, render_temporal_deadline
+
+    deadline = parse_temporal_deadline(literal)
+    if (deadline is None or deadline.anchor_type != "event" or deadline.relation != "after"
+            or not deadline.inclusive or deadline.unit != "calendar_days"
+            or not 1 <= deadline.offset <= 1000000 or render_temporal_deadline(deadline) != literal):
+        return None
+    trigger = f'event "{deadline.anchor}"'
+    return deadline.offset, "day", trigger, len(literal) - len(trigger)
+
+
 def _has_typed_calendar_source(candidate):
     if type(candidate) is not dict or type(candidate.get("canonical_ir")) is not dict:
         return False
@@ -228,7 +243,7 @@ def _rule_temporals(rule):
             if _civil_deadline(literal) is None:
                 if literal.startswith("before "):
                     parse_calendar_literal(literal)
-                elif not previous._DURATION.fullmatch(literal):
+                elif native.parse_duration_literal(literal, allow_bare_minimum=True) is None:
                     raise ValueError("unsupported temporal atom")
             deadline = (index, literal)
     if (bounds and deadline is not None and not deadline[1].startswith("before ")
@@ -335,6 +350,31 @@ def _check_quoted_absolute_source(candidate):
     return checked, pins
 
 
+def _typed_event_deadline_spans(typed, source_text):
+    from ..TDFOL.compiler_repairs import TemporalDeadline, render_temporal_deadline
+
+    # Exact source replay established one complete statement per line. Only
+    # the typed temporal slot renders the event with unescaped anchor quotes.
+    spans = []
+    line_start = 0
+    for source_index, (statement, line) in enumerate(zip(typed.statements, source_text.split("\n"), strict=True)):
+        for temporal_index, atom in enumerate(statement.temporal):
+            if type(atom) is not TemporalDeadline:
+                continue
+            literal = render_temporal_deadline(atom)
+            if _typed_event_parts(literal) is None:
+                continue
+            position = line.find(literal)
+            end = position + len(literal)
+            if position < 0 or position != line.rfind(literal) or not line.startswith((".", "; "), end):
+                raise ValueError("typed event deadline must occupy an exact source temporal slot")
+            spans.append({"source_statement_index": source_index,
+                "source_temporal_index": temporal_index, "source_text": literal,
+                "source_span": {"char_start": line_start + position, "char_end": line_start + end}})
+        line_start += len(line) + 1
+    return spans
+
+
 def _typed_calendar_source_candidate(source_text, candidate_id):
     if type(source_text) is not str or not source_text.strip():
         raise ValueError("bounded nonblank full source required")
@@ -354,8 +394,9 @@ def _typed_calendar_source_candidate(source_text, candidate_id):
     candidate = _candidate({"candidate_id": candidate_id, "source_text": source_text,
         "source_sha256": hashlib.sha256(source_raw).hexdigest(), "canonical_ir": canonical},
         effective=True)
-    return candidate, {"typed_source_ir": typed.to_dict(),
-                       "canonical_to_source_statement_index": source_order}
+    evidence = {"typed_source_ir": typed.to_dict(), "canonical_to_source_statement_index": source_order}
+    evidence["typed_event_deadline_spans"] = _typed_event_deadline_spans(typed, source_text)
+    return candidate, evidence
 
 
 def candidate_from_typed_calendar_prose(source_text, *, candidate_id):
@@ -404,9 +445,14 @@ def _candidate(candidate, *, effective=False):
             for literal in rule[facet]:
                 base._text(literal, facet)
         if effective:
-            if any(_EFFECTIVE_PREFIX.match(literal) or _TYPED_DEADLINE_PREFIX.match(literal)
-                   for facet in ("conditions", "exceptions") for literal in rule[facet]):
+            from ..TDFOL.compiler_repairs import parse_temporal_deadline
+
+            opaque = rule["conditions"] + rule["exceptions"]
+            if any(_EFFECTIVE_PREFIX.match(literal) for literal in opaque):
                 raise ValueError("typed calendar clauses cannot be hidden as opaque qualifiers")
+            if any(_TYPED_DEADLINE_PREFIX.match(literal) or parse_temporal_deadline(literal) is not None
+                   for literal in opaque):
+                raise ValueError("typed deadline cannot be hidden as an opaque qualifier")
             _rule_temporals(rule)
         elif len(rule["temporal"]) > 1:
             raise ValueError("one temporal atom per rule required")
@@ -416,7 +462,7 @@ def _candidate(candidate, *, effective=False):
             literal = rule["temporal"][0]
             if literal.startswith("before "):
                 parse_calendar_literal(literal)
-            elif not previous._DURATION.fullmatch(literal):
+            elif native.parse_duration_literal(literal, allow_bare_minimum=True) is None:
                 raise ValueError("unsupported temporal atom")
         base._predicate({"name": rule["action"], "arguments": [rule["actor"]] +
                          ([rule["object"]] if rule["object"] != "" else [])})
@@ -427,7 +473,16 @@ def _candidate(candidate, *, effective=False):
     return json.loads(previous._wire(candidate))
 
 
-def _declaration_skeleton(rule, formula, index, effective):
+def _calendar_event(literal, bounds):
+    event = _typed_event_parts(literal)
+    if event is None:
+        raise ValueError("unsupported typed calendar-day event deadline")
+    if "effective_from" not in bounds:
+        raise ValueError("typed calendar-day event deadline requires an effective-from on the same rule")
+    return event
+
+
+def _declaration_skeleton(rule, formula, index, effective, *, event_windows=False):
     if effective:
         bounds, deadline = _rule_temporals(rule)
     else:
@@ -437,7 +492,8 @@ def _declaration_skeleton(rule, formula, index, effective):
     if deadline is not None:
         temporal_index, literal = deadline
         civil = _civil_deadline(literal) if effective else None
-        if civil is not None:
+        event = _calendar_event(literal, bounds) if event_windows and civil is not None else None
+        if civil is not None and event is None:
             from ..TDFOL.compiler_repairs import TemporalDeadlineComparison
 
             if type(civil) is TemporalDeadlineComparison:
@@ -453,6 +509,10 @@ def _declaration_skeleton(rule, formula, index, effective):
             temporal = dict.fromkeys(("temporal_kind", "quantity", "unit", "time_domain", "origin",
                                       "lower_inclusive", "upper_inclusive"))
         temporal.update(source_index=len(rule["conditions"]) + temporal_index, source_text=literal)
+        if event is not None:
+            temporal.update(source_span=None,
+                trigger={"source_text": event[2], "source_span": None, "expression": None},
+                trigger_scope=None, modal_scope=None, response_reuse=None)
     result = {"formula_index": index, "original_formula_sha256": native.digest(formula),
         "kind": "activation_guarded_legal_rule", "activation_scope": None, "exception_scope": None,
         "conditions": [{"source_index": j, "source_text": literal, "expression": None}
@@ -469,12 +529,12 @@ def _declaration_skeleton(rule, formula, index, effective):
     return result
 
 
-def _interpretation_skeleton(candidate, projection, mapping, typed):
+def _interpretation_skeleton(candidate, projection, mapping, typed, *, event_windows=False):
     result = {"schema": INTERPRETATION_SCHEMA, "candidate_id": candidate["candidate_id"],
         "candidate_sha256": digest(candidate), "source_sha256": candidate["source_sha256"],
         "canonical_ir_sha256": digest(candidate["canonical_ir"]), "mapping_sha256": digest(mapping),
         "declaration_scope": DECLARATION_SCOPE,
-        "formulas": [_declaration_skeleton(rule, formula, index, typed is not None)
+        "formulas": [_declaration_skeleton(rule, formula, index, typed is not None, event_windows=event_windows)
                      for index, (rule, formula) in enumerate(zip(candidate["canonical_ir"]["rules"],
                                                                  projection["payload"]["formulas"]))]}
     if typed is not None:
@@ -484,8 +544,10 @@ def _interpretation_skeleton(candidate, projection, mapping, typed):
     return result
 
 
-def interpretation_skeleton(candidate):
-    """Return unfilled explicit calendar choices with exact source identity."""
+def interpretation_skeleton(candidate, *, event_windows=False):
+    """Return unfilled choices, using trigger-relative windows only on explicit request."""
+    if type(event_windows) is not bool:
+        raise ValueError("event_windows must be a boolean")
     producer_pins()
     effective = _has_typed_calendar_source(candidate)
     if not effective:
@@ -495,7 +557,7 @@ def interpretation_skeleton(candidate):
     try:
         candidate, typed = _checked_calendar_candidate(candidate, effective)
         projection, mapping, _ = previous._mapping(candidate)
-        return _interpretation_skeleton(candidate, projection, mapping, typed)
+        return _interpretation_skeleton(candidate, projection, mapping, typed, event_windows=event_windows)
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid canonical calendar candidate") from error
 
@@ -656,7 +718,7 @@ def _calendar_terms(formula, declaration, literal_bindings):
         indices=list(range(len(formula["exceptions"]))), literal_bindings=literal_bindings)
     # Existing duration-looking qualifiers must not bypass native duration checks
     # by entering the calendar route as ordinary conditions.
-    if any(previous._DURATION.fullmatch(conditions[index]) or _CALENDAR.fullmatch(conditions[index])
+    if any(native._DURATION.fullmatch(conditions[index]) or _CALENDAR.fullmatch(conditions[index])
            or _TYPED_DEADLINE_PREFIX.match(conditions[index]) for index in activation_indices):
         raise ValueError("temporal literal cannot be hidden as an activation condition")
     atom = base._predicate({key: formula["predicate"][key] for key in ("name", "arguments")})
@@ -764,6 +826,9 @@ def prepare_canonical_qualified(candidate, interpretation):
             raise ValueError("complete ordered formula declarations required")
         lines, typed_temporal, bindings, operators = [], [], {}, []
         typed_bounds = {field: [] for field in _EFFECTIVE_CHOICES}
+        bound_events = []
+        source_events = {detail["source_statement_index"]: detail
+                         for detail in (typed_source or {}).get("typed_event_deadline_spans", [])}
         for index, (formula, declaration, declared) in enumerate(zip(formulas, declarations, skeleton["formulas"])):
             previous._closed(declaration, set(declared), "formula declaration")
             if (type(declaration["formula_index"]) is not int or declaration["formula_index"] != index or
@@ -781,7 +846,16 @@ def prepare_canonical_qualified(candidate, interpretation):
             if effective:
                 formula, declaration, bounds = _effective_lowering_copy(formula, declaration, declared)
             civil = _civil_deadline(temporal["source_text"]) if effective and temporal is not None else None
-            if temporal is not None and (civil is not None or temporal["source_text"].startswith("before ")):
+            calendar_event = None
+            if civil is not None and temporal.get("temporal_kind") == native.EVENT_DEADLINE_KIND:
+                calendar_event = _calendar_event(temporal["source_text"], bounds)
+                source_event = source_events.get(typed_source["canonical_to_source_statement_index"][index])
+                if (source_event is None or temporal["source_text"] != source_event["source_text"]
+                        or temporal.get("source_span") != source_event["source_span"]):
+                    raise ValueError("typed event deadline differs from its source statement span")
+                bound_events.append(source_event)
+            if calendar_event is None and temporal is not None and (
+                    civil is not None or temporal["source_text"].startswith("before ")):
                 body, typed = _calendar_body(formula, declaration, bindings, civil=civil)
                 native_index = temporal["source_index"]
                 if "comparison" in typed:
@@ -794,7 +868,8 @@ def prepare_canonical_qualified(candidate, interpretation):
                 kind = typed["temporal_kind"] if civil is not None else "before_calendar_date"
                 operators.extend(["activation_all", "activation_time_waiver", kind, formula["operator"]["symbol"]])
             else:
-                body, ops = native._formula(formula, declaration, "deontic", bindings)
+                body, ops = native._formula(formula, declaration, "deontic", bindings,
+                                            calendar_event=calendar_event)
                 operators.extend(ops)
             active_guards = []
             for field, bound in bounds.items():
@@ -848,7 +923,9 @@ def prepare_canonical_qualified(candidate, interpretation):
         evidence = {}
         if effective:
             schema, profile, profile_path = EFFECTIVE_SCHEMA, EFFECTIVE_PROFILE, "/explicit-effective-date/v1"
-            evidence = {**typed_source, "typed_source_ir_sha256": skeleton["typed_source_ir_sha256"]}
+            evidence = {"typed_source_ir": typed_source["typed_source_ir"],
+                        "canonical_to_source_statement_index": typed_source["canonical_to_source_statement_index"],
+                        "typed_source_ir_sha256": skeleton["typed_source_ir_sha256"]}
             lowered.update(supported_family_profile="deontic/" + profile,
                            effective_interpretations=typed_bounds["effective_from"])
             if typed_bounds["effective_from"]:
@@ -859,6 +936,12 @@ def prepare_canonical_qualified(candidate, interpretation):
                 lowered["assumptions"].append(
                     "An authored inclusive end limits rule activation at the evaluation origin. "
                     "Any separately declared deadline still governs its own witness interval.")
+            if bound_events:
+                evidence["typed_event_deadline_spans"] = sorted(
+                    bound_events, key=lambda detail: detail["source_statement_index"])
+                lowered["event_deadline_source_spans_bound"] = True
+                lowered["assumptions"].append(
+                    "Each named event triggers a closed response window on the same declared Gregorian day ordinals.")
         if (effective or absolute_pins) and _effective_producer_pins() != pins:
             raise ValueError("calendar source or lowering producer pins changed")
         if previous._wire(interpretation) != interpretation_wire:
