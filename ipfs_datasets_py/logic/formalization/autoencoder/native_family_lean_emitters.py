@@ -550,6 +550,8 @@ def emit_projection(row):
         return probabilistic_document(payload)
     if family=='fuzzy_weighted' and isinstance(payload,dict):
         return fuzzy_weighted_document(payload)
+    if family=='relevance_paraconsistent' and isinstance(payload,dict):
+        return relevance_paraconsistent_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -2026,6 +2028,89 @@ def fuzzy_weighted_document(payload):
         'assumptions': ['Each Deg(...) assignment lowers to a proposition declaration plus a verbatim String grade literal.',
             'Degrees are recorded, never combined or calibrated here; no fuzzy inference is performed.',
             'Model confidence is not a fuzzy degree; emitted grades restate source assignments only.']}
+
+
+def _relevance_claims(root):
+    require(type(root) is dict, 'relevance_root_required')
+    if root.get('kind') == 'extension':
+        ext = root.get('extension', {}) if isinstance(root.get('extension'), dict) else {}
+        require(ext.get('payload_schema') == 'relevance.operator/v1', 'relevance_operator_node_required')
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('family') == 'relevance_paraconsistent', 'relevance_family_required')
+        op = body.get('kind')
+        children = ext.get('children', []) or []
+        if op == 'relevant_entails':
+            return [root]
+        if op == 'conjunction':
+            require(len(children) >= 2, 'relevance_conjunction_arity')
+            for child in children:
+                require(type(child) is dict, 'relevance_conjunction_child_required')
+                cext = child.get('extension', {}) if isinstance(child.get('extension'), dict) else {}
+                cbody = cext.get('payload', {}) if isinstance(cext.get('payload'), dict) else {}
+                require(child.get('kind') == 'extension' and cext.get('payload_schema') == 'relevance.operator/v1'
+                        and cbody.get('kind') == 'relevant_entails', 'relevance_conjunction_claim_required')
+            return list(children)
+    raise UnsupportedNativeLean('unsupported_relevance_root:' + str(root.get('kind')))
+
+
+def _relevance_claim(node, index):
+    ext = node.get('extension', {}) if isinstance(node.get('extension'), dict) else {}
+    body = ext.get('payload', {}) if isinstance(ext.get('payload'), dict) else {}
+    require(body.get('kind') == 'relevant_entails', 'relevance_claim_required')
+    children = ext.get('children', []) or []
+    require(len(children) == 2, 'relevance_claim_arity')
+    # Re-derive the relevance criterion from the tree itself; the parser's
+    # recorded shared_atoms are never trusted here.
+    shared = _bool_atom_symbols(children[0]) & _bool_atom_symbols(children[1])
+    require(shared, 'relevance_sharing_required')
+    premise = _bool_ground_form(children[0], 'relevance')
+    conclusion = _bool_ground_form(children[1], 'relevance')
+    line = ('def relevance_claim_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
+            + '(fun t => (' + premise + ' t) → (' + conclusion + ' t))')
+    return [line]
+
+
+def relevance_paraconsistent_document(payload):
+    """Lower relevant-entailment claims to sharing-checked declarations.
+
+    Each claim becomes an interpreted declaration joining premise and
+    conclusion. The relevance criterion (premise and conclusion share an
+    atom) is re-derived from the tree and non-sharing claims are refused,
+    never weakened to material implication; the Lean arrow records the
+    claim shape while sharing is enforced at emission time. Chained or
+    nested entailment, quantifiers and predicate arguments are refused.
+    Contradictory sides are admitted as data: no inference is performed
+    here, so no explosion is possible.
+    """
+    from ...parsers import relevance_paraconsistent as textbox
+    require(type(payload) is dict, 'relevance_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_relevance_formula_required')
+    require(payload.get('profile_id', 'relevance_ground') == 'relevance_ground',
+            'relevance_named_profile_required')
+    profile = textbox.profile_relevance()
+    parsed = textbox.parse_relevance(formula, profile)
+    require(parsed.ok and parsed.root is not None, 'strict_relevance_parse_failed')
+    printed = textbox.print_relevance(parsed.root)
+    replay = textbox.parse_relevance(printed, profile)
+    require(replay.ok and replay.root is not None, 'relevance_reparse_failed')
+    require(textbox.print_relevance(replay.root) == printed, 'relevance_print_not_stable')
+    claims_first = _relevance_claims(parsed.root.to_dict())
+    claims_second = _relevance_claims(replay.root.to_dict())
+    require(len(claims_first) == len(claims_second) and len(claims_first) >= 1,
+            'relevance_claim_list_required')
+    lines, operators = [], []
+    for index, (node_a, node_b) in enumerate(zip(claims_first, claims_second)):
+        rendered_a = _relevance_claim(node_a, index)
+        rendered_b = _relevance_claim(node_b, index)
+        require(rendered_a == rendered_b, 'relevance_reparse_changed_tree')
+        lines.extend(rendered_a)
+        operators.append('relevance:entails')
+    return '\n'.join(lines), {'validator': 'relevance_parse_print_parse_sharing_identity_replay',
+        'operators': operators,
+        'assumptions': ['Each entails claim lowers to a declaration joining premise and conclusion; atom sharing is enforced at emission time, not by the Lean arrow.',
+            'Non-sharing claims are refused, never weakened; contradictory sides are recorded without inference, so no explosion is possible.']}
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and

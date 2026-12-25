@@ -7852,14 +7852,14 @@
     {
       "context": "family",
       "label": "agency",
-      "line": 801,
+      "line": 803,
       "root": "logic/formalization",
       "source": "logic/formalization/autoencoder/native_family_lean_emitters.py"
     },
     {
       "context": "family",
       "label": "intention_agency",
-      "line": 816,
+      "line": 818,
       "root": "logic/formalization",
       "source": "logic/formalization/autoencoder/native_family_lean_emitters.py"
     },
