@@ -552,6 +552,8 @@ def emit_projection(row):
         return fuzzy_weighted_document(payload)
     if family=='relevance_paraconsistent' and isinstance(payload,dict):
         return relevance_paraconsistent_document(payload)
+    if family=='dependent_type' and isinstance(payload,dict):
+        return dependent_type_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -2111,6 +2113,108 @@ def relevance_paraconsistent_document(payload):
         'operators': operators,
         'assumptions': ['Each entails claim lowers to a declaration joining premise and conclusion; atom sharing is enforced at emission time, not by the Lean arrow.',
             'Non-sharing claims are refused, never weakened; contradictory sides are recorded without inference, so no explosion is possible.']}
+
+
+def _dependent_typings(root):
+    require(type(root) is dict, 'dependent_root_required')
+    if root.get('kind') == 'extension':
+        ext = root.get('extension', {}) if isinstance(root.get('extension'), dict) else {}
+        require(ext.get('payload_schema') == 'dependent.operator/v1', 'dependent_operator_node_required')
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('family') == 'dependent_type', 'dependent_family_required')
+        op = body.get('kind')
+        children = ext.get('children', []) or []
+        if op == 'ascribe':
+            return [root]
+        if op == 'conjunction':
+            require(len(children) >= 2, 'dependent_conjunction_arity')
+            for child in children:
+                require(type(child) is dict, 'dependent_conjunction_child_required')
+                cext = child.get('extension', {}) if isinstance(child.get('extension'), dict) else {}
+                cbody = cext.get('payload', {}) if isinstance(cext.get('payload'), dict) else {}
+                require(child.get('kind') == 'extension' and cext.get('payload_schema') == 'dependent.operator/v1'
+                        and cbody.get('kind') == 'ascribe', 'dependent_conjunction_typing_required')
+            return list(children)
+    raise UnsupportedNativeLean('unsupported_dependent_root:' + str(root.get('kind')))
+
+
+def _dependent_index_text(value):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 1024, 'dependent_index_required')
+    body = value.strip()
+    require(all(ch.isalnum() or ch == '_' for ch in body), 'dependent_index_shape_required')
+    return body
+
+
+def _dependent_typing(node, index):
+    ext = node.get('extension', {}) if isinstance(node.get('extension'), dict) else {}
+    body = ext.get('payload', {}) if isinstance(ext.get('payload'), dict) else {}
+    require(body.get('kind') == 'ascribe', 'dependent_ascribe_required')
+    children = ext.get('children', []) or []
+    require(len(children) == 2, 'dependent_ascribe_arity')
+    term_node, type_node = children
+    require(type(term_node) is dict and type(type_node) is dict, 'dependent_ascribe_children_required')
+    term_ext = term_node.get('extension', {}) if isinstance(term_node.get('extension'), dict) else {}
+    term_body = term_ext.get('payload', {}) if isinstance(term_ext.get('payload'), dict) else {}
+    require(term_node.get('kind') == 'extension' and term_ext.get('payload_schema') == 'dependent.operator/v1'
+            and term_body.get('kind') == 'term', 'dependent_term_required')
+    term_symbol = term_body.get('symbol')
+    require(type(term_symbol) is str and term_symbol.strip() and len(term_symbol.encode()) <= 1024,
+            'dependent_term_symbol_required')
+    type_ext = type_node.get('extension', {}) if isinstance(type_node.get('extension'), dict) else {}
+    type_body = type_ext.get('payload', {}) if isinstance(type_ext.get('payload'), dict) else {}
+    require(type_node.get('kind') == 'extension' and type_ext.get('payload_schema') == 'dependent.operator/v1'
+            and type_body.get('kind') == 'typeapp', 'dependent_typeapp_required')
+    head = type_body.get('head')
+    require(type(head) is str and head.strip() and len(head.encode()) <= 1024
+            and all(ch.isalnum() or ch == '_' for ch in head.strip()), 'dependent_head_required')
+    indices = type_body.get('indices', []) or []
+    require(isinstance(indices, list) and len(indices) <= 16, 'dependent_index_arity')
+    clean = [_dependent_index_text(v) for v in indices]
+    tag = head.strip() + ('(' + ', '.join(clean) + ')' if clean else '')
+    term_line = ('def dep_term_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Entity := '
+                 + 'i.constant ' + string(term_symbol.strip()))
+    type_line = 'def dep_type_' + str(index) + ' : String := ' + string(tag)
+    return [term_line, type_line]
+
+
+def dependent_type_document(payload):
+    """Lower dependent ascriptions to term + type-tag declarations.
+
+    Each typing becomes an entity-constant declaration plus a String
+    type tag restating the family application verbatim. Binders (Pi/Sigma
+    quantification), non-ground indices, universe claims and judgmental
+    equality are refused: dependency is recorded, never elaborated, and
+    no typechecking is performed here.
+    """
+    from ...parsers import dependent_type as textbox
+    require(type(payload) is dict, 'dependent_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_dependent_formula_required')
+    require(payload.get('profile_id', 'dependent_ground') == 'dependent_ground',
+            'dependent_named_profile_required')
+    profile = textbox.profile_dependent()
+    parsed = textbox.parse_dependent(formula, profile)
+    require(parsed.ok and parsed.root is not None, 'strict_dependent_parse_failed')
+    printed = textbox.print_dependent(parsed.root)
+    replay = textbox.parse_dependent(printed, profile)
+    require(replay.ok and replay.root is not None, 'dependent_reparse_failed')
+    require(textbox.print_dependent(replay.root) == printed, 'dependent_print_not_stable')
+    typings_first = _dependent_typings(parsed.root.to_dict())
+    typings_second = _dependent_typings(replay.root.to_dict())
+    require(len(typings_first) == len(typings_second) and len(typings_first) >= 1,
+            'dependent_typing_required')
+    lines, operators = [], []
+    for index, (node_a, node_b) in enumerate(zip(typings_first, typings_second)):
+        rendered_a = _dependent_typing(node_a, index)
+        rendered_b = _dependent_typing(node_b, index)
+        require(rendered_a == rendered_b, 'dependent_reparse_changed_tree')
+        lines.extend(rendered_a)
+        operators.append('dependent:ascribe')
+    return '\n'.join(lines), {'validator': 'dependent_parse_print_parse_index_identity_replay',
+        'operators': operators,
+        'assumptions': ['Each typing lowers to an entity-constant declaration plus a verbatim String type tag.',
+            'Dependency is recorded, never elaborated; no typechecking is performed here.']}
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and
