@@ -540,6 +540,10 @@ def emit_projection(row):
         return process_document(payload)
     if family=='modal' and isinstance(payload,dict):
         return modal_document(payload)
+    if family=='epistemic' and isinstance(payload,dict):
+        return epistemic_document(payload)
+    if family=='doxastic' and isinstance(payload,dict):
+        return doxastic_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -1589,6 +1593,93 @@ def modal_document(payload):
         'frame': frame,
         'assumptions': ['Box and diamond are modal interpretation parameters over ground atoms and boolean structure.',
             'The Kripke frame is recorded per operator, never axiomatized; no modal reasoning is performed.']}
+
+
+_COGNITIVE_PROFILES = {'epistemic': 'epistemic_agent', 'doxastic': 'doxastic_agent'}
+_COGNITIVE_KINDS = {'epistemic': 'knows', 'doxastic': 'believes'}
+_COGNITIVE_TAGS = {'epistemic': 'K', 'doxastic': 'B'}
+
+
+def _cognitive_ground_content(node, *, depth=0):
+    require(type(node) is dict and depth <= 8, 'cognitive_ground_content_required')
+    kind = node.get('kind')
+    require(not node.get('binders'), 'cognitive_binders_not_lowered')
+    if kind == 'predicate':
+        require(not node.get('arguments'), 'cognitive_nullary_predicate_required')
+        return '(fun t => i.atom ' + _modal_symbol(node.get('symbol'), 'proposition') + ' [] t)'
+    if kind == 'not':
+        children = node.get('arguments', []) or []
+        require(len(children) == 1, 'cognitive_negation_arity')
+        return '(fun t => ¬ (' + _cognitive_ground_content(children[0], depth=depth + 1) + ' t))'
+    if kind in _MODAL_CONNECTIVES:
+        children = node.get('arguments', []) or []
+        require(len(children) >= 2, 'cognitive_connective_arity')
+        parts = ['(' + _cognitive_ground_content(child, depth=depth + 1) + ' t)' for child in children]
+        return '(fun t => ' + (' ' + _MODAL_CONNECTIVES[kind] + ' ').join(parts) + ')'
+    raise UnsupportedNativeLean('cognitive_nested_operator_refused:' + str(kind))
+
+
+def _cognitive_document(payload, family):
+    from ...parsers import modal as textbox
+    require(type(payload) is dict, 'cognitive_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_cognitive_formula_required')
+    profile_id = _COGNITIVE_PROFILES[family]
+    require(payload.get('profile_id', profile_id) == profile_id, 'cognitive_named_profile_required')
+    profile = textbox.profile_epistemic() if family == 'epistemic' else textbox.profile_doxastic()
+    parsed = textbox.parse_modal(formula, profile)
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_cognitive_parse_failed')
+    printed = textbox.print_modal(parsed.root)
+    replay = textbox.parse_modal(printed, profile)
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'cognitive_reparse_failed')
+    require(textbox.print_modal(replay.root) == printed, 'cognitive_print_not_stable')
+    first = parsed.root.to_dict()
+    ext = first.get('extension', {}) if isinstance(first.get('extension'), dict) else {}
+    require(first.get('kind') == 'extension' and ext.get('payload_schema') == 'modal.operator/v1',
+            'cognitive_operator_node_required')
+    body = ext.get('payload', {})
+    require(type(body) is dict and body.get('family') == family, 'cognitive_family_required')
+    require(body.get('kind') == _COGNITIVE_KINDS[family], 'cognitive_attitude_required')
+    agent = body.get('agent')
+    require(type(agent) is str and agent.strip() and len(agent.encode()) <= 1024, 'cognitive_ground_agent_required')
+    children = ext.get('children', []) or []
+    require(len(children) == 1 and isinstance(children[0], dict), 'cognitive_unary_content_required')
+    rendered = _cognitive_ground_content(children[0])
+    replay_rendered = _cognitive_ground_content(
+        (replay.root.to_dict().get('extension', {}) or {}).get('children', [{}])[0])
+    require(rendered == replay_rendered, 'cognitive_reparse_changed_tree')
+    line = ('def ' + family + '_formula {Entity Agent : Type} (i : Interpretation Entity Agent) (t : Nat) : Prop := ' +
+            'i.cognitive ' + string(_COGNITIVE_TAGS[family]) + ' (i.agent ' + string(agent.strip()) + ') ' + rendered + ' t')
+    return line, {'validator': family + '_parse_print_parse_agent_identity_replay',
+        'operators': [_COGNITIVE_TAGS[family]],
+        'agent': agent.strip(),
+        'assumptions': ['Knowledge and belief are cognitive interpretation parameters over ground boolean content.',
+            'Nested attitudes, quantifiers and non-ground content are refused; no epistemic reasoning is performed.']}
+
+
+def epistemic_document(payload):
+    """Lower ground knowledge claims to cognitive declarations.
+
+    A single knows[agent] attitude over boolean ground content becomes a
+    cognitive interpretation application. Nested attitudes, compound
+    attitudes, quantifiers, binders and non-epistemic operators are
+    refused; no epistemic reasoning is performed here.
+    """
+    return _cognitive_document(payload, 'epistemic')
+
+
+def doxastic_document(payload):
+    """Lower ground belief claims to cognitive declarations.
+
+    A single believes[agent] attitude over boolean ground content becomes
+    a cognitive interpretation application. Nested attitudes, compound
+    attitudes, quantifiers, binders and non-doxastic operators are
+    refused; no doxastic reasoning is performed here.
+    """
+    return _cognitive_document(payload, 'doxastic')
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and
