@@ -13,6 +13,7 @@
     "description_logic",
     "doxastic",
     "epistemic",
+    "epistemic_temporal",
     "event_calculus",
     "finite_field_constraint",
     "first_order",
@@ -22,10 +23,12 @@
     "horn_chc",
     "hyperproperty",
     "intention_agency",
+    "linear_logic",
     "modal",
     "mu_calculus",
     "nonmonotonic_logic",
     "probabilistic",
+    "process_calculus",
     "program",
     "propositional",
     "refinement",
@@ -462,13 +465,13 @@
       "severity": "none"
     },
     {
-      "canonical_family_id": null,
-      "is_semantic_family": false,
-      "kind": "unknown",
+      "canonical_family_id": "epistemic_temporal",
+      "is_semantic_family": true,
+      "kind": "canonical_family",
       "normalized": "epistemic_temporal",
-      "notes": "unregistered family-like label",
+      "notes": "exact canonical family identifier",
       "observed": "epistemic_temporal",
-      "severity": "warning"
+      "severity": "none"
     },
     {
       "canonical_family_id": null,
@@ -1002,6 +1005,15 @@
       "severity": "warning"
     },
     {
+      "canonical_family_id": "linear_logic",
+      "is_semantic_family": true,
+      "kind": "canonical_family",
+      "normalized": "linear_logic",
+      "notes": "exact canonical family identifier",
+      "observed": "linear_logic",
+      "severity": "none"
+    },
+    {
       "canonical_family_id": null,
       "is_semantic_family": false,
       "kind": "profile",
@@ -1198,6 +1210,15 @@
       "notes": "unregistered family-like label",
       "observed": "process",
       "severity": "warning"
+    },
+    {
+      "canonical_family_id": "process_calculus",
+      "is_semantic_family": true,
+      "kind": "canonical_family",
+      "normalized": "process_calculus",
+      "notes": "exact canonical family identifier",
+      "observed": "process_calculus",
+      "severity": "none"
     },
     {
       "canonical_family_id": "authorization",
@@ -3501,17 +3522,6 @@
       "severity": "warning",
       "sources": [
         "logic/legal_ir/saved_span_family_adapter.py"
-      ]
-    },
-    {
-      "canonical_family_id": null,
-      "kind": "unknown",
-      "normalized": "epistemic_temporal",
-      "notes": "unregistered family-like label",
-      "observed": "epistemic_temporal",
-      "severity": "warning",
-      "sources": [
-        "logic/families/profile_catalog_v3.py"
       ]
     },
     {
@@ -7509,259 +7519,280 @@
     {
       "context": "_family",
       "label": "authorization",
-      "line": 1069,
+      "line": 1072,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "concurrency",
-      "line": 1077,
+      "line": 1080,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "cryptographic_protocol",
-      "line": 1084,
+      "line": 1087,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "Datalog",
-      "line": 1092,
+      "line": 1095,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "datalog",
-      "line": 1092,
+      "line": 1095,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "dcec",
-      "line": 1099,
+      "line": 1102,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "deontic",
-      "line": 1106,
+      "line": 1109,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "event_calculus",
-      "line": 1113,
+      "line": 1116,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "first_order",
-      "line": 1120,
+      "line": 1123,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "frame_logic",
-      "line": 1134,
+      "line": 1137,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "higher_order",
-      "line": 1142,
+      "line": 1145,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "horn_chc",
-      "line": 1150,
+      "line": 1153,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "hyperproperty",
-      "line": 1164,
+      "line": 1167,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "modal",
-      "line": 1172,
+      "line": 1175,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "mu_calculus",
-      "line": 1179,
+      "line": 1182,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "program",
-      "line": 1186,
+      "line": 1189,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "propositional",
-      "line": 1194,
+      "line": 1197,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "refinement",
-      "line": 1202,
+      "line": 1205,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "separation_logic",
-      "line": 1209,
+      "line": 1212,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "tdfol",
-      "line": 1217,
+      "line": 1220,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "temporal",
-      "line": 1230,
+      "line": 1233,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "transition_system",
-      "line": 1250,
+      "line": 1253,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "epistemic",
-      "line": 1259,
+      "line": 1262,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "doxastic",
-      "line": 1267,
+      "line": 1270,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "intention_agency",
-      "line": 1275,
+      "line": 1278,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "session_process",
-      "line": 1283,
+      "line": 1286,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "agency",
-      "line": 1292,
+      "line": 1295,
+      "root": "logic/families",
+      "source": "logic/families/registry.py"
+    },
+    {
+      "context": "_family",
+      "label": "epistemic_temporal",
+      "line": 1302,
+      "root": "logic/families",
+      "source": "logic/families/registry.py"
+    },
+    {
+      "context": "_family",
+      "label": "linear_logic",
+      "line": 1309,
+      "root": "logic/families",
+      "source": "logic/families/registry.py"
+    },
+    {
+      "context": "_family",
+      "label": "process_calculus",
+      "line": 1316,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "dependent_type",
-      "line": 1299,
+      "line": 1323,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "description_logic",
-      "line": 1307,
+      "line": 1331,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "defeasible_logic",
-      "line": 1315,
+      "line": 1339,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "nonmonotonic_logic",
-      "line": 1322,
+      "line": 1346,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "argumentation",
-      "line": 1329,
+      "line": 1353,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "situation_calculus",
-      "line": 1336,
+      "line": 1360,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "probabilistic",
-      "line": 1343,
+      "line": 1367,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "fuzzy_weighted",
-      "line": 1350,
+      "line": 1374,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "relevance_paraconsistent",
-      "line": 1357,
+      "line": 1381,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
     {
       "context": "_family",
       "label": "finite_field_constraint",
-      "line": 1364,
+      "line": 1388,
       "root": "logic/families",
       "source": "logic/families/registry.py"
     },
@@ -7852,14 +7883,14 @@
     {
       "context": "family",
       "label": "agency",
-      "line": 789,
+      "line": 805,
       "root": "logic/formalization",
       "source": "logic/formalization/autoencoder/native_family_lean_emitters.py"
     },
     {
       "context": "family",
       "label": "intention_agency",
-      "line": 804,
+      "line": 820,
       "root": "logic/formalization",
       "source": "logic/formalization/autoencoder/native_family_lean_emitters.py"
     },
@@ -9496,6 +9527,13 @@
     },
     {
       "context": "family_id",
+      "label": "epistemic_temporal",
+      "line": null,
+      "root": "registry",
+      "source": "default_registry"
+    },
+    {
+      "context": "family_id",
       "label": "event_calculus",
       "line": null,
       "root": "registry",
@@ -9586,6 +9624,13 @@
       "source": "default_registry"
     },
     {
+      "context": "family_id",
+      "label": "linear_logic",
+      "line": null,
+      "root": "registry",
+      "source": "default_registry"
+    },
+    {
       "context": "seed_sample",
       "label": "linear_time",
       "line": null,
@@ -9630,6 +9675,13 @@
     {
       "context": "family_id",
       "label": "probabilistic",
+      "line": null,
+      "root": "registry",
+      "source": "default_registry"
+    },
+    {
+      "context": "family_id",
+      "label": "process_calculus",
       "line": null,
       "root": "registry",
       "source": "default_registry"
@@ -9760,21 +9812,21 @@
   ],
   "schema_version": "logic-family-audit/v1",
   "summary": {
-    "classification_count": 217,
-    "drift_count": 168,
+    "classification_count": 219,
+    "drift_count": 167,
     "kind_counts": {
       "alias": 24,
-      "canonical_family": 49,
+      "canonical_family": 52,
       "evidence_kind": 14,
       "lane": 10,
       "notation": 9,
       "profile": 27,
       "property": 14,
       "provider": 24,
-      "unknown": 26,
+      "unknown": 25,
       "view": 20
     },
-    "observation_count": 821,
+    "observation_count": 827,
     "root_count": 8,
     "scanned_roots": [
       "logic/backends",
@@ -9788,6 +9840,6 @@
     ],
     "semantic_family_misuse_count": 0,
     "semantic_family_misuses": [],
-    "unique_label_count": 217
+    "unique_label_count": 219
   }
 }
