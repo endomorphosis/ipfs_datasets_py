@@ -21,20 +21,20 @@ from pathlib import Path
 
 # Import processor components
 try:
-    from .core import UniversalProcessor, get_universal_processor
-    from .core.processor_registry import get_global_registry
-    from .core.input_detector import InputDetector
-    from .adapters import register_all_adapters, is_registered, get_available_adapters
+    from ..core import UniversalProcessor, get_universal_processor
+    from ..core.processor_registry import get_global_registry
+    from ..core.input_detector import InputDetector
+    from ..adapters.auto_register import register_all_adapters, is_registered, get_available_adapters
 except ImportError:
     # Handle relative imports for direct execution
     import os
     import sys
 
-    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-    from processors.core import UniversalProcessor, get_universal_processor
-    from processors.core.processor_registry import get_global_registry
-    from processors.core.input_detector import InputDetector
-    from processors.adapters import register_all_adapters, is_registered, get_available_adapters
+    sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
+    from ipfs_datasets_py.processors.core import UniversalProcessor, get_universal_processor
+    from ipfs_datasets_py.processors.core.processor_registry import get_global_registry
+    from ipfs_datasets_py.processors.core.input_detector import InputDetector
+    from ipfs_datasets_py.processors.adapters.auto_register import register_all_adapters, is_registered, get_available_adapters
 
 
 class ProcessorCLI:
@@ -218,7 +218,7 @@ class ProcessorCLI:
         print(f"  Metadata: {json.dumps(input_info.metadata, indent=2)}")
 
         # Create processing context
-        from .core.protocol import ProcessingContext
+        from ..core.protocol import ProcessingContext
 
         context = ProcessingContext(
             input_type=input_info.input_type, source=input_info.source, metadata=input_info.metadata

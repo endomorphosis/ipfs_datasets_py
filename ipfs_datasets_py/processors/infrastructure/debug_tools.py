@@ -14,9 +14,9 @@ from typing import Any, Dict, List, Optional
 from dataclasses import dataclass, asdict
 import time
 
-from .core.protocol import ProcessingContext, ProcessingResult, InputType
-from .core.input_detector import InputDetector
-from .core.processor_registry import get_global_registry
+from ..core.protocol import ProcessingContext, ProcessingResult, InputType
+from ..core.input_detector import InputDetector
+from ..core.processor_registry import get_global_registry
 
 
 @dataclass
