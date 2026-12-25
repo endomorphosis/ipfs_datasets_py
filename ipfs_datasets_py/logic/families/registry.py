@@ -77,6 +77,7 @@ PLANNED_EXTENSION_FAMILY_IDS: Final[frozenset[str]] = frozenset(
 
 DECLARATION_ONLY_FAMILY_IDS: Final[frozenset[str]] = frozenset(
     {
+        "agency",
         "argumentation",
         "defeasible_logic",
         "dependent_type",
@@ -1288,6 +1289,13 @@ def build_default_registry(*, frozen: bool = True) -> LogicFamilyRegistry:
             operations=("model_check", "runtime_monitor", "translate"),
         ),
         # Declaration-only candidates (no executable operations until reviewed).
+        _family(
+            "agency",
+            "Agency logic",
+            fragments=("action_system", "modal", "propositional"),
+            properties=("theorem", "validity"),
+            declaration_only=True,
+        ),
         _family(
             "dependent_type",
             "Dependent type theory",

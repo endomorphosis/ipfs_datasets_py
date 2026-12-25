@@ -1087,7 +1087,7 @@ DOMAIN_IDS: Final[tuple[str, ...]] = (
 )
 
 # Families that are declaration-only in the v1 taxonomy wave.
-DECLARATION_ONLY_FAMILIES: Final = frozenset({"mu_calculus"})
+DECLARATION_ONLY_FAMILIES: Final = frozenset({"agency", "mu_calculus"})
 
 # Provider native family membership for routing support.
 # Keys are provider ids; values are families they natively address.
