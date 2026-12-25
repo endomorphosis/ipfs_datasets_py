@@ -26,6 +26,7 @@ _EXPORT_GROUPS = {
         'LogicVerifier',
     ),
     'hammer': (
+        'BoundLeanKernelVerifier',
         'CallableHammerBackendRunner',
         'HammerBackendResult',
         'HammerBackendStatus',
@@ -735,6 +736,7 @@ __all__ = [
     "ProofExecutionEngine",
     "DeontologicalReasoningEngine",
     "LogicVerifier",
+    "BoundLeanKernelVerifier",
     "CallableHammerBackendRunner",
     "HammerBackendResult",
     "HammerBackendStatus",

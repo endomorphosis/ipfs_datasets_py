@@ -13,10 +13,11 @@ import pytest
 # 9ff4d29ea36d5a495d7f9f321fb1d9def73aa98e, before the lazy-import repair.
 # Original reasoning/__init__.py: 40,876 bytes, SHA256
 # 83380d7c173252bfec336a913a928a277ebee40d55d0e18d9f34c6ab3c8325ea.
+# BoundLeanKernelVerifier intentionally extends the export list to 554.
 # Hash recipe: UTF8 json.dumps(names, ensure_ascii=False, separators=(",", ":")).
-ORIGINAL_EXPORT_COUNT = 553
+ORIGINAL_EXPORT_COUNT = 554
 ORIGINAL_ORDERED_EXPORT_SHA256 = (
-    "a44ecf830d0e118dda180866b6f4e95e8acdbfd620f7d4ff0e3725f883dee54d"
+    "b52765bddc167e3f3f5dfef85f0a952dcc5b9a9b381e63a70b77aa30b95c9f88"
 )
 
 

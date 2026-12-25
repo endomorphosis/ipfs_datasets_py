@@ -39,6 +39,7 @@ from huggingface_hub import HfFileSystem
 
 from ipfs_datasets_py.logic.integration.reasoning import (
     LEGAL_IR_CONTRACT_TELEMETRY_SCHEMA_VERSION,
+    BoundLeanKernelVerifier,
     LegalIRHammerConfig,
     attach_legal_ir_contract_telemetry,
     collect_legal_ir_contract_telemetry,
@@ -6407,6 +6408,7 @@ def _daemon_hammer_runtime_canary(
             }
         ],
         config=canary_config,
+        kernel_verifier=BoundLeanKernelVerifier().verify,
     )
     receipts = [receipt.to_dict() for receipt in report.reconstruction_receipts]
     reconstruction_count = sum(
@@ -6727,6 +6729,7 @@ def run_daemon_hammer_guidance_cycle(
                         sample,
                         obligations=obligations,
                         config=hammer_config,
+                        kernel_verifier=BoundLeanKernelVerifier().verify,
                     )
                 else:
                     with runtime_telemetry.span(
@@ -6740,6 +6743,7 @@ def run_daemon_hammer_guidance_cycle(
                             sample,
                             obligations=obligations,
                             config=hammer_config,
+                            kernel_verifier=BoundLeanKernelVerifier().verify,
                         )
             except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
                 hammer_failures.append(

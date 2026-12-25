@@ -1002,6 +1002,143 @@ class NativeKernelVerifier:
             )
 
 
+class _HammerBackendLabel:
+    """Stub carrier so expected scripts reuse the real generator template."""
+
+    def __init__(self, backend: str) -> None:
+        self.backend = backend
+
+
+class BoundLeanKernelVerifier:
+    """Kernel-check a reconstructed Lean script against its external obligation.
+
+    The expected script is re-derived from the goal through the real
+    generator template, so the supplied script cannot nominate its own
+    obligation: anything but a byte-identical match (modulo the backend
+    provenance comment) is refused before any kernel runs. Only Lean is
+    admitted; every other system is refused explicitly.
+    """
+
+    def __init__(self, *, timeout_seconds: float = 30.0) -> None:
+        self.timeout_seconds = max(0.001, float(timeout_seconds))
+
+    def verify(
+        self,
+        itp_system: str,
+        proof_script: str,
+        goal: HammerGoal,
+        selected_premises: Sequence[HammerPremise],
+    ) -> HammerVerification:
+        start = time.time()
+        system = str(itp_system or "").strip().lower()
+        if system != "lean":
+            return HammerVerification(
+                verified=False,
+                checker=system,
+                elapsed_seconds=time.time() - start,
+                error="reconstruction_system_unsupported",
+            )
+        statement = HammerProofReconstructor._itp_statement(goal)
+        if not str(statement or "").strip():
+            return HammerVerification(
+                verified=False,
+                checker="lean",
+                elapsed_seconds=time.time() - start,
+                error="reconstruction_obligation_missing",
+            )
+        if not isinstance(proof_script, str) or not proof_script.strip():
+            return HammerVerification(
+                verified=False,
+                checker="lean",
+                elapsed_seconds=time.time() - start,
+                error="reconstruction_script_mismatch",
+            )
+        expected = HammerProofReconstructor()._lean_script(
+            goal,
+            list(selected_premises or ()),
+            _HammerBackendLabel(backend="bound_verifier_expected"),
+        )
+        if _strip_hammer_backend_comment(
+            proof_script
+        ) != _strip_hammer_backend_comment(expected):
+            return HammerVerification(
+                verified=False,
+                checker="lean",
+                elapsed_seconds=time.time() - start,
+                error="reconstruction_script_mismatch",
+            )
+        from ipfs_datasets_py.logic.external_provers.lazy_installer import (
+            ensure_prover_executable,
+        )
+
+        binary = ensure_prover_executable(
+            "lean",
+            reason="lean kernel verification of a Hammer reconstruction",
+        )
+        if not binary:
+            return HammerVerification(
+                verified=False,
+                checker="lean",
+                elapsed_seconds=time.time() - start,
+                error="Executable not found: lean",
+            )
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".lean", delete=False) as handle:
+                handle.write(proof_script)
+                proof_path = handle.name
+            try:
+                completed = get_process_supervisor().run(
+                    [binary, proof_path],
+                    kind=ProcessKind.LEAN,
+                    limits=ProcessLimits(wall_time_seconds=self.timeout_seconds),
+                )
+            finally:
+                try:
+                    os.unlink(proof_path)
+                except OSError:
+                    pass
+            output = "\n".join(
+                part for part in (completed.stdout, completed.stderr) if part
+            )
+            passed = completed.returncode == 0 and not completed.timed_out
+            return HammerVerification(
+                verified=passed,
+                checker="lean",
+                elapsed_seconds=time.time() - start,
+                output=output[:2000],
+                error=(
+                    ""
+                    if passed
+                    else (
+                        "kernel_timeout"
+                        if completed.timed_out
+                        else completed.error or output[:1000]
+                    )
+                ),
+            )
+        except OSError as exc:
+            return HammerVerification(
+                verified=False,
+                checker="lean",
+                elapsed_seconds=time.time() - start,
+                error=str(exc),
+            )
+
+
+def _strip_hammer_backend_comment(script: str) -> str:
+    """Drop backend provenance comments before binding comparison.
+
+    The backend label is recorded separately in backend results; it must
+    not affect whether a script matches its external obligation.
+    """
+
+    return "\n".join(
+        line
+        for line in str(script).splitlines()
+        if not line.strip().startswith("-- Hammer backend:")
+    )
+
+
 class HammerPipeline:
     """End-to-end hammer workflow."""
 
