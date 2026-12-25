@@ -153,6 +153,65 @@ def _safe_get_federal_register_url(url: str) -> Optional[requests.Response]:
         return None
 
 
+_AGENCY_SLUG_CACHE: Optional[Dict[str, str]] = None
+_AGENCY_SHORT_NAME_CACHE: Optional[Dict[str, str]] = None
+
+
+def _agency_caches() -> tuple[Dict[str, str], Dict[str, str]]:
+    """Build (and cache) abbreviation/name/slug -> slug and slug -> short name maps."""
+    global _AGENCY_SLUG_CACHE, _AGENCY_SHORT_NAME_CACHE
+    if _AGENCY_SLUG_CACHE is None or _AGENCY_SHORT_NAME_CACHE is None:
+        slug_mapping: Dict[str, str] = {}
+        short_mapping: Dict[str, str] = {}
+        try:
+            response = _safe_get_federal_register_url(
+                "https://www.federalregister.gov/api/v1/agencies.json?per_page=1000"
+            )
+            if response is not None and response.status_code == 200:
+                for entry in response.json():
+                    if not isinstance(entry, dict):
+                        continue
+                    slug = entry.get("slug")
+                    if not slug:
+                        continue
+                    slug = str(slug).strip()
+                    slug_mapping[slug.lower()] = slug
+                    short_name = entry.get("short_name") or slug
+                    short_mapping[slug.lower()] = str(short_name).strip()
+                    for key in (entry.get("short_name"), entry.get("name")):
+                        if key:
+                            slug_mapping.setdefault(str(key).strip().lower(), slug)
+        except Exception as e:
+            logger.warning(f"Agency slug lookup failed, passing values through: {e}")
+        _AGENCY_SLUG_CACHE = slug_mapping
+        _AGENCY_SHORT_NAME_CACHE = short_mapping
+    return _AGENCY_SLUG_CACHE, _AGENCY_SHORT_NAME_CACHE
+
+
+def _agency_short_name(slug: str) -> str:
+    """Return the short name/abbreviation for an agency slug (fallback: the slug)."""
+    _, short_mapping = _agency_caches()
+    return short_mapping.get(slug.strip().lower(), slug)
+
+
+def _resolve_agency_slugs(agencies: List[str]) -> List[str]:
+    """Resolve agency abbreviations/names to Federal Register API slugs.
+
+    The documents endpoint requires slugs (e.g. ``environmental-protection-agency``)
+    and rejects abbreviations with ``{"errors": {"agencies": "invalid value"}}``,
+    while this module documents abbreviation inputs (e.g. ``EPA``). Resolve each
+    entry against the agencies endpoint, matching slug, short name, or full name
+    case-insensitively. Unrecognized entries pass through lowercased so explicit
+    slugs keep working and a failed lookup degrades to prior behavior.
+    """
+    slug_mapping, _ = _agency_caches()
+    return [
+        slug_mapping.get(value.strip().lower(), value.strip().lower())
+        for value in agencies
+        if str(value).strip()
+    ]
+
+
 def _make_retry_session() -> requests.Session:
     """Create a requests session with conservative retry/backoff behavior."""
     session = requests.Session()
@@ -176,7 +235,13 @@ def _normalize_document(result: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize Federal Register API result objects to scraper output schema."""
     agencies = result.get("agencies") or []
     agency_names = [a.get("name", "") for a in agencies if isinstance(a, dict)]
-    agency_slugs = [str(a.get("slug", "")).upper() for a in agencies if isinstance(a, dict)]
+    # agency_abbrs must hold real abbreviations (EPA), not slugs: resolve each
+    # slug through the agencies endpoint, falling back to the slug itself.
+    agency_slugs = [
+        _agency_short_name(str(a.get("slug", ""))).upper()
+        for a in agencies
+        if isinstance(a, dict)
+    ]
 
     return {
         "document_number": result.get("document_number", ""),
@@ -392,10 +457,11 @@ async def search_federal_register(
 
             # Add agency filter
             if agencies:
-                # Federal Register API expects agency slugs. Allow pre-normalized values.
-                api_base_params["conditions[agencies][]"] = [
-                    str(a).strip().lower() for a in agencies if str(a).strip()
-                ]
+                # Federal Register API expects agency slugs; resolve documented
+                # abbreviations (e.g. EPA) to slugs, passing slugs through.
+                api_base_params["conditions[agencies][]"] = _resolve_agency_slugs(
+                    [str(a) for a in agencies]
+                )
 
             # Add document type filter
             if document_types:
@@ -650,13 +716,15 @@ async def scrape_federal_register(
                 partition_stats["failed_ranges"] = len(partitioned.get("failed_ranges") or [])
                 partition_stats["failed_range_details"] = partitioned.get("failed_ranges", [])[:20]
             elif agency:
-                agency_keywords = FEDERAL_AGENCIES.get(agency, agency)
+                # Scope server-side by agency (slug-resolved) instead of by
+                # agency-name keyword, which the client-side abbreviation
+                # filter below then verifies per document.
                 search_result = await search_federal_register(
-                    agencies=None,
+                    agencies=[agency],
                     start_date=start_date,
                     end_date=end_date,
                     document_types=document_types,
-                    keywords=agency_keywords,
+                    keywords=keywords,
                     limit=max_documents if max_documents else 0,
                     fetch_all=not bool(max_documents),
                     page_size=1000,

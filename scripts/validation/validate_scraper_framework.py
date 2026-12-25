@@ -45,10 +45,10 @@ def test_test_files():
     print("=" * 70)
 
     test_files = [
-        "tests/scraper_tests/test_caselaw_scrapers.py",
-        "tests/scraper_tests/test_finance_scrapers.py",
-        "tests/scraper_tests/test_medicine_scrapers.py",
-        "tests/scraper_tests/test_software_scrapers.py",
+        "tests/unit_tests/scraper_tests/test_caselaw_scrapers.py",
+        "tests/unit_tests/scraper_tests/test_finance_scrapers.py",
+        "tests/unit_tests/scraper_tests/test_medicine_scrapers.py",
+        "tests/unit_tests/scraper_tests/test_software_scrapers.py",
     ]
 
     all_valid = True

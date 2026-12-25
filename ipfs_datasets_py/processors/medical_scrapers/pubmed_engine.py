@@ -4,7 +4,7 @@ PubMed Medical Literature Scraper Engine.
 Canonical business logic for scraping medical literature from PubMed.
 This module is the authoritative location for the PubMedScraper class.
 
-Exposed in ``ipfs_datasets_py.scrapers.medical`` so the same class can be used
+Exposed in ``ipfs_datasets_py.processors.medical_scrapers`` so the same class can be used
 from package imports, CLI tools, and MCP server tools.
 """
 

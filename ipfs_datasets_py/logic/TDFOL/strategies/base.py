@@ -7,9 +7,14 @@ pluggable proving strategies in the TDFOL theorem prover.
 
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from ..tdfol_core import Formula, TDFOLKnowledgeBase, ProofStep
+
+if TYPE_CHECKING:
+    # Imported for annotations only; tdfol_prover imports strategies,
+    # so a runtime import here would be circular.
+    from ..tdfol_prover import ProofResult
 
 
 class StrategyType(Enum):

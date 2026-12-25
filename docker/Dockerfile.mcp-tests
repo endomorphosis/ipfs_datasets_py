@@ -17,7 +17,7 @@ WORKDIR /app
 COPY setup.py README.md ./
 COPY ipfs_datasets_py/ ./ipfs_datasets_py/
 COPY tests/ ./tests/
-COPY validate_mcp_dashboard.py mcp_dashboard_tests.py ./
+COPY scripts/validation/validate_mcp_dashboard.py scripts/dashboard/mcp_dashboard_tests.py ./
 
 # Install package with test dependencies
 RUN pip install --no-cache-dir -e .[test] && \

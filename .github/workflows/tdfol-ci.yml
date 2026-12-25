@@ -10,7 +10,7 @@ on:
       - develop
     paths:
       - 'ipfs_datasets_py/logic/TDFOL/**'
-      - 'deployment/tdfol/**'
+      - 'deployments/tdfol/**'
       - 'tests/unit_tests/logic/TDFOL/**'
       - '.github/workflows/tdfol-ci.yml'
   pull_request:
@@ -19,7 +19,7 @@ on:
       - develop
     paths:
       - 'ipfs_datasets_py/logic/TDFOL/**'
-      - 'deployment/tdfol/**'
+      - 'deployments/tdfol/**'
       - 'tests/unit_tests/logic/TDFOL/**'
   workflow_dispatch:
     inputs:
@@ -174,6 +174,8 @@ jobs:
         name: security-report
         path: bandit-report.json
         retention-days: 7
+        # Scans above are advisory (|| true); a missing report must not fail the job.
+        if-no-files-found: warn
 
   # ============================================================================
   # Build Docker Image Job
@@ -221,7 +223,7 @@ jobs:
       uses: docker/build-push-action@v5
       with:
         context: .
-        file: ./deployment/tdfol/Dockerfile
+        file: ./deployments/tdfol/Dockerfile
         push: true
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
@@ -260,18 +262,18 @@ jobs:
     
     - name: Lint Helm chart
       run: |
-        helm lint deployment/tdfol/helm/tdfol
+        helm lint deployments/tdfol/helm/tdfol
     
     - name: Template Helm chart
       run: |
-        helm template tdfol deployment/tdfol/helm/tdfol \
-          --values deployment/tdfol/helm/tdfol/values.yaml \
+        helm template tdfol deployments/tdfol/helm/tdfol \
+          --values deployments/tdfol/helm/tdfol/values.yaml \
           --debug \
           > /tmp/tdfol-manifest.yaml
     
     - name: Validate Kubernetes manifests
       run: |
-        helm template tdfol deployment/tdfol/helm/tdfol | kubectl apply --dry-run=client -f - || true
+        helm template tdfol deployments/tdfol/helm/tdfol | kubectl apply --dry-run=client -f - || true
     
     - name: Upload rendered manifest
       uses: actions/upload-artifact@v4
@@ -311,10 +313,10 @@ jobs:
     
     - name: Deploy with Helm
       run: |
-        helm upgrade --install tdfol deployment/tdfol/helm/tdfol \
+        helm upgrade --install tdfol deployments/tdfol/helm/tdfol \
           --namespace tdfol-${{ github.event.inputs.deploy }} \
           --create-namespace \
-          --values deployment/tdfol/helm/tdfol/values.yaml \
+          --values deployments/tdfol/helm/tdfol/values.yaml \
           --set image.tag=${{ github.sha }} \
           --wait \
           --timeout 10m

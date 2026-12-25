@@ -506,6 +506,17 @@ class PatternMatcher:
                 description="It is forbidden to/that...",
                 examples=["It is forbidden to disclose", "It is forbidden that contractors bid"],
             ),
+            Pattern(
+                name="subject_is_forbidden",
+                type=PatternType.PROHIBITION,
+                token_pattern=[
+                    {"POS": {"IN": ["NOUN", "PROPN"]}},
+                    {"LOWER": "is"},
+                    {"LOWER": "forbidden"},
+                ],
+                description="<subject> is forbidden",
+                examples=["Disclosure is forbidden", "Smoking is forbidden"],
+            ),
         ]
 
     def _create_temporal_patterns(self) -> List[Pattern]:
@@ -514,9 +525,13 @@ class PatternMatcher:
             Pattern(
                 name="always_action",
                 type=PatternType.TEMPORAL,
-                token_pattern=[{"LOWER": "always"}, {"POS": "VERB"}],
-                description="always <action>",
-                examples=["always comply", "always submit"],
+                token_pattern=[
+                    {"LOWER": "always"},
+                    {"POS": "AUX", "OP": "?"},
+                    {"POS": "VERB"},
+                ],
+                description="always [<aux>] <action>",
+                examples=["always comply", "always submit", "always be made"],
             ),
             Pattern(
                 name="agent_must_always",
@@ -525,10 +540,11 @@ class PatternMatcher:
                     {"POS": "NOUN", "OP": "+"},
                     {"LOWER": {"IN": ["must", "shall"]}},
                     {"LOWER": "always"},
+                    {"POS": "AUX", "OP": "?"},
                     {"POS": "VERB"},
                 ],
-                description="<agent> must always <action>",
-                examples=["Contractor must always comply"],
+                description="<agent> must always [<aux>] <action>",
+                examples=["Contractor must always comply", "Payment must always be made"],
             ),
             Pattern(
                 name="eventually_action",
@@ -596,11 +612,12 @@ class PatternMatcher:
                 type=PatternType.CONDITIONAL,
                 token_pattern=[
                     {"LOWER": "if"},
-                    {},
+                    {"OP": "+"},
                     {"LOWER": {"IN": ["then", ","]}},
                 ],
                 description="if <condition> then <consequence>",
-                examples=["If paid, then deliver", "If completed, then approve"],
+                examples=["If paid, then deliver", "If completed, then approve",
+                          "If payment is received, then goods will be delivered"],
             ),
             Pattern(
                 name="when_event_action",
@@ -746,16 +763,23 @@ class PatternMatcher:
         return min(confidence, 1.0)
 
     def _deduplicate_matches(self, matches: List[PatternMatch]) -> List[PatternMatch]:
-        """Remove overlapping matches, keeping highest confidence."""
+        """Remove duplicate readings, keeping highest confidence.
+
+        Overlapping matches of the SAME pattern type are duplicate readings
+        of one construct: only the highest-confidence one survives.
+        Overlapping matches of DIFFERENT types are nested readings (e.g. a
+        universal quantifier scoping an obligation) and must all survive so
+        downstream generation sees every construct.
+        """
         if not matches:
             return []
 
         # Sort by confidence (already done) and span
         unique_matches = []
-        used_spans = set()
+        used_spans_by_type: dict = {}
 
         for match in matches:
-            # Check if this span overlaps with any used span
+            used_spans = used_spans_by_type.setdefault(match.pattern.type, set())
             overlap = False
             for used_start, used_end in used_spans:
                 if not (match.span[1] <= used_start or match.span[0] >= used_end):

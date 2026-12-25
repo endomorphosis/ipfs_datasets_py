@@ -7,7 +7,12 @@ This module implements modal tableaux proof strategy for modal formulas
 
 import logging
 import time
-from typing import Optional, Callable
+from typing import Optional, Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # Imported for annotations only; the runtime import stays function-local
+    # to avoid loading the ShadowProver bridge at module import time.
+    from ..integration.tdfol_shadowprover_bridge import ModalLogicType
 
 from .base import ProverStrategy, StrategyType, ProofStep
 from ..tdfol_core import (

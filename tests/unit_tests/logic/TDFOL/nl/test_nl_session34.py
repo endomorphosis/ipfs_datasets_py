@@ -680,6 +680,27 @@ import ipfs_datasets_py.logic.TDFOL.nl.tdfol_nl_api as api_mod
 class TestLLMConvertInternalSession34:
     """Cover _llm_convert (lines 585-619) by patching create_cache_cid and get_default_router."""
 
+    @pytest.fixture(autouse=True)
+    def _restore_parser_components(self):
+        """Restore api-module classes that component tests replace with mocks.
+
+        Several tests below assign MagicMocks directly to
+        ``tdfol_nl_api`` module attributes.  Without restoration those mocks
+        leak into later test files, making every NLParser built afterwards
+        return empty matches ("No patterns matched in text").
+        """
+        names = (
+            "NLPreprocessor",
+            "PatternMatcher",
+            "FormulaGenerator",
+            "ContextResolver",
+            "Context",
+        )
+        originals = {name: getattr(api_mod, name) for name in names}
+        yield
+        for name, value in originals.items():
+            setattr(api_mod, name, value)
+
     def _converter(self):
         c = object.__new__(LLMNLConverter)
         c.llm_cache = None

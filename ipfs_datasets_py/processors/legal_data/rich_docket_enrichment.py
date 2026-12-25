@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import logging
 import os
 import re
 import time
@@ -11,9 +12,34 @@ import threading
 import concurrent.futures
 from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
-from ... import llm_router, multimodal_router
+try:
+    from ... import llm_router, multimodal_router
+except ImportError:
+    llm_router = None
+    multimodal_router = None
+
 from .reasoner.models import IRReference, ProofCertificate, ProofObject, ProofStep, SourceProvenance
 from .reasoner.prover_backends import FirstOrderProverAdapter, SMTStyleProverAdapter
+
+logger = logging.getLogger(__name__)
+
+if llm_router is None or multimodal_router is None:
+    logger.warning(
+        "ipfs_accelerate_py routers not available - router-backed docket "
+        "enrichment is disabled until the submodule is initialized or the "
+        "'accelerate' extra is installed"
+    )
+
+
+def _require_routers() -> None:
+    """Raise a clear error when router-backed enrichment is unavailable."""
+    if llm_router is None or multimodal_router is None:
+        raise ImportError(
+            "Router-backed docket enrichment requires the optional "
+            "ipfs_accelerate_py routers (llm_router, multimodal_router). "
+            "Initialize the ipfs_accelerate_py submodule or install the "
+            "'accelerate' extra."
+        )
 
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
@@ -265,6 +291,7 @@ def analyze_document_with_routers(
     model_name: str | None = None,
     return_diagnostics: bool = False,
 ) -> RichDocumentAnalysis | None | tuple[RichDocumentAnalysis | None, Dict[str, Any]]:
+    _require_routers()
     trace_enabled = str(os.getenv("IPFS_DATASETS_PY_ROUTER_TRACE", "")).strip().lower() in {
         "1",
         "true",
@@ -413,6 +440,7 @@ def _build_analysis_prompt(
 
 
 def _try_multimodal_summary(*, title: str, text: str, source_url: str) -> str:
+    _require_routers()
     try:
         prompt = (
             "Provide a one-sentence legal document summary based on this filing metadata and extracted text. "

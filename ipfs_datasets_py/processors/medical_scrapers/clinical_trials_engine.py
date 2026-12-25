@@ -4,7 +4,7 @@ ClinicalTrials.gov Scraper Engine.
 Canonical business logic for scraping clinical trial data from ClinicalTrials.gov.
 This module is the authoritative location for the ClinicalTrialsScraper class.
 
-Exposed in the ``ipfs_datasets_py.scrapers.medical`` package so the same class can be used
+Exposed in the ``ipfs_datasets_py.processors.medical_scrapers`` package so the same class can be used
 from package imports, CLI tools, and MCP server tools.
 """
 

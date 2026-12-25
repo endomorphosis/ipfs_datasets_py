@@ -17605,3 +17605,75 @@ def test_logic_manifest_includes_bridge_layer() -> None:
     bridge_entry = bridge_entries[0]
     assert "optimizer_contract" in bridge_entry["roles"]
     assert "bridge.registry" in bridge_entry["optimizer_components"]
+
+
+def test_tdfol_citation_fragment_flags_missing_deontic_signal() -> None:
+    from ipfs_datasets_py.logic.bridge.fol_tdfol import _tdfol_formula_records
+
+    records = _tdfol_formula_records(
+        [{"actor": "l", "action": "l", "source_text": "L.", "source_id": "cite:frag"}]
+    )
+
+    assert len(records) == 1
+    record = records[0]
+    assert record["parse_ok"] is True
+    assert record["semantically_validated"] is False
+    assert record["requires_semantic_validation"] is True
+    assert "default_obligation_without_source_signal" in record["semantic_diagnostics"]
+
+
+def test_tdfol_dropped_conditions_require_semantic_validation() -> None:
+    from ipfs_datasets_py.logic.bridge.fol_tdfol import _tdfol_formula_records
+
+    records = _tdfol_formula_records(
+        [
+            {
+                "actor": "agency",
+                "action": "file",
+                "modality": "O",
+                "conditions": ["if registered"],
+                "exceptions": ["unless exempt"],
+                "source_text": "Agency must file record if registered unless exempt.",
+                "source_id": "cond:1",
+            }
+        ]
+    )
+
+    assert len(records) == 1
+    record = records[0]
+    assert record["parse_ok"] is True
+    assert record["semantically_validated"] is False
+    assert "dropped_conditions" in record["semantic_diagnostics"]
+    assert "dropped_exceptions" in record["semantic_diagnostics"]
+    assert "default_obligation_without_source_signal" not in record[
+        "semantic_diagnostics"
+    ]
+
+
+def test_tdfol_clean_norm_carries_unvalidated_semantic_flags() -> None:
+    from ipfs_datasets_py.logic.bridge.fol_tdfol import (
+        _proof_gate_from_tdfol_records,
+        _tdfol_formula_records,
+    )
+
+    records = _tdfol_formula_records(
+        [
+            {
+                "actor": "agency",
+                "action": "file",
+                "modality": "O",
+                "source_text": "Agency shall file record.",
+                "source_id": "clean:1",
+            }
+        ]
+    )
+
+    assert records[0]["semantic_diagnostics"] == ()
+    assert records[0]["semantically_validated"] is False
+    gate = _proof_gate_from_tdfol_records(records)
+    assert gate.valid_count == 1
+    detail = gate.details[0]
+    assert detail["parse_ok"] is True
+    assert detail["semantically_validated"] is False
+    assert detail["requires_semantic_validation"] is True
+    assert detail["semantic_diagnostics"] == ()

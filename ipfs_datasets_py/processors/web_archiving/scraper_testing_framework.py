@@ -17,6 +17,7 @@ Key Features:
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -107,7 +108,8 @@ class ScraperValidator:
 
     # Patterns that indicate DOM/HTML content
     HTML_PATTERNS = [
-        r"<[^>]+>",  # HTML tags
+        r"<\/?[A-Za-z][^>]*>",  # HTML tags (require a tag-name start so that
+        # prose like "p <0.001" in medical abstracts does not match)
         r'class\s*=\s*["\'][^"\']+["\']',  # CSS class attributes
         r'id\s*=\s*["\'][^"\']+["\']',  # HTML id attributes
         r'style\s*=\s*["\'][^"\']+["\']',  # Inline styles
@@ -215,12 +217,20 @@ class ScraperValidator:
         """
         issues = []
 
-        # Check for empty or whitespace-only values
+        # Check for empty or whitespace-only values. Real API records have
+        # legitimately empty optional fields (e.g. signing_date), so only a
+        # record with no substantive string content at all is incoherent.
+        string_values = [
+            value for value in data.values() if isinstance(value, str)
+        ]
+        if string_values and not any(value.strip() for value in string_values):
+            issues.append(
+                "Record has no substantive string content "
+                f"({len(string_values)} empty string fields)"
+            )
         for key, value in data.items():
             if isinstance(value, str):
-                if not value or value.strip() == "":
-                    issues.append(f"Empty field: {key}")
-                elif len(value.strip()) < 3:
+                if value.strip() and len(value.strip()) < 3:
                     issues.append(f"Suspiciously short value for {key}: '{value}'")
 
         # Check for minimum expected fields (domain-specific)
@@ -269,7 +279,11 @@ class ScraperValidator:
                         }
                     )
 
-                # Check for menu content
+                # Check for menu content (navigation boilerplate lives in prose,
+                # not identifiers: skip bare URLs, whose domains legitimately
+                # contain words like "register" in federalregister.gov)
+                if value.strip().lower().startswith(("http://", "https://")):
+                    continue
                 is_valid, menu_patterns = self.validate_no_menu_content(value)
                 if not is_valid:
                     issues.append(
@@ -415,23 +429,40 @@ class ScraperTestRunner:
         start_time = time.time()
 
         try:
-            # Run the scraper
-            result = await scraper_func(**test_args)
+            # Run the scraper (MCP tools are mixed sync/async)
+            result = scraper_func(**test_args)
+            if inspect.isawaitable(result):
+                result = await result
             execution_time = time.time() - start_time
+
+            # Accept JSON-string results (the MCP-tool return convention)
+            if isinstance(result, str):
+                try:
+                    result = json.loads(result)
+                except json.JSONDecodeError:
+                    result = [{"text": result}] if result else []
 
             # Extract data from result
             if isinstance(result, dict):
-                if result.get("status") == "error":
+                if result.get("status") == "error" or (
+                    "error" in result
+                    and "data" not in result
+                    and "results" not in result
+                ):
                     return ScraperTestResult(
                         scraper_name=scraper_name,
                         domain=domain,
                         status="error",
-                        error_message=result.get("error", "Unknown error"),
+                        error_message=str(result.get("error", "Unknown error")),
                         execution_time_seconds=execution_time,
                     )
 
-                # Get records from result
-                records = result.get("data", [])
+                # Get records from result ("data" or "results" envelope, else
+                # the object itself when a scraper returns a single record)
+                if "data" in result or "results" in result:
+                    records = result.get("data", result.get("results", []))
+                else:
+                    records = [result]
                 if not isinstance(records, list):
                     records = [records] if records else []
             else:

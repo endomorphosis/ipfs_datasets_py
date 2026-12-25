@@ -4,7 +4,7 @@
 ClinicalTrials.gov Data Scraper — thin MCP wrapper.
 
 Business logic lives in the canonical package module:
-    ipfs_datasets_py.scrapers.medical.clinical_trials_engine
+    ipfs_datasets_py.processors.medical_scrapers.clinical_trials_engine
 
 This file re-exports ClinicalTrialsScraper for backward compatibility and
 provides MCP-callable standalone async functions.
@@ -13,7 +13,7 @@ provides MCP-callable standalone async functions.
 import logging
 from typing import Any, Dict, List, Optional
 
-from ipfs_datasets_py.scrapers.medical.clinical_trials_engine import (  # noqa: F401
+from ipfs_datasets_py.processors.medical_scrapers.clinical_trials_engine import (  # noqa: F401
     ClinicalTrialsScraper,
 )
 

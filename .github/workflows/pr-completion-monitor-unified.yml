@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   monitor:
-    uses: ./.github/workflows/templates/pr-monitoring-template.yml
+    uses: ./.github/workflows/pr-monitoring-template.yml
     with:
       monitoring_mode: 'completion'
       pr_number: ${{ inputs.pr_number || '' }}

@@ -61,7 +61,7 @@ class MCPDashboardTester:
                 }
             )
 
-            cmd = [sys.executable, "-m", "ipfs_datasets_py.mcp_dashboard"]
+            cmd = [sys.executable, "-m", "ipfs_datasets_py.dashboards.mcp_dashboard"]
             self.dashboard_process = subprocess.Popen(
                 cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )

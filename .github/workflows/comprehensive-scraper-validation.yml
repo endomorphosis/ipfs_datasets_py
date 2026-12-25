@@ -21,8 +21,8 @@ on:
     branches: [main, develop]
     paths:
       - 'ipfs_datasets_py/mcp_server/tools/**/*scraper*.py'
-      - 'tests/scraper_tests/**'
-      - 'comprehensive_scraper_validation.py'
+      - 'tests/unit_tests/scraper_tests/**'
+      - 'scripts/validation/comprehensive_scraper_validation.py'
 
 
 concurrency:
@@ -38,8 +38,19 @@ env:
   PYTHON_VERSION: '3.12'
 
 jobs:
+  # Check if self-hosted runners are available. When the fleet is down the
+  # validation job skips gracefully instead of queueing until the next
+  # scheduled run cancels this one (cancel-in-progress).
+  check-runner-x64:
+    uses: ./.github/workflows/check-runner-availability.yml
+    with:
+      runner_labels: "self-hosted,linux,x64"
+      skip_if_unavailable: true
+
   comprehensive-validation:
     name: Validate Scrapers on Self-Hosted Runner
+    needs: check-runner-x64
+    if: ${{ needs.check-runner-x64.outputs.should_run == 'true' }}
     runs-on: [self-hosted, linux, x64]
     
     container:
@@ -78,7 +89,7 @@ jobs:
           echo "Validating: Execution, Schema, HuggingFace compatibility"
           echo ""
           
-          python comprehensive_scraper_validation.py > validation_output.txt 2>&1 || true
+          python scripts/validation/comprehensive_scraper_validation.py > validation_output.txt 2>&1 || true
           
           cat validation_output.txt
           
@@ -210,7 +221,7 @@ jobs:
           
           ### Related Files
           
-          - `comprehensive_scraper_validation.py`: Validation script
+          - `scripts/validation/comprehensive_scraper_validation.py`: Validation script
           - `validation_results/`: Detailed results (download artifacts)
           
           ### Detailed Report

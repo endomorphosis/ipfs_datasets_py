@@ -4,10 +4,10 @@ on:
   push:
     branches: [main, develop]
     paths:
-      - 'ipfs_datasets_py/mcp_dashboard/**'
+      - 'ipfs_datasets_py/dashboards/**'
       - 'ipfs_datasets_py/mcp_server/**'
-      - 'validate_mcp_dashboard.py'
-      - 'mcp_dashboard_tests.py'
+      - 'scripts/validation/validate_mcp_dashboard.py'
+      - 'scripts/dashboard/mcp_dashboard_tests.py'
       - '.github/workflows/mcp-dashboard-tests.yml'
   pull_request:
     branches: [main, develop]
@@ -42,8 +42,19 @@ env:
   MCP_DASHBOARD_HOST: 127.0.0.1
 
 jobs:
+  # Check if self-hosted runners are available. When the fleet is down the
+  # test jobs below skip gracefully instead of queueing until the next
+  # scheduled run cancels this one (cancel-in-progress).
+  check-runner-x64:
+    uses: ./.github/workflows/check-runner-availability.yml
+    with:
+      runner_labels: "self-hosted,linux,x64"
+      skip_if_unavailable: true
+
   # Basic smoke tests for all platforms (containerized)
   dashboard-smoke-tests:
+    needs: check-runner-x64
+    if: ${{ needs.check-runner-x64.outputs.should_run == 'true' }}
     runs-on: [self-hosted, linux, x64]
     container:
       image: python:3.12-slim
@@ -113,8 +124,8 @@ jobs:
     container:
       image: python:3.12-slim
       options: --user root
-    needs: dashboard-smoke-tests
-    if: ${{ !cancelled() && (github.event.inputs.test_mode == 'comprehensive' || github.event_name != 'workflow_dispatch') }}
+    needs: [dashboard-smoke-tests, check-runner-x64]
+    if: ${{ !cancelled() && needs.check-runner-x64.outputs.should_run == 'true' && (github.event.inputs.test_mode == 'comprehensive' || github.event_name != 'workflow_dispatch') }}
     
     steps:
       - name: Checkout repository
@@ -139,11 +150,11 @@ jobs:
             -p 8899:8899 \
             -v $(pwd)/test-results:/app/test-results \
             ipfs-datasets-mcp-tests:latest \
-            python -m ipfs_datasets_py.mcp_dashboard
+            python -m ipfs_datasets_py.dashboards.mcp_dashboard
           
           # Wait for dashboard to be ready
           for i in {1..30}; do
-            if curl -f http://127.0.0.1:8899/api/health 2>/dev/null; then
+            if curl -f http://127.0.0.1:8899/api/mcp/status 2>/dev/null; then
               echo "✅ Dashboard is ready!"
               break
             fi
@@ -173,8 +184,8 @@ jobs:
     container:
       image: python:3.12-slim
       options: --user root
-    needs: dashboard-smoke-tests
-    if: ${{ !cancelled() && (github.event.inputs.test_mode == 'comprehensive' || github.event_name != 'workflow_dispatch') }}
+    needs: [dashboard-smoke-tests, check-runner-x64]
+    if: ${{ !cancelled() && needs.check-runner-x64.outputs.should_run == 'true' && (github.event.inputs.test_mode == 'comprehensive' || github.event_name != 'workflow_dispatch') }}
     
     steps:
       - name: Checkout repository
@@ -201,12 +212,12 @@ jobs:
             -p 8899:8899 \
             -v $(pwd)/test-results:/app/test-results \
             ipfs-datasets-mcp-tests:latest \
-            python -m ipfs_datasets_py.mcp_dashboard
+            python -m ipfs_datasets_py.dashboards.mcp_dashboard
           
           # Wait for dashboard to be ready
           echo "⏳ Waiting for dashboard..."
           for i in {1..60}; do
-            if curl -f http://127.0.0.1:8899/api/health 2>/dev/null; then
+            if curl -f http://127.0.0.1:8899/api/mcp/status 2>/dev/null; then
               echo "✅ Dashboard is ready!"
               break
             fi
@@ -239,7 +250,7 @@ jobs:
             -p 8899:8899 \
             -v $(pwd)/test-results:/app/test-results \
             ipfs-datasets-mcp-tests:latest \
-            python -m ipfs_datasets_py.mcp_dashboard
+            python -m ipfs_datasets_py.dashboards.mcp_dashboard
           
           # Wait for dashboard
           sleep 10
@@ -265,8 +276,8 @@ jobs:
   # Self-hosted runner tests (x86_64 and ARM64)
   dashboard-self-hosted-tests:
     runs-on: ${{ matrix.runner }}
-    needs: dashboard-smoke-tests
-    if: ${{ !cancelled() }}
+    needs: [dashboard-smoke-tests, check-runner-x64]
+    if: ${{ !cancelled() && needs.check-runner-x64.outputs.should_run == 'true' }}
     continue-on-error: true
     strategy:
       matrix:
@@ -311,7 +322,7 @@ jobs:
           print(f'Platform: {platform.platform()}')
           
           # Run validation
-          result = subprocess.run([sys.executable, 'validate_mcp_dashboard.py'], 
+          result = subprocess.run([sys.executable, 'scripts/validation/validate_mcp_dashboard.py'], 
                                 capture_output=True, text=True)
           
           print('STDOUT:', result.stdout)

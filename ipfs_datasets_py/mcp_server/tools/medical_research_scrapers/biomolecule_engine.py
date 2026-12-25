@@ -1,5 +1,5 @@
 """
-Compatibility shim — business logic moved to ipfs_datasets_py.scrapers.medical.biomolecule_engine.
+Compatibility shim — business logic moved to ipfs_datasets_py.processors.medical_scrapers.biomolecule_engine.
 
 Do not add new code here. Use the canonical package location instead.
 """
@@ -11,7 +11,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 try:
-    from ipfs_datasets_py.scrapers.medical.biomolecule_engine import *  # type: ignore  # noqa: F401,F403
+    from ipfs_datasets_py.processors.medical_scrapers.biomolecule_engine import *  # type: ignore  # noqa: F401,F403
 except Exception:
 
     class BiomoleculeType(Enum):

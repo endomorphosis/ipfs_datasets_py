@@ -50,7 +50,7 @@ The main testing framework with:
 - `ScraperValidator`: Validates data quality for scraped records
 - `ScraperTestRunner`: Executes scraper tests and collects results
 
-### 2. Test Suites (`tests/scraper_tests/`)
+### 2. Test Suites (`tests/unit_tests/scraper_tests/`)
 
 Domain-specific test suites:
 
@@ -137,10 +137,10 @@ pip install -r requirements.txt
 pip install pytest pytest-asyncio pytest-timeout
 
 # Run tests for a specific domain
-pytest tests/scraper_tests/test_caselaw_scrapers.py -v -s
+pytest tests/unit_tests/scraper_tests/test_caselaw_scrapers.py -v -s
 
 # Run all scraper tests
-pytest tests/scraper_tests/ -v -s
+pytest tests/unit_tests/scraper_tests/ -v -s
 ```
 
 ### Using Docker
@@ -151,7 +151,7 @@ docker build -f Dockerfile.scraper-tests -t scraper-tests:latest .
 
 # Run tests in container
 docker run --rm scraper-tests:latest \
-  pytest tests/scraper_tests/test_caselaw_scrapers.py -v
+  pytest tests/unit_tests/scraper_tests/test_caselaw_scrapers.py -v
 ```
 
 ## Understanding Test Results
@@ -281,7 +281,7 @@ Place your scraper in the appropriate tools directory:
 
 ### 2. Add Test Cases
 
-Add test cases to the appropriate test file in `tests/scraper_tests/`:
+Add test cases to the appropriate test file in `tests/unit_tests/scraper_tests/`:
 
 ```python
 @pytest.mark.asyncio
@@ -351,7 +351,7 @@ pip install -r requirements.txt
 
 Increase the timeout in pytest:
 ```bash
-pytest tests/scraper_tests/ --timeout=600
+pytest tests/unit_tests/scraper_tests/ --timeout=600
 ```
 
 ### Quality Score Too Low

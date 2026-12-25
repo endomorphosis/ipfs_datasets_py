@@ -55,19 +55,19 @@ pip install pytest pytest-asyncio pytest-timeout
 
 ```bash
 # Test caselaw scrapers
-pytest tests/scraper_tests/test_caselaw_scrapers.py -v
+pytest tests/unit_tests/scraper_tests/test_caselaw_scrapers.py -v
 
 # Test finance scrapers
-pytest tests/scraper_tests/test_finance_scrapers.py -v
+pytest tests/unit_tests/scraper_tests/test_finance_scrapers.py -v
 
 # Test medicine scrapers  
-pytest tests/scraper_tests/test_medicine_scrapers.py -v
+pytest tests/unit_tests/scraper_tests/test_medicine_scrapers.py -v
 
 # Test software scrapers
-pytest tests/scraper_tests/test_software_scrapers.py -v
+pytest tests/unit_tests/scraper_tests/test_software_scrapers.py -v
 
 # Test all scrapers
-pytest tests/scraper_tests/ -v
+pytest tests/unit_tests/scraper_tests/ -v
 ```
 
 ### 3. Using the CLI Tool
@@ -209,7 +209,7 @@ The workflow automatically runs on:
 
 **Tests timeout?**
 ```bash
-pytest tests/scraper_tests/ --timeout=600
+pytest tests/unit_tests/scraper_tests/ --timeout=600
 ```
 
 **Import errors?**

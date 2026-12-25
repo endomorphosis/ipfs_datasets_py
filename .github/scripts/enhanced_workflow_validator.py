@@ -179,7 +179,11 @@ class EnhancedWorkflowValidator:
                 ).to_dict()
             )
 
-        if "on" not in workflow:
+        # NOTE: yaml.safe_load follows YAML 1.1, where an unquoted `on:` key
+        # parses as boolean True. GitHub Actions accepts both quoted and
+        # unquoted `on:`, so accept either spelling here (`is True` avoids
+        # matching an unrelated integer key 1).
+        if not any(key == "on" or key is True for key in workflow):
             result["issues"].append(
                 ValidationIssue(
                     severity="critical",
@@ -262,7 +266,7 @@ class EnhancedWorkflowValidator:
 
     def _check_timeouts(self, workflow: Dict, result: Dict):
         """Check for job timeouts."""
-        jobs = workflow.get("jobs", {})
+        jobs = (workflow.get("jobs") or {})
         missing_timeouts = []
 
         for job_name, job_config in jobs.items():
@@ -283,16 +287,16 @@ class EnhancedWorkflowValidator:
 
     def _check_checkout_optimization(self, workflow: Dict, result: Dict):
         """Check for checkout action optimization."""
-        jobs = workflow.get("jobs", {})
+        jobs = (workflow.get("jobs") or {})
 
         for job_name, job_config in jobs.items():
             if isinstance(job_config, dict):
-                steps = job_config.get("steps", [])
+                steps = (job_config.get("steps") or [])
                 for step in steps:
                     if isinstance(step, dict):
-                        uses = step.get("uses", "")
+                        uses = (step.get("uses") or "")
                         if "actions/checkout" in uses:
-                            step_with = step.get("with", {})
+                            step_with = (step.get("with") or {})
                             if "fetch-depth" not in step_with:
                                 result["issues"].append(
                                     ValidationIssue(
@@ -307,20 +311,20 @@ class EnhancedWorkflowValidator:
 
     def _check_error_handling(self, workflow: Dict, result: Dict):
         """Check for error handling and retry logic."""
-        jobs = workflow.get("jobs", {})
+        jobs = (workflow.get("jobs") or {})
 
         for job_name, job_config in jobs.items():
             if isinstance(job_config, dict):
-                steps = job_config.get("steps", [])
+                steps = (job_config.get("steps") or [])
                 has_critical_step = False
                 has_retry = False
 
                 for step in steps:
                     if isinstance(step, dict):
                         # Check for steps that typically need retry
-                        name = step.get("name", "").lower()
-                        run = step.get("run", "").lower()
-                        uses = step.get("uses", "").lower()
+                        name = (step.get("name") or "").lower()
+                        run = (step.get("run") or "").lower()
+                        uses = (step.get("uses") or "").lower()
 
                         if any(
                             keyword in name or keyword in run
@@ -350,11 +354,11 @@ class EnhancedWorkflowValidator:
 
     def _check_security(self, workflow: Dict, result: Dict):
         """Check for security issues."""
-        jobs = workflow.get("jobs", {})
+        jobs = (workflow.get("jobs") or {})
 
         for job_name, job_config in jobs.items():
             if isinstance(job_config, dict):
-                steps = job_config.get("steps", [])
+                steps = (job_config.get("steps") or [])
 
                 for step in steps:
                     if isinstance(step, dict):
@@ -384,28 +388,28 @@ class EnhancedWorkflowValidator:
 
     def _check_performance(self, workflow: Dict, result: Dict):
         """Check for performance optimizations."""
-        jobs = workflow.get("jobs", {})
+        jobs = (workflow.get("jobs") or {})
 
         # Check for caching
         has_cache = False
         for job_name, job_config in jobs.items():
             if isinstance(job_config, dict):
-                steps = job_config.get("steps", [])
+                steps = (job_config.get("steps") or [])
                 for step in steps:
                     if isinstance(step, dict):
-                        if "actions/cache" in step.get("uses", ""):
+                        if "actions/cache" in (step.get("uses") or ""):
                             has_cache = True
                             break
 
         # Look for operations that could benefit from caching
         for job_name, job_config in jobs.items():
             if isinstance(job_config, dict):
-                steps = job_config.get("steps", [])
+                steps = (job_config.get("steps") or [])
                 has_dependencies = False
 
                 for step in steps:
                     if isinstance(step, dict):
-                        run = step.get("run", "").lower()
+                        run = (step.get("run") or "").lower()
                         if any(cmd in run for cmd in ["pip install", "npm install", "cargo build"]):
                             has_dependencies = True
 
@@ -422,7 +426,7 @@ class EnhancedWorkflowValidator:
     def _check_documentation(self, workflow: Dict, result: Dict):
         """Check for workflow documentation."""
         # Check for description comment or header
-        name = workflow.get("name", "")
+        name = (workflow.get("name") or "")
 
         if len(name) < 10:
             result["issues"].append(
@@ -435,7 +439,7 @@ class EnhancedWorkflowValidator:
             )
 
         # Check if jobs have descriptions
-        jobs = workflow.get("jobs", {})
+        jobs = (workflow.get("jobs") or {})
         jobs_without_names = []
 
         for job_name, job_config in jobs.items():
@@ -455,7 +459,7 @@ class EnhancedWorkflowValidator:
 
     def _check_best_practices(self, workflow: Dict, result: Dict):
         """Check for general best practices."""
-        jobs = workflow.get("jobs", {})
+        jobs = (workflow.get("jobs") or {})
 
         # Check for self-hosted runners without fallback
         for job_name, job_config in jobs.items():

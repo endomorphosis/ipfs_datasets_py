@@ -11,9 +11,14 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any, Tuple
 from dataclasses import dataclass, field
+
+try:
+    import requests
+except ImportError:  # pragma: no cover - requests is a core dependency
+    requests = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -316,10 +321,7 @@ class YahooFinanceScraper(StockDataScraper):
         interval: str = "1d",
     ) -> List[StockDataPoint]:
         """
-        Fetch stock data from Yahoo Finance.
-
-        Note: This is a placeholder. In production, integrate with yfinance library
-        or Yahoo Finance API.
+        Fetch stock data from Yahoo Finance's public chart API.
 
         Args:
             symbol: Stock ticker symbol
@@ -328,8 +330,11 @@ class YahooFinanceScraper(StockDataScraper):
             interval: Data interval
 
         Returns:
-            List of StockDataPoint objects
+            List of StockDataPoint objects (bars with any null OHLC value
+            are skipped, since they represent non-trading gaps)
         """
+        if requests is None:
+            raise ImportError("fetch_data requires the 'requests' library")
         self._check_rate_limit()
 
         logger.info(
@@ -337,18 +342,57 @@ class YahooFinanceScraper(StockDataScraper):
             f"with {interval} interval"
         )
 
-        # Placeholder: In production, make actual API call
-        # Example with yfinance:
-        # import yfinance as yf
-        # ticker = yf.Ticker(symbol)
-        # df = ticker.history(start=start_date, end=end_date, interval=interval)
-        # return self._convert_dataframe_to_datapoints(df, symbol)
-
-        logger.warning(
-            "YahooFinanceScraper.fetch_data is a placeholder. "
-            "Install yfinance and implement actual data fetching."
+        period1 = int(start_date.replace(tzinfo=timezone.utc).timestamp())
+        period2 = int(end_date.replace(tzinfo=timezone.utc).timestamp())
+        url = (
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+            f"?period1={period1}&period2={period2}&interval={interval}"
         )
-        return []
+        response = self._retry_with_backoff(
+            requests.get, url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30
+        )
+        response.raise_for_status()
+        payload = response.json()
+        results = (payload.get("chart") or {}).get("result") or []
+        if not results:
+            error = (payload.get("chart") or {}).get("error") or {}
+            raise ValueError(
+                f"Yahoo Finance returned no data for {symbol}: "
+                f"{error.get('description', 'unknown error')}"
+            )
+        result = results[0]
+        timestamps = result.get("timestamp") or []
+        indicators = result.get("indicators") or {}
+        quotes = (indicators.get("quote") or [{}])[0]
+        adjcloses = (indicators.get("adjclose") or [{}])[0].get("adjclose") or []
+
+        points = []
+        for index, epoch in enumerate(timestamps):
+            try:
+                open_price = quotes["open"][index]
+                high = quotes["high"][index]
+                low = quotes["low"][index]
+                close = quotes["close"][index]
+                volume = quotes["volume"][index]
+            except (KeyError, IndexError, TypeError):
+                continue
+            if None in (open_price, high, low, close):
+                continue
+            adjusted = adjcloses[index] if index < len(adjcloses) else None
+            points.append(
+                StockDataPoint(
+                    symbol=symbol,
+                    timestamp=datetime.fromtimestamp(epoch, tz=timezone.utc),
+                    open=float(open_price),
+                    high=float(high),
+                    low=float(low),
+                    close=float(close),
+                    volume=int(volume or 0),
+                    adjusted_close=float(adjusted) if adjusted is not None else None,
+                    metadata={"source": "yahoo_finance", "interval": interval},
+                )
+            )
+        return points
 
     def fetch_corporate_actions(
         self,

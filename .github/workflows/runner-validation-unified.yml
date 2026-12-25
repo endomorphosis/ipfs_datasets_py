@@ -47,7 +47,7 @@ jobs:
   # Check x64 runner availability
   check-runner-x64:
     if: ${{ inputs.architecture == 'all' || inputs.architecture == 'x64' || github.event_name != 'workflow_dispatch' }}
-    uses: ./.github/workflows/templates/check-runner-availability.yml
+    uses: ./.github/workflows/check-runner-availability.yml
     with:
       runner_labels: "self-hosted,linux,x64"
       skip_if_unavailable: true
@@ -55,7 +55,7 @@ jobs:
   # Check arm64 runner availability
   check-runner-arm64:
     if: ${{ inputs.architecture == 'all' || inputs.architecture == 'arm64' || github.event_name != 'workflow_dispatch' }}
-    uses: ./.github/workflows/templates/check-runner-availability.yml
+    uses: ./.github/workflows/check-runner-availability.yml
     with:
       runner_labels: "self-hosted,linux,arm64"
       skip_if_unavailable: true

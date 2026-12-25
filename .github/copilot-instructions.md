@@ -78,7 +78,7 @@ Tests are organized into multiple levels:
 - **E2E Tests** (`tests/e2e/`) - End-to-end workflow validation
 - **Performance Tests** (`tests/performance/`) - Performance benchmarking
 - **MCP Tests** (`tests/mcp/`) - MCP server and tools testing
-- **Scraper Tests** (`tests/scraper_tests/`) - Legal and municipal scraper validation
+- **Scraper Tests** (`tests/unit_tests/scraper_tests/`) - Legal and municipal scraper validation
 - **CI/CD Tests** - Automated via GitHub Actions workflows with self-hosted runners
 
 ### Running Tests

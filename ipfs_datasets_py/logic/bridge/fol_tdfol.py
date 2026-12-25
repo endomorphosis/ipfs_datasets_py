@@ -482,6 +482,9 @@ def _tdfol_formula_records(norms: Sequence[Mapping[str, Any]]) -> list[dict[str,
                 "proof_input": formula_text,
                 "formula_object": formula,
                 "parse_ok": parse_ok,
+                "semantically_validated": False,
+                "requires_semantic_validation": True,
+                "semantic_diagnostics": _tdfol_semantic_diagnostics(norm, formula_text),
                 "predicates": sorted(formula.get_predicates()),
                 "source_id": str(norm.get("source_id") or f"tdfol:norm:{index}"),
                 "source_norm": dict(norm),
@@ -526,6 +529,9 @@ def _formula_records_from_proof_obligation_rows(
                 "proof_input": proof_input,
                 "formula_object": formula_object,
                 "parse_ok": parse_ok,
+                "semantically_validated": False,
+                "requires_semantic_validation": True,
+                "semantic_diagnostics": _tdfol_semantic_diagnostics(row, proof_input),
                 "predicates": predicates,
                 "source_id": source_id,
                 "source_norm": dict(row),
@@ -758,6 +764,9 @@ def _formula_records_from_compiler_guidance(
             "proof_input": formula_text,
             "formula_object": formula,
             "parse_ok": parse_ok,
+            "semantically_validated": False,
+            "requires_semantic_validation": True,
+            "semantic_diagnostics": ("guidance_candidate_not_source_validated",),
             "predicates": sorted(formula.get_predicates()),
             "source_id": source_id,
             "source_norm": {
@@ -2631,6 +2640,85 @@ def _tdfol_parse_ok(formula: str) -> bool:
         return False
 
 
+_SEMANTIC_CONDITION_KEYS = (
+    ("conditions", "dropped_conditions"),
+    ("exceptions", "dropped_exceptions"),
+    ("temporal", "dropped_temporal"),
+)
+_CONDITION_CONNECTIVES = (
+    "if ",
+    "when ",
+    "unless ",
+    "except ",
+    "until ",
+    "while ",
+    "where ",
+    "provided ",
+    "subject to ",
+)
+
+
+def _tdfol_semantic_diagnostics(
+    norm: Mapping[str, Any], formula_text: str
+) -> tuple[str, ...]:
+    """Flag candidate formulas that still require semantic validation.
+
+    ``parse_ok`` covers formula syntax only: a programmatically built
+    formula always parses, even when the source states no obligation or
+    when conditions were dropped in translation. These diagnostics record
+    exactly that gap. ``semantically_validated`` stays False until an
+    invoked validator sets it; no such validator exists yet.
+    """
+    diagnostics: list[str] = []
+    formula_lower = str(formula_text or "").lower()
+    modality = str(norm.get("modality") or norm.get("norm_type") or "").strip().lower()
+    operator_context = " ".join(
+        str(norm.get(key) or "")
+        for key in ("modality", "norm_type", "action", "source_text")
+    ).lower()
+    permission_cued = modality in ("p", "permission", "permitted", "may") or bool(
+        re.search(r"\b(?:permission|permitted)\b", operator_context)
+        or re.search(r"\bmay\b", operator_context)
+        or re.search(r"\bauthori[sz]ed\b", operator_context)
+    )
+    prohibition_cued = modality in ("f", "prohibition", "forbidden", "prohibited") or bool(
+        "prohib" in operator_context
+        or "forbid" in operator_context
+        or re.search(r"\b(?:shall|must|may)\s+not\b", operator_context)
+    )
+    obligation_cued = (
+        modality in ("o", "obligation", "obligatory", "must", "shall")
+        or "oblig" in operator_context
+        or "duty" in operator_context
+        or "duties" in operator_context
+        or "require" in operator_context
+        or "mandat" in operator_context
+        or bool(re.search(r"\bshall\b", operator_context))
+        or bool(re.search(r"\bmust\b", operator_context))
+    )
+    if not (permission_cued or prohibition_cued or obligation_cued):
+        diagnostics.append("default_obligation_without_source_signal")
+    for key, code in _SEMANTIC_CONDITION_KEYS:
+        clauses = norm.get(key) or []
+        if isinstance(clauses, str):
+            clauses = [clauses]
+        for clause in clauses:
+            remainder = str(clause).strip().lower()
+            if not remainder:
+                continue
+            for connective in _CONDITION_CONNECTIVES:
+                if remainder.startswith(connective):
+                    remainder = remainder[len(connective):].strip()
+                    break
+            content = [
+                word for word in re.findall(r"[a-z0-9]+", remainder) if len(word) > 2
+            ]
+            if content and not any(word in formula_lower for word in content):
+                diagnostics.append(code)
+                break
+    return tuple(diagnostics)
+
+
 def _proof_gate_from_tdfol_records(
     records: Sequence[Mapping[str, Any]],
 ) -> ProofGateResult:
@@ -2657,6 +2745,11 @@ def _proof_gate_from_tdfol_records(
             {
                 "formula": record.get("formula"),
                 "parse_ok": parse_ok,
+                "semantically_validated": bool(record.get("semantically_validated")),
+                "requires_semantic_validation": bool(
+                    record.get("requires_semantic_validation", True)
+                ),
+                "semantic_diagnostics": tuple(record.get("semantic_diagnostics") or ()),
                 "source_id": record.get("source_id"),
                 **(
                     {

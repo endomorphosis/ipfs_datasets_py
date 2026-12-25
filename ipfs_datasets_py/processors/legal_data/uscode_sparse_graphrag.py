@@ -409,13 +409,30 @@ def list_compatibility_configs() -> list[dict[str, Any]]:
     return [COMPAT_CONFIGS[name].to_dict() for name in ordered if name in COMPAT_CONFIGS]
 
 
+# Hub card config names are filesystem components and cannot contain "/".
+# This maps the advertised wire names back to the logical compatibility
+# configs. Values must stay in sync with _HUB_CONFIG_ALIASES in
+# uscode_hf_release.py (asserted by test_wire_config_names_resolve).
+WIRE_CONFIG_ALIASES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "publicus-ir-graphrag-v2": DEFAULT_CONFIG_V2,
+        "legacy-uscode-parquet-v1": COMPAT_CONFIG_LEGACY_USCODE_PARQUET,
+    }
+)
+
+
 def get_compatibility_config(name: str | None = None) -> CompatibilityConfig:
-    """Resolve a compatibility configuration by name (default = v2)."""
+    """Resolve a compatibility configuration by name (default = v2).
+
+    Both the logical names (``publicus-ir-graphrag/v2``) and the advertised
+    Hub wire names (``publicus-ir-graphrag-v2``) are accepted.
+    """
 
     key = (name or DEFAULT_CONFIG_V2).strip()
+    key = WIRE_CONFIG_ALIASES.get(key, key)
     cfg = COMPAT_CONFIGS.get(key)
     if cfg is None:
-        known = ", ".join(sorted(COMPAT_CONFIGS))
+        known = ", ".join(sorted(set(COMPAT_CONFIGS) | set(WIRE_CONFIG_ALIASES)))
         raise CompatibilityConfigError(
             f"unknown compatibility config {key!r}; known: {known}"
         )

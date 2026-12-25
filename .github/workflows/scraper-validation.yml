@@ -8,7 +8,7 @@ on:
       - 'ipfs_datasets_py/mcp_server/tools/finance_data_tools/**'
       - 'ipfs_datasets_py/mcp_server/tools/medical_research_scrapers/**'
       - 'ipfs_datasets_py/mcp_server/tools/software_engineering_tools/**'
-      - 'tests/scraper_tests/**'
+      - 'tests/unit_tests/scraper_tests/**'
       - '.github/workflows/scraper-validation.yml'
   pull_request:
     branches: [main, develop]
@@ -126,16 +126,16 @@ jobs:
           # Map domain to test file
           case "${{ matrix.domain }}" in
             caselaw)
-              TEST_FILE="tests/scraper_tests/test_caselaw_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_caselaw_scrapers.py"
               ;;
             finance)
-              TEST_FILE="tests/scraper_tests/test_finance_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_finance_scrapers.py"
               ;;
             medicine)
-              TEST_FILE="tests/scraper_tests/test_medicine_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_medicine_scrapers.py"
               ;;
             software)
-              TEST_FILE="tests/scraper_tests/test_software_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_software_scrapers.py"
               ;;
           esac
           
@@ -261,16 +261,16 @@ jobs:
         run: |
           case "${{ matrix.domain }}" in
             caselaw)
-              TEST_FILE="tests/scraper_tests/test_caselaw_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_caselaw_scrapers.py"
               ;;
             finance)
-              TEST_FILE="tests/scraper_tests/test_finance_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_finance_scrapers.py"
               ;;
             medicine)
-              TEST_FILE="tests/scraper_tests/test_medicine_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_medicine_scrapers.py"
               ;;
             software)
-              TEST_FILE="tests/scraper_tests/test_software_scrapers.py"
+              TEST_FILE="tests/unit_tests/scraper_tests/test_software_scrapers.py"
               ;;
           esac
           

@@ -84,6 +84,21 @@ class ProcessedDocument:
     spacy_doc: Optional[Any] = None  # Original spaCy Doc object
     metadata: Dict[str, Any] = field(default_factory=dict)  # Additional metadata
 
+    @property
+    def num_sentences(self) -> int:
+        """Number of extracted sentences (matches metadata["num_sentences"])."""
+        return len(self.sentences)
+
+    @property
+    def num_entities(self) -> int:
+        """Number of extracted entities (matches metadata["num_entities"])."""
+        return len(self.entities)
+
+    @property
+    def num_temporal(self) -> int:
+        """Number of temporal expressions (matches metadata["num_temporal"])."""
+        return len(self.temporal)
+
 
 class NLPreprocessor:
     """

@@ -54,7 +54,7 @@ env:
 
 jobs:
   check-runner:
-    uses: ./.github/workflows/templates/check-runner-availability.yml
+    uses: ./.github/workflows/check-runner-availability.yml
     with:
       runner_labels: "self-hosted,linux,x64"
       skip_if_unavailable: true

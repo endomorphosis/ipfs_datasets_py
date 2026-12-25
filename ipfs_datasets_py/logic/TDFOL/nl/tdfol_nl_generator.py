@@ -18,7 +18,10 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Set, Tuple, Any
+from typing import Dict, List, Optional, Set, Tuple, Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .tdfol_nl_context import Context
 
 logger = logging.getLogger(__name__)
 

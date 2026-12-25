@@ -126,7 +126,7 @@ def start_dashboard_process(host="127.0.0.1", port=8899, blocking=False):
     if blocking:
         env["MCP_DASHBOARD_BLOCKING"] = "1"
 
-    cmd = [sys.executable, "-m", "ipfs_datasets_py.mcp_dashboard"]
+    cmd = [sys.executable, "-m", "ipfs_datasets_py.dashboards.mcp_dashboard"]
 
     try:
         if blocking:

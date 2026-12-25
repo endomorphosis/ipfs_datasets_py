@@ -147,9 +147,13 @@ class NLParser:
             if not matches:
                 result.warnings.append("No patterns matched in text")
 
-            # Step 3: Update context (if enabled)
+            # Step 3: Update context (if enabled).  Each parse call advances
+            # the shared context by one sentence id so entities stay
+            # attributable across stateful/batch parses.
             if self.options.resolve_context and self.context:
-                self.resolver.update_context(self.context, doc)
+                self.resolver.update_context(
+                    self.context, doc, self.context.current_sentence + 1
+                )
 
             # Step 4: Generate formulas
             formulas = self.generator.generate_from_matches(

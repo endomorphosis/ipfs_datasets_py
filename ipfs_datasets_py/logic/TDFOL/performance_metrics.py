@@ -55,7 +55,7 @@ from collections import defaultdict, deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
-from typing import Any, Callable, Deque, Dict, List, Optional, TypeVar, Union
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple, TypeVar, Union
 
 logger = logging.getLogger(__name__)
 

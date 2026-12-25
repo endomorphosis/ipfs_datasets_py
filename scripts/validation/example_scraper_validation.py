@@ -10,7 +10,7 @@ For testing in GitHub Actions or after `pip install -e .`, this will work fine.
 Due to an existing bug in ipfs_datasets_py/__init__.py (logger undefined at line 563),
 this example may not work when run directly from source without installation.
 
-See tests/scraper_tests/ for working examples used by the GitHub Actions workflow.
+See tests/unit_tests/scraper_tests/ for working examples used by the GitHub Actions workflow.
 """
 
 import anyio

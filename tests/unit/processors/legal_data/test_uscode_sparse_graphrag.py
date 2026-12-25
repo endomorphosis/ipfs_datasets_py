@@ -57,6 +57,21 @@ def test_unknown_compatibility_config_fails() -> None:
         api.get_compatibility_config("not-a-real-config")
 
 
+def test_wire_config_names_resolve() -> None:
+    from ipfs_datasets_py.processors.legal_data import uscode_hf_release
+
+    assert api.get_compatibility_config("publicus-ir-graphrag-v2").is_default is True
+    assert (
+        api.get_compatibility_config("legacy-uscode-parquet-v1").is_legacy is True
+    )
+    # The programmatic aliases must match the Hub card aliases exactly.
+    assert dict(api.WIRE_CONFIG_ALIASES) == {
+        wire: logical
+        for logical, wire in uscode_hf_release._HUB_CONFIG_ALIASES.items()
+        if logical in ("publicus-ir-graphrag/v2", "legacy-uscode-parquet/v1")
+    }
+
+
 def test_registry_path_cid_reconciliation() -> None:
     receipt = api.reconcile_registry_path_cid()
     payload = receipt.to_dict() if hasattr(receipt, "to_dict") else dict(receipt)

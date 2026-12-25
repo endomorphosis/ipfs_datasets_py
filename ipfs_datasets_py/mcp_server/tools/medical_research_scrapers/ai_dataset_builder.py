@@ -1,13 +1,13 @@
 """AI-Powered Dataset Builder and Analyzer for Medical Research (thin MCP wrapper).
 
 Business logic (``DatasetMetrics``, ``SyntheticDataConfig``, ``AIDatasetBuilder``) lives in:
-    ipfs_datasets_py.scrapers.medical.ai_dataset_builder_engine
+    ipfs_datasets_py.processors.medical_scrapers.ai_dataset_builder_engine
 """
 
 from typing import Dict, List, Any, Optional
 import logging
 
-from ipfs_datasets_py.scrapers.medical.ai_dataset_builder_engine import (  # noqa: F401
+from ipfs_datasets_py.processors.medical_scrapers.ai_dataset_builder_engine import (  # noqa: F401
     DatasetMetrics,
     SyntheticDataConfig,
     AIDatasetBuilder,

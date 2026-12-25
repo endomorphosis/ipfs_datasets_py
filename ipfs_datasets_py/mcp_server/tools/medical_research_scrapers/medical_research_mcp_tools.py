@@ -4,14 +4,14 @@
 Medical Research MCP Tools for Medicine Dashboard.
 
 This module provides thin MCP wrapper functions that delegate to the core
-business logic in ipfs_datasets_py.scrapers.medical.research_scraper_core.
+business logic in ipfs_datasets_py.processors.medical_scrapers.research_scraper_core.
 """
 
 import logging
 from typing import Dict, List, Optional, Any
 
 try:
-    from ipfs_datasets_py.scrapers.medical import (
+    from ipfs_datasets_py.processors.medical_scrapers import (
         MedicalResearchCore,
         MedicalTheoremCore,
         BiomoleculeDiscoveryCore,

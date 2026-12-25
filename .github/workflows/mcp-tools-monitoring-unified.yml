@@ -10,7 +10,7 @@ on:
       - 'ipfs_datasets_py/mcp_server/tools/**'
       - 'ipfs_datasets_py/mcp_tools/**'
       - '.github/workflows/mcp-tools-monitoring-unified.yml'
-      - '.github/workflows/templates/error-monitoring-template.yml'
+      - '.github/workflows/error-monitoring-template.yml'
   pull_request:
     branches: [main, develop]
     paths:
@@ -44,7 +44,7 @@ concurrency:
 # Call the unified error monitoring template
 jobs:
   mcp-tools-monitoring:
-    uses: ./.github/workflows/templates/error-monitoring-template.yml
+    uses: ./.github/workflows/error-monitoring-template.yml
     with:
       service_name: "MCP Tools"
       service_type: "mcp-tools"

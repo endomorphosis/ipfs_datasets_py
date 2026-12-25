@@ -45,16 +45,19 @@ class ForwardChainingStrategy(ProverStrategy):
         >>> assert result.is_proved()
     """
 
-    def __init__(self, max_iterations: int = 100, rules=None):
+    def __init__(self, max_iterations: int = 100, max_derived: int = 500, rules=None):
         """
         Initialize forward chaining strategy.
 
         Args:
             max_iterations: Maximum number of rule application iterations
+            max_derived: Maximum number of formulas in the derived set before
+                stopping (prevents exponential blowup with rule-rich KBs).
             rules: Optional list of inference rules (overrides auto-loaded rules)
         """
         super().__init__("Forward Chaining", StrategyType.FORWARD_CHAINING)
         self.max_iterations = max_iterations
+        self.max_derived = max_derived
         self.tdfol_rules = rules if rules is not None else []
 
         if rules is None:
@@ -131,6 +134,17 @@ class ForwardChainingStrategy(ProverStrategy):
                     time_ms=elapsed_ms,
                     method=self.name,
                     message=f"Timeout after {iteration} iterations",
+                )
+
+            # Guard against combinatorial explosion
+            if len(derived_list) >= self.max_derived:
+                return ProofResult(
+                    status=ProofStatus.UNKNOWN,
+                    formula=formula,
+                    proof_steps=proof_steps,
+                    time_ms=elapsed_ms,
+                    method=self.name,
+                    message=f"Derived set exceeded {self.max_derived} formulas after {iteration} iterations",
                 )
 
             # Check if goal is derived

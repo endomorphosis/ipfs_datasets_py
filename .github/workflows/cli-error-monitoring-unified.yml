@@ -9,7 +9,7 @@ on:
       - 'scripts/cli/**'
       - 'ipfs_datasets_py/error_reporting/**'
       - '.github/workflows/cli-error-monitoring-unified.yml'
-      - '.github/workflows/templates/error-monitoring-template.yml'
+      - '.github/workflows/error-monitoring-template.yml'
   pull_request:
     branches: [main, develop]
     paths:
@@ -41,7 +41,7 @@ permissions:
 # Call the unified error monitoring template
 jobs:
   cli-tools-monitoring:
-    uses: ./.github/workflows/templates/error-monitoring-template.yml
+    uses: ./.github/workflows/error-monitoring-template.yml
     with:
       service_name: "CLI Tools"
       service_type: "cli"

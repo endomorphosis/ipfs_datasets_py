@@ -282,9 +282,10 @@ class PerformanceDashboard:
         
         # Determine success.  Dynamic proxy objects (including mocks) can
         # manufacture arbitrary attributes from ``__getattr__``.  Accept an
-        # ``is_proved`` result only when it is an actual boolean, and accept a
-        # status only when it is a concrete enum/string value; otherwise fall
-        # back to the explicit metadata contract.
+        # ``is_proved`` result only when it is an actual boolean.  A present
+        # status is compared by its string form (the long-standing contract
+        # verified by test_record_proof_via_status_attribute); only a missing
+        # status falls back to the explicit metadata contract.
         success: bool | None = None
         is_proved = getattr(proof_result, 'is_proved', None)
         if callable(is_proved):
@@ -298,6 +299,8 @@ class PerformanceDashboard:
                 status = str(status)
             if isinstance(status, str):
                 success = status == 'ProofStatus.PROVED'
+            elif status is not None:
+                success = str(status) == 'ProofStatus.PROVED'
 
         if success is None:
             success = bool(metadata.get('success', False))

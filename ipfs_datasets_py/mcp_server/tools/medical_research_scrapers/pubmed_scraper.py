@@ -4,7 +4,7 @@
 PubMed Medical Literature Scraper — thin MCP wrapper.
 
 Business logic lives in the canonical package module:
-    ipfs_datasets_py.scrapers.medical.pubmed_engine
+    ipfs_datasets_py.processors.medical_scrapers.pubmed_engine
 
 This file re-exports PubMedScraper for backward compatibility and provides
 MCP-callable standalone async functions.
@@ -13,7 +13,7 @@ MCP-callable standalone async functions.
 import logging
 from typing import Any, Dict, List, Optional
 
-from ipfs_datasets_py.scrapers.medical.pubmed_engine import PubMedScraper  # noqa: F401
+from ipfs_datasets_py.processors.medical_scrapers.pubmed_engine import PubMedScraper  # noqa: F401
 
 logger = logging.getLogger(__name__)
 

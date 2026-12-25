@@ -9,7 +9,7 @@ on:
       - 'ipfs_datasets_py/static/js/mcp_client_sdk.js'
       - 'ipfs_datasets_py/static/js/error-reporter.js'
       - '.github/workflows/javascript-sdk-monitoring-unified.yml'
-      - '.github/workflows/templates/error-monitoring-template.yml'
+      - '.github/workflows/error-monitoring-template.yml'
   pull_request:
     branches: [main, develop]
     paths:
@@ -40,7 +40,7 @@ permissions:
 # Call the unified error monitoring template
 jobs:
   javascript-sdk-monitoring:
-    uses: ./.github/workflows/templates/error-monitoring-template.yml
+    uses: ./.github/workflows/error-monitoring-template.yml
     with:
       service_name: "JavaScript SDK"
       service_type: "javascript"

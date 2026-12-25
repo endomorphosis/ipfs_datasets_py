@@ -111,10 +111,10 @@ Trigger:                        Process:                         Output:
 
 🧪 Pytest:
    # One domain
-   pytest tests/scraper_tests/test_caselaw_scrapers.py -v
+   pytest tests/unit_tests/scraper_tests/test_caselaw_scrapers.py -v
    
    # All domains
-   pytest tests/scraper_tests/ -v
+   pytest tests/unit_tests/scraper_tests/ -v
 
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                         QUALITY SCORE GUIDE                                 │

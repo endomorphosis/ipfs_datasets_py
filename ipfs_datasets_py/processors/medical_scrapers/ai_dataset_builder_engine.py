@@ -8,7 +8,7 @@ Previously embedded inside the MCP tool wrapper at
 ``ipfs_datasets_py/mcp_server/tools/medical_research_scrapers/ai_dataset_builder.py``.
 
 Keeping them here means the same logic can be used from:
-- ``ipfs_datasets_py.scrapers.medical.ai_dataset_builder_engine`` (package import)
+- ``ipfs_datasets_py.processors.medical_scrapers.ai_dataset_builder_engine`` (package import)
 - ``ipfs_datasets_py-cli medical dataset ...``                      (CLI)
 - The MCP server tool (thin wrapper in tools/medical_research_scrapers/)
 """
