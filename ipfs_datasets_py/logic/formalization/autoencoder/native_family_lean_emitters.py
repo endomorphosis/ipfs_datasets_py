@@ -538,6 +538,8 @@ def emit_projection(row):
         return linear_document(payload)
     if family=='process_calculus' and isinstance(payload,dict):
         return process_document(payload)
+    if family=='modal' and isinstance(payload,dict):
+        return modal_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -1500,6 +1502,93 @@ def process_document(payload):
         'assumptions': ['Restriction, branches, prefixes and termination are recorded tree facts over supplied entity denotations.',
             'Scope, duality and progress checks belong to the strict parser profile, already performed; no reduction or execution is claimed.',
             'The fair progress model is recorded, never executed; no liveness or fairness guarantee is established here.']}
+
+
+_MODAL_FRAME_PROFILES = ('kripke_k', 'kripke_d', 'kripke_t', 'kripke_s4', 'kripke_s5')
+_MODAL_FRAME_LABELS = {'kripke_k': 'K', 'kripke_d': 'D', 'kripke_t': 'T', 'kripke_s4': 'S4', 'kripke_s5': 'S5'}
+_MODAL_CONNECTIVES = {'and': '∧', 'or': '∨', 'implies': '→', 'iff': '↔'}
+
+
+def _modal_symbol(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 1024, 'modal_ground_symbol_required:' + label)
+    return string(value.strip())
+
+
+def _modal_ground_form(node, frame, *, depth=0):
+    require(type(node) is dict and depth <= 8, 'modal_ground_form_required')
+    kind = node.get('kind')
+    require(not node.get('binders'), 'modal_binders_not_lowered')
+    if kind == 'predicate':
+        require(not node.get('arguments'), 'modal_nullary_predicate_required')
+        return '(fun t => i.atom ' + _modal_symbol(node.get('symbol'), 'proposition') + ' [] t)', []
+    if kind == 'not':
+        children = node.get('arguments', []) or []
+        require(len(children) == 1, 'modal_negation_arity')
+        body, ops = _modal_ground_form(children[0], frame, depth=depth + 1)
+        return '(fun t => ¬ (' + body + ' t))', ops
+    if kind in _MODAL_CONNECTIVES:
+        children = node.get('arguments', []) or []
+        require(len(children) >= 2, 'modal_connective_arity')
+        parts, ops = [], []
+        for child in children:
+            rendered, child_ops = _modal_ground_form(child, frame, depth=depth + 1)
+            parts.append('(' + rendered + ' t)')
+            ops.extend(child_ops)
+        return '(fun t => ' + (' ' + _MODAL_CONNECTIVES[kind] + ' ').join(parts) + ')', ops
+    if kind == 'extension':
+        ext = node.get('extension', {}) if isinstance(node.get('extension'), dict) else {}
+        require(ext.get('payload_schema') == 'modal.operator/v1', 'modal_operator_node_required')
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('family') == 'kripke', 'modal_kripke_family_required')
+        operator = body.get('kind')
+        require(operator in ('box', 'diamond'), 'modal_box_diamond_required')
+        require(body.get('profile_id') in _MODAL_FRAME_PROFILES, 'modal_named_frame_required')
+        require(_MODAL_FRAME_LABELS[body['profile_id']] == frame, 'modal_frame_identity_required')
+        children = ext.get('children', []) or []
+        require(len(children) == 1 and isinstance(children[0], dict), 'modal_unary_content_required')
+        rendered, ops = _modal_ground_form(children[0], frame, depth=depth + 1)
+        tag = 'modal:box' if operator == 'box' else 'modal:diamond'
+        return ('(i.modal ' + string(tag) + ' [] (some ' + string('frame:' + frame) + ') ' + rendered + ')', ['modal:' + operator] + ops)
+    raise UnsupportedNativeLean('unsupported_modal_form:' + str(kind))
+
+
+def modal_document(payload):
+    """Lower Kripke box/diamond formulas over ground atoms to modal declarations.
+
+    Boolean combinations of box and diamond operators become interpretation
+    applications with the named frame recorded per operator. Quantifiers,
+    binders, predicate arguments, non-Kripke families, unnamed frames and
+    frame mismatches are refused: the frame is recorded, never axiomatized,
+    and no modal reasoning is performed here.
+    """
+    from ...parsers import modal as textbox
+    require(type(payload) is dict, 'modal_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_modal_formula_required')
+    profile_id = payload.get('profile_id')
+    require(profile_id in _MODAL_FRAME_PROFILES, 'modal_named_frame_required')
+    profile = {'kripke_k': textbox.profile_k, 'kripke_d': textbox.profile_d,
+               'kripke_t': textbox.profile_t, 'kripke_s4': textbox.profile_s4,
+               'kripke_s5': textbox.profile_s5}[profile_id]()
+    parsed = textbox.parse_modal(formula, profile)
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_modal_parse_failed')
+    printed = textbox.print_modal(parsed.root)
+    replay = textbox.parse_modal(printed, profile)
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'modal_reparse_failed')
+    require(textbox.print_modal(replay.root) == printed, 'modal_print_not_stable')
+    frame = _MODAL_FRAME_LABELS[profile_id]
+    first, first_ops = _modal_ground_form(parsed.root.to_dict(), frame)
+    second, _ = _modal_ground_form(replay.root.to_dict(), frame)
+    require(first == second, 'modal_reparse_changed_tree')
+    line = ('def modal_formula {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + first)
+    return line, {'validator': 'modal_parse_print_parse_frame_identity_replay',
+        'operators': first_ops,
+        'frame': frame,
+        'assumptions': ['Box and diamond are modal interpretation parameters over ground atoms and boolean structure.',
+            'The Kripke frame is recorded per operator, never axiomatized; no modal reasoning is performed.']}
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and

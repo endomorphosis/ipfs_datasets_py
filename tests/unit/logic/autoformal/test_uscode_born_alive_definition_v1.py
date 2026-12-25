@@ -1184,7 +1184,10 @@ def test_gold_slice_declaration_builds_with_no_axioms(tmp_path, spec):
     paths = tuple(".lake/build/lib/lean/" + name.replace(".", "/") + ".olean" for name in modules)
     result = process.BoundedToolRunner().run(process.ToolRunRequest(
         argv=(executable, "build", "legal"), input_files=files, output_paths=paths,
-        environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "2"},
+        environment={"ELAN_TOOLCHAIN": TOOLCHAIN, "LEAN_NUM_THREADS": "2",
+            # The runner rewrites HOME to the sandbox workspace; elan needs
+            # ELAN_HOME to find the pinned toolchain instead of downloading.
+            "ELAN_HOME": os.environ.get("ELAN_HOME") or os.path.expanduser("~/.elan")},
         limits=process.ToolRunLimits(timeout_seconds=180, cpu_seconds=180,
             resident_memory_bytes=2 * 1024**3, max_output_bytes=262144)))
     assert result.pid is not None and result.returncode == 0 and not result.timed_out
