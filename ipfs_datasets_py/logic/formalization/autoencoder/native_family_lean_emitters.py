@@ -544,6 +544,8 @@ def emit_projection(row):
         return epistemic_document(payload)
     if family=='doxastic' and isinstance(payload,dict):
         return doxastic_document(payload)
+    if family=='situation_calculus' and isinstance(payload,dict):
+        return situation_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -1680,6 +1682,123 @@ def doxastic_document(payload):
     refused; no doxastic reasoning is performed here.
     """
     return _cognitive_document(payload, 'doxastic')
+
+
+def _sit_symbol(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 1024, 'situation_ground_symbol_required:' + label)
+    return string(value.strip())
+
+
+def _sit_term(node, *, depth=0):
+    require(type(node) is dict and depth <= 16, 'situation_term_required')
+    kind = node.get('kind')
+    if kind == 'extension':
+        ext = node.get('extension', {}) if isinstance(node.get('extension'), dict) else {}
+        require(ext.get('payload_schema') == 'situation.operator/v1', 'situation_operator_node_required')
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('family') == 'situation_calculus', 'situation_family_required')
+        op = body.get('kind')
+        children = ext.get('children', []) or []
+        if op == 's0':
+            require(not children, 'situation_s0_arity')
+            return '(i.constant ' + string('S0') + ')', []
+        if op == 'constant':
+            require(not children, 'situation_constant_arity')
+            return '(i.constant ' + _sit_symbol(body.get('symbol'), 'constant') + ')', []
+        if op in ('fluent', 'action'):
+            args = []
+            for child in children:
+                rendered, _ = _sit_term(child, depth=depth + 1)
+                args.append(rendered)
+            return ('(i.function ' + _sit_symbol(body.get('symbol'), op) + ' [' + ', '.join(args) + '])', [])
+        if op == 'do':
+            require(len(children) == 2, 'situation_do_arity')
+            action, _ = _sit_term(children[0], depth=depth + 1)
+            situation, _ = _sit_term(children[1], depth=depth + 1)
+            return ('(i.function ' + string('do') + ' [' + action + ', ' + situation + '])', [])
+    raise UnsupportedNativeLean('unsupported_situation_term:' + str(kind))
+
+
+def _sit_ground_form(node, *, depth=0):
+    require(type(node) is dict and depth <= 16, 'situation_ground_form_required')
+    kind = node.get('kind')
+    require(not node.get('binders'), 'situation_binders_not_lowered')
+    if kind == 'not':
+        children = node.get('arguments', []) or []
+        require(len(children) == 1, 'situation_negation_arity')
+        body, ops = _sit_ground_form(children[0], depth=depth + 1)
+        return '(fun t => ¬ (' + body + ' t))', ops
+    if kind in _MODAL_CONNECTIVES:
+        children = node.get('arguments', []) or []
+        require(len(children) >= 2, 'situation_connective_arity')
+        parts, ops = [], []
+        for child in children:
+            rendered, child_ops = _sit_ground_form(child, depth=depth + 1)
+            parts.append('(' + rendered + ' t)')
+            ops.extend(child_ops)
+        return '(fun t => ' + (' ' + _MODAL_CONNECTIVES[kind] + ' ').join(parts) + ')', ops
+    if kind == 'extension':
+        ext = node.get('extension', {}) if isinstance(node.get('extension'), dict) else {}
+        require(ext.get('payload_schema') == 'situation.operator/v1', 'situation_operator_node_required')
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('family') == 'situation_calculus', 'situation_family_required')
+        op = body.get('kind')
+        children = ext.get('children', []) or []
+        if op == 'holds':
+            require(len(children) == 2, 'situation_holds_arity')
+            fluent_node, situation_node = children
+            fluent_ext = (fluent_node.get('extension', {}) or {}).get('payload', {})
+            require(fluent_ext.get('kind') == 'fluent', 'situation_holds_fluent_required')
+            fluent_args = []
+            for child in (fluent_node.get('extension', {}) or {}).get('children', []) or []:
+                rendered, _ = _sit_term(child, depth=depth + 1)
+                fluent_args.append(rendered)
+            situation, _ = _sit_term(situation_node, depth=depth + 1)
+            fluent_args.append(situation)
+            return ('(fun t => i.atom ' + _sit_symbol(fluent_ext.get('symbol'), 'fluent') +
+                    ' [' + ', '.join(fluent_args) + '] t)', ['situation:holds'])
+        if op == 'poss':
+            require(len(children) == 2, 'situation_poss_arity')
+            action_node, situation_node = children
+            action, _ = _sit_term(action_node, depth=depth + 1)
+            require((action_node.get('extension', {}) or {}).get('payload', {}).get('kind') == 'action',
+                    'situation_poss_action_required')
+            situation, _ = _sit_term(situation_node, depth=depth + 1)
+            return ('(fun t => i.atom ' + string('Poss') + ' [' + action + ', ' + situation + '] t)', ['situation:poss'])
+    raise UnsupportedNativeLean('unsupported_situation_form:' + str(kind))
+
+
+def situation_document(payload):
+    """Lower ground Holds/Poss formulas to reified situation declarations.
+
+    Fluents become atoms with the situation term appended; actions and
+    situations reify as entity constants and do-applications; Poss
+    becomes a Poss atom over the reified pair. Quantifiers, variables,
+    successor-state axioms and non-situation operators are refused:
+    situations are recorded terms, never reasoned about here.
+    """
+    from ...parsers import situation as textbox
+    require(type(payload) is dict, 'situation_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_situation_formula_required')
+    require(payload.get('profile_id', 'situation_ground') == 'situation_ground',
+            'situation_named_profile_required')
+    profile = textbox.profile_situation()
+    parsed = textbox.parse_situation(formula, profile)
+    require(parsed.ok and parsed.root is not None, 'strict_situation_parse_failed')
+    printed = textbox.print_situation(parsed.root)
+    replay = textbox.parse_situation(printed, profile)
+    require(replay.ok and replay.root is not None, 'situation_reparse_failed')
+    require(textbox.print_situation(replay.root) == printed, 'situation_print_not_stable')
+    first, first_ops = _sit_ground_form(parsed.root.to_dict())
+    second, _ = _sit_ground_form(replay.root.to_dict())
+    require(first == second, 'situation_reparse_changed_tree')
+    line = ('def situation_formula {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + first)
+    return line, {'validator': 'situation_parse_print_parse_term_identity_replay',
+        'operators': first_ops,
+        'assumptions': ['Fluents are atoms with the reified situation appended; Poss is a Poss atom over reified pairs.',
+            'Successor-state axioms and executability reasoning are refused here; situations are recorded terms only.']}
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and
