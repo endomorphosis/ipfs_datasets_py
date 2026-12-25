@@ -2863,6 +2863,27 @@ or unbound prediction stays in its own arm. This checks a conditional
 interpretation of extracted text. Source meaning, scope and the facts of
 a case remain open. These splits are now observed. Keep them closed to
 further training and checkpoint selection.
+## Copying unseen effective dates and event deadlines
+
+A 19,879-parameter CPU span decoder learned to copy the complete temporal
+clause in fictional controlled prose. It completed 768 updates on 264
+training rules, with 24 separate tuning rules. The unadapted single-span
+profile could represent none of the 264 complete targets. The explicit
+temporal-clause projection preserved both qualifiers in every target.
+
+The frozen model copied both temporal qualifiers from all eight
+independently authored sources containing unseen dates and named events.
+Six predictions also preserved every other canonical field. The verifier
+withheld two rules because the model predicted the wrong modality. Lean
+4.34.1 checked six equivalences to independently stated fixture meanings
+with empty axiom reports. Rendering the detached typed result recovered
+the six accepted controlled texts. The existing deterministic parser
+recovered all eight rules under that grammar.
+
+The training used separate tuning measurements and a fixed update budget.
+Evaluation opened references after source-only prediction and preparation.
+This experiment establishes neither a learned advantage on controlled
+source nor statutory applicability.
 
 ## Proof length and held-out generation
 

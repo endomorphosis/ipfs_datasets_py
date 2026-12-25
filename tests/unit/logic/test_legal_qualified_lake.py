@@ -149,3 +149,98 @@ def test_real_false_scope_claim_fails_lowercase_target(lake):
         limits=ToolRunLimits(timeout_seconds=60, cpu_seconds=60, max_workspace_bytes=128 * 1024**2)))
     assert result.pid is not None and result.returncode != 0
     assert "Candidate0001" in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(("literal", "supported"), [
+    ("at least 20 days", True), ("for at least 20 days", True),
+    ("at least 1 hours", False), ("at least 20 business days", False),
+    ("at least 0 days", False), ("at least 1000001 days", False),
+    ("at most 20 days", False), ("before 2043-01-01", False),
+])
+def test_reference_free_selector_checks_short_minimum_duration_without_rewriting(literal, supported):
+    row = candidate(temporal=literal)
+    sources = [{"id": row["candidate_id"], "source_text": row["source_text"], "source_sha256": row["source_sha256"]}]
+    generated = [{"status": "decoded", "canonical_ir": row["canonical_ir"], "source_sha256": row["source_sha256"],
+                  "target_access": False, "teacher_forcing": False}]
+    result = check.select_candidates(sources, generated, toolchain=TOOLCHAIN, policy=check.POLICY)
+    assert result["supported_count"] == int(supported)
+    if supported:
+        selected = result["rows"][0]
+        temporal = selected["interpretation"]["formulas"][0]["temporal"]
+        assert selected["candidate"] == row
+        assert temporal["source_text"] == literal
+        assert temporal["temporal_kind"] == "minimum_duration"
+        assert temporal["quantity"] == 20
+    else:
+        assert result["exclusion_counts"] == {"explicit_interpretation_unsupported": 1}
+
+
+_EVENT_POLICY = "synthetic-activation-waiver-matched-event-deadline/v1"
+_EVENT_LITERAL = "within 4 days after notice is received"
+
+
+def _event_selection(text, *, policy=_EVENT_POLICY, prediction_changes=None):
+    row = candidate(temporal=_EVENT_LITERAL)
+    row.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    source = {"id": row["candidate_id"], "source_text": text, "source_sha256": row["source_sha256"]}
+    prediction = {"status": "decoded", "canonical_ir": row["canonical_ir"], "source_sha256": row["source_sha256"],
+                  "target_access": False, "teacher_forcing": False, **(prediction_changes or {})}
+    return check.select_candidates([source], [prediction], toolchain=TOOLCHAIN, policy=policy)
+
+
+def test_event_policy_binds_exact_source_and_trigger_without_reference_targets():
+    text = f"§ Ω — If requested, the clerk must submit the report {_EVENT_LITERAL}, unless emergency."
+    result = _event_selection(text)
+    assert result["supported_count"] == result["decoded_count"] == result["source_count"] == 1, result
+    assert result["excluded"] == []
+    selected, = result["rows"]
+    formula, = selected["interpretation"]["formulas"]
+    clock = formula["temporal"]
+    full, trigger = clock["source_span"], clock["trigger"]["source_span"]
+    assert text[full["char_start"]:full["char_end"]] == _EVENT_LITERAL
+    assert text[trigger["char_start"]:trigger["char_end"]] == "notice is received"
+    assert clock["trigger"]["expression"] == {"op": "atom", "predicate": {
+        "name": "declared_event", "arguments": ["notice is received"]}}
+    assert clock["origin"] == "matched_trigger_tick"
+    assert clock["trigger_scope"] == "each_trigger_at_or_after_evaluation_origin"
+    assert clock["modal_scope"] == "modal_at_trigger_with_fixed_window"
+    receipt = gate.prepare_qualified_legal([selected], toolchain=TOOLCHAIN)
+    gate.validate_preparation(receipt)
+    assert "triggerTick ≤ responseTick ∧ responseTick ≤ triggerTick + 4" in dict(
+        receipt.files)["LegalQualified/Candidate0000.lean"]
+    assert not receipt.to_dict()["admitted"] and not receipt.to_dict()["source_semantics_verified"]
+
+
+def test_event_policy_reuses_existing_duration_declarations_exactly():
+    for literal in ("within 10 days", "at least 20 days", "for at least 2 hours"):
+        row = candidate(temporal=literal)
+        assert check.synthetic_interpretation(row, policy=_EVENT_POLICY) == check.synthetic_interpretation(
+            row, policy=check.POLICY)
+
+
+def test_old_duration_policy_does_not_opt_in_to_event_deadlines():
+    text = f"The clerk must submit the report {_EVENT_LITERAL}."
+    selection = _event_selection(text, policy=check.POLICY)
+    assert selection["rows"] == []
+    assert selection["exclusion_counts"] == {"explicit_interpretation_unsupported": 1}
+
+
+@pytest.mark.parametrize("text", (
+    'The text quotes "' + _EVENT_LITERAL + '" as an example.',
+    "The clerk must submit the report within 4 days after approval is issued.",
+    f"The clerk must submit the report {_EVENT_LITERAL} and counsel confirms.",
+    f"The clerk must submit the report {_EVENT_LITERAL}. The director must file {_EVENT_LITERAL}.",
+))
+def test_event_policy_refuses_missing_ambiguous_or_unresolved_source_geometry(text):
+    selection = _event_selection(text)
+    assert selection["rows"] == []
+    assert selection["exclusion_counts"] == {"explicit_interpretation_unsupported": 1}
+    assert "one exact supported source occurrence" in selection["excluded"][0]["detail"]
+
+
+def test_event_policy_rejects_reference_access_and_stale_source_binding():
+    text = f"The clerk must submit the report {_EVENT_LITERAL}."
+    with pytest.raises(ValueError, match="reference access"):
+        _event_selection(text, prediction_changes={"target_access": True})
+    with pytest.raises(ValueError, match="source binding"):
+        _event_selection(text, prediction_changes={"source_sha256": "0" * 64})

@@ -298,3 +298,99 @@ def test_changed_executable_pin_rejected(tmp_path):
     (tmp_path / "lean").write_bytes(b"different")
     with pytest.raises(ValueError, match="executable hash differs"):
         summary.verify_receipt(reference, entries, qualified=True)
+
+
+_EVENT_POLICY = "synthetic-activation-waiver-matched-event-deadline/v1"
+_EVENT_LITERAL = "within 4 days after notice is received"
+_EVENT_TRIGGER = "notice is received"
+
+
+def event_candidate(source_text=None):
+    row = candidate()
+    text = source_text or f"§ 4. The agency shall retain the record {_EVENT_LITERAL}, if notified, unless exempt."
+    row.update(source_text=text, source_sha256=hashlib.sha256(text.encode()).hexdigest())
+    row["canonical_ir"]["rules"][0]["temporal"] = [_EVENT_LITERAL]
+    return row
+
+
+def event_source(row):
+    return {"id": row["candidate_id"], "source_text": row["source_text"], "source_sha256": row["source_sha256"]}
+
+
+def test_predicted_event_is_replayed_under_only_the_explicit_event_policy():
+    row = event_candidate()
+    sidecar = summary.expected_interpretation(row, policy=_EVENT_POLICY)
+    declaration, = sidecar["formulas"]
+    clock = declaration["temporal"]
+    deadline_start = row["source_text"].index(_EVENT_LITERAL)
+    trigger_start = row["source_text"].index(_EVENT_TRIGGER)
+    deadline_end = deadline_start + len(_EVENT_LITERAL)
+    assert clock == {
+        "source_index": 1, "source_text": _EVENT_LITERAL,
+        "temporal_kind": "within_after_event", "quantity": 4, "unit": "day",
+        "time_domain": "discrete_nat", "origin": "matched_trigger_tick",
+        "lower_inclusive": True, "upper_inclusive": True,
+        "source_span": {"char_start": deadline_start, "char_end": deadline_end},
+        "trigger": {
+            "source_text": _EVENT_TRIGGER,
+            "source_span": {"char_start": trigger_start, "char_end": deadline_end},
+            "expression": {"op": "atom", "predicate": {
+                "name": "declared_event", "arguments": [_EVENT_TRIGGER]}},
+        },
+        "trigger_scope": "each_trigger_at_or_after_evaluation_origin",
+        "modal_scope": "modal_at_trigger_with_fixed_window",
+        "response_reuse": "allowed_within_each_trigger_window",
+    }
+    assert declaration["activation_scope"] == "all_conditions_at_evaluation_origin"
+    assert declaration["exception_scope"] == "activation_time_waiver"
+    assert declaration["conditions"][0]["source_text"] == "if notified"
+    assert declaration["exceptions"][0]["source_text"] == "unless exempt"
+    source, prediction = event_source(row), {"canonical_ir": row["canonical_ir"]}
+    entry = {"candidate": row, "interpretation": sidecar}
+    assert summary.verify_selected_entry(source, prediction, entry, policy=_EVENT_POLICY) == row
+    with pytest.raises(ValueError, match="unsupported temporal literal"):
+        summary.verify_selected_entry(source, prediction, entry)
+    with pytest.raises(ValueError, match="unsupported experimental policy"):
+        summary.verify_selected_entry(source, prediction, entry, policy="unknown")
+
+
+@pytest.mark.parametrize("change", ["deadline_span", "trigger_span", "trigger_expression", "modal_scope"])
+def test_posthoc_event_verification_rejects_sidecar_mutations(change):
+    row = event_candidate()
+    sidecar = summary.expected_interpretation(row, policy=_EVENT_POLICY)
+    clock = sidecar["formulas"][0]["temporal"]
+    if change == "deadline_span":
+        clock["source_span"]["char_start"] += 1
+    elif change == "trigger_span":
+        clock["trigger"]["source_span"]["char_start"] -= 1
+    elif change == "trigger_expression":
+        clock["trigger"]["expression"]["predicate"]["arguments"] = ["report is filed"]
+    else:
+        clock["modal_scope"] = "at_evaluation_origin"
+    with pytest.raises(ValueError, match="predicted qualifier"):
+        summary.verify_selected_entry(event_source(row), {"canonical_ir": row["canonical_ir"]},
+            {"candidate": row, "interpretation": sidecar}, policy=_EVENT_POLICY)
+
+
+@pytest.mark.parametrize("text", [
+    "An editorial note names the deadline but states no time interval.",
+    f'The note quotes "{_EVENT_LITERAL}".',
+    f"The agency shall file {_EVENT_LITERAL}. The board shall file {_EVENT_LITERAL}.",
+    f"The agency shall file {_EVENT_LITERAL} under the applicable procedure.",
+])
+def test_posthoc_event_replay_requires_one_exact_eligible_surface_occurrence(text):
+    with pytest.raises(ValueError, match="one exact eligible"):
+        summary.expected_interpretation(event_candidate(text), policy=_EVENT_POLICY)
+
+
+def test_bare_minimum_and_legacy_durations_use_identical_sidecars_across_policies():
+    row = candidate()
+    for literal, kind in (("within 30 days", "within_duration"),
+                          ("for at least 30 days", "minimum_duration"),
+                          ("at least 30 days", "minimum_duration")):
+        row["canonical_ir"]["rules"][0]["temporal"] = [literal]
+        old = summary.expected_interpretation(row)
+        clock = old["formulas"][0]["temporal"]
+        assert clock["temporal_kind"] == kind and clock["source_text"] == literal
+        assert clock["origin"] == "caller_supplied_evaluation_time"
+        assert summary.expected_interpretation(row, policy=_EVENT_POLICY) == old
