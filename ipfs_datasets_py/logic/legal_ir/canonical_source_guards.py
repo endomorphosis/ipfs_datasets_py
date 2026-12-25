@@ -170,8 +170,30 @@ _NESTED_MODAL_PREDICATE = re.compile(
 )
 UNREPRESENTED_PERFECT_MODAL_PREDICATE = "unrepresented_perfect_modal_predicate"
 UNREPRESENTED_PASSIVE_BY_PHRASE = "unrepresented_passive_by_phrase"
+_CITED_DEADLINE_DESCRIPTOR = (
+    r"(?:the\s+)?(?:(?:applicable|filing|prescribed|specified|statutory|hearing)\s+)?"
+    r"(?:deadline|due\s+date|date|time)\b"
+    r"(?:\s+for\s+(?:filing|submission|payment))?"
+    r"(?:\s+(?:prescribed|specified|fixed|established|provided|stated|defined|set(?:\s+out)?))?"
+    r"\s+(?:in|under|by)\s+"
+    r"(?P<reference>(?:(?P<local_type>subsection|paragraph|clause)\s+"
+    r"(?P<local_path>(?:\([a-z0-9]+\))+)"
+    r"|(?:section\s+|§\s*)(?P<section_path>[0-9][0-9a-z]*(?:[.\-][0-9a-z]+)*(?:\([a-z0-9]+\))*)))"
+    r"(?![\w(])"
+)
+_REFERENCE_DEADLINE = re.compile(
+    rf"\b(?P<relation>by|within|(?:on\s+or\s+)?(?:before|after)|on|until|(?:no|not)\s+later\s+than)\s+"
+    rf"{_CITED_DEADLINE_DESCRIPTOR}",
+    re.IGNORECASE,
+)
+REFERENCED_DEADLINE_UNRESOLVED = "unrepresented_referenced_deadline"
+_PASSIVE_BY_HEAD = r"\s*(?:not\s+)?be\s+(?:[a-z]+ed|sent|made|paid|given|kept|held|written|shown|done)\s+by\s+"
+_PASSIVE_BY_END = r"(?=\s*(?:[.,;:!?]|$)|\s+(?:and|or|if|when|unless|before|after|within|as|on|to)\b)"
+_PASSIVE_REFERENCED_DEADLINE_BY = re.compile(
+    _PASSIVE_BY_HEAD + _CITED_DEADLINE_DESCRIPTOR + _PASSIVE_BY_END, re.IGNORECASE,
+)
 _PASSIVE_NON_ACTOR_BY = re.compile(
-    r"\s*(?:not\s+)?be\s+(?:[a-z]+ed|sent|made|paid|given|kept|held|written|shown|done)\s+by\s+"
+    rf"{_PASSIVE_BY_HEAD}"
     r"(?:(?:(?:certified|registered|first[- ]class|postal)\s+)?mail|e-?mail|fax|facsimile"
     r"|hand(?:\s+delivery)?|personal\s+delivery|(?:electronic|facsimile)\s+transmission"
     r"|(?:the\s+)?(?:deadline|close\s+of\s+business|end\s+of\s+the\s+(?:day|week|month|quarter|year))"
@@ -179,7 +201,7 @@ _PASSIVE_NON_ACTOR_BY = re.compile(
     r"|(?:the\s+)?(?:applicable|filing|prescribed|specified|statutory)\s+deadline"
     r"(?=\s*(?:[.,;:!?]|$)|\s+(?:if|when|unless|before|after|within)\b)"
     r"|noon|midnight|(?:[01]?[0-9]|2[0-3])(?::[0-5][0-9])?(?:\s*[ap](?:\.?m\.?)?)?)"
-    r"(?=\s*(?:[.,;:!?]|$)|\s+(?:and|or|if|when|unless|before|after|within|as|on|to)\b)",
+    rf"{_PASSIVE_BY_END}",
     re.IGNORECASE,
 )
 MODAL_PREDICATE_BLOCKER_MESSAGES = {
@@ -327,6 +349,28 @@ def _opaque_quoted_view(source: str, *, quoted: bytearray | None = None) -> str:
     if not any(quoted):
         return source
     return "".join("\ufffc" if inside else char for char, inside in zip(source, quoted))
+
+
+def referenced_deadline_details(source: object) -> list[dict[str, object]]:
+    """Retain a deadline's citation occurrence without resolving its meaning."""
+    if not isinstance(source, str) or _REFERENCE_DEADLINE.search(source) is None:
+        return []
+    observations = []
+    for match in _REFERENCE_DEADLINE.finditer(_opaque_quoted_view(source)):
+        start, end = match.span()
+        citation_start, citation_end = match.span("reference")
+        raw = source[start:end]
+        observations.append({
+            "type": "deadline", "temporal_kind": "unresolved_referenced_deadline",
+            "value": raw.lower(), "normalized_text": raw.lower(), "raw_text": raw,
+            "span": [start, end], "direction": " ".join(match["relation"].casefold().split()),
+            "reference": {
+                "type": (match["local_type"] or "section").casefold(),
+                "value": (match["local_path"] or match["section_path"]).casefold(),
+                "raw_text": source[citation_start:citation_end], "span": [citation_start, citation_end],
+            },
+        })
+    return observations
 
 
 def has_effective_scope(source: str) -> bool:
@@ -486,6 +530,7 @@ DEADLINE_ATTACHMENT_UNREPRESENTED = "unrepresented_deadline_attachment"
 DURATION_REASONS = {
     "unsupported_day_count_modifier": DAY_COUNT_MODIFIER_UNREPRESENTED,
     "unsupported_deadline_attachment": DEADLINE_ATTACHMENT_UNREPRESENTED,
+    "unresolved_referenced_deadline": REFERENCED_DEADLINE_UNRESOLVED,
 }
 
 # Keep "of" as written. A lexical event is not a decision about which
@@ -1074,13 +1119,21 @@ def has_unrepresented_perfect_modal_predicate(
     return any(_verbal_perfect_at(" " + item, 0, len(item) + 1) for item in _observed_actions(action))
 
 
+def _passive_non_actor_match(action: str, start: int, include_referenced_deadlines: bool) -> re.Match | None:
+    match = _PASSIVE_NON_ACTOR_BY.match(action, start)
+    if match is None and include_referenced_deadlines:
+        return _PASSIVE_REFERENCED_DEADLINE_BY.match(action, start)
+    return match
+
+
 def passive_by_has_non_actor(action: str) -> bool:
-    """Identify a directly attached method or deadline instead of an agent."""
-    return _PASSIVE_NON_ACTOR_BY.match(action) is not None
+    """Recognize an explicit instrument or deadline, not a passive agent."""
+    return _passive_non_actor_match(action, 0, True) is not None
 
 
 def _has_unrepresented_passive_by_phrase(
     source_text: object, *, field_spans: object, action: object, support_span: object,
+    include_referenced_deadlines: bool,
 ) -> bool:
     if isinstance(source_text, str):
         length = len(source_text)
@@ -1095,18 +1148,20 @@ def _has_unrepresented_passive_by_phrase(
             starts = ()
         quoted = None
         for start in starts:
-            match = _PASSIVE_NON_ACTOR_BY.match(source_text, start)
+            match = _passive_non_actor_match(source_text, start, include_referenced_deadlines)
             if match is not None:
                 if quoted is None:
                     quoted = _quoted_mask(source_text)
                 if not any(quoted[match.start():match.end()]):
                     return True
-    return any(passive_by_has_non_actor(item) for item in _observed_actions(action))
+    return any(_passive_non_actor_match(item, 0, include_referenced_deadlines) is not None
+               for item in _observed_actions(action))
 
 
 def modal_predicate_blockers(
     source_text: object, *, field_spans: object, action: object = None,
     warnings: tuple[str, ...] | list[str] = (), support_span: object = None,
+    include_referenced_deadlines: bool = True,
 ) -> tuple[str, ...]:
     """Return unresolved scopes consistently for flat compilation and proof readiness."""
     reasons = tuple(
@@ -1119,6 +1174,7 @@ def modal_predicate_blockers(
     )
     if UNREPRESENTED_PASSIVE_BY_PHRASE in warnings or _has_unrepresented_passive_by_phrase(
         source_text, field_spans=field_spans, action=action, support_span=support_span,
+        include_referenced_deadlines=include_referenced_deadlines,
     ):
         reasons += (UNREPRESENTED_PASSIVE_BY_PHRASE,)
     return reasons

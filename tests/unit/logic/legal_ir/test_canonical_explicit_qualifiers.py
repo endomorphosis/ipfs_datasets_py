@@ -39,6 +39,101 @@ ARCHIVED_CONFIG_CIDS = {
 }
 
 
+_V6_REFERENCED_DEADLINE_PREDECESSOR_CIDS = {
+    subject.PROFILE: "baguqeerae3cl3vmwz7rkvznf7bhrjfchswsprlij5z65mcl7x5opydeubdvq",
+    subject.EXPLICIT_PARAPHRASE_PROFILE: "baguqeerajqzbr3lgtt742wl5wtw3jdmhmzjtgboqlpykq4ctzfojxovepf6q",
+    subject.CALENDAR_DATE_QUALIFIER_PROFILE: "baguqeeraicekrdfs5dckb7go6xefbjgy2mrg73bbfqrsotjx3cp6ryvwebpq",
+    subject.CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE: "baguqeeragvyyfsoag54fxtwfykhmmdw2axbpcxsnxhpiigw3j4uhnaui26kq",
+}
+
+
+@pytest.mark.parametrize("profile", _V6_REFERENCED_DEADLINE_PREDECESSOR_CIDS)
+@pytest.mark.parametrize(("relation", "opaque"), [
+    ("before", False), ("before", True), ("until", False), ("until", True),
+    ("within", False), ("within", True), ("by", True), ("on", True),
+])
+def test_referenced_deadline_abstains_with_exact_source_diagnostic(profile, relation, opaque):
+    phrase = f"{relation} the deadline prescribed in section 12"
+    atom = phrase.replace(" ", "_")
+    source = f"Clerk must file notice {phrase}."
+    vocabulary = CanonicalAtomVocabulary(
+        ("clerk",), ("file",), (f"notice_{atom}" if opaque else "notice",),
+        () if opaque else (atom,),
+    )
+    request = CompilerRequest(source, "referenced-deadline-profile", vocabulary)
+    compiler = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+
+    result = compiler.compile(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.canonical_ir is None and result.component_trace == ()
+    issue, = result.unsupported_semantics
+    diagnostic, = result.diagnostics
+    assert issue.code == diagnostic.code == "explicit_qualifier.unrepresented_referenced_deadline"
+    assert issue.source_cid == diagnostic.source_cid == request.source_cid
+    assert source.index(phrase) == issue.start == diagnostic.start
+    assert issue.end == diagnostic.end == len(source) - 1
+    assert source[issue.start:issue.end] == phrase
+    assert result.provenance["compiler_config_cid"] == compiler.configuration_cid
+
+
+@pytest.mark.parametrize("profile", _V6_REFERENCED_DEADLINE_PREDECESSOR_CIDS)
+@pytest.mark.parametrize(("source", "condition", "temporal"), [
+    ("Clerk must file notice before the review deadline.", (), ("before_the_review_deadline",)),
+    ("Clerk must file notice if section 12 applies.", ("section_12_applies",), ()),
+])
+def test_referenced_deadline_guard_keeps_independent_temporal_and_citation_atoms(
+    profile, source, condition, temporal,
+):
+    vocabulary = CanonicalAtomVocabulary(("clerk",), ("file",), ("notice",), condition + temporal)
+    result = subject.ExplicitQualifierCanonicalCompiler(profile=profile).compile(
+        CompilerRequest(source, "independent-deadline-or-citation", vocabulary),
+    )
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.canonical_ir.rules == (
+        CanonicalRule("O", "clerk", "file", "notice", conditions=condition, temporal=temporal),
+    )
+
+
+@pytest.mark.parametrize("profile", _V6_REFERENCED_DEADLINE_PREDECESSOR_CIDS)
+def test_archived_referenced_deadline_keeps_exact_v6_config_and_original_parse(profile):
+    configuration_cid = _V6_REFERENCED_DEADLINE_PREDECESSOR_CIDS[profile]
+    archived = subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
+        profile=profile, configuration_cid=configuration_cid,
+    )
+    current = subject.ExplicitQualifierCanonicalCompiler(profile=profile)
+    assert archived.configuration_cid == configuration_cid != current.configuration_cid
+    temporal = ("before_the_deadline_prescribed_in_section_12",)
+    passive_object = "by_the_deadline_prescribed_in_section_12"
+    for request, expected in (
+        (CompilerRequest(
+            "Clerk must file notice before the deadline prescribed in section 12.", "archived-explicit-deadline",
+            CanonicalAtomVocabulary(("clerk",), ("file",), ("notice",), temporal),
+        ), CanonicalRule("O", "clerk", "file", "notice", temporal=temporal)),
+        (CompilerRequest(
+            "Notice must be filed by the deadline prescribed in section 12.", "archived-passive-deadline",
+            CanonicalAtomVocabulary(("notice",), ("be_filed",), (passive_object,)),
+        ), CanonicalRule("O", "notice", "be_filed", passive_object)),
+    ):
+        retained = archived.compile(request)
+        assert retained.status is OperationStatus.SUCCESS
+        assert retained.canonical_ir.rules == (expected,)
+        assert retained.component_trace[0].config_cid == configuration_cid
+        assert retained.provenance["compiler_config_cid"] == configuration_cid
+        selected = current.compile(request)
+        assert selected.status is OperationStatus.ABSTAINED
+        assert selected.unsupported_semantics[0].code == "explicit_qualifier.unrepresented_referenced_deadline"
+
+    exclusive = CompilerRequest(
+        "Only the clerk may file notice except if emergency.", "archived-exclusive-actor",
+        CanonicalAtomVocabulary(("only_the_clerk",), ("file",), ("notice",), ("emergency",)),
+    )
+    retained = archived.compile(exclusive)
+    assert retained.status is OperationStatus.ABSTAINED
+    assert retained.unsupported_semantics[0].code == "explicit_qualifier.unrepresented_exclusive_actor_scope"
+
+
 def _archived_compiler(profile):
     return subject.ExplicitQualifierCanonicalCompiler._for_archived_configuration(
         profile=profile, configuration_cid=ARCHIVED_CONFIG_CIDS[profile],

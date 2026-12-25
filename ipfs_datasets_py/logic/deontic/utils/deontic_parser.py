@@ -42,6 +42,8 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     SUBJECT_EXCEPTION_UNREPRESENTED,
     _deadline_separator_start,
     _opaque_quoted_view,
+    _REFERENCE_DEADLINE,
+    referenced_deadline_details,
     modal_predicate_blockers,
     passive_by_has_non_actor,
     subject_exception_boundary_view,
@@ -1546,13 +1548,16 @@ def _split_legal_sentences(text: str) -> List[str]:
     return [sentence for sentence, _, _ in _legal_sentence_spans(text)]
 
 
-def _calendar_line_attachment(previous: str, following: str) -> Literal["year", "fronted", "postposed", ""]:
-    """Recognize existing calendar syntax across a physical line break."""
+def _timing_line_attachment(previous: str, following: str) -> Literal["year", "fronted", "postposed", ""]:
+    """Recognize a calendar boundary or a cited deadline across a physical line break."""
     left, right = previous.strip(), following.strip()
     if not left or not right or left.endswith((".", ";", "!", "?", ":")):
         return ""
     year = _CALENDAR_YEAR_CONTINUATION_RE.match(right)
-    terminal = _TERMINAL_CALENDAR_QUALIFIER_RE.match(right)
+    reference = _REFERENCE_DEADLINE.match(right)
+    terminal = _TERMINAL_CALENDAR_QUALIFIER_RE.match(right) is not None or (
+        reference is not None and re.match(_ACTION_QUALIFIER_END, right[reference.end():], re.IGNORECASE) is not None
+    )
     if not (year or terminal or left.endswith(",")):
         return ""
     header = _SECTION_HEADER_RE.match(left)
@@ -1569,11 +1574,13 @@ def _calendar_line_attachment(previous: str, following: str) -> Literal["year", 
                 and date_head["calendar_year"] is None and not heading
                 and date_head.start() in _duty_top_level_offsets(left)):
             return "year"
-    if left.endswith(",") and _CALENDAR_QUALIFIER_RE.fullmatch(left[:-1].rstrip()):
-        modal = _EXPLICIT_MODAL_HEAD_RE.match(right)
-        if modal is not None and right[modal.end():].strip():
-            return "fronted"
-    if terminal is None:
+    if left.endswith(","):
+        leading = left[:-1].rstrip()
+        if _CALENDAR_QUALIFIER_RE.fullmatch(leading) or _REFERENCE_DEADLINE.fullmatch(leading):
+            modal = _EXPLICIT_MODAL_HEAD_RE.match(right)
+            if modal is not None and right[modal.end():].strip():
+                return "fronted"
+    if not terminal:
         return ""
     # A trailing qualifier belongs to the final operative clause, if any.
     # Leave a complete sentence, a heading and quoted text on their own lines.
@@ -1588,12 +1595,36 @@ def _calendar_line_attachment(previous: str, following: str) -> Literal["year", 
     return ""
 
 
+def _reference_source_lines(source: str) -> Iterator[str]:
+    """Keep a complete cited deadline together before attaching it to its duty."""
+    lines = source.splitlines(keepends=True)
+    if len(lines) < 2:
+        yield from lines
+        return
+    spans = iter(item["span"] for item in referenced_deadline_details(source))
+    start, end = next(spans, (len(source), len(source)))
+    offset = first = 0
+    for index, line in enumerate(lines):
+        offset += len(line)
+        while end <= offset and offset < len(source):
+            start, end = next(spans, (len(source), len(source)))
+        if start < offset < end and line.strip() and lines[index + 1].strip():
+            # A real section caption is a structural boundary, even after a
+            # dangling preposition. A bare citation number is not a caption.
+            following = lines[index + 1].strip()
+            header = _SECTION_HEADER_RE.match(following)
+            if header is None or not any(char.isalpha() for char in header[2]):
+                continue
+        yield source[first:offset]
+        first = offset
+
+
 def _legal_source_lines(source: str) -> Iterator[str]:
-    """Join selected calendar continuations, retaining their source bytes."""
+    """Join selected timing continuations, retaining their source bytes."""
     pieces: list[str] = []
     previous = ""
-    for line in source.splitlines(keepends=True):
-        attachment = _calendar_line_attachment(previous, line)
+    for line in _reference_source_lines(source):
+        attachment = _timing_line_attachment(previous, line)
         if attachment:
             pieces.append(line)
             if attachment == "postposed":
@@ -2584,7 +2615,9 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             re.I,
         ):
             continue
-        subject_text, action_text = _normalize_passive_clause(subject_text, action_text)
+        subject_text, action_text = _normalize_passive_clause(
+            subject_text, action_text, sentence[match.end("modal"):],
+        )
         if not action_text:
             continue
         element = _finalize_element(
@@ -2682,7 +2715,9 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             _clean_action(match.group("action")),
             span=match.span(),
         )
-        subject_text, action_text = _normalize_passive_clause(subject_text, action_text)
+        subject_text, action_text = _normalize_passive_clause(
+            subject_text, action_text, sentence[match.end("modal"):],
+        )
         leading_no = bool(
             re.search(r"\b(?:no|neither)\s+$", sentence[: match.start("subject")], flags=re.IGNORECASE)
         )
@@ -2813,7 +2848,9 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             _clean_action(match.group("action")),
             span=match.span(),
         )
-            subject_text, action_text = _normalize_passive_clause(subject_text, action_text)
+            subject_text, action_text = _normalize_passive_clause(
+                subject_text, action_text, sentence[match.end("modal"):],
+            )
             if not action_text or not subject_text:
                 continue
             elements.append(
@@ -2854,7 +2891,9 @@ def analyze_normative_sentence(sentence: str, document_type: str) -> List[Dict[s
             manner = _manner_phrase(sentence, match)
             if manner and manner.lower() not in action_text.lower():
                 action_text = f"{action_text} {manner}"
-            subject_text, action_text = _normalize_passive_clause(first_subject, action_text)
+            subject_text, action_text = _normalize_passive_clause(
+                first_subject, action_text, sentence[match.end("modal"):],
+            )
             if not action_text:
                 continue
             elements.append(
@@ -6626,9 +6665,12 @@ def _split_leading_complex_mental_state(action: str) -> tuple[str, str]:
     return (state, operative_action)
 
 
-def _normalize_passive_clause(subject_text: str, action_text: str) -> tuple[str, str]:
+def _normalize_passive_clause(subject_text: str, action_text: str, source_predicate: str) -> tuple[str, str]:
     match = _PASSIVE_BY_RE.match(action_text or "")
-    if not match or passive_by_has_non_actor(action_text):
+    # Procedure extraction can remove the cited part from the action. Check
+    # the original predicate before treating the remaining words as an agent.
+    if (not match or passive_by_has_non_actor(action_text)
+            or (passive_by_has_non_actor(source_predicate) and referenced_deadline_details(source_predicate))):
         return subject_text, action_text
     participle = match.group(1).lower()
     agent = _clean_phrase(match.group(2))
@@ -7329,7 +7371,7 @@ def extract_temporal_constraint_inventory(sentence: str) -> Dict[str, Any]:
                 )
     kept: list[dict[str, Any]] = []
     excluded: List[Dict[str, Any]] = []
-    for item in (*comparisons, *details):
+    for item in (*comparisons, *details, *referenced_deadline_details(sentence)):
         span = item.get("span") or []
         if not isinstance(span, (list, tuple)) or len(span) != 2:
             kept.append(item)

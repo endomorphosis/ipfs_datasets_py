@@ -62,6 +62,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     has_effective_scope,
     has_exclusive_actor_scope,
     punctuated_exception_head_spans,
+    referenced_deadline_details,
     unresolved_duration_spans,
     unresolved_fronted_temporal_modal_spans,
     unresolved_modal_disjunction_spans,
@@ -616,6 +617,11 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
     rendered = uppercase_initial + sentence[1:] + "."
     # An action ending in punctuation can split from the following object.
     _require_sentence_count(rendered, 1)
+    if referenced_deadline_details(rendered):
+        raise _UnsupportedQualifierSurface(
+            "temporal", "unrepresented_referenced_deadline",
+            message="The source-withheld rule cannot establish the dependency required by this deadline.",
+        )
     _require_unambiguous_clause_boundaries(rendered, parts)
     _require_operative_clause(rendered, actor, rule.modality)
     if _unrepresented_actor_coordination(actor, actor, (actor,)):

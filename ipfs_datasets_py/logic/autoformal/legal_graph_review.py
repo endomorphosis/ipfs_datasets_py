@@ -135,6 +135,91 @@ def _check_declared_dependencies(refs, reachable, artifacts):
                 "graph-declared dependency omitted, unreachable or differently pinned in manifest")
 
 
+_DEADLINE_SLOTS = {"referenced_provision": "referenced-provision", "temporal_origin": "temporal-origin"}
+
+
+def _deadline_refs(declared_refs):
+    """Use only the graph's own dependency declarations for this joint binding."""
+    roles = {"deadline-occurrence", *_DEADLINE_SLOTS.values()}
+    refs = [row["reference"] for row in declared_refs
+            if row["origin"].startswith("/dependency_refs/") and row["reference"]["role"] in roles]
+    by_role = {ref["role"]: ref for ref in refs}
+    if "deadline-occurrence" not in by_role:
+        return {}
+    require(len(refs) == len(roles) and by_role.keys() == roles
+            and len({ref["artifact_id"] for ref in refs}) == len(roles),
+            "referenced deadline requires three distinct graph dependencies")
+    return by_role
+
+
+def _check_referenced_deadline(graph, ast, packet, declared_refs):
+    """Bind one explicit local citation to its selected provision and date.
+
+    This checks physical correspondence for a bounded review profile. The
+    reviewers must still decide what the cited provision means.
+    """
+    from ..legal_ir.canonical_source_guards import _opaque_quoted_view, referenced_deadline_details
+
+    origin = packet["selection"]
+    observations = referenced_deadline_details(origin["text"])
+    refs = _deadline_refs(declared_refs)
+    cited_atoms = []
+    if graph["profile"] == "canonical_rules_v1":
+        cited_atoms = [atom for rule in ast["rules"] for atom in rule["temporal"]
+                       if referenced_deadline_details(atom)]
+    if not observations and not refs and not cited_atoms:
+        return
+    require(len(observations) == 1 and refs, "one referenced deadline and its dependencies required")
+    observation = observations[0]
+    reference = observation["reference"]
+    require(reference["type"] == "subsection" and len(cited_atoms) == 1
+            and cited_atoms[0].casefold() == observation["raw_text"].casefold(),
+            "referenced deadline requires one matching rule and a local subsection")
+
+    slots = {slot["kind"]: slot["candidate_selector"] for slot in packet["dependency_slots"]}
+    provision, date = slots["referenced_provision"], slots["temporal_origin"]
+    require(provision is not None and date is not None, "referenced deadline requires both source selectors")
+    document = packet["source_document"]
+    paragraphs = document["paragraphs"]
+    source = paragraphs[graph["source"]["paragraph_index"]]
+    cited = [row for row in paragraphs if row["kind"] == "codified_body"
+             and row["subsection_path"] == reference["value"] and "continuation_of" not in row]
+    require(source["kind"] == "codified_body" and len(cited) == 1 and source != cited[0],
+            "referenced deadline requires a distinct, unambiguous codified subsection")
+    target = cited[0]
+    block = next(row for row in document["blocks"] if row["paragraph_index"] == target["paragraph_index"])
+    require(block["char_end"] == target["char_end"],
+            "referenced deadline requires a single-paragraph subsection")
+    require(target["char_start"] <= provision["char_start"] <= date["char_start"]
+            < date["char_end"] <= provision["char_end"] <= target["char_end"]
+            and provision != date,
+            "referenced deadline date must be inside the cited provision")
+
+    from ..deontic.utils import deontic_parser as parser
+    from . import legal_temporal_occurrence_provenance as temporal
+
+    # Match within the full paragraph so a clipped selector cannot hide a
+    # quotation, a second date, or a suffix on the selected year.
+    syntax = _opaque_quoted_view(target["text"])
+    matches = list(re.finditer(rf"\b{parser._NAMED_CALENDAR_DATE}\b", syntax, re.IGNORECASE))
+    require(len(matches) == 1 and not re.search(r"\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b", syntax),
+            "referenced deadline requires one explicit named calendar date")
+    match = matches[0]
+    require(match.span() == (date["char_start"] - target["char_start"],
+                             date["char_end"] - target["char_start"])
+            and len(match["calendar_day"]) <= 2 and not match["calendar_day_tail"]
+            and len(match["calendar_year"] or "") == 4 and not match["calendar_year_tail"]
+            and parser._possible_named_date(match),
+            "referenced deadline requires an exact valid dated occurrence")
+
+    receipt = temporal.build_occurrence_receipt(
+        origin["text"], source_id=origin["occurrence_id"], document_id=document["document_id"],
+        document_text=document["document_text"], clause_start=origin["char_start"], clause_end=origin["char_end"])
+    expected = {"deadline-occurrence": receipt, "referenced-provision": provision, "temporal-origin": date}
+    require(all(refs[role]["artifact_sha256"] == digest(value) for role, value in expected.items()),
+            "referenced deadline evidence differs from the exact occurrence or selectors")
+
+
 def build_review_subject(graph, context_packet, dependency_manifest, *, expected_graph_sha256,
         expected_context_sha256, expected_manifest_sha256, document, raw_html,
         required_dependency_ids, context_dependency_requests=None):
@@ -173,6 +258,7 @@ def build_review_subject(graph, context_packet, dependency_manifest, *, expected
                               "reference": deepcopy(ref)}
                              for i, ref in enumerate(assertion["declaration"]["dependency_refs"]))
     _check_declared_dependencies(declared_refs, reachable, artifacts)
+    _check_referenced_deadline(graph, ast, context_packet, declared_refs)
     body = {"schema": SUBJECT_SCHEMA, "graph_id": graph["graph_id"], "graph_sha256": expected_graph_sha256,
         "ast_sha256": digest(ast), "source_binding_sha256": source["source_binding_sha256"],
         "source_occurrence_id": source["selector"]["occurrence_id"], "source_text_sha256": source["selector"]["text_sha256"],
@@ -425,6 +511,16 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
     manifest = dependencies.validate_dependency_manifest(snapshot(dependency_manifest),
                                                         expected_manifest_sha256=expected_manifest_sha256)
     domain.subject_validator(subject, manifest)
+    deadline_evidence = {}
+    if domain is _GRAPH_DOMAIN:
+        refs = _deadline_refs(subject["graph_declared_dependency_refs"])
+        if refs:
+            slots = dict(zip(contexts.DEPENDENCY_KINDS, subject["context_slot_ids"], strict=True))
+            for kind, role in _DEADLINE_SLOTS.items():
+                deadline_evidence[slots[kind]] = {
+                    (ref["artifact_id"], ref["artifact_sha256"])
+                    for ref in (refs["deadline-occurrence"], refs[role])
+                }
     registry, policy = snapshot(registry), snapshot(policy)
     keys, revoked = _trust(registry, policy, expected_registry_sha256, expected_policy_sha256,
                           action=domain.action, audience=domain.audience)
@@ -488,8 +584,17 @@ def _assess_reviews(subject, registry, policy, reviews, dependency_manifest, *, 
         if [row["slot_id"] for row in obligations] != subject["context_slot_ids"]: closure_reasons.append("context_obligation_population_differs")
         if review["context_closure"]["status"] != "declared_complete" or review["context_closure"]["unresolved"]:
             closure_reasons.append("context_declared_open")
+        if deadline_evidence.keys() - {row["slot_id"] for row in obligations}:
+            closure_reasons.append("referenced_deadline_evidence_missing_or_changed")
         for obligation in obligations:
             if obligation["disposition"] == "open" or not obligation["evidence_refs"]: closure_reasons.append("context_obligation_unresolved")
+            required = deadline_evidence.get(obligation["slot_id"])
+            if required:
+                citations = {(ref["artifact_id"], ref["sha256"]) for ref in obligation["evidence_refs"]}
+                if (obligation["disposition"] != "resolved_by_evidence"
+                        or not required <= citations
+                        or any(evidence_digests.get(key) != sha for key, sha in required)):
+                    closure_reasons.append("referenced_deadline_evidence_missing_or_changed")
             for ref in obligation["evidence_refs"]:
                 artifact_id = ref["artifact_id"]
                 if evidence_digests.get(artifact_id) != ref["sha256"]:

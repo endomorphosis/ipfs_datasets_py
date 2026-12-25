@@ -34,6 +34,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     APPROVAL_NECESSITY_UNRESOLVED,
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     MODAL_PREDICATE_BLOCKER_MESSAGES,
+    REFERENCED_DEADLINE_UNRESOLVED,
     UNREPRESENTED_PASSIVE_BY_PHRASE,
     analyze_canonical_source,
     explicit_qualifier_clause_markers,
@@ -41,6 +42,7 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     has_unrepresented_condition_direction,
     modal_predicate_blockers,
     punctuated_exception_head_spans,
+    referenced_deadline_details,
     separate_scope_provisos,
     unresolved_duration_spans,
 )
@@ -53,9 +55,11 @@ CALENDAR_DATE_SOURCE_QUALIFIER_PROFILE = "explicit-qualifier-named-calendar-sour
 MAX_SOURCE_CHARS = 16_384
 MAX_VOCABULARY_ATOMS = 256
 MAX_PARSE_ATTEMPTS = 4096
-_CURRENT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-negated-subject-except-if-and-exclusive-actor/v6"
+_CURRENT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-negated-subject-except-if-exclusive-actor-and-referenced-deadline/v7"
+_EXCLUSIVE_ACTOR_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-negated-subject-except-if-and-exclusive-actor/v6"
+_EXCLUSIVE_ACTOR_SOURCE_GUARDS = (_CURRENT_SOURCE_GUARD, _EXCLUSIVE_ACTOR_SOURCE_GUARD)
 _EXCEPT_IF_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-negated-subject-and-except-if/v5"
-_EXCEPT_IF_SOURCE_GUARDS = (_CURRENT_SOURCE_GUARD, _EXCEPT_IF_SOURCE_GUARD)
+_EXCEPT_IF_SOURCE_GUARDS = (*_EXCLUSIVE_ACTOR_SOURCE_GUARDS, _EXCEPT_IF_SOURCE_GUARD)
 _NEGATED_SUBJECT_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-opaque-exception-and-negated-subject-pattern/v4"
 _OPAQUE_EXCEPTION_SOURCE_GUARD = "source-only-attributed-pronoun-passive-role-and-opaque-exception-pattern/v3"
 _PASSIVE_ROLE_SOURCE_GUARD = "source-only-attributed-pronoun-and-passive-role-pattern/v2"
@@ -121,7 +125,7 @@ _ARCHIVED_CONFIG_CIDS = {
     profile: {guard: cid_for_dag_json(_explicit_qualifier_configuration(profile, guard))
               for guard in (_ARCHIVED_SOURCE_GUARD, _PASSIVE_ROLE_SOURCE_GUARD,
                             _OPAQUE_EXCEPTION_SOURCE_GUARD, _NEGATED_SUBJECT_SOURCE_GUARD,
-                            _EXCEPT_IF_SOURCE_GUARD)}
+                            _EXCEPT_IF_SOURCE_GUARD, _EXCLUSIVE_ACTOR_SOURCE_GUARD)}
     for profile in _MODAL_SURFACES
 }
 EXPLICIT_QUALIFIER_CONFIG_CID = _CONFIG_CIDS[PROFILE]
@@ -338,7 +342,7 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
     # object atoms. A leading exception verb can itself be the declared act.
     if source_guard in (*_EXCEPT_IF_SOURCE_GUARDS, _NEGATED_SUBJECT_SOURCE_GUARD, _OPAQUE_EXCEPTION_SOURCE_GUARD):
         subject_surface = body[core_start:modal_span[0]].rstrip()
-        if source_guard == _CURRENT_SOURCE_GUARD and has_exclusive_actor_scope(subject_surface):
+        if source_guard in _EXCLUSIVE_ACTOR_SOURCE_GUARDS and has_exclusive_actor_scope(subject_surface):
             raise _ParseError(
                 "explicit_qualifier.unrepresented_exclusive_actor_scope",
                 "The flat canonical rule cannot preserve exclusivity over the actor population.",
@@ -374,7 +378,9 @@ def _parse_with_temporal(source, vocabulary, modal_surfaces, *,
             f"explicit_qualifier.{APPROVAL_NECESSITY_UNRESOLVED}",
             "The flat canonical rule cannot determine the scope of this approval requirement.",
         )
-    modal_blockers = modal_predicate_blockers(body, field_spans=field_spans)
+    modal_blockers = modal_predicate_blockers(
+        body, field_spans=field_spans, include_referenced_deadlines=source_guard == _CURRENT_SOURCE_GUARD,
+    )
     if source_guard == _ARCHIVED_SOURCE_GUARD:
         modal_blockers = tuple(reason for reason in modal_blockers if reason != UNREPRESENTED_PASSIVE_BY_PHRASE)
     if modal_blockers:
@@ -471,6 +477,14 @@ class ExplicitQualifierCanonicalCompiler:
         if guard["requires_clarification"]:
             diagnostic = guard["diagnostics"][0]
             return _abstain(self, request, diagnostic["code"], diagnostic["message"], (diagnostic["start"], diagnostic["end"]))
+        if self._source_guard == _CURRENT_SOURCE_GUARD:
+            deadlines = referenced_deadline_details(request.source_text)
+            if deadlines:
+                return _abstain(
+                    self, request, f"explicit_qualifier.{REFERENCED_DEADLINE_UNRESOLVED}",
+                    "A referenced deadline requires a governing provision and a bound temporal interpretation.",
+                    deadlines[0]["span"],
+                )
         try:
             rule, temporal_text = _parse_with_temporal(
                 request.source_text,

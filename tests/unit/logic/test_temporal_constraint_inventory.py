@@ -210,18 +210,23 @@ def test_repeated_equal_text_can_be_retained_and_excluded(parser):
     assert excluded["span"] == [57, 70]
 
 
-def test_distinct_observations_at_the_same_span_are_preserved(parser):
+@pytest.mark.parametrize("selector", ["earlier", "later"])
+def test_compared_deadline_keeps_both_arms_as_one_observation(parser, selector):
     sentence = (
         "The board shall act within 3 days after receipt or 7 days after notice "
-        "whichever is earlier."
+        f"whichever is {selector}."
     )
-    details = parser.extract_temporal_constraint_inventory(sentence)["retained"]
-    assert [item["temporal_kind"] for item in details] == [
-        "whichever_is_earlier", "within_duration"
+    comparison, = parser.extract_temporal_constraint_inventory(sentence)["retained"]
+    assert comparison["temporal_kind"] == f"whichever_is_{selector}"
+    assert comparison["span"] == [20, len(sentence) - 1]
+    assert comparison["raw_text"] == sentence[20:-1]
+    assert sentence[slice(*comparison["selector_span"])] == f"whichever is {selector}"
+    first, second = comparison["alternatives"]
+    assert [sentence[slice(*arm["span"])] for arm in (first, second)] == [
+        "within 3 days after receipt", "7 days after notice",
     ]
-    assert details[0]["span"] == details[1]["span"] == [20, 91]
-    assert details[0]["raw_text"] == details[1]["raw_text"]
-    assert details[0]["value"] != details[1]["value"]
+    assert [arm["anchor_event"] for arm in (first, second)] == ["receipt", "notice"]
+    assert [arm["quantity"] for arm in (first, second)] == [3, 7]
 
 
 @pytest.mark.parametrize("excluded", [False, True])

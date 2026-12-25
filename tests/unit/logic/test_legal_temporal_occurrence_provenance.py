@@ -91,6 +91,38 @@ def test_validated_selector_preserves_raw_whitespace_document_slice():
                                     clause_start=mapping["start"], clause_end=mapping["end"])
 
 
+def test_referenced_deadline_retains_physical_target_and_rejects_sibling_substitution():
+    clause = "Établissement must file notice by the deadline prescribed in subsection (b)(2)."
+    raw = clause.replace("in subsection", "in\r\n  subsection")
+    document = f"Préface.\n{raw}\n{raw}"
+    receipts = []
+    for start in (document.index(raw), document.rindex(raw)):
+        mapping = selector(document, clause, start)
+        receipt = p.build_occurrence_receipt(
+            clause, source_id="fictional-clause", document_text=document, document_id="fictional-document",
+            clause_start=mapping["start"], clause_end=mapping["end"], source_selector=mapping,
+        )
+        item, = receipt["occurrences"]
+        assert item["exact_document_slice"] == raw[raw.index("by the deadline"):-1]
+        assert item["exact_source_slice"] == clause[clause.index("by the deadline"):-1]
+        fields = item["parser_observations"][0]["parser_fields"]
+        assert fields["temporal_kind"] == "unresolved_referenced_deadline"
+        assert fields["reference"]["raw_text"] == "subsection (b)(2)"
+        assert clause[slice(*fields["reference"]["span"])] == "subsection (b)(2)"
+        assert item["association_status"] == "unmatched"
+        assert not any(item["authority"].values())
+        assert p.validate_occurrence_receipt(receipt, source_text=clause, document_text=document) == receipt
+        receipts.append(receipt)
+
+    first, second = (receipt["occurrences"][0] for receipt in receipts)
+    assert first["occurrence_id"] == second["occurrence_id"]
+    assert first["document_occurrence_id"] != second["document_occurrence_id"]
+    changed = deepcopy(receipts[0])
+    changed["occurrences"][0] = deepcopy(second)
+    with pytest.raises(ValueError, match="differs from exact regeneration"):
+        p.validate_occurrence_receipt(resign(changed), source_text=clause, document_text=document)
+
+
 def test_repeated_clause_views_have_contextual_source_ids_and_distinct_document_ids():
     document = TEXT + "\n" + TEXT
     occurrences = []
@@ -151,12 +183,32 @@ def test_excluded_parser_matches_and_no_rule_inventory_are_retained():
     assert result["rule_rows"][0]["status"] == "abstain"
 
 
-def test_duplicate_physical_span_aggregates_observations():
+def test_compared_deadline_receipt_keeps_the_two_arms_and_selector():
     text = "The board shall act within 3 days after receipt or 7 days after notice whichever is earlier."
     result = p.build_occurrence_receipt(text, source_id="c1")
-    assert result["counts"]["occurrences"] == 1
-    assert len(result["occurrences"][0]["parser_observations"]) == 2
-    assert {item["parser_fields"]["temporal_kind"] for item in result["occurrences"][0]["parser_observations"]} == {"whichever_is_earlier", "within_duration"}
+    occurrence, = result["occurrences"]
+    observation, = occurrence["parser_observations"]
+    fields = observation["parser_fields"]
+    assert fields["temporal_kind"] == "whichever_is_earlier"
+    assert [arm["anchor_event"] for arm in fields["alternatives"]] == ["receipt", "notice"]
+    assert text[slice(*fields["selector_span"])] == "whichever is earlier"
+    assert occurrence["exact_source_slice"] == text[20:-1]
+    assert p.validate_occurrence_receipt(result, source_text=text) == result
+
+
+def test_duplicate_physical_span_aggregates_observations(monkeypatch):
+    # The parser currently emits a single comparison. Exercise the receipt's
+    # independent grouping contract with two synthetic readings of one span.
+    inventory = parser.extract_temporal_constraint_inventory(TEXT)
+    alternative = deepcopy(inventory["retained"][0])
+    alternative["temporal_kind"] = "alternate_fixture_reading"
+    inventory["retained"].append(alternative)
+    monkeypatch.setattr(parser, "extract_temporal_constraint_inventory", lambda value: deepcopy(inventory))
+    result = p.build_occurrence_receipt(TEXT, source_id="c1")
+    occurrence, = result["occurrences"]
+    assert [item["parser_fields"] for item in occurrence["parser_observations"]] == inventory["retained"]
+    assert result["counts"]["retained_parser_observations"] == 2
+    assert p.validate_occurrence_receipt(result, source_text=TEXT) == result
 
 
 def test_synthetic_partial_whitespace_boundary_is_preserved_but_not_translated(monkeypatch):

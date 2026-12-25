@@ -1,5 +1,15 @@
 # Current handoff
 
+## Bind referenced deadlines to the cited provision
+
+The temporal inventory retains the exact citation and raw coordinates even when the duty, deadline and reference span three lines. A duplicate reference or a parsed row at the cited location cannot resolve the duty. Current projection, proof readiness and explicit and source-withheld profiles refuse an unbound deadline. Partial mode preserves independent rules. The four archived v6 configurations retain their earlier behavior.
+
+The canonical graph review path now checks one explicit subsection reference against one matching temporal atom. The selected provision must be within the distinct cited paragraph and enclose the exact named date. The bounded check rejects competing dates, multi-paragraph targets and citations found only in the rule. The graph pins the regenerated occurrence receipt and both selectors. Each reviewer must cite the occurrence and the appropriate selector for both context slots. Changing shared evidence can invalidate both declarations while leaving signatures valid. Rebuild old subjects from the original source and selectors to apply this check. The match establishes physical correspondence only. The compiler still requires an independently reviewed interpretation.
+
+On b3cbd3fe plus these changes, 3,514 local cases passed across 21 files, including 119 focused deadline and 39 graph-review cases. Seven real Lake cases were skipped. Three reproduced baseline failures and one subprocess case were deselected. Earlier graph controls exposed nine accepted selector substitutions and 14 missing deadline-specific blockers. Five additional controls caught extra citations and competing dates. The reviewed examples are fictional.
+
+The retained six-occurrence TRAIN and held-out replays separately refused the historical producer binding on 49af6a4d before scoring. The earlier emitter digest differed from the current file. Keep those results and historical zero masks separate from any fresh checked archive. No current scores, training or statutory admission follow from these tests.
+
 ### Preserve alternative definition readings
 
 [Check competing definition readings](guides/uscode_source_coordinates.md#check-competing-definition-readings) covers the source inventory, synthetic evidence, Lean proofs and paired GPU comparison. Keep the edition, exact byte span, literal text, candidate order, evidence and selected interpretation together. Replay cached proofs against the same question. Require complete forward and inverse translations before pricing excess work. A signed answer assumes trusted and correctly aligned reports.
