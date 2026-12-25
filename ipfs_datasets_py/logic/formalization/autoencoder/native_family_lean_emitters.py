@@ -546,6 +546,8 @@ def emit_projection(row):
         return doxastic_document(payload)
     if family=='situation_calculus' and isinstance(payload,dict):
         return situation_document(payload)
+    if family=='probabilistic' and isinstance(payload,dict):
+        return probabilistic_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -1799,6 +1801,127 @@ def situation_document(payload):
         'operators': first_ops,
         'assumptions': ['Fluents are atoms with the reified situation appended; Poss is a Poss atom over reified pairs.',
             'Successor-state axioms and executability reasoning are refused here; situations are recorded terms only.']}
+
+
+def _prob_ground_form(node, *, depth=0):
+    require(type(node) is dict and depth <= 8, 'probabilistic_ground_form_required')
+    kind = node.get('kind')
+    require(not node.get('binders'), 'probabilistic_binders_not_lowered')
+    if kind == 'predicate':
+        require(not node.get('arguments'), 'probabilistic_nullary_predicate_required')
+        return '(fun t => i.atom ' + _modal_symbol(node.get('symbol'), 'proposition') + ' [] t)'
+    if kind == 'not':
+        children = node.get('arguments', []) or []
+        require(len(children) == 1, 'probabilistic_negation_arity')
+        return '(fun t => ¬ (' + _prob_ground_form(children[0], depth=depth + 1) + ' t))'
+    if kind in _MODAL_CONNECTIVES:
+        children = node.get('arguments', []) or []
+        require(len(children) >= 2, 'probabilistic_connective_arity')
+        parts = ['(' + _prob_ground_form(child, depth=depth + 1) + ' t)' for child in children]
+        return '(fun t => ' + (' ' + _MODAL_CONNECTIVES[kind] + ' ').join(parts) + ')'
+    raise UnsupportedNativeLean('unsupported_probabilistic_form:' + str(kind))
+
+
+def _prob_grade_text(text):
+    # Grades are recorded verbatim as source text (String), never parsed
+    # into Rat: Rat literals depend on Quot.sound via OfScientific, which
+    # would break the zero-axiom bar, and any numeric reading would add
+    # interpretation beyond the source assignment.
+    require(type(text) is str and text.strip(), 'probabilistic_grade_required')
+    body = text.strip()
+    require(all(ch.isdigit() or ch == '.' for ch in body) and body.count('.') <= 1
+            and any(ch.isdigit() for ch in body), 'probabilistic_grade_shape_required')
+    try:
+        value = float(body)
+    except ValueError:
+        raise UnsupportedNativeLean('probabilistic_grade_not_decimal:' + body)
+    require(0.0 <= value <= 1.0, 'probabilistic_grade_range_required')
+    return string(body)
+
+
+def _prob_assignments(root):
+    require(type(root) is dict, 'probabilistic_root_required')
+    if root.get('kind') == 'extension':
+        ext = root.get('extension', {}) if isinstance(root.get('extension'), dict) else {}
+        require(ext.get('payload_schema') == 'probabilistic.operator/v1', 'probabilistic_operator_node_required')
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('family') == 'probabilistic', 'probabilistic_family_required')
+        op = body.get('kind')
+        children = ext.get('children', []) or []
+        if op == 'assign':
+            return [root]
+        if op == 'conjunction':
+            require(len(children) >= 2, 'probabilistic_conjunction_arity')
+            for child in children:
+                require(type(child) is dict, 'probabilistic_conjunction_child_required')
+                cext = child.get('extension', {}) if isinstance(child.get('extension'), dict) else {}
+                cbody = cext.get('payload', {}) if isinstance(cext.get('payload'), dict) else {}
+                require(child.get('kind') == 'extension' and cext.get('payload_schema') == 'probabilistic.operator/v1'
+                        and cbody.get('kind') == 'assign', 'probabilistic_conjunction_assign_required')
+            return list(children)
+    raise UnsupportedNativeLean('unsupported_probabilistic_root:' + str(root.get('kind')))
+
+
+def _prob_assignment(node, index):
+    ext = node.get('extension', {}) if isinstance(node.get('extension'), dict) else {}
+    body = ext.get('payload', {}) if isinstance(ext.get('payload'), dict) else {}
+    require(body.get('kind') == 'assign', 'probabilistic_assign_required')
+    children = ext.get('children', []) or []
+    require(len(children) == 2, 'probabilistic_assign_arity')
+    rendered = _prob_ground_form(children[0])
+    grade_node = children[1]
+    require(type(grade_node) is dict, 'probabilistic_grade_node_required')
+    gext = grade_node.get('extension', {}) if isinstance(grade_node.get('extension'), dict) else {}
+    require(grade_node.get('kind') == 'extension' and gext.get('payload_schema') == 'probabilistic.operator/v1',
+            'probabilistic_grade_operator_required')
+    gbody = gext.get('payload', {}) if isinstance(gext.get('payload'), dict) else {}
+    require(gbody.get('kind') == 'grade', 'probabilistic_grade_kind_required')
+    literal = _prob_grade_text(gbody.get('grade'))
+    prop = ('def prob_formula_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + rendered)
+    grade = 'def prob_grade_' + str(index) + ' : String := ' + literal
+    return [prop, grade]
+
+
+def probabilistic_document(payload):
+    """Lower graded Pr(...) assignments to proposition + grade declarations.
+
+    Each assignment becomes an interpreted proposition declaration plus a
+    String grade literal restating the source grade verbatim. Conditionals,
+    nested Pr, quantifiers, predicate arguments, grade arithmetic,
+    combination operators and out-of-range grades are refused: grades are
+    recorded, never combined or calibrated, and no coherence or
+    Dutch-book reasoning is performed here.
+    """
+    from ...parsers import probabilistic as textbox
+    require(type(payload) is dict, 'probabilistic_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_probabilistic_formula_required')
+    require(payload.get('profile_id', 'probabilistic_ground') == 'probabilistic_ground',
+            'probabilistic_named_profile_required')
+    profile = textbox.profile_probabilistic()
+    parsed = textbox.parse_probabilistic(formula, profile)
+    require(parsed.ok and parsed.root is not None, 'strict_probabilistic_parse_failed')
+    printed = textbox.print_probabilistic(parsed.root)
+    replay = textbox.parse_probabilistic(printed, profile)
+    require(replay.ok and replay.root is not None, 'probabilistic_reparse_failed')
+    require(textbox.print_probabilistic(replay.root) == printed, 'probabilistic_print_not_stable')
+    assigns_first = _prob_assignments(parsed.root.to_dict())
+    assigns_second = _prob_assignments(replay.root.to_dict())
+    require(len(assigns_first) == len(assigns_second) and len(assigns_first) >= 1,
+            'probabilistic_assignment_required')
+    lines, operators = [], []
+    for index, (node_a, node_b) in enumerate(zip(assigns_first, assigns_second)):
+        rendered_a = _prob_assignment(node_a, index)
+        rendered_b = _prob_assignment(node_b, index)
+        require(rendered_a == rendered_b, 'probabilistic_reparse_changed_tree')
+        lines.extend(rendered_a)
+        operators.append('probabilistic:assign')
+    return '\n'.join(lines), {'validator': 'probabilistic_parse_print_parse_grade_identity_replay',
+        'operators': operators,
+        'assumptions': ['Each Pr(...) assignment lowers to a proposition declaration plus a verbatim String grade literal.',
+            'Grades are recorded, never combined or calibrated here; no coherence or Dutch-book reasoning is performed.',
+            'Model confidence is not a probability; emitted grades restate source assignments only.']}
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and
