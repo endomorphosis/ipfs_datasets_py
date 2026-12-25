@@ -81,3 +81,44 @@ def test_fuzzy_declaration_builds_with_no_axioms(tmp_path):
     combined = (result.stdout or "") + "\n" + (result.stderr or "")
     assert combined.count("does not depend on any axioms") == 4
     assert "sorry" not in combined and "error:" not in combined
+
+
+@pytest.mark.parametrize("grade", [
+    "1.0000000000000001",
+    "1." + "0" * 80 + "1",
+    "0001.0000000000000001",
+])
+def test_grade_helper_refuses_decimal_overflow(grade):
+    from decimal import localcontext
+
+    with localcontext() as context:
+        context.prec = 2
+        with pytest.raises(emitters.UnsupportedNativeLean, match="fuzzy_grade_range_required"):
+            emitters._verbatim_grade_text(grade, "fuzzy")
+        with pytest.raises(emitters.UnsupportedNativeLean):
+            emitters.fuzzy_weighted_document({"formula": f"Deg(P) = {grade}"})
+
+
+@pytest.mark.parametrize("grade", [
+    "0", "1", "0001.000",
+    "1." + "0" * 80,
+    "0." + "9" * 80,
+    "0." + "0" * 80 + "1",
+])
+def test_grade_emission_retains_exact_decimal_literal(grade):
+    from decimal import localcontext
+
+    with localcontext() as context:
+        context.prec = 2
+        source, _ = emitters.fuzzy_weighted_document({"formula": f"Deg(P) = {grade}"})
+    assert f'def fuzzy_grade_0 : String := "{grade}"' in source
+
+
+@pytest.mark.parametrize("grade", [".5", "1."])
+def test_grade_helper_preserves_existing_decimal_shapes(grade):
+    assert emitters._verbatim_grade_text(grade, "fuzzy") == f'"{grade}"'
+
+
+def test_grade_helper_still_refuses_negative_literal():
+    with pytest.raises(emitters.UnsupportedNativeLean, match="fuzzy_grade_shape_required"):
+        emitters._verbatim_grade_text("-0." + "0" * 80 + "1", "fuzzy")

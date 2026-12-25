@@ -44,6 +44,8 @@ def test_print_parse_print_is_stable():
 
 @pytest.mark.parametrize("bad", [
     "Deg(P) = 1.5",
+    "Deg(P) = .5",
+    "Deg(P) = 1.",
     "Deg(P) = -0.1",
     "Deg(P) = one",
     "Deg(P)",
@@ -69,3 +71,39 @@ def test_unicode_operators_admitted_and_refusable():
     assert not parse_fuzzy(
         "Deg(P ∧ Q) = 0.1",
         profile_fuzzy(admit_unicode_operators=False)).ok
+
+
+@pytest.mark.parametrize("grade", [
+    "1.0000000000000001",
+    "1." + "0" * 80 + "1",
+    "0001.0000000000000001",
+    "-0." + "0" * 80 + "1",
+])
+def test_grade_range_uses_exact_decimal_value(grade):
+    from decimal import localcontext
+
+    with localcontext() as context:
+        context.prec = 2
+        result = parse_fuzzy(f"Deg(P) = {grade}", profile_fuzzy())
+    assert not result.ok
+    assert result.root is None
+
+
+@pytest.mark.parametrize("grade", [
+    "0", "1", "0001.000",
+    "1." + "0" * 80,
+    "0." + "9" * 80,
+    "0." + "0" * 80 + "1",
+])
+def test_exact_grade_roundtrip_preserves_original_literal(grade):
+    from decimal import localcontext
+
+    source = f"Deg(P) = {grade}"
+    with localcontext() as context:
+        context.prec = 2
+        first = parse_fuzzy(source, profile_fuzzy())
+        assert first.ok and first.root is not None
+        second = parse_fuzzy(first.printed, profile_fuzzy())
+    assert second.ok and second.root is not None
+    assert first.printed == second.printed == source
+    assert print_fuzzy(second.root) == source

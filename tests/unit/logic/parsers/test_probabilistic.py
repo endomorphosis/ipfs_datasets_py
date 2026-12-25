@@ -44,6 +44,8 @@ def test_print_parse_print_is_stable():
 
 @pytest.mark.parametrize("bad", [
     "Pr(P) = 1.5",
+    "Pr(P) = .5",
+    "Pr(P) = 1.",
     "Pr(P) = -0.1",
     "Pr(P) = one",
     "Pr(P)",
@@ -68,3 +70,39 @@ def test_unicode_operators_admitted_and_refusable():
     assert not parse_probabilistic(
         "Pr(P ∧ Q) = 0.1",
         profile_probabilistic(admit_unicode_operators=False)).ok
+
+
+@pytest.mark.parametrize("grade", [
+    "1.0000000000000001",
+    "1." + "0" * 80 + "1",
+    "0001.0000000000000001",
+    "-0." + "0" * 80 + "1",
+])
+def test_grade_range_uses_exact_decimal_value(grade):
+    from decimal import localcontext
+
+    with localcontext() as context:
+        context.prec = 2
+        result = parse_probabilistic(f"Pr(P) = {grade}", profile_probabilistic())
+    assert not result.ok
+    assert result.root is None
+
+
+@pytest.mark.parametrize("grade", [
+    "0", "1", "0001.000",
+    "1." + "0" * 80,
+    "0." + "9" * 80,
+    "0." + "0" * 80 + "1",
+])
+def test_exact_grade_roundtrip_preserves_original_literal(grade):
+    from decimal import localcontext
+
+    source = f"Pr(P) = {grade}"
+    with localcontext() as context:
+        context.prec = 2
+        first = parse_probabilistic(source, profile_probabilistic())
+        assert first.ok and first.root is not None
+        second = parse_probabilistic(first.printed, profile_probabilistic())
+    assert second.ok and second.root is not None
+    assert first.printed == second.printed == source
+    assert print_probabilistic(second.root) == source
