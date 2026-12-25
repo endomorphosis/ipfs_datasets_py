@@ -15,7 +15,7 @@ Usage:
     from ipfs_datasets_py.processors.legal_scrapers.common import (
         get_keywords,
         LegalPatternExtractor,
-        BaseComplaintAnalyzer,
+        BaseKeywordRegistry,
         get_registered_types
     )
 """
@@ -23,35 +23,37 @@ Usage:
 # Import all shared components for easy access
 from .keywords import (
     COMPLAINT_KEYWORDS,
+    KeywordRegistry,
     register_keywords,
-    register_legal_terms,
     get_keywords,
     get_type_specific_keywords,
 )
 
 from .legal_patterns import (
+    register_legal_terms,
+    get_legal_terms,
     LegalPatternExtractor,
-    ComplaintLegalPatternExtractor,
-    extract_legal_patterns,
-    extract_complaint_patterns,
 )
 
 from .base import (
-    BaseComplaintAnalyzer,
+    BaseLegalPatternExtractor,
+    BaseKeywordRegistry,
     BaseRiskScorer,
-    BaseComplaintIndexer,
 )
 
 from .complaint_types import (
-    ComplaintType,
-    register_complaint_type,
     get_registered_types,
     get_complaint_type,
 )
 
+# Backward-compatibility aliases (complaint_analysis re-exports these names)
+ComplaintLegalPatternExtractor = LegalPatternExtractor
+BaseComplaintAnalyzer = BaseKeywordRegistry
+
 __all__ = [
     # Keywords
     "COMPLAINT_KEYWORDS",
+    "KeywordRegistry",
     "register_keywords",
     "register_legal_terms",
     "get_keywords",
@@ -59,15 +61,13 @@ __all__ = [
     # Legal Patterns
     "LegalPatternExtractor",
     "ComplaintLegalPatternExtractor",
-    "extract_legal_patterns",
-    "extract_complaint_patterns",
+    "get_legal_terms",
     # Base Classes
+    "BaseLegalPatternExtractor",
+    "BaseKeywordRegistry",
     "BaseComplaintAnalyzer",
     "BaseRiskScorer",
-    "BaseComplaintIndexer",
     # Complaint Types
-    "ComplaintType",
-    "register_complaint_type",
     "get_registered_types",
     "get_complaint_type",
 ]
