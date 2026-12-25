@@ -182,14 +182,39 @@ except ImportError:
     HAVE_UNIFIED_SCRAPER = False
     logger.warning("UnifiedWebScraper not available")
 
-# Import GraphRAG for extraction
-try:
-    from ..specialized.graphrag.unified_graphrag import UnifiedGraphRAGProcessor
+# GraphRAG is loaded lazily: importing it pulls in sentence_transformers /
+# transformers and adds ~30s to this module's import time, even for callers
+# that never enable GraphRAG extraction. HAVE_GRAPHRAG and
+# UnifiedGraphRAGProcessor remain available as module attributes (PEP 562);
+# accessing either performs the import then.
+_GRAPHRAG_CLS = None
+_GRAPHRAG_TRIED = False
 
-    HAVE_GRAPHRAG = True
-except ImportError:
-    HAVE_GRAPHRAG = False
-    logger.warning("GraphRAG processor not available")
+
+def _load_graphrag_processor():
+    global _GRAPHRAG_CLS, _GRAPHRAG_TRIED
+    if not _GRAPHRAG_TRIED:
+        _GRAPHRAG_TRIED = True
+        try:
+            from ..specialized.graphrag.unified_graphrag import (
+                UnifiedGraphRAGProcessor,
+            )
+
+            _GRAPHRAG_CLS = UnifiedGraphRAGProcessor
+        except ImportError:
+            logger.warning("GraphRAG processor not available")
+    return _GRAPHRAG_CLS
+
+
+def __getattr__(name):
+    if name == "UnifiedGraphRAGProcessor":
+        cls = _load_graphrag_processor()
+        if cls is None:
+            raise AttributeError(name)
+        return cls
+    if name == "HAVE_GRAPHRAG":
+        return _load_graphrag_processor() is not None
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Import logic module
 try:
@@ -362,7 +387,9 @@ class CommonCrawlLegalScraper:
             fallback_chain: Custom fallback order (defaults to all methods in order)
         """
         self.jsonl_dir = jsonl_dir or Path(__file__).parent
-        self.enable_graphrag = enable_graphrag and HAVE_GRAPHRAG
+        # Availability is resolved in _init_tools, where the lazy GraphRAG
+        # import happens only if extraction was actually requested.
+        self.enable_graphrag = enable_graphrag
         self.enable_logic_integration = enable_logic_integration and HAVE_LOGIC
 
         # Source lists (loaded from JSONL)
@@ -432,14 +459,20 @@ class CommonCrawlLegalScraper:
             except Exception as e:
                 logger.warning(f"Failed to initialize UnifiedWebScraper: {e}")
 
-        # GraphRAG
-        if self.enable_graphrag and HAVE_GRAPHRAG:
-            try:
-                self.graphrag = UnifiedGraphRAGProcessor()
-                logger.info("GraphRAG processor initialized")
-            except Exception as e:
-                logger.warning(f"Failed to initialize GraphRAG: {e}")
+        # GraphRAG (lazy import; a patched module attribute wins)
+        if self.enable_graphrag:
+            graphrag_cls = globals().get(
+                "UnifiedGraphRAGProcessor"
+            ) or _load_graphrag_processor()
+            if graphrag_cls is None:
                 self.enable_graphrag = False
+            else:
+                try:
+                    self.graphrag = graphrag_cls()
+                    logger.info("GraphRAG processor initialized")
+                except Exception as e:
+                    logger.warning(f"Failed to initialize GraphRAG: {e}")
+                    self.enable_graphrag = False
 
         # Logic Processor
         if self.enable_logic_integration and HAVE_LOGIC:
