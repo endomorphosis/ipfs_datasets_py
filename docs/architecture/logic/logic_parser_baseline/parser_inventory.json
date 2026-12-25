@@ -1,5 +1,5 @@
 {
-  "content_digest": "ef387e3e48c4ac6ff8b74cd868ce7b873a3f9174061cb598392b4ab1bec1caef",
+  "content_digest": "1883ea99c133ba183c5e7366b50a6575bdb39ca236d443b3422c6925c9b9ed9c",
   "counts_by_kind": {
     "ast": 28,
     "compiler": 100,
@@ -9039,7 +9039,7 @@
         "modal"
       ],
       "kind": "formula",
-      "line": 2075,
+      "line": 2162,
       "notes": "",
       "path": "formalization/autoencoder/native_family_lean_emitters.py",
       "qualname": "SortedFormulaRenderer",
@@ -9054,7 +9054,7 @@
         "modal"
       ],
       "kind": "formula",
-      "line": 2124,
+      "line": 2211,
       "notes": "",
       "path": "formalization/autoencoder/native_family_lean_emitters.py",
       "qualname": "SortedFormulaRenderer.formula",
@@ -9069,7 +9069,7 @@
         "modal"
       ],
       "kind": "term",
-      "line": 2118,
+      "line": 2205,
       "notes": "",
       "path": "formalization/autoencoder/native_family_lean_emitters.py",
       "qualname": "SortedFormulaRenderer.term",
@@ -9084,7 +9084,7 @@
         "modal"
       ],
       "kind": "formula",
-      "line": 1125,
+      "line": 1127,
       "notes": "",
       "path": "formalization/autoencoder/native_family_lean_emitters.py",
       "qualname": "_MuRenderer.formula",

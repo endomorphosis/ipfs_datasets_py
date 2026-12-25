@@ -548,6 +548,8 @@ def emit_projection(row):
         return situation_document(payload)
     if family=='probabilistic' and isinstance(payload,dict):
         return probabilistic_document(payload)
+    if family=='fuzzy_weighted' and isinstance(payload,dict):
+        return fuzzy_weighted_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -1939,6 +1941,91 @@ def probabilistic_document(payload):
         'assumptions': ['Each Pr(...) assignment lowers to a proposition declaration plus a verbatim String grade literal.',
             'Grades are recorded, never combined or calibrated here; no coherence or Dutch-book reasoning is performed.',
             'Model confidence is not a probability; emitted grades restate source assignments only.']}
+
+
+def _fuzzy_assignments(root):
+    require(type(root) is dict, 'fuzzy_root_required')
+    if root.get('kind') == 'extension':
+        ext = root.get('extension', {}) if isinstance(root.get('extension'), dict) else {}
+        require(ext.get('payload_schema') == 'fuzzy.operator/v1', 'fuzzy_operator_node_required')
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('family') == 'fuzzy_weighted', 'fuzzy_family_required')
+        op = body.get('kind')
+        children = ext.get('children', []) or []
+        if op == 'assign':
+            return [root]
+        if op == 'conjunction':
+            require(len(children) >= 2, 'fuzzy_conjunction_arity')
+            for child in children:
+                require(type(child) is dict, 'fuzzy_conjunction_child_required')
+                cext = child.get('extension', {}) if isinstance(child.get('extension'), dict) else {}
+                cbody = cext.get('payload', {}) if isinstance(cext.get('payload'), dict) else {}
+                require(child.get('kind') == 'extension' and cext.get('payload_schema') == 'fuzzy.operator/v1'
+                        and cbody.get('kind') == 'assign', 'fuzzy_conjunction_assign_required')
+            return list(children)
+    raise UnsupportedNativeLean('unsupported_fuzzy_root:' + str(root.get('kind')))
+
+
+def _fuzzy_assignment(node, index):
+    ext = node.get('extension', {}) if isinstance(node.get('extension'), dict) else {}
+    body = ext.get('payload', {}) if isinstance(ext.get('payload'), dict) else {}
+    require(body.get('kind') == 'assign', 'fuzzy_assign_required')
+    children = ext.get('children', []) or []
+    require(len(children) == 2, 'fuzzy_assign_arity')
+    rendered = _bool_ground_form(children[0], 'fuzzy')
+    grade_node = children[1]
+    require(type(grade_node) is dict, 'fuzzy_grade_node_required')
+    gext = grade_node.get('extension', {}) if isinstance(grade_node.get('extension'), dict) else {}
+    require(grade_node.get('kind') == 'extension' and gext.get('payload_schema') == 'fuzzy.operator/v1',
+            'fuzzy_grade_operator_required')
+    gbody = gext.get('payload', {}) if isinstance(gext.get('payload'), dict) else {}
+    require(gbody.get('kind') == 'grade', 'fuzzy_grade_kind_required')
+    literal = _verbatim_grade_text(gbody.get('grade'), 'fuzzy')
+    prop = ('def fuzzy_formula_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + rendered)
+    grade = 'def fuzzy_grade_' + str(index) + ' : String := ' + literal
+    return [prop, grade]
+
+
+def fuzzy_weighted_document(payload):
+    """Lower graded Deg(...) assignments to proposition + grade declarations.
+
+    Each assignment becomes an interpreted proposition declaration plus a
+    String grade literal restating the source degree verbatim. T-norms,
+    t-conorms, hedges, nested Deg, quantifiers, predicate arguments,
+    grade arithmetic and out-of-range grades are refused: degrees are
+    recorded, never combined or calibrated, and no fuzzy inference is
+    performed here.
+    """
+    from ...parsers import fuzzy_weighted as textbox
+    require(type(payload) is dict, 'fuzzy_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_fuzzy_formula_required')
+    require(payload.get('profile_id', 'fuzzy_ground') == 'fuzzy_ground',
+            'fuzzy_named_profile_required')
+    profile = textbox.profile_fuzzy()
+    parsed = textbox.parse_fuzzy(formula, profile)
+    require(parsed.ok and parsed.root is not None, 'strict_fuzzy_parse_failed')
+    printed = textbox.print_fuzzy(parsed.root)
+    replay = textbox.parse_fuzzy(printed, profile)
+    require(replay.ok and replay.root is not None, 'fuzzy_reparse_failed')
+    require(textbox.print_fuzzy(replay.root) == printed, 'fuzzy_print_not_stable')
+    assigns_first = _fuzzy_assignments(parsed.root.to_dict())
+    assigns_second = _fuzzy_assignments(replay.root.to_dict())
+    require(len(assigns_first) == len(assigns_second) and len(assigns_first) >= 1,
+            'fuzzy_assignment_required')
+    lines, operators = [], []
+    for index, (node_a, node_b) in enumerate(zip(assigns_first, assigns_second)):
+        rendered_a = _fuzzy_assignment(node_a, index)
+        rendered_b = _fuzzy_assignment(node_b, index)
+        require(rendered_a == rendered_b, 'fuzzy_reparse_changed_tree')
+        lines.extend(rendered_a)
+        operators.append('fuzzy:assign')
+    return '\n'.join(lines), {'validator': 'fuzzy_parse_print_parse_grade_identity_replay',
+        'operators': operators,
+        'assumptions': ['Each Deg(...) assignment lowers to a proposition declaration plus a verbatim String grade literal.',
+            'Degrees are recorded, never combined or calibrated here; no fuzzy inference is performed.',
+            'Model confidence is not a fuzzy degree; emitted grades restate source assignments only.']}
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and
