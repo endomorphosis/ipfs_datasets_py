@@ -178,3 +178,590 @@ def test_actual_native_lake_checks_state_read_frame_contract(kind,cardinality):
     assert execution['backend_executed'] is True
     assert execution['status']=='passed',execution
     assert execution['command'][-2:]==['build','SecurityIR']
+
+
+@pytest.mark.parametrize('formula,operator',[('p and q','∧'),('p or not q','∨')])
+def test_actual_native_lake_checks_propositional_contract(formula,operator):
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    inputs=panel.source_inputs(panel.rows('legal_ir','train')[0]);ref=targets.supplemental_source_ref('legal_ir',**inputs)
+    item=formulas.NativeFormulaEvidence('propositional',formula,ref)
+    payload=formulas.prepare_native_formula_evidence(item,ref)['payload']
+    assert payload['ast_format']=='shared_logic'
+    source,observation=emit.supplied_formula(payload)
+    assert operator in source and 'i.atom' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+@pytest.mark.parametrize('formula,symbol',[('alice[role -> officer].','i.frameScalar'),('proj[member ->> {alice, bob}].','i.frame ')])
+def test_actual_native_lake_checks_frame_logic_contract(formula,symbol):
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    inputs=panel.source_inputs(panel.rows('legal_ir','train')[0]);ref=targets.supplemental_source_ref('legal_ir',**inputs)
+    item=formulas.NativeFormulaEvidence('frame_logic',formula,ref)
+    payload=formulas.prepare_native_formula_evidence(item,ref)['payload']
+    assert payload['ast_format']=='flogic_native'
+    source,observation=emit.supplied_formula(payload)
+    assert symbol in source and 'def frame_0' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+@pytest.mark.parametrize('modality',['O','P','F'])
+def test_actual_native_lake_checks_deontic_canonical_norm_contract(modality):
+    from ipfs_datasets_py.logic.legal_ir.canonical_contracts import CanonicalRule,CanonicalRoundTripIR
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    value=CanonicalRoundTripIR((CanonicalRule(modality,'agency','submit','report'),)).to_dict()
+    source,observation=emit.canonical_norms(value)
+    assert 'deontic:'+modality in source and observation['rule_count']==1
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_description_logic_lowers_ground_assertions_and_atomic_inclusion():
+    source,observation=emit.description_logic_document({'formula':'ClassAssertion(Person, alice); ObjectPropertyAssertion(knows, alice, bob); SubClassOf(Person, Agent)'})
+    assert 'i.member (i.constant "alice") (i.constant "Person")' in source
+    assert 'i.frame (i.constant "alice") "knows" (i.constant "bob")' in source
+    assert '∀ v0 : Entity, i.member v0 (i.constant "Person") → i.member v0 (i.constant "Agent")' in source
+    assert observation['validator']=='description_logic_parse_print_parse_identity_replay'
+    assert observation['operators']==['class_assertion','object_property_assertion','subclass_of']
+
+
+@pytest.mark.parametrize('formula',[
+    'SubClassOf(and(Parent, Person), Agent)',
+    'SubClassOf(Parent, min(1, hasChild, Person))',
+    'EquivalentClasses(Human, Person)',
+    'DisjointClasses(Person, Organization)',
+    'ClassAssertion(Person, alice',
+])
+def test_description_logic_refuses_non_ground_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.description_logic_document({'formula':formula})
+
+
+def test_description_logic_refuses_non_alc_profile():
+    with pytest.raises(ValueError,match='alc_ground_profile_required'):
+        emit.description_logic_document({'formula':'SubClassOf(Person, Agent)','profile_id':'dl_el'})
+
+
+def test_actual_native_lake_checks_description_logic_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'dl-ground','logic_family':'description_logic',
+        'payload':{'formula':'ClassAssertion(Person, alice); SubClassOf(Person, Agent)'}})
+    assert 'i.member' in source and '∀' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_argumentation_lowers_ground_framework_facts():
+    source,observation=emit.emit_projection({'projection_id':'af-ground','logic_family':'argumentation',
+        'payload':{'formula':'arg(a) and arg(b) and attack(a, b)'}})
+    assert 'i.member (i.constant "a") (i.constant "Argument")' in source
+    assert 'i.member (i.constant "b") (i.constant "Argument")' in source
+    assert 'i.frame (i.constant "a") "attacks" (i.constant "b")' in source
+    assert observation['validator']=='argumentation_parse_print_parse_framework_identity_replay'
+    assert observation['operators']==['argument','argument','attack']
+
+
+@pytest.mark.parametrize('formula',[
+    'arg(a) and support(a, b)',
+    'arg(a) and priority(a, b)',
+    'status(a)',
+    'arg(a) and arg(b',
+])
+def test_argumentation_refuses_non_ground_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.argumentation_document({'formula':formula})
+
+
+def test_argumentation_refuses_non_grounded_profile():
+    with pytest.raises(ValueError,match='grounded_framework_profile_required'):
+        emit.argumentation_document({'formula':'arg(a)','profile_id':'argumentation_preferred'})
+
+
+def test_actual_native_lake_checks_argumentation_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'af-ground','logic_family':'argumentation',
+        'payload':{'formula':'arg(a) and arg(b) and attack(a, b) and attack(b, a)'}})
+    assert 'i.member' in source and '"attacks"' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_defeasible_lowers_strict_and_defeasible_rules():
+    source,observation=emit.emit_projection({'projection_id':'df-ground','logic_family':'defeasible_logic',
+        'payload':{'formula':'strict excused :- waiver and defeasible required :- enrolled, employed'}})
+    assert '(i.atom "waiver" [] t) → (i.atom "excused" [] t)' in source
+    assert '(i.atom "enrolled" [] t) ∧ (i.atom "employed" [] t) → ¬exc_1 → (i.atom "required" [] t)' in source
+    assert observation['validator']=='defeasible_parse_print_parse_framework_identity_replay'
+    assert observation['operators']==['strict_rule','defeasible_rule']
+
+
+@pytest.mark.parametrize('formula',[
+    'strict excused :- waiver and priority(waiver, required)',
+    'defeasible required :- enrolled and attack(a, b)',
+    'arg(a)',
+    'strict h :- ',
+])
+def test_defeasible_refuses_non_rule_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.defeasible_document({'formula':formula})
+
+
+def test_defeasible_refuses_non_defeasible_profile():
+    with pytest.raises(ValueError,match='defeasible_profile_required'):
+        emit.defeasible_document({'formula':'strict h :- a','profile_id':'argumentation_grounded'})
+
+
+def test_actual_native_lake_checks_defeasible_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'df-ground','logic_family':'defeasible_logic',
+        'payload':{'formula':'strict excused :- waiver and defeasible required :- enrolled'}})
+    assert '→' in source and '¬exc_1' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_nonmonotonic_routes_to_shared_defeasible_lowering():
+    first,_=emit.emit_projection({'projection_id':'nm','logic_family':'nonmonotonic_logic',
+        'payload':{'formula':'strict excused :- waiver and defeasible required :- enrolled'}})
+    second,_=emit.emit_projection({'projection_id':'df','logic_family':'defeasible_logic',
+        'payload':{'formula':'strict excused :- waiver and defeasible required :- enrolled'}})
+    assert first==second and '¬exc_1' in first
+    with pytest.raises(ValueError):
+        emit.emit_projection({'projection_id':'nm','logic_family':'nonmonotonic_logic',
+            'payload':{'formula':'strict excused :- waiver and priority(waiver, required)'}})
+
+
+def test_actual_native_lake_checks_nonmonotonic_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'nm-ground','logic_family':'nonmonotonic_logic',
+        'payload':{'formula':'strict excused :- waiver and defeasible required :- enrolled'}})
+    assert observation['validator']=='defeasible_parse_print_parse_framework_identity_replay'
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_bdi_lowers_ground_attitudes():
+    source,observation=emit.emit_projection({'projection_id':'bdi-ground','logic_family':'bdi',
+        'payload':{'formula':'believes[alice] p and desires[alice] q and intends[alice] likes(alice, bob)'}})
+    assert 'i.cognitive "B" (i.agent "alice") (fun u => i.atom "p" [] u) t' in source
+    assert 'i.cognitive "D" (i.agent "alice") (fun u => i.atom "q" [] u) t' in source
+    assert 'i.cognitive "I" (i.agent "alice") (fun u => i.atom "likes" [(i.constant "alice"), (i.constant "bob")] u) t' in source
+    assert observation['validator']=='bdi_parse_print_parse_attitude_identity_replay'
+    assert observation['operators']==['believes','desires','intends']
+
+
+@pytest.mark.parametrize('formula',[
+    'believes[alice] (p and q)',
+    'believes[alice] believes[bob] p',
+    'goal(bob, evacuate)',
+    'believes p',
+    'knows[alice] p',
+])
+def test_bdi_refuses_non_ground_attitudes(formula):
+    with pytest.raises(ValueError):
+        emit.bdi_document({'formula':formula})
+
+
+def test_bdi_refuses_non_bdi_profile():
+    with pytest.raises(ValueError,match='bdi_default_profile_required'):
+        emit.bdi_document({'formula':'believes[alice] p','profile_id':'agency_default'})
+
+
+def test_actual_native_lake_checks_bdi_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'bdi-ground','logic_family':'bdi',
+        'payload':{'formula':'believes[alice] safe and intends[bob] evacuate'}})
+    assert 'i.cognitive "B"' in source and 'i.cognitive "I"' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_agency_lowers_ground_actions():
+    source,observation=emit.emit_projection({'projection_id':'ag-ground','logic_family':'agency',
+        'payload':{'formula':'does[alice] submit and does[bob] review'}})
+    assert 'i.cognitive "A" (i.agent "alice") (fun u => i.atom "submit" [] u) t' in source
+    assert 'i.cognitive "A" (i.agent "bob") (fun u => i.atom "review" [] u) t' in source
+    assert observation['validator']=='agency_parse_print_parse_attitude_identity_replay'
+    assert observation['operators']==['does','does']
+
+
+def test_intention_agency_lowers_ground_intentions():
+    source,observation=emit.emit_projection({'projection_id':'inag-ground','logic_family':'intention_agency',
+        'payload':{'formula':'intends[alice] evacuate'}})
+    assert 'i.cognitive "I" (i.agent "alice") (fun u => i.atom "evacuate" [] u) t' in source
+    assert observation['validator']=='intention_agency_parse_print_parse_attitude_identity_replay'
+    assert observation['operators']==['intends']
+
+
+@pytest.mark.parametrize('family,formula',[
+    ('agency','does[alice]@t0 submit'),
+    ('agency','believes[alice] p'),
+    ('agency','goal(bob, evacuate)'),
+    ('intention_agency','does[alice] submit'),
+    ('intention_agency','goal(bob, evacuate)'),
+    ('intention_agency','believes[alice] p'),
+])
+def test_agency_families_refuse_foreign_constructs(family,formula):
+    with pytest.raises(ValueError):
+        emit.emit_projection({'projection_id':'x','logic_family':family,'payload':{'formula':formula}})
+
+
+@pytest.mark.parametrize('family,formula,tag',[
+    ('agency','does[alice] submit','"A"'),
+    ('intention_agency','intends[bob] evacuate','"I"'),
+])
+def test_actual_native_lake_checks_agency_family_contracts(family,formula,tag):
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'ag','logic_family':family,'payload':{'formula':formula}})
+    assert 'i.cognitive '+tag in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_epistemic_temporal_lowers_indexed_knowledge():
+    source,observation=emit.emit_projection({'projection_id':'et-ground','logic_family':'epistemic_temporal',
+        'payload':{'formula':'knows[alice]@t0 p and believes[alice]@t1 likes(alice, bob)'}})
+    assert '(t_t0 : Nat)' in source and '(t_t1 : Nat)' in source
+    assert 'i.cognitive "K" (i.agent "alice") (fun u => i.atom "p" [] u) t_t0' in source
+    assert 'i.cognitive "B" (i.agent "alice") (fun u => i.atom "likes" [(i.constant "alice"), (i.constant "bob")] u) t_t1' in source
+    assert observation['validator']=='epistemic_temporal_parse_print_parse_attitude_identity_replay'
+    assert observation['operators']==['knows','believes']
+
+
+@pytest.mark.parametrize('formula',[
+    'knows[alice] p',
+    'desires[alice]@t0 p',
+    'intends[alice]@t0 p',
+    'does[alice]@t0 submit',
+    'believes[alice]@t0 (p and q)',
+])
+def test_epistemic_temporal_refuses_foreign_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.epistemic_temporal_document({'formula':formula})
+
+
+def test_epistemic_temporal_refuses_non_et_profile():
+    with pytest.raises(ValueError,match='epistemic_temporal_profile_required'):
+        emit.epistemic_temporal_document({'formula':'knows[alice]@t0 p','profile_id':'bdi_default'})
+
+
+def test_actual_native_lake_checks_epistemic_temporal_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'et-ground','logic_family':'epistemic_temporal',
+        'payload':{'formula':'knows[alice]@t0 safe'}})
+    assert '(t_t0 : Nat)' in source and 'i.cognitive "K"' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_session_process_lowers_send_receive_trace():
+    source,observation=emit.emit_projection({'projection_id':'sp-ground','logic_family':'session_process',
+        'payload':{'formula':'!req(Msg). ?ack(Msg). end'}})
+    assert 'i.member (i.constant "step_0") (i.constant "Send")' in source
+    assert 'i.frame (i.constant "step_0") "label" (i.constant "req")' in source
+    assert 'i.frame (i.constant "step_0") "next" (i.constant "step_1")' in source
+    assert 'i.member (i.constant "step_1") (i.constant "Receive")' in source
+    assert 'i.member (i.constant "step_2") (i.constant "End")' in source
+    assert observation['validator']=='session_process_parse_print_parse_trace_identity_replay'
+    assert observation['operators']==['send','receive','end']
+
+
+@pytest.mark.parametrize('formula',[
+    'dual(!req(Msg). end)',
+    'tau. end',
+    'end',
+    '!req(Msg). ',
+])
+def test_session_process_refuses_non_trace_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.session_process_document({'formula':formula})
+
+
+def test_session_process_refuses_non_session_profile():
+    with pytest.raises(ValueError,match='session_default_profile_required'):
+        emit.session_process_document({'formula':'!req(Msg). end','profile_id':'linear_default'})
+
+
+def test_actual_native_lake_checks_session_process_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'sp-ground','logic_family':'session_process',
+        'payload':{'formula':'!req(Msg). ?ack(Unit). end'}})
+    assert '"Send"' in source and '"Receive"' in source and '"End"' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_refinement_lowers_directed_claim():
+    source,observation=emit.emit_projection({'projection_id':'rf-ground','logic_family':'refinement',
+        'payload':{'formula':'refines(abs, conc, forward)'}})
+    assert 'i.frame (i.constant "conc") "refines-forward" (i.constant "abs")' in source
+    assert observation['validator']=='refinement_parse_print_parse_claim_identity_replay'
+    assert observation['operators']==['refines']
+    defaulted,_=emit.emit_projection({'projection_id':'rf','logic_family':'refinement',
+        'payload':{'formula':'refines(abs, conc)'}})
+    assert '"refines-forward"' in defaulted
+
+
+@pytest.mark.parametrize('formula',[
+    'refines(abs, conc, backward)',
+    '!req(Msg). end',
+    'refines(abs, conc, forward) and refines(x, y, forward)',
+])
+def test_refinement_refuses_foreign_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.refinement_document({'formula':formula})
+
+
+def test_refinement_refuses_non_refinement_profile():
+    with pytest.raises(ValueError,match='relational_refinement_profile_required'):
+        emit.refinement_document({'formula':'refines(abs, conc, forward)','profile_id':'session_default'})
+
+
+def test_actual_native_lake_checks_refinement_contract():
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,observation=emit.emit_projection({'projection_id':'rf-ground','logic_family':'refinement',
+        'payload':{'formula':'refines(abs, conc, forward)'}})
+    assert '"refines-forward"' in source
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],30)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+    assert execution['command'][-2:]==['build','LegalIR']
+
+
+def test_finite_field_lowers_wire_and_literal_constraints():
+    wires,_=emit.emit_projection({'projection_id':'ff','logic_family':'finite_field_constraint',
+        'payload':{'formula':'r1cs(a, b, c)'}})
+    assert 'def ff_0 (a b c : Nat) : Prop := ((a * b) % _ff_mod) = c' in wires
+    assert 'def _ff_mod : Nat := 21888242871839275222246405745257275088548364400416034343698204186575808495617' in wires
+    literals,observation=emit.emit_projection({'projection_id':'ff','logic_family':'finite_field_constraint',
+        'payload':{'formula':'r1cs(3, 4, 12)'}})
+    assert 'example : ((3 * 4) % _ff_mod) = 12 := by decide' in literals
+    assert observation['validator']=='finite_field_parse_print_parse_identity_replay_decide_checked'
+    assert observation['operators']==['r1cs_literal']
+
+
+@pytest.mark.parametrize('formula',[
+    'r1cs(a, 4, c)',
+    'r1cs(a, b)',
+    'r1cs(a, b, c) and r1cs(d, e, f)',
+])
+def test_finite_field_refuses_foreign_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.finite_field_document({'formula':formula})
+
+
+def test_finite_field_refuses_non_bn254_profile():
+    with pytest.raises(ValueError,match='finite_field_bn254_profile_required'):
+        emit.finite_field_document({'formula':'r1cs(a, b, c)','profile_id':'finite_field_bls12_381'})
+
+
+@pytest.mark.parametrize('formula,expected',[
+    ('r1cs(a, b, c)','passed'),
+    ('r1cs(3, 4, 12)','passed'),
+    ('r1cs(3, 4, 13)','failed'),
+])
+def test_actual_native_lake_checks_finite_field_contract(formula,expected):
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,_=emit.emit_projection({'projection_id':'ff','logic_family':'finite_field_constraint','payload':{'formula':formula}})
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],90)
+    assert execution['backend_executed'] is True
+    assert execution['status']==expected,execution
+
+
+def test_mu_calculus_lowers_binder_equations_and_modal_fragment():
+    single,observation=emit.emit_projection({'projection_id':'fp-mu','logic_family':'mu_calculus',
+        'payload':{'formula':'mu X. p or diamond X'}})
+    assert 'def fp_0 {Entity Agent : Type} (i : Interpretation Entity Agent) (X : Nat → Prop) : Prop :=' in single
+    assert 'X = (fun t => ' in single
+    assert '(i.modal "mu_calculus:diamond" [] none X)' in single
+    assert observation['validator']=='mu_calculus_parse_print_parse_equation_identity_replay'
+    assert observation['operators']==['mu','or','diamond']
+    assert observation['alternation_depth']==0
+    nested,nested_observation=emit.emit_projection({'projection_id':'fp-nested','logic_family':'mu_calculus',
+        'payload':{'formula':'mu X. nu Y. diamond (X and box Y)'}})
+    assert 'def fp_0 ' in nested and 'def fp_1 ' in nested
+    assert '(X Y : Nat → Prop)' in nested
+    assert 'X = Y' in nested
+    assert nested_observation['operators']==['mu','nu','diamond','and','box']
+    assert nested_observation['alternation_depth']==1
+    modal,modal_observation=emit.emit_projection({'projection_id':'fp-modal','logic_family':'mu_calculus',
+        'payload':{'formula':'box (p implies diamond q)'}})
+    assert 'def fp_modal_0 {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop :=' in modal
+    assert modal_observation['operators']==['box','implies','diamond']
+
+
+@pytest.mark.parametrize('formula',[
+    'AG p',
+    'mu X. not X',
+    'mu X. X',
+    '(mu X. diamond X) and (mu X. box X)',
+])
+def test_mu_calculus_refuses_foreign_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.mu_calculus_document({'formula':formula})
+
+
+def test_mu_calculus_refuses_non_guarded_profile():
+    with pytest.raises(ValueError,match='mu_calculus_guarded_profile_required'):
+        emit.mu_calculus_document({'formula':'mu X. diamond X','profile_id':'mixed_mu_ctl'})
+
+
+@pytest.mark.parametrize('formula',[
+    'mu X. p or diamond X',
+    'mu X. nu Y. diamond (X and box Y)',
+    'box (p implies diamond q)',
+])
+def test_actual_native_lake_checks_mu_calculus_contract(formula):
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,_=emit.emit_projection({'projection_id':'fp','logic_family':'mu_calculus','payload':{'formula':formula}})
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],90)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+
+
+def test_linear_logic_lowers_resource_tree():
+    source,observation=emit.emit_projection({'projection_id':'lin','logic_family':'linear_logic',
+        'payload':{'formula':'resource(a) * resource(b) -o resource(c)'}})
+    assert 'i.member (i.constant "n_0") (i.constant "Lolli")' in source
+    assert 'i.frame (i.constant "n_0") "operand-0" (i.constant "n_1")' in source
+    assert 'i.frame (i.constant "n_2") "resource" (i.constant "a")' in source
+    assert observation['validator']=='linear_parse_print_parse_tree_identity_replay'
+    assert observation['operators']==['lolli','tensor','resource','resource','resource']
+    second,second_observation=emit.emit_projection({'projection_id':'lin','logic_family':'linear_logic',
+        'payload':{'formula':'ofcourse resource(a) with foo'}})
+    assert 'i.member (i.constant "n_0") (i.constant "With")' in second
+    assert 'i.frame (i.constant "n_3") "atom" (i.constant "foo")' in second
+    assert second_observation['operators']==['with','ofcourse','resource','atom']
+
+
+@pytest.mark.parametrize('formula',[
+    'progress(fair)',
+    'dup(a)',
+    'resource(a) * resource(a)',
+    'par(nil, nil)',
+])
+def test_linear_logic_refuses_foreign_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.linear_document({'formula':formula})
+
+
+def test_linear_logic_refuses_non_linear_profile():
+    with pytest.raises(ValueError,match='linear_default_profile_required'):
+        emit.linear_document({'formula':'resource(a)','profile_id':'process_default'})
+
+
+@pytest.mark.parametrize('formula',[
+    'resource(a) * resource(b) -o resource(c)',
+    'ofcourse resource(a) with foo',
+    'resource(a) plus true',
+])
+def test_actual_native_lake_checks_linear_logic_contract(formula):
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,_=emit.emit_projection({'projection_id':'lin','logic_family':'linear_logic','payload':{'formula':formula}})
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],90)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution
+
+
+def test_process_calculus_lowers_composition_tree():
+    source,observation=emit.emit_projection({'projection_id':'pc','logic_family':'process_calculus',
+        'payload':{'formula':'new(c). par(!c(Msg). end, ?d. tau. end)'}})
+    assert 'i.member (i.constant "progress") (i.constant "Fair")' in source
+    assert 'i.member (i.constant "n_0") (i.constant "New")' in source
+    assert 'i.frame (i.constant "n_0") "channel" (i.constant "c")' in source
+    assert 'i.frame (i.constant "n_1") "branch-0" (i.constant "n_2")' in source
+    assert 'i.frame (i.constant "n_2") "message" (i.constant "Msg")' in source
+    assert observation['validator']=='process_parse_print_parse_tree_identity_replay'
+    assert observation['operators']==['new','par','send','end','receive','internal','end']
+    assert observation['progress_model']=='fair'
+    dual,dual_observation=emit.emit_projection({'projection_id':'pc','logic_family':'process_calculus',
+        'payload':{'formula':'dual(?Ping. end)'}})
+    assert 'i.member (i.constant "n_0") (i.constant "Dual")' in dual
+    assert dual_observation['operators']==['dual','receive','end']
+    terminated,_=emit.emit_projection({'projection_id':'pc','logic_family':'process_calculus',
+        'payload':{'formula':'nil'}})
+    assert 'i.member (i.constant "n_0") (i.constant "Nil")' in terminated
+
+
+@pytest.mark.parametrize('formula',[
+    'progress(fair)',
+    'foo',
+    'resource(a) * resource(b)',
+    'refines(a, b, forward)',
+])
+def test_process_calculus_refuses_foreign_constructs(formula):
+    with pytest.raises(ValueError):
+        emit.process_document({'formula':formula})
+
+
+def test_process_calculus_refuses_non_process_profile():
+    with pytest.raises(ValueError,match='process_default_profile_required'):
+        emit.process_document({'formula':'nil','profile_id':'linear_default'})
+
+
+@pytest.mark.parametrize('formula',[
+    'new(c). par(!c(Msg). end, ?d. tau. end)',
+    'dual(?Ping. end)',
+    'nil',
+])
+def test_actual_native_lake_checks_process_calculus_contract(formula):
+    candidates=sorted((Path.home()/'.elan'/'toolchains').glob('*/bin/lake'))
+    if not candidates: pytest.skip('No installed native Lake available; no download attempted')
+    source,_=emit.emit_projection({'projection_id':'pc','logic_family':'process_calculus','payload':{'formula':formula}})
+    lean='namespace LegalIR\n'+emit.PRELUDE+'\n'+source+'\nend LegalIR\n'
+    execution=gate._execute(lean,'LegalIR',candidates[-1],90)
+    assert execution['backend_executed'] is True
+    assert execution['status']=='passed',execution

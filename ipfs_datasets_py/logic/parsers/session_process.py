@@ -1861,7 +1861,9 @@ class SessionProcessPrinter:
             return f"({text})" if parent_prec > _Prec.PLUS else text
         if kind == "ofcourse":
             inner = self._print_node(children[0], _Prec.UNARY)
-            return f"!{inner}"
+            # Keyword form: '!' lexes as session-send at formula start and is
+            # refused under the linear profile, so it never round-trips.
+            return f"ofcourse {inner}"
         if kind == "session_action":
             polarity = str(payload.get("polarity") or "")
             label = str(payload.get("label") or "")

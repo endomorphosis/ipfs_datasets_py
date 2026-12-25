@@ -388,6 +388,86 @@ def canonical_norms(payload):
             'Actor is the first predicate argument; a nonempty object is the second. Empty object denotes absence.',
             'All conditions, exceptions and temporal qualifiers require a different lowering and are rejected.']}
 
+_DL_ATOMIC_CONCEPT = 'description_logic.concept.atomic/v1'
+_DL_AXIOM_SCHEMAS = {
+    'description_logic.axiom.class_assertion/v1': 'class_assertion',
+    'description_logic.axiom.object_property_assertion/v1': 'object_property_assertion',
+    'description_logic.axiom.subclass_of/v1': 'subclass_of',
+}
+
+
+def _dl_text(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_description_logic_identifier_required:' + label)
+    return string(value)
+
+
+def description_logic_document(payload):
+    """Lower ground ALC assertions plus atomic inclusions to interpreted Lean.
+
+    Class/role assertions become membership/frame declarations; atomic
+    subclass inclusions become universally quantified membership
+    implications stated as interpretation parameters, never theorems.
+    Constructors, cardinality, equivalence, disjointness, imports and any
+    non-open-world assumption are refused, never approximated.
+    """
+    from ...parsers import description_logic as dl
+    require(type(payload) is dict, 'description_logic_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_description_logic_formula_required')
+    require(payload.get('profile_id', 'dl_alc') == 'dl_alc', 'alc_ground_profile_required')
+    profile = dl.profile_alc()
+    parsed = dl.parse_description_logic(formula, profile)
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_description_logic_parse_failed')
+    printed = dl.print_description_logic(parsed.root)
+    replay = dl.parse_description_logic(printed, profile)
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'description_logic_reparse_failed')
+    require(dl.print_description_logic(replay.root) == printed,
+            'description_logic_print_not_stable')
+    require(dl.extract_dl_identities(parsed.root) == dl.extract_dl_identities(replay.root),
+            'description_logic_reparse_changed_identities')
+    root_ext = parsed.root.to_dict().get('extension', {})
+    if root_ext.get('payload_schema') in _DL_AXIOM_SCHEMAS:
+        children = [parsed.root.to_dict()]
+    else:
+        children = root_ext.get('children', [])
+    require(type(children) is list and 0 < len(children) <= 64,
+            'bounded_nonempty_description_logic_axioms_required')
+    lines, operators = [], []
+    for index, child in enumerate(children):
+        ext = child.get('extension', {}) if isinstance(child, dict) else {}
+        schema = ext.get('payload_schema')
+        require(schema in _DL_AXIOM_SCHEMAS, 'unsupported_description_logic_axiom:' + str(schema))
+        body = ext.get('payload', {})
+        require(type(body) is dict and body.get('world_assumption') == 'open_world',
+                'open_world_assumption_required')
+        kind = _DL_AXIOM_SCHEMAS[schema]
+        operators.append(kind)
+        if kind == 'class_assertion':
+            lines.append(f'def dl_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.member (i.constant {_dl_text(body.get("individual_id"), "individual")}) '
+                         f'(i.constant {_dl_text(body.get("concept_id"), "concept")})')
+        elif kind == 'object_property_assertion':
+            lines.append(f'def dl_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant {_dl_text(body.get("subject_id"), "subject")}) '
+                         f'{_dl_text(body.get("role_id"), "role")} '
+                         f'(i.constant {_dl_text(body.get("object_id"), "object")})')
+        else:
+            subs = [c.get('extension', {}).get('payload_schema') for c in ext.get('children', [])]
+            require(subs and all(s == _DL_ATOMIC_CONCEPT for s in subs),
+                    'atomic_subclass_concepts_required')
+            lines.append(f'def dl_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'∀ v0 : Entity, i.member v0 (i.constant {_dl_text(body.get("subclass_id"), "subclass")}) → '
+                         f'i.member v0 (i.constant {_dl_text(body.get("superclass_id"), "superclass")})')
+    return '\n'.join(lines), {'validator': 'description_logic_parse_print_parse_identity_replay',
+        'operators': operators,
+        'assumptions': ['Class membership and role frames are supplied interpretation parameters under an explicit open-world assumption.',
+            'Atomic inclusions are stated implications, not proved theorems; no DL reasoning is performed.']}
+
+
 def emit_projection(row):
     """Return actual Lean definitions or an explicit unsupported exception."""
     payload=row['payload'];family=row['logic_family'];pid=row['projection_id']
@@ -429,7 +509,997 @@ def emit_projection(row):
             definitions.append(f'def frame_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := i.frame (i.constant '+string(triple['subject'])+') '+string(triple['predicate'])+' (i.constant '+string(triple['object'])+')')
         return '\n'.join(definitions),{'validator':'exact_native_frame_record_source_replay','operators':['frame_relation'],
             'assumptions':['Frame triples are interpreted relations; declaration records do not establish the source proposition.']}
+    if family=='description_logic' and isinstance(payload,dict):
+        return description_logic_document(payload)
+    if family=='argumentation' and isinstance(payload,dict):
+        return argumentation_document(payload)
+    # Wave-2 unifies nonmonotonic_logic and defeasible_logic on profile
+    # nonmonotonic_defeasible with the same parser and notation (LFP2-038);
+    # both family ids share this lowering.
+    if family in ('defeasible_logic', 'nonmonotonic_logic') and isinstance(payload,dict):
+        return defeasible_document(payload)
+    if family=='bdi' and isinstance(payload,dict):
+        return bdi_document(payload)
+    if family=='agency' and isinstance(payload,dict):
+        return agency_document(payload)
+    if family=='intention_agency' and isinstance(payload,dict):
+        return intention_agency_document(payload)
+    if family=='epistemic_temporal' and isinstance(payload,dict):
+        return epistemic_temporal_document(payload)
+    if family=='session_process' and isinstance(payload,dict):
+        return session_process_document(payload)
+    if family=='refinement' and isinstance(payload,dict):
+        return refinement_document(payload)
+    if family=='finite_field_constraint' and isinstance(payload,dict):
+        return finite_field_document(payload)
+    if family=='mu_calculus' and isinstance(payload,dict):
+        return mu_calculus_document(payload)
+    if family=='linear_logic' and isinstance(payload,dict):
+        return linear_document(payload)
+    if family=='process_calculus' and isinstance(payload,dict):
+        return process_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
+
+
+def _af_text(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_argumentation_identifier_required:' + label)
+    return string(value)
+
+
+def argumentation_document(payload):
+    """Lower a ground Dung framework to interpreted Lean declarations.
+
+    Declared arguments become membership declarations and attacks become
+    frame declarations. Supports, priorities, rules, queries and any
+    extension or status claim are refused, and no extension semantics is
+    computed: the output states the framework, never its evaluation.
+    """
+    from ...parsers import argumentation as af
+    require(type(payload) is dict, 'argumentation_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_argumentation_formula_required')
+    require(payload.get('profile_id', 'argumentation_grounded') == 'argumentation_grounded',
+            'grounded_framework_profile_required')
+    parsed = af.parse_argumentation(formula, af.profile_grounded())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics and parsed.framework is not None,
+            'strict_argumentation_parse_failed')
+    printed = af.print_argumentation(parsed.root)
+    replay = af.parse_argumentation(printed, af.profile_grounded())
+    require(replay.ok and replay.root is not None and not replay.diagnostics and replay.framework is not None,
+            'argumentation_reparse_failed')
+    require(af.print_argumentation(replay.root) == printed, 'argumentation_print_not_stable')
+    framework = parsed.framework
+    require(framework == replay.framework, 'argumentation_reparse_changed_framework')
+    require(framework.arguments, 'nonempty_argumentation_framework_required')
+    require(not framework.supports and not framework.priorities and not framework.rules and not framework.queries,
+            'ground_framework_without_support_priority_rule_query_required')
+    require(len(framework.arguments) <= 64 and len(framework.attacks) <= 256,
+            'bounded_argumentation_framework_required')
+    lines = []
+    for index, argument in enumerate(framework.arguments):
+        lines.append(f'def af_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.member (i.constant {_af_text(argument, "argument")}) (i.constant "Argument")')
+    for offset, (source, target) in enumerate(framework.attacks):
+        require(source in framework.arguments and target in framework.arguments,
+                'attack_endpoints_must_be_declared_arguments')
+        lines.append(f'def af_attack_{offset} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.frame (i.constant {_af_text(source, "source")}) "attacks" '
+                     f'(i.constant {_af_text(target, "target")})')
+    return '\n'.join(lines), {'validator': 'argumentation_parse_print_parse_framework_identity_replay',
+        'operators': ['argument'] * len(framework.arguments) + ['attack'] * len(framework.attacks),
+        'assumptions': ['Framework facts are supplied interpretation parameters under the grounded profile.',
+            'No extension is computed or claimed; evaluation stays outside this lowering.']}
+
+
+def _df_atom(literal, label):
+    require(type(literal) is str and literal.strip() and len(literal.encode()) <= 4096,
+            'bounded_defeasible_literal_required:' + label)
+    return f'(i.atom {string(literal)} [] t)'
+
+
+def defeasible_document(payload):
+    """Lower propositional strict/defeasible rules to stated implications.
+
+    Strict rules become material implications over interpretation atoms;
+    defeasible rules add an explicit exception proposition supplied by the
+    interpretation, so firing-unless-defeated is stated structurally. No
+    conflict is resolved, no priority is applied, and no conclusion is
+    derived: supports, priorities, attacks, queries and status claims are
+    refused rather than evaluated.
+    """
+    from ...parsers import argumentation as af
+    require(type(payload) is dict, 'defeasible_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_defeasible_formula_required')
+    require(payload.get('profile_id', 'nonmonotonic_defeasible') == 'nonmonotonic_defeasible',
+            'defeasible_profile_required')
+    parsed = af.parse_argumentation(formula, af.profile_defeasible())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics and parsed.framework is not None,
+            'strict_defeasible_parse_failed')
+    printed = af.print_argumentation(parsed.root)
+    replay = af.parse_argumentation(printed, af.profile_defeasible())
+    require(replay.ok and replay.root is not None and not replay.diagnostics and replay.framework is not None,
+            'defeasible_reparse_failed')
+    require(af.print_argumentation(replay.root) == printed, 'defeasible_print_not_stable')
+    framework = parsed.framework
+    require(framework == replay.framework, 'defeasible_reparse_changed_framework')
+    require(framework.rules, 'nonempty_defeasible_rule_set_required')
+    require(not framework.supports and not framework.priorities and not framework.attacks and not framework.queries,
+            'rules_without_support_priority_attack_query_required')
+    require(len(framework.rules) <= 32, 'bounded_defeasible_rule_set_required')
+    lines, operators = [], []
+    for index, rule in enumerate(framework.rules):
+        require(type(rule.body) is tuple and 0 < len(rule.body) <= 8,
+                'bounded_nonempty_rule_body_required')
+        body = ' ∧ '.join(_df_atom(lit, 'body') for lit in rule.body)
+        head = _df_atom(rule.head, 'head')
+        if rule.defeasible:
+            operators.append('defeasible_rule')
+            lines.append(f'def df_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) (t : Nat) (exc_{index} : Prop) : Prop := '
+                         f'{body} → ¬exc_{index} → {head}')
+        else:
+            operators.append('strict_rule')
+            lines.append(f'def df_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) (t : Nat) : Prop := '
+                         f'{body} → {head}')
+    return '\n'.join(lines), {'validator': 'defeasible_parse_print_parse_framework_identity_replay',
+        'operators': operators,
+        'assumptions': ['Strict rules are stated material implications over supplied interpretation atoms.',
+            'Defeasible rules fire unless an interpretation-supplied exception holds; defeat is never computed here.']}
+
+
+_BDI_TAGS = {'believes': 'B', 'desires': 'D', 'intends': 'I'}
+
+
+def _bdi_symbol(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_bdi_symbol_required:' + label)
+    return string(value)
+
+
+def _bdi_conjuncts(root):
+    if root.get('kind') == 'and':
+        return root.get('arguments', []) or []
+    return [root]
+
+
+def _bdi_ground_form(node):
+    ext = node.get('extension', {}) if isinstance(node, dict) else {}
+    if ext.get('payload_schema') != 'agency.operator/v1':
+        raise UnsupportedNativeLean('bdi_operator_node_required')
+    body = ext.get('payload', {})
+    require(type(body) is dict and body.get('family') == 'bdi', 'bdi_family_required')
+    require(body.get('attitude') in _BDI_TAGS, 'bdi_ground_attitude_required')
+    children = ext.get('children', []) or []
+    require(len(children) == 1 and isinstance(children[0], dict) and children[0].get('kind') == 'predicate',
+            'bdi_atomic_propositional_content_required')
+    pred = children[0]
+    args = pred.get('arguments', []) or []
+    require(all(isinstance(a, dict) and a.get('kind') == 'constant' for a in args),
+            'bdi_ground_constant_arguments_required')
+    return body['attitude'], body['agent'], pred.get('symbol'), tuple(a.get('symbol') for a in args)
+
+
+def bdi_document(payload):
+    """Lower ground BDI attitudes over atomic propositions to cognitive declarations.
+
+    Each belief, desire or intention becomes a cognitive interpretation
+    application over a ground atom. Nested attitudes, compound contents,
+    goal atoms, time indexes and non-BDI operators are refused: the KD45
+    frame is recorded as an assumption, never axiomatized or proved.
+    """
+    from ...parsers import agency as bdi
+    require(type(payload) is dict, 'bdi_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_bdi_formula_required')
+    require(payload.get('profile_id', 'bdi_default') == 'bdi_default', 'bdi_default_profile_required')
+    parsed = bdi.parse_agency(formula, bdi.profile_bdi())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_bdi_parse_failed')
+    printed = bdi.print_agency(parsed.root)
+    replay = bdi.parse_agency(printed, bdi.profile_bdi())
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'bdi_reparse_failed')
+    require(bdi.print_agency(replay.root) == printed, 'bdi_print_not_stable')
+    first = parsed.root.to_dict()
+    second = replay.root.to_dict()
+    conjuncts = _bdi_conjuncts(first)
+    require(conjuncts and len(conjuncts) <= 32, 'bounded_nonempty_bdi_conjunction_required')
+    require([_bdi_ground_form(c) for c in conjuncts] == [_bdi_ground_form(c) for c in _bdi_conjuncts(second)],
+            'bdi_reparse_changed_attitudes')
+    lines, operators = [], []
+    for index, form in enumerate([_bdi_ground_form(c) for c in conjuncts]):
+        attitude, agent, pred, args = form
+        require(type(agent) is str and agent.strip(), 'bdi_agent_index_required')
+        atoms = ', '.join(f'(i.constant {_bdi_symbol(a, "argument")})' for a in args)
+        content = f'(fun u => i.atom {_bdi_symbol(pred, "proposition")} [{atoms}] u)'
+        lines.append(f'def bdi_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) (t : Nat) : Prop := '
+                     f'i.cognitive "{_BDI_TAGS[attitude]}" (i.agent {_bdi_symbol(agent, "agent")}) {content} t')
+        operators.append(attitude)
+    return '\n'.join(lines), {'validator': 'bdi_parse_print_parse_attitude_identity_replay',
+        'operators': operators,
+        'assumptions': ['BDI attitudes are cognitive interpretation parameters over ground atoms.',
+            'The KD45 frame is recorded, never axiomatized; no modal reasoning is performed.']}
+
+
+def _agency_ground_form(node, *, family, attitudes):
+    ext = node.get('extension', {}) if isinstance(node, dict) else {}
+    if ext.get('payload_schema') != 'agency.operator/v1':
+        raise UnsupportedNativeLean(f'{family}_operator_node_required')
+    body = ext.get('payload', {})
+    require(type(body) is dict and body.get('family') == family, f'{family}_family_required')
+    require(body.get('attitude') in attitudes, f'{family}_ground_attitude_required')
+    require(not body.get('time_indexed'), f'{family}_time_index_refused')
+    children = ext.get('children', []) or []
+    require(len(children) == 1 and isinstance(children[0], dict) and children[0].get('kind') == 'predicate',
+            f'{family}_atomic_propositional_content_required')
+    pred = children[0]
+    args = pred.get('arguments', []) or []
+    require(all(isinstance(a, dict) and a.get('kind') == 'constant' for a in args),
+            f'{family}_ground_constant_arguments_required')
+    return body['attitude'], body['agent'], pred.get('symbol'), tuple(a.get('symbol') for a in args)
+
+
+def _agency_lowering(payload, *, family, profile_id, profile_fn, attitudes, tags, prefix, validator, frame_note):
+    from ...parsers import agency as mod
+    require(type(payload) is dict, f'{family}_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            f'bounded_{family}_formula_required')
+    require(payload.get('profile_id', profile_id) == profile_id, f'{family}_profile_required')
+    parsed = mod.parse_agency(formula, profile_fn())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            f'strict_{family}_parse_failed')
+    printed = mod.print_agency(parsed.root)
+    replay = mod.parse_agency(printed, profile_fn())
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            f'{family}_reparse_failed')
+    require(mod.print_agency(replay.root) == printed, f'{family}_print_not_stable')
+    first = _bdi_conjuncts(parsed.root.to_dict())
+    require(first and len(first) <= 32, f'bounded_nonempty_{family}_conjunction_required')
+    require([_agency_ground_form(c, family=family, attitudes=attitudes) for c in first]
+            == [_agency_ground_form(c, family=family, attitudes=attitudes) for c in _bdi_conjuncts(replay.root.to_dict())],
+            f'{family}_reparse_changed_attitudes')
+    lines, operators = [], []
+    for index, (attitude, agent, pred, args) in enumerate([_agency_ground_form(c, family=family, attitudes=attitudes) for c in first]):
+        require(type(agent) is str and agent.strip(), f'{family}_agent_index_required')
+        atoms = ', '.join(f'(i.constant {_bdi_symbol(a, "argument")})' for a in args)
+        content = f'(fun u => i.atom {_bdi_symbol(pred, "proposition")} [{atoms}] u)'
+        lines.append(f'def {prefix}_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) (t : Nat) : Prop := '
+                     f'i.cognitive "{tags[attitude]}" (i.agent {_bdi_symbol(agent, "agent")}) {content} t')
+        operators.append(attitude)
+    return '\n'.join(lines), {'validator': validator,
+        'operators': operators,
+        'assumptions': [f'{family} attitudes are cognitive interpretation parameters over ground atoms.',
+            frame_note]}
+
+
+def agency_document(payload):
+    """Lower ground agency actions to cognitive declarations.
+
+    Each indexed action becomes a cognitive interpretation application
+    over a ground atom. Time-indexed forms, goal/action/agent atoms and
+    non-agency operators are refused: the D frame is recorded as an
+    assumption, never axiomatized or proved.
+    """
+    from ...parsers import agency as mod
+    return _agency_lowering(payload, family='agency', profile_id='agency_default',
+        profile_fn=mod.profile_agency, attitudes=('does',), tags={'does': 'A'},
+        prefix='ag', validator='agency_parse_print_parse_attitude_identity_replay',
+        frame_note='The D frame is recorded, never axiomatized; no modal reasoning is performed.')
+
+
+def intention_agency_document(payload):
+    """Lower ground intentions to cognitive declarations.
+
+    Each indexed intention becomes a cognitive interpretation application
+    over a ground atom. Goal atoms and non-intention operators are
+    refused: the D frame with positive introspection is recorded as an
+    assumption, never axiomatized or proved.
+    """
+    from ...parsers import agency as mod
+    return _agency_lowering(payload, family='intention_agency', profile_id='intention_agency_default',
+        profile_fn=mod.profile_intention, attitudes=('intends',), tags={'intends': 'I'},
+        prefix='inag', validator='intention_agency_parse_print_parse_attitude_identity_replay',
+        frame_note='The D frame with positive introspection is recorded, never axiomatized; no modal reasoning is performed.')
+
+
+_ET_TAGS = {'knows': 'K', 'believes': 'B'}
+
+
+def _et_time_param(tag):
+    require(type(tag) is str and tag.strip() and len(tag.encode()) <= 256
+            and all(c.isalnum() or c == '_' for c in tag),
+            'bounded_alphanumeric_time_tag_required')
+    return 't_' + tag
+
+
+def _et_ground_form(node):
+    ext = node.get('extension', {}) if isinstance(node, dict) else {}
+    if ext.get('payload_schema') != 'agency.operator/v1':
+        raise UnsupportedNativeLean('epistemic_temporal_operator_node_required')
+    body = ext.get('payload', {})
+    require(type(body) is dict and body.get('family') == 'epistemic_temporal', 'epistemic_temporal_family_required')
+    require(body.get('attitude') in _ET_TAGS, 'epistemic_temporal_ground_attitude_required')
+    require(body.get('time_indexed') and body.get('time'), 'epistemic_temporal_time_index_required')
+    children = ext.get('children', []) or []
+    require(len(children) == 1 and isinstance(children[0], dict) and children[0].get('kind') == 'predicate',
+            'epistemic_temporal_atomic_propositional_content_required')
+    pred = children[0]
+    args = pred.get('arguments', []) or []
+    require(all(isinstance(a, dict) and a.get('kind') == 'constant' for a in args),
+            'epistemic_temporal_ground_constant_arguments_required')
+    return body['attitude'], body['agent'], body['time'], pred.get('symbol'), tuple(a.get('symbol') for a in args)
+
+
+def epistemic_temporal_document(payload):
+    """Lower time-indexed knowledge/belief over ground atoms to cognitive declarations.
+
+    Each attitude becomes a cognitive interpretation application at a Nat
+    time supplied by the interpretation for the source time tag; tags are
+    never decoded into numbers here. Untimed forms, desires, intentions,
+    goal atoms and non-epistemic operators are refused: the S5 frame with
+    full introspection is recorded as an assumption, never axiomatized.
+    """
+    from ...parsers import agency as mod
+    require(type(payload) is dict, 'epistemic_temporal_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_epistemic_temporal_formula_required')
+    require(payload.get('profile_id', 'epistemic_temporal_default') == 'epistemic_temporal_default',
+            'epistemic_temporal_profile_required')
+    parsed = mod.parse_agency(formula, mod.profile_epistemic_temporal())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_epistemic_temporal_parse_failed')
+    printed = mod.print_agency(parsed.root)
+    replay = mod.parse_agency(printed, mod.profile_epistemic_temporal())
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'epistemic_temporal_reparse_failed')
+    require(mod.print_agency(replay.root) == printed, 'epistemic_temporal_print_not_stable')
+    conjuncts = _bdi_conjuncts(parsed.root.to_dict())
+    require(conjuncts and len(conjuncts) <= 32, 'bounded_nonempty_epistemic_temporal_conjunction_required')
+    require([_et_ground_form(c) for c in conjuncts] == [_et_ground_form(c) for c in _bdi_conjuncts(replay.root.to_dict())],
+            'epistemic_temporal_reparse_changed_attitudes')
+    lines, operators = [], []
+    for index, (attitude, agent, time_tag, pred, args) in enumerate([_et_ground_form(c) for c in conjuncts]):
+        require(type(agent) is str and agent.strip(), 'epistemic_temporal_agent_index_required')
+        atoms = ', '.join(f'(i.constant {_bdi_symbol(a, "argument")})' for a in args)
+        content = f'(fun u => i.atom {_bdi_symbol(pred, "proposition")} [{atoms}] u)'
+        lines.append(f'def et_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) ({_et_time_param(time_tag)} : Nat) : Prop := '
+                     f'i.cognitive "{_ET_TAGS[attitude]}" (i.agent {_bdi_symbol(agent, "agent")}) {content} {_et_time_param(time_tag)}')
+        operators.append(attitude)
+    return '\n'.join(lines), {'validator': 'epistemic_temporal_parse_print_parse_attitude_identity_replay',
+        'operators': operators,
+        'assumptions': ['Epistemic attitudes are cognitive interpretation parameters over ground atoms at interpretation-supplied times.',
+            'Time tags denote Nats supplied by the interpretation; tags are never decoded here.',
+            'The S5 frame with full introspection is recorded, never axiomatized; no modal reasoning is performed.']}
+
+
+_SP_ACTION = 'session_process.session_action/v1'
+_SP_END = 'session_process.session_end/v1'
+
+
+def _sp_text(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_session_symbol_required:' + label)
+    return string(value)
+
+
+def _sp_trace(root):
+    steps = []
+    node = root if isinstance(root, dict) else {}
+    while True:
+        ext = node.get('extension', {})
+        schema = ext.get('payload_schema')
+        if schema == _SP_END:
+            require(not (ext.get('children', []) or []), 'session_end_takes_no_continuation')
+            steps.append(('end', '', ''))
+            return steps
+        require(schema == _SP_ACTION, 'session_action_chain_required:' + str(schema))
+        body = ext.get('payload', {})
+        require(body.get('polarity') in ('send', 'receive'), 'session_send_receive_only')
+        children = ext.get('children', []) or []
+        require(len(children) == 1, 'session_linear_continuation_required')
+        steps.append((body['polarity'], body.get('label'), body.get('payload_sort')))
+        node = children[0]
+        require(len(steps) <= 64, 'bounded_session_trace_required')
+
+
+def session_process_document(payload):
+    """Lower a linear send/receive/end session trace to step declarations.
+
+    Each step becomes membership plus label, message and successor frame
+    declarations recording the trace. Duals, silent actions, branching,
+    process composition, refinement and linearity reasoning are refused:
+    the output records the stated trace, never its execution or dual.
+    """
+    from ...parsers import session_process as sp
+    require(type(payload) is dict, 'session_process_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_session_process_formula_required')
+    require(payload.get('profile_id', 'session_default') == 'session_default', 'session_default_profile_required')
+    parsed = sp.parse_session_process(formula, sp.profile_session())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_session_process_parse_failed')
+    printed = sp.print_session_process(parsed.root)
+    replay = sp.parse_session_process(printed, sp.profile_session())
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'session_process_reparse_failed')
+    require(sp.print_session_process(replay.root) == printed, 'session_process_print_not_stable')
+    steps = _sp_trace(parsed.root.to_dict())
+    require(steps == _sp_trace(replay.root.to_dict()), 'session_process_reparse_changed_trace')
+    require(any(kind != 'end' for kind, _, _ in steps), 'nonempty_session_trace_required')
+    lines, operators = [], []
+    for index, (kind, label, sort) in enumerate(steps):
+        step = f'step_{index}'
+        tag = {'send': 'Send', 'receive': 'Receive', 'end': 'End'}[kind]
+        lines.append(f'def sp_{index}_sort {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.member (i.constant "{step}") (i.constant "{tag}")')
+        operators.append(kind)
+        if kind == 'end':
+            continue
+        lines.append(f'def sp_{index}_label {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.frame (i.constant "{step}") "label" (i.constant {_sp_text(label, "label")})')
+        lines.append(f'def sp_{index}_message {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.frame (i.constant "{step}") "message" (i.constant {_sp_text(sort, "sort")})')
+        lines.append(f'def sp_{index}_next {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.frame (i.constant "{step}") "next" (i.constant "step_{index + 1}")')
+    return '\n'.join(lines), {'validator': 'session_process_parse_print_parse_trace_identity_replay',
+        'operators': operators,
+        'assumptions': ['Session steps are recorded trace facts over supplied entity denotations.',
+            'No duality, execution, linearity or refinement claim is made here.']}
+
+
+_REFINEMENT_KINDS = {'refines', 'simulates'}
+_REFINEMENT_DIRECTIONS = {'forward', 'backward'}
+
+
+def _ref_text(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_refinement_symbol_required:' + label)
+    return string(value)
+
+
+def refinement_document(payload):
+    """Lower a single refinement/simulation claim to a relation declaration.
+
+    The abstract/concrete pair and its explicit direction become one
+    frame declaration. Nested terms, missing directions and anything
+    beyond a single ground claim are refused: the output records the
+    stated claim, never its proof or any simulation argument.
+    """
+    from ...parsers import session_process as sp
+    require(type(payload) is dict, 'refinement_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_refinement_formula_required')
+    require(payload.get('profile_id', 'relational_refinement_default') == 'relational_refinement_default',
+            'relational_refinement_profile_required')
+    parsed = sp.parse_session_process(formula, sp.profile_relational_refinement())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_refinement_parse_failed')
+    printed = sp.print_session_process(parsed.root)
+    replay = sp.parse_session_process(printed, sp.profile_relational_refinement())
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'refinement_reparse_failed')
+    require(sp.print_session_process(replay.root) == printed, 'refinement_print_not_stable')
+    first = parsed.root.to_dict().get('extension', {})
+    second = replay.root.to_dict().get('extension', {})
+    require(first.get('payload') == second.get('payload'), 'refinement_reparse_changed_claim')
+    require(not (first.get('children', []) or []), 'ground_refinement_claim_required')
+    body = first.get('payload', {})
+    require(body.get('kind') in _REFINEMENT_KINDS, 'refines_or_simulates_claim_required')
+    require(body.get('direction') in _REFINEMENT_DIRECTIONS, 'explicit_refinement_direction_required')
+    relation = f'{body["kind"]}-{body["direction"]}'
+    source = (f'def ref_0 {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+              f'i.frame (i.constant {_ref_text(body.get("concrete"), "concrete")}) "{relation}" '
+              f'(i.constant {_ref_text(body.get("abstract"), "abstract")})')
+    return source, {'validator': 'refinement_parse_print_parse_claim_identity_replay',
+        'operators': [body['kind']],
+        'assumptions': ['The refinement claim is a recorded relation over supplied entity denotations.',
+            'No simulation proof or direction argument is made here.']}
+
+
+_FF_R1CS = 'finite_field.r1cs/v1'
+_FF_WIRE = 'finite_field.wire/v1'
+_FF_LITERAL = 'finite_field.literal/v1'
+
+
+def _ff_wire_name(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 256
+            and all(c.isalnum() or c == '_' for c in value) and value[0].isalpha(),
+            'bounded_lean_compatible_wire_name_required:' + label)
+    return value
+
+
+def finite_field_document(payload):
+    """Lower one ground R1CS constraint to a Nat equation.
+
+    All-wire constraints become stated equations over Nat parameters;
+    all-literal constraints become kernel-checked `by decide` examples,
+    so a false ground equation fails the build instead of passing
+    silently. Mixed, non-R1CS and multi-constraint inputs are refused.
+    """
+    from ...parsers import finite_field as ff
+    require(type(payload) is dict, 'finite_field_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_finite_field_formula_required')
+    require(payload.get('profile_id', 'finite_field_bn254') == 'finite_field_bn254',
+            'finite_field_bn254_profile_required')
+    parsed = ff.parse_finite_field(formula, ff.profile_finite_field())
+    require(parsed.status == ff.ParseStatus.OK and parsed.root is not None and not parsed.diagnostics,
+            'strict_finite_field_parse_failed')
+    printed = ff.print_finite_field(parsed.root)
+    replay = ff.parse_finite_field(printed, ff.profile_finite_field())
+    require(replay.status == ff.ParseStatus.OK and replay.root is not None and not replay.diagnostics,
+            'finite_field_reparse_failed')
+    require(ff.print_finite_field(replay.root) == printed, 'finite_field_print_not_stable')
+    first = parsed.root.to_dict().get('extension', {})
+    second = replay.root.to_dict().get('extension', {})
+    require(first.get('payload_schema') == _FF_R1CS, 'single_r1cs_constraint_required')
+    require(first.get('payload') == second.get('payload'), 'finite_field_reparse_changed_constraint')
+    modulus = first.get('payload', {}).get('modulus')
+    require(type(modulus) is str and modulus.isdigit(), 'explicit_numeric_modulus_required')
+    children = first.get('children', []) or []
+    require(len(children) == 3, 'r1cs_arity_required')
+    kinds = [c.get('extension', {}).get('payload_schema') for c in children]
+    require(all(k == _FF_WIRE for k in kinds) or all(k == _FF_LITERAL for k in kinds),
+            'uniform_wire_or_literal_constraint_required')
+    if all(k == _FF_LITERAL for k in kinds):
+        values = []
+        for child in children:
+            literal = child.get('extension', {}).get('payload', {}).get('literal')
+            require(type(literal) is int and literal >= 0, 'nonnegative_integer_literal_required')
+            values.append(literal)
+        a, b, c = values
+        source = (f'def _ff_mod : Nat := {modulus}\n'
+                  f'example : (({a} * {b}) % _ff_mod) = {c} := by decide')
+        return source, {'validator': 'finite_field_parse_print_parse_identity_replay_decide_checked',
+            'operators': ['r1cs_literal'],
+            'assumptions': ['Ground literals are kernel-checked by decide; a false equation fails the build.']}
+    names = [_ff_wire_name(c.get('extension', {}).get('payload', {}).get('name'), 'wire') for c in children]
+    require(len(set(names)) == 3, 'distinct_wire_names_required')
+    a, b, c = names
+    source = (f'def _ff_mod : Nat := {modulus}\n'
+              f'def ff_0 ({a} {b} {c} : Nat) : Prop := (({a} * {b}) % _ff_mod) = {c}')
+    return source, {'validator': 'finite_field_parse_print_parse_identity_replay',
+        'operators': ['r1cs_wires'],
+        'assumptions': ['Wire values are Nat parameters; the equation is stated, never solved here.']}
+
+
+_FP_BINDER = 'fixed_point.binder/v1'
+_FP_MODAL = 'fixed_point.modal/v1'
+_FP_VAR = 'fixed_point.variable/v1'
+_FP_RESERVED = frozenset({'i', 't', 'Entity', 'Agent', 'Nat', 'Prop', 'Type', 'Sort',
+    'fun', 'def', 'example', 'theorem', 'abbrev', 'structure', 'instance', 'where',
+    'forall', 'exists', 'if', 'then', 'else', 'let', 'in', 'match', 'with',
+    'True', 'False', 'true', 'false', 'and', 'or', 'not', 'show', 'from', 'by'})
+
+
+def _fp_ident(value, label):
+    require(type(value) is str and value and len(value.encode()) <= 64
+            and value[0].isalpha() and all(c.isalnum() or c in "_'" for c in value)
+            and value not in _FP_RESERVED,
+            'bounded_lean_binder_name_required:' + label)
+    return value
+
+
+def _fp_symbol(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_mu_calculus_symbol_required:' + label)
+    return string(value)
+
+
+class _MuRenderer:
+    """Render guarded mu-calculus as interpreted equations, never evaluations.
+
+    Each binder introduces one stated fixed-point equation over
+    interpretation-supplied candidate predicates; Boolean structure has
+    defined Lean semantics and modals are interpretation parameters.
+    """
+
+    def __init__(self):
+        self.nodes = 0
+        self.operators = []
+        self.equations = []
+
+    def step(self, depth):
+        self.nodes += 1
+        require(self.nodes <= 4096 and depth <= 64, 'bounded_mu_calculus_AST_required')
+
+    def formula(self, node, scope, depth=0):
+        """Return a `Nat → Prop` expression for a closed guarded subformula."""
+        self.step(depth)
+        require(type(node) is dict, 'mu_calculus_node_required')
+        kind = node.get('kind')
+        if kind == 'predicate':
+            require(not (node.get('arguments') or []), 'nullary_mu_calculus_atom_required')
+            return '(fun t => i.atom ' + _fp_symbol(node.get('symbol'), 'atom') + ' [] t)'
+        if kind == 'true':
+            return '(fun _ => True)'
+        if kind == 'false':
+            return '(fun _ => False)'
+        if kind == 'not':
+            args = node.get('arguments', [])
+            require(len(args) == 1, 'mu_calculus_negation_arity')
+            self.operators.append('not')
+            return '(fun t => ¬ (' + self.formula(args[0], scope, depth + 1) + ' t))'
+        if kind in ('and', 'or', 'implies', 'iff'):
+            symbol = {'and': '∧', 'or': '∨', 'implies': '→', 'iff': '↔'}[kind]
+            args = node.get('arguments', [])
+            require(len(args) >= 2 and (kind in ('and', 'or') or len(args) == 2),
+                    'mu_calculus_connective_arity:' + kind)
+            self.operators.append(kind)
+            parts = ['(' + self.formula(item, scope, depth + 1) + ' t)' for item in args]
+            return '(fun t => ' + (' ' + symbol + ' ').join(parts) + ')'
+        if kind == 'extension':
+            ext = node.get('extension', {})
+            schema = ext.get('payload_schema')
+            body = ext.get('payload', {})
+            require(type(body) is dict and body.get('family') == 'mu_calculus',
+                    'mu_calculus_extension_family_required')
+            if schema == _FP_MODAL:
+                modal = body.get('kind')
+                require(modal in ('diamond', 'box'), 'diamond_box_modal_required')
+                children = ext.get('children', []) or []
+                require(len(children) == 1, 'unary_modal_required')
+                self.operators.append(modal)
+                return ('(i.modal "mu_calculus:' + modal + '" [] none ' +
+                        self.formula(children[0], scope, depth + 1) + ')')
+            if schema == _FP_VAR:
+                var = body.get('variable')
+                require(var in scope, 'bound_fixed_point_variable_required')
+                return scope[var]
+            if schema == _FP_BINDER:
+                binder = body.get('kind')
+                require(binder in ('mu', 'nu'), 'mu_nu_binder_required')
+                var = _fp_ident(body.get('variable'), 'binder')
+                require(var not in scope, 'distinct_fixed_point_binder_required')
+                children = ext.get('children', []) or []
+                require(len(children) == 1, 'unary_binder_body_required')
+                self.operators.append(binder)
+                slot = len(self.equations)
+                self.equations.append(None)
+                rendered = self.formula(children[0], {**scope, var: var}, depth + 1)
+                self.equations[slot] = (binder, var, rendered)
+                return var
+            raise UnsupportedNativeLean('unsupported_mu_calculus_extension:' + str(schema))
+        raise UnsupportedNativeLean('unsupported_mu_calculus_node:' + str(kind))
+
+
+def mu_calculus_document(payload):
+    """Lower guarded mu-calculus to stated fixed-point equations.
+
+    Each binder becomes one equation over interpretation-supplied
+    candidate predicates; nested binders state one equation each and
+    binder-free modal formulas become `Nat → Prop` declarations.
+    Positivity, guardedness, alternation ceilings and the CTL refusal
+    come from the strict guarded profile and are re-asserted here.
+    Least/greatest-ness is recorded in the operator tag, never
+    established: no fixed-point existence or model checking is claimed.
+    """
+    from ...parsers import fixed_point as fp_mod
+    from ...syntax_core.algebra import alpha_equivalent
+    require(type(payload) is dict, 'mu_calculus_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_mu_calculus_formula_required')
+    require(payload.get('profile_id', 'mu_calculus_guarded') == 'mu_calculus_guarded',
+            'mu_calculus_guarded_profile_required')
+    profile = fp_mod.profile_mu_calculus()
+    parsed = fp_mod.parse_fixed_point(formula, profile)
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_mu_calculus_parse_failed')
+    guard = parsed.guard_report
+    require(guard is not None and guard.positive and guard.guarded and not guard.free_variables,
+            'positive_guarded_closed_binders_required')
+    alternation = parsed.alternation_report
+    require(alternation is not None and alternation.alternation_depth <= profile.max_alternation_depth,
+            'alternation_ceiling_required')
+    require(not fp_mod.free_fixed_point_variables(parsed.root), 'closed_mu_calculus_formula_required')
+    printed = fp_mod.print_fixed_point(parsed.root)
+    replay = fp_mod.parse_fixed_point(printed, profile)
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'mu_calculus_reparse_failed')
+    require(fp_mod.print_fixed_point(replay.root) == printed, 'mu_calculus_print_not_stable')
+    require(alpha_equivalent(parsed.root, replay.root), 'mu_calculus_reparse_changed_formula')
+    renderer = _MuRenderer()
+    expression = renderer.formula(parsed.root.to_dict(), {})
+    check = _MuRenderer()
+    require(check.formula(replay.root.to_dict(), {}) == expression
+            and check.equations == renderer.equations
+            and check.operators == renderer.operators,
+            'mu_calculus_reparse_changed_lowering')
+    require(len({var for _, var, _ in renderer.equations}) == len(renderer.equations),
+            'globally_distinct_binder_variables_required')
+    if not renderer.equations:
+        source = ('def fp_modal_0 {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
+                  + expression)
+    else:
+        params = ' '.join(var for _, var, _ in renderer.equations)
+        lines = []
+        for index, (_, var, body) in enumerate(renderer.equations):
+            lines.append(f'def fp_{index} {{Entity Agent : Type}} (i : Interpretation Entity Agent) '
+                         f'({params} : Nat → Prop) : Prop := {var} = {body}')
+        source = '\n'.join(lines)
+    return source, {'validator': 'mu_calculus_parse_print_parse_equation_identity_replay',
+        'operators': renderer.operators,
+        'alternation_depth': alternation.alternation_depth,
+        'assumptions': ['Each mu/nu binder states its fixed-point equation over interpretation-supplied candidate predicates.',
+            'Least/greatest-ness is recorded in the operator tag, never established; no fixed-point existence is claimed.',
+            'Diamond/box are distinct interpretation parameters; no modal axioms or source truth are asserted.',
+            'Boolean structure has defined Lean semantics; atoms are arbitrary interpretation parameters.',
+            'No model checking, fixed-point iteration, or CTL lowering is performed here.']}
+
+
+_LIN_CONNECTIVES = {
+    'session_process.tensor/v1': 'Tensor',
+    'session_process.lolli/v1': 'Lolli',
+    'session_process.with/v1': 'With',
+    'session_process.plus/v1': 'Plus',
+    'session_process.ofcourse/v1': 'Ofcourse',
+}
+_LIN_RESOURCE = 'session_process.resource/v1'
+_LIN_ATOM = 'session_process.atom/v1'
+
+
+def _lin_text(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_linear_symbol_required:' + label)
+    return string(value)
+
+
+def _lin_tree(node, depth=0):
+    """Return the nested (tag, name, children) signature of a linear formula.
+
+    Anything outside strict connectives, resources, bare atoms and the
+    true/false constants is refused, including progress atoms, whose
+    execution-model semantics belong to the process profile.
+    """
+    require(depth <= 64, 'bounded_linear_depth_required')
+    require(type(node) is dict, 'linear_node_required')
+    kind = node.get('kind')
+    if kind in ('true', 'false'):
+        require(not (node.get('arguments') or []), 'linear_constant_takes_no_arguments')
+        return (kind.capitalize(), None, ())
+    if kind == 'extension':
+        ext = node.get('extension', {})
+        schema = ext.get('payload_schema')
+        body = ext.get('payload', {})
+        if schema in _LIN_CONNECTIVES:
+            children = ext.get('children', []) or []
+            require(children, 'nonempty_linear_operands_required')
+            return (_LIN_CONNECTIVES[schema], None,
+                    tuple(_lin_tree(child, depth + 1) for child in children))
+        if schema in (_LIN_RESOURCE, _LIN_ATOM):
+            require(not (ext.get('children', []) or []), 'linear_leaf_takes_no_children')
+            name = body.get('name')
+            _lin_text(name, 'leaf')
+            return ('Resource' if schema == _LIN_RESOURCE else 'Atom', name, ())
+        raise UnsupportedNativeLean('unsupported_linear_node:' + str(schema))
+    raise UnsupportedNativeLean('unsupported_linear_node:' + str(kind))
+
+
+def _lin_emit(tree):
+    """Record the formula tree as sort membership plus edge frame declarations."""
+    lines, operators = [], []
+    count = 0
+
+    def visit(sub):
+        nonlocal count
+        tag, name, kids = sub
+        me = count
+        count += 1
+        require(count <= 1024, 'bounded_linear_tree_required')
+        operators.append(tag.lower())
+        lines.append(f'def lin_{me}_sort {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.member (i.constant "n_{me}") (i.constant "{tag}")')
+        if name is not None:
+            label = 'resource' if tag == 'Resource' else 'atom'
+            lines.append(f'def lin_{me}_name {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "{label}" (i.constant {_lin_text(name, "leaf")})')
+        for position, child in enumerate(kids):
+            target = visit(child)
+            lines.append(f'def lin_{me}_op{position} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "operand-{position}" (i.constant "n_{target}")')
+        return me
+
+    visit(tree)
+    return lines, operators
+
+
+def linear_document(payload):
+    """Lower a strict linear formula to recorded tree declarations.
+
+    Each node becomes a membership declaration and each connective
+    operand an edge frame, so the output records the checked tree,
+    never an entailment. Linearity and duplication checks are the
+    strict parser profile's, already performed; progress atoms and
+    every session, process or refinement construct are refused.
+    """
+    from ...parsers import session_process as sp
+    require(type(payload) is dict, 'linear_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_linear_formula_required')
+    require(payload.get('profile_id', 'linear_default') == 'linear_default', 'linear_default_profile_required')
+    parsed = sp.parse_session_process(formula, sp.profile_linear())
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_linear_parse_failed')
+    printed = sp.print_session_process(parsed.root)
+    replay = sp.parse_session_process(printed, sp.profile_linear())
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'linear_reparse_failed')
+    require(sp.print_session_process(replay.root) == printed, 'linear_print_not_stable')
+    first = _lin_tree(parsed.root.to_dict())
+    require(first == _lin_tree(replay.root.to_dict()), 'linear_reparse_changed_tree')
+    lines, operators = _lin_emit(first)
+    return '\n'.join(lines), {'validator': 'linear_parse_print_parse_tree_identity_replay',
+        'operators': operators,
+        'assumptions': ['Connectives, resources, atoms and constants are recorded tree facts over supplied entity denotations.',
+            'Strict linearity and duplication checks were already performed by the parser profile; no entailment or proof search is claimed.',
+            'Progress atoms are refused: execution-model semantics belong to the process profile.']}
+
+
+_PC_PAR = 'session_process.par/v1'
+_PC_NEW = 'session_process.new/v1'
+_PC_NIL = 'session_process.nil/v1'
+_PC_ACTION = 'session_process.session_action/v1'
+_PC_END = 'session_process.session_end/v1'
+_PC_DUAL = 'session_process.session_dual/v1'
+_PC_POLARITY = {'send': 'Send', 'receive': 'Receive', 'internal': 'Internal'}
+
+
+def _pc_text(value, label):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 4096,
+            'bounded_process_symbol_required:' + label)
+    return string(value)
+
+
+def _pc_tree(node, depth=0):
+    """Return the nested (tag, extra, children) signature of a process term.
+
+    Only composition, restriction, termination, session prefixes and
+    duality are admitted. Surface progress atoms, bare atoms, constants
+    and anything linear or refinement-shaped is refused: this lowering
+    records communication structure, never an execution model.
+    """
+    require(depth <= 64, 'bounded_process_depth_required')
+    require(type(node) is dict, 'process_node_required')
+    if node.get('kind') != 'extension':
+        raise UnsupportedNativeLean('unsupported_process_node:' + str(node.get('kind')))
+    ext = node.get('extension', {})
+    schema = ext.get('payload_schema')
+    body = ext.get('payload', {})
+    children = ext.get('children', []) or []
+    if schema == _PC_PAR:
+        require(len(children) == 2, 'binary_par_required')
+        return ('Par', None, tuple(_pc_tree(child, depth + 1) for child in children))
+    if schema == _PC_NEW:
+        require(len(children) == 1, 'unary_restriction_body_required')
+        name = body.get('name')
+        _pc_text(name, 'channel')
+        return ('New', name, (_pc_tree(children[0], depth + 1),))
+    if schema == _PC_NIL:
+        require(not children, 'nil_takes_no_continuation')
+        return ('Nil', None, ())
+    if schema == _PC_END:
+        require(not children, 'end_takes_no_continuation')
+        return ('End', None, ())
+    if schema == _PC_DUAL:
+        require(len(children) == 1, 'unary_dual_body_required')
+        return ('Dual', None, (_pc_tree(children[0], depth + 1),))
+    if schema == _PC_ACTION:
+        require(len(children) == 1, 'unary_action_continuation_required')
+        tag = _PC_POLARITY.get(body.get('polarity'))
+        require(tag is not None, 'send_receive_internal_action_required')
+        label = body.get('label')
+        sort = body.get('payload_sort') or ''
+        channel = body.get('channel') or ''
+        require(channel in ('', label), 'explicit_channel_binding_unsupported')
+        if tag == 'Internal':
+            return (tag, None, (_pc_tree(children[0], depth + 1),))
+        _pc_text(label, 'label')
+        if sort:
+            _pc_text(sort, 'sort')
+        return (tag, (label, sort), (_pc_tree(children[0], depth + 1),))
+    raise UnsupportedNativeLean('unsupported_process_node:' + str(schema))
+
+
+def _pc_emit(tree, model):
+    """Record the process tree as sort membership plus edge frame declarations."""
+    lines = [f'def pc_progress {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+             f'i.member (i.constant "progress") (i.constant "{model}")']
+    operators = []
+    count = 0
+
+    def visit(sub):
+        nonlocal count
+        tag, extra, kids = sub
+        me = count
+        count += 1
+        require(count <= 1024, 'bounded_process_tree_required')
+        operators.append(tag.lower())
+        lines.append(f'def pc_{me}_sort {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                     f'i.member (i.constant "n_{me}") (i.constant "{tag}")')
+        if tag == 'New':
+            lines.append(f'def pc_{me}_channel {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "channel" (i.constant {_pc_text(extra, "channel")})')
+            target = visit(kids[0])
+            lines.append(f'def pc_{me}_body {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "body" (i.constant "n_{target}")')
+        elif tag == 'Par':
+            for position, child in enumerate(kids):
+                target = visit(child)
+                lines.append(f'def pc_{me}_branch{position} {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                             f'i.frame (i.constant "n_{me}") "branch-{position}" (i.constant "n_{target}")')
+        elif tag == 'Dual':
+            target = visit(kids[0])
+            lines.append(f'def pc_{me}_body {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "body" (i.constant "n_{target}")')
+        elif tag in ('Send', 'Receive'):
+            label, sort = extra
+            lines.append(f'def pc_{me}_label {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "label" (i.constant {_pc_text(label, "label")})')
+            if sort:
+                lines.append(f'def pc_{me}_message {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                             f'i.frame (i.constant "n_{me}") "message" (i.constant {_pc_text(sort, "sort")})')
+            target = visit(kids[0])
+            lines.append(f'def pc_{me}_next {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "next" (i.constant "n_{target}")')
+        elif tag == 'Internal':
+            target = visit(kids[0])
+            lines.append(f'def pc_{me}_next {{Entity Agent : Type}} (i : Interpretation Entity Agent) : Prop := '
+                         f'i.frame (i.constant "n_{me}") "next" (i.constant "n_{target}")')
+        else:
+            require(tag in ('Nil', 'End') and not kids, 'terminal_process_node_required')
+        return me
+
+    visit(tree)
+    return lines, operators
+
+
+def process_document(payload):
+    """Lower a process term to recorded composition declarations.
+
+    Restriction, parallel branches, prefixes and termination become
+    membership and edge frame declarations under an explicitly recorded
+    fair progress model. Scope, duality and progress checks are the
+    strict parser profile's, already performed; surface progress atoms,
+    bare atoms and every linear or refinement construct are refused.
+    No reduction, execution or liveness claim is made here.
+    """
+    from ...parsers import session_process as sp
+    require(type(payload) is dict, 'process_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_process_formula_required')
+    require(payload.get('profile_id', 'process_default') == 'process_default', 'process_default_profile_required')
+    profile = sp.profile_process()
+    model = getattr(profile.progress_model, 'value', profile.progress_model)
+    require(model == 'fair', 'fair_progress_model_required')
+    parsed = sp.parse_session_process(formula, profile)
+    require(parsed.ok and parsed.root is not None and not parsed.diagnostics,
+            'strict_process_parse_failed')
+    printed = sp.print_session_process(parsed.root)
+    replay = sp.parse_session_process(printed, profile)
+    require(replay.ok and replay.root is not None and not replay.diagnostics,
+            'process_reparse_failed')
+    require(sp.print_session_process(replay.root) == printed, 'process_print_not_stable')
+    first = _pc_tree(parsed.root.to_dict())
+    require(first == _pc_tree(replay.root.to_dict()), 'process_reparse_changed_tree')
+    lines, operators = _pc_emit(first, model.capitalize())
+    return '\n'.join(lines), {'validator': 'process_parse_print_parse_tree_identity_replay',
+        'operators': operators,
+        'progress_model': model,
+        'assumptions': ['Restriction, branches, prefixes and termination are recorded tree facts over supplied entity denotations.',
+            'Scope, duality and progress checks belong to the strict parser profile, already performed; no reduction or execution is claimed.',
+            'The fair progress model is recorded, never executed; no liveness or fairness guarantee is established here.']}
 
 
 # Explicit renderer-only profile. These records are not native TDFOL ASTs and
