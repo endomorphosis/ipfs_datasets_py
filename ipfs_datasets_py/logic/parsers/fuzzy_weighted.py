@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from typing import Any, ClassVar, Final, Sequence
 
 from ipfs_datasets_py.logic.syntax_core.ast import (
@@ -266,11 +267,12 @@ def _parse_assignment(cursor: _Cursor, profile_id: str) -> LogicNode:
     if _kind(token) != "number" or not _GRADE_RE.match(token.lexeme):
         raise _Fail(
             f"decimal grade in [0, 1] required, got {token.lexeme!r}")
+    # Compare the source decimal exactly; binary floats round values above one.
     try:
-        value = float(token.lexeme)
-    except ValueError:
+        value = Decimal(token.lexeme)
+    except (InvalidOperation, ValueError):
         raise _Fail(f"grade {token.lexeme!r} is not a decimal literal")
-    if not 0.0 <= value <= 1.0:
+    if not 0 <= value <= 1:
         raise _Fail(f"grade {token.lexeme!r} is outside [0, 1]")
     grade = _mk_op(cursor, "grade", (), profile_id,
                    extra={"grade": token.lexeme})

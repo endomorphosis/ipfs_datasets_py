@@ -7,6 +7,7 @@ Unsupported annotations or opaque surface formulas never become atomic stand-ins
 """
 from __future__ import annotations
 import json
+from decimal import Decimal, InvalidOperation
 
 
 class UnsupportedNativeLean(ValueError): pass
@@ -1854,11 +1855,12 @@ def _verbatim_grade_text(text, tag):
     body = text.strip()
     require(all(ch.isdigit() or ch == '.' for ch in body) and body.count('.') <= 1
             and any(ch.isdigit() for ch in body), tag + '_grade_shape_required')
+    # Validate the exact decimal without rounding or changing the retained text.
     try:
-        value = float(body)
-    except ValueError:
+        value = Decimal(body)
+    except (InvalidOperation, ValueError):
         raise UnsupportedNativeLean(tag + '_grade_not_decimal:' + body)
-    require(0.0 <= value <= 1.0, tag + '_grade_range_required')
+    require(0 <= value <= 1, tag + '_grade_range_required')
     return string(body)
 
 
