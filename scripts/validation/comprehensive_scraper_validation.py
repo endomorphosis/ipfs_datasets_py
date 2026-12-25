@@ -458,6 +458,31 @@ def normalize_records(
                     }
                 )
         return normalized
+    if scraper_name == "us_constitution_scraper":
+        normalized = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            metadata = record.get("metadata") or {}
+            content = record.get("content") or {}
+            normalized.append(
+                {
+                    "title": record.get("title", ""),
+                    "text": content.get("text", ""),
+                    "citation": record.get("citation", ""),
+                    "date": str(metadata.get("issued", "")),
+                    "url": record.get("source_url", ""),
+                    "metadata": {
+                        "unit_id": record.get("unit_id", ""),
+                        "kind": record.get("kind", ""),
+                        "package": record.get("package", ""),
+                        "package_sha256": record.get("package_sha256", ""),
+                        "pdf_pages": record.get("pdf_pages", []),
+                        "omission_count": record.get("omission_count", 0),
+                    },
+                }
+            )
+        return normalized
     if scraper_name in ("federal_register_scraper", "pubmed_scraper"):
         for record in records:
             if isinstance(record, dict) and "text" not in record:
@@ -528,6 +553,9 @@ async def main():
         from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.federal_register_scraper import (
             scrape_federal_register,
         )
+        from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.us_constitution_scraper import (
+            scrape_us_constitution,
+        )
 
         scrapers_to_test.extend(
             [
@@ -542,6 +570,12 @@ async def main():
                     "federal_register_scraper",
                     ScraperDomain.CASELAW,
                     {"agencies": ["EPA"], "max_documents": 3, "output_format": "json"},
+                ),
+                (
+                    scrape_us_constitution,
+                    "us_constitution_scraper",
+                    ScraperDomain.CASELAW,
+                    {"congress": "119", "output_format": "json"},
                 ),
             ]
         )
