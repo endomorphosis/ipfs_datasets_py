@@ -5877,6 +5877,149 @@ def test_calendar_line_join_retains_chapter_captions_and_independent_rules():
     assert [item["subject"] for item in extract_normative_elements(source)] == [["agency"], ["recorder"]]
 
 
+@pytest.mark.parametrize(("phrase", "reference"), [
+    ("by the deadline prescribed in section 12", "section 12"),
+    ("by the deadline prescribed in subsection (b)(2)", "subsection (b)(2)"),
+    ("by the date specified under paragraph (3)", "paragraph (3)"),
+], ids=("section", "nested-subsection", "paragraph"))
+@pytest.mark.parametrize("layout", [
+    "tail", "wrapped-tail", "front", "wrapped-front", "wrapped-citation", "wrapped-label", "passive",
+    "split-link", "wrapped-tail-and-citation", "front-and-citation", "passive-and-label",
+])
+def test_referenced_deadline_retains_its_occurrence_and_withholds_the_affected_rule(phrase, reference, layout):
+    from dataclasses import replace
+
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    fronted = phrase[0].upper() + phrase[1:]
+    before_link, link, target = phrase.rsplit(" ", 2)
+    head, relation = before_link.rsplit(" ", 1)
+    source = {
+        "split-link": f"The clerk must file notice {head}\n{relation} {reference}.",
+        "wrapped-tail-and-citation": f"The clerk must file notice,\n{before_link}\n{reference}.",
+        "front-and-citation": f"{head.capitalize()}\r\n{relation} {reference},\n  the clerk must file notice.",
+        "passive-and-label": f"The notice shall be filed {before_link} {link}\r\n{target}.",
+        "tail": f"The clerk must file notice {phrase}.",
+        "wrapped-tail": f"The clerk must file notice,\r\n  {phrase}.",
+        "front": f"{fronted}, the clerk must file notice.",
+        "wrapped-front": f"{fronted},\n  the clerk must file notice.",
+        "wrapped-citation": "The clerk must file notice " + phrase.removesuffix(reference).rstrip() + "\n" + reference + ".",
+        "wrapped-label": "The clerk must file notice " + phrase.rsplit(" ", 1)[0] + "\r\n" + phrase.rsplit(" ", 1)[1] + ".",
+        "passive": f"The notice shall be filed {phrase}.",
+    }[layout]
+    reason = "unrepresented_referenced_deadline"
+    row, = extract_normative_elements(source)
+    if layout.startswith("passive"):
+        assert row["subject"] == ["notice"]
+    start, end = row["source_span"]
+    assert source[start:end].rstrip(".") == source.rstrip(".")
+    observation, = [item for item in row["temporal_constraint_details"]
+                    if item["temporal_kind"] == "unresolved_referenced_deadline"]
+    s, e = observation["span"]
+    assert row["text"][s:e].casefold() == phrase
+    cite = observation["reference"]
+    s, e = cite["span"]
+    assert cite["raw_text"] == row["text"][s:e] == reference
+
+    norm = LegalNormIR.from_parser_element(row)
+    saved = replace(norm, temporal_constraints=[], cross_references=[], resolved_cross_references=[],
+                    quality=replace(norm.quality, promotable_to_theorem=True,
+                                    parser_warnings=[], export_readiness={}))
+    for record in (norm, saved):
+        assert reason in record.blockers and record.decoder_requires_validation
+        assert not record.proof_ready
+        export = build_deontic_formula_record_from_ir(record)
+        assert not export["proof_ready"] and reason in export["blockers"]
+
+    compiler = TypedDeonticCanonicalCompiler()
+    vocabulary = _vocabulary(
+        actors=("clerk", "agency", phrase.removeprefix("by the ")),
+        actions=("file", "retain"), objects=("notice", "copy", f"notice {phrase}"),
+        qualifiers=(phrase.replace(" ", "_"),),
+    )
+    strict = compiler.compile(_request(source, vocabulary=vocabulary))
+    assert strict.status is OperationStatus.ABSTAINED and strict.canonical_ir is None
+    assert f"typed_deontic.{reason}" in {issue.code for issue in strict.unsupported_semantics}
+
+    neighbor = "The agency may retain copy."
+    both = f"{source}\n{neighbor}"
+    partial = compiler.compile(_request(both, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert partial.status is OperationStatus.SUCCESS
+    assert partial.canonical_ir == CanonicalRoundTripIR((CanonicalRule("P", "agency", "retain", "copy"),))
+    assert {both[item.start:item.end].rstrip(".") for item in partial.source_map} == {neighbor.rstrip(".")}
+
+
+@pytest.mark.parametrize("relation", ["before", "within", "on", "until", "no later than"])
+def test_referenced_deadline_is_scoped_to_its_own_semicolon_clause(relation):
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = (f"The clerk must file notice {relation} the deadline prescribed in section 12; "
+              "the agency may retain copy.")
+    affected, independent = extract_normative_elements(source)
+    affected_norm, independent_norm = (LegalNormIR.from_parser_element(row) for row in (affected, independent))
+    assert not build_deontic_formula_record_from_ir(affected_norm)["proof_ready"]
+    assert build_deontic_formula_record_from_ir(independent_norm)["proof_ready"]
+    assert "unrepresented_referenced_deadline" in affected_norm.blockers
+    vocabulary = _vocabulary(actors=("clerk", "agency"), actions=("file", "retain"), objects=("notice", "copy"))
+    result = TypedDeonticCanonicalCompiler().compile(_request(source, vocabulary=vocabulary, allow_explicit_partial=True))
+    assert result.canonical_ir == CanonicalRoundTripIR((CanonicalRule("P", "agency", "retain", "copy"),))
+
+
+@pytest.mark.parametrize("separator", ["\n\n", "\r\n\r\n"])
+def test_referenced_deadline_line_join_respects_paragraph_boundaries(separator):
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import segment_legal_text
+
+    source = "The clerk must file notice by the deadline prescribed in" + separator + "Section 12. Notices\nThe agency may retain copy."
+    first, second = segment_legal_text(source)
+    assert first["text"] == "The clerk must file notice by the deadline prescribed in"
+    assert second["section_context"]["section"] == "12"
+    assert source[slice(*second["span"])] == "The agency may retain copy"
+
+
+def test_referenced_deadline_binds_its_own_citation_even_after_a_duplicate_and_target_match():
+    from ipfs_datasets_py.logic.deontic.formula_builder import build_deontic_formula_record_from_ir
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    source = (
+        "Section 12. Notices\nThe board must retain receipts.\n"
+        "Section 13. Returns\n"
+        "The clerk must file the section 12 notice by the deadline prescribed in section 12."
+    )
+    target, use = extract_normative_elements(source)
+    assert target["subject"] == ["board"] and use["subject"] == ["clerk"]
+    assert any(item["target_exists"] is True for item in use["resolved_cross_references"])
+    observation, = [item for item in use["temporal_constraint_details"]
+                    if item["temporal_kind"] == "unresolved_referenced_deadline"]
+    cite = observation["reference"]
+    assert cite["span"][0] == use["text"].rindex("section 12")
+    target_formula = build_deontic_formula_record_from_ir(LegalNormIR.from_parser_element(target))
+    use_formula = build_deontic_formula_record_from_ir(LegalNormIR.from_parser_element(use))
+    assert target_formula["proof_ready"] and not use_formula["proof_ready"]
+    assert "unrepresented_referenced_deadline" in use_formula["blockers"]
+
+
+@pytest.mark.parametrize("source", [
+    "The clerk must file the section 12 notice.",
+    'The clerk must file the notice titled "By the deadline prescribed in section 12".',
+    "The notice must be filed by the Deadline Office.",
+])
+def test_referenced_deadline_guard_preserves_ordinary_and_quoted_references(source):
+    from ipfs_datasets_py.logic.deontic.ir import LegalNormIR
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import extract_normative_elements
+
+    row, = extract_normative_elements(source)
+    assert not any(item.get("temporal_kind") == "unresolved_referenced_deadline"
+                   for item in row.get("temporal_constraint_details", ()))
+    norm = LegalNormIR.from_parser_element(row)
+    assert "unrepresented_referenced_deadline" not in norm.blockers
+    assert row["subject"] == (["Deadline Office"] if "Deadline Office" in source else ["clerk"])
+
+
 _PASSIVE_NOMINAL_DEADLINES = (
     "the applicable deadline", "the filing deadline", "the prescribed deadline",
     "the specified deadline", "the statutory deadline",

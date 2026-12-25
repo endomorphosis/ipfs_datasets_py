@@ -1013,3 +1013,225 @@ def test_real_lake_checks_reviewed_temporal_denotation(case, request, tmp_path, 
     receipt_pin = hashlib.sha256((output / "receipt/build-receipt.json").read_bytes()).hexdigest()
     assert gate.load_reviewed_paired_deadline_build(
         output, *bundle[:3], **options, expected_receipt_sha256=receipt_pin) == result
+
+
+def _referenced_deadline_graph(case, *, provision=0, date=0, stale=None, wrong_body=None,
+                               target="The filing deadline is January 15 2027.", altered_rule=False,
+                               drop_role=None, duplicate_role=False, wrong_receipt=False,
+                               extra_citation=False, continuation="", source_has_citation=True):
+    from ipfs_datasets_py.logic.autoformal import legal_temporal_occurrence_provenance as temporal
+
+    phrase = "by the deadline prescribed in subsection (b)"
+    duty = f"Agency must file notice {phrase}." if source_has_citation else "Agency must file notice."
+    raw = ('<meta charset="utf-8"><h3 class="section-head">§1. Fictional deadline reference</h3>'
+           f'<p class="statutory-body">(a) É. {duty}</p>'
+           f'<p class="statutory-body">(b) {target}</p>'
+           f'{continuation}'
+           f'<p class="statutory-body">(c) {target}</p>').encode()
+    document = contexts.extract_document(
+        raw, url="https://www.govinfo.gov/content/pkg/USCODE-2024-title10/html/USCODE-2024-title10-sec1.htm",
+        edition=2024, legal_id="usc:us:10:1",
+    )
+    origin, = contexts.exact_view_occurrences(document, raw, text=duty)
+    provisions = contexts.exact_view_occurrences(document, raw, text=target)
+    dates = contexts.exact_view_occurrences(document, raw, text="January 15 2027")[:2]
+    assert [row["subsection_path"] for row in document["paragraphs"] if "continuation_of" not in row] == [
+        "(a)", "(b)", "(c)"]
+    for candidates in (provisions, dates):
+        first, second = candidates
+        assert first["text_sha256"] == second["text_sha256"]
+        assert first["occurrence_id"] != second["occurrence_id"]
+
+    receipt = temporal.build_occurrence_receipt(
+        duty, source_id=origin["occurrence_id"], document_id=document["document_id"],
+        document_text=document["document_text"], clause_start=origin["char_start"], clause_end=origin["char_end"],
+    )
+    if source_has_citation:
+        observation, = receipt["occurrences"]
+        assert observation["exact_document_slice"] == phrase
+        assert observation["parser_observations"][0]["parser_fields"]["reference"]["raw_text"] == "subsection (b)"
+    else:
+        assert not receipt["occurrences"]
+
+    requests = [{key: row[key] for key in contexts._REQUEST_KEYS} for row in case["packet"]["dependency_slots"]]
+    selected = {"referenced_provision": (provisions, provision), "temporal_origin": (dates, date)}
+    if wrong_receipt:
+        receipt = temporal.build_occurrence_receipt(
+            duty, source_id="fixture:other-occurrence", document_id=document["document_id"],
+            document_text=document["document_text"], clause_start=origin["char_start"], clause_end=origin["char_end"],
+        )
+    evidence = {"fixture:deadline-occurrence": review.wire(receipt)}
+    for request in requests:
+        kind = request["kind"]
+        if kind not in selected:
+            continue
+        candidates, index = selected[kind]
+        if index is not None:
+            request.update(availability="available", expected_view_id=origin["view_id"],
+                           candidate_selector=candidates[index])
+        if kind == stale:
+            request.update(expected_view_id="legal-normalized-view:sha256:" + "0" * 64,
+                           candidate_selector=None)
+        body = candidates[1 if kind == wrong_body else (index or 0)]
+        evidence["fixture:" + kind.replace("_", "-")] = review.wire(body)
+
+    packet = contexts.build_context_packet(document, raw, char_start=origin["char_start"],
+                                           char_end=origin["char_end"], dependency_requests=requests)
+    replay = contexts.validate_context_packet(packet, document, raw, expected_selector=origin,
+                                              dependency_requests=requests)
+    assert replay["open_dependency_slots"] == 6 and not replay["semantic_attachments_verified"]
+    source = graphs.bind_source_occurrence(document, raw, selector=origin, document_revision="fictional-release-2024")
+    ast = graphs.graph_to_ast(case["graph"])
+    ast["rules"][0]["temporal"] = [phrase.replace("(b)", "(c)") if altered_rule else phrase]
+    if extra_citation:
+        ast["rules"][0]["temporal"].append(phrase.replace("(b)", "(c)"))
+    refs = [{"artifact_id": name, "artifact_sha256": hashlib.sha256(body).hexdigest(), "role": name.split(":")[1]}
+            for name, body in evidence.items() if name.split(":")[1] != drop_role]
+    if duplicate_role:
+        refs.append({**refs[0], "artifact_id": "fixture:second-occurrence"})
+    graph = graphs.build_graph(ast, profile="canonical_rules_v1", source=source, scope=case["graph"]["scope"],
+                               dependency_refs=refs)
+    records = [artifact(graph["graph_id"], review.digest(graph))] + [
+        artifact(row["artifact_id"], row["artifact_sha256"]) for row in refs]
+    edges = [{"dependent_id": graph["graph_id"], "dependency_id": row["artifact_id"]} for row in refs]
+    ids = [row["artifact_id"] for row in records]
+    manifest = dependencies.build_dependency_manifest(records, edges, expected_artifact_ids=ids)
+    builder = dict(expected_graph_sha256=review.digest(graph), expected_context_sha256=review.digest(packet),
+                   expected_manifest_sha256=manifest["manifest_sha256"], document=document, raw_html=raw,
+                   required_dependency_ids=ids, context_dependency_requests=requests)
+    case.update(graph=graph, packet=packet, manifest=manifest, builder=builder)
+    case["evidence"].update(evidence)
+    case["observed_artifacts"] = {row["artifact_id"]: row["artifact_sha256"] for row in records}
+    case["observed_pins"] = {kind: {} for kind in dependencies.PIN_KINDS}
+    return review.build_review_subject(graph, packet, manifest, **builder)
+
+
+def test_referenced_deadline_subject_accepts_only_the_selected_provision_and_date(case):
+    subject = _referenced_deadline_graph(case)
+    assert subject["context_packet_sha256"] == review.digest(case["packet"])
+    assert subject["graph_sha256"] == review.digest(case["graph"])
+    assert subject["required_dependency_ids"] == case["builder"]["required_dependency_ids"]
+    assert subject["source_occurrence_id"] == case["packet"]["selection"]["occurrence_id"]
+
+
+@pytest.mark.parametrize("selection", [
+    pytest.param({"date": 1}, id="identical-date-in-sibling"),
+    pytest.param({"provision": 1}, id="identical-provision-in-sibling"),
+    pytest.param({"provision": 1, "date": 1}, id="both-in-wrong-subsection"),
+    pytest.param({"provision": None}, id="missing-provision"),
+    pytest.param({"date": None}, id="missing-temporal-origin"),
+    pytest.param({"stale": "referenced_provision"}, id="stale-provision-view"),
+    pytest.param({"stale": "temporal_origin"}, id="stale-date-view"),
+    pytest.param({"wrong_body": "referenced_provision"}, id="different-provision-dependency"),
+    pytest.param({"wrong_body": "temporal_origin"}, id="different-temporal-dependency"),
+    pytest.param({"wrong_receipt": True}, id="other-occurrence-receipt"),
+    pytest.param({"altered_rule": True}, id="citation-changed-in-rule"),
+    pytest.param({"drop_role": "deadline-occurrence"}, id="missing-receipt-role"),
+    pytest.param({"drop_role": "temporal-origin"}, id="missing-date-role"),
+    pytest.param({"drop_role": "referenced-provision"}, id="missing-provision-role"),
+    pytest.param({"duplicate_role": True}, id="ambiguous-receipt-role"),
+    pytest.param({"target": "The filing deadline is January 15 2027x."}, id="clipped-year"),
+    pytest.param({"target": 'The notice quotes "January 15 2027".'}, id="quoted-date"),
+    pytest.param({"target": "The deadline is January 15 2027 or April 15 2027."}, id="competing-dates"),
+    pytest.param({"target": "The deadline is January 15 2027 or 2027-04-15."}, id="competing-iso-date"),
+    pytest.param({"target": "The deadline is January 15 2027 or 04/15/2027."}, id="competing-numeric-date"),
+    pytest.param({"continuation": '<p class="statutory-body-block-0em">Alternatively, April 15 2027.</p>'},
+                 id="continuation-with-second-date"),
+    pytest.param({"extra_citation": True}, id="second-rule-citation"),
+    pytest.param({"source_has_citation": False, "drop_role": "deadline-occurrence"}, id="ast-only-citation"),
+])
+def test_referenced_deadline_subject_refuses_unbound_or_substituted_selectors(case, selection):
+    with pytest.raises(ValueError, match="referenced deadline"):
+        _referenced_deadline_graph(case, **selection)
+
+
+def _signed_referenced_deadline_case(case):
+    subject = _referenced_deadline_graph(case)
+    case["subject"] = subject
+    slots = {slot["kind"]: slot["slot_id"] for slot in case["packet"]["dependency_slots"]}
+    evidence = {key: {"artifact_id": key, "sha256": hashlib.sha256(body).hexdigest()}
+                for key, body in case["evidence"].items()}
+    for claim in case["reviews"]:
+        claim["subject"] = deepcopy(subject)
+        claim["interpretation"].update(reviewed_graph_sha256=subject["graph_sha256"],
+                                       reviewed_ast_sha256=subject["ast_sha256"])
+        obligations = claim["context_closure"]["obligations"]
+        for slot_id, row in zip(subject["context_slot_ids"], obligations, strict=True):
+            row["slot_id"] = slot_id
+        by_id = {row["slot_id"]: row for row in obligations}
+        for kind in ("referenced_provision", "temporal_origin"):
+            selector = "fixture:" + kind.replace("_", "-")
+            by_id[slots[kind]].update(disposition="resolved_by_evidence", evidence_refs=[
+                evidence["fixture:deadline-occurrence"], evidence[selector],
+                evidence["fixture:context-rationale"],
+            ])
+    return slots, evidence
+
+
+def test_referenced_deadline_signed_review_requires_both_slot_citations(case):
+    _signed_referenced_deadline_case(case)
+    refresh(case)
+    result = assess(case)
+    assert result["authenticated_evidence_count"] == 2
+    assert all(row["signature_status"] == "valid" and row["signed_context_declaration_complete"]
+               and not row["context_blockers"] for row in result["reviews"])
+    assert result["trust_mode"] == "synthetic_fixture"
+    assert not result["review_prerequisites_satisfied_under_selected_trust"]
+    assert all(not result[key] for key in review.FALSE_AUTHORITY)
+    args, kwargs = arguments(case)
+    assert review.validate_review_assessment(result, *args, **kwargs) == result
+
+
+@pytest.mark.parametrize("kind", ["referenced_provision", "temporal_origin"])
+@pytest.mark.parametrize("damage", ["not-applicable", "missing-obligation", "missing-occurrence",
+                                    "missing-selector", "other-slot", "unrelated-evidence", "changed-selector"])
+def test_referenced_deadline_signed_review_refuses_incomplete_or_wrong_citations(case, kind, damage):
+    slots, evidence = _signed_referenced_deadline_case(case)
+    obligations = case["reviews"][0]["context_closure"]["obligations"]
+    affected = next(row for row in obligations if row["slot_id"] == slots[kind])
+    own = "fixture:" + kind.replace("_", "-")
+    other = "fixture:temporal-origin" if kind == "referenced_provision" else "fixture:referenced-provision"
+    citations = affected["evidence_refs"]
+    if damage == "not-applicable":
+        affected["disposition"] = "not_applicable"
+    elif damage == "missing-obligation":
+        obligations.remove(affected)
+    elif damage == "missing-occurrence":
+        citations.remove(evidence["fixture:deadline-occurrence"])
+    elif damage == "missing-selector":
+        citations.remove(evidence[own])
+    elif damage == "other-slot":
+        citations[citations.index(evidence[own])] = evidence[other]
+    elif damage == "unrelated-evidence":
+        affected["evidence_refs"] = [evidence["fixture:context-rationale"]]
+    else:
+        # Re-sign against a real sibling selector, without changing the graph's selected digest.
+        document = case["builder"]["document"]
+        raw = case["builder"]["raw_html"]
+        selected = next(row["candidate_selector"] for row in case["packet"]["dependency_slots"]
+                        if row["kind"] == kind)
+        original, sibling = contexts.exact_view_occurrences(document, raw, text=selected["text"])
+        assert original == selected and sibling["occurrence_id"] != original["occurrence_id"]
+        replacement = review.wire(sibling)
+        case["evidence"][own] = replacement
+        citations[citations.index(evidence[own])] = {
+            "artifact_id": own, "sha256": hashlib.sha256(replacement).hexdigest(),
+        }
+
+    refresh(case)
+    result = assess(case)
+    assert result["authenticated_evidence_count"] == 2
+    rejected, intact = result["reviews"]
+    assert rejected["signature_status"] == intact["signature_status"] == "valid"
+    assert not rejected["signed_context_declaration_complete"]
+    assert "referenced_deadline_evidence_missing_or_changed" in rejected["context_blockers"]
+    if damage == "changed-selector":
+        # Both reviewers cite the same evidence store. Replacing its body
+        # also invalidates the unchanged signature's evidence binding.
+        assert not intact["signed_context_declaration_complete"]
+        assert "context_evidence_missing_or_changed" in intact["context_blockers"]
+        assert "referenced_deadline_evidence_missing_or_changed" in intact["context_blockers"]
+    else:
+        assert intact["signed_context_declaration_complete"] and not intact["context_blockers"]
+    assert not result["review_prerequisites_satisfied_under_selected_trust"]
+    assert all(not result[key] for key in review.FALSE_AUTHORITY)

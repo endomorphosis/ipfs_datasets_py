@@ -2818,3 +2818,72 @@ def test_source_withheld_keeps_active_actors_and_quoted_filing_methods(calendar_
     inverse, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
     assert inverse.status is OperationStatus.SUCCESS
     assert inverse.text == text and inverse.text_cid is not None and receipt is not None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("action", "object_atom", "temporal"), [
+    pytest.param("file", "notice_by_the_deadline_prescribed_in_section_12", (), id="opaque-object"),
+    pytest.param("file_notice_by_the_deadline_prescribed_in_section_12", "", (), id="opaque-action"),
+    pytest.param("file_notice_by", "the_deadline_prescribed_in_section_12", (), id="action-object-seam"),
+    pytest.param("file", "notice", ("by_the_deadline_prescribed_in_section_12",), id="temporal-section"),
+    pytest.param("file", "notice", ("by_the_deadline_prescribed_in_subsection_(b)(2)",), id="nested-subsection"),
+    pytest.param("file", "notice", ("before_the_time_fixed_by_subsection_(b)",), id="referenced-before"),
+    pytest.param("file", "notice", ("no_later_than_the_applicable_deadline_under_section_12",), id="referenced-upper-bound"),
+    pytest.param("file", "notice", ("by_the_date_specified_under_paragraph_(3)",), id="referenced-paragraph-date"),
+    pytest.param("file", "the_section_12_notice_by_the_deadline_prescribed_in_section_12", (),
+                 id="repeat-citation-in-object"),
+])
+def test_source_withheld_referenced_deadline_requires_a_checked_dependency(
+    calendar_profile, action, object_atom, temporal,
+):
+    rule = CanonicalRule("O", "clerk", action, object_atom, temporal=temporal)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.request_cid == request.request_cid
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "temporal", "delimiter": "unrepresented_referenced_deadline"}
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+def test_source_withheld_referenced_deadline_does_not_issue_a_partial_document(calendar_profile):
+    independent = CanonicalRule("P", "agency", "retain", "copy")
+    affected = CanonicalRule("O", "clerk", "file", "notice",
+                             temporal=("by_the_deadline_prescribed_in_section_12",))
+    ir = CanonicalRoundTripIR((independent, affected))
+    request = _calendar_request(ir) if calendar_profile else _request(independent, affected)
+
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    assert result.status is OperationStatus.ABSTAINED
+    assert result.request_cid == request.request_cid
+    assert result.error.code is CanonicalErrorCode.UNSUPPORTED_SEMANTICS
+    assert result.error.details == {"facet": "temporal", "delimiter": "unrepresented_referenced_deadline"}
+    assert result.text is None and result.text_cid is None
+    assert result.component_trace == () and receipt is None
+
+
+@pytest.mark.parametrize("calendar_profile", [False, True], ids=("frozen", "named-calendar"))
+@pytest.mark.parametrize(("object_atom", "expected"), [
+    pytest.param("the_section_12_notice", "the section 12 notice", id="ordinary-citation"),
+    pytest.param('notice_titled_"By_the_Deadline_Prescribed_in_Subsection_(b)"',
+                 'notice titled "By the Deadline Prescribed in Subsection (b)"', id="quoted-title"),
+    pytest.param("notice_no_later_than_the_deadline", "notice no later than the deadline", id="legacy-no-reference"),
+])
+def test_source_withheld_citation_without_operative_referenced_deadline_still_renders(
+    calendar_profile, object_atom, expected,
+):
+    rule = CanonicalRule("O", "clerk", "file", object_atom)
+    request = _calendar_request(CanonicalRoundTripIR((rule,))) if calendar_profile else _request(rule)
+
+    result, receipt = SourceWithheldCanonicalDecompiler(profile=request.profile).decompile_with_receipt(request)
+
+    assert result.status is OperationStatus.SUCCESS
+    assert result.request_cid == request.request_cid
+    assert result.text == f"Clerk must file {expected}."
+    assert result.text_cid == cid_for_bytes(result.text.encode("utf-8"))
+    assert len(result.component_trace) == 1 and receipt is not None

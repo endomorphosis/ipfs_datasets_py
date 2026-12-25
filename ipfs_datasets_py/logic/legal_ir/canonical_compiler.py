@@ -82,7 +82,7 @@ MEASURED_TYPED_DEONTIC_ADAPTER_RAW_CID: Final = (
 """CIDv1/raw of the current measured typed-deontic adapter module bytes."""
 
 
-ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects-counted-actor-populations/v64"
+ATOM_PROJECTION_REVISION: Final = "ordered-roles-source-bound-qualifiers-citations-counts-direction-purpose-proviso-deadline-attachment-inverted-modals-declarations-source-heads-temporal-coordination-compound-qualifiers-modal-predicate-scope-passive-role-raw-quoted-objects-counted-actor-populations/v65"
 """Preserve the flat projection's selected source roles and qualifier boundaries."""
 
 
@@ -1655,13 +1655,15 @@ def _span_for_norm(norm: object, source_text: str) -> tuple[int, int]:
 
 def _duration_diagnostic(reason: str) -> str:
     from .canonical_source_guards import (
-        DAY_COUNT_MODIFIER_UNREPRESENTED, POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
+        DAY_COUNT_MODIFIER_UNREPRESENTED, POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED, REFERENCED_DEADLINE_UNRESOLVED,
     )
 
     if reason == POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED:
         return "The rule requires a represented timing, recurrence or event qualification."
     if reason == DAY_COUNT_MODIFIER_UNREPRESENTED:
         return "This day count needs an explicit calendar interpretation."
+    if reason == REFERENCED_DEADLINE_UNRESOLVED:
+        return "The cited provision must be bound to this deadline before the affected rule can be emitted."
     return "The deadline and its attached qualification require independent scope resolution."
 
 

@@ -11,6 +11,8 @@ from ipfs_datasets_py.logic.legal_ir.canonical_source_guards import (
     DAY_COUNT_MODIFIER_UNREPRESENTED,
     DEADLINE_ATTACHMENT_UNREPRESENTED,
     DURATION_REASONS,
+    REFERENCED_DEADLINE_UNRESOLVED,
+    referenced_deadline_details,
     FRONTED_CASE_SCOPE_UNREPRESENTED,
     FRONTED_TEMPORAL_PERIOD_UNREPRESENTED,
     POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED,
@@ -321,6 +323,7 @@ def duration_blockers(
             # discharge a comparison of two event-relative endpoints.
             reasons.add(DEADLINE_ATTACHMENT_UNREPRESENTED)
     modifiers = unresolved_duration_spans(source)
+    references = referenced_deadline_details(source)
     events = set(within_event_spans(source))
     calendar_starts = set(abbreviated_deadline_starts(source))
     periods = unresolved_fronted_temporal_modal_spans(source, periods_only=True) if isinstance(source, str) else ()
@@ -329,8 +332,10 @@ def duration_blockers(
     postposed = unresolved_postposed_temporal_period_spans(source, entries)
     if postposed is None:
         reasons.add(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED)
-    if isinstance(source, str) and (modifiers or events or calendar_starts or periods or postposed):
+    if isinstance(source, str) and (modifiers or references or events or calendar_starts or periods or postposed):
         scope = verified_day_count_duty_scope(source, support_span, field_spans) or (0, len(source))
+        if any(start < scope[1] and scope[0] < end for start, end in (item["span"] for item in references)):
+            reasons.add(REFERENCED_DEADLINE_UNRESOLVED)
         if postposed and any(start < scope[1] and scope[0] < end for start, end in postposed):
             reasons.add(POSTPOSED_TEMPORAL_PERIOD_UNREPRESENTED)
         reasons.update(reason for start, end, reason in modifiers
