@@ -62,6 +62,7 @@ MAX_PROJECT_BYTES = 8 * MAX_RECORD_BYTES
 MAX_PREPARATION_BYTES = 20 * MAX_RECORD_BYTES
 MAX_RELATIONAL_REPORT_BYTES = 8 * MAX_RECORD_BYTES
 MAX_RELATIONAL_REQUEST_BYTES = MAX_RECORD_BYTES // 2
+_MIXED_JSON_DEPTH = 96
 MAX_CAPTURE_BYTES = 2 * MAX_RECORD_BYTES
 MAX_LOG_PREVIEW_BYTES = 32768
 MAX_RECEIPT_BYTES = MAX_RECORD_BYTES
@@ -166,7 +167,7 @@ def _wire(value, maximum, *, max_depth=64):
     return raw
 
 
-def _parse(raw, maximum):
+def _parse(raw, maximum, *, max_depth=64):
     _need(type(raw) is bytes and 0 < len(raw) <= maximum, "bounded original JSON bytes required")
 
     def pairs(items):
@@ -185,7 +186,7 @@ def _parse(raw, maximum):
     except (ValueError, UnicodeError, RecursionError) as error:
         raise ValueError("duplicate-free finite native preservation JSON required") from error
     _need(type(result) is dict, "native preservation JSON object required")
-    _wire(result, maximum)
+    _wire(result, maximum, max_depth=max_depth)
     return result
 
 
@@ -269,7 +270,7 @@ def _relational_preflight(preparation, report, request_raw,
 def _report_preflight(preparation, report, request_raw,
                       expected_preparation_sha256, expected_report_sha256,
                       expected_request_sha256, toolchain, profile,
-                      report_limit, request_limit, *, max_report_depth=64):
+                      report_limit, request_limit, *, max_report_depth=64, max_request_depth=64):
     _preparation_preflight(preparation, expected_preparation_sha256, toolchain, profile)
     _pin(expected_report_sha256, "complete semantic report")
     _pin(expected_request_sha256, "original semantic request")
@@ -277,7 +278,7 @@ def _report_preflight(preparation, report, request_raw,
     report_raw = _wire(report, report_limit, max_depth=max_report_depth)
     _need(_sha(report_raw) == expected_report_sha256,
           "independent complete semantic report pin differs")
-    _parse(request_raw, request_limit)
+    _parse(request_raw, request_limit, max_depth=max_request_depth)
     _need(_sha(request_raw) == expected_request_sha256,
           "original semantic request pin differs")
 
@@ -435,7 +436,8 @@ def validate_mixed_relational_ast_preservation(preparation, report, request_raw,
     _report_preflight(preparation, report, request_raw,
         expected_preparation_sha256, expected_report_sha256, expected_request_sha256,
         toolchain, _MIXED_PREPARATION_PROFILE,
-        MAX_RELATIONAL_REPORT_BYTES, MAX_RELATIONAL_REQUEST_BYTES)
+        MAX_RELATIONAL_REPORT_BYTES, MAX_RELATIONAL_REQUEST_BYTES,
+        max_report_depth=_MIXED_JSON_DEPTH, max_request_depth=_MIXED_JSON_DEPTH)
     owners = _owners()
     preparer = owners[0]
     _need(type(preparation) is preparer.NativeAstPreservationPreparation,

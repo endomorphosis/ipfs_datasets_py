@@ -1093,6 +1093,33 @@ def build_mixed_native(captured, preparation, executable, output, **overrides):
             timeout_seconds=12) | overrides))
 
 
+@pytest.mark.parametrize("negations", (27, 29))
+def test_mixed_native_preflight_replays_deep_prepared_source(
+        relational_preservation_fixtures, negations):
+    fixtures = relational_preservation_fixtures
+    ast, signatures, builder = fixtures.ast, fixtures.signatures, fixtures.Builder()
+    obj, event, time = (signatures.LogicSort(name) for name in ("Object", "EventFrame", "TimeFrame"))
+    subject = ast.mk_variable(builder.nid(), "subject", obj)
+    body = ast.mk_predicate(builder.nid(), "Observed", [subject])
+    for _ in range(negations):
+        body = ast.mk_not(builder.nid(), body)
+    root = ast.mk_forall(builder.nid(), [ast.Binder("subject", obj)], body)
+    signature = signatures.LogicSignature(
+        "fixture:mixed-depth", family="tdfol", profile="tdfol_default", sorts=(obj, event, time),
+        symbols=(signatures.declare_predicate("Observed", (obj,)),),
+    )
+    request = {
+        "schema": fixtures.bridge.MIXED_REQUEST_SCHEMA, "profile": fixtures.bridge.MIXED_PROFILE,
+        "interpretation_status": "authored_unreviewed_declaration",
+        "expression": ast.TypedExpression("fixture:mixed-depth", root, signature).to_dict(),
+        "argument_roles": [{"symbol": "Observed", "roles": ["subject"]}], "source_binding": None,
+    }
+    captured = mixed_native_capture(fixtures, request)
+    preparation = mixed_native_preparation(captured)
+
+    assert validate_mixed_native(captured, preparation) == preparation
+
+
 def assert_mixed_native_scope(receipt, *, passed):
     assert receipt["profile"] == native.MIXED_PROFILE
     assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is passed
@@ -1219,6 +1246,7 @@ def test_mixed_native_changed_offered_project_refuses_before_lazy_owners(mixed_n
 @pytest.mark.parametrize("damage", [
     "report_nonfinite", "report_not_dict", "request_mutable",
     "request_duplicate", "request_nonfinite", "request_oversize",
+    "report_overdepth", "request_overdepth",
 ])
 def test_mixed_native_ordinary_bounds_refuse_before_operation_owner_loading(mixed_native_base, damage):
     captured, preparation = mixed_native_base
@@ -1228,6 +1256,16 @@ def test_mixed_native_ordinary_bounds_refuse_before_operation_owner_loading(mixe
         report = {"bad": float("nan")}
     elif damage == "report_not_dict":
         report = []
+    elif damage in ("report_overdepth", "request_overdepth"):
+        too_deep = 0
+        for _ in range(100):
+            too_deep = [too_deep]
+        if damage == "report_overdepth":
+            report = {"nested": too_deep}
+            kwargs["expected_report_sha256"] = sha(canonical(report))
+        else:
+            raw = canonical({"nested": too_deep})
+            kwargs["expected_request_sha256"] = sha(raw)
     elif damage == "request_mutable":
         raw = bytearray(raw)
     else:
@@ -1639,6 +1677,32 @@ def assert_quantity_native_scope(receipt, *, passed):
 @pytest.fixture(scope="module")
 def quantity_native_base():
     return quantity_native_capture()
+
+
+@pytest.mark.parametrize("fixture_name,build_preservation,assert_scope", [
+    pytest.param("mixed_native_base", build_mixed_native, assert_mixed_native_scope, id="mixed"),
+    pytest.param("quantity_native_base", build_quantity_native, assert_quantity_native_scope, id="quantity"),
+])
+@pytest.mark.parametrize("returncode,passed", [
+    pytest.param(0, True, id="integer-zero"),
+    pytest.param(False, False, id="boolean-false"),
+    pytest.param(0.0, False, id="float-zero"),
+])
+def test_native_preservation_requires_exact_integer_exit_status(
+        fixture_name, build_preservation, assert_scope, returncode, passed,
+        request, synthetic_compiler, tmp_path):
+    captured, preparation = request.getfixturevalue(fixture_name)
+    executable, calls = synthetic_compiler(preparation, result_changes={"returncode": returncode})
+    receipt = build_preservation(captured, preparation, executable, tmp_path / "compiler-exit-status")
+    observed = receipt["native_observations"]
+    assert len(calls) == 1
+    assert type(observed["returncode"]) is type(returncode)
+    assert observed["returncode"] == returncode
+    assert observed["theorem_axiom_dependencies"] == {name: [] for name in meta(preparation)["theorems"]}
+    assert observed["manifest_coverage_passed"] is True
+    assert observed["executed_project_readback_passed"] is True
+    assert observed["cleanup_confirmed"] is True
+    assert_scope(receipt, passed=passed)
 
 
 @pytest.mark.parametrize("quantity,threshold", [
