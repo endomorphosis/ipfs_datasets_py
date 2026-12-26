@@ -477,32 +477,43 @@ __all__ = ["build_norm_content_template_v1", "build_norm_content_response_v1",
 # response authentication or adjudication domains.
 PARENT_TEMPLATE_SCHEMA = "legal-parent-norm-content-template/v1"
 PARENT_TEMPLATE_PROFILE = "unsigned-parent-literal-content-worksheet/v1"
+MIXED_PARENT_TEMPLATE_SCHEMA = "legal-mixed-parent-norm-content-template/v1"
+MIXED_PARENT_TEMPLATE_PROFILE = "unsigned-mixed-parent-literal-content-worksheet/v1"
 _PARENT_CONTENT_PINS = None
+_MIXED_PARENT_CONTENT_PINS = None
 
 
-def _parent_content_pins():
-    global _PARENT_CONTENT_PINS
+def _parent_content_pins(*, mixed=False):
+    global _PARENT_CONTENT_PINS, _MIXED_PARENT_CONTENT_PINS
     _need(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == _SELF_PIN,
           "parent worksheet producer changed since import")
     _need(hashlib.sha256(Path(norm.__file__).read_bytes()).hexdigest() == _NORM_PIN,
           "parent review producer changed since worksheet import")
     _need(hashlib.sha256(Path(json_reader.__file__).read_bytes()).hexdigest() == _READER_PIN,
           "existing response transport producer changed since worksheet import")
-    pins = norm._parent_review_pins(norm._parent_review_owners())
+    owners = norm._parent_review_owners()
+    pins = norm._parent_review_pins(owners, mixed=True) if mixed else norm._parent_review_pins(owners)
     for module, expected in ((json_reader, _READER_PIN),):
         path = str(Path(module.__file__).resolve())
         _need(path not in pins or pins[path] == expected,
               "shared parent worksheet producer identities differ")
         pins[path] = expected
     pins[str(Path(__file__).resolve())] = _SELF_PIN
-    if _PARENT_CONTENT_PINS is None:
-        _PARENT_CONTENT_PINS = dict(pins)
-    _need(pins == _PARENT_CONTENT_PINS,
-          "parent worksheet producers changed since first use")
+    if mixed:
+        if _MIXED_PARENT_CONTENT_PINS is None:
+            _MIXED_PARENT_CONTENT_PINS = dict(pins)
+        expected = _MIXED_PARENT_CONTENT_PINS
+    else:
+        if _PARENT_CONTENT_PINS is None:
+            _PARENT_CONTENT_PINS = dict(pins)
+        expected = _PARENT_CONTENT_PINS
+    _need(pins == expected, "parent worksheet producers changed since first use")
     return dict(pins)
 
 
-def _parent_content_render(preparation, expected_preparation_sha256, pins):
+def _parent_content_render(preparation, expected_preparation_sha256, pins, *, mixed=False):
+    schema, profile = ((MIXED_PARENT_TEMPLATE_SCHEMA, MIXED_PARENT_TEMPLATE_PROFILE) if mixed else
+                       (PARENT_TEMPLATE_SCHEMA, PARENT_TEMPLATE_PROFILE))
     correspondence = preparation["correspondence"]
     answers = []
     for obligation in preparation["obligations"]:
@@ -522,7 +533,7 @@ def _parent_content_render(preparation, expected_preparation_sha256, pins):
             "typed_expression_sha256": preparation["ast_sha256"],
             "native_ast_sha256": preparation["native_ast_sha256"], "rationale": None, "evidence_refs": []},
         "answers": answers, "governing_definition_use": None}
-    return {"schema": PARENT_TEMPLATE_SCHEMA, "profile": PARENT_TEMPLATE_PROFILE,
+    return {"schema": schema, "profile": profile,
         "status": "blank_unsigned_parent_worksheet_not_a_response",
         "preparation": preparation, "preparation_sha256": expected_preparation_sha256,
         "correspondence_sha256": preparation["correspondence_sha256"],
@@ -555,7 +566,7 @@ def _parent_content_render(preparation, expected_preparation_sha256, pins):
 
 def _parent_content_operation(preparation, expected_preparation_sha256, correspondence,
                               expected_correspondence_sha256, correspondence_inputs,
-                              *, offered=None, expected_report_sha256=None, validating=False):
+                              *, offered=None, expected_report_sha256=None, validating=False, mixed=False):
     _sha(expected_preparation_sha256, "complete unsigned parent preparation")
     _sha(expected_correspondence_sha256, "complete parent correspondence")
     original = dict(preparation=preparation, expected_preparation_sha256=expected_preparation_sha256,
@@ -566,9 +577,11 @@ def _parent_content_operation(preparation, expected_preparation_sha256, correspo
     preparation_raw = norm._wire(detached["preparation"])
     _need(hashlib.sha256(preparation_raw).hexdigest() == expected_preparation_sha256,
           "independently pinned complete parent review preparation differs")
-    _need(type(detached["preparation"]) is dict
-          and detached["preparation"].get("schema") == norm.PARENT_PREPARATION_SCHEMA
-          and detached["preparation"].get("profile") == norm.PARENT_REVIEW_PROFILE,
+    preparation_schema, preparation_profile = (
+        (norm.MIXED_PARENT_PREPARATION_SCHEMA, norm.MIXED_PARENT_REVIEW_PROFILE) if mixed else
+        (norm.PARENT_PREPARATION_SCHEMA, norm.PARENT_REVIEW_PROFILE))
+    _need(type(detached["preparation"]) is dict and detached["preparation"].get("schema") == preparation_schema
+          and detached["preparation"].get("profile") == preparation_profile,
           "explicit unsigned parent review preparation required")
     _need(norm.norm_review_sha256(detached["correspondence"]) == expected_correspondence_sha256,
           "independently pinned complete parent correspondence differs")
@@ -577,16 +590,24 @@ def _parent_content_operation(preparation, expected_preparation_sha256, correspo
         offered_raw = norm._wire(detached["offered"])
         _need(hashlib.sha256(offered_raw).hexdigest() == expected_report_sha256,
               "independently pinned complete parent worksheet differs")
-        _need(type(detached["offered"]) is dict
-              and detached["offered"].get("schema") == PARENT_TEMPLATE_SCHEMA
-              and detached["offered"].get("profile") == PARENT_TEMPLATE_PROFILE,
+        schema, profile = ((MIXED_PARENT_TEMPLATE_SCHEMA, MIXED_PARENT_TEMPLATE_PROFILE) if mixed else
+                           (PARENT_TEMPLATE_SCHEMA, PARENT_TEMPLATE_PROFILE))
+        _need(type(detached["offered"]) is dict and detached["offered"].get("schema") == schema
+              and detached["offered"].get("profile") == profile,
               "explicit unsigned parent worksheet profile required")
     else:
         offered_raw = None
-    parsed = norm._parent_review_preflight(detached["correspondence"], detached["correspondence_inputs"])
+    parsed = norm._parent_review_preflight(detached["correspondence"], detached["correspondence_inputs"], mixed=mixed)
     parsed_raw = norm._wire(parsed)
-    pins = _parent_content_pins()
-    trusted = norm._parent_review_pins(norm._parent_review_owners())
+    mixed_validator = norm.validate_mixed_parent_norm_review_evidence_v1 if mixed else None
+    mixed_validator_code = getattr(mixed_validator, "__code__", None)
+
+    def current_pins():
+        return _parent_content_pins(mixed=True) if mixed else _parent_content_pins()
+
+    pins = current_pins()
+    owners = norm._parent_review_owners()
+    trusted = norm._parent_review_pins(owners, mixed=True) if mixed else norm._parent_review_pins(owners)
     _need(norm._same(detached["preparation"].get("producer_pins"), trusted),
           "parent review producer commitments differ from trusted owners")
     source = norm._parent_review_owners()[2]
@@ -604,7 +625,11 @@ def _parent_content_operation(preparation, expected_preparation_sha256, correspo
               "parent worksheet parsed requests changed during operation")
 
     def fence():
-        _need(_parent_content_pins() == pins, "parent worksheet producers changed during operation")
+        _need(current_pins() == pins, "parent worksheet producers changed during operation")
+        if mixed:
+            current = norm.validate_mixed_parent_norm_review_evidence_v1
+            _need(current is mixed_validator and getattr(current, "__code__", None) is mixed_validator_code,
+                  "mixed parent review validator changed during worksheet preparation")
         input_fence()
 
     def pure_returned_fence():
@@ -622,7 +647,8 @@ def _parent_content_operation(preparation, expected_preparation_sha256, correspo
             source._parent_serialized_fence(checked, opening_raw, norm.MAX_BYTES, encoder)
 
     def replay():
-        return norm.validate_parent_norm_review_evidence_v1(detached["preparation"],
+        validate = mixed_validator if mixed else norm.validate_parent_norm_review_evidence_v1
+        return validate(detached["preparation"],
             detached["correspondence"], expected_report_sha256=expected_preparation_sha256,
             expected_correspondence_sha256=expected_correspondence_sha256,
             correspondence_inputs=detached["correspondence_inputs"])
@@ -650,7 +676,7 @@ def _parent_content_operation(preparation, expected_preparation_sha256, correspo
         _need(opening_raw == preparation_raw, "validated parent review preparation changed after return")
         checked = json.loads(opening_raw)
         fence()
-        result = _parent_content_render(checked, expected_preparation_sha256, pins)
+        result = _parent_content_render(checked, expected_preparation_sha256, pins, mixed=mixed)
         serialized = norm._wire(result)
         _need(not validating or serialized == offered_raw,
               "parent worksheet differs from complete original regeneration")
@@ -680,6 +706,24 @@ def validate_parent_norm_content_template_v1(report, preparation, *, expected_re
 
 
 __all__ += ["build_parent_norm_content_template_v1", "validate_parent_norm_content_template_v1"]
+
+
+def build_mixed_parent_norm_content_template_v1(preparation, *, expected_preparation_sha256,
+        correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Build a blank unsigned worksheet from exact mixed parent replay inputs."""
+    return _parent_content_operation(preparation, expected_preparation_sha256, correspondence,
+        expected_correspondence_sha256, correspondence_inputs, mixed=True)
+
+
+def validate_mixed_parent_norm_content_template_v1(report, preparation, *, expected_report_sha256,
+        expected_preparation_sha256, correspondence, expected_correspondence_sha256, correspondence_inputs):
+    """Regenerate the exact blank worksheet for the selected mixed candidate."""
+    return _parent_content_operation(preparation, expected_preparation_sha256, correspondence,
+        expected_correspondence_sha256, correspondence_inputs, offered=report,
+        expected_report_sha256=expected_report_sha256, validating=True, mixed=True)
+
+
+__all__ += ["build_mixed_parent_norm_content_template_v1", "validate_mixed_parent_norm_content_template_v1"]
 
 
 # Explicit filled-but-unsigned parent response. Existing template, signing and
