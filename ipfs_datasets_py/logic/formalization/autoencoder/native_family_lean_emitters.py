@@ -569,6 +569,8 @@ def emit_projection(row):
         return separation_logic_document(payload)
     if family=='propositional' and isinstance(payload,dict):
         return propositional_document(payload)
+    if family=='program' and isinstance(payload,dict):
+        return program_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -3495,3 +3497,32 @@ def propositional_document(payload):
     require(second.root.to_dict() == first.root.to_dict(), 'propositional_reparse_changed_tree')
     return supplied_formula({'ast_format': 'shared_logic', 'formula': formula,
         'printed': printed, 'native_ast': first.root.to_dict()})
+
+
+_PROGRAM_NATIVE_PROFILE = 'program_native'
+
+
+def program_document(payload):
+    """Route program IR and contracts through the operational lowering.
+
+    IR payloads lower to the executable store model; contract payloads
+    additionally require the paired program inline and lower to the
+    partial-correctness contract proposition. All semantic checks stay
+    in the program lowering; this envelope only validates the dispatch
+    shape and strips it before delegating.
+    """
+    from . import native_program_lean as programs
+    require(type(payload) is dict, 'program_payload_required')
+    require(payload.get('profile_id', _PROGRAM_NATIVE_PROFILE) == _PROGRAM_NATIVE_PROFILE,
+            'program_named_profile_required')
+    schema = payload.get('schema_version')
+    if schema == 'program-ir/v1':
+        inner = {key: value for key, value in payload.items() if key != 'profile_id'}
+        return programs.emit_program(inner)
+    if schema == 'program-contract/v1':
+        paired = payload.get('paired_program')
+        require(type(paired) is dict and paired.get('schema_version') == 'program-ir/v1',
+                'paired_native_program_required')
+        inner = {key: value for key, value in payload.items() if key not in ('profile_id', 'paired_program')}
+        return programs.emit_contract(inner, program_payload=paired)
+    raise UnsupportedNativeLean('unsupported_program_schema:' + str(schema))
