@@ -478,6 +478,23 @@ REVIEWED_SLOTS = ("complete_reviewed_meaning", "governing_context",
     "definition_use_applicability", "complete_dependency_inventory", "permitted_uses")
 REVIEWED_USES = ("formalization", "training", "hparam_selection", "heldout_evaluation", "proof_obligation")
 
+_DIRECTIONAL_DEFINITION_RELATION = "body_implies_head"
+_DEFINITION_USE_FIELDS = {
+    "definition_unit_id", "defined_predicate", "use_unit_id", "use_occurrence_cid",
+    "target_typed_paths", "applicability", "interpretation_id", "evidence_refs",
+}
+
+
+def _definition_use_relation(use, label, *, allow_directional=False):
+    if allow_directional and type(use) is dict and "definition_relation" in use:
+        _keys(use, _DEFINITION_USE_FIELDS | {"definition_relation"}, label)
+        relation = use["definition_relation"]
+        _need(relation == _DIRECTIONAL_DEFINITION_RELATION,
+              "unsupported reviewed definition relation")
+        return relation
+    _keys(use, _DEFINITION_USE_FIELDS, label)
+    return None
+
 
 # Recognize the wire formats without importing unrelated review domains.
 # Empty and unsigned material cannot be the independent account of a review.
@@ -518,6 +535,8 @@ _REVIEW_DRAFT_SCHEMAS = frozenset({
     "legal-source-sampling-primary-definition-review-preparation/v2",
     "legal-corpus-definition-review-evidence/v1",
     "legal-corpus-v2-definition-review-evidence/v1",
+    "legal-corpus-v2-inclusion-review-evidence/v1",
+    "legal-corpus-v2-inclusion-review-subject/v1",
     "legal-corpus-parent-definition-review-evidence/v1",
     "legal-corpus-v2-definition-use-review-evidence/v1",
     "legal-corpus-parent-definition-use-review-evidence/v1",
@@ -780,6 +799,8 @@ def _reviewed_definition_dependencies(body, units):
 
     heads, definitions = {}, {}
     parents = {unit["unit_id"]: set(unit["parent_unit_ids"]) for unit in body["units"]}
+    directional = {use["definition_unit_id"] for use in body["definition_uses"]
+                   if use.get("definition_relation") == _DIRECTIONAL_DEFINITION_RELATION}
     for unit in units:
         if unit["kind"] != "definition":
             continue
@@ -787,15 +808,17 @@ def _reviewed_definition_dependencies(body, units):
         root = ir["typed_expression"]["root"]
         while root["kind"] == "forall":
             root = root["arguments"][0]
-        left, right = root["arguments"]
         identity = unit["unit_id"]
-        heads.setdefault(predicate_key(ir, left["symbol"]), set()).add(identity)
-        definitions[identity] = ir, ast.LogicNode.from_dict(right)
+        head, definition_body = root["arguments"]
+        if identity in directional:
+            definition_body, head = head, definition_body
+        heads.setdefault(predicate_key(ir, head["symbol"]), set()).add(identity)
+        definitions[identity] = ir, ast.LogicNode.from_dict(definition_body)
 
     by_id = {unit["unit_id"]: unit for unit in units}
-    for identity, (ir, right) in definitions.items():
+    for identity, (ir, definition_body) in definitions.items():
         selected = {}
-        for term in right.walk():
+        for term in definition_body.walk():
             if term.kind is not ast.NodeKind.PREDICATE or term.symbol in selected:
                 continue
             candidates = heads.get(predicate_key(ir, term.symbol), set()) - {identity}
@@ -808,8 +831,8 @@ def _reviewed_definition_dependencies(body, units):
         if not selected:
             continue
 
-        # The head cannot occur on its own RHS. All selected predicates
-        # therefore occur only in the body. Keep their reviewed path order.
+        # The head cannot occur in its own body. Keep the reviewed order
+        # of the paths in the body, including an implication's antecedent.
         unit = by_id[identity]
         paths = {symbol: [] for symbol in selected}
         for path in unit["typed_paths"]:
@@ -827,6 +850,8 @@ def _reviewed_definition_dependencies(body, units):
                     "use_unit_id": identity, "use_occurrence_cid": unit["occurrence_cid"],
                     "target_typed_paths": paths[symbol], "applicability": "governing",
                     "interpretation_id": body["interpretation_id"], "evidence_refs": []}
+            if parent in directional:
+                link["definition_relation"] = _DIRECTIONAL_DEFINITION_RELATION
             ir["definition_uses"].append(link)
             by_id[parent]["canonical_ir"]["definition_uses"].append(link)
 
@@ -1240,7 +1265,7 @@ def _candidate_typed_paths(paths):
         seen.add(path)
 
 
-def _candidate_dependencies(candidate):
+def _candidate_dependencies(candidate, *, allow_directional=False):
     from . import corpus_contracts
 
     uses = candidate["definition_uses"]
@@ -1248,9 +1273,7 @@ def _candidate_dependencies(candidate):
     seen_uses = set()
     symbols = {row["symbol"] for row in candidate["argument_roles"]}
     for use in uses:
-        _keys(use, {"definition_unit_id", "defined_predicate", "use_unit_id", "use_occurrence_cid",
-            "target_typed_paths", "applicability", "interpretation_id", "evidence_refs"},
-            "candidate definition use")
+        _definition_use_relation(use, "candidate definition use", allow_directional=allow_directional)
         for field in ("definition_unit_id", "use_unit_id", "interpretation_id"):
             _auth()._id(use[field], "candidate " + field)
         _need(use["definition_unit_id"] != use["use_unit_id"],
@@ -1293,7 +1316,7 @@ def validate_complete_norm_candidate_v1(candidate, *, known_source_binding, know
 
 
 def _validate_complete_norm_candidate_shape(candidate, *, known_source_binding, known_governing_context,
-                                            _allow_mixed=False):
+                                            _allow_mixed=False, _allow_directional_uses=False):
     """Validate a complete nine-field *unreviewed* candidate without admission.
 
     The existing relational owner checks TypedExpression reconstruction,
@@ -1361,7 +1384,7 @@ def _validate_complete_norm_candidate_shape(candidate, *, known_source_binding, 
               and all(type(fragment[field]) is int and fragment[field] == 0
                       for field in ("semantic_mask", "consumer_mask")),
               "mixed candidate syntax requires the canonical unreviewed zero-mask report")
-    _candidate_dependencies(offered)
+    _candidate_dependencies(offered, allow_directional=_allow_directional_uses)
     result = {"schema": CANDIDATE_SYNTAX_SCHEMA, "profile": CANDIDATE_SYNTAX_PROFILE,
         "status": "candidate_syntax_validated_unreviewed", "candidate": offered,
         "candidate_sha256": norm_content_adjudication_sha256(offered),
@@ -1521,7 +1544,7 @@ CANDIDATE_SYNTAX_PROFILE_V3 = "unreviewed-complete-norm-candidate-syntax/v3"
 def _validate_complete_norm_candidate_shape_v3(candidate, *, known_source_binding, known_governing_context):
     return _validate_complete_norm_candidate_shape(candidate,
         known_source_binding=known_source_binding, known_governing_context=known_governing_context,
-        _allow_mixed=True)
+        _allow_mixed=True, _allow_directional_uses=True)
 
 
 def validate_complete_norm_candidate_v3(candidate, *, known_source_binding, known_governing_context,
