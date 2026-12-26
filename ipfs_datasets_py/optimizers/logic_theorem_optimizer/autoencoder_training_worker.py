@@ -919,7 +919,7 @@ class ReviewedDecoderRuntime:
     current_bound_component_inputs_provider: Callable[[], Mapping[str, Any]] | None = field(default=None, kw_only=True)
     current_physical_custody_inputs_provider: Callable[[], Mapping[str, Any]] | None = field(default=None, kw_only=True)
     expected_physical_custody_inputs_sha256: str | None = field(default=None, kw_only=True)
-    _loaded_checkpoint_source_anchor: tuple[tuple[str, int], tuple[str, int], str, str] | None = field(
+    _loaded_checkpoint_source_anchor: tuple | None = field(
         default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -4877,6 +4877,12 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     need(type(runtime) is ReviewedDecoderRuntime, "explicit caller-owned reviewed runtime required")
     checkpoint_bound_provider = runtime.current_bound_component_inputs_provider
     checkpoint_admission_provider = runtime.current_admission_provider if checkpoint_bound_provider is not None else None
+    checkpoint_custody_provider = runtime.current_physical_custody_inputs_provider
+    checkpoint_custody_sha256 = runtime.expected_physical_custody_inputs_sha256
+    _require_reviewed_physical_custody_provider(checkpoint_custody_provider, checkpoint_custody_sha256)
+    need(checkpoint_custody_provider is None or checkpoint_bound_provider is not None,
+         "producer TRAIN custody requires the source-bound checkpoint runtime")
+    custody_pin = () if checkpoint_custody_provider is None else (checkpoint_custody_sha256,)
     checkpoint_anchor = runtime._loaded_checkpoint_source_anchor
     query_bound = binding.receipt().get("bound_component_inputs_sha256") is not None
     need(_query_opening_reuse is None or (query_bound and _admission_version == "v3"),
@@ -4902,7 +4908,7 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
              and checkpoint_anchor == ((model_checkpoint.sha256, model_checkpoint.bytes),
                                         (optimizer_checkpoint.sha256, optimizer_checkpoint.bytes),
                                         expected_checkpoint_admission_inputs_sha256,
-                                        expected_checkpoint_bound_component_inputs_sha256),
+                                        expected_checkpoint_bound_component_inputs_sha256, *custody_pin),
              "source-bound producer must match the original V5 loaded checkpoint and training replay pins")
     else:
         need(current_query_admission_provider is None and expected_checkpoint_admission_inputs_sha256 is None
@@ -5025,6 +5031,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
     if checkpoint_bound_provider is not None:
         guards["current_checkpoint_bound_component_inputs"] = 0
         guards["current_checkpoint_admission"] = 0
+    if checkpoint_custody_provider is not None:
+        guards["current_checkpoint_physical_custody_inputs"] = 0
     observation = {"schema": ("reviewed-decoder-source-producer-observation/v2" if admission_profile else
                               "reviewed-decoder-source-producer-observation/v1"), "calls": 0,
         "loaded_checkpoint_identity_scope": "exact supplied pair equals already-loaded backend at entry and exit only",
@@ -5038,6 +5046,8 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         "admission_inputs_sha256": expected_admission_inputs_sha256,
         "max_source_tokens": max_source_tokens, "max_output_tokens": max_output_tokens,
         "operation": operation, "training_requested": False, "restore_requested": False}
+    if checkpoint_custody_provider is not None:
+        policy["checkpoint_physical_custody_inputs_sha256"] = checkpoint_custody_sha256
     if admission_profile is not None:
         observation["admission_profile"] = policy["admission_profile"] = admission_profile
     if generation_copy is not None:
@@ -5059,6 +5069,9 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
         need(runtime.backend is backend and runtime.tokenizer is tokenizer, "caller-owned producer runtime changed")
         need(runtime.current_bound_component_inputs_provider is checkpoint_bound_provider,
              "runtime checkpoint source provider changed")
+        need(runtime.current_physical_custody_inputs_provider is checkpoint_custody_provider
+             and runtime.expected_physical_custody_inputs_sha256 == checkpoint_custody_sha256,
+             "runtime checkpoint TRAIN custody provider or commitment changed")
         if checkpoint_admission_provider is not None:
             need(runtime.current_admission_provider is checkpoint_admission_provider,
                  "runtime checkpoint admission provider changed")
@@ -5285,6 +5298,13 @@ def _make_reviewed_decoder_source_producer(runtime, *, binding, rows, split_mani
                  and _reviewed_replay_role_matches(checkpoint_bound_provider, "checkpoint_bound_component_inputs",
                      checkpoint_inputs, expected_checkpoint_bound_component_inputs_sha256),
                  "current producer checkpoint source inputs changed")
+        if checkpoint_custody_provider is not None:
+            custody = checkpoint_custody_provider()
+            guards["current_checkpoint_physical_custody_inputs"] += 1
+            need(type(custody) is dict and custody and custody.keys() <= checkpoint_admission.keys()
+                 and _reviewed_replay_role_matches(checkpoint_custody_provider,
+                      "checkpoint_physical_custody_inputs", custody, checkpoint_custody_sha256),
+                 "current producer checkpoint TRAIN custody changed")
         need(_reviewed_replay_role_matches(admission_provider, "query_admission", admission,
              expected_admission_inputs_sha256), admission_error)
         return admission, bound
@@ -5738,6 +5758,8 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             job_spec_sha256=job_spec_sha256, stage_artifact=asdict(_source_bound_job.stage_artifact),
             bound_component_inputs_sha256=bound_inputs_sha256,
             assets=[asdict(item) for item in (*references, *additional_assets)])
+        if _current_physical_custody_inputs_provider is not None:
+            policy["checkpoint_physical_custody_inputs_sha256"] = _expected_physical_custody_inputs_sha256
     if _source_epoch_migration is not None:
         policy["source_epoch_migration_requested"] = True
         policy["source_epoch_migration_profile"] = (REVIEWED_DECODER_TRAIN_RESUME_EPOCH_PROFILE
@@ -6166,6 +6188,12 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
                 staged_bound_component_inputs_sha256=final_binding["staged_bound_component_inputs_sha256"],
                 current_bound_component_inputs_sha256=final_binding["current_bound_component_inputs_sha256"],
                 training_input_receipt_sha256=_digest(_json_bytes(final_binding)))
+            if _current_physical_custody_inputs_provider is not None:
+                custody_guards = {key: guard["physical_custody"]
+                                  for key, guard in final_binding["component_split_guard"].items()
+                                  if "physical_custody" in guard}
+                receipt.update(checkpoint_physical_custody_inputs_sha256=_expected_physical_custody_inputs_sha256,
+                               checkpoint_physical_custody_sha256=_digest(_json_bytes(custody_guards)))
             if continuation is not None:
                 receipt.update(continuation_profile=_source_bound_job.continuation_profile,
                     optimizer_step_offset=continuation["optimizer_step_offset"],
@@ -6188,7 +6216,9 @@ def _load_local_reviewed_decoder_runtime(*, registry, current_admission_provider
             object.__setattr__(runtime, "_loaded_checkpoint_source_anchor",
                 ((model_checkpoint.sha256, model_checkpoint.bytes),
                  (optimizer_checkpoint.sha256, optimizer_checkpoint.bytes),
-                 expected_admission_inputs_sha256, bound_inputs_sha256))
+                 expected_admission_inputs_sha256, bound_inputs_sha256,
+                 *(() if _current_physical_custody_inputs_provider is None
+                   else (_expected_physical_custody_inputs_sha256,))))
         succeeded = True
         return runtime, receipt
     finally:

@@ -675,6 +675,84 @@ def test_staged_admission_transport_preserves_byte_type_and_all_exact_paths(tmp_
         inputs._reviewed_restore_admission(registry, transport)
 
 
+@pytest.fixture
+def checkpoint_physical_custody_transport(tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_span_consumer_binding import reviewed_admission_inputs_sha256
+
+    registry = _ReviewedArtifactRegistry(tmp_path / "registry")
+    raw = b'{"fictional_review":true}'
+    custody = {"fixture:component": {
+        "request_raw": raw,
+        "expected_request_sha256": hashlib.sha256(raw).hexdigest(),
+        "current_review": {"evidence": [raw, raw.decode("utf-8"), b""]},
+        "expected_reviewed_corpus_graph": ["fixture:graph-digest", "fixture:graph-cid"],
+    }}
+    pin = reviewed_admission_inputs_sha256(custody)
+
+    def put(raw):
+        digest = hashlib.sha256(raw).hexdigest()
+        path = tmp_path / ("leaf-" + digest)
+        path.write_bytes(raw)
+        ref = registry.stage_artifact(path, digest)
+        return dict(ref, path=str(registry.artifact_path(ref)))
+
+    document = inputs.prepare_reviewed_physical_custody_transport(
+        custody, expected_physical_custody_inputs_sha256=pin, put_artifact=put)
+    return custody, pin, document, put, registry
+
+
+def test_checkpoint_physical_custody_transport_preserves_exact_byte_roles(checkpoint_physical_custody_transport):
+    custody, pin, document, put, registry = checkpoint_physical_custody_transport
+    assert registry.stage_calls == 1
+    assert document["schema"] == "reviewed-cycle-physical-custody-input-transport/v1"
+    assert document["physical_custody_inputs_sha256"] == pin
+    restored = inputs._reviewed_restore_physical_custody_inputs(
+        document, lambda reference: inputs._reviewed_read(registry, reference))
+    evidence = restored["fixture:component"]["current_review"]["evidence"]
+    assert restored == custody and [type(item) for item in evidence] == [bytes, str, bytes]
+    reordered = {key: custody["fixture:component"][key] for key in reversed(custody["fixture:component"])}
+    assert inputs._reviewed_wire(document) == inputs._reviewed_wire(
+        inputs.prepare_reviewed_physical_custody_transport({"fixture:component": reordered},
+            expected_physical_custody_inputs_sha256=pin, put_artifact=put))
+
+
+@pytest.mark.parametrize("damage", ("other-role", "missing-leaf", "text", "changed-file"))
+def test_checkpoint_physical_custody_transport_refuses_type_or_byte_substitution(
+        checkpoint_physical_custody_transport, damage, monkeypatch):
+    custody, _, document, _, registry = checkpoint_physical_custody_transport
+    path = ["fixture:component", "request_raw"]
+    leaf, = [item for item in document["byte_leaves"] if item["path"] == path]
+    if damage == "other-role":
+        document["schema"] = inputs._REVIEWED_BOUND_COMPONENT_TRANSPORT_SCHEMA
+        message = "exact admission transport required"
+    elif damage == "missing-leaf":
+        document["byte_leaves"].remove(leaf)
+        message = "type-separated"
+    elif damage == "text":
+        document["skeleton"]["fixture:component"]["request_raw"] = custody["fixture:component"]["request_raw"].decode("utf-8")
+        message = "byte placeholder"
+    else:
+        raw = custody["fixture:component"]["request_raw"]
+        Path(leaf["artifact"]["path"]).write_bytes(bytes([raw[0] ^ 1]) + raw[1:])
+        monkeypatch.setattr(registry, "read_artifact",
+                            lambda descriptor, *, max_bytes: registry.artifact_path(descriptor).read_bytes())
+        message = "exact readback"
+    with pytest.raises(ValueError, match=message):
+        inputs._reviewed_restore_physical_custody_inputs(
+            document, lambda reference: inputs._reviewed_read(registry, reference))
+
+
+def test_checkpoint_physical_custody_transport_checks_commitment_and_writer(
+        checkpoint_physical_custody_transport):
+    custody, pin, _, _, _ = checkpoint_physical_custody_transport
+    with pytest.raises(ValueError, match="independent commitment"):
+        inputs.prepare_reviewed_physical_custody_transport(
+            custody, expected_physical_custody_inputs_sha256="0" * 64, put_artifact=_forbidden)
+    with pytest.raises(ValueError, match="writer returned a different byte descriptor"):
+        inputs.prepare_reviewed_physical_custody_transport(custody, expected_physical_custody_inputs_sha256=pin,
+            put_artifact=lambda raw: {"path": "/unused", "sha256": "0" * 64, "bytes": len(raw)})
+
+
 def test_reviewed_staging_preserves_failed_exact_readback_without_promotion(tmp_path, monkeypatch):
     data = _reviewed_transition_fixture(tmp_path)
     registry = _ReviewedArtifactRegistry(tmp_path / "registry")

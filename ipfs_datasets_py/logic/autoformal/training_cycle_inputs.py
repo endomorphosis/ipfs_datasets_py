@@ -130,6 +130,7 @@ REVIEWED_SOURCE_BOUND_MIXED_CYCLE_SCHEMA = "reviewed-example-cycle-input-artifac
 REVIEWED_SOURCE_BOUND_MIXED_CYCLE_PROFILE = "mixed-sort-source-bound-component-transition-staging/v5"
 _REVIEWED_ADMISSION_TRANSPORT_SCHEMA = "reviewed-cycle-admission-input-transport/v2"
 _REVIEWED_BOUND_COMPONENT_TRANSPORT_SCHEMA = "reviewed-cycle-bound-component-input-transport/v1"
+_REVIEWED_PHYSICAL_CUSTODY_TRANSPORT_SCHEMA = "reviewed-cycle-physical-custody-input-transport/v1"
 REVIEWED_MIXED_ADMISSION_PROFILE = "complete-reviewed-mixed-sort-norm-admission/v3"
 _REVIEWED_MIXED_COMPONENT_RECEIPTS_SCHEMA = "reviewed-cycle-component-consumer-receipts/v2"
 REVIEWED_MIXED_DECODER_INPUT_SCHEMA = "reviewed-decoder-training-inputs/v4"
@@ -463,6 +464,30 @@ def _reviewed_transition(value, parent_rows, rows, records, parent_records, regi
     _reviewed_need(not set(value["added"]) & set(previous), "existing row ID cannot become a new example")
 
 
+def _reviewed_transport_skeleton(item, path, byte_values):
+    if type(item) is bytes:
+        _reviewed_need(len(item) <= MAX_REVIEWED_ARTIFACT_BYTES, "unsupported_reviewed_artifact_capacity")
+        _reviewed_need(len(byte_values) < 4096, "unsupported_admission_byte_leaf_capacity")
+        byte_values.append((path, item))
+        return None
+    if type(item) is dict:
+        return {key: _reviewed_transport_skeleton(child, path + [key], byte_values)
+                for key, child in sorted(item.items())}
+    if type(item) is list:
+        return [_reviewed_transport_skeleton(child, path + [index], byte_values)
+                for index, child in enumerate(item)]
+    return item
+
+
+def _reviewed_transport_document(skeleton, byte_values, put, *, schema, digest_field, digest):
+    import hashlib
+
+    leaves = [{"path": path, "kind": "artifact_bytes", "artifact": put(raw)} if raw else
+              {"path": path, "kind": "empty_bytes", "bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
+              for path, raw in byte_values]
+    return {"schema": schema, "skeleton": skeleton, "byte_leaves": leaves, digest_field: digest}
+
+
 def _reviewed_restore_admission(registry, transport):
     return _reviewed_restore_replay_inputs(transport, lambda reference: _reviewed_read(registry, reference),
         schema=_REVIEWED_ADMISSION_TRANSPORT_SCHEMA, digest_field="admission_inputs_sha256")
@@ -474,12 +499,18 @@ def _reviewed_restore_bound_component_inputs(transport, read_artifact):
         schema=_REVIEWED_BOUND_COMPONENT_TRANSPORT_SCHEMA, digest_field="bound_component_inputs_sha256")
 
 
+def _reviewed_restore_physical_custody_inputs(transport, read_artifact):
+    """Restore checkpoint TRAIN custody through the existing typed leaf codec."""
+    return _reviewed_restore_replay_inputs(transport, read_artifact,
+        schema=_REVIEWED_PHYSICAL_CUSTODY_TRANSPORT_SCHEMA, digest_field="physical_custody_inputs_sha256")
+
+
 def _reviewed_restore_replay_inputs(transport, read_artifact, *, schema, digest_field):
     _reviewed_closed(transport, {"schema", "skeleton", "byte_leaves", digest_field},
                      "byte-preserving admission transport")
     _reviewed_need(transport["schema"] == schema
                    and type(transport["byte_leaves"]) is list, "exact admission transport required")
-    if schema == _REVIEWED_BOUND_COMPONENT_TRANSPORT_SCHEMA:
+    if schema in {_REVIEWED_BOUND_COMPONENT_TRANSPORT_SCHEMA, _REVIEWED_PHYSICAL_CUSTODY_TRANSPORT_SCHEMA}:
         leaves = transport["byte_leaves"]
         _reviewed_need(len(leaves) <= 4096, "unsupported bound component byte leaf capacity")
         declared = 0
@@ -855,6 +886,46 @@ def _reviewed_physical_custody_snapshot(value, expected_sha, consumer, require, 
                 and type(graph) is list and len(graph) == 2 and all(type(part) is str for part in graph),
                 "reviewed physical custody requires bounded request bytes and a pinned graph pair")
     return snapshot
+
+
+def prepare_reviewed_physical_custody_transport(physical_custody_inputs, *,
+        expected_physical_custody_inputs_sha256, put_artifact):
+    """Create a canonical TRAIN custody transport using the caller's artifact writer.
+
+    The writer receives nonempty raw byte leaves and returns exact artifact
+    descriptors. The caller pins and stores the returned canonical JSON document.
+    This step records inputs for later review replay.
+    """
+    import hashlib
+    from ...optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+
+    _reviewed_sha(expected_physical_custody_inputs_sha256)
+    _reviewed_need(type(physical_custody_inputs) is dict and callable(put_artifact),
+                   "physical custody mapping and artifact writer required")
+    selected = _reviewed_physical_custody_snapshot(
+        physical_custody_inputs, expected_physical_custody_inputs_sha256, consumer, _reviewed_need,
+        set(physical_custody_inputs))
+    byte_values = []
+    skeleton = _reviewed_transport_skeleton(selected, [], byte_values)
+    _reviewed_wire(skeleton)
+    _reviewed_need(sum(len(raw) for _, raw in byte_values) <= MAX_REVIEWED_STAGE_BYTES,
+                   "unsupported physical custody transport capacity")
+
+    references = {}
+
+    def put(raw):
+        digest = hashlib.sha256(raw).hexdigest()
+        key = (digest, len(raw))
+        if key not in references:
+            reference = put_artifact(raw)
+            _reviewed_need(_reviewed_ref(reference) == {"sha256": digest, "bytes": len(raw)},
+                           "physical custody writer returned a different byte descriptor")
+            references[key] = dict(reference)
+        return references[key]
+
+    return _reviewed_copy(_reviewed_transport_document(skeleton, byte_values, put,
+        schema=_REVIEWED_PHYSICAL_CUSTODY_TRANSPORT_SCHEMA, digest_field="physical_custody_inputs_sha256",
+        digest=expected_physical_custody_inputs_sha256))
 
 
 def _reviewed_physical_custody(selection, *, binding, selected, manifest, admitted, exposures, bound, receipt, require):
@@ -1297,21 +1368,11 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                        "unsupported_historical_id_reactivation")
 
     byte_values = []
-    def skeleton(item, path):
-        if type(item) is bytes:
-            _reviewed_need(len(item) <= MAX_REVIEWED_ARTIFACT_BYTES, "unsupported_reviewed_artifact_capacity")
-            _reviewed_need(len(byte_values) < 4096, "unsupported_admission_byte_leaf_capacity")
-            byte_values.append((list(path), item))
-            return None
-        if type(item) is dict:
-            return {key: skeleton(child, path + [key]) for key, child in sorted(item.items())}
-        if type(item) is list:
-            return [skeleton(child, path + [index]) for index, child in enumerate(item)]
-        return item
-    admission_skeleton = skeleton(admission_snapshot, [])
+    admission_skeleton = _reviewed_transport_skeleton(admission_snapshot, [], byte_values)
     _reviewed_wire(admission_skeleton)
     admission_leaf_count = len(byte_values)
-    bound_skeleton = skeleton(bound_snapshot, []) if bound_snapshot is not None else None
+    bound_skeleton = (_reviewed_transport_skeleton(bound_snapshot, [], byte_values)
+                      if bound_snapshot is not None else None)
     if bound_skeleton is not None:
         _reviewed_wire(bound_skeleton)
     _reviewed_need(sum(len(raw) for _, raw in byte_values) <= MAX_REVIEWED_STAGE_BYTES,
@@ -1427,10 +1488,8 @@ def _stage_reviewed_cycle_inputs(registry, *, transition_kind, parent_artifact, 
                 staged_artifacts.append(reference)
             return reference
         def transport(skeleton_value, selected_bytes, *, schema, digest_field, digest):
-            leaves = [{"path": path, "kind": "artifact_bytes", "artifact": put(raw)} if raw else
-                      {"path": path, "kind": "empty_bytes", "bytes": 0, "sha256": hashlib.sha256(b"").hexdigest()}
-                      for path, raw in selected_bytes]
-            value = {"schema": schema, "skeleton": skeleton_value, "byte_leaves": leaves, digest_field: digest}
+            value = _reviewed_transport_document(skeleton_value, selected_bytes, put,
+                schema=schema, digest_field=digest_field, digest=digest)
             reference = put(_reviewed_wire(value))
             return reference, _reviewed_json(_reviewed_read(registry, reference))
 
