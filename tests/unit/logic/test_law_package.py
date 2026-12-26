@@ -5,7 +5,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pyarrow as pa
@@ -391,17 +390,13 @@ def test_repeated_manifest_hash_is_not_uploaded(law: dict, tmp_path: Path, monke
 
 
 def test_sorry_in_a_law_module_does_not_start_a_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ipfs_datasets_py.logic.autoformal.law_package._installed_lake", lambda: "fixture-lake")
+    events = _fixture_lake(monkeypatch)
     law_dir = tmp_path / "Law"
     law_dir.mkdir()
     (law_dir / "Duty.lean").write_text("def kept : Nat := 0\n", encoding="utf-8")
     (law_dir / "Hole.lean").write_text("theorem t : False := sorry\n", encoding="utf-8")
-
-    def refuse(*_args, **_kwargs):
-        raise AssertionError("lake started")
-
-    monkeypatch.setattr(subprocess, "run", refuse)
     result = lake_build_law(tmp_path)
+    assert not events
     assert result["lake_ok"] is False
     assert result["lake_error"] == "sorry_or_axiom"
     assert result["built"] == []
@@ -410,14 +405,10 @@ def test_sorry_in_a_law_module_does_not_start_a_build(tmp_path: Path, monkeypatc
 
 
 def test_notsorry_is_not_a_law_source_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ipfs_datasets_py.logic.autoformal.law_package._installed_lake", lambda: "fixture-lake")
     _standalone_law(tmp_path, "def notsorry : Nat := 0\n")
-
-    def fake_run(*_args, **_kwargs):
-        return subprocess.CompletedProcess(args=["lake"], returncode=1, stdout="", stderr="error: blocked")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
+    events = _fixture_lake(monkeypatch, returncode=1)
     result = lake_build_law(tmp_path)
+    assert events == ["probe", "build"]
     assert result["lake_error"] == "lake_failed"
     assert result["lake_ok"] is False
     assert result["admitted"] is False
@@ -430,11 +421,9 @@ def test_lake_cap_does_not_start_a_build(tmp_path: Path, monkeypatch: pytest.Mon
     for index in range(65):
         (law_dir / f"M{index}.lean").write_text("def x : Nat := 0\n", encoding="utf-8")
 
-    def refuse(*_args, **_kwargs):
-        raise AssertionError("lake started")
-
-    monkeypatch.setattr(subprocess, "run", refuse)
+    events = _fixture_lake(monkeypatch)
     result = lake_build_law(tmp_path)
+    assert not events
     assert result["lake_ok"] is False
     assert result["lake_error"] == "lake_module_cap"
     assert result["formalized"] is False
@@ -633,26 +622,59 @@ def test_distinct_legacy_ascii_document_ids_refuse_same_package_path(law: dict) 
         assemble_law_package(law["stitch"], law["spans"])
 
 
-def _fixture_lake(monkeypatch, *, before=None, during=None, stdout=""):
-    from ipfs_datasets_py.logic.autoformal import law_package
+def _fixture_lake(monkeypatch, *, before=None, during=None, stdout="", returncode=0, mutation=None):
+    """Author process and artifact observations for software tests; never start Lake."""
+    from dataclasses import replace
+    from ipfs_datasets_py.logic.autoformal import lake_probe, law_package
+    from ipfs_datasets_py.logic.backends import process
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
 
     events = []
+    binaries = {"/fixture/lake": "a" * 64, "/fixture/lean": "b" * 64}
 
     def installed():
         events.append("probe")
         if before:
             before()
-        return "fixture-lake"
+        return "/fixture/lake"
 
-    def run(argv, **kwargs):
-        assert argv == ["fixture-lake", "build"]
-        events.append("build")
-        if during:
-            during()
-        return subprocess.CompletedProcess(args=argv, returncode=0, stdout=stdout, stderr="")
+    def run(self, request):
+        assert request.owned_process_observation
+        cmd = request.argv
+        building = cmd == ("/fixture/lake", "build", "Law")
+        outputs = {}
+        if building:
+            events.append("build")
+            if during:
+                during()
+            outputs = {path: text.encode() for path, text in request.input_files.items()}
+            for path in request.output_paths:
+                if path.endswith(".olean"):
+                    outputs[path] = b"olean\x02" + path.encode()
+            out = stdout
+        else:
+            assert cmd[0] in binaries and cmd[1:] == ("--version",)
+            out = ("Lean (version 4.26.0)" if cmd[0].endswith("/lean")
+                   else "Lake version 5.0.0 (Lean version 4.26.0)")
+        limits = process._tool_resource_limit_envelope(request.limits)
+        resources = process.ToolResourceObservation(
+            limits, True, True, "completed", "process_exit", admission_requested_limits=limits,
+            ambient_operation_present=False, admission_deadline_monotonic=10, scheduler_acquire_seconds=0.1)
+        leader = process.NativeProcessIdentity(7, 12, 5, 7, 7)
+        lifecycle = process.NativeToolLifecycleObservation(
+            5, 10, leader, (), True, True, True, (), (), 2, 2, 0, 0, 1, 3, True)
+        result = process.ToolRunResult(
+            process.BOUNDED_TOOL_RUNNER_VERSION, process.ToolRuntime.NATIVE, cmd,
+            returncode if building else 0, out, "", 0.2, outputs, pid=7, termination_reason="completed",
+            native_lifecycle=lifecycle, resource_observation=resources, native_output_observation=(
+                process.NativeToolOutputObservation(len(out.encode()), 0, sum(map(len, outputs.values())))))
+        if mutation is not None:
+            result = mutation(result, building, replace)
+        return result
 
     monkeypatch.setattr(law_package, "_installed_lake", installed)
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(lake_probe, "_binary_pins", lambda path: binaries.copy())
+    monkeypatch.setattr(ResourceAdmittedToolRunner, "run", run)
     return events
 
 
@@ -1059,6 +1081,8 @@ def test_law_receipt_script_fields(law, tmp_path, monkeypatch, capsys, mode):
         assert exit_code == 0
         report = json.loads(captured.out)
         assert report["lake_ok"] is (mode == "ok")
+        assert report["lake_receipt"]["lake_ok"] is report["lake_ok"]
+        assert ("evidence" in report["lake_receipt"]) is (mode == "ok")
         assert not report["admitted"] and not report["formalized"] and not report["uploaded"]
         assert any(r["lake_ok"] for r in rows) == report["lake_ok"]
         if mode != "ok":
@@ -1120,7 +1144,8 @@ def test_multi_rule_package_keeps_unsupported_rule_gap_in_generated_section(law)
 
 def test_law_zero_exit_without_objects_does_not_credit_modules(tmp_path, monkeypatch):
     _standalone_law(tmp_path, "def kept : Nat := 0")
-    events = _fixture_lake(monkeypatch)
+    events = _fixture_lake(monkeypatch, mutation=lambda result, building, replace:
+                           replace(result, output_files={}) if building else result)
     result = lake_build_law(tmp_path)
     assert events == ["probe", "build"]
     assert not result["lake_ok"] and result["built"] == []

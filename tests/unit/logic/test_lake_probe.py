@@ -107,26 +107,19 @@ def test_import_tokens_are_refused_before_lake(source: str, monkeypatch) -> None
 
 
 def test_a_refused_source_is_not_written_and_an_accepted_source_is(monkeypatch) -> None:
-    import shutil
-    import subprocess
-    from pathlib import Path
-
     from ipfs_datasets_py.logic.autoformal import lake_probe
 
     calls = {"n": 0}
 
-    def fake_run(cmd, cwd=None, **kwargs):
-        if cwd is None:
-            return subprocess.CompletedProcess(cmd, 0, stdout="Lean (version 4.26.0)\n", stderr="")
+    def fake_project(lake, files, modules, *, target, timeout):
+        assert modules == ["Legal"]
         calls["n"] += 1
-        legal = Path(cwd).joinpath("Legal.lean").read_text(encoding="utf-8")
-        calls["text"] = legal
-        calls["cmd"] = list(cmd)
-        shutil.rmtree(cwd)
-        return subprocess.CompletedProcess(cmd, 0, stdout="Built Legal\n", stderr="")
+        calls["text"] = files["Legal.lean"]
+        calls["cmd"] = [lake, "build", target]
+        return _fixture_response("Built Legal\n")
 
     monkeypatch.setattr(lake_probe, "lake_executable", lambda: "/usr/bin/lake")
-    monkeypatch.setattr(lake_probe.subprocess, "run", fake_run)
+    monkeypatch.setattr(lake_probe, "_run_lake_project", fake_project)
     refused = lake_check("theorem t : False := sorry\n")
     assert calls["n"] == 0
     assert refused["lake_ok"] is False
@@ -383,23 +376,28 @@ def test_probe_needs_a_consistent_success_observation(route, report):
     assert result["admitted"] is result["formalized"] is False
 
 
+def _fixture_response(output):
+    error = next((line for line in output.splitlines() if "error:" in line), "")
+    result = {"returncode": 0, "log": output[-8000:], "error": error}
+    if not error:
+        result["evidence"] = {"build": {"stdout": output, "stderr": ""},
+                              "objects": {".lake/build/lib/lean/Legal.olean": {"bytes": 7}}}
+    return result
+
+
 @pytest.mark.parametrize("first, last, expected", [
     ("error: Legal.lean:1:0: rejected", "Built Legal", False),
     ("Built Legal", "build complete", True),
     ("no result", "Built LegalExtra", False),
 ])
 def test_probe_uses_complete_output_before_bounding_the_log(monkeypatch, tmp_path, first, last, expected):
-    import subprocess
     from ipfs_datasets_py.logic.autoformal import lake_probe
 
-    def run(cmd, **kwargs):
-        output = first + "\n" + "x" * 9000 + "\n" + last + "\n"
-        return subprocess.CompletedProcess(cmd, 0, stdout=output, stderr="")
+    def run(*args, **kwargs):
+        return _fixture_response(first + "\n" + "x" * 9000 + "\n" + last + "\n")
 
     monkeypatch.setattr(lake_probe, "lake_executable", lambda: "/fixture/lake")
-    monkeypatch.setattr(lake_probe, "_lean_toolchain", lambda: "fixture")
-    monkeypatch.setattr(lake_probe.tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(lake_probe.subprocess, "run", run)
+    monkeypatch.setattr(lake_probe, "_run_lake_project", run)
     result = lake_check("theorem t : True := trivial")
     assert result["lake_ok"] is expected
     assert len(result["log"]) <= 8000
