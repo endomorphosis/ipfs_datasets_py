@@ -313,7 +313,8 @@ def _reviewed_pins(_admission_version="v2"):
 
 
 def _reviewed_process_exclusions(prepared, original_inputs, registry, policy, reviews, current_endpoint_reports,
-        *, endpoint_trust=None, endpoint_reports_before_trust=None, _admission_version="v2"):
+        *, current_endpoint_observations, endpoint_trust=None, endpoint_reports_before_trust=None,
+        _admission_version="v2"):
     """Inventory bounded known custody bytes before accepting independent evidence.
 
     Hash complete ordinary JSON records and exact bytes/text, plus declared
@@ -331,13 +332,7 @@ def _reviewed_process_exclusions(prepared, original_inputs, registry, policy, re
         _require(remaining_bytes >= 0, "pair process exclusion byte bound exceeded")
         hashes.add(_reviewed_hashlib.sha256(raw).hexdigest())
 
-    def visit(value, harvest_pins, depth=0):
-        nonlocal remaining_nodes
-        remaining_nodes -= 1
-        _require(remaining_nodes >= 0 and depth <= 96, "pair process exclusion structure bound exceeded")
-        if type(value) is bytes:
-            known(value)
-            return
+    def known_document(value):
         try:
             raw = admission.norm._wire(value)
         except (ValueError, TypeError):
@@ -347,6 +342,15 @@ def _reviewed_process_exclusions(prepared, original_inputs, registry, policy, re
             raw = None
         if raw is not None:
             known(raw)
+
+    def visit(value, harvest_pins, depth=0):
+        nonlocal remaining_nodes
+        remaining_nodes -= 1
+        _require(remaining_nodes >= 0 and depth <= 96, "pair process exclusion structure bound exceeded")
+        if type(value) is bytes:
+            known(value)
+            return
+        known_document(value)
         if type(value) is dict:
             for key, child in value.items():
                 if harvest_pins and type(child) is str:
@@ -365,7 +369,8 @@ def _reviewed_process_exclusions(prepared, original_inputs, registry, policy, re
 
     for value in (original_inputs["endpoint_admissions"], original_inputs["source_lane"], original_inputs["formal_lane"],
                   original_inputs["expected_source_lane_bindings"], original_inputs["expected_formal_lane_bindings"],
-                  original_inputs["split_manifest"], original_inputs["dependency_manifest"], current_endpoint_reports):
+                  original_inputs["split_manifest"], original_inputs["dependency_manifest"], current_endpoint_reports,
+                  current_endpoint_observations):
         visit(value, True)
     if _admission_version == "v4":
         # The complete context inventory is a reviewed input, not independent
@@ -374,7 +379,15 @@ def _reviewed_process_exclusions(prepared, original_inputs, registry, policy, re
         # references merely because the pair declaration names them.
         visit(prepared["body"]["context_set"], True)
         if endpoint_trust is not None:
-            visit(endpoint_trust, True)
+            # The current observations above already cover every nested
+            # dependency and trust record. Also exclude their separate maps
+            # and each dependency observation before trust was attached.
+            known_document(endpoint_trust)
+            dependencies = {identity: {key: value for key, value in observation.items() if key != "current_trust"}
+                            for identity, observation in current_endpoint_observations.items()}
+            known_document(dependencies)
+            for observation in dependencies.values():
+                known_document(observation)
             # An augmented report has different bytes. Its original report and
             # the complete original map still belong to the admission replay.
             visit(endpoint_reports_before_trust, True)
@@ -621,6 +634,7 @@ def _compile_reviewed_train_relation_masks(preparation, registry, policy, review
         blockers.append("exact_whole_pair_ledger_evidence_missing_or_changed")
     forbidden_ids, forbidden_sha = _reviewed_process_exclusions(checked, copied["preparation_inputs"],
         copied["registry"], copied["policy"], copied["reviews"], current_endpoint_reports,
+        current_endpoint_observations=current_observations,
         endpoint_trust=endpoint_trust, endpoint_reports_before_trust=endpoint_reports_before_trust,
         _admission_version=_admission_version)
 

@@ -1105,6 +1105,15 @@ outside the loss. The reduction scales large finite gaps before averaging
 when their sum would overflow. Previous weights retain their original
 producer pins. A successful historical read grants no permission to fit.
 
+The [relation handoff](../../formalization/autoencoder/alignment_relation_mask_handoff.py)
+counts the current endpoint observations among the inputs that produced a
+review. A copy of those inputs cannot supply independent evidence for a
+relation. This includes the full map, its recognized JSON encodings and,
+when trust is attached, the separate trust and dependency maps and earlier
+reports. A separate witness still needs its own verifiable citation. These
+checks detect known aliases. They cannot establish the independence or
+truth of an arbitrary external document.
+
 [Mixed span replay](../../../optimizers/logic_theorem_optimizer/legal_span_mixed_replay.py)
 compares what the decoder actually receives. With the latent input
 disabled, identical token byte sequences, including token boundaries,

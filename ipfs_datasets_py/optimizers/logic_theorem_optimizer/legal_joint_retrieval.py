@@ -419,6 +419,8 @@ REVIEWED_MAX_ROWS = 128
 REVIEWED_V4_CUDA_FIT_PROFILE = "reviewed-v4-resident-cuda-fp32/v1"
 _PREDECESSOR_CPU_OWNER_SHA256 = "20a80030036c49e2e645fea0d21fb6589bcda57c9f38d5de723bf8c79e9efc36"
 _PREDECESSOR_CPU_OBJECTIVE_SHA256 = "5cee398fc3ab29f046f7d828ee62746e25ebd38fa66fa7fc88ccff5929b42500"
+_PRE_OBSERVATION_GUARD_OWNER_SHA256 = "cb018ea7cf84a5f47a3263bba36f70046e2aa1bc255742a42eb8a176428c8e8e"
+_OBSERVATION_GUARD_HANDOFF_SHA256 = "20196b0f3f87ec6350ee0146fc38773120d9615c04a163a52a3df7324693ce8e"
 _PRE_GRID_BINDINGS_OWNER_SHA256 = "a8b474a39d765461d15a86268cae519a226b1a9b855d61ad625aed5bbd2a104d"
 _PRE_GAP_SCALING_OBJECTIVE_SHA256 = "545853fabf97ab98182e02917fc24a6b9a96428836de289b422f362497fb7c26"
 _GAP_SCALING_OBJECTIVE_SHA256 = "56a200cdc795c87d80df00a43e7663390f9637ce5650e62f4e09a9bd652d2a77"
@@ -556,8 +558,22 @@ def _reviewed_implementation_compatible(checkpoint, current):
     # under their original handoff, retrieval and reader checks below.
     objectives = [role for role, digest in current_roles.items()
                   if Path(role).name == "alignment_masked_contrastive.py" and digest == _GAP_SCALING_OBJECTIVE_SHA256]
+    guarded = [role for role, digest in current_roles.items()
+               if Path(role).name == "alignment_relation_mask_handoff.py"
+               and digest == _OBSERVATION_GUARD_HANDOFF_SHA256]
+    # Compare archived weights against the actual handoff of their era.
+    # Only saved reader compatibility uses these pins. Fresh fitting always
+    # invokes the current relation owner and authenticates its evidence.
+    if len(guarded) == 1:
+        old_handoff = {**current_roles, guarded[0]: _GOVERNING_ALIAS_HANDOFF_SHA256}
+        if offered["legacy_numerical_owner"] == _legacy_owner_with_retrieval_pin(
+                legacy_owner, _PRE_OBSERVATION_GUARD_OWNER_SHA256):
+            return (len(objectives) == 1 and offered_roles == old_handoff
+                    and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256)
     if len(objectives) == 1:
         previous_roles = {**current_roles, objectives[0]: _PRE_GAP_SCALING_OBJECTIVE_SHA256}
+        if len(guarded) == 1:
+            previous_roles[guarded[0]] = _GOVERNING_ALIAS_HANDOFF_SHA256
         if offered["legacy_numerical_owner"] == _legacy_owner_with_retrieval_pin(legacy_owner, _PRE_GRID_BINDINGS_OWNER_SHA256):
             return (offered_roles == previous_roles
                     and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256)
@@ -566,10 +582,9 @@ def _reviewed_implementation_compatible(checkpoint, current):
             offered = {**offered, "reviewed_owners": offered_roles}
     # The alias check changes fresh admission only. Recognize the exact old
     # handoff for historical weights while keeping all other owner pins bound.
-    handoffs = [role for role, digest in current_roles.items()
-                if Path(role).name == "alignment_relation_mask_handoff.py" and digest == _GOVERNING_ALIAS_HANDOFF_SHA256]
-    if len(handoffs) == 1 and offered_roles[handoffs[0]] == _PRE_GOVERNING_ALIAS_HANDOFF_SHA256:
-        offered = {**offered, "reviewed_owners": {**offered_roles, handoffs[0]: current_roles[handoffs[0]]}}
+    if (len(guarded) == 1 and offered_roles[guarded[0]] in (
+            _GOVERNING_ALIAS_HANDOFF_SHA256, _PRE_GOVERNING_ALIAS_HANDOFF_SHA256)):
+        offered = {**offered, "reviewed_owners": {**offered_roles, guarded[0]: current_roles[guarded[0]]}}
     # These predecessors use the same numerical reader.
     if any(offered == {**current, "legacy_numerical_owner": _legacy_owner_with_retrieval_pin(legacy_owner, pin)}
            for pin in (_PRE_QUERY_CENSUS_OWNER_SHA256, _PRE_BACKEND_PRECISION_OWNER_SHA256,
@@ -1215,7 +1230,8 @@ def _legacy_implementation_compatible(checkpoint, source_profile):
             _PREDECESSOR_CPU_OWNER_SHA256, _PRE_QUERY_CENSUS_OWNER_SHA256,
             _PRE_BACKEND_PRECISION_OWNER_SHA256, _PRE_BATCHED_CUDA_READBACK_OWNER_SHA256,
             _PRE_REVIEWED_RELOCATION_OWNER_SHA256, _PRE_SPARSE_RANKING_OWNER_SHA256,
-            _PRE_REFUSAL_REPLAY_OWNER_SHA256, _PRE_GRID_BINDINGS_OWNER_SHA256))
+            _PRE_REFUSAL_REPLAY_OWNER_SHA256, _PRE_GRID_BINDINGS_OWNER_SHA256,
+            _PRE_OBSERVATION_GUARD_OWNER_SHA256))
         return (checkpoint.get("implementation") in accepted
                 and _legacy_numerical_ast_identity(Path(__file__).read_bytes()) == SELECTED_LEGACY_NUMERICAL_AST_SHA256)
     expected = _selected_legacy_source_profile(checkpoint)
@@ -1228,7 +1244,7 @@ def _random_ranking_implementation_compatible(offered):
     return (offered == current or (
         offered in tuple(_legacy_owner_with_retrieval_pin(current, pin) for pin in (
             _PRE_SPARSE_RANKING_OWNER_SHA256, _PRE_REFUSAL_REPLAY_OWNER_SHA256,
-            _PRE_GRID_BINDINGS_OWNER_SHA256))
+            _PRE_GRID_BINDINGS_OWNER_SHA256, _PRE_OBSERVATION_GUARD_OWNER_SHA256))
         and _reviewed_cpu_reader_ast_sha256() == _COMPATIBLE_REVIEWED_READER_AST_SHA256
     ))
 

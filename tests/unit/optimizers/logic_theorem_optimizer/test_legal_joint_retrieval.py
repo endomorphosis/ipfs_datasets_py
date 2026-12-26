@@ -4191,17 +4191,73 @@ def test_reviewed_grid_reader_preserves_previous_objective_and_retriever_pins(co
     legacy = previous["legacy_numerical_owner"]
     legacy["files"]["legal_joint_retrieval.py"] = "a8b474a39d765461d15a86268cae519a226b1a9b855d61ad625aed5bbd2a104d"
     owners = previous["reviewed_owners"]
+    handoff = next(path for path in owners if Path(path).name == "alignment_relation_mask_handoff.py")
+    owners[handoff] = "e7f53e3aeafad21da06b00131a6030d14629a5f2fd5294ec7b94911b7b162955"
     objective = next(path for path in owners if Path(path).name == "alignment_masked_contrastive.py")
     owners[objective] = "545853fabf97ab98182e02917fc24a6b9a96428836de289b422f362497fb7c26"
     offered = {"implementation": previous, "config": config}
     assert retrieval._reviewed_implementation_compatible(offered, current)
     assert retrieval._legacy_implementation_compatible({"implementation": legacy}, None)
     assert retrieval._random_ranking_implementation_compatible(legacy)
-    mixed = copy.deepcopy(offered)
-    mixed["implementation"]["reviewed_owners"][objective] = current["reviewed_owners"][objective]
-    assert not retrieval._reviewed_implementation_compatible(mixed, current)
+    for role in (objective, handoff):
+        mixed = copy.deepcopy(offered)
+        mixed["implementation"]["reviewed_owners"][role] = current["reviewed_owners"][role]
+        assert not retrieval._reviewed_implementation_compatible(mixed, current)
     for pins, name in ((owners, objective), (legacy["files"], "legal_joint_retrieval.py")):
         old = pins[name]
         pins[name] = "0" * 64
         assert not retrieval._reviewed_implementation_compatible(offered, current)
         pins[name] = old
+
+
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+@pytest.mark.parametrize("relocate", [False, True])
+def test_signed_grid_checkpoint_keeps_the_pre_observation_reader_set(version, relocate):
+    current = retrieval._reviewed_implementation(version)
+    previous = copy.deepcopy(current)
+    legacy = previous["legacy_numerical_owner"]
+    legacy["files"]["legal_joint_retrieval.py"] = "cb018ea7cf84a5f47a3263bba36f70046e2aa1bc255742a42eb8a176428c8e8e"
+    if relocate:
+        previous["reviewed_owners"] = {
+            "/prior/ipfs_datasets_py/" + path.rsplit("/ipfs_datasets_py/", 1)[1]: pin
+            for path, pin in previous["reviewed_owners"].items()
+        }
+    owners = previous["reviewed_owners"]
+    handoff = next(path for path in owners if Path(path).name == "alignment_relation_mask_handoff.py")
+    objective = next(path for path in owners if Path(path).name == "alignment_masked_contrastive.py")
+    old_handoff = "e7f53e3aeafad21da06b00131a6030d14629a5f2fd5294ec7b94911b7b162955"
+    new_handoff = owners[handoff]
+    assert old_handoff != new_handoff
+    owners[handoff] = old_handoff
+    offered = {"implementation": previous, "config": {}}
+    before = copy.deepcopy(offered)
+    assert retrieval._reviewed_implementation_compatible(offered, current)
+    assert offered == before
+    assert retrieval._legacy_implementation_compatible({"implementation": legacy}, None)
+    assert retrieval._random_ranking_implementation_compatible(legacy)
+    if version == "v4":
+        offered["config"] = {"fit_execution_profile": retrieval.REVIEWED_V4_CUDA_FIT_PROFILE}
+        assert retrieval._reviewed_implementation_compatible(offered, current)
+    for role in owners:
+        pin = owners[role]
+        owners[role] = "0" * 64
+        assert not retrieval._reviewed_implementation_compatible(offered, current)
+        owners[role] = pin
+    for role, replacement in (
+        (handoff, new_handoff),
+        (handoff, "0156c2a268ea09a06390663d2c12ca794dd83c2bea3c75563c1bddb6bda8c5e3"),
+        (objective, "545853fabf97ab98182e02917fc24a6b9a96428836de289b422f362497fb7c26"),
+    ):
+        pin = owners[role]
+        owners[role] = replacement
+        assert not retrieval._reviewed_implementation_compatible(offered, current)
+        owners[role] = pin
+
+
+def test_signed_grid_previous_handoff_cannot_replace_current_fit_owner():
+    current = retrieval._reviewed_implementation("v4")
+    offered = {"implementation": copy.deepcopy(current), "config": {}}
+    pins = offered["implementation"]["reviewed_owners"]
+    key = next(p for p in pins if Path(p).name == "alignment_relation_mask_handoff.py")
+    pins[key] = "e7f53e3aeafad21da06b00131a6030d14629a5f2fd5294ec7b94911b7b162955"
+    assert not retrieval._reviewed_implementation_compatible(offered, current)

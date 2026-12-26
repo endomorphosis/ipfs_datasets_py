@@ -1,5 +1,27 @@
 # Current handoff
 
+### Independent evidence for reviewed retrieval
+
+LIR-17 and LIR-20. Eight local controls reproduced reuse of the review's
+own observations as evidence for a relation. The handoff now rejects the
+replayed map and its recognized exports, including the v4 inputs before
+trust augmentation. Keep independently cited evidence for each required
+relation. A required relation with insufficient support blocks the handoff.
+Unknown pairs stay outside the loss.
+
+Updating the handoff also invalidated two reader checks. The joint loader
+now checks the historical retriever, objective and handoff as a set. It
+refuses mismatched generations. All 55 distinct fixture checkpoints
+loaded with their original bytes, including the 17 in the first historical
+panel. This check preserves identities without authorizing new training.
+
+Local CI on a0a07986 with the four proposed source and test changes passed
+906 distinct cases across seven groups. These cover 83 contrastive tests,
+395 joint retrieval tests, 337 relation handoff tests and 91 declaration
+tests. One whole-file invocation stopped before collection and the revised
+invocation ran all its cases. These results cover software behavior on
+authored fixtures. They establish no legal approval or real model gain.
+
 ### Reopen a checked corpus against the original archive digest
 
 The V4 reader now checks the review and compiler records against the

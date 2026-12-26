@@ -1848,7 +1848,8 @@ def test_reviewed_v4_endpoint_current_trust_preserves_signed_inputs(monkeypatch,
         assert "endpoint_current_training_admission_unavailable:" + target in result["blockers"]
 
 
-def test_reviewed_v4_current_trust_key_is_not_independent_pair_process_evidence(reviewed_pair_case_v4):
+@pytest.mark.parametrize("witness", ["key", "observations"])
+def test_reviewed_v4_current_trust_key_is_not_independent_pair_process_evidence(reviewed_pair_case_v4, witness):
     import hashlib
 
     from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
@@ -1882,7 +1883,13 @@ def test_reviewed_v4_current_trust_key_is_not_independent_pair_process_evidence(
     original_key = next(key for key in original_registry["keys"] if key["key_id"] == key_id)
     assert selected_key != original_key
 
-    raw = admission.norm._wire(selected_key)
+    if witness == "key":
+        raw = admission.norm._wire(selected_key)
+    else:
+        raw = admission.norm._wire({
+            endpoint: dict(observation, current_trust=current_trust[endpoint])
+            for endpoint, observation in case["current_endpoint_observations"].items()
+        })
     evidence_id = "fixture:aliased-v4-current-endpoint-review-key"
     ref = {"artifact_id": evidence_id, "sha256": hashlib.sha256(raw).hexdigest()}
     for pair in case["preparation_inputs"]["body"]["pairs"]:
@@ -1920,7 +1927,8 @@ def test_reviewed_v4_current_trust_key_is_not_independent_pair_process_evidence(
     assert "reviewed_relationship_independent_process_evidence_missing_or_changed" in report["objective_blockers"]
 
 
-def test_reviewed_v4_historical_endpoint_report_map_remains_excluded_with_current_trust(reviewed_pair_case_v4):
+@pytest.mark.parametrize("witness", ["reports", "observations"])
+def test_reviewed_v4_historical_endpoint_report_map_remains_excluded_with_current_trust(reviewed_pair_case_v4, witness):
     import hashlib
 
     from ipfs_datasets_py.logic.autoformal import legal_graph_review as auth
@@ -1948,7 +1956,7 @@ def test_reviewed_v4_historical_endpoint_report_map_remains_excluded_with_curren
             "expected_policy_sha256": auth.digest(policy),
         }
 
-    raw = admission.norm._wire(historical_reports)
+    raw = admission.norm._wire(historical_reports if witness == "reports" else observations)
     evidence_id = "fixture:aliased-v4-historical-endpoint-report-map"
     ref = {"artifact_id": evidence_id, "sha256": hashlib.sha256(raw).hexdigest()}
     for pair in case["preparation_inputs"]["body"]["pairs"]:
@@ -2044,3 +2052,60 @@ def test_reviewed_pair_reencoded_inputs_are_not_independent_evidence(request, ve
     assert report["reviewed_objective_mask_ready"] is False
     assert not any(map(any, report["objective_positive_mask"]))
     assert not any(map(any, report["objective_permitted_negative_mask"]))
+
+
+@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
+@pytest.mark.parametrize("use", ["incompatible", "obligation", "supplement", "independent"])
+def test_reviewed_pair_current_observations_are_not_independent_evidence(request, version, use):
+    import hashlib
+
+    case = reviewed_pair_clone_v2(request.getfixturevalue("reviewed_pair_case_" + version))
+    observations = case["current_endpoint_observations"]
+    # The complete current inventory and each endpoint observation are both
+    # replay inputs, even when exported to another encoding under a new ID.
+    if use == "independent":
+        raw = json.dumps({"inputs": observations, "review_record":
+            "Fictional separate review of directed meaning and pair purpose."}).encode("utf-8")
+    elif use == "obligation":
+        raw = subject.relations._reviewed_owners(version)[0].norm._wire(next(iter(observations.values())))
+    else:
+        raw = json.dumps(observations, indent=2).encode("utf-16")
+    evidence_id = "fixture:renamed-current-endpoint-observations"
+    ref = {"artifact_id": evidence_id, "sha256": hashlib.sha256(raw).hexdigest()}
+    case["evidence"][evidence_id] = raw
+    pairs = case["preparation_inputs"]["body"]["pairs"]
+    incompatible = next(pair for pair in pairs if pair["relation"] == "incompatible")
+    if use in ("incompatible", "independent"):
+        # A separate record can cite the inputs. Appending a bare copy to
+        # valid relationship evidence still violates the every-reference rule.
+        if use == "independent":
+            incompatible["evidence_refs"] = [deepcopy(ref)]
+        else:
+            incompatible["evidence_refs"].append(ref)
+        _refresh_reviewed_pair_ledger(case, version)
+    if use != "incompatible":
+        for claim in case["reviews"]:
+            for obligation in claim["context_closure"]["obligations"]:
+                refs = obligation["evidence_refs"]
+                if use != "supplement":
+                    refs[:] = [refs[0]]
+                refs.append(deepcopy(ref))
+        reviewed_pair_resign_v2(case)
+
+    args, options = reviewed_mask_arguments_v2(case)
+    report = getattr(subject, "compile_reviewed_train_relation_masks_" + version)(*args, **options)
+    assert report["review_authority"]["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert not any(report["current_endpoint_blockers"].values())
+    assert report["training_executed"] is report["model_executed"] is False
+    ready = use in ("supplement", "independent")
+    assert report["reviewed_objective_mask_ready"] is report["reviewed_pair_labels_authenticated"] is ready
+    invalid_pair = "reviewed_relationship_independent_process_evidence_missing_or_changed"
+    invalid_obligation = "every_pair_review_obligation_needs_whole_ledger_and_independent_process_evidence"
+    assert (invalid_pair in report["objective_blockers"]) == (use == "incompatible")
+    assert (invalid_obligation in report["objective_blockers"]) == (use == "obligation")
+    for index, pair in enumerate(pairs):
+        row, column = divmod(index, report["formal_row_count"])
+        assert report["objective_positive_mask"][row][column] is (
+            ready and pair["relation"] in ("corresponding", "equivalent"))
+        assert report["objective_permitted_negative_mask"][row][column] is (
+            ready and pair["relation"] == "incompatible")
