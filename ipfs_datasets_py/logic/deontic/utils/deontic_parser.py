@@ -6610,8 +6610,26 @@ def _clean_action(value: str) -> str:
     return text
 
 
+# Leading statutory qualifier phrases that precede the main verb and must not be
+# mistaken for it (span-cache regression: action_verb "to" for "to the maximum
+# extent practicable, avoid ..."). Closed boilerplate list, comma-bounded so a
+# bare infinitive ("to pay taxes") is never treated as a qualifier phrase.
+_LEADING_ACTION_QUALIFIER_RE = re.compile(
+    r"(?i)^\s*(?:"
+    r"to\s+the\s+(?:maximum|greatest|fullest|full)\s+extent\s+\w+"
+    r"|to\s+the\s+extent\s+\w+"
+    r"|as\s+(?:appropriate|necessary|practicable|practicably|feasible|possible|required|directed|prescribed|soon\s+as\s+\w+)"
+    r"|where\s+(?:practicable|practicably|feasible|possible|appropriate|necessary)"
+    r")\b[^,;:]*[,;:]\s*"
+)
+_LEADING_INFINITIVE_TO_RE = re.compile(r"(?i)^\s*to(?:\s+|$)")
+
+
 def _first_verb(action: str) -> str:
-    words = re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", _action_without_mental_state(action) or "")
+    text = _action_without_mental_state(action) or ""
+    text = _LEADING_ACTION_QUALIFIER_RE.sub("", text, count=1)
+    text = _LEADING_INFINITIVE_TO_RE.sub("", text, count=1)
+    words = re.findall(r"[A-Za-z][A-Za-z0-9'’\-]*", text)
     return words[0].lower() if words else ""
 
 

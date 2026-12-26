@@ -2825,13 +2825,38 @@ def _graph_data_from_triples(
 
 
 def _public_formula_record(record: Mapping[str, Any]) -> dict[str, Any]:
-    return {
+    # The semantic/omission ledger must survive the view boundary: downstream
+    # consumers (span caches, proof obligations) otherwise see a bare formula
+    # with parse_ok and no record of dropped conditions or unvalidated meaning
+    # (span-cache regression: 10 U.S.C. 4873 condition silently omitted).
+    projected = {
         "formula": record.get("formula"),
         "proof_input": record.get("proof_input"),
         "parse_ok": bool(record.get("parse_ok")),
         "predicates": list(record.get("predicates") or []),
         "source_id": record.get("source_id"),
+        "semantically_validated": bool(record.get("semantically_validated")),
+        "requires_semantic_validation": bool(
+            record.get("requires_semantic_validation", True)
+        ),
+        "semantic_diagnostics": list(record.get("semantic_diagnostics") or []),
     }
+    for key in (
+        "proof_ready",
+        "repair_required",
+        "requires_validation",
+        "blockers",
+        "omitted_formula_slots",
+        "parser_warnings",
+    ):
+        if key in record:
+            value = record[key]
+            if isinstance(value, Mapping):
+                value = dict(value)
+            elif isinstance(value, (list, tuple)):
+                value = list(value)
+            projected[key] = value
+    return projected
 
 
 def _document_id(prefix: str, text: str) -> str:
