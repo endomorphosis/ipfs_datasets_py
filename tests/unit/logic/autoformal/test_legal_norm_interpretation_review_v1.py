@@ -630,11 +630,16 @@ class Guard(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0,Guard())
 from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as owner
 assert owner.norm_review_sha256({'unsigned':'only'}) == 'd362ea238923c97be34a473d34dc8676020d78a250be3af8d55ddc152c23d840'
-assert owner.__all__ == ['prepare_norm_review_evidence_v1','build_norm_review_subject_v1',
+assert owner.__all__[:11] == ['prepare_norm_review_evidence_v1','build_norm_review_subject_v1',
     'assess_norm_reviews_v1','validate_norm_review_assessment_v1','norm_review_sha256',
     'prepare_counted_norm_review_evidence_v1','validate_counted_norm_review_evidence_v1',
     'prepare_parent_norm_review_evidence_v1','validate_parent_norm_review_evidence_v1',
     'prepare_mixed_parent_norm_review_evidence_v1','validate_mixed_parent_norm_review_evidence_v1']
+assert set(owner.__all__[11:]) == {
+    'build_parent_norm_review_subject_v1','validate_parent_norm_review_subject_v1',
+    'assess_parent_norm_reviews_v1','validate_parent_norm_review_assessment_v1',
+    'build_mixed_parent_norm_review_subject_v1','validate_mixed_parent_norm_review_subject_v1',
+    'assess_mixed_parent_norm_reviews_v1','validate_mixed_parent_norm_review_assessment_v1'}
 from ipfs_datasets_py.logic.autoformal import legal_norm_content_responses_v1 as content
 assert content.__all__ == ['build_norm_content_template_v1','build_norm_content_response_v1',
     'assess_norm_content_responses_v1','validate_norm_content_assessment_v1','norm_content_sha256',
@@ -654,7 +659,7 @@ print(json.dumps({'operation_imports':attempts,'exports':owner.__all__, 'content
     result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code, str(root)],
         cwd=str(root), capture_output=True, text=True, timeout=20, check=True)
     observed = json.loads(result.stdout)
-    assert observed["operation_imports"] == [] and len(observed["exports"]) == 11
+    assert observed["operation_imports"] == [] and len(observed["exports"]) == 19
     assert len(observed["content_exports"]) == 17
 
 
@@ -1717,3 +1722,220 @@ def test_documentary_parent_review_retains_full_physical_closure(
     del forged["producer_pins"][next(k for k in physical if k.endswith("/legal_paired_payload_intake_v1.py"))]
     with pytest.raises(ValueError, match="producer commitments"):
         build(forged, expected_preparation_sha256=owner.norm_review_sha256(forged), **arguments)
+
+
+@pytest.fixture(scope="module")
+def parent_candidate_review_evidence(owner, tmp_path_factory, mixed_retained_reports):
+    directory = tmp_path_factory.mktemp("parent-candidate-subject-originals")
+    source = fixture.documentary_parent_source(directory)
+    object_case = parent_review_materialize(owner, directory, source_value=deepcopy(source))
+    cases = {"parent": object_case}
+    for index, name in enumerate(("mixed_parent", "mixed_alternative")):
+        arguments = mixed_parent_review_arguments(
+            directory, mixed_retained_reports, alternative=index, source_value=deepcopy(source))
+        cases[name] = {"arguments": arguments,
+                       "preparation": owner.prepare_mixed_parent_norm_review_evidence_v1(**arguments)}
+    return cases
+
+
+def _parent_candidate_domain(owner, profile):
+    from types import SimpleNamespace
+
+    prefix = "PARENT_CANDIDATE_" if profile == "parent" else "MIXED_PARENT_CANDIDATE_"
+    return SimpleNamespace(**{key: getattr(owner, prefix + key)
+                              for key in ("SUBJECT_SCHEMA", "CLAIM_SCHEMA", "SCHEMA", "ACTION", "AUDIENCE")})
+
+
+def _parent_candidate_claim_data(owner, value, profile):
+    data = deepcopy({key: value[key] for key in ("arguments", "preparation")})
+    preparation = data["preparation"]
+    manifest = preparation["dependency_manifest"]
+    data["manifest"] = manifest
+    data["build_arguments"] = dict(
+        **data["arguments"], expected_preparation_sha256=owner.norm_review_sha256(preparation),
+        expected_manifest_sha256=manifest["manifest_sha256"],
+        required_dependency_ids=preparation["required_dependency_ids"],
+    )
+    data["subject"] = getattr(owner, f"build_{profile}_norm_review_subject_v1")(
+        preparation, manifest, **data["build_arguments"])
+    return data
+
+
+def _validate_parent_candidate_subject(owner, profile, data, offered):
+    return getattr(owner, f"validate_{profile}_norm_review_subject_v1")(
+        offered, data["preparation"], data["manifest"],
+        expected_subject_sha256=signatures.digest(offered), **data["build_arguments"])
+
+
+def _assert_parent_candidate_assessment(report, preparation):
+    assert_parent_review_unqualified(report)
+    assert report["original_parent_context"] == preparation["original_parent_context"]
+    assert report["original_unresolved"] == preparation["correspondence"]["retained_unresolved"]
+    assert report["accepted_view_eligible"] is False
+    assert report["training_qualified"] is report["admitted"] is False
+
+
+@pytest.mark.parametrize("profile", ["parent", "mixed_parent"])
+def test_parent_candidate_subject_replays_physical_custody_and_pending_assessment(
+        owner, parent_candidate_review_evidence, profile):
+    original = parent_candidate_review_evidence[profile]
+    data = _parent_candidate_claim_data(owner, original, profile)
+    snapshot = deepcopy(data)
+    preparation, subject, manifest = data["preparation"], data["subject"], data["manifest"]
+    domain = _parent_candidate_domain(owner, profile)
+    assert subject["schema"] == domain.SUBJECT_SCHEMA
+    assert subject["source_identity"] == preparation["source_identity"]
+    assert subject["graph_sha256"] == preparation["correspondence_sha256"]
+    assert subject["ast_sha256"] == preparation["ast_sha256"]
+    assert subject["native_ast_sha256"] == preparation["native_ast_sha256"]
+    assert (subject["native_ast_sha256"] is None) is (profile == "mixed_parent")
+    assert subject["context_slot_ids"] == preparation["obligation_ids"]
+    assert subject["context_slot_ids"] != preparation["context_obligation_ids"]
+    assert subject["dependency_manifest_sha256"] == manifest["manifest_sha256"]
+    assert subject["required_dependency_ids"] == preparation["required_dependency_ids"]
+    assert subject["dependency_artifacts"] == [
+        {"artifact_id": row["artifact_id"], "artifact_sha256": row["artifact_sha256"]}
+        for row in manifest["artifacts"]
+    ]
+    assert subject["native_binding"]["preparation_sha256"] == owner.norm_review_sha256(preparation)
+    assert signatures.wire(subject)
+    assert _validate_parent_candidate_subject(owner, profile, data, subject) == subject
+
+    denied = pending(domain, data)
+    args, kwargs = assessment_arguments(owner, denied)
+    report = getattr(owner, f"assess_{profile}_norm_reviews_v1")(*args, **kwargs)
+    assert report["schema"] == domain.SCHEMA
+    assert report["evidence_assessment_status"] == "pending"
+    assert report["review_count"] == report["authenticated_evidence_count"] == 0
+    assert "trust_registry_unavailable" in report["blockers"]
+    _assert_parent_candidate_assessment(report, preparation)
+    validate = getattr(owner, f"validate_{profile}_norm_review_assessment_v1")
+    assert validate(report, *args, **kwargs) == report
+    forged = dict(report, norm_interpretation_ready=True)
+    forged["assessment_sha256"] = owner.norm_review_sha256(
+        {key: value for key, value in forged.items() if key != "assessment_sha256"})
+    with pytest.raises(ValueError):
+        validate(forged, *args, **kwargs)
+    assert data == snapshot
+    assert original["preparation"]["subject"] is original["preparation"]["registry"] is None
+
+
+@pytest.mark.parametrize("profile", ["parent", "mixed_parent"])
+def test_parent_candidate_subject_authenticates_fictional_roles_without_promotion(
+        owner, parent_candidate_review_evidence, profile):
+    case = _parent_candidate_claim_data(owner, parent_candidate_review_evidence[profile], profile)
+    data = synthetic(_parent_candidate_domain(owner, profile), case)
+    # Exercise the external wire shape with fictional keys and a declared
+    # closure, so the generic readiness flag cannot be used as admission.
+    data["registry"]["mode"] = data["policy"]["mode"] = "external_pinned_trust"
+    refresh(data)
+    args, kwargs = assessment_arguments(owner, data)
+    report = getattr(owner, f"assess_{profile}_norm_reviews_v1")(*args, **kwargs)
+    assert report["authenticated_evidence_count"] == 2
+    assert report["review_prerequisites_satisfied_under_selected_trust"] is True
+    assert {row["role"] for row in report["reviews"]} == set(signatures.ROLES)
+    assert all(row["signature_status"] == "valid" and row["signed_context_declaration_complete"]
+               for row in report["reviews"])
+    _assert_parent_candidate_assessment(report, case["preparation"])
+
+
+@pytest.mark.parametrize("damage", ["source", "slots", "ast", "native"])
+def test_parent_candidate_subject_resealed_substitution_refused(
+        owner, parent_candidate_review_evidence, damage):
+    profile = "mixed_parent"
+    data = _parent_candidate_claim_data(owner, parent_candidate_review_evidence[profile], profile)
+    forged = deepcopy(data["subject"])
+    if damage == "source":
+        forged["source_identity"]["source_occurrence_cid"] = "fixture:other-physical-occurrence"
+    elif damage == "slots":
+        forged["context_slot_ids"].reverse()
+    else:
+        field = "ast_sha256" if damage == "ast" else "native_ast_sha256"
+        forged[field] = "0" * 64
+    with pytest.raises(ValueError):
+        _validate_parent_candidate_subject(owner, profile, data, forged)
+
+
+@pytest.mark.parametrize("damage", ["resealed_artifact", "reordered_roster"])
+def test_parent_candidate_subject_requires_exact_original_manifest(
+        owner, parent_candidate_review_evidence, damage):
+    profile = "parent"
+    data = parent_candidate_review_evidence[profile]
+    preparation = data["preparation"]
+    manifest = deepcopy(preparation["dependency_manifest"])
+    required = list(preparation["required_dependency_ids"])
+    if damage == "reordered_roster":
+        required[1], required[2] = required[2], required[1]
+    else:
+        manifest["artifacts"][1]["artifact_sha256"] = "0" * 64
+        manifest = dependencies.build_dependency_manifest(
+            manifest["artifacts"], manifest["edges"], expected_artifact_ids=required)
+    with pytest.raises(ValueError):
+        owner.build_parent_norm_review_subject_v1(
+            preparation, manifest, expected_preparation_sha256=owner.norm_review_sha256(preparation),
+            expected_manifest_sha256=manifest["manifest_sha256"],
+            required_dependency_ids=required, **data["arguments"])
+
+
+def test_parent_candidate_subject_distinguishes_interpretations_of_the_same_occurrence(
+        owner, parent_candidate_review_evidence):
+    profile = "mixed_parent"
+    first = _parent_candidate_claim_data(owner, parent_candidate_review_evidence[profile], profile)
+    alternate = _parent_candidate_claim_data(
+        owner, parent_candidate_review_evidence["mixed_alternative"], profile)
+    a, b = first["subject"], alternate["subject"]
+    assert a["source_identity"] == b["source_identity"]
+    assert a["ast_sha256"] != b["ast_sha256"]
+    assert a["scope_id"] != b["scope_id"]
+    assert signatures.digest(a) != signatures.digest(b)
+    with pytest.raises(ValueError):
+        _validate_parent_candidate_subject(owner, profile, first, b)
+
+
+def test_parent_candidate_subject_replays_original_request_bytes(
+        owner, parent_candidate_review_evidence):
+    data = _parent_candidate_claim_data(owner, parent_candidate_review_evidence["parent"], "parent")
+    build = deepcopy(data["build_arguments"])
+    inputs = build["correspondence_inputs"]
+    inputs["mapping_request_raw"] += b" "
+    inputs["expected_mapping_request_sha256"] = sha(inputs["mapping_request_raw"])
+    with pytest.raises(ValueError):
+        owner.build_parent_norm_review_subject_v1(data["preparation"], data["manifest"], **build)
+
+
+@pytest.mark.parametrize("foreign", ["legacy", "other_parent"])
+def test_parent_candidate_subject_refuses_genuinely_signed_cross_domain_claims(
+        owner, parent_candidate_review_evidence, foreign):
+    profile = "mixed_parent"
+    case = _parent_candidate_claim_data(owner, parent_candidate_review_evidence[profile], profile)
+    data = synthetic(_parent_candidate_domain(owner, profile), case)
+    wrong_domain = owner if foreign == "legacy" else _parent_candidate_domain(owner, "parent")
+    data["reviews"][0].update(schema=wrong_domain.CLAIM_SCHEMA,
+                              action=wrong_domain.ACTION, audience=wrong_domain.AUDIENCE)
+    refresh(data)
+    args, kwargs = assessment_arguments(owner, data)
+    with pytest.raises(ValueError, match="domain"):
+        owner.assess_mixed_parent_norm_reviews_v1(*args, **kwargs)
+
+
+def test_parent_candidate_subject_rechecks_caller_after_final_encoding(
+        owner, parent_candidate_review_evidence, monkeypatch):
+    case = _parent_candidate_claim_data(owner, parent_candidate_review_evidence["parent"], "parent")
+    build = deepcopy(case["build_arguments"])
+    changed = []
+    schema = _parent_candidate_domain(owner, "parent").SUBJECT_SCHEMA
+
+    def mutate_after_encoder(encode):
+        def changed_input(value):
+            raw = encode(value)
+            if type(value) is dict and value.get("schema") == schema and not changed:
+                build["correspondence_inputs"]["mapping_request_raw"] += b" "
+                changed.append(True)
+            return raw
+        return changed_input
+
+    monkeypatch.setattr(owner, "_wire", mutate_after_encoder(owner._wire))
+    monkeypatch.setattr(signatures, "wire", mutate_after_encoder(signatures.wire))
+    with pytest.raises(ValueError):
+        owner.build_parent_norm_review_subject_v1(case["preparation"], case["manifest"], **build)
+    assert changed == [True]
