@@ -539,6 +539,17 @@ def _claim_covers_obligation_sources(
     selected = next((item for item in artifact.proof_obligations if item.obligation_id == obligation_id), None)
     if selected is None:
         return False
+    # The request and checked Lean receipt already agree on the translation.
+    # Its optional input pins must also name this artifact and obligation.
+    # Distinct obligations can have identical Lean propositions.
+    translation = binding["request"]["payload"].get("translation")
+    if translation is not None:
+        if ("formal_artifact_digest" in translation
+                and translation["formal_artifact_digest"] != artifact.digest):
+            return False
+        if ("proof_obligation_digest" in translation
+                and translation["proof_obligation_digest"] != selected.digest):
+            return False
 
     subjects = {item.subject_id: item for item in artifact.source_map.bindings}
     spans = {span.span_id: span.source_ref_id for span in artifact.source_map.spans}
@@ -709,7 +720,7 @@ def _validate_proof_binding(
         binding, artifact, receipt.obligation_id,
     ):
         raise LegalProofIntegrityError(
-            "claim sources or observation scope do not match the artifact, selected obligation and its premises"
+            "claim sources, translation inputs or observation scope do not match the artifact, selected obligation and its premises"
         )
     binding["context"] = context
     return binding
