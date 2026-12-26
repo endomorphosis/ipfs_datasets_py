@@ -650,6 +650,8 @@ def group_span_rows(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                         "value": term["value"],
                     },
                 )
+                if (item["kind"], item["value"]) != (term["kind"], term["value"]):
+                    raise SpanCacheError("conflicting term identity in sealed span rows")
                 if legal_id not in item["statute_ids"]:
                     item["statute_ids"].append(legal_id)
         elif status == "gap":

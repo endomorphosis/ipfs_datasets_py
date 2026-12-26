@@ -335,7 +335,8 @@ def test_incomplete_render_rejects_previous_success_and_skips_checker():
         raise AssertionError("an incomplete unit reached the native checker")
 
     for key, expected in (("overflow_ids", "lean_unit_overflow"),
-                          ("unsupported_rule_ids", "unsupported_rule")):
+                          ("unsupported_rule_ids", "unsupported_rule"),
+                          ("unresolved_statute_ids", "unresolved_statute")):
         for previous in (None, clean):
             refused = lake_receipt(source, previous, verify=True, check=unexpected,
                                    **{key: ["span#rule-2"]})

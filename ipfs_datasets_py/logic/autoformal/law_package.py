@@ -460,8 +460,14 @@ def _section_body(section: Mapping[str, Any], clauses: Sequence[Mapping[str, Any
         return body
     if section.get("header", True):
         body.extend(_statute_lines(int(section["fingerprint"])))
+        gap_names: set[str] = set()
         for span_id in section.get("gaps") or []:
-            body.extend(_string_def("gap_" + sanitize_ident(str(span_id)), str(span_id)))
+            name = "gap_" + sanitize_ident(str(span_id))
+            lines = _string_def(name, str(span_id))
+            if not lines or name in gap_names:
+                raise LawPackageError("ambiguous or unrenderable gap identity")
+            gap_names.add(name)
+            body.extend(lines)
         for slot in section.get("slots") or []:
             body.extend(_string_def("slot_" + sanitize_ident(str(slot)), str(slot)))
         if section.get("unresolved"):
@@ -1129,12 +1135,16 @@ def assemble_law_package(stitch_dir: str | Path, spans: str | Path) -> dict[str,
             built, reason = _prepare_clause(clause, catalog, len(prepared))
             if built is None:
                 if reason:
+                    label = rule_occurrence_label(clause)
+                    if not label or label in gap_ids:
+                        raise LawPackageError("ambiguous or missing gap occurrence")
+                    gap_ids.append(label)
                     manifest.append(_manifest_row(
                         legal_id=legal_id,
                         path=str(info["path"]),
                         reason=reason,
                         record_kind="gap",
-                        term_ids=[rule_occurrence_label(clause)],
+                        term_ids=[label],
                     ))
                 continue
             if built["name"] in names:

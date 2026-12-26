@@ -149,10 +149,15 @@ def term_lean_unit(
     *,
     statute_ids: Sequence[str] = (),
     term_id: str = "",
+    available_statute_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Render the capped term file and keep the statute ids that did not fit."""
+    """Retain unavailable references separately from render-cap overflow."""
 
     statutes = _statute_ids(statute_ids)
+    unresolved = []
+    if available_statute_ids is not None:
+        unresolved = [item for item in statutes if item not in available_statute_ids]
+        statutes = [item for item in statutes if item in available_statute_ids]
     overflow = statutes[MAX_TERM_STATUTES:]
     source = render_term_lean(kind, value, statute_ids=statutes)
     return {
@@ -165,6 +170,7 @@ def term_lean_unit(
         "overflow_kind": "lean_unit_overflow" if overflow else "",
         "source_sha256": _sha(source),
         "statute_ids": statutes[:MAX_TERM_STATUTES],
+        "unresolved_statute_ids": unresolved,
         "term_id": str(term_id or ""),
         "value": str(value or ""),
     }
@@ -177,6 +183,7 @@ def lake_receipt(
     verify: bool = False,
     overflow_ids: Sequence[str] = (),
     unsupported_rule_ids: Sequence[str] = (),
+    unresolved_statute_ids: Sequence[str] = (),
     check: Callable[[str], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Reuse an actual result for the same complete, currently permitted unit."""
@@ -192,16 +199,19 @@ def lake_receipt(
     }
     # Check coverage before either a cache hit or a new probe. The retained
     # prefix may be byte-identical to an earlier, smaller complete unit.
-    if overflow_ids or unsupported_rule_ids:
-        result["lake_error"] = "lean_unit_overflow" if overflow_ids else "unsupported_rule"
-        return result
+    for omitted, reason in ((overflow_ids, "lean_unit_overflow"),
+                            (unsupported_rule_ids, "unsupported_rule"),
+                            (unresolved_statute_ids, "unresolved_statute")):
+        if omitted:
+            result["lake_error"] = reason
+            return result
     refusal = source_refusal(source)
     if refusal:
         result["lake_error"] = refusal
         return result
     if isinstance(previous, Mapping) and previous.get("source_sha256") == digest:
         error = str(previous.get("lake_error") or "")
-        if error not in {"lake_not_run", "lean_unit_overflow", "unsupported_rule"}:
+        if error not in {"lake_not_run", "lean_unit_overflow", "unsupported_rule", "unresolved_statute"}:
             result.update(lake_ok=previous.get("lake_ok") is True and not error, lake_error=error)
             return result
     if verify:

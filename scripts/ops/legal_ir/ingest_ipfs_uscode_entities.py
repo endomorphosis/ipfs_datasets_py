@@ -475,7 +475,7 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
     """Assemble ready sealed spans onto prepared sections. Does not claim or admit."""
     import pyarrow as pa
     from ipfs_datasets_py.logic.autoformal.entity_cache import proof_sources_for_section, term_category
-    from ipfs_datasets_py.logic.autoformal.lean_units import lake_receipt
+    from ipfs_datasets_py.logic.autoformal.lean_units import MAX_TERM_STATUTES, lake_receipt, term_lean_unit
     from ipfs_datasets_py.logic.autoformal.meta_ontology import normalize_lookup, occurrences_for_span
     from ipfs_datasets_py.logic.autoformal.span_cache import span_groups_from_parquet
 
@@ -504,7 +504,8 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
         for row in pq.read_table(lean_path).to_pylist():
             previous[(str(row.get("unit_kind") or ""), str(row.get("unit_id") or ""))] = row
     ready = set(grouped["ready"])
-    neighborhoods, statutes, terms_out, occurrences = [], [], {}, []
+    neighborhoods, statutes, occurrences = [], [], []
+    available_statutes = set()
     checked_terms = 0
     for page in cache.section_context_pages():
         pending = []
@@ -528,7 +529,11 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
             if legal_id in ready:
                 clauses = grouped["statutes"].get(legal_id, [])
                 gaps = [item["source_span_id"] for item in grouped["gaps"].get(legal_id, [])]
-                proof = proof_sources_for_section(context, grouped["rows"], grouped["terms"])
+                # The global term file must cover the union of these closures.
+                # A single section's projection can lose other memberships.
+                available_statutes.add(legal_id)
+                available_statutes.update(targets)
+                proof = proof_sources_for_section(context, grouped["rows"])
                 neighborhoods.append({
                     "admitted": False,
                     "definition_targets": _cell(targets),
@@ -565,11 +570,6 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
                     "unit_id": legal_id,
                     "unit_kind": "statute",
                 })
-                for unit in proof["term_units"]:
-                    current = terms_out.get(unit["term_id"])
-                    if current is not None and len(current["statute_ids"]) >= len(unit["statute_ids"]):
-                        continue
-                    terms_out[unit["term_id"]] = unit
                 for clause in clauses:
                     for occurrence in occurrences_for_span(clause):
                         occurrences.append(_stamp_occurrence(
@@ -615,6 +615,7 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
                 open_stitch_slots=slots,
                 reasons=label_reasons,
             ))
+    available_statutes.difference_update(grouped["not_ready"])
     term_index = []
     for term in grouped["terms"]:
         term_index.append({
@@ -622,17 +623,22 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
             "category": term_category(term["kind"], term["value"]),
             "formalized": False,
             "kind": term["kind"],
-            "overflow": len(term["statute_ids"]) > 16,
+            "overflow": len(term["statute_ids"]) > MAX_TERM_STATUTES,
             "statute_ids": _cell(term["statute_ids"]),
             "term_id": term["term_id"],
             "value": term["value"],
         })
     lean_rows = list(statutes)
-    for term_id, unit in sorted(terms_out.items()):
+    for term in sorted(grouped["terms"], key=lambda item: item["term_id"]):
+        term_id = term["term_id"]
+        unit = term_lean_unit(
+            term["kind"], term["value"], term_id=term_id, statute_ids=term["statute_ids"],
+            available_statute_ids=available_statutes,
+        )
         verify = bool(verify_lake) and checked_terms < 8
         receipt = lake_receipt(
             unit["lean"], previous.get(("term", term_id)), verify=verify, check=check,
-            overflow_ids=unit["overflow_ids"],
+            overflow_ids=unit["overflow_ids"], unresolved_statute_ids=unit["unresolved_statute_ids"],
         )
         if receipt["checked"]:
             checked_terms += 1
@@ -644,6 +650,7 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
             "lake_ok": receipt["lake_ok"],
             "lean_source": unit["lean"],
             "overflow_ids": _cell(unit["overflow_ids"]),
+            "unresolved_statute_ids": _cell(unit["unresolved_statute_ids"]),
             "source_sha256": receipt["source_sha256"],
             "unit_id": term_id,
             "unit_kind": "term",
@@ -704,6 +711,7 @@ def stitch_entities(cache, inputs, *, spans, logic_index, destination, revision=
             ("overflow_ids", pa.string()), ("source_sha256", pa.string()), ("unit_id", pa.string()),
             ("unit_kind", pa.string()), ("span_count", pa.int64()),
             ("rendered_rule_count", pa.int64()), ("unsupported_rule_ids", pa.string()),
+            ("unresolved_statute_ids", pa.string()),
         ]),
         "logic-occurrences.parquet": pa.schema([
             ("admitted", pa.bool_()), ("formalized", pa.bool_()), ("surface", pa.string()),
