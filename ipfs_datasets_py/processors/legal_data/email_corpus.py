@@ -10,7 +10,11 @@ from email.parser import BytesParser
 from pathlib import Path
 from typing import Any
 
-from complaint_phases.knowledge_graph import KnowledgeGraphBuilder
+try:
+    from complaint_phases.knowledge_graph import KnowledgeGraphBuilder
+except ImportError:
+    KnowledgeGraphBuilder = None  # type: ignore[assignment,misc]
+
 from ipfs_datasets_py.processors.multimedia.attachment_text_extractor import extract_attachment_text
 
 try:
@@ -168,6 +172,12 @@ def build_email_graphrag_artifacts(
             combined_sections.append(f"Email record {index}\n{corpus_text}")
 
     combined_corpus = "\n\n".join(section for section in combined_sections if section.strip())
+    if KnowledgeGraphBuilder is None:
+        raise ImportError(
+            "build_email_graphrag_artifacts requires the optional "
+            "complaint_phases package (complaint_phases.knowledge_graph), "
+            "which is not installed"
+        )
     graph = KnowledgeGraphBuilder().build_from_text(combined_corpus)
 
     graph_path = graphrag_dir / "email_knowledge_graph.json"

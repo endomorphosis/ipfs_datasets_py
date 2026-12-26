@@ -4,7 +4,10 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from mediator.mediator import Mediator
+try:
+    from mediator.mediator import Mediator
+except ImportError:
+    Mediator = None  # type: ignore[assignment,misc]
 
 from .email_authority_catalog import (
     DEFAULT_EMAIL_AUTHORITY_ENRICHMENT_CATALOG,
@@ -266,6 +269,11 @@ def enrich_email_timeline_authorities(
         if catalog_path
         else merge_email_authority_enrichment_catalog(catalog_override)
     )
+    if Mediator is None:
+        raise ImportError(
+            "enrich_email_timeline_authorities requires the optional "
+            "mediator package (mediator.mediator), which is not installed"
+        )
     mediator = Mediator(backends=[])
     query_plan = build_email_authority_query_plan(
         email_timeline_handoff,

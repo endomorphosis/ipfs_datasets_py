@@ -18,7 +18,10 @@ import re
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Sequence
 from urllib.parse import urlparse
 
-from ipfs_datasets_py import llm_router
+try:
+    from ipfs_datasets_py import llm_router
+except ImportError:
+    llm_router = None  # type: ignore[assignment]
 from ipfs_datasets_py.processors.legal_data.citation_extraction import CitationExtractor
 from ipfs_datasets_py.processors.legal_data.bluebook_citation_linker import (
     BluebookCitationResolver,
@@ -2072,6 +2075,12 @@ async def run_bluebook_linker_fuzz_harness(
         generation_parse_error = None
         used_fallback_candidates = False
     else:
+        if llm_generate_func is None and llm_router is None:
+            raise ImportError(
+                "run_bluebook_linker_fuzz_harness requires the optional "
+                "ipfs_accelerate_py llm_router when no llm_generate_func "
+                "is supplied (or pass seed_only=True)"
+            )
         active_generate = llm_generate_func or llm_router.generate_text
         raw_generation = active_generate(
             prompt,
