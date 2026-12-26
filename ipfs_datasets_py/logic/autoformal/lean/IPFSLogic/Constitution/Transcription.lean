@@ -1,0 +1,345 @@
+import IPFSLogic.Constitution.Register
+
+/- Paragraph text from the three retained National Archives transcriptions
+   in the order defined by Outline. These are the captured spellings and
+   spaces. Headings, signatures and editorial notes are separate blocks.
+   The witness identifies these transcriptions. It supplies neither an
+   effective-date decision nor independent legal review.
+
+   https://www.archives.gov/founding-docs/constitution-transcript
+   SHA-256 1217a8001a52d13a49dca9395f49000ce3eaec2dab76427910f1055ddb66f1c2
+   https://www.archives.gov/founding-docs/bill-of-rights-transcript
+   SHA-256 3b44076961604a6ccfcb056426a7b44c3fd250ada26ecb88edc8af3012d57e64
+   https://www.archives.gov/founding-docs/amendments-11-27
+   SHA-256 1c8e5f09565c01892c6cdcb6b62623b9b1b9fdbe79bacdc4e814fa44ca728309
+
+   The capture software checks the digests outside Lean. The comparison
+   in this module uses the full ordered data, including the UTF-8 text. -/
+set_option autoImplicit false
+namespace IPFSLogic.Constitution.Transcription
+open Clauses USCode.Surface
+
+def witnessId : String :=
+  "b136015da32641d0668f7738f20702d7fbd4e194c6bd8e32d0fc63d087893548"
+
+set_option maxRecDepth 8192
+set_option maxHeartbeats 4000000
+
+def paragraphs : List Source := [
+  ⟨⟨.preamble,none,1⟩,"9bb5c9cde7df5fba2bfdba61ee0c21a01d91490c9d2fca54453300e0b264516d",
+    w "We the People of the United States, in Order to form a more perfect Union, establish Justice, insure domestic Tranquility, provide for the common defence, promote the general Welfare, and secure the Blessings of Liberty to ourselves and our Posterity, do ordain and establish this Constitution for the United States of America."⟩,
+  ⟨⟨.article 1,some 1,1⟩,"684e7c94d76bbcba1db5a7589305d1a779ab4753ef0df5bb45b15393001efff6",
+    w "All legislative Powers herein granted shall be vested in a Congress of the United States, which shall consist of a Senate and House of Representatives."⟩,
+  ⟨⟨.article 1,some 2,1⟩,"be46122d1ead16c27ff054a1bde9319f19fe44b2d21027da077218932695beb3",
+    w "The House of Representatives shall be composed of Members chosen every second Year by the People of the several States, and the Electors in each State shall have the Qualifications requisite for Electors of the most numerous Branch of the State Legislature."⟩,
+  ⟨⟨.article 1,some 2,2⟩,"c3e3ab7ffad2168162b2c485fa9ea3f19edaab1bff6373e8ca3b78766d429b21",
+    w "No Person shall be a Representative who shall not have attained to the Age of twenty five Years, and been seven Years a Citizen of the United States, and who shall not, when elected, be an Inhabitant of that State in which he shall be chosen."⟩,
+  ⟨⟨.article 1,some 2,3⟩,"327ed2f0469cb34eff476b5403308ddb4384f24c90faf2a1e5a66776f96a193a",
+    w "Representatives and direct Taxes shall be apportioned among the several States which may be included within this Union, according to their respective Numbers, which shall be determined by adding to the whole Number of free Persons, including those bound to Service for a Term of Years, and excluding Indians not taxed, three fifths of all other Persons. The actual Enumeration shall be made within three Years after the first Meeting of the Congress of the United States, and within every subsequent Term of ten Years, in such Manner as they shall by Law direct. The Number of Representatives shall not exceed one for every thirty Thousand, but each State shall have at Least one Representative; and until such enumeration shall be made, the State of New Hampshire shall be entitled to chuse three, Massachusetts eight, Rhode-Island and Providence Plantations one, Connecticut five, New-York six, New Jersey four, Pennsylvania eight, Delaware one, Maryland six, Virginia ten, North Carolina five, South Carolina five, and Georgia three."⟩,
+  ⟨⟨.article 1,some 2,4⟩,"eaff41ffbd16d2fe787a68a5113b5503b29d6017b58bdb371a7e1b5ecc6e1661",
+    w "When vacancies happen in the Representation from any State, the Executive Authority thereof shall issue Writs of Election to fill such Vacancies."⟩,
+  ⟨⟨.article 1,some 2,5⟩,"c631b97357f2da516029ce5b22983b3c430069f691ddc568350717de3c33eb5a",
+    w "The House of Representatives shall chuse their Speaker and other Officers; and shall have the sole Power of Impeachment."⟩,
+  ⟨⟨.article 1,some 3,1⟩,"13898a72a9cc8fc1f29fad9407557c0299434a2d00824b8370d618ad57143419",
+    w "The Senate of the United States shall be composed of two Senators from each State, chosen by the Legislature thereof, for six Years; and each Senator shall have one Vote."⟩,
+  ⟨⟨.article 1,some 3,2⟩,"7022071991b20bab54ca4096bb7989ee790ac6e01753246a96f62a7bdd11de37",
+    w "Immediately after they shall be assembled in Consequence of the first Election, they shall be divided as equally as may be into three Classes. The Seats of the Senators of the first Class shall be vacated at the Expiration of the second Year, of the second Class at the Expiration of the fourth Year, and of the third Class at the Expiration of the sixth Year, so that one third may be chosen every second Year; and if Vacancies happen by Resignation, or otherwise, during the Recess of the Legislature of any State, the Executive thereof may make temporary Appointments until the next Meeting of the Legislature, which shall then fill such Vacancies."⟩,
+  ⟨⟨.article 1,some 3,3⟩,"e4f1e9cc1e0243250c722b761f43c06bd932ecbf170445569675d1f0d1fcb5e1",
+    w "No Person shall be a Senator who shall not have attained to the Age of thirty Years, and been nine Years a Citizen of the United States, and who shall not, when elected, be an Inhabitant of that State for which he shall be chosen."⟩,
+  ⟨⟨.article 1,some 3,4⟩,"6324597803d68d4e366e7a517a20fbaa33c5218bf1909c2ee3ba411a42ea7484",
+    w "The Vice President of the United States shall be President of the Senate, but shall have no Vote, unless they be equally divided."⟩,
+  ⟨⟨.article 1,some 3,5⟩,"79fc0b5a363fe274e4bc0b9622a00bfc61711c2eff95b04c904307400d0a3aeb",
+    w "The Senate shall chuse their other Officers, and also a President pro tempore, in the Absence of the Vice President, or when he shall exercise the Office of President of the United States."⟩,
+  ⟨⟨.article 1,some 3,6⟩,"e5c3e5af4938be5800e3da2caf4a331d9606e9eea23ca28fe1c3aec0ca7c7a98",
+    w "The Senate shall have the sole Power to try all Impeachments. When sitting for that Purpose, they shall be on Oath or Affirmation. When the President of the United States is tried, the Chief Justice shall preside: And no Person shall be convicted without the Concurrence of two thirds of the Members present."⟩,
+  ⟨⟨.article 1,some 3,7⟩,"2049157501f9409b67029ed348a90e25bcab2f6e7b22b692aebcaf095efe9d91",
+    w "Judgment in Cases of Impeachment shall not extend further than to removal from Office, and disqualification to hold and enjoy any Office of honor, Trust or Profit under the United States: but the Party convicted shall nevertheless be liable and subject to Indictment, Trial, Judgment and Punishment, according to Law."⟩,
+  ⟨⟨.article 1,some 4,1⟩,"59076c682128f355cc91a92b352aa36ffbeb4856369e709c693eef886e3eba9f",
+    w "The Times, Places and Manner of holding Elections for Senators and Representatives, shall be prescribed in each State by the Legislature thereof; but the Congress may at any time by Law make or alter such Regulations, except as to the Places of chusing Senators."⟩,
+  ⟨⟨.article 1,some 4,2⟩,"eb06bf2ecbaff133ce70fee6a9a90a5a1c784b7b4c511b41ab85d3c7371e69e4",
+    w "The Congress shall assemble at least once in every Year, and such Meeting shall be on the first Monday in December, unless they shall by Law appoint a different Day."⟩,
+  ⟨⟨.article 1,some 5,1⟩,"9b3ffc40d29f7be75fd3cd69ac1e66501eec572f68024590ded2423379d7ec3b",
+    w "Each House shall be the Judge of the Elections, Returns and Qualifications of its own Members, and a Majority of each shall constitute a Quorum to do Business; but a smaller Number may adjourn from day to day, and may be authorized to compel the Attendance of absent Members, in such Manner, and under such Penalties as each House may provide."⟩,
+  ⟨⟨.article 1,some 5,2⟩,"e03ae6844c5fd2c0d04eba10d5fbf29a0e654e5f4656933d4a12586e467ba606",
+    w "Each House may determine the Rules of its Proceedings, punish its Members for disorderly Behaviour, and, with the Concurrence of two thirds, expel a Member."⟩,
+  ⟨⟨.article 1,some 5,3⟩,"7b1eb740adfc7db93e11730fe62abad2f68f3a1dd6c96123eddf80c26b983029",
+    w "Each House shall keep a Journal of its Proceedings, and from time to time publish the same, excepting such Parts as may in their Judgment require Secrecy; and the Yeas and Nays of the Members of either House on any question shall, at the Desire of one fifth of those Present, be entered on the Journal."⟩,
+  ⟨⟨.article 1,some 5,4⟩,"600beffc8b6ff786a32fa109677ce4a134007715ae839669c5b6b7d83eb04e03",
+    w "Neither House, during the Session of Congress, shall, without the Consent of the other, adjourn for more than three days, nor to any other Place than that in which the two Houses shall be sitting."⟩,
+  ⟨⟨.article 1,some 6,1⟩,"c58ef0ac0098c5f05d900f166e239eac2488807c7f9b407b5f574c366dbf5d61",
+    w "The Senators and Representatives shall receive a Compensation for their Services, to be ascertained by Law, and paid out of the Treasury of the United States. They shall in all Cases, except Treason, Felony and Breach of the Peace, be privileged from Arrest during their Attendance at the Session of their respective Houses, and in going to and returning from the same; and for any Speech or Debate in either House, they shall not be questioned in any other Place."⟩,
+  ⟨⟨.article 1,some 6,2⟩,"dac2c62595d49663337326788dcb968405cdfb754f55ea3f45d0f87ad0e10c07",
+    w "No Senator or Representative shall, during the Time for which he was elected, be appointed to any civil Office under the Authority of the United States, which shall have been created, or the Emoluments whereof shall have been encreased during such time; and no Person holding any Office under the United States, shall be a Member of either House during his Continuance in Office."⟩,
+  ⟨⟨.article 1,some 7,1⟩,"b42100b60263e6c07465c22dedd9df43f4c12b3bee97bd0a4dd123792de8742e",
+    w "All Bills for raising Revenue shall originate in the House of Representatives; but the Senate may propose or concur with Amendments as on other Bills."⟩,
+  ⟨⟨.article 1,some 7,2⟩,"fa6b646630f47bbcb51ea090a2c5dc94b7d927be4c7be8da5bf81104123460d0",
+    w "Every Bill which shall have passed the House of Representatives and the Senate, shall, before it become a Law, be presented to the President of the United States; If he approve he shall sign it, but if not he shall return it, with his Objections to that House in which it shall have originated, who shall enter the Objections at large on their Journal, and proceed to reconsider it. If after such Reconsideration two thirds of that House shall agree to pass the Bill, it shall be sent, together with the Objections, to the other House, by which it shall likewise be reconsidered, and if approved by two thirds of that House, it shall become a Law. But in all such Cases the Votes of both Houses shall be determined by yeas and Nays, and the Names of the Persons voting for and against the Bill shall be entered on the Journal of each House respectively. If any Bill shall not be returned by the President within ten Days (Sundays excepted) after it shall have been presented to him, the Same shall be a Law, in like Manner as if he had signed it, unless the Congress by their Adjournment prevent its Return, in which Case it shall not be a Law."⟩,
+  ⟨⟨.article 1,some 7,3⟩,"efeaa63f2e48a2a77ffc8c08ae013a53668e0781b02c054307fd72d5b5a3f5f5",
+    w "Every Order, Resolution, or Vote to which the Concurrence of the Senate and House of Representatives may be necessary (except on a question of Adjournment) shall be presented to the President of the United States; and before the Same shall take Effect, shall be approved by him, or being disapproved by him, shall be repassed by two thirds of the Senate and House of Representatives, according to the Rules and Limitations prescribed in the Case of a Bill."⟩,
+  ⟨⟨.article 1,some 8,1⟩,"fc0020478095b16b633e705883c10300476d0cebf9aaddf82994bdaeb8930031",
+    w "The Congress shall have Power To lay and collect Taxes, Duties, Imposts and Excises, to pay the Debts and provide for the common Defence and general Welfare of the United States; but all Duties, Imposts and Excises shall be uniform throughout the United States;"⟩,
+  ⟨⟨.article 1,some 8,2⟩,"265c2175217f1920f1382b668178f6db6497107dec7f7f93aece7093a9d26269",
+    w "To borrow Money on the credit of the United States;"⟩,
+  ⟨⟨.article 1,some 8,3⟩,"12bf8fb9d0150b2b426f51be73aba181f1c9020bafb8bc07eb72fc76e6d19077",
+    w "To regulate Commerce with foreign Nations, and among the several States, and with the Indian Tribes;"⟩,
+  ⟨⟨.article 1,some 8,4⟩,"a013d89a79a3c92b4b9b0f4dae622a76a8921d6261bdc28f0eac9379492b68de",
+    w "To establish an uniform Rule of Naturalization, and uniform Laws on the subject of Bankruptcies throughout the United States;"⟩,
+  ⟨⟨.article 1,some 8,5⟩,"725bb46d811d0bbca651bcb597d58274783b92265715d7fd9fd2f014b5b40be9",
+    w "To coin Money, regulate the Value thereof, and of foreign Coin, and fix the Standard of Weights and Measures;"⟩,
+  ⟨⟨.article 1,some 8,6⟩,"bb76ceab94cbd906c03f1d255d1ea30aa0563ff486e0c58c1fd5922f7da8827c",
+    w "To provide for the Punishment of counterfeiting the Securities and current Coin of the United States;"⟩,
+  ⟨⟨.article 1,some 8,7⟩,"c25e6a8b3b557f93584e7f30d847dae0b94e43817a0ba1424a34883186fa387a",
+    w "To establish Post Offices and post Roads;"⟩,
+  ⟨⟨.article 1,some 8,8⟩,"4a939fdd7641e626fd9424ac628924ef49cd3c94bdf7c2b6464ca750fb8f1ccc",
+    w "To promote the Progress of Science and useful Arts, by securing for limited Times to Authors and Inventors the exclusive Right to their respective Writings and Discoveries;"⟩,
+  ⟨⟨.article 1,some 8,9⟩,"5fc7fe396c1e601019465e60be270f48dd0f7c949634d5f58b2fb596bc51ef86",
+    w "To constitute Tribunals inferior to the supreme Court;"⟩,
+  ⟨⟨.article 1,some 8,10⟩,"444be439fb23b313df15913d3b966d2787ee29a24ba8f5080d2ad3f681d898d7",
+    w "To define and punish Piracies and Felonies committed on the high Seas, and Offences against the Law of Nations;"⟩,
+  ⟨⟨.article 1,some 8,11⟩,"94060984d57bf80dbe28e62e359fd5fcc2f43fecab5baef3f9f8f6f1b660c1a9",
+    w "To declare War, grant Letters of Marque and Reprisal, and make Rules concerning Captures on Land and Water;"⟩,
+  ⟨⟨.article 1,some 8,12⟩,"65d4fc89f52b8e4e14c048c5b7edc9c1d296adac4752a459ac9164ff2f2be8e2",
+    w "To raise and support Armies, but no Appropriation of Money to that Use shall be for a longer Term than two Years;"⟩,
+  ⟨⟨.article 1,some 8,13⟩,"ce424a9d765b2b13798f1037c26efb2fcdd088471f4aab1830b4957da4311909",
+    w "To provide and maintain a Navy;"⟩,
+  ⟨⟨.article 1,some 8,14⟩,"b41f4e90acbf566e2ecb5e3f59a93419431014397a51a569ae5b41d2d17f2538",
+    w "To make Rules for the Government and Regulation of the land and naval Forces;"⟩,
+  ⟨⟨.article 1,some 8,15⟩,"ea4db25689e268700a5446f186b28a11eca338046cc9e27ffcd94c0ac9bd57e1",
+    w "To provide for calling forth the Militia to execute the Laws of the Union, suppress Insurrections and repel Invasions;"⟩,
+  ⟨⟨.article 1,some 8,16⟩,"cd1dc58209785a77f6045f9efb76aed44b49437d9507f4d2f03cdf3c64051aed",
+    w "To provide for organizing, arming, and disciplining, the Militia, and for governing such Part of them as may be employed in the Service of the United States, reserving to the States respectively, the Appointment of the Officers, and the Authority of training the Militia according to the discipline prescribed by Congress;"⟩,
+  ⟨⟨.article 1,some 8,17⟩,"2733221cb2ec06bb279ddd591437df404b3c1187dcf95bf465795e7a4d1e71a9",
+    w "To exercise exclusive Legislation in all Cases whatsoever, over such District (not exceeding ten Miles square) as may, by Cession of particular States, and the Acceptance of Congress, become the Seat of the Government of the United States, and to exercise like Authority over all Places purchased by the Consent of the Legislature of the State in which the Same shall be, for the Erection of Forts, Magazines, Arsenals, dock-Yards, and other needful Buildings;—And"⟩,
+  ⟨⟨.article 1,some 8,18⟩,"6a8980935ead3048e74e7863def187e923db01b29ee78fb6e1aaf8412ad62d60",
+    w "To make all Laws which shall be necessary and proper for carrying into Execution the foregoing Powers, and all other Powers vested by this Constitution in the Government of the United States, or in any Department or Officer thereof."⟩,
+  ⟨⟨.article 1,some 9,1⟩,"a20ddc2a37e55c3474f90f78ee93e58bbb36fdd76783bbf8cf8d2756d7f7be72",
+    w "The Migration or Importation of such Persons as any of the States now existing shall think proper to admit, shall not be prohibited by the Congress prior to the Year one thousand eight hundred and eight, but a Tax or duty may be imposed on such Importation, not exceeding ten dollars for each Person."⟩,
+  ⟨⟨.article 1,some 9,2⟩,"5149a90dc655f2e183b35fb8dd1f05ddbfc3daaa452780249da743aaeddc1850",
+    w "The Privilege of the Writ of Habeas Corpus shall not be suspended, unless when in Cases of Rebellion or Invasion the public Safety may require it."⟩,
+  ⟨⟨.article 1,some 9,3⟩,"51dbea646e942feed5e3e9b594951c6bc3b0c0cc22ff22c9c68d152054617df0",
+    w "No Bill of Attainder or ex post facto Law shall be passed."⟩,
+  ⟨⟨.article 1,some 9,4⟩,"d171603a3d5ee72a93c99af01ff403f2ef9d0aa3d6f9b4aae20975f1580bf2a9",
+    w "No Capitation, or other direct, Tax shall be laid, unless in Proportion to the Census or enumeration herein before directed to be taken."⟩,
+  ⟨⟨.article 1,some 9,5⟩,"f9a89cf487d4da896f462adfa9d3d486d4ba86f1f9f33f6021b46bf5e20ce10f",
+    w "No Tax or Duty shall be laid on Articles exported from any State."⟩,
+  ⟨⟨.article 1,some 9,6⟩,"c60c599ba0524d68995c3cc475204c76bb92cdeeaaa1f8a8192cf25d159ffdf8",
+    w "No Preference shall be given by any Regulation of Commerce or Revenue to the Ports of one State over those of another: nor shall Vessels bound to, or from, one State, be obliged to enter, clear, or pay Duties in another."⟩,
+  ⟨⟨.article 1,some 9,7⟩,"47c90a74e4e79e021600f131e13d77fb4854d8aa3b86aed90b7fd3c00eb9d597",
+    w "No Money shall be drawn from the Treasury, but in Consequence of Appropriations made by Law; and a regular Statement and Account of the Receipts and Expenditures of all public Money shall be published from time to time."⟩,
+  ⟨⟨.article 1,some 9,8⟩,"556d102beeef6dbb5b57e794be6fa18ce20cca20cfeaa91a05a5bb5084ed2701",
+    w "No Title of Nobility shall be granted by the United States: And no Person holding any Office of Profit or Trust under them, shall, without the Consent of the Congress, accept of any present, Emolument, Office, or Title, of any kind whatever, from any King, Prince, or foreign State."⟩,
+  ⟨⟨.article 1,some 10,1⟩,"6256e083b59d698f041494a9d6173a42628d342458ad503164610748381ebc55",
+    w "No State shall enter into any Treaty, Alliance, or Confederation; grant Letters of Marque and Reprisal; coin Money; emit Bills of Credit; make any Thing but gold and silver Coin a Tender in Payment of Debts; pass any Bill of Attainder, ex post facto Law, or Law impairing the Obligation of Contracts, or grant any Title of Nobility."⟩,
+  ⟨⟨.article 1,some 10,2⟩,"ba6a228a36c056f975594363327709a12cf64143be1ac6ecb67b990ac827c809",
+    w "No State shall, without the Consent of the Congress, lay any Imposts or Duties on Imports or Exports, except what may be absolutely necessary for executing it's inspection Laws: and the net Produce of all Duties and Imposts, laid by any State on Imports or Exports, shall be for the Use of the Treasury of the United States; and all such Laws shall be subject to the Revision and Controul of the Congress."⟩,
+  ⟨⟨.article 1,some 10,3⟩,"e067058a25f871e3fe5efd38130309918637d1461f347c1c8efdc8c4d9a32c88",
+    w "No State shall, without the Consent of Congress, lay any Duty of Tonnage, keep Troops, or Ships of War in time of Peace, enter into any Agreement or Compact with another State, or with a foreign Power, or engage in War, unless actually invaded, or in such imminent Danger as will not admit of delay. "⟩,
+  ⟨⟨.article 2,some 1,1⟩,"b2d05797f4bf799f8350fa0efdbfa941d42c5a5d452bad8c53334187c3aa1e32",
+    w "The executive Power shall be vested in a President of the United States of America. He shall hold his Office during the Term of four Years, and, together with the Vice President, chosen for the same Term, be elected, as follows"⟩,
+  ⟨⟨.article 2,some 1,2⟩,"678acfb6dc33969a94dfdbbc05f9ab21ae5930e6735fef43b50bd8a67c250050",
+    w "Each State shall appoint, in such Manner as the Legislature thereof may direct, a Number of Electors, equal to the whole Number of Senators and Representatives to which the State may be entitled in the Congress: but no Senator or Representative, or Person holding an Office of Trust or Profit under the United States, shall be appointed an Elector."⟩,
+  ⟨⟨.article 2,some 1,3⟩,"bf48a089d6e209ebdd45d48987d851a34013353c688acd6f068f8a5dbb1daef4",
+    w "The Electors shall meet in their respective States, and vote by Ballot for two Persons, of whom one at least shall not be an Inhabitant of the same State with themselves. And they shall make a List of all the Persons voted for, and of the Number of Votes for each; which List they shall sign and certify, and transmit sealed to the Seat of the Government of the United States, directed to the President of the Senate. The President of the Senate shall, in the Presence of the Senate and House of Representatives, open all the Certificates, and the Votes shall then be counted. The Person having the greatest Number of Votes shall be the President, if such Number be a Majority of the whole Number of Electors appointed; and if there be more than one who have such Majority, and have an equal Number of Votes, then the House of Representatives shall immediately chuse by Ballot one of them for President; and if no Person have a Majority, then from the five highest on the List the said House shall in like Manner chuse the President. But in chusing the President, the Votes shall be taken by States, the Representation from each State having one Vote; A quorum for this Purpose shall consist of a Member or Members from two thirds of the States, and a Majority of all the States shall be necessary to a Choice. In every Case, after the Choice of the President, the Person having the greatest Number of Votes of the Electors shall be the Vice President. But if there should remain two or more who have equal Votes, the Senate shall chuse from them by Ballot the Vice President."⟩,
+  ⟨⟨.article 2,some 1,4⟩,"4d57ba5b053df5c4cb36f2107dc22251bfbba82c2e59d27871e0ab1e473eb1b9",
+    w "The Congress may determine the Time of chusing the Electors, and the Day on which they shall give their Votes; which Day shall be the same throughout the United States."⟩,
+  ⟨⟨.article 2,some 1,5⟩,"9bc42c28cdaecd36c35894cb0598b9a8ce8f84b389ad12cbf6874b46d71f22ad",
+    w "No Person except a natural born Citizen, or a Citizen of the United States, at the time of the Adoption of this Constitution, shall be eligible to the Office of President; neither shall any Person be eligible to that Office who shall not have attained to the Age of thirty five Years, and been fourteen Years a Resident within the United States."⟩,
+  ⟨⟨.article 2,some 1,6⟩,"8c8a4ab194f9f71fd28c4adf101c580c579650a95623972d5c058ec9ef8d2bed",
+    w "In Case of the Removal of the President from Office, or of his Death, Resignation, or Inability to discharge the Powers and Duties of the said Office, the Same shall devolve on the Vice President, and the Congress may by Law provide for the Case of Removal, Death, Resignation or Inability, both of the President and Vice President, declaring what Officer shall then act as President, and such Officer shall act accordingly, until the Disability be removed, or a President shall be elected."⟩,
+  ⟨⟨.article 2,some 1,7⟩,"b935a45b7ce8568844fd3c4479ac05567db84b7a4b7c41f0b74228dedb167e7a",
+    w "The President shall, at stated Times, receive for his Services, a Compensation, which shall neither be encreased nor diminished during the Period for which he shall have been elected, and he shall not receive within that Period any other Emolument from the United States, or any of them."⟩,
+  ⟨⟨.article 2,some 1,8⟩,"0c85cc44d39a8697a577ce078c9e6be250913e858ed50a0ce294856dba446340",
+    w "Before he enter on the Execution of his Office, he shall take the following Oath or Affirmation:—\"I do solemnly swear (or affirm) that I will faithfully execute the Office of President of the United States, and will to the best of my Ability, preserve, protect and defend the Constitution of the United States.\" "⟩,
+  ⟨⟨.article 2,some 2,1⟩,"a6798cf2363991c40c4e6fdda5ea1bb9d9e73ce2d95e2ff0f4976166c4389cb1",
+    w "The President shall be Commander in Chief of the Army and Navy of the United States, and of the Militia of the several States, when called into the actual Service of the United States; he may require the Opinion, in writing, of the principal Officer in each of the executive Departments, upon any Subject relating to the Duties of their respective Offices, and he shall have Power to grant Reprieves and Pardons for Offences against the United States, except in Cases of Impeachment."⟩,
+  ⟨⟨.article 2,some 2,2⟩,"74f8ef6841b5b15bf64d49edf56d3c9902e83fa78f5f71bb827e2cd231e677a6",
+    w "He shall have Power, by and with the Advice and Consent of the Senate, to make Treaties, provided two thirds of the Senators present concur; and he shall nominate, and by and with the Advice and Consent of the Senate, shall appoint Ambassadors, other public Ministers and Consuls, Judges of the supreme Court, and all other Officers of the United States, whose Appointments are not herein otherwise provided for, and which shall be established by Law: but the Congress may by Law vest the Appointment of such inferior Officers, as they think proper, in the President alone, in the Courts of Law, or in the Heads of Departments."⟩,
+  ⟨⟨.article 2,some 2,3⟩,"57f8cbac0c19f207e0f1f2d556fcbc48cb00aa609b750c94baaf67bdade544c5",
+    w "The President shall have Power to fill up all Vacancies that may happen during the Recess of the Senate, by granting Commissions which shall expire at the End of their next Session. "⟩,
+  ⟨⟨.article 2,some 3,1⟩,"5fda791af549a55ef74c32909d94923b411183cb181380aea637d756133dbfd5",
+    w "He shall from time to time give to the Congress Information of the State of the Union, and recommend to their Consideration such Measures as he shall judge necessary and expedient; he may, on extraordinary Occasions, convene both Houses, or either of them, and in Case of Disagreement between them, with Respect to the Time of Adjournment, he may adjourn them to such Time as he shall think proper; he shall receive Ambassadors and other public Ministers; he shall take Care that the Laws be faithfully executed, and shall Commission all the Officers of the United States. "⟩,
+  ⟨⟨.article 2,some 4,1⟩,"553556960edcd12ae19d6d27e80acbf58fbd4170632dc822846e9657ef6dea68",
+    w "The President, Vice President and all civil Officers of the United States, shall be removed from Office on Impeachment for, and Conviction of, Treason, Bribery, or other high Crimes and Misdemeanors. "⟩,
+  ⟨⟨.article 3,some 1,1⟩,"918de63f7292968664e56368cd1714a17416ba89e66f14e4afe0f2399db49d50",
+    w "The judicial Power of the United States, shall be vested in one supreme Court, and in such inferior Courts as the Congress may from time to time ordain and establish. The Judges, both of the supreme and inferior Courts, shall hold their Offices during good Behaviour, and shall, at stated Times, receive for their Services, a Compensation, which shall not be diminished during their Continuance in Office. "⟩,
+  ⟨⟨.article 3,some 2,1⟩,"88347f7218f892bfcb254f8c7fca64d83a829740346b26f5cafdfcd506c957a9",
+    w "The judicial Power shall extend to all Cases, in Law and Equity, arising under this Constitution, the Laws of the United States, and Treaties made, or which shall be made, under their Authority;—to all Cases affecting Ambassadors, other public Ministers and Consuls;—to all Cases of admiralty and maritime Jurisdiction;—to Controversies to which the United States shall be a Party;—to Controversies between two or more States;— between a State and Citizens of another State,—between Citizens of different States,—between Citizens of the same State claiming Lands under Grants of different States, and between a State, or the Citizens thereof, and foreign States, Citizens or Subjects."⟩,
+  ⟨⟨.article 3,some 2,2⟩,"30a21ce7a614d535281ba47e6870fce2581fa81aa16077502a6f8695eb63b884",
+    w "In all Cases affecting Ambassadors, other public Ministers and Consuls, and those in which a State shall be Party, the supreme Court shall have original Jurisdiction. In all the other Cases before mentioned, the supreme Court shall have appellate Jurisdiction, both as to Law and Fact, with such Exceptions, and under such Regulations as the Congress shall make."⟩,
+  ⟨⟨.article 3,some 2,3⟩,"ff4465242f5449ffc851c75d2b3a65e95dab7cc94a4570f72d337406a3244ce2",
+    w "The Trial of all Crimes, except in Cases of Impeachment, shall be by Jury; and such Trial shall be held in the State where the said Crimes shall have been committed; but when not committed within any State, the Trial shall be at such Place or Places as the Congress may by Law have directed. "⟩,
+  ⟨⟨.article 3,some 3,1⟩,"d6f395991a6d4af2575bfce9a51d270c1165465814d1eb89d50e84770fbcc007",
+    w "Treason against the United States, shall consist only in levying War against them, or in adhering to their Enemies, giving them Aid and Comfort. No Person shall be convicted of Treason unless on the Testimony of two Witnesses to the same overt Act, or on Confession in open Court."⟩,
+  ⟨⟨.article 3,some 3,2⟩,"ca81052cf1db13cee2252fb1bcda2293801f50f65684951fc77a51641df6e028",
+    w "The Congress shall have Power to declare the Punishment of Treason, but no Attainder of Treason shall work Corruption of Blood, or Forfeiture except during the Life of the Person attainted. "⟩,
+  ⟨⟨.article 4,some 1,1⟩,"1f43858b95c16473b088e010eaed1116237d26026eb4972d2ef8eb49b286c11a",
+    w "Full Faith and Credit shall be given in each State to the public Acts, Records, and judicial Proceedings of every other State. And the Congress may by general Laws prescribe the Manner in which such Acts, Records and Proceedings shall be proved, and the Effect thereof. "⟩,
+  ⟨⟨.article 4,some 2,1⟩,"82f96d283563c91221d0b646bde54b94d97332053035dcd3f43989c91ec9ced4",
+    w "The Citizens of each State shall be entitled to all Privileges and Immunities of Citizens in the several States."⟩,
+  ⟨⟨.article 4,some 2,2⟩,"35767b43754b3e360020dd8dff024ebb6df814c81a78445c32e30700ce72a400",
+    w "A Person charged in any State with Treason, Felony, or other Crime, who shall flee from Justice, and be found in another State, shall on Demand of the executive Authority of the State from which he fled, be delivered up, to be removed to the State having Jurisdiction of the Crime."⟩,
+  ⟨⟨.article 4,some 2,3⟩,"8a55acfc1f6376c7eab2b0e15494eab5c49c81d229b5edd64c957fa287d372d2",
+    w "No Person held to Service or Labour in one State, under the Laws thereof, escaping into another, shall, in Consequence of any Law or Regulation therein, be discharged from such Service or Labour, but shall be delivered up on Claim of the Party to whom such Service or Labour may be due. "⟩,
+  ⟨⟨.article 4,some 3,1⟩,"0fa087dbff3f175fcf580c7a8dcb025ca98d938938924afe3c119b33d768f6c9",
+    w "New States may be admitted by the Congress into this Union; but no new State shall be formed or erected within the Jurisdiction of any other State; nor any State be formed by the Junction of two or more States, or Parts of States, without the Consent of the Legislatures of the States concerned as well as of the Congress."⟩,
+  ⟨⟨.article 4,some 3,2⟩,"16cb76db8ba112928ede4ee5804b0b67212e411366e0f82eb5167e58767514e3",
+    w "The Congress shall have Power to dispose of and make all needful Rules and Regulations respecting the Territory or other Property belonging to the United States; and nothing in this Constitution shall be so construed as to Prejudice any Claims of the United States, or of any particular State. "⟩,
+  ⟨⟨.article 4,some 4,1⟩,"d30eac2643feb7be6e05cafe27ecc10615c1c86a81033ac650052b7fe33d88e5",
+    w "The United States shall guarantee to every State in this Union a Republican Form of Government, and shall protect each of them against Invasion; and on Application of the Legislature, or of the Executive (when the Legislature cannot be convened)\u00a0against domestic Violence. "⟩,
+  ⟨⟨.article 5,none,1⟩,"9c07f585bad3c3132c41465e051622b491b4281fde935f900d80c921c62e12f2",
+    w "The Congress, whenever two thirds of both Houses shall deem it necessary, shall propose Amendments to this Constitution, or, on the Application of the Legislatures of two thirds of the several States, shall call a Convention for proposing Amendments, which, in either Case, shall be valid to all Intents and Purposes, as Part of this Constitution, when ratified by the Legislatures of three fourths of the several States, or by Conventions in three fourths thereof, as the one or the other Mode of Ratification may be proposed by the Congress; Provided that no Amendment which may be made prior to the Year One thousand eight hundred and eight shall in any Manner affect the first and fourth Clauses in the Ninth Section of the first Article; and that no State, without its Consent, shall be deprived of its equal Suffrage in the Senate. "⟩,
+  ⟨⟨.article 6,none,1⟩,"e07ce8b2db0763a57230f0935e375879b95c39aa2e67bc1dda4d7cee8b9b0ee7",
+    w "All Debts contracted and Engagements entered into, before the Adoption of this Constitution, shall be as valid against the United States under this Constitution, as under the Confederation."⟩,
+  ⟨⟨.article 6,none,2⟩,"93d822c5ffafc6841cf454d68465122b44cbaa2d61cc5631e45539fefcbbcbf1",
+    w "This Constitution, and the Laws of the United States which shall be made in Pursuance thereof; and all Treaties made, or which shall be made, under the Authority of the United States, shall be the supreme Law of the Land; and the Judges in every State shall be bound thereby, any Thing in the Constitution or Laws of any State to the Contrary notwithstanding."⟩,
+  ⟨⟨.article 6,none,3⟩,"447b122c31ebec5cdac7ff81e3f46c64b3d4170ed9a093233a5378173610582e",
+    w "The Senators and Representatives before mentioned, and the Members of the several State Legislatures, and all executive and judicial Officers, both of the United States and of the several States, shall be bound by Oath or Affirmation, to support this Constitution; but no religious Test shall ever be required as a Qualification to any Office or public Trust under the United States. "⟩,
+  ⟨⟨.article 7,none,1⟩,"f9ce03a4fa83a1813818b0d94365c5a50f58c7c97e9cb1ee3147ca182d88496e",
+    w "The Ratification of the Conventions of nine States, shall be sufficient for the Establishment of this Constitution between the States so ratifying the Same."⟩,
+  ⟨⟨.amendment 1,none,1⟩,"c49561a0743b9c3a9e39899b806af9db3e024ab855822dc9723880d488b0eb2e",
+    w "Congress shall make no law respecting an establishment of religion, or prohibiting the free exercise thereof; or abridging the freedom of speech, or of the press; or the right of the people peaceably to assemble, and to petition the Government for a redress of grievances. "⟩,
+  ⟨⟨.amendment 2,none,1⟩,"4610bb56226f00720fdbac6c076086ce48d63fd89c7add6a32cfd6a1c8060e0b",
+    w "A well regulated Militia, being necessary to the security of a free State, the right of the people to keep and bear Arms, shall not be infringed. "⟩,
+  ⟨⟨.amendment 3,none,1⟩,"8de9341596f6202f4767e9506a9db1b7a0bdb43ab9d39fc035505a061e1214a2",
+    w "No Soldier shall, in time of peace be quartered in any house, without the consent of the Owner, nor in time of war, but in a manner to be prescribed by law. "⟩,
+  ⟨⟨.amendment 4,none,1⟩,"025e0e25e1d0df2c5d3ef9d93618939be251b3e285521acac299c63a30a710a5",
+    w "The right of the people to be secure in their persons, houses, papers, and effects, against unreasonable searches and seizures, shall not be violated, and no Warrants shall issue, but upon probable cause, supported by Oath or affirmation, and particularly describing the place to be searched, and the persons or things to be seized. "⟩,
+  ⟨⟨.amendment 5,none,1⟩,"b86a6cb3b0c0c318155fd1330e6674129eded4cff458720925f2baefc1f586bf",
+    w "No person shall be held to answer for a capital, or otherwise infamous crime, unless on a presentment or indictment of a Grand Jury, except in cases arising in the land or naval forces, or in the Militia, when in actual service in time of War or public danger; nor shall any person be subject for the same offence to be twice put in jeopardy of life or limb; nor shall be compelled in any criminal case to be a witness against himself, nor be deprived of life, liberty, or property, without due process of law; nor shall private property be taken for public use, without just compensation. "⟩,
+  ⟨⟨.amendment 6,none,1⟩,"a76fdb98a0a04799006db7c7ab0e245c0f21746e28fc6c69d8b71ca73722367c",
+    w "In all criminal prosecutions, the accused shall enjoy the right to a speedy and public trial, by an impartial jury of the State and district wherein the crime shall have been committed, which district shall have been previously ascertained by law, and to be informed of the nature and cause of the accusation; to be confronted with the witnesses against him; to have compulsory process for obtaining witnesses in his favor, and to have the Assistance of Counsel for his defence. "⟩,
+  ⟨⟨.amendment 7,none,1⟩,"14d936c76e7a1c4b2c08867dfab48a5f55ab0e70e9e6c42cc55d2d0094d52739",
+    w "In Suits at common law, where the value in controversy shall exceed twenty dollars, the right of trial by jury shall be preserved, and no fact tried by a jury, shall be otherwise re-examined in any Court of the United States, than according to the rules of the common law. "⟩,
+  ⟨⟨.amendment 8,none,1⟩,"c507a4cbf7d8d15f9f9b6a8ee0d65124454e2f5efef8d4a6499b33f196f36e66",
+    w "Excessive bail shall not be required, nor excessive fines imposed, nor cruel and unusual punishments inflicted. "⟩,
+  ⟨⟨.amendment 9,none,1⟩,"3110716be5db869e58d902f29032b3c82725b61006022c830eda419a94555de1",
+    w "The enumeration in the Constitution, of certain rights, shall not be construed to deny or disparage others retained by the people. "⟩,
+  ⟨⟨.amendment 10,none,1⟩,"61d6089b8c8daf7b49aa12fbd952a9b1f2db9c1994ca401631b91480a641beaf",
+    w "The powers not delegated to the United States by the Constitution, nor prohibited by it to the States, are reserved to the States respectively, or to the people."⟩,
+  ⟨⟨.amendment 11,none,1⟩,"60a190bde83f7cf2dd475a1a424ee64d880b873b7a56a2b0200f686b2a8ece55",
+    w "The Judicial power of the United States shall not be construed to extend to any suit in law or equity, commenced or prosecuted against one of the United States by Citizens of another State, or by Citizens or Subjects of any Foreign State."⟩,
+  ⟨⟨.amendment 12,none,1⟩,"6f0eef994642bd534c749d9b42d37c10b8ab1af115710335e9fc00c8a48983e0",
+    w "The Electors shall meet in their respective states and vote by ballot for President and Vice-President, one of whom, at least, shall not be an inhabitant of the same state with themselves; they shall name in their ballots the person voted for as President, and in distinct ballots the person voted for as Vice-President, and they shall make distinct lists of all persons voted for as President, and of all persons voted for as Vice-President, and of the number of votes for each, which lists they shall sign and certify, and transmit sealed to the seat of the government of the United States, directed to the President of the Senate; -- the President of the Senate shall, in the presence of the Senate and House of Representatives, open all the certificates and the votes shall then be counted; -- The person having the greatest number of votes for President, shall be the President, if such number be a majority of the whole number of Electors appointed; and if no person have such majority, then from the persons having the highest numbers not exceeding three on the list of those voted for as President, the House of Representatives shall choose immediately, by ballot, the President. But in choosing the President, the votes shall be taken by states, the representation from each state having one vote; a quorum for this purpose shall consist of a member or members from two-thirds of the states, and a majority of all the states shall be necessary to a choice. [And if the House of Representatives shall not choose a President whenever the right of choice shall devolve upon them, before the fourth day of March next following, then the Vice-President shall act as President, as in the case of the death or other constitutional disability of the President. --]* The person having the greatest number of votes as Vice-President, shall be the Vice-President, if such number be a majority of the whole number of Electors appointed, and if no person have a majority, then from the two highest numbers on the list, the Senate shall choose the Vice-President; a quorum for the purpose shall consist of two-thirds of the whole number of Senators, and a majority of the whole number shall be necessary to a choice. But no person constitutionally ineligible to the office of President shall be eligible to that of Vice-President of the United States."⟩,
+  ⟨⟨.amendment 13,some 1,1⟩,"ea8263e9895780a6e49ac8329e3ee9a12ef9f3dfbcfe8fc2ee4fd20b00e4296f",
+    w "Neither slavery nor involuntary servitude, except as a punishment for crime whereof the party shall have been duly convicted, shall exist within the United States, or any place subject to their jurisdiction."⟩,
+  ⟨⟨.amendment 13,some 2,1⟩,"8733d37547a9b846875eb767e816f9802b7eb12a2e1ce1c8c2737a13c89974f4",
+    w "Congress shall have power to enforce this article by appropriate legislation."⟩,
+  ⟨⟨.amendment 14,some 1,1⟩,"010da11b8b6811f611bee152dc84896773b366afb06ed4a3734c6e2e3ef65977",
+    w "All persons born or naturalized in the United States, and subject to the jurisdiction thereof, are citizens of the United States and of the State wherein they reside. No State shall make or enforce any law which shall abridge the privileges or immunities of citizens of the United States; nor shall any State deprive any person of life, liberty, or property, without due process of law; nor deny to any person within its jurisdiction the equal protection of the laws."⟩,
+  ⟨⟨.amendment 14,some 2,1⟩,"5a8280624419335c4fcd5aee42c4855ee9cd362d89edf46facbfa926bdaff8b4",
+    w "Representatives shall be apportioned among the several States according to their respective numbers, counting the whole number of persons in each State, excluding Indians not taxed. But when the right to vote at any election for the choice of electors for President and Vice-President of the United States, Representatives in Congress, the Executive and Judicial officers of a State, or the members of the Legislature thereof, is denied to any of the male inhabitants of such State, being twenty-one years of age,* and citizens of the United States, or in any way abridged, except for participation in rebellion, or other crime, the basis of representation therein shall be reduced in the proportion which the number of such male citizens shall bear to the whole number of male citizens twenty-one years of age in such State."⟩,
+  ⟨⟨.amendment 14,some 3,1⟩,"23fc83478b0ec9e55b5226771ef54d9b5c0122285de3f6c560d711388f6a4789",
+    w "No person shall be a Senator or Representative in Congress, or elector of President and Vice-President, or hold any office, civil or military, under the United States, or under any State, who, having previously taken an oath, as a member of Congress, or as an officer of the United States, or as a member of any State legislature, or as an executive or judicial officer of any State, to support the Constitution of the United States, shall have engaged in insurrection or rebellion against the same, or given aid or comfort to the enemies thereof. But Congress may by a vote of two-thirds of each House, remove such disability."⟩,
+  ⟨⟨.amendment 14,some 4,1⟩,"ff495f28c3b53cfefdfdaa12df56ca096ef12df4eee23938cb04a4ea78e2e331",
+    w "The validity of the public debt of the United States, authorized by law, including debts incurred for payment of pensions and bounties for services in suppressing insurrection or rebellion, shall not be questioned. But neither the United States nor any State shall assume or pay any debt or obligation incurred in aid of insurrection or rebellion against the United States, or any claim for the loss or emancipation of any slave; but all such debts, obligations and claims shall be held illegal and void."⟩,
+  ⟨⟨.amendment 14,some 5,1⟩,"df39a96d6afcbe7abddf66b1d98e222731870b9bcc633b30238f8471e046ad49",
+    w "The Congress shall have power to enforce, by appropriate legislation, the provisions of this article."⟩,
+  ⟨⟨.amendment 15,some 1,1⟩,"b1e9222bf78c49e41e9a81542a5de38d46f10156f63ffd3f9c9f380cdc04a2df",
+    w "The right of citizens of the United States to vote shall not be denied or abridged by the United States or by any State on account of race, color, or previous condition of servitude--"⟩,
+  ⟨⟨.amendment 15,some 2,1⟩,"f9a9b8d17c0323718ea63c0533abfbeaed2798565f8e32b0914917e15db37963",
+    w "The Congress shall have power to enforce this article by appropriate legislation."⟩,
+  ⟨⟨.amendment 16,none,1⟩,"536020d2d48694249f1792d4c989aa8d5581e323192d0267489b5e518878fc44",
+    w "The Congress shall have power to lay and collect taxes on incomes, from whatever source derived, without apportionment among the several States, and without regard to any census or enumeration."⟩,
+  ⟨⟨.amendment 17,none,1⟩,"a6a3f8307cb17beeec3bdd87be2835e5127251192d3d78818eae4308ecf7dc9b",
+    w "The Senate of the United States shall be composed of two Senators from each State, elected by the people thereof, for six years; and each Senator shall have one vote. The electors in each State shall have the qualifications requisite for electors of the most numerous branch of the State legislatures."⟩,
+  ⟨⟨.amendment 17,none,2⟩,"838957f1ce3c8ffcb776e33d360f8782ac03f47174bce442314b7209e976cc6d",
+    w "When vacancies happen in the representation of any State in the Senate, the executive authority of such State shall issue writs of election to fill such vacancies: Provided, That the legislature of any State may empower the executive thereof to make temporary appointments until the people fill the vacancies by election as the legislature may direct."⟩,
+  ⟨⟨.amendment 17,none,3⟩,"629127204cae1956a2a4679a632079f994d8ada68b00a69709db3adf587f6864",
+    w "This amendment shall not be so construed as to affect the election or term of any Senator chosen before it becomes valid as part of the Constitution."⟩,
+  ⟨⟨.amendment 18,some 1,1⟩,"27a0885eb2810527095b47f86431ec8d0e3eba9b3c54885d54c2c360833b4a18",
+    w "After one year from the ratification of this article the manufacture, sale, or transportation of intoxicating liquors within, the importation thereof into, or the exportation thereof from the United States and all territory subject to the jurisdiction thereof for beverage purposes is hereby prohibited."⟩,
+  ⟨⟨.amendment 18,some 2,1⟩,"91cb26dc7cf46315034ffdb38246e59f1064760f00b8e96947ee7b10d4c0edde",
+    w "The Congress and the several States shall have concurrent power to enforce this article by appropriate legislation."⟩,
+  ⟨⟨.amendment 18,some 3,1⟩,"6e7da279f880c1ff789c07343a8f1b6454d89c4402fccae0abc517d4bafc7a77",
+    w "This article shall be inoperative unless it shall have been ratified as an amendment to the Constitution by the legislatures of the several States, as provided in the Constitution, within seven years from the date of the submission hereof to the States by the Congress."⟩,
+  ⟨⟨.amendment 19,none,1⟩,"f1fd44c307134de6b9ad3daf1a75222b64996489770927b900d2bd178088b35f",
+    w "The right of citizens of the United States to vote shall not be denied or abridged by the United States or by any State on account of sex."⟩,
+  ⟨⟨.amendment 19,none,2⟩,"8733d37547a9b846875eb767e816f9802b7eb12a2e1ce1c8c2737a13c89974f4",
+    w "Congress shall have power to enforce this article by appropriate legislation."⟩,
+  ⟨⟨.amendment 20,some 1,1⟩,"5edb6fb4c098f75a9e2acfe1b8cd0db6d748d9a1a2128c248953c0637e7a6abc",
+    w "The terms of the President and Vice President shall end at noon on the 20th day of January, and the terms of Senators and Representatives at noon on the 3d day of January, of the years in which such terms would have ended if this article had not been ratified; and the terms of their successors shall then begin."⟩,
+  ⟨⟨.amendment 20,some 2,1⟩,"a588c8c266ba9fd8ca6e670f3b20c8e859584c2b835314d67e86aad074e5be54",
+    w "The Congress shall assemble at least once in every year, and such meeting shall begin at noon on the 3d day of January, unless they shall by law appoint a different day."⟩,
+  ⟨⟨.amendment 20,some 3,1⟩,"09d9595dfe5fe68764a90580832ac4b284e137e59c825f1c68a7687488fcb744",
+    w "If, at the time fixed for the beginning of the term of the President, the President elect shall have died, the Vice President elect shall become President. If a President shall not have been chosen before the time fixed for the beginning of his term, or if the President elect shall have failed to qualify, then the Vice President elect shall act as President until a President shall have qualified; and the Congress may by law provide for the case wherein neither a President elect nor a Vice President elect shall have qualified, declaring who shall then act as President, or the manner in which one who is to act shall be selected, and such person shall act accordingly until a President or Vice President shall have qualified."⟩,
+  ⟨⟨.amendment 20,some 4,1⟩,"bb52eae0f21e259670564f36a0ca81c53a62e0a3c5bc770d4d66ab1f97a35b77",
+    w "The Congress may by law provide for the case of the death of any of the persons from whom the House of Representatives may choose a President whenever the right of choice shall have devolved upon them, and for the case of the death of any of the persons from whom the Senate may choose a Vice President whenever the right of choice shall have devolved upon them."⟩,
+  ⟨⟨.amendment 20,some 5,1⟩,"b70bd53845b35cb546535704b325370fa669bab59c0037df84ed4e523975af45",
+    w "Sections 1 and 2 shall take effect on the 15th day of October following the ratification of this article."⟩,
+  ⟨⟨.amendment 20,some 6,1⟩,"0bdc9e55daf4cda273c93d197f8539570ed1aebd1fdec65621c7d7ac1e9a35c0",
+    w "This article shall be inoperative unless it shall have been ratified as an amendment to the Constitution by the legislatures of three-fourths of the several States within seven years from the date of its submission."⟩,
+  ⟨⟨.amendment 21,some 1,1⟩,"602c3ee00b081e6f92d1f20920b6864132e7d1453392bc864a7f91943fd8dee2",
+    w "The eighteenth article of amendment to the Constitution of the United States is hereby repealed."⟩,
+  ⟨⟨.amendment 21,some 2,1⟩,"3d96fa866e4952e43bfbeec575edd5b04077c13bcc7218dd7ce2afa0e6cb208d",
+    w "The transportation or importation into any State, Territory, or possession of the United States for delivery or use therein of intoxicating liquors, in violation of the laws thereof, is hereby prohibited."⟩,
+  ⟨⟨.amendment 21,some 3,1⟩,"ad4b5df423e2e692f19d2d0e2a76b8a8bf276ab647ab07af3a68b3f5f1ad63e7",
+    w "This article shall be inoperative unless it shall have been ratified as an amendment to the Constitution by conventions in the several States, as provided in the Constitution, within seven years from the date of the submission hereof to the States by the Congress."⟩,
+  ⟨⟨.amendment 22,some 1,1⟩,"c70e639d9be0041ed31d680dff47a669f196a21bf158cdd05d7cef60a803b9d6",
+    w "No person shall be elected to the office of the President more than twice, and no person who has held the office of President, or acted as President, for more than two years of a term to which some other person was elected President shall be elected to the office of the President more than once. But this Article shall not apply to any person holding the office of President when this Article was proposed by the Congress, and shall not prevent any person who may be holding the office of President, or acting as President, during the term within which this Article becomes operative from holding the office of President or acting as President during the remainder of such term."⟩,
+  ⟨⟨.amendment 22,some 2,1⟩,"b97d0c45301a984f07c7252c757ae89a3d7928e9fa59b60d4eb77a8ee2b631f3",
+    w "This article shall be inoperative unless it shall have been ratified as an amendment to the Constitution by the legislatures of three-fourths of the several States within seven years from the date of its submission to the States by the Congress."⟩,
+  ⟨⟨.amendment 23,some 1,1⟩,"2ff3ebd1bfad25eb8e7ac3935d8aaa54ccbb1873dba722f6ab8a837904f64ffc",
+    w "The District constituting the seat of Government of the United States shall appoint in such manner as the Congress may direct:"⟩,
+  ⟨⟨.amendment 23,some 1,2⟩,"18c28a465340dd336882e8c3097b07715cc199f89b8fe7e6e8f3f413747f3b90",
+    w "A number of electors of President and Vice President equal to the whole number of Senators and Representatives in Congress to which the District would be entitled if it were a State, but in no event more than the least populous State; they shall be in addition to those appointed by the States, but they shall be considered, for the purposes of the election of President and Vice President, to be electors appointed by a State; and they shall meet in the District and perform such duties as provided by the twelfth article of amendment."⟩,
+  ⟨⟨.amendment 23,some 2,1⟩,"f9a9b8d17c0323718ea63c0533abfbeaed2798565f8e32b0914917e15db37963",
+    w "The Congress shall have power to enforce this article by appropriate legislation."⟩,
+  ⟨⟨.amendment 24,some 1,1⟩,"e671a898ccb2a282314fc199ba6121c319b860f51d5a55394c8812fbec104a1c",
+    w "The right of citizens of the United States to vote in any primary or other election for President or Vice President, for electors for President or Vice President, or for Senator or Representative in Congress, shall not be denied or abridged by the United States or any State by reason of failure to pay any poll tax or other tax."⟩,
+  ⟨⟨.amendment 24,some 2,1⟩,"f9a9b8d17c0323718ea63c0533abfbeaed2798565f8e32b0914917e15db37963",
+    w "The Congress shall have power to enforce this article by appropriate legislation."⟩,
+  ⟨⟨.amendment 25,some 1,1⟩,"836031edfa5d4a93046484ddb3348f9bdc8b71799e69133820deeb7bda75951d",
+    w "In case of the removal of the President from office or of his death or resignation, the Vice President shall become President."⟩,
+  ⟨⟨.amendment 25,some 2,1⟩,"daeb13dc98be6a0ca0196e0c74404281fcbe3554eda3b787cfb84bc8e8597a74",
+    w "Whenever there is a vacancy in the office of the Vice President, the President shall nominate a Vice President who shall take office upon confirmation by a majority vote of both Houses of Congress."⟩,
+  ⟨⟨.amendment 25,some 3,1⟩,"0f95516abb7b2e5ad5fe091e4ccb7709fdf6ce5888ae58bf99c0510550c4535b",
+    w "Whenever the President transmits to the President pro tempore of the Senate and the Speaker of the House of Representatives his written declaration that he is unable to discharge the powers and duties of his office, and until he transmits to them a written declaration to the contrary, such powers and duties shall be discharged by the Vice President as Acting President."⟩,
+  ⟨⟨.amendment 25,some 4,1⟩,"060b2a5ad4d6972e9dfaabb0d56d0b4007fff610f59bdc13c607fb322e161fcb",
+    w "Whenever the Vice President and a majority of either the principal officers of the executive departments or of such other body as Congress may by law provide, transmit to the President pro tempore of the Senate and the Speaker of the House of Representatives their written declaration that the President is unable to discharge the powers and duties of his office, the Vice President shall immediately assume the powers and duties of the office as Acting President."⟩,
+  ⟨⟨.amendment 25,some 4,2⟩,"584eb8d0b4d1f28167cb95d2e7b1c8127d9b1f35bd2894d55cd8a368ede08d3f",
+    w "Thereafter, when the President transmits to the President pro tempore of the Senate and the Speaker of the House of Representatives his written declaration that no inability exists, he shall resume the powers and duties of his office unless the Vice President and a majority of either the principal officers of the executive department or of such other body as Congress may by law provide, transmit within four days to the President pro tempore of the Senate and the Speaker of the House of Representatives their written declaration that the President is unable to discharge the powers and duties of his office. Thereupon Congress shall decide the issue, assembling within forty-eight hours for that purpose if not in session. If the Congress, within twenty-one days after receipt of the latter written declaration, or, if Congress is not in session, within twenty-one days after Congress is required to assemble, determines by two-thirds vote of both Houses that the President is unable to discharge the powers and duties of his office, the Vice President shall continue to discharge the same as Acting President; otherwise, the President shall resume the powers and duties of his office."⟩,
+  ⟨⟨.amendment 26,some 1,1⟩,"537081789c3fc3617fd8d56595ee4433c42508418e8f88e5a2eca453199b44df",
+    w "The right of citizens of the United States, who are eighteen years of age or older, to vote shall not be denied or abridged by the United States or by any State on account of age."⟩,
+  ⟨⟨.amendment 26,some 2,1⟩,"f9a9b8d17c0323718ea63c0533abfbeaed2798565f8e32b0914917e15db37963",
+    w "The Congress shall have power to enforce this article by appropriate legislation."⟩,
+  ⟨⟨.amendment 27,none,1⟩,"b8afbbac971fad6f50676ac964baac977a9f4aa5d3fb615691a20fad66dd4e9f",
+    w "No law, varying the compensation for the services of the Senators and Representatives, shall take effect, until an election of Representatives shall have intervened."⟩
+]
+
+theorem count : paragraphs.length = 139 := rfl
+
+theorem order : paragraphs.map Source.ref = Outline.citations := rfl
+
+theorem same_addresses :
+    paragraphs.map Source.ref = Register.entries.map Paragraph.ref :=
+  order.trans Register.address_order.symm
+
+/-- Compare every field even if the caller supplies the published digest. -/
+def read (offered : List Source) : Option (List Register.Joined) :=
+  if offered = paragraphs then Register.bind offered else none
+
+theorem pinned {offered : List Source} {xs : List Register.Joined} :
+    read offered = some xs ↔ offered = paragraphs ∧ Register.bind offered = some xs := by
+  unfold read
+  constructor
+  · intro h
+    split at h
+    · exact ⟨by assumption,h⟩
+    · cases h
+  · intro h
+    rw [ite_eq_left h.1]
+    exact h.2
+
+theorem address_and_text {offered : List Source} {xs : List Register.Joined}
+    (ok : read offered = some xs) :
+    xs.map Register.Joined.source = paragraphs ∧
+    Register.replay xs = paragraphs.map Source.content := by
+  obtain ⟨rfl',ok'⟩ := pinned.mp ok
+  have exactCopy := Register.faithful ok'
+  rw [← rfl']
+  exact ⟨exactCopy.2.1,exactCopy.2.2.1⟩
+
+theorem stale {offered : List Source} (changed : offered ≠ paragraphs) :
+    read offered = none := ite_eq_right changed
+
+end IPFSLogic.Constitution.Transcription
