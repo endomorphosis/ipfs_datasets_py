@@ -4904,3 +4904,69 @@ def test_checkpoint_separation_rejects_negative_contrastive_loss_before_projecti
         result = _score_reviewed_pair(pair)
         assert result["optimizer_steps_in_checkpoint"] == 1
         assert result["training_executed"] is False
+
+
+def test_candidate_set_comparison_exposure_weights_against_enumerated_assignments():
+    import itertools
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    # Two records from one exposure group, one from a separate source.
+    groups = {"q1": "common", "q2": "common", "q3": "rare"}
+    aliases = {qid: {"a": "a", "copy": "a", "b": "b", "c": "c"} for qid in groups}
+
+    def rows(*orders):
+        return {"rows": [dict(id=qid, retrieved_ids=ids, eligible_rows=4)
+                         for qid, ids in zip(groups, orders, strict=True)]}
+
+    sources = {
+        "raw": rows(["a", "copy"], ["c", "copy"], ["c", "b"]),
+        "random": rows(["copy", "b"], ["b", "copy"], []),
+    }
+    result = metrics._retrieval_candidate_set_comparison(sources, aliases, groups, 2, "raw")
+    assert result["source_exposure_group_count"] == 2 and result["query_count"] == 3
+    assert result["reported_score_boundaries"]["random"]["1"] == {"unordered": 2, "abstained": 1}
+    assert result["reported_score_boundaries"]["raw"]["1"] == {"unavailable": 3}
+    domain = list(itertools.product(groups, ("a", "b", "c")))
+    for cutoff, differences in ((1, 2), (2, 3)):
+        scores = []
+        for assignment in itertools.product((0, 1), repeat=len(domain)):
+            support = dict(zip(domain, assignment, strict=True))
+
+            def hits(method):
+                return [int(any(support[row["id"], aliases[row["id"]][cid]]
+                                for cid in row["retrieved_ids"][:cutoff]))
+                        for row in sources[method]["rows"]]
+
+            first, second, rare = [a - b for a, b in zip(hits("random"), hits("raw"), strict=True)]
+            scores.append(((first + second + rare) / 3, ((first + second) / 2 + rare) / 2))
+        case = result["methods"]["random"][str(cutoff)]
+        assert case["different_set_queries"] == differences
+        assert case["possible_hit_rate_difference_bounds"] == [min(x for x, _ in scores), max(x for x, _ in scores)]
+        assert case["possible_group_mean_difference_bounds"] == [min(y for _, y in scores), max(y for _, y in scores)]
+
+
+def test_candidate_set_comparison_scans_each_physical_row_once():
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_semantic_metrics as metrics
+
+    class CountedRoles(dict):
+        reads = 0
+
+        def __getitem__(self, key):
+            self.reads += 1
+            return super().__getitem__(key)
+
+    n = 257
+    aliases = CountedRoles({i: i // 3 for i in range(n)})
+    rankings = {k: {"rows": [{"id": "q", "retrieved_ids": order, "eligible_rows": n}]}
+                for k, order in (("raw", list(range(n))), ("random", list(reversed(range(n)))))}
+    comparison = metrics._retrieval_candidate_set_comparison(rankings, {"q": aliases}, {"q": "source"}, n, "raw")
+    assert aliases.reads == 2 * n
+    for k, stats in comparison["methods"]["random"].items():
+        limit = int(k)
+        left = {i // 3 for i in range(n - limit, n)}
+        right = {i // 3 for i in range(limit)}
+        assert stats["shared_roles"] == len(left & right)
+        assert stats["method_roles"] == len(left)
+        assert stats["baseline_roles"] == len(right)
+        assert stats["possible_hit_rate_difference_bounds"] == [-int(bool(right - left)), int(bool(left - right))]

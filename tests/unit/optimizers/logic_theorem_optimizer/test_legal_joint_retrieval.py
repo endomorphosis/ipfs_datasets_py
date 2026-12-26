@@ -4261,3 +4261,160 @@ def test_signed_grid_previous_handoff_cannot_replace_current_fit_owner():
     key = next(p for p in pins if Path(p).name == "alignment_relation_mask_handoff.py")
     pins[key] = "e7f53e3aeafad21da06b00131a6030d14629a5f2fd5294ec7b94911b7b162955"
     assert not retrieval._reviewed_implementation_compatible(offered, current)
+
+
+def test_reviewed_v4_candidate_set_prefixes_precede_judgments(reviewed_v4_checkpoint_mixtures):
+    """Use actual lexical, embedding and learned scores with four rows and three roles."""
+    import itertools
+
+    rankings, refs, bank, index, evidence, checkpoint = copy.deepcopy(reviewed_v4_checkpoint_mixtures)
+    digest = retrieval.checkpoint_digest
+    options = dict(
+        ranking_depth=4, current_index_handoff=index, expected_current_index_handoff_sha256=digest(index),
+        eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence),
+        replay_raw_cosine=True, joint_checkpoint=checkpoint, expected_joint_checkpoint_sha256=digest(checkpoint),
+        prepare_judgment_template=True,
+    )
+    original = _score_v4_fixed_comparison(rankings, refs, bank, **options)
+    result = _score_v4_fixed_comparison(rankings, refs, bank, candidate_set_baseline="raw", **options)
+    diagnostic = result.pop("candidate_set_comparison")
+    assert result == original
+    assert result["cutoffs"] == [1, 4]
+    assert result["semantic_relevance_metrics"] is result["legal_applicability_metrics"] is None
+    assert result["legal_admission_or_proof_authority"] is False
+    assert result["raw_cosine_replay"]["raw_order_replayed"] is True
+    assert result["joint_projection_replay"]["eligible_pairs_recomputed"] == 4
+    assert result["joint_projection_replay"]["optimizer_steps"] == 3
+    assert result["lexical_ranking_replayed"] is True
+    blank = result["evaluation_judgment_template"]
+    assert blank["review_completed"] is False
+    query, = blank["ledger"]["queries"]
+    assert all(row["semantic_relation"] is row["legal_applicability"] is None for row in query["candidates"])
+    assert diagnostic["baseline"] == "raw" and diagnostic["uses_judgments"] is False
+    assert diagnostic["query_count"] == diagnostic["source_exposure_group_count"] == 1
+    assert set(diagnostic["methods"]) == {"joint", "lexical"}
+    assert "formal:" not in json.dumps(diagnostic)
+    # Independently reconstruct the eligible equivalence classes, excluding only
+    # the two physical-row identities. Do not use scores or the owner's aliases.
+    mapping = {row["id"]: tuple(sorted((k, json.dumps(v, sort_keys=True)) for k, v in row.items()
+                                       if k not in {"id", "producer_row_sha256"}))
+               for row in index["formal_endpoints"]}
+    roles = {mapping[r["id"]] for r in query["candidates"]}
+    assert len(roles) == len(query["candidates"]) == 3
+    assert len(index["formal_endpoints"]) == 6
+    for mode, runs in diagnostic["methods"].items():
+        assert set(runs) == {"1", "2", "3", "4"}
+        for k in range(1, 5):
+            case = runs[str(k)]
+            candidate, base = [
+                {mapping[cid] for cid in rankings[m]["rows"][0]["retrieved_ids"][:k]}
+                for m in (mode, "raw")
+            ]
+            assert candidate | base <= roles
+            assert case["method_roles"] == len(candidate)
+            assert case["baseline_roles"] == len(base)
+            assert case["shared_roles"] == len(candidate & base)
+            assert case["different_set_queries"] == int(candidate != base)
+            # Compare the possible hit differences to all binary assignments
+            # over the three roles, using the same assignment for both arms.
+            deltas = set()
+            for r in range(len(roles) + 1):
+                for support in itertools.combinations(roles, r):
+                    deltas.add(int(bool(candidate.intersection(support))) - int(bool(base.intersection(support))))
+            bounds = [min(deltas), max(deltas)]
+            assert case["possible_hit_rate_difference_bounds"] == bounds
+            assert case["possible_group_mean_difference_bounds"] == bounds
+        assert runs["4"]["method_roles"] == runs["4"]["shared_roles"] == 3
+    for name, item in rankings.items():
+        row, = item["rows"]
+        boundaries = diagnostic["reported_score_boundaries"][name]
+        for k in (1, 2, 3):
+            expected = "tie" if row["scores"][k - 1] == row["scores"][k] else "distinct"
+            assert boundaries[str(k)] == {expected: 1}
+        assert boundaries["4"] == {"exhausted": 1}
+
+
+def test_reviewed_v4_candidate_set_truncation_and_replay(reviewed_v4_eligibility_comparison):
+    refs, bank, index, evidence, rankings, _ = copy.deepcopy(reviewed_v4_eligibility_comparison)
+    digest = retrieval.checkpoint_digest
+    opts = dict(ranking_depth=2, current_index_handoff=index, expected_current_index_handoff_sha256=digest(index))
+    with pytest.raises(ValueError, match="eligibility replay"):
+        _score_v4_fixed_comparison(rankings, refs, bank, candidate_set_baseline="raw", **opts)
+    opts.update(eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence))
+    original = _score_v4_fixed_comparison(rankings, refs, bank, **opts)
+    compared = _score_v4_fixed_comparison(rankings, refs, bank, candidate_set_baseline="raw", **opts)
+    diagnostic = compared.pop("candidate_set_comparison")
+    assert compared == original and "evaluation_judgment_template" not in compared
+    assert diagnostic["reported_score_boundaries"]["raw"]["2"] == {"truncated": 1}
+    assert set(diagnostic["methods"]) == {"lexical"}
+    with pytest.raises(ValueError, match="baseline"):
+        _score_v4_fixed_comparison({"raw": rankings["raw"]}, refs, bank, candidate_set_baseline="raw", **opts)
+    opts["expected_eligibility_evidence_sha256"] = "a" * 64
+    with pytest.raises(ValueError, match="evidence"):
+        _score_v4_fixed_comparison(rankings, refs, bank, candidate_set_baseline="raw", **opts)
+
+
+@pytest.mark.parametrize("baseline", [True, ["raw"], "", "joint", "Raw"])
+def test_reviewed_v4_candidate_set_baseline_is_an_enrolled_method(reviewed_v4_eligibility_comparison, baseline):
+    refs, bank, index, evidence, rankings, _ = reviewed_v4_eligibility_comparison
+    digest = retrieval.checkpoint_digest
+    with pytest.raises(ValueError, match="baseline"):
+        _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=2, candidate_set_baseline=baseline,
+            current_index_handoff=index, expected_current_index_handoff_sha256=digest(index),
+            eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence))
+
+
+def test_reviewed_v4_candidate_set_abstention_is_in_denominator():
+    evidence = {}
+    retrieve, refs, bank, index, _ = _reviewed_v4_fixed_comparison(
+        share_first_statute_family=True, evidence_out=evidence)
+    rankings = retrieve(("raw", "lexical"), 5)
+    digest = retrieval.checkpoint_digest
+    result = _score_v4_fixed_comparison(
+        rankings, refs, bank, ranking_depth=5, candidate_set_baseline="lexical",
+        current_index_handoff=index, expected_current_index_handoff_sha256=digest(index),
+        eligibility_evidence=evidence, expected_eligibility_evidence_sha256=digest(evidence))
+    comparison = result["candidate_set_comparison"]
+    assert comparison["query_count"] == 1
+    assert all(info == {"abstained": 1} for arm in comparison["reported_score_boundaries"].values()
+               for info in arm.values())
+    for row in comparison["methods"]["raw"].values():
+        assert row["method_roles"] == row["baseline_roles"] == row["shared_roles"] == 0
+        assert row["possible_hit_rate_difference_bounds"] == [0.0, 0.0]
+    assert result["semantic_relevance_metrics"] is result["legal_applicability_metrics"] is None
+
+
+def test_reviewed_v4_candidate_set_bounds_independent_of_judgments(reviewed_v4_random_comparison):
+    refs, bank, index, evidence, checkpoint, rankings, _ = copy.deepcopy(reviewed_v4_random_comparison)
+    digest = retrieval.checkpoint_digest
+
+    def score(**options):
+        return _score_v4_fixed_comparison(
+            rankings, refs, bank, ranking_depth=2, current_index_handoff=index,
+            expected_current_index_handoff_sha256=digest(index), eligibility_evidence=evidence,
+            expected_eligibility_evidence_sha256=digest(evidence), random_order_checkpoint=checkpoint,
+            expected_random_order_checkpoint_sha256=digest(checkpoint), **options)
+
+    prepared = score(prepare_judgment_template=True, candidate_set_baseline="random")
+    control = prepared["candidate_set_comparison"]
+    assert control["reported_score_boundaries"]["random"]["2"] == {"unordered": 1}
+    assert "candidate_set_comparison" not in prepared["evaluation_judgment_template"]
+    assert prepared["semantic_relevance_metrics"] is prepared["legal_applicability_metrics"] is None
+    original = prepared["evaluation_judgment_template"]["ledger"]
+    for semantic, legal in (("corresponding", "applicable"), ("incompatible", "inapplicable")):
+        ledger = copy.deepcopy(original)
+        for query in ledger["queries"]:
+            for row in query["candidates"]:
+                row.update(semantic_relation=semantic, semantic_evidence_sha256="c" * 64,
+                           legal_applicability=legal, applicability_evidence_sha256="d" * 64)
+        scored = score(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(ledger),
+                       candidate_set_baseline="random")
+        assert scored["candidate_set_comparison"] == control
+        assert scored["semantic_relevance_metrics"]["methods"]["random"]["1"]["confirmed_hit_queries"] == int(
+            semantic == "corresponding"
+        )
+        assert scored["legal_admission_or_proof_authority"] is False
+        with pytest.raises(ValueError, match="judgment"):
+            score(judgment_ledger=ledger, expected_judgment_ledger_sha256=digest(original),
+                  candidate_set_baseline="random")

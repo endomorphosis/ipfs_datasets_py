@@ -3904,6 +3904,87 @@ def _query_ranking_control(methods, cutoffs, grid, bindings, eligible, score_ran
     return result
 
 
+def _retrieval_candidate_set_comparison(rankings, aliases, query_groups, depth, baseline):
+    """Compare distinct eligible roles in the recorded order without assigning relevance."""
+    sizes = Counter(query_groups.values())
+    n = len(query_groups)
+
+    def boundary(name, row, k):
+        if not row["retrieved_ids"]:
+            return "abstained"
+        if name == "random":
+            return "unordered"
+        if k == len(row["retrieved_ids"]):
+            return "exhausted" if k == row["eligible_rows"] else "truncated"
+        scores = row.get("scores")
+        if scores is None:
+            return "unavailable"
+        return "tie" if scores[k - 1] == scores[k] else "distinct"
+
+    def group_mean(counts):
+        return math.fsum(counts[group] / size for group, size in sizes.items()) / len(sizes)
+
+    def prefixes(qid, chosen, prior):
+        # Advance each side by one physical rank. A duplicate consumes that
+        # rank, and each shared role enters the intersection exactly once.
+        role = aliases[qid]
+        left, right = set(), set()
+        shared = 0
+        for at in range(depth):
+            if at < len(chosen):
+                current = role[chosen[at]]
+                if current not in left:
+                    shared += int(current in right)
+                    left.add(current)
+            if at < len(prior):
+                current = role[prior[at]]
+                if current not in right:
+                    shared += int(current in left)
+                    right.add(current)
+            yield len(left), len(right), shared
+
+    comparisons = {}
+    boundaries = {}
+    reference = {row["id"]: row["retrieved_ids"] for row in rankings[baseline]["rows"]}
+    for method, data in rankings.items():
+        rows = data["rows"]
+        boundaries[method] = {
+            str(k): dict(Counter(boundary(method, row, k) for row in rows))
+            for k in range(1, depth + 1)
+        }
+        if method == baseline:
+            continue
+        streams = [(query_groups[r["id"]], prefixes(r["id"], r["retrieved_ids"], reference[r["id"]]))
+                   for r in rows]
+        comparisons[method] = {}
+        for k in range(1, depth + 1):
+            different = shared = offered = prior = 0
+            losses, gains = Counter(), Counter()
+            for group, stream in streams:
+                left, right, common = next(stream)
+                offered += left
+                prior += right
+                shared += common
+                different += int(left != common or right != common)
+                # One binary label per (query, role), shared by both methods.
+                # Only an exclusive role can yield a one-sided hit.
+                gains[group] += int(left > common)
+                losses[group] -= int(right > common)
+            comparisons[method][str(k)] = {
+                "method_roles": offered,
+                "baseline_roles": prior,
+                "shared_roles": shared,
+                "different_set_queries": different,
+                "possible_hit_rate_difference_bounds": [losses.total() / n, gains.total() / n],
+                "possible_group_mean_difference_bounds": [group_mean(losses), group_mean(gains)],
+            }
+    return {
+        "baseline": baseline, "query_count": n, "source_exposure_group_count": len(sizes),
+        "uses_judgments": False, "scope": "fixed_order_unlabeled_query_role_prefixes",
+        "reported_score_boundaries": boundaries, "methods": comparisons,
+    }
+
+
 def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidate_rows, *,
         expected_rankings_sha256, expected_reference_rows_sha256, expected_candidate_rows_sha256,
         ranking_depth, cutoffs=(1, 3), current_index_handoff=None,
@@ -3913,7 +3994,7 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         replay_raw_cosine=False, joint_checkpoint=None, expected_joint_checkpoint_sha256=None,
         judgment_ledger=None, expected_judgment_ledger_sha256=None,
         predicate_pattern_profile=None, compare_query_rankings=False, prepare_judgment_template=False,
-        paired_method_baseline=None, query_ranking_tie_bounds=False):
+        paired_method_baseline=None, query_ranking_tie_bounds=False, candidate_set_baseline=None):
     """Posthoc exact payload diagnostics over frozen reviewed-retriever DATA.
 
     Input commitments use this owner's existing complete-payload JSON wire.
@@ -4011,6 +4092,16 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     judgments jointly on the selected sample. Group-weighted differences
     give each bound source exposure group equal weight.
 
+    With retained V4 eligibility evidence, set candidate_set_baseline to
+    compare each method with a named baseline at every physical prefix.
+    Exact aliases within the same TRAIN role count once per query. Bounds
+    give the possible difference in hit rates for any shared binary label
+    per query and role, ignoring all judgments. Group means weight each
+    source exposure group equally. The bounds hold for the supplied
+    order alone. They are independent of any measured relevance.
+    Reported score boundaries flag ties and truncated observations. Pass
+    only the separate blank template to an independent reviewer.
+
     Set prepare_judgment_template=True with independently pinned V4 index and
     eligibility replay to prepare the exact blank evaluation ledger and its
     reviewed input materials. Give only evaluation_judgment_template to the
@@ -4071,6 +4162,11 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         has_judgments and type(paired_method_baseline) is str
         and paired_method_baseline in rankings and len(rankings) > 1),
         "paired method comparison requires a completed judgment ledger and a baseline among multiple methods")
+    compare_sets = candidate_set_baseline is not None
+    need(not compare_sets or replay, "candidate set comparison requires eligibility replay")
+    need(not compare_sets or (type(candidate_set_baseline) is str and candidate_set_baseline in rankings
+                              and len(rankings) > 1),
+         "candidate set comparison requires a baseline among multiple methods")
     need(type(prepare_judgment_template) is bool, "prepare_judgment_template must be Boolean")
     need(not prepare_judgment_template or replay, "judgment template requires eligibility replay")
     need(not prepare_judgment_template or not has_judgments,
@@ -4405,8 +4501,10 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if replay:
         commitments["eligibility_evidence"] = expected_eligibility_evidence_sha256
     reviewed_metrics = None
-    if has_judgments or prepare_judgment_template or compare_query_rankings:
+    if has_judgments or prepare_judgment_template or compare_query_rankings or compare_sets:
         purpose = "evaluation judgment" if has_judgments or prepare_judgment_template else "query ranking control"
+        if compare_sets:
+            purpose = "candidate set comparison"
         query_bindings = {}
         split_by_exposure_group = {}
         for qid in order:
@@ -4423,7 +4521,8 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
     if compare_query_rankings:
         control = _query_ranking_control(methods, cutoffs, grid, query_bindings, eligible_by_query,
                                          ranked if query_ranking_tie_bounds else None)
-    if has_judgments or prepare_judgment_template:
+    if has_judgments or prepare_judgment_template or compare_sets:
+        query_groups = {qid: binding["source_exposure_group"] for qid, binding in query_bindings.items()}
         observations = {(binding["source_sha256"], sha(refs[qid])) for qid, binding in query_bindings.items()}
         need(len(observations) == len(query_bindings),
              "evaluation judgments require unique frozen source and complete reference observations")
@@ -4433,7 +4532,6 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         population = _reviewed_retrieval_judgment_population(
             judgments, commitments, query_bindings, eligible_by_query, formal_hashes, indexed_endpoints,
             reported_endpoints=reported_endpoints)
-        query_groups = {qid: binding["source_exposure_group"] for qid, binding in query_bindings.items()}
         reviewed_metrics = {}
         for metric, field, lanes, positive in (
             ("semantic_relevance_metrics", "semantic_relation", _SEMANTIC_JUDGMENT_LANES, "compatible"),
@@ -4450,8 +4548,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         commitments["evaluation_judgments"] = expected_judgment_ledger_sha256
     need(_complete_norm_payload_wire(_complete_norm_payload_copy(original))==_complete_norm_payload_wire(frozen),
          'retrieval comparison input changed during scoring')
-    if prepare_judgment_template:
+    if prepare_judgment_template or compare_sets:
         aliases = _reviewed_retrieval_candidate_aliases(eligible_by_query, formal_hashes, indexed_endpoints)
+    if prepare_judgment_template:
         template = _reviewed_retrieval_judgment_template(
             commitments, query_bindings, aliases, formal_hashes, expected_rows, refs, bank, indexed_endpoints)
     if replay_random:
@@ -4479,6 +4578,9 @@ def evaluate_complete_norm_retrieval_rankings(rankings, reference_rows, candidat
         )
     if prepare_judgment_template:
         result["evaluation_judgment_template"] = template
+    if compare_sets:
+        result["candidate_set_comparison"] = _retrieval_candidate_set_comparison(
+            ranked, aliases, query_groups, ranking_depth, candidate_set_baseline)
     if compare_query_rankings:
         result["query_ranking_control"] = control
     if compare_patterns:

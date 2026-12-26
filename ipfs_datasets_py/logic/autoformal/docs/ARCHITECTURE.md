@@ -1,5 +1,28 @@
 # Architecture and owner map
 
+## What candidate overlap can establish
+
+The existing complete-norm evaluator in `legal_ir_semantic_metrics`
+offers a label-free prefix diagnostic. It checks the original V4
+eligibility and index evidence first. Omitting `candidate_set_baseline`
+preserves the prior output. The optional comparison requires a named
+method and a second ranking over the same protected query population.
+
+The evaluator advances two cursors by physical rank. Repeated TRAIN
+aliases consume positions, with one judgment per distinct role in
+that query. A method can gain a hit only where its prefix contains
+a role absent from the baseline. The reverse gives the possible
+loss. Each extreme is achievable by giving a role unique to that
+side the only positive label. The evaluator averages those bounds
+over queries and, separately, with equal weight per source exposure
+group. It never reads a judgment to calculate them.
+
+The comparison fixes the observed order. It reports ties, truncation
+and abstention separately. These bounds say nothing about the effect
+of reordering tied candidates. The independently reviewed measures,
+their denominators and the blank review template keep their existing
+contracts.
+
 ## Reading compiled rules without source text
 
 The calendar reader imports the retained artifacts under the selected

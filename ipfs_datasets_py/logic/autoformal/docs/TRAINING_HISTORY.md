@@ -1,5 +1,32 @@
 # Training and experiment history
 
+## Replaying a masked retriever on the same 103 chunks
+
+On 2026-12-26 the CPU refit used the earlier fictional GTE-small
+embeddings and new source and review bindings. No encoder ran again.
+Four TRAIN source views crossed with six formal views. Four corresponding
+and two equivalent pairs supplied positives, and three incompatible pairs
+supplied negatives. The objective excluded twelve unknown relations
+and three analogies. Three fresh Adam steps at 0.003, seed 2718, took
+2.59 CPU seconds and 2.79 wall seconds for the fit alone.
+
+Both 384-to-8 projections matched the
+[prior public checkpoint](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/c9af9bfa6b995d0021b6efbc88ad791e5cedbf66/experiments/20261219-gte-v4-protected-fixture-72d05713-v1)
+byte for byte. The complete checkpoint changed with the producer
+and review inputs. The refit checkpoint SHA-256 is
+`113585bc947d90d233b5c1e350e8a61502a46a9be3efdd8708749b13ee58fe22`.
+The [weights, scores and comparison verifier](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/02446a27a9b8b9c96d44e9227c9d543b9dfedaf7/experiments/20261226-gte-v4-retrieval-comparison-83872f9a-v1)
+omit the held-out input and machine paths.
+
+Two same-family rows were excluded. The one held-out query had four
+ranked rows but only three distinct judgment roles. Raw, lexical and
+projected retrieval reproduced their earlier scores and orders.
+At prefixes one, two and four the possible hit difference from raw
+was zero. At prefix three the range was −1 to +1 and lexical scores
+tied at the boundary. All eight hypothetical label assignments give
+the same extremes as the evaluator. No relevance labels, statutory
+training, proof credit or improvement in accuracy were established.
+
 ## Stopping clauses and the cost of a proof
 
 One failure survived perfect slot reconstruction. In “Such sums shall

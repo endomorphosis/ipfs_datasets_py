@@ -1,5 +1,26 @@
 # Current handoff
 
+### Distinguish a new ranking from a retrieval gain
+
+For LIR-20, call `evaluate_complete_norm_retrieval_rankings` with the
+retained V4 eligibility inputs, the reproduced rankings and
+`candidate_set_baseline="raw"`. Inspect `candidate_set_comparison` before
+attributing a higher hit rate to a change in order. A count of zero
+different sets means both methods cover the same roles at that depth
+even if they order them differently. Check score-boundary ties too.
+
+The [portable GTE comparison](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/02446a27a9b8b9c96d44e9227c9d543b9dfedaf7/experiments/20261226-gte-v4-retrieval-comparison-83872f9a-v1)
+reproduced all 6,160 learned values and all recorded scores on the
+fictional panel. At rank three, either method could win. The next
+useful input is an independent, method-blind decision for each of
+the three distinct roles. All three remain blank. Continue to use
+the signed ledger route for actual relevance or applicability metrics.
+
+The focused offline run passed all 1,101 tests from the two owning files,
+including eleven new controls. The earlier version made 66,306 alias
+lookups on a 257-row panel. The single pass uses 514. Hosted CI and
+legal validation are separate.
+
 ### Read back compiled calendar rules
 
 Call `legal_calendar_lake.build_qualified_legal` with
