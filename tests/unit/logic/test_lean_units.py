@@ -1,7 +1,10 @@
 """Per-statute and per-term Lean files define identities without admitting."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
+
+import pytest
 
 from ipfs_datasets_py.logic.autoformal.lean_units import (
     render_statute_lean,
@@ -360,3 +363,87 @@ def test_multi_rule_ordered_identity_binds_parent_ordinal_and_rule_payload():
     changed = {**first, "conditions": ["if requested"]}
     assert reference != fingerprint({**row, "rule": {"rules": [changed, first]}})
     assert reference == fingerprint({**row, "rule": {"rules": [dict(reversed(list(first.items()))), first]}})
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="requires the configured resource-admitted native Lean checker",
+)
+def test_native_lean_units_recheck_repeated_rules_and_reject_a_wrong_count(tmp_path):
+    """Exercise the generated fixture through the kernel, with no legal authority."""
+    import hashlib
+    import json
+
+    from ipfs_datasets_py.logic.autoformal.lake_probe import source_refusal
+    from ipfs_datasets_py.logic.autoformal.span_agreement import project_span_rules
+    from ipfs_datasets_py.logic.backends.kernel.lean import LeanKernelBackend
+    from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
+    from ipfs_datasets_py.logic.backends.results import ResultStatus
+    from ipfs_datasets_py.logic.ir_core.claims import FrozenMap, stable_digest
+    from ipfs_datasets_py.logic.ir_core.protocols import BackendRequest, ExecutionBounds, QueryKind
+
+    text = "The officer shall retain records." + " The clerk may keep the journal." * 2
+    key = "fictional:three-rules"
+    source = project_span_rules(text, key)
+    assert source["roundtrip_complete"] and len(source["rules"]) == 3
+    assert source["rules"][1] == source["rules"][2]
+    span = {"source_span_id": key, "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+            "rule": {"rules": source["rules"]}}
+    unit = statute_lean_unit(key, [span])
+    assert unit["count"] == unit["rendered_rule_count"] == 3 and unit["span_count"] == 1
+    assert not unit["overflow_ids"] and not unit["unsupported_rule_ids"]
+    assert not source_refusal(unit["lean"])
+    assert unit["admitted"] is unit["formalized"] is False
+    executable = os.environ["IPFS_DATASETS_LEAN_EXECUTABLE"]
+    assert Path(executable).is_absolute() and Path(executable).is_file()
+    processes = []
+
+    class ObservedNativeRunner(ResourceAdmittedToolRunner):
+        def run(self, request, **kwargs):
+            result = super().run(request, **kwargs)
+            processes.append(result.to_dict())
+            (tmp_path / "processes.json").write_text(json.dumps(processes, sort_keys=True))
+            return result
+
+    backend = LeanKernelBackend(
+        executable=executable, backend_version=os.environ["IPFS_DATASETS_LEAN_VERSION"],
+        runner=ObservedNativeRunner(cpu_slots=1, child_process_slots=1, workspace_root=tmp_path / "work"),
+    )
+    claim = stable_digest(span)
+    report = {"unit": unit, "span": span, "source": text, "checks": [], "admitted": False,
+              "formalized": False, "source_semantics_verified": False, "training_qualified": False}
+    for name, statement, expected in (
+        ("clauseCountLocked", "clauseCount = 3", True),
+        ("normBoundary2", "normLocked2 modalityCode2 normFingerprint2 = true", True),
+        ("clauseCountLocked", "clauseCount = 4", False),
+    ):
+        payload = {"source": unit["lean"], "encoding": "lean4", "expected_declaration": name,
+                   "expected_proposition": statement}
+        obligation = stable_digest(payload)
+        request = BackendRequest(
+            request_id="request:" + obligation, claim_id="claim:" + claim, declaration_id=name,
+            claim_digest=claim, obligation_id="obligation:" + obligation, obligation_digest=obligation,
+            assumption_ids=(), logic_family="lean4", query_kind=QueryKind.THEOREM_PROOF,
+            bounds=ExecutionBounds(timeout_ms=30000, max_steps=100,
+                                   max_memory_bytes=512 * 1024**2, max_output_bytes=65536),
+            payload=FrozenMap(payload),
+        )
+        start = len(processes)
+        outcome = backend.run(request)
+        calls = processes[start:]
+        report["checks"].append({"request": request.to_dict(), "outcome": outcome.to_dict(),
+                                 "processes": calls, "expected_acceptance": expected})
+        (tmp_path / "native-statute-unit.json").write_text(json.dumps(report, sort_keys=True, indent=2))
+        assert calls and calls[-1]["command"][-1] == "Main.lean"
+        for call in calls:
+            assert call["workspace_cleaned"] is True and call["process_tree_terminated"] is False
+            assert call["native_lifecycle"]["cleanup_confirmed"] is True
+            assert call["native_lifecycle"]["leader"]["pid"] == call["pid"]
+            assert call["output_truncated"] is False and call["timed_out"] is False
+        assert outcome.receipt.accepted is expected
+        assert (outcome.result.status is ResultStatus.PROVED) is expected
+        if expected:
+            assert outcome.receipt.axiom_report.axioms == ()
+            assert all(call["returncode"] == 0 and call["termination_reason"] == "completed" for call in calls)
+        else:
+            assert calls[-1]["returncode"] == 1 and "type mismatch" in calls[-1]["stdout"].lower()
