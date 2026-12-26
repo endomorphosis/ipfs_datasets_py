@@ -420,6 +420,25 @@ def _string(value: Any, maximum: int, name: str, *, empty: bool = False) -> str:
     return value
 
 
+def citation_endpoint(value: Any, *aliases: Any, target: bool = False) -> str:
+    """Validate a citation identifier without coercion or alias precedence.
+
+    The legacy transport uses null and empty placeholders. Only a target can
+    remain unspecified. An unknown source cannot identify a warning's owner.
+    """
+    name = "citation target" if target else "citation source"
+    selected = ""
+    for candidate in (value, *aliases):
+        if candidate is None or (type(candidate) is str and not candidate):
+            continue
+        identifier = _string(candidate, 1024, name)
+        _require(identifier == identifier.strip(), "invalid " + name)
+        _require(not selected or selected == identifier, "conflicting " + name)
+        selected = identifier
+    _require(target or bool(selected), "missing citation source")
+    return selected
+
+
 def _unique(pairs):
     result = {}
     for key, value in pairs:
@@ -1196,15 +1215,15 @@ class EntityCache:
     def assign_definition_closure(self, cites: Sequence[Mapping[str, Any]]) -> dict[str, int]:
         """Retain every target reachable within two edges; never truncate breadth."""
         self._reject_section_claims()
+        _require(isinstance(cites, Sequence) and not isinstance(cites, (str, bytes, bytearray)),
+                 "expected a citation sequence")
         graph: dict[str, set[str]] = {}
         unresolved: set[str] = set()
         for cite in cites:
             _require(isinstance(cite, Mapping), "citation must be an object")
-            source = _string(cite.get("source_legal_id") or cite.get("span_legal_id") or "",1024,"citation source",empty=True)
-            target = _string(cite.get("target_legal_id") or "",1024,"citation target",empty=True)
+            source = citation_endpoint(cite.get("source_legal_id"), cite.get("span_legal_id"))
+            target = citation_endpoint(cite.get("target_legal_id"), target=True)
             _require(type(cite.get('unresolved',False)) is bool,'citation unresolved flag must be boolean')
-            if not source:
-                continue
             if cite.get("unresolved") or not target:
                 unresolved.add(source)
             else:

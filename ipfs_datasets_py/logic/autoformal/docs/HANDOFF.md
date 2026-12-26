@@ -37,6 +37,22 @@ local checks passed after the fixes. They include small Torch fixtures
 and authored compiler observations. No installed Lean result, legal
 review or model quality conclusion follows from this run.
 
+### Preserve citation findings when a graph lacks usable sources
+
+Use the [entity intake guide](guides/legal_entity_index_intake_20261013.md#check-a-citation-source-before-replacing-definition-links)
+before replacing section links. Each of two historical indexes yielded
+38,092 anonymous citation edges. In a temporary cache, a single such
+record erased a prior target and an unresolved warning. The legacy reader
+and the direct cache call now reject the record. The complete primary graph
+still returns 39 citations, including 13 explicitly unresolved.
+
+The 704 local checks include the retained source and entity census alongside
+the authored coordinate fixtures. The historical report failed replay under
+the current producer hashes. A separate regeneration from the 35 original
+inputs differed only in six producer maps. All 16 paired rows, 150 candidate
+occurrences and zero selections were preserved. Training and gold masks
+remain zero. The original receipts stay attached to their historical inputs.
+
 ### Rank checked proofs with one budget
 
 Call `validate_ranked_leanstral_proposals` with one task, a fixed list

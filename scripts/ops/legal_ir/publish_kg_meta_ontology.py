@@ -31,45 +31,92 @@ def _files(prefix: str) -> list[str]:
     return sorted(name for name in names if name.startswith(prefix) and name.endswith(".parquet"))
 
 
-def _nodes(table):
-    names = set(table.schema.names)
-    if "record_json" in names:
-        for raw in table.column("record_json").to_pylist():
-            record = json.loads(raw)
-            yield (
-                str(record.get("node_type") or ""),
-                str(record.get("label") or record.get("legal_id") or ""),
-                str(record.get("legal_id") or ""),
-                str(record.get("node_cid") or record.get("node_id") or record.get("id") or ""),
-            )
-        return
-    columns = [name for name in ("node_type", "label", "legal_id", "node_cid", "node_id") if name in names]
-    for row in table.select(columns).to_pylist():
-        yield (
-            str(row.get("node_type") or ""),
-            str(row.get("label") or row.get("legal_id") or ""),
-            str(row.get("legal_id") or ""),
-            str(row.get("node_cid") or row.get("node_id") or ""),
-        )
+_CITATIONS = frozenset(("CITES", "CITES_UNRESOLVED"))
+_METADATA = frozenset(("category", "classification_rule", "logical_relation"))
 
 
-def _edges(table):
-    names = set(table.schema.names)
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate legacy graph field")
+        result[key] = value
+    return result
+
+
+def _legacy_rows(table):
+    """Decode bounded batches without mixing the two legacy transports."""
+    names = table.schema.names
     if "record_json" in names:
-        for raw in table.column("record_json").to_pylist():
-            record = json.loads(raw)
-            yield (
-                str(record.get("edge_type") or record.get("type") or ""),
-                str(record.get("src") or record.get("source") or ""),
-                str(record.get("dst") or record.get("target") or ""),
-            )
+        if {"edge_type", "graph_kind", "src", "dst", "source", "target"}.intersection(names):
+            raise ValueError("mixed legacy graph columns")
+        for batch in table.select(["record_json"]).to_batches(max_chunksize=4096):
+            for raw in batch.column(0).to_pylist():
+                if not isinstance(raw, (bytes, str)):
+                    raise ValueError("missing legacy graph record")
+                record = json.loads(raw, object_pairs_hook=_unique_fields)
+                if type(record) is not dict:
+                    raise ValueError("graph record_json must be an object")
+                if _CURRENT_MARKERS.intersection(record):
+                    raise ValueError("incomplete_current_graph_wrapper")
+                yield record
         return
-    columns = [name for name in ("record_kind", "edge_type", "graph_kind", "src", "dst") if name in names]
-    for row in table.select(columns).to_pylist():
-        if "record_kind" in row and str(row.get("record_kind") or "") not in {"edge", ""}:
+    columns = [key for key in ("record_kind", "edge_type", "graph_kind", "src", "source",
+                                "dst", "target", "node_cid", "node_id", "legal_id") if key in names]
+    if not {"edge_type", "graph_kind"}.intersection(columns):
+        raise ValueError("unrecognized legacy graph columns")
+    for batch in table.select(columns).to_batches(max_chunksize=4096):
+        yield from batch.to_pylist()
+
+
+def _legacy_graph_cites(table) -> list[dict]:
+    from ipfs_datasets_py.logic.autoformal.entity_cache import citation_endpoint
+
+    node_fields = ("node_cid", "node_id", "id") if "record_json" in table.schema.names else ("node_cid", "node_id")
+    legal_by_node = {}
+    edges = []
+    for row in _legacy_rows(table):
+        record_kind = row.get("record_kind")
+        if type(record_kind) is str and record_kind in _METADATA:
+            continue  # Relation declarations in the historical index are not edges.
+        if record_kind not in (None, "", "node", "edge"):
+            raise ValueError("invalid legacy graph record kind")
+        kinds = [row.get(key) for key in ("edge_type", "graph_kind", "type")]
+        kind = next((v for v in kinds if v is not None and v != ""), None)
+        if any(type(v) is str and v in _CITATIONS for v in kinds):
+            if record_kind == "node" or any(v not in (None, "", kind) for v in kinds):
+                raise ValueError("conflicting legacy citation kind")
+            source = citation_endpoint(row.get("src"), row.get("source"))
+            target = citation_endpoint(row.get("dst"), row.get("target"), target=True)
+            edges.append((kind, source, target))
             continue
-        kind = str(row.get("edge_type") or row.get("graph_kind") or "")
-        yield (kind, str(row.get("src") or ""), str(row.get("dst") or ""))
+        if record_kind == "edge" or any(row.get(k) for k in ("src", "source", "dst", "target")):
+            if type(kind) is not str or not kind.strip() or kind != kind.strip():
+                raise ValueError("invalid legacy edge kind")
+            continue
+        if not kind and not any(row.get(k) for k in (*node_fields, "node_type", "legal_id")):
+            raise ValueError("unrecognized legacy graph row")
+        legal = row.get("legal_id")
+        for field in node_fields:
+            node = row.get(field)
+            if node is None or node == "":
+                continue
+            if type(node) is not str or (legal is not None and type(legal) is not str):
+                raise ValueError("invalid legacy graph node binding")
+            if legal_by_node.setdefault(node, legal or "") != (legal or ""):
+                raise ValueError("conflicting legacy graph node binding")
+
+    # Edges can precede nodes. Fall back to a direct legal ID only for a
+    # token that was never declared as a node in this graph.
+    cites = []
+    for kind, src, dst in edges:
+        source = citation_endpoint(legal_by_node.get(src, src))
+        target = citation_endpoint(legal_by_node.get(dst, dst), target=True)
+        unresolved = kind == "CITES_UNRESOLVED" or not target
+        cites.append({"source_legal_id": source,
+                      "target_legal_id": "" if unresolved else target,
+                      "unresolved": unresolved})
+    return cites
 
 
 _CURRENT_MARKERS = frozenset(("entry_cid", "record_sha256", "family",
@@ -84,6 +131,7 @@ def _current_graph_cites(table) -> list[dict]:
     Any invalid record or missing endpoint refuses the complete read; legacy
     aliases, labels and row positions cannot repair current-wrapper records.
     """
+    from ipfs_datasets_py.logic.autoformal.entity_cache import citation_endpoint
     from ipfs_datasets_py.logic.autoformal.legal_primary_graph_records import (
         FAMILIES, PrimaryGraphRecordError, WRAPPER_FIELDS,
         decode_primary_graph_payload, raw_row_sha256,
@@ -120,7 +168,7 @@ def _current_graph_cites(table) -> list[dict]:
             raise PrimaryGraphRecordError("missing_source_graph_node: " + src)
         if dst not in legal_by_entry:
             raise PrimaryGraphRecordError("missing_target_graph_node: " + dst)
-        if edge_type not in {"CITES", "CITES_UNRESOLVED"}:
+        if edge_type not in _CITATIONS:
             continue
         source, target = legal_by_entry[src], legal_by_entry[dst]
         if not source:
@@ -128,8 +176,8 @@ def _current_graph_cites(table) -> list[dict]:
         unresolved = edge_type == "CITES_UNRESOLVED"
         if not unresolved and not target:
             raise PrimaryGraphRecordError("missing_target_legal_id: " + dst)
-        cites.append({"source_legal_id": source,
-                      "target_legal_id": "" if unresolved else target,
+        cites.append({"source_legal_id": citation_endpoint(source),
+                      "target_legal_id": "" if unresolved else citation_endpoint(target, target=True),
                       "unresolved": unresolved})
     return cites
 
@@ -147,34 +195,7 @@ def read_graph_cites(table) -> list[dict]:
         raise ValueError("duplicate_graph_columns")
     if _CURRENT_MARKERS.intersection(names):
         return _current_graph_cites(table)
-    if "record_json" in names:
-        # A partial current body cannot fall through to the older alias reader.
-        for raw in table.column("record_json").to_pylist():
-            record = json.loads(raw)
-            if type(record) is not dict:
-                raise ValueError("graph record_json must be an object")
-            if _CURRENT_MARKERS.intersection(record):
-                raise ValueError("incomplete_current_graph_wrapper")
-
-    legal_by_node = {}
-    for _node_type, _label, legal_id, node_id in _nodes(table):
-        if node_id and legal_id:
-            legal_by_node[node_id] = legal_id
-    cites = []
-    for edge_type, src, dst in _edges(table):
-        if edge_type not in {"CITES", "CITES_UNRESOLVED"}:
-            continue
-        source = legal_by_node.get(src, src)
-        target = legal_by_node.get(dst, dst)
-        unresolved = edge_type == "CITES_UNRESOLVED" or not target
-        cites.append(
-            {
-                "source_legal_id": source,
-                "target_legal_id": "" if unresolved else target,
-                "unresolved": unresolved,
-            }
-        )
-    return cites
+    return _legacy_graph_cites(table)
 
 
 def main(argv=None) -> int:

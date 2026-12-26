@@ -67,7 +67,7 @@ def validate(case, report, *, expected=None):
 
 
 @pytest.fixture(scope="module")
-def retained(tmp_path_factory):
+def retained_case(tmp_path_factory):
     packet_path = Path(os.environ["LEGAL_SOURCE_SPAN_ENTITY_CENSUS_FIXTURE"])
     packet_raw = packet_path.read_bytes()
     assert sha(packet_raw) == os.environ["LEGAL_SOURCE_SPAN_ENTITY_CENSUS_FIXTURE_SHA256"]
@@ -142,12 +142,15 @@ def retained(tmp_path_factory):
         observed["fresh_entity_row_scans"] += 1
         pytest.fail("This companion must verify prior census custody without an entity row scan")
 
-    with pytest.MonkeyPatch.context() as patch:
+    def guard(patch):
         patch.setattr(join, "validate_source_span_entity_join_manifest", join_replay)
         patch.setattr(entity, "validate_census_bindings", bindings)
         patch.setattr(entity, "census_parquet", no_scan)
         patch.setattr(entity, "validate_census", no_scan)
         patch.setattr(entity, "iter_observed_rows", no_scan)
+
+    with pytest.MonkeyPatch.context() as patch:
+        guard(patch)
         case.report = prepare(case)
         case.report_sha256 = subject.source_span_entity_census_sha256(case.report)
         # The public validator also accepts serialized output and original join bytes.
@@ -180,10 +183,20 @@ def retained(tmp_path_factory):
         manifest = {"schema": "legal-source-span-entity-census-fixture-evidence/v1", "artifacts": artifacts}
         case.manifest_ref = save(directory, "fixture-manifest.json", manifest)
         case.observed = observed
-        yield case
-        for descriptor in external:
-            assert reference(descriptor["path"]) == descriptor
-        assert observed["fresh_entity_row_scans"] == 0
+
+    yield case, guard
+    for descriptor in external:
+        assert reference(descriptor["path"]) == descriptor
+    assert observed["fresh_entity_row_scans"] == 0
+
+
+@pytest.fixture
+def retained(retained_case, monkeypatch):
+    # The independent coordinate fixture must scan its own authored file.
+    # Keep the no-rescan guard active only on the historical calls and tests.
+    case, guard = retained_case
+    guard(monkeypatch)
+    return case
 
 
 def test_real_originals_and_independent_prior_census_replay(retained, record_property):

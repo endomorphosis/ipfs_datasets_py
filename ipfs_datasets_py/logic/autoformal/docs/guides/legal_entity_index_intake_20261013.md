@@ -145,6 +145,38 @@ Binding validation still does not perform a fresh row traversal. The
 [2026-10-15 qualification report](../../../../../docs/autoencoders/legal_ir_cache_source_qualification_20261015.md)
 records the newer pinned export's complete census and its remaining source gaps.
 
+## Check a citation source before replacing definition links
+
+Use `read_graph_cites` from `scripts/ops/legal_ir/publish_kg_meta_ontology.py`
+on a complete graph. The stitch reads the graph before calling
+`EntityCache.assign_span_context`. A rejected graph leaves the previous
+span and citation context in place. Do not catch the error and pass an
+empty list. An explicit empty list requests replacement with no links.
+
+| Observation | Stitch behavior |
+| --- | --- |
+| Flat edge with a direct identifier or a node bound to an identifier | Preserve the source and resolve the target when available. |
+| Legacy source known, target absent or explicitly unresolved | Keep a warning on the source. |
+| Source missing, blank, non-text or conflicting, or declared node without a source identifier | Refuse the read, including otherwise valid edges in that batch. |
+| One legacy node key maps to different identifiers | Refuse the ambiguous binding. |
+| Legacy relation declaration | Exclude it from edge counts and closure. |
+| Current wrapper | Check hashes, unique entries and both endpoints with the existing decoder. Resolved citations also require a target legal ID. |
+
+Identifiers passed to the cache must fit 1,024 UTF-8 bytes, with no NUL
+or surrounding whitespace. Repeated occurrences remain separate in the
+reader. The cache computes distinct targets at up to two hops. A preserved
+identifier by itself supplies no evidence of legal applicability.
+
+The flat files at revisions `97978d033f42014fcf84f8541b55e53630164823`
+and `79d54378c5d6a89ab56e7a27e0f0ba867e800e19` have different bytes,
+but the same 1,960,876 ordered records across all 12 fields. Each contains
+24,369 `CITES` edges and 13,723 `CITES_UNRESOLVED` edges without a source.
+Both files can be inventoried. Neither can safely replace the citation
+closure. The [archived primary graph](https://github.com/endomorphosis/lift_coding/tree/ad3becbeafaa17b4ee84a30adfbe9e469b648895/docs/reconciliation/usc-structured-drafts/primary-graph-v1)
+is a separate population. Its 297,825 wrapped rows yield 26 resolved and
+13 unresolved citation edges from 33 sources. These edges cannot be assigned
+to the flat records by label, count or row position.
+
 ## Graph aggregation boundary
 
 `population_complete` covers the exact pinned Parquet row population only.

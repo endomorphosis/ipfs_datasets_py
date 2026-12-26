@@ -499,6 +499,29 @@ def test_publish_script_reads_cites_without_upload(tmp_path, capsys):
     assert any(item["unresolved"] is True and item["source_legal_id"] == "usc:us:1:1" for item in cites)
 
 
+def test_stitch_refuses_anonymous_citations_before_any_enrichment(ingest, cache, tmp_path):
+    logic = _logic_index(tmp_path / "kg-logic-index.parquet")
+    rows = pq.read_table(logic).to_pylist()
+    rows.append(dict(rows[1], src=""))
+    pq.write_table(pa.Table.from_pylist(rows), logic, row_group_size=2)
+    original = logic.read_bytes()
+    spans = _sealed_spans(tmp_path / "span-pkg")
+    output = tmp_path / "never-written"
+    with ingest._BoundInputs(*_files(tmp_path)) as inputs:
+        _bind(cache, inputs)
+        ingest.enqueue_entities(cache, inputs, batch=2)
+        ingest.prepare_pending(cache, inputs, batch=1)
+        cache.assign_span_context([{"legal_id": "usc:us:1:1", "source_span_id": "prior"}])
+        cache.assign_definition_closure([
+            {"source_legal_id": "usc:us:1:1", "target_legal_id": "usc:us:1:7"},
+            {"source_legal_id": "usc:us:1:1", "unresolved": True}])
+        before = list(cache.section_context_pages())
+        with pytest.raises(ValueError, match="citation source"):
+            ingest.stitch_entities(cache, inputs, spans=spans, logic_index=logic, destination=output)
+        assert list(cache.section_context_pages()) == before
+    assert logic.read_bytes() == original and not output.exists()
+
+
 def test_stitch_stage_joins_sealed_spans_without_replacing_the_logic_index(
     ingest, cache_type, tmp_path, monkeypatch, capsys,
 ):

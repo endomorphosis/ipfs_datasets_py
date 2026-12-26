@@ -306,3 +306,97 @@ def test_legacy_wrapped_aliases_remain_separate_from_the_current_five_field_prof
     assert citation_reader().read_graph_cites(replayed) == [
         {"source_legal_id": "usc:us:1:1", "target_legal_id": "usc:us:1:2", "unresolved": False}]
     assert replayed.to_pylist() == table.to_pylist() and path.read_bytes() == raw
+
+
+@pytest.mark.parametrize("source", [None, "", "  ", " a", "a ", "a\x00b", "a"*1025, False, 3, {"id": "a"}])
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("kind", ["CITES", "CITES_UNRESOLVED"])
+def test_legacy_citation_refuses_an_unusable_source(source, wrapped, kind):
+    row = {"record_kind": "edge", "edge_type": kind, "src": source, "dst": "b"}
+    rows = [{"record_json": json.dumps(row)}] if wrapped else [row]
+    with pytest.raises(ValueError, match="citation source"):
+        read_rows(rows)
+
+
+@pytest.mark.parametrize("field", ["source", "target"])
+def test_legacy_conflicting_aliases_cannot_choose_a_citation(field):
+    row = {"edge_type": "CITES", "src": "a", "dst": "b", field: "c"}
+    with pytest.raises(ValueError, match="conflicting citation " + field):
+        read_rows([{"record_json": json.dumps(row)}])
+
+
+def test_legacy_duplicate_json_source_is_not_a_valid_citation():
+    with pytest.raises(ValueError, match="duplicate legacy graph field"):
+        read_rows([{"record_json": '{"edge_type":"CITES","src":"","src":"a","dst":"b"}'}])
+
+
+def test_legacy_unambiguous_binding_can_follow_its_edge_but_cannot_be_overwritten():
+    edge = {"record_kind": "edge", "graph_kind": "CITES", "src": "old", "dst": ""}
+    node = {"record_kind": "node", "node_id": "old", "legal_id": "usc:us:1:9"}
+    assert read_rows([edge, node, node]) == [
+        {"source_legal_id": "usc:us:1:9", "target_legal_id": "", "unresolved": True}]
+    with pytest.raises(ValueError, match="conflicting legacy graph node binding"):
+        read_rows([edge, node, dict(node, legal_id="usc:us:1:10")])
+    with pytest.raises(ValueError, match="citation source"):
+        read_rows([edge, dict(node, legal_id=" ")])
+
+
+def test_legacy_missing_source_column_fails_but_other_edge_kinds_need_no_citation_id():
+    edge = {"record_kind": "edge", "graph_kind": "CITES", "dst": "b"}
+    with pytest.raises(ValueError, match="citation source"):
+        read_rows([edge])
+    assert read_rows([dict(edge, graph_kind="HAS_SOURCE")]) == []
+
+
+@pytest.mark.parametrize("index", [0, 1], ids=["source", "target"])
+def test_current_release_ids_must_fit_the_cache_before_stitch(index):
+    nodes, edges = graph_bodies()
+    nodes[index]["legal_id"] = "usc:us:1:" + "é" * 510
+    rows = wrapped_rows(nodes, edges)
+    with pytest.raises(ValueError, match="citation (source|target)"):
+        read_rows(rows)
+
+
+def test_legacy_conflicting_kinds_cannot_hide_citations():
+    edge = {"record_kind": "edge", "graph_kind": "CITES", "edge_type": "HAS_SOURCE"}
+    with pytest.raises(ValueError, match="conflicting legacy citation kind"):
+        read_rows([edge])
+    with pytest.raises(ValueError, match="unrecognized legacy graph columns"):
+        read_rows([{"unrelated": True}])
+
+
+def test_legacy_distinct_aliases_resolve_only_when_bindings_are_unambiguous():
+    node = {"record_kind": "node", "node_id": "legacy", "node_cid": "other", "legal_id": "usc:us:1:1"}
+    edge = {"record_kind": "edge", "graph_kind": "CITES", "src": "legacy", "dst": "b"}
+    assert read_rows([node, edge]) == [
+        {"source_legal_id": "usc:us:1:1", "target_legal_id": "b", "unresolved": False}]
+    with pytest.raises(ValueError, match="conflicting legacy graph node binding"):
+        read_rows([node, edge, dict(node, node_cid="other2", legal_id="usc:us:1:2")])
+
+
+@pytest.mark.parametrize("edge", [
+    {"record_kind": "edge", "graph_kind": None, "dst": "b"},
+    {"record_kind": "edge", "edge_type": " CITES", "src": "a"},
+    {"record_kind": "EDGE", "graph_kind": "CITES", "dst": "b"},
+    {"record_json": "{}", "graph_kind": "CITES", "src": "a"},
+    {"record_json": '{"graph_kind":"CITES","src":""}'},
+    {"record_json": None},
+    {"record_json": "{}"},
+])
+def test_unreadable_legacy_edge_is_not_an_empty_graph(edge):
+    with pytest.raises(ValueError):
+        read_rows([edge])
+
+
+def test_legacy_declared_node_without_legal_id_cannot_become_a_direct_source():
+    node = {"record_kind": "node", "node_id": "n", "legal_id": ""}
+    edge = {"record_kind": "edge", "graph_kind": "CITES", "src": "n", "dst": "a"}
+    with pytest.raises(ValueError, match="citation source"):
+        read_rows([edge, node])
+    assert read_rows([node, dict(edge, src="a", dst="n")]) == [
+        {"source_legal_id": "a", "target_legal_id": "", "unresolved": True}]
+
+
+def test_legacy_relation_declarations_are_not_citation_occurrences():
+    row = {"record_kind": "logical_relation", "graph_kind": "CITES", "src": "", "dst": ""}
+    assert read_rows([row]) == []

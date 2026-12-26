@@ -511,6 +511,35 @@ def test_sealed_span_attaches_pending_and_third_cite_stay_out(tmp_path):
     cache.close()
 
 
+def test_invalid_citation_cannot_erase_existing_targets_or_warnings(tmp_path):
+    rows = [_row("doc:1"), _row("section:1", "section"), _row("title:1", "usc_title")]
+    edges = [dict(type="HAS_SECTION", source="doc:1", target="section:1"),
+             dict(type="IN_TITLE", source="doc:1", target="title:1")]
+    cache = _ready(tmp_path, rows, edges)
+    try:
+        source = "usc:us:1:1"
+        valid = {"source_legal_id": source, "target_legal_id": "usc:us:1:9"}
+        result = cache.assign_definition_closure([valid, {"span_legal_id": source, "unresolved": True}])
+        assert result == {"definition_sections": 1, "unresolved": 1, "admitted": False}
+        before = _state(cache)
+        replacement = dict(valid, target_legal_id="usc:us:1:7")
+        for empty in ({}, "", b"", None):
+            with pytest.raises(module.EntityCacheError, match="citation"):
+                cache.assign_definition_closure(empty)
+            assert _state(cache) == before
+        for bad in ({}, {"source_legal_id": "", "unresolved": True},
+                    {"span_legal_id": " "}, {"source_legal_id": False},
+                    dict(valid, span_legal_id="other"), dict(valid, target_legal_id=0)):
+            with pytest.raises(module.EntityCacheError, match="citation"):
+                cache.assign_definition_closure([replacement, bad])
+            assert _state(cache) == before
+        assert cache.assign_definition_closure([dict(valid, span_legal_id=source)])["unresolved"] == 0
+        assert cache.assign_definition_closure([]) == {
+            "definition_sections": 0, "unresolved": 0, "admitted": False}
+    finally:
+        cache.close()
+
+
 def test_definition_closure_is_two_edges_with_all_direct_targets_and_false_flags(tmp_path):
     rows=[_row('doc:1'),_row('section:1','section'),_row('title:1','usc_title')]
     edges=[dict(type='HAS_SECTION',source='doc:1',target='section:1'),dict(type='IN_TITLE',source='doc:1',target='title:1')]
