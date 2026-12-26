@@ -114,15 +114,7 @@ def _reviewed_units(body, source_inputs, relational_inputs):
         parents = unit["parent_unit_ids"]
         _need(type(parents) is list and len(parents) == len(set(parents)) and all(
             type(key) is str and key in ids and key != identity for key in parents), "explicit distinct parent unit references required")
-        inputs = source_inputs[identity]
-        _keys(inputs, {"raw_bytes", "extracted_text"}, "complete original source bytes and view")
-        version = unit["source_version"]
-        raw_sha, view_sha = version["raw_artifact"]["sha256"], version["extracted_view"]["sha256"]
-        _need(type(inputs["raw_bytes"]) is bytes, "original raw source bytes required")
-        source.validate_source_version(version, expected_raw_sha256=raw_sha, raw_bytes=inputs["raw_bytes"],
-            extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
-        occurrence = source.validate_source_occurrence(unit["occurrence"], source_version=version,
-            expected_raw_sha256=raw_sha, extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha)
+        version, occurrence = legacy._reviewed_occurrence(source, unit, source_inputs[identity])
         source_uses.add(unit, version, occurrence)
         if body["provenance_kind"] == "statutory":
             _need(not any(str(version[key]).startswith("fixture:") for key in ("source_id", "release_id", "provision_id")),
@@ -133,26 +125,8 @@ def _reviewed_units(body, source_inputs, relational_inputs):
                                       unit["relational_request_sha256"])
         _need(unit["kind"] != "norm" or report["counts"]["modal_nodes"] > 0,
               "reviewed normative use must retain an O/P/F modality")
-        coverage = unit["coverage"]
         paths = [row["typed_path"] for row in report["structural_mapping"]]
-        _need(type(coverage) is list and len(coverage) == len(paths), "complete typed-node source correspondence required")
-        intervals = []
-        for row, path in zip(coverage, paths, strict=True):
-            _keys(row, {"typed_path", "start_char", "end_char", "start_utf8", "end_utf8"}, "typed-node correspondence")
-            _need(row["typed_path"] == path, "complete ordered typed-node population differs")
-            _need(all(type(row[key]) is int for key in ("start_char", "end_char", "start_utf8", "end_utf8")),
-                  "exact integer source coordinates required")
-            _need(occurrence["start_char"] <= row["start_char"] < row["end_char"] <= occurrence["end_char"],
-                  "typed-node correspondence leaves the reviewed occurrence")
-            source.build_source_occurrence(version, expected_raw_sha256=raw_sha,
-                extracted_text=inputs["extracted_text"], expected_extracted_sha256=view_sha,
-                **{key: row[key] for key in ("start_char", "end_char", "start_utf8", "end_utf8")})
-            intervals.append((row["start_char"], row["end_char"]))
-        frontier = occurrence["start_char"]
-        for start, end in sorted(intervals):
-            _need(start <= frontier, "reviewed source coverage has a gap")
-            frontier = max(frontier, end)
-        _need(frontier == occurrence["end_char"], "reviewed source coverage is incomplete")
+        legacy._reviewed_source_coverage(unit["coverage"], paths, occurrence)
         for field, pin in (("source_artifact_id", norm_content_adjudication_sha256(version)),
                            ("ir_artifact_id", unit["relational_request_sha256"])):
             artifact = unit[field]
