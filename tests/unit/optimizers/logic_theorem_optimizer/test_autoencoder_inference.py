@@ -3888,24 +3888,92 @@ def _reviewed_v11_request_data(tmp_path):
     return worker, consumer, value, write
 
 
-@pytest.mark.parametrize("profile", ["source", "rich", "bound"])
+@pytest.mark.parametrize("profile", ["source", "rich", "bound", "physical"])
 def test_reviewed_generation_lifecycle_pins_shared_terminal_checker(profile):
     from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_evaluation_artifacts as evaluation
 
+    source_bound = profile in {"bound", "physical"}
     pins = inference._reviewed_evaluation_lifecycle_source_sha256(
-        rich_context=profile == "rich", source_bound=profile == "bound")
+        rich_context=profile == "rich", source_bound=source_bound, physical_corpus=profile == "physical")
     path = str(Path(evaluation.__file__).resolve())
     assert pins.get(path) == _sha(path)
-    request = {"schema": (inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA if profile == "bound"
+    request = {"schema": (inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA if source_bound
                          else "reviewed-source-evaluation-request/v10" if profile == "rich"
                          else inference.REVIEWED_DIGEST_OMITTED_EVALUATION_REQUEST_SCHEMA),
                "lifecycle_source_sha256": pins}
     if profile == "rich":
         request["training_context"] = {}
+    if profile == "physical":
+        request["physical_corpus_handoff_sha256"] = "ab" * 32
     inference._check_reviewed_evaluation_lifecycle(request)
+    parent_check = inference._capture_reviewed_evaluation_lifecycle(request)
+    parent_check()
     pins[path] = "f" * 64
     with pytest.raises(ValueError, match="lifecycle source changed"):
         inference._check_reviewed_evaluation_lifecycle(request)
+    with pytest.raises(ValueError, match="lifecycle source changed"):
+        parent_check()
+    with pytest.raises(ValueError, match="lifecycle source changed"):
+        inference._capture_reviewed_evaluation_lifecycle(request)
+
+
+
+
+def test_reviewed_v12_lifecycle_reference_rechecks_live_bytes_and_source_profile(tmp_path, monkeypatch):
+    import os
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import autoencoder_daemon_invocation_contracts as contracts
+
+    paths = inference._reviewed_evaluation_lifecycle_source_paths(source_bound=True, physical_corpus=True)
+    repo = Path(inference.__file__).resolve().parents[3]
+    owner = tmp_path / Path(inference.__file__).resolve().relative_to(repo)
+    relocated = [tmp_path / path.relative_to(repo) for path in paths]
+    for i, path in enumerate(relocated):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(f"fixture source {i}".encode())
+    monkeypatch.setattr(inference, "__file__", str(owner))
+    pins = inference._reviewed_evaluation_lifecycle_source_sha256(source_bound=True, physical_corpus=True)
+    request = {"schema": inference.REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+               "physical_corpus_handoff_sha256": "ab" * 32, "lifecycle_source_sha256": pins}
+    original_read = contracts.read_bytes
+    reads = []
+
+    def read(path, limit):
+        reads.append(Path(path))
+        return original_read(path, limit)
+
+    monkeypatch.setattr(contracts, "read_bytes", read)
+    guard = inference._capture_reviewed_evaluation_lifecycle(request)
+    assert reads == relocated
+    reads.clear()
+    guard()
+    guard()
+    assert reads == relocated * 2
+
+    # A new valid map for another profile still belongs to another invocation.
+    request.pop("physical_corpus_handoff_sha256")
+    request["lifecycle_source_sha256"] = inference._reviewed_evaluation_lifecycle_source_sha256(source_bound=True)
+    with pytest.raises(ValueError, match="lifecycle source changed"):
+        guard()
+    request.update(physical_corpus_handoff_sha256="ab" * 32, lifecycle_source_sha256=pins)
+
+    target = relocated[-1]
+    original = target.read_bytes()
+    before = target.stat()
+    target.write_bytes(b"!" + original[1:])
+    os.utime(target, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = target.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (before.st_ino, before.st_size, before.st_mtime_ns)
+    with pytest.raises(ValueError, match="lifecycle source changed"):
+        guard()
+    target.write_bytes(original)
+    guard()
+
+    directory = target.parent
+    moved = directory.rename(directory.with_name("relocated-source"))
+    directory.symlink_to(moved, target_is_directory=True)
+    with pytest.raises(contracts.DaemonInvocationError, match="without symlink aliases"):
+        guard()
 
 
 def _reviewed_v11_terminal_policy(worker, generation):

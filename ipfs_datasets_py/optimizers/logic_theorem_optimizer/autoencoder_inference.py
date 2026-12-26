@@ -444,8 +444,11 @@ def _build_parent_candidate_syntax_audit(cycle, request, cycle_reference, reques
         scope='complete_candidate_syntax_and_declared_source_context_selection_only',
         semantic_selection_supported=False, source_fidelity_proved=False)
 
-def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False, physical_corpus=False):
-    """Fixed lifecycle source identity; no configurable importer/entry point."""
+_REVIEWED_LIFECYCLE_FILE_LIMIT = 1024 * 1024
+
+
+def _reviewed_evaluation_lifecycle_source_paths(*, rich_context=False, source_bound=False, physical_corpus=False):
+    """Fixed lifecycle sources; no configurable importer or entry point."""
     root = Path(__file__).resolve().parents[3]
     relative = ("scripts/ops/legal_ir/run_incremental_autoencoders.py",
         "ipfs_datasets_py/optimizers/logic_theorem_optimizer/autoencoder_inference.py",
@@ -471,16 +474,47 @@ def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_b
             "ipfs_datasets_py/logic/autoformal/corpus_contracts.py",
             "ipfs_datasets_py/processors/legal_data/uscode_release_schema.py",
         )
+    return tuple(root / path for path in relative)
+
+
+def _reviewed_evaluation_lifecycle_source_sha256(*, rich_context=False, source_bound=False, physical_corpus=False):
     from .autoencoder_daemon_invocation_contracts import describe
-    return {str(root / path): describe(root / path, 1024 * 1024)["sha256"] for path in relative}
+    paths = _reviewed_evaluation_lifecycle_source_paths(
+        rich_context=rich_context, source_bound=source_bound, physical_corpus=physical_corpus)
+    return {str(path): describe(path, _REVIEWED_LIFECYCLE_FILE_LIMIT)["sha256"] for path in paths}
+
+
+def _reviewed_evaluation_lifecycle_options(request):
+    return {
+        "rich_context": "training_context" in request,
+        "source_bound": request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
+        "physical_corpus": "physical_corpus_handoff_sha256" in request,
+    }
 
 
 def _check_reviewed_evaluation_lifecycle(request):
     if request["lifecycle_source_sha256"] != _reviewed_evaluation_lifecycle_source_sha256(
-            rich_context="training_context" in request,
-            source_bound=request["schema"] == REVIEWED_SOURCE_BOUND_EVALUATION_REQUEST_SCHEMA,
-            physical_corpus="physical_corpus_handoff_sha256" in request):
+            **_reviewed_evaluation_lifecycle_options(request)):
         raise ValueError("fixed reviewed evaluation lifecycle source changed")
+
+
+def _capture_reviewed_evaluation_lifecycle(request):
+    """Anchor exact current bytes to the request for this original parent only."""
+    from .autoencoder_daemon_invocation_contracts import read_bytes
+    paths = _reviewed_evaluation_lifecycle_source_paths(**_reviewed_evaluation_lifecycle_options(request))
+    bodies = tuple(read_bytes(path, _REVIEWED_LIFECYCLE_FILE_LIMIT) for path in paths)
+    pins = {str(path): hashlib.sha256(raw).hexdigest() for path, raw in zip(paths, bodies, strict=True)}
+    if request["lifecycle_source_sha256"] != pins:
+        raise ValueError("fixed reviewed evaluation lifecycle source changed")
+
+    def check():
+        if (_reviewed_evaluation_lifecycle_source_paths(**_reviewed_evaluation_lifecycle_options(request)) != paths
+                or request["lifecycle_source_sha256"] != pins
+                or any(read_bytes(path, _REVIEWED_LIFECYCLE_FILE_LIMIT) != raw
+                       for path, raw in zip(paths, bodies, strict=True))):
+            raise ValueError("fixed reviewed evaluation lifecycle source changed")
+
+    return check
 
 
 REVIEWED_EVALUATION_OUTPUT_LIMIT = 32 * 1024**2
@@ -2161,9 +2195,12 @@ def run_reviewed_source_inference_cycle(config, cli, *, owner, source_guard, ass
         context_callbacks = {"current_training_admission_provider": current_training_admission_provider,
             "context_policy_guard": authorize_context}
     original_source_guard = source_guard
+    parent_lifecycle_check = (_capture_reviewed_evaluation_lifecycle(request) if source_bound
+                              else lambda: _check_reviewed_evaluation_lifecycle(request))
+
     def source_guard():
         original_source_guard()
-        _check_reviewed_evaluation_lifecycle(request)
+        parent_lifecycle_check()
         if audit_source_pins is not None and _parent_typed_structure_source_pins() != audit_source_pins:
             raise ValueError("parent typed-structure audit implementation changed")
         if candidate_source_pins is not None and _parent_candidate_syntax_source_pins() != candidate_source_pins:
