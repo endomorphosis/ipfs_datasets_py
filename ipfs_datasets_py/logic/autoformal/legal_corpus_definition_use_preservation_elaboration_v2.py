@@ -24,6 +24,10 @@ PHYSICAL_PROBE_SCHEMA = "legal-corpus-v4-planned-physical-whole-norm-elaboration
 PHYSICAL_PROBE_PROFILE = "independent-physical-whole-norm-proposition-elaboration/v1"
 PHYSICAL_TYPE_OBSERVATION_SCHEMA = "legal-physical-whole-norm-closed-type-probe/v1"
 PHYSICAL_PROBE_MODULE = "PhysicalWholeNormElaboration"
+NESTED_PROBE_SCHEMA = "legal-corpus-source-bound-nested-fol-type-probe/v1"
+NESTED_PROBE_PROFILE = "source-bound-nested-fol-original-definitions/v1"
+NESTED_REPLAY_SCHEMA = "legal-corpus-source-bound-nested-fol-kernel-replay-preparation/v1"
+NESTED_REPLAY_PROFILE = "original-theorem-add-decl-core-raw-heartbeats/v1"
 MAX_RECORD_BYTES = 8 * 1024 * 1024
 MAX_FILES = 17
 MAX_MODULES = 13
@@ -204,10 +208,14 @@ def _envelope(preparation):
     manifest = ElaborationPreparation.to_dict(preparation)
     _need(type(manifest) is dict, "exact elaboration preparation manifest required")
     key = (manifest.get("schema"), manifest.get("profile"))
-    _need(key in ((SCHEMA, PROFILE), (PHYSICAL_PROBE_SCHEMA, PHYSICAL_PROBE_PROFILE)),
+    _need(key in ((SCHEMA, PROFILE), (PHYSICAL_PROBE_SCHEMA, PHYSICAL_PROBE_PROFILE),
+                  (NESTED_PROBE_SCHEMA, NESTED_PROBE_PROFILE),
+                  (NESTED_REPLAY_SCHEMA, NESTED_REPLAY_PROFILE)),
           "exact elaboration preparation schema/profile required")
     _need(type(preparation.files) is tuple, "exact immutable elaboration preparation files required")
-    if key == (SCHEMA, PROFILE):
+    if key[0] in (NESTED_PROBE_SCHEMA, NESTED_REPLAY_SCHEMA):
+        _need(len(preparation.files) == 1, "one nested FOL inspection module required")
+    elif key == (SCHEMA, PROFILE):
         _need(len(preparation.files) == MAX_FILES, "exact seventeen immutable elaboration preparation files required")
     else:
         from . import legal_corpus_definition_use_native_v2 as native
@@ -466,7 +474,233 @@ def validate_definition_use_preservation_elaboration_v2(
 __all__ = ["ElaborationPreparation", "preparation_sha256", "elaboration_preparation_sha256",
            "prepare_definition_use_preservation_elaboration_v2",
            "validate_definition_use_preservation_elaboration_v2",
-           "prepare_planned_physical_whole_norm_type_probe_v2"]
+           "prepare_planned_physical_whole_norm_type_probe_v2",
+           "prepare_source_bound_nested_fol_type_probe_v2",
+           "prepare_source_bound_nested_fol_kernel_replay_v2"]
+
+
+def _nested_fol_project(project, pin, theorem):
+    """Reconcile the pinned project and the two original definitions before assembling a consumer."""
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_shared_lake as shared
+    from . import legal_native_ast_preservation as ast_owner
+
+    _pin(pin, "source-bound nested realization")
+    _need(type(theorem) is str and 0 < len(theorem) <= 256, "one exact nested theorem required")
+    _need(shared.reviewed_preservation_corpus_sha256(project) == pin,
+          "independent source-bound nested realization pin differs")
+    raw = native._reviewed_preservation_native_document(project)
+    project = shared.ReviewedPreservationCorpusPreparation(
+        raw["manifest_json"], tuple(map(tuple, raw["files"])))
+    _need(shared.reviewed_preservation_corpus_sha256(project) == pin,
+          "detached nested project differs from its independent pin")
+    manifest = project.to_dict()
+    encode = shared.canonical_dag_json_bytes
+    payload = {k: v for k, v in manifest.items() if k not in ("record_cid", "cid_scope")}
+    _need(encode(contracts.seal_record(payload)) == project.manifest_json.encode("utf-8"),
+          "exact sealed nested project manifest required")
+    native._reviewed_definition_realization_native_manifest(
+        manifest, shared, source_bound=True, instance_identity_profile="reviewed-source-use/v1",
+        definition_application_profile="nested-whole-norm-definition-expansion/v1")
+    files = dict(project.files)
+    _need(manifest["file_sha256"] == {k: _sha(v.encode("utf-8")) for k, v in project.files},
+          "nested realization project file identities differ")
+    upstream = manifest["upstream_manifest"]
+    previous = upstream["file_sha256"]
+    _need(previous == manifest["original_file_sha256"] and "lakefile.toml" in previous
+          and set(previous) <= set(files) and "definition-realization-original-lakefile.txt" in files
+          and upstream["toolchain"] == manifest["toolchain"]
+          and files.get("lean-toolchain") == manifest["toolchain"] + "\n",
+          "original preservation files and toolchain required")
+    originals = {key: files[key] for key in previous}
+    originals["lakefile.toml"] = files["definition-realization-original-lakefile.txt"]
+    preservation = shared.ReviewedPreservationCorpusPreparation(
+        encode(upstream).decode("utf-8"), tuple(sorted(originals.items())))
+    _need({k: _sha(v.encode("utf-8")) for k, v in preservation.files} == previous
+          and shared.reviewed_preservation_corpus_sha256(preservation) == manifest["reviewed_preservation_sha256"],
+          "nested imports differ from the original preservation project")
+    units, selection = manifest["units"], manifest["selection"]
+    namespace = manifest["expected_modules"][-2]
+    norms = [row for row in units if row["kind"] == "norm" and row["child_family"] == "deontic_fol"
+             and theorem == f'{namespace}.unit_{row["ordinal"]}_whole_norm_definition_expansion']
+    _need(len(norms) == 1, "one selected FOL whole-norm theorem required")
+    norm, = norms
+    by_id = {row["unit_id"]: row for row in units}
+    dependent = by_id[selection["definition_unit_id"]]
+    governing = by_id[selection["governing_definition"]["definition_unit_id"]]
+    applications = manifest["definition_applications"]
+    chain = {row["unit_id"]: row for row in applications}
+    use, donor = chain[norm["unit_id"]], chain[dependent["unit_id"]]
+    _need(use["definition_unit_id"] == dependent["unit_id"]
+          and donor["definition_unit_id"] == governing["unit_id"]
+          and use["definition_typed_expression_sha256"] == donor["expanded_typed_expression_sha256"],
+          "indirect use of the expanded dependent definition required")
+
+    # The original declaration and its bindings must agree with the emitted
+    # project. The probe below separately consumes the source-level ABI.
+    base, names, bindings = shared._reviewed_definition_realization_lean(selection, units, ast_owner, namespace)
+    body, more, rows = shared._reviewed_definition_application_lean(
+        selection, units, applications, ast_owner, namespace)
+    end = "end " + namespace + "\n"
+    imports = "".join("import " + row["instance_module"] + "\n" for row in units)
+    path = namespace.replace(".", "/") + ".lean"
+    root = shared.REVIEWED_DEFINITION_REALIZATION_ROOT + ".lean"
+    additions = {root, path, "definition-realization-input-bindings.json", "definition-realization-original-lakefile.txt"}
+    _need(set(files) - set(previous) == additions
+          and files[root] == "import " + shared.REVIEWED_MIXED_PRESERVATION_ROOT + "\nimport " + namespace + "\n"
+          and files["lakefile.toml"].splitlines()[-1:] == [
+              "roots = " + encode(manifest["expected_modules"]).decode("utf-8")],
+          "exact nested module roots and realization companions required")
+    _need(base.endswith(end) and files.get(path) == imports + base[:-len(end)] + body + end
+          and names + more == manifest["realization_obligations"]
+          and encode(bindings + rows) == encode(manifest["theorem_bindings"]),
+          "nested declarations or their source bindings differ")
+    companion = {key: manifest[key] for key in (
+        "bound_component_identity", "bound_component_inputs_sha256", "input_commitment_sha256",
+        "reviewed_preservation_sha256", "reviewed_graph_sha256", "reviewed_admission_sha256",
+        "declaration_sha256", "selection", "upstream_manifest", "original_file_sha256",
+        "theorem_bindings", "instance_identity_profile", "definition_application_profile",
+        "definition_applications", "definition_application_obligations")}
+    companion["schema"] = shared._REVIEWED_SOURCE_BOUND_DEFINITION_REALIZATION_BINDINGS_SCHEMA
+    _need(files.get("definition-realization-input-bindings.json") == encode(companion).decode("utf-8") + "\n",
+          "original nested source-binding companion differs")
+    return project, manifest, norm, dependent, governing
+
+
+def prepare_source_bound_nested_fol_type_probe_v2(project, *, expected_realization_sha256, theorem):
+    """Inspect one indirect FOL norm using the pinned project's original compiled modules.
+
+    The project digest must come from the independently checked realization.
+    This prepares a single diagnostic source without executing or approving it.
+    """
+    probe, _ = _prepare_nested_fol_probe(project, expected_realization_sha256, theorem)
+    return probe
+
+
+def _prepare_nested_fol_probe(original_project, expected_realization_sha256, theorem):
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_shared_lake as shared
+
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "elaboration preparation owner changed")
+    project, manifest, norm, dependent, governing = _nested_fol_project(
+        original_project, expected_realization_sha256, theorem)
+    namespace, short = theorem.rsplit(".", 1)
+    abi = shared._reviewed_definition_application_abi_example(
+        norm, dependent["instance_module"], governing["instance_module"])
+    suffix = " := @" + short + "\n"
+    original = dict(project.files)[namespace.replace(".", "/") + ".lean"]
+    _need(abi.startswith("example : ∀ ") and abi.endswith(suffix) and original.count(abi) == 1,
+          "one independent nested FOL consumer required")
+    parameters, result = abi[len("example : ∀ "):-len(suffix)].split(",\n    ", 1)
+    first, second, conclusion = result.split(" →\n    ")
+    name = "nested_whole_norm_type_" + _sha((expected_realization_sha256 + "\n" + theorem).encode("utf-8"))
+    _need(not any(name in body for _, body in project.files), "nested probe alias would shadow original source")
+    alias = namespace + "." + name
+    # Name both arrows to match the original telescope exactly. Use each
+    # parameter explicitly so the clean direct Lean output needs no filtering.
+    source = (
+        "import Lean\nimport " + namespace + "\n\n" + LEAN_CHECKER + "\n"
+        "namespace " + namespace + "\ntheorem " + name + " " + parameters
+        + " (hSourceDefinition : " + first + ") (hGoverningDefinition : " + second + ") :\n    "
+        + conclusion + " := @_root_." + theorem + " Object Agent base atoms t hSourceDefinition hGoverningDefinition\n"
+        "end " + namespace + "\n#print axioms " + theorem + "\n#print axioms " + alias + "\n"
+        "run_elab CorpusPreservationElaboration.check `" + theorem + " `" + alias + "\n")
+    record = contracts.seal_record({
+        "schema": NESTED_PROBE_SCHEMA, "profile": NESTED_PROBE_PROFILE,
+        "realization_sha256": expected_realization_sha256, "toolchain": manifest["toolchain"],
+        "original_theorem": theorem, "alias_theorem": alias, "probe_source_sha256": _sha(source.encode("utf-8")),
+        "original_abi_sha256": _sha(abi.encode("utf-8")),
+        "norm_unit_id": norm["unit_id"], "source_definition_unit_ids": [
+            dependent["unit_id"], governing["unit_id"]],
+        "preparation_only": True, "training_mask": 0, "evaluation_gold_mask": 0,
+        "authority": dict(AUTHORITY), **FALSE_FLAGS,
+    })
+    result = ElaborationPreparation(_wire(record).decode("utf-8"), (("NestedWholeNorm.lean", source),))
+    preparation_sha256(result)
+    _need(shared.reviewed_preservation_corpus_sha256(original_project) == expected_realization_sha256
+          and _sha(Path(__file__).read_bytes()) == _SELF_PIN, "nested realization or probe owner changed")
+    return result, manifest
+
+
+def _nested_replay_source(theorem, request_pin, max_steps):
+    # Keep the original signed project and check the imported theorem value,
+    # not a proof by application of its already imported constant. The private
+    # environment is discarded. No declaration is installed by this diagnostic.
+    return f"""
+open Lean
+run_elab do
+  let target := `{theorem}
+  let selected := `NestedChecked_{request_pin}
+  let kernel := (← getEnv).toKernelEnv
+  let some (.thmInfo current) := kernel.find? target
+    | throwError "the selected imported theorem is absent"
+  if (kernel.find? selected).isSome then
+    throwError "duplicate check name"
+  let updated : TheoremVal := {{ current with name := selected, all := [selected] }}
+  let decl : Declaration := .thmDecl updated
+  let hb₀ ← IO.getNumHeartbeats
+  let .ok checked := kernel.addDeclCore {max_steps} 1024 decl none
+    | throwError "the kernel refused the original theorem body"
+  let some (.thmInfo replayed) := checked.find? selected
+    | throwError "missing rechecked theorem"
+  let hb₁ ← IO.getNumHeartbeats
+  unless replayed.type == current.type && replayed.value == current.value do
+    throwError "altered theorem body or type"
+  if hb₁ < hb₀ then throwError "invalid heartbeat clock"
+  IO.println ("NESTED_KERNEL_REPLAY:{request_pin}:" ++ toString hb₀ ++ ":" ++ toString hb₁)
+"""
+
+
+def prepare_source_bound_nested_fol_kernel_replay_v2(
+        project, *, expected_request_sha256, **request_inputs):
+    """Prepare a bounded body recheck for one independently selected nested request.
+
+    The reported delta covers the kernel insertion and readback only. It
+    excludes compilation, imports, the type probe and the enclosing process.
+    """
+    from . import corpus_contracts as contracts
+    from . import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from . import legal_corpus_shared_lake as shared
+
+    _pin(expected_request_sha256, "planned nested kernel request")
+    planned = planner.prepare_source_bound_nested_fol_kernel_request_v2(project, **request_inputs)
+    wire = _wire(planned.to_dict())
+    _need(_sha(wire) == expected_request_sha256 == planned.digest,
+          "independent nested kernel request pin differs")
+    request = _parse(wire)
+    payload = request["payload"]
+    context = payload["kernel_context"]
+    capture = payload["retained_capture_provenance"]
+    theorem = request["declaration_id"]
+    realization = context["realization_sha256"]
+    probe = prepare_source_bound_nested_fol_type_probe_v2(
+        project, expected_realization_sha256=realization, theorem=theorem)
+    (path, source), = probe.files
+    _need(preparation_sha256(probe) == context["planned_context_sha256"]
+          and _sha(source.encode("utf-8")) == capture["probe_source_sha256"]
+          and theorem == payload["theorem_name"] == request_inputs["theorem"],
+          "nested execution source differs from planned probe")
+    bounds = request["bounds"]
+    source += _nested_replay_source(theorem, expected_request_sha256, bounds["max_steps"])
+    manifest = contracts.seal_record({
+        "schema": NESTED_REPLAY_SCHEMA, "profile": NESTED_REPLAY_PROFILE,
+        "realization_sha256": realization, "request_sha256": expected_request_sha256,
+        "toolchain": capture["toolchain"], "original_theorem": theorem,
+        "prior_probe_sha256": context["planned_context_sha256"],
+        "prior_stdout_sha256": capture["stdout_sha256"],
+        "replay_source_sha256": _sha(source.encode("utf-8")),
+        "source_refs": payload["source_refs"], "bounds": bounds,
+        "fixture_only": payload["fixture_only"], "execution_profile_qualified": False,
+        "preparation_only": True, "training_mask": 0, "evaluation_gold_mask": 0,
+        "authority": dict(AUTHORITY), **FALSE_FLAGS,
+    })
+    prepared = ElaborationPreparation(_wire(manifest).decode("utf-8"), ((path, source),))
+    preparation_sha256(prepared)
+    _need(shared.reviewed_preservation_corpus_sha256(project) == realization
+          and _sha(Path(__file__).read_bytes()) == _SELF_PIN,
+          "nested realization or replay owner changed")
+    return prepared
 
 
 def prepare_planned_physical_whole_norm_type_probe_v2(

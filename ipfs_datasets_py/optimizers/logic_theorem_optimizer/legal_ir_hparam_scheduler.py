@@ -16,7 +16,9 @@ import math
 import os
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Mapping, Sequence
@@ -26,6 +28,8 @@ from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler impo
     ResourceLane,
     ResourceLease,
     ResourceSchedulerConfig,
+    resource_cleanup_deadline,
+    resource_operation_deadline,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_eval_splits import (
     HPARAM_SELECTION_OPERATION,
@@ -991,6 +995,27 @@ class TrialDecision:
         }
 
 
+def _release_unreturned_trial_lease(
+    lease: ResourceLease, _exc_type, primary: BaseException | None, _traceback,
+) -> None:
+    """Roll back a lease before any trial can start, preserving admission errors."""
+    try:
+        deadline = resource_operation_deadline()
+        if deadline is None or deadline.cleanup_only:
+            lease.release()
+        else:
+            # Entering the cleanup clock can itself fail before release().
+            lease.stop_auto_renewal()
+            with resource_cleanup_deadline(native_deadline_monotonic=deadline.native_deadline_monotonic):
+                lease.release()
+    except Exception as cleanup:
+        if primary is None:
+            raise
+        # ExitStack must keep unwinding without discarding the scheduler's
+        # original error and its pending cleanup or waiter information.
+        primary.add_note(f"Unreturned trial lease cleanup failed ({type(cleanup).__name__}).")
+
+
 @dataclass(slots=True)
 class TrialLeaseBundle:
     work_item: TrialWorkItem
@@ -1493,11 +1518,25 @@ class LegalIRHParamScheduler:
         *,
         pressure: HParamResourcePressure | Mapping[str, Any] | None = None,
     ) -> tuple[TrialLeaseBundle, ...]:
-        """Acquire resource leases for ready work without overcommitting memory."""
+        """Admit all ready work by default, or precisely the submitted subset.
 
-        selected = tuple(work_items or self.ready_work())
+        Ordinary capacity refusals return the complete bundles already admitted.
+        A raised admission error unwinds every lease this call has yet to return.
+        """
+
+        selected = self.ready_work() if work_items is None else tuple(work_items)
+        if not selected:
+            return ()
+        if work_items is not None:
+            ready = {item.run_id_suffix: item for item in self.ready_work()}
+            matched = []
+            for item in selected:
+                current = ready.pop(item.run_id_suffix, None) if type(item) is TrialWorkItem else None
+                if current is None or _canonical_json(current.to_dict()) != _canonical_json(item.to_dict()):
+                    raise ValueError("submitted trials must be a unique subset of current ready work")
+                matched.append(current)
+            selected = tuple(matched)
         bundles: list[TrialLeaseBundle] = []
-        trainer_count = 0
         measured_pressure = (
             pressure
             if isinstance(pressure, HParamResourcePressure)
@@ -1505,73 +1544,70 @@ class LegalIRHParamScheduler:
             if pressure is not None
             else None
         )
-        safe_trainer_limit = self._safe_trainer_limit(scheduler, measured_pressure)
+        trial_limit = min(self.config.max_concurrent_evaluations,
+                          self._safe_trainer_limit(scheduler, measured_pressure))
         scheduler_snapshot = scheduler.snapshot()
         gpu_capacity_known = (
             scheduler_snapshot.get("capacity", {}).get("usable_gpu_memory_mb") is not None
         )
-        for item in selected:
-            if len(bundles) >= self.config.max_concurrent_evaluations:
-                break
-            eval_lease = scheduler.try_acquire(
-                (
-                    ResourceLane.SNAPSHOT_EVALUATION
-                    if self.config.require_complete_parallel_lanes
-                    else ResourceLane.VALIDATION
-                ),
-                cpu_slots=self.config.resources.evaluation_cpu_slots,
-                memory_mb=self.config.resources.evaluation_memory_mb,
-                timeout=self.config.resources.lease_timeout_seconds,
-                request_id=f"{item.run_id_suffix}:evaluation",
-            )
-            if eval_lease is None:
-                break
-            trainer_lease = None
-            if trainer_count < safe_trainer_limit:
-                trainer_lease = scheduler.try_acquire(
-                    (
-                        ResourceLane.TRAINER
-                        if self.config.require_complete_parallel_lanes
-                        else ResourceLane.HAMMER_LEAN
-                    ),
-                    cpu_slots=self.config.resources.trainer_cpu_slots,
-                    memory_mb=self.config.resources.trainer_memory_mb,
-                    gpu_memory_mb=(
-                        self.config.resources.trainer_gpu_memory_mb if gpu_capacity_known else 0
-                    ),
-                    unified_memory_mb=(
-                        self.config.resources.trainer_unified_memory_mb
-                        if self.config.require_measured_second_trainer_pressure
-                        else 0
-                    ),
-                    requires_gpu=gpu_capacity_known
-                    and self.config.resources.trainer_gpu_memory_mb > 0,
-                    timeout=self.config.resources.lease_timeout_seconds,
-                    request_id=f"{item.run_id_suffix}:trainer",
-                )
-                if trainer_lease is not None:
-                    trainer_count += 1
-            if trainer_lease is None:
-                eval_lease.release()
-                if bundles:
-                    break
-                break
-            proof_lease = None
-            if self.config.require_complete_parallel_lanes:
-                proof_lease = scheduler.try_acquire(
-                    ResourceLane.HAMMER,
-                    cpu_slots=self.config.resources.proof_cpu_slots,
-                    memory_mb=self.config.resources.proof_memory_mb,
-                    child_process_slots=self.config.resources.proof_child_process_slots,
-                    timeout=self.config.resources.lease_timeout_seconds,
-                    request_id=f"{item.run_id_suffix}:proof",
-                )
-                if proof_lease is None:
-                    trainer_lease.release()
-                    eval_lease.release()
-                    break
-            bundles.append(TrialLeaseBundle(item, eval_lease, trainer_lease, proof_lease))
-        return tuple(bundles)
+        with ExitStack() as unreturned:
+            for item in selected[:trial_limit]:
+                with ExitStack() as trial:
+                    eval_lease = scheduler.try_acquire(
+                        (
+                            ResourceLane.SNAPSHOT_EVALUATION
+                            if self.config.require_complete_parallel_lanes
+                            else ResourceLane.VALIDATION
+                        ),
+                        cpu_slots=self.config.resources.evaluation_cpu_slots,
+                        memory_mb=self.config.resources.evaluation_memory_mb,
+                        timeout=self.config.resources.lease_timeout_seconds,
+                        request_id=f"{item.run_id_suffix}:evaluation",
+                    )
+                    if eval_lease is None:
+                        break
+                    trial.push(partial(_release_unreturned_trial_lease, eval_lease))
+                    trainer_lease = scheduler.try_acquire(
+                        (
+                            ResourceLane.TRAINER
+                            if self.config.require_complete_parallel_lanes
+                            else ResourceLane.HAMMER_LEAN
+                        ),
+                        cpu_slots=self.config.resources.trainer_cpu_slots,
+                        memory_mb=self.config.resources.trainer_memory_mb,
+                        gpu_memory_mb=(
+                            self.config.resources.trainer_gpu_memory_mb if gpu_capacity_known else 0
+                        ),
+                        unified_memory_mb=(
+                            self.config.resources.trainer_unified_memory_mb
+                            if self.config.require_measured_second_trainer_pressure
+                            else 0
+                        ),
+                        requires_gpu=gpu_capacity_known and self.config.resources.trainer_gpu_memory_mb > 0,
+                        timeout=self.config.resources.lease_timeout_seconds,
+                        request_id=f"{item.run_id_suffix}:trainer",
+                    )
+                    if trainer_lease is None:
+                        break
+                    trial.push(partial(_release_unreturned_trial_lease, trainer_lease))
+                    proof_lease = None
+                    if self.config.require_complete_parallel_lanes:
+                        proof_lease = scheduler.try_acquire(
+                            ResourceLane.HAMMER,
+                            cpu_slots=self.config.resources.proof_cpu_slots,
+                            memory_mb=self.config.resources.proof_memory_mb,
+                            child_process_slots=self.config.resources.proof_child_process_slots,
+                            timeout=self.config.resources.lease_timeout_seconds,
+                            request_id=f"{item.run_id_suffix}:proof",
+                        )
+                        if proof_lease is None:
+                            break
+                        trial.push(partial(_release_unreturned_trial_lease, proof_lease))
+                    unreturned.enter_context(trial.pop_all())
+                    bundles.append(TrialLeaseBundle(item, eval_lease, trainer_lease, proof_lease))
+            result = tuple(bundles)
+            unreturned.pop_all()
+        return result
 
     def trainer_limit(
         self,
