@@ -4193,6 +4193,20 @@ def _saved_profiled_call(artifact):
     return artifact.to_dict()["metadata"]["source_generation_observation"]["last_call"]
 
 
+def _set_saved_producer_callback_seconds(offered, seconds):
+    payload = offered["compiler_artifact"]["reviewed_source_span_producer_evaluation"]
+    payload["producer_callback_seconds"] = seconds
+    offered["metric_seconds"] = seconds + payload["comparison_seconds"]
+
+
+def _record_fictional_serial_deadline_duration(offered):
+    observation = offered["metadata"]["source_generation_observation"]
+    rows = observation["last_call"]["raw_generation_outputs"]
+    deadlines = sum(row["reason"] == "generation_time_limit_without_eos" for row in rows)
+    seconds = observation["input_commitment"]["generation_policy"]["max_generation_seconds"]
+    _set_saved_producer_callback_seconds(offered, deadlines * seconds)
+
+
 def test_reviewed_profiled_retention_distinguishes_deadline_and_token_cap(reviewed_profiled_retention_artifacts):
     before, after = reviewed_profiled_retention_artifacts["normal"]
     offered = after.to_dict()
@@ -4201,6 +4215,7 @@ def test_reviewed_profiled_retention_distinguishes_deadline_and_token_cap(review
     assert first["outcome"] == "incomplete" and first["reason"] == "output_limit_without_eos"
     first["generated_token_ids"] = first["generated_token_ids"][:1]
     first["reason"] = "generation_time_limit_without_eos"
+    _record_fictional_serial_deadline_duration(offered)
     timed = _reseal_reviewed_retention(after, offered)
 
     observations = _compare_reviewed_retention(before, timed)["generation_disposition_observations"]
@@ -4211,6 +4226,40 @@ def test_reviewed_profiled_retention_distinguishes_deadline_and_token_cap(review
     assert observations["after"]["rows"][0] == {
         "id": first["id"], "outcome": "incomplete", "reason": "generation_time_limit_without_eos",
     }
+
+
+@pytest.mark.parametrize(("deadline_rows", "callback_seconds", "accepted"), [
+    pytest.param(1, 0.0, False, id="zero-duration-with-deadline"),
+    pytest.param(2, 1.0, False, id="only-enough-duration-for-one"),
+    pytest.param(2, 2.0, True, id="exact-serial-lower-bound"),
+    pytest.param(0, 0.0, True, id="token-limit-only-no-deadline-floor"),
+])
+def test_reviewed_profiled_retention_reconciles_deadlines_with_saved_callback_duration(
+        reviewed_profiled_retention_artifacts, deadline_rows, callback_seconds, accepted):
+    before, after = reviewed_profiled_retention_artifacts["normal"]
+    offered = after.to_dict()
+    observation = offered["metadata"]["source_generation_observation"]
+    assert observation["input_commitment"]["generation_policy"]["max_generation_seconds"] == 1.0
+    rows = observation["last_call"]["raw_generation_outputs"]
+    assert all(row["reason"] == "output_limit_without_eos" for row in rows)
+    for row in rows[:deadline_rows]:
+        row["generated_token_ids"] = row["generated_token_ids"][:1]
+        row["reason"] = "generation_time_limit_without_eos"
+    _set_saved_producer_callback_seconds(offered, callback_seconds)
+    timed = _reseal_reviewed_retention(after, offered)
+
+    if not accepted:
+        with pytest.raises(ValueError, match="generation deadlines exceed the saved producer callback duration"):
+            _compare_reviewed_retention(before, timed)
+        return
+
+    report = _compare_reviewed_retention(before, timed)
+    assert report["denominator"] == len(rows) == 3
+    assert report["after_outcome_counts"]["incomplete"] == 3
+    assert report["runtime_observations"]["after"]["producer_callback_seconds"] == callback_seconds
+    counts = report["generation_disposition_observations"]["after"]["reason_counts"]
+    assert counts.get("generation_time_limit_without_eos", 0) == deadline_rows
+    assert counts["output_limit_without_eos"] == len(rows) - deadline_rows
 
 
 @pytest.mark.parametrize("reviewed_profiled_retention_artifacts", ("builtin-llama-shared-prefix-kv/v1",),
@@ -4273,6 +4322,7 @@ def test_compare_reviewed_llama_cache_profiles_distinguishes_missing_and_bos_onl
             assert row["outcome"] == "incomplete"
             row["generated_token_ids"] = [row["generated_token_ids"][0], *ids]
             row["reason"] = "generation_time_limit_without_eos" if len(ids) < 2 else "output_limit_without_eos"
+        _record_fictional_serial_deadline_duration(offered)
         return _reseal_reviewed_retention(artifact, offered)
 
     baseline = _reopen_profiled_retention_artifact(fixture, "original-profile-before")
@@ -4352,6 +4402,7 @@ def test_compare_reviewed_llama_cache_profiles_refuses_changed_custody(
                 for row in observation["last_call"]["raw_generation_outputs"]:
                     if row["reason"] == "output_limit_without_eos":
                         row["reason"] = "generation_time_limit_without_eos"
+                _record_fictional_serial_deadline_duration(offered)
         shared_prefix = _recommit_profiled_retention(shared_prefix, offered)
     with pytest.raises(_producer_owner.InvalidEvaluationArtifactError, match=message):
         _compare_reviewed_llama_cache_profiles(baseline, shared_prefix, **pins)
@@ -5942,6 +5993,8 @@ def _controlled_digest_omitted_retention_outputs(artifact, *, outcome="complete"
             "assembled_full_target_sha256": sha256(inputs._reviewed_wire(candidate)).hexdigest() if candidate is not None else None,
             "computed_field": "typed_expression.content_digest", "other_fields_repaired": False})
     call.update(raw_generation_outputs=raw, producer_outputs=deepcopy(outputs), output_derivation=derivations)
+    if outcome == "incomplete":
+        _record_fictional_serial_deadline_duration(offered)
     payload["producer_outputs"] = outputs
     scores = evaluate_complete_norm_payloads([{"case_id": reference["id"], "reference": reference["canonical_ir"],
         "candidate": output["candidate"], "outcome": output["outcome"]}
