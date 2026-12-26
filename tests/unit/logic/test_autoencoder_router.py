@@ -665,11 +665,9 @@ def test_compiler_agreement_refuses_ambiguous_or_replaced_source_captures(method
 
 
 @pytest.mark.parametrize("text,missing", [
-    ("The agency shall file notice and the clerk shall send record to the mayor.", "deontic_operator"),
     ("The agency shall file notice and the clerk shall retain record.", "deontic_operator"),
-    ("The officer shall send notice to the clerk.", "recipient"),
     ("The agency shall keep records in accordance with section 8.", "cross_references"),
-    ("The mayor shall grant access on receipt of the notice.", "procedure"),
+    ("The agency shall file notice, and shall send the form to the mayor.", "recipient"),
 ])
 def test_explicit_partial_preserves_text_but_never_reports_complete_coverage(text, missing):
     from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
@@ -682,11 +680,36 @@ def test_explicit_partial_preserves_text_but_never_reports_complete_coverage(tex
     assert not result["components"][0]["compilation_complete"]
 
 
+@pytest.mark.parametrize("text,fields,reason,emitted", [
+    ("The agency shall file notice and the clerk shall send record to the mayor.",
+     {"recipient", "deontic_operator"}, "compiler_abstain:recipient", 1),
+    ("The officer shall send notice to the clerk.",
+     {"recipient"}, "compiler_abstain:recipient", 1),
+    ("The mayor shall grant access on receipt of the notice.",
+     {"procedure", "postposed_temporal_period"}, "compiler_abstain:procedure,postposed_temporal_period", 0),
+])
+def test_explicit_partial_withholds_unsupported_recipient_and_timing(text, fields, reason, emitted):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+    from ipfs_datasets_py.logic.autoformal.autoencoder_router import agreement_census
+
+    # Preserve the failed attempt. A recipient in a flat object cannot be
+    # rendered as a bare duty. A missing event scope can preclude emission.
+    result = compile_span(AutoformalSession(), text, "incomplete", allow_partial=True)
+    assert result["compiler_status"] == "abstain" and result["decompiled"] == ""
+    assert set(result["fields"]) == fields and len(result["rules"]) == emitted
+    assert result["admitted"] is result["compilation_complete"] is False
+    assert result.get("roundtrip") is not True
+    assert result["components"][0]["source_text"] == text
+    report = agreement_census([{"id": "notice", "text": text}], {})
+    row, = report["rows"]
+    assert row["decompiled"] == "" and row["reason"] == reason
+    assert row["agrees"] is report["agrees"] is report["admitted"] is report["formalized"] is False
+    assert report["operative"] == len(report["todos"]) == 1 and report["agreed"] == 0
+
+
 @pytest.mark.parametrize("text,expected", [
-    ("The agency shall file notice and the clerk shall send record to the mayor.", False),
     ("The agency shall file notice, and shall send the form to the mayor.", False),
     ("The agency shall file notice, and shall retain any record except as provided in section 2.", False),
-    ("The mayor shall grant access on receipt of the notice.", False),
     ("The agency shall file notice, and shall maintain reports relating to each project.", True),
     ("The agency shall file notice.", True),
 ])
@@ -733,3 +756,19 @@ def test_router_replays_the_ordered_saved_rule_population(method, change):
     if change != "exact":
         row = result["rows"][0] if method == "agreement_census" else result
         assert row["reason"] == "compiled_rule_mismatch"
+
+@pytest.mark.parametrize("method", ["agreement_census", "agrees_with_compiler"])
+@pytest.mark.parametrize("decoded, expected", [
+    ("The officer may retain records.", False),
+    ("The officer must retain records.", True),
+    ("The officer shall retain records. The clerk shall keep the journal.", False),
+    ("", False),
+])
+def test_saved_decoder_output_must_match_the_source(method, decoded, expected):
+    from ipfs_datasets_py.logic.autoformal import autoencoder_router as router
+
+    text = "The officer shall retain records."
+    capture = {"sample_id": "notice", "text": text, "autoencoder_output": decoded, "replicated": True}
+    report = getattr(router, method)([{"id": "notice", "text": text}], {"captures": [capture]})
+    assert report["agrees"] is expected
+    assert report["admitted"] is False

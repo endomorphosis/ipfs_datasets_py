@@ -599,3 +599,31 @@ def test_repair_input_status_does_not_trust_numeric_decisions(patch):
     data["rows"][1].update(patch)
     with pytest.raises(RepairQueueError, match="no approved"):
         packets(data)
+
+
+@pytest.mark.parametrize("position", [0, 1])
+@pytest.mark.parametrize("custom", [False, True])
+def test_repair_replay_checks_the_saved_decode_for_every_source(position, custom):
+    from ipfs_datasets_py.logic.autoformal.supervisor_queue import canonical_bytes
+
+    data = agreement()
+    row = data["rows"][position]
+    row["capture"] = {
+        "autoencoder_output": row["text"].replace("shall", "may"),
+        "replicated": True,
+    }
+    packet = packets(data)[0]["packet"]
+    before = canonical_bytes(packet)
+    result = replay_packet(packet, census=_successful_replay if custom else None)
+    assert not result["passed"] and result["admitted"] is result["formalized"] is False
+    assert result["failures"] == [{"id": row["source_span_id"], "reason": "strict_roundtrip_failed"}]
+    assert canonical_bytes(packet) == before
+
+
+def test_repair_replay_accepts_a_preserved_rule_without_admission():
+    data = agreement()
+    row = data["rows"][0]
+    row["capture"] = {"autoencoder_output": row["text"].replace("shall", "must"), "replicated": False}
+    result = replay_packet(packets(data)[0]["packet"])
+    assert result["passed"] and result["checked_count"] == 2
+    assert result["admitted"] is result["formalized"] is False

@@ -619,7 +619,8 @@ def test_decode_sample_is_bounded_but_compiler_and_score_use_the_full_output() -
     assert row["decoded_text"] == decoded[:240]
     assert json.loads(row["repair_json"])["autoencoder"]["decoded_text_measured"] == decoded
     assert row["cosine_similarity"] == pytest.approx(1.0)
-    assert row["census_agree"] is True
+    # Perfect decode-to-decompile similarity does not bind the original words.
+    assert row["census_agree"] is row["sealed"] is False
 
 
 def test_parquet_exchange_replays_full_decoder_output(tmp_path: Path) -> None:
@@ -683,3 +684,18 @@ def test_evidence_cannot_seal_a_partial_compiler_result(mode):
     assert part["status"] == "gap" and part["compiler_reason"] == "incomplete_compilation"
     assert part["repair_diagnostic"] == "incomplete_compilation"
     assert part["admitted"] is part["formalized"] is False
+
+@pytest.mark.parametrize("mode", ["decoded", "source"])
+def test_evidence_preserves_both_sides_of_a_changed_decoded_duty(mode):
+    source = "The officer shall retain records unless exempt."
+    decoded = "The officer shall retain records."
+    row, = generate_span_evidence(
+        [{"text": source, "id": "case"}],
+        capture=lambda _: _scored(decoded, [{"op": "O", "predicate": "retain"}]),
+        compiler_input_mode=mode, lake_limit=0, lake_successes=0, code_identity="fixture",
+    )
+    assert row["census_agree"] is False
+    assert row["agrees"] is row["sealed"] is (mode == "source")
+    assert row["source_text"] == source and row["decoded_text"] == decoded
+    assert row["admitted"] is row["formalized"] is False
+    assert json.loads(row["repair_json"])["census"]["replication_gap"] == "different_rules"

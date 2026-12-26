@@ -1,4 +1,6 @@
 """Codec and compiler census, plus holdout canary training."""
+import pytest
+
 from ipfs_datasets_py.logic.autoformal.span_agreement import (
     annotate_compiled_batch,
     consensus_summary,
@@ -505,3 +507,45 @@ def test_saved_census_good_formula_cannot_rescue_an_incomplete_rendering():
         assert decision["census"]["work_kind"] == "compiler_decompiler_edit"
         assert decision["agrees"] is False
         assert item["agrees"] is True
+
+@pytest.mark.parametrize("decoded", [
+    "The officer may retain records.",
+    "The officer shall not retain records.",
+    "The officer shall retain records unless exempt.",
+    "The officer shall retain records. The clerk shall keep the journal.",
+])
+def test_compiling_the_decode_cannot_substitute_for_source_agreement(decoded):
+    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
+
+    source = "The officer shall retain records."
+    compiled = compile_span(AutoformalSession(), decoded, "test")
+    assert compiled["compilation_complete"] is True
+    row = {
+        "text": source, "source_span_id": "test", "agrees": True, "compiled": True,
+        "compiler_result": compiled, "compiler_input": decoded, "compiler_input_mode": "decoded",
+        "decompiled": compiled["decompiled"], "rule": compiled["rule"],
+        "repair": {"autoencoder": {"decoded_text": decoded, "cosine_similarity": 0.99,
+                                    "formulas": [{"op": "O", "predicate": "retain"}]}},
+    }
+    assert encoding_consensus(row) == "disagree"
+    result = decide_span(row, lake_ok=True)
+    assert result["agrees"] is result["census"]["agree"] is False
+    assert result["reason"] == "strict_roundtrip_failed"
+    assert result["census"]["consensus"] == "disagree"
+    assert result["census"]["lake_ok"] is True
+    assert row["agrees"] is True
+
+
+def test_reconstruction_keeps_a_direct_source_check_separate_from_codec_failure():
+    source = "The officer shall retain records."
+    row = {
+        "text": source, "source_span_id": "test", "agrees": True, "compiled": True,
+        "compiler_input": source, "compiler_input_mode": "source",
+        "decompiled": "Officer must retain records.",
+        "repair": {"autoencoder": {"decoded_text": "The officer may retain records.",
+                                    "formulas": [{"op": "O", "predicate": "retain"}]}},
+    }
+    item = decide_span(row, lake_ok=True)
+    assert item["agrees"] is True
+    assert item["census"]["agree"] is False and item["census"]["consensus"] == "disagree"
+    assert item["census"]["admitted"] is item["census"]["formalized"] is False

@@ -69,6 +69,9 @@ def test_full_codec_capture_keeps_all_formulas_raw_text_and_measured_losses(
     assert observation["full_decoded_text"] == raw_text
     assert observation["full_structural_text"] == structural
     assert observation["raw_losses"] == losses
+    assert full["cosine_similarity"] == 0.9 and full["reconstruction_loss"] == 0.5
+    for key in ("cosine_loss", "ir_compression_loss", "ir_compression_ratio", "token_loss"):
+        assert full[key] is compact[key] is None
     assert observation["learned_autoencoder_execution"] is False
     assert observation["codec_kind"] == "DeterministicModalLogicCodec"
     assert (

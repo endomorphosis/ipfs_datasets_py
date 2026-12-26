@@ -1003,3 +1003,40 @@ def test_ingest_reopens_old_coverage_before_claiming_work(tmp_path, monkeypatch)
         assert cache.stats()["gaps"] == 1 and cache.stats()["sealed"] == 0
     finally:
         cache.close()
+
+
+@pytest.mark.parametrize("change", ["changed", "same", "equivalent", "trailing", "missing"])
+def test_compile_worker_anchors_the_full_decode_before_sealing(monkeypatch, tmp_path, change):
+    from ipfs_datasets_py.logic.autoformal import repair_report
+    from ipfs_datasets_py.logic.autoformal.span_agreement import annotate_compiled_batch, measured_decode
+    from ipfs_datasets_py.logic.autoformal.span_cache import SpanCache
+
+    module = _ingest_module()
+    duty = "The officer shall retain records."
+    source = " ".join([duty] * 9) if change == "trailing" else duty
+    decoded = {"same": source, "changed": source.replace("shall", "may"),
+               "equivalent": source.replace("shall", "must"),
+               "trailing": source + " The clerk shall keep the journal.", "missing": ""}[change]
+    monkeypatch.setattr(repair_report, "codec_capture", lambda *a, **kw: {
+        "decoded_text": decoded, "formulas": [{"op": "O", "predicate": "retain"}],
+        "cosine_similarity": 0.99, "cross_entropy_loss": 0.1, "reconstruction_loss": 0.01,
+    })
+    row = module._compile_claimed({"text": source, "source_span_id": "case"})
+    assert measured_decode(row["repair"]["autoencoder"]) == decoded
+    assert row["compiler_status"] == "compiled"
+    result, = annotate_compiled_batch([row], lake_limit=0, lake_successes=0)
+    expected = change in {"same", "equivalent"}
+    assert result["census"]["agree"] is expected
+    assert result["census"]["formalized"] is result["census"]["admitted"] is False
+    assert result["agrees"] is (expected or change == "missing")
+    if change in {"changed", "trailing"}:
+        assert result["reason"] == "strict_roundtrip_failed"
+    cache = SpanCache(tmp_path / "private.duckdb")
+    try:
+        cache.enqueue([row])
+        assert len(cache.claim_batch("fictional-worker", limit=1)) == 1
+        receipt = cache.complete_claimed([row])
+        assert receipt["sealed"] == int(expected or change == "missing")
+        assert (cache.skip_compile("case", source_text=source) is not None) == (expected or change == "missing")
+    finally:
+        cache.close()
