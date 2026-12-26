@@ -145,6 +145,22 @@ def _owners():
     return ast, signatures, tdfol_core, modal_projections, legal_family_routes, dict(pins)
 
 
+def _scope_producer_pins(pins, profile):
+    if profile is None:
+        return pins
+    from . import corpus_parent_occurrence_adapter as parent
+
+    return parent._scope_producer_pins(pins, profile, label="relational producer", owner_file=__file__)
+
+
+def _report_pin_profile(verified_raw):
+    from . import corpus_parent_occurrence_adapter as parent
+
+    report = json.loads(verified_raw)
+    _need(type(report) is dict, "complete relational report object required")
+    return parent._producer_pin_profile(report.get("producer_pins"), label="relational producer")
+
+
 def _safe_name(value):
     _need(type(value) is str and _NAME.fullmatch(value) is not None and
           value not in _LETTERS and value.lower() not in _WORDS,
@@ -298,8 +314,8 @@ def _lower(expression, predicates, ast, native):
     return root, mapping, counters
 
 
-def prepare_relational_norm_v1(request_raw, *, expected_request_sha256):
-    """Prepare an unreviewed authored fragment; execute no native backend."""
+def prepare_relational_norm_v1(request_raw, *, expected_request_sha256, producer_pin_profile=None):
+    """Prepare an authored fragment, optionally with package-relative producer pins."""
     request = _parse(request_raw, expected_request_sha256)
     ast, signatures, native, snapshots, routes, pins = _owners()
     expression, predicates = _strict_expression(request, ast, signatures)
@@ -309,6 +325,9 @@ def prepare_relational_norm_v1(request_raw, *, expected_request_sha256):
     receipt = routes.prepare_native_fragment(family="deontic_fol", formula=formula,
                                              expected_ast=native_ast)
     _need(receipt["producer_pins"].items() <= pins.items(), "native producer pin mismatch")
+    producer_pins = _scope_producer_pins(pins, producer_pin_profile)
+    if producer_pin_profile is not None:
+        receipt = dict(receipt, producer_pins=_scope_producer_pins(receipt["producer_pins"], producer_pin_profile))
     report = {
         "schema": SCHEMA, "profile": PROFILE,
         "status": "authored_unreviewed_relational_fragment_prepared",
@@ -319,7 +338,7 @@ def prepare_relational_norm_v1(request_raw, *, expected_request_sha256):
         "argument_roles": request["argument_roles"], "structural_mapping": mapping,
         "counts": counters, "native_formula": formula, "native_ast": native_ast,
         "native_fragment": receipt, "lean_body": receipt["lean_body"],
-        "producer_pins": pins, "source_binding": None,
+        "producer_pins": producer_pins, "source_binding": None,
         "source_bound": False, "source_translation_performed": False,
         "native_build_executed": False, "human_reviews": 0,
         "signatures_constructed": 0, "admissions": 0,
@@ -347,11 +366,12 @@ def validate_relational_norm_v1(report, request_raw, *, expected_request_sha256,
                                 expected_report_sha256):
     """Require independent report identity and complete authoritative replay."""
     _digest(expected_report_sha256, "report")
-    _need(relational_norm_report_sha256(report) == expected_report_sha256,
+    original = _wire(report, MAX_REPORT_BYTES)
+    _need(hashlib.sha256(original).hexdigest() == expected_report_sha256,
           "report SHA256 mismatch")
     regenerated = prepare_relational_norm_v1(request_raw,
-                        expected_request_sha256=expected_request_sha256)
-    _need(_wire(report, MAX_REPORT_BYTES) == _wire(regenerated, MAX_REPORT_BYTES),
+        expected_request_sha256=expected_request_sha256, producer_pin_profile=_report_pin_profile(original))
+    _need(_wire(report, MAX_REPORT_BYTES) == original and _wire(regenerated, MAX_REPORT_BYTES) == original,
           "relational report differs from complete authoritative replay")
     return regenerated
 
@@ -590,11 +610,12 @@ def _mixed_callbacks(ast, emitter):
                   id(getattr(function, "__kwdefaults__", None))) for function in callbacks)
 
 
-def prepare_mixed_relational_norm_v1(request_raw, *, expected_request_sha256):
-    """Lower one strict authored mixed formula; execute no native backend."""
+def prepare_mixed_relational_norm_v1(request_raw, *, expected_request_sha256, producer_pin_profile=None):
+    """Lower an authored mixed formula, optionally with package-relative producer pins."""
     request = _mixed_parse(request_raw, expected_request_sha256)
     original_wire = _wire(request, MAX_REQUEST_BYTES)
     ast, signatures, emitter, pins = _mixed_owners()
+    producer_pins = _scope_producer_pins(pins, producer_pin_profile)
     callbacks = _mixed_callbacks(ast, emitter)
     policy = (MIXED_REQUEST_SCHEMA, MIXED_SCHEMA, MIXED_PROFILE, _MIXED_SORTS,
               MAX_REQUEST_BYTES, MAX_REPORT_BYTES, MAX_NODES, MAX_DEPTH,
@@ -638,7 +659,7 @@ def prepare_mixed_relational_norm_v1(request_raw, *, expected_request_sha256):
         "argument_roles": request["argument_roles"], "predicate_sorts": predicates,
         "structural_mapping": mapping, "counts": counts,
         "renderer_ast": renderer_ast, "renderer_ast_sha256": hashlib.sha256(renderer_wire).hexdigest(),
-        "lean_body": lean_body, "lowering_details": details, "producer_pins": pins,
+        "lean_body": lean_body, "lowering_details": details, "producer_pins": producer_pins,
         "source_binding": None, "source_bound": False, "source_translation_performed": False,
         "native_ast": None, "native_parser_roundtrip": False, "native_build_executed": False,
         "human_reviews": 0, "signatures_constructed": 0, "admissions": 0,
@@ -670,7 +691,7 @@ def validate_mixed_relational_norm_v1(report, request_raw, *, expected_request_s
     _need(hashlib.sha256(original).hexdigest() == expected_report_sha256,
           "mixed report SHA256 mismatch")
     regenerated = prepare_mixed_relational_norm_v1(request_raw,
-        expected_request_sha256=expected_request_sha256)
+        expected_request_sha256=expected_request_sha256, producer_pin_profile=_report_pin_profile(original))
     _need(_wire(report, MAX_REPORT_BYTES) == original
           and _wire(regenerated, MAX_REPORT_BYTES) == original,
           "mixed report differs from complete authoritative replay")

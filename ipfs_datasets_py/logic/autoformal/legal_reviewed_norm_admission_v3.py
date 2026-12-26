@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from . import corpus_parent_occurrence_adapter as producer_profile
 from . import legal_norm_content_adjudication_v1 as legacy
 
 norm = legacy.norm
@@ -312,6 +313,8 @@ def prepare_reviewed_norm_admission_v3(declaration, *, expected_declaration_sha2
     Full source geometry and the selected strict typed relational profiles are
     checked mechanically. Meaning, governing context and dependency completeness
     are explicit review subjects, not facts inferred from hashes or compilation.
+    The validated relational reports select one producer pin profile for the
+    complete preparation and its signed context.
     """
     original = dict(declaration=declaration, expected_declaration_sha256=expected_declaration_sha256,
         source_inputs=source_inputs, relational_inputs=relational_inputs,
@@ -322,6 +325,13 @@ def prepare_reviewed_norm_admission_v3(declaration, *, expected_declaration_sha2
     body = detached["declaration"]
     _need(norm_content_adjudication_sha256(body) == expected_declaration_sha256, "complete reviewed declaration pin differs")
     units, artifacts, _ = _reviewed_body(body, detached["source_inputs"], detached["relational_inputs"])
+    profiles = {
+        producer_profile._producer_pin_profile(item["report"]["producer_pins"], label="reviewed relational producer")
+        for item in detached["relational_inputs"].values()
+    }
+    _need(len(profiles) == 1, "reviewed relational producer pin profiles differ")
+    profile, = profiles
+    producer_pins = producer_profile._scope_producer_pins(pins, profile, owner_file=_SELF_PATH)
     dependencies = _reviewed_owners()[-1]
     manifest = dependencies.validate_dependency_manifest(detached["dependency_manifest"],
         expected_manifest_sha256=expected_manifest_sha256)
@@ -339,12 +349,12 @@ def prepare_reviewed_norm_admission_v3(declaration, *, expected_declaration_sha2
             ("unit_id", "canonical_ir", "argument_roles", "relational_profile")} for row in units]),
         "source_binding_sha256": norm_content_adjudication_sha256(body["units"]),
         "scope_id": body["governing_context"]["jurisdiction"], "context_slot_ids": list(REVIEWED_SLOTS),
-        "context_packet_sha256": norm_content_adjudication_sha256({"declaration": body, "producer_pins": pins}),
+        "context_packet_sha256": norm_content_adjudication_sha256({"declaration": body, "producer_pins": producer_pins}),
         "dependency_manifest_sha256": expected_manifest_sha256, "required_dependency_ids": reachable}
     _reviewed_subject(subject, manifest)
     report = {"schema": "legal-reviewed-mixed-sort-norm-preparation/v3", "profile": REVIEWED_PROFILE,
         "declaration_sha256": expected_declaration_sha256, "declaration": body, "subject": subject,
-        "units": units, "producer_pins": pins, "semantic_use_eligible": False,
+        "units": units, "producer_pins": producer_pins, "semantic_use_eligible": False,
         "training_mask": 0, "evaluation_gold_mask": 0, "Lean_admitted": False, "proof_authority": False}
     return _reviewed_finish(original, detached, commitment, pins, report)
 
@@ -439,7 +449,7 @@ def assess_reviewed_norm_admission_v3(preparation, registry, policy, reviews, *,
         "declaration_sha256": prepared["declaration_sha256"], "preparation_sha256": expected_preparation_sha256,
         "provenance_kind": body["provenance_kind"], "semantic_use_eligible": eligible,
         "permitted_uses": body["permitted_uses"] if eligible else [], "blockers": sorted(set(blockers)),
-        "units": prepared["units"], "producer_pins": pins, "review_authority": authority,
+        "units": prepared["units"], "producer_pins": prepared["producer_pins"], "review_authority": authority,
         "training_mask": int(eligible and statutory and "training" in body["permitted_uses"]),
         "evaluation_gold_mask": int(eligible and statutory and "heldout_evaluation" in body["permitted_uses"]),
         "fixture_only": not statutory, "eligibility_scope": "declared semantic uses under supplied current trust and observations",

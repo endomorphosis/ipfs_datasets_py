@@ -116,6 +116,25 @@ prove general preservation or statutory truth. Parent source correspondence,
 conditional corpus integration and substantive review remain separate work.
 
 
+## Replay across installations
+
+Pass `producer_pin_profile="package_relative/v1"` to either relational
+preparation API when exporting a packet for another agent. The original request
+bytes stay the same. The emitted report pins the same producer files by package
+path and SHA-256. Save that complete report and its digest with the original
+request and its digest. The validator selects the profile from the pinned
+report, then regenerates the complete report with its locally installed
+producers. Omitting the option keeps the absolute-path profile.
+
+V3 reviewed meaning requires one producer pin profile across all relational
+reports in a component. Select it before preparing the review subject because
+the producer map enters the signed context. An older signature still applies to
+its original subject. For a source-bound V4 component, keep the verified source
+inputs and trust evidence alongside the portable meaning inputs. The receiving
+installation can prepare a fresh graph and Lean project whose output records
+pin the local producers. Preparation generates code and leaves proof and
+compilation pending.
+
 ## Bounded candidate interface census
 
 The existing owner also exposes `prepare_candidate_ir_interface_v1`,

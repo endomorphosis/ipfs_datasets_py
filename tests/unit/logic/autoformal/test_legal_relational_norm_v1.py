@@ -840,7 +840,7 @@ def mixed_installed_lean():
     if not selected:
         pytest.skip("set IPFS_DATASETS_MIXED_RELATIONAL_NATIVE_LEAN for separately admitted native checks")
     executable = Path(selected)
-    expected = Path("/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lean")
+    expected = Path("<LOCAL_HOME>/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lean")
     assert executable == executable.resolve(strict=True) == expected and not executable.is_symlink()
     raw = executable.read_bytes()
     assert raw.startswith(b"\x7fELF")
@@ -1613,3 +1613,82 @@ def test_candidate_inventory_retains_original_and_refuses_composite_native_famil
         assert row["payload_raw_utf8"] == candidate["payload_raw_utf8"]
         assert row["payload_sha256"] == candidate["payload_sha256"]
         assert row["replacement_ast"] is None
+
+
+@pytest.mark.parametrize("request_factory,prepare_report,validate_report", [
+    pytest.param(approval_request, bridge.prepare_relational_norm_v1,
+                 bridge.validate_relational_norm_v1, id="object"),
+    pytest.param(mixed_member_request, bridge.prepare_mixed_relational_norm_v1,
+                 bridge.validate_mixed_relational_norm_v1, id="mixed"),
+])
+def test_package_relative_producer_pins_preserve_exact_relational_output(
+        request_factory, prepare_report, validate_report, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_parent_occurrence_adapter as parent
+
+    raw = wire(request_factory())
+    request_pin = hashlib.sha256(raw).hexdigest()
+    legacy = prepare_report(raw, expected_request_sha256=request_pin)
+    portable = prepare_report(raw, expected_request_sha256=request_pin,
+                              producer_pin_profile="package_relative/v1")
+
+    def scoped(pins):
+        root = Path(bridge.__file__).resolve().parents[2]
+        assert all(Path(path).is_absolute() for path in pins)
+        return {"package_relative/v1:" + Path(path).relative_to(root).as_posix(): digest
+                for path, digest in pins.items()}
+
+    expected = deepcopy(legacy)
+    expected["producer_pins"] = scoped(expected["producer_pins"])
+    if "native_fragment" in expected:
+        fragment = expected["native_fragment"]
+        fragment["producer_pins"] = scoped(fragment["producer_pins"])
+    assert portable == expected
+
+    for report in (legacy, portable):
+        assert validate_report(report, raw, expected_request_sha256=request_pin,
+                               expected_report_sha256=bridge.relational_norm_report_sha256(report)) == report
+
+    mixed_roster = deepcopy(portable)
+    path, digest = next(iter(legacy["producer_pins"].items()))
+    mixed_roster["producer_pins"][path] = digest
+    with pytest.raises(ValueError, match="mixed .* pin profiles"):
+        validate_report(mixed_roster, raw, expected_request_sha256=request_pin,
+                        expected_report_sha256=bridge.relational_norm_report_sha256(mixed_roster))
+    monkeypatch.setattr(parent, "_producer_pin_profile",
+                        lambda *args, **kwargs: pytest.fail("profile read before report digest"))
+    with pytest.raises(ValueError, match="report SHA256 mismatch"):
+        validate_report(portable, raw, expected_request_sha256=request_pin,
+                        expected_report_sha256="0" * 64)
+
+
+def test_object_relational_rejects_mismatched_outer_and_nested_pin_profiles():
+    raw = wire(approval_request())
+    request_pin = hashlib.sha256(raw).hexdigest()
+    legacy = bridge.prepare_relational_norm_v1(raw, expected_request_sha256=request_pin)
+    portable = bridge.prepare_relational_norm_v1(
+        raw, expected_request_sha256=request_pin, producer_pin_profile="package_relative/v1")
+    for outer, nested in ((legacy, portable), (portable, legacy)):
+        offered = dict(outer, native_fragment=nested["native_fragment"])
+        with pytest.raises(ValueError, match="relational report differs from complete authoritative replay"):
+            bridge.validate_relational_norm_v1(
+                offered, raw, expected_request_sha256=request_pin,
+                expected_report_sha256=bridge.relational_norm_report_sha256(offered))
+
+
+def test_portable_object_relational_checks_raw_nested_producer_pins(monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_family_routes as routes
+
+    original_route = routes.prepare_native_fragment
+
+    def change_pin(**kwargs):
+        fragment = original_route(**kwargs)
+        pins = fragment["producer_pins"]
+        path = next(iter(pins))
+        return dict(fragment, producer_pins={**pins, path: "0" * 64})
+
+    monkeypatch.setattr(routes, "prepare_native_fragment", change_pin)
+    raw = wire(approval_request())
+    with pytest.raises(ValueError, match="native producer pin mismatch"):
+        bridge.prepare_relational_norm_v1(
+            raw, expected_request_sha256=hashlib.sha256(raw).hexdigest(),
+            producer_pin_profile="package_relative/v1")
