@@ -1,5 +1,22 @@
 # Architecture and owner map
 
+## Restoring a source census and selecting proof feedback
+
+The census checks the input manifest inside DuckDB and the adjacent
+marker. Completion requires the physical Parquet row count, including
+excluded rows. The counts for normalized source text and citation
+fallbacks stay separate. To reopen a pinned inventory offline, give
+`inventory_pinned_uscode_sources.py` the inventory path, SHA-256, byte
+length and unique entry CIDs. This checks the selected shards. Rebuild
+the inventory for a new whole-release observation.
+
+When selecting a partition, `ProofFeedbackStore.replay` and its JSONL
+export check each group assignment before filtering on versions or
+trust. Use the explicit partition policy to select among separately
+preserved policies. The proof cache keeps compatibility indexes out of
+the JSON record namespace, including paths that would create a directory
+named like a proof record.
+
 ## Inference from stopping-time repair checkpoints
 
 The [paired CLI](guides/uscode_source_coordinates.md#replay-the-stopping-repairs)

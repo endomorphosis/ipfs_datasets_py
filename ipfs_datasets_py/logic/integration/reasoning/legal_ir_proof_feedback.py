@@ -2171,28 +2171,55 @@ class ProofFeedbackStore:
         self,
         *,
         partition: Optional[ProofFeedbackPartition | str] = None,
+        partition_policy: Optional[ProofFeedbackPartitionPolicy] = None,
         versions: Optional[ProofFeedbackVersions] = None,
         trusted_only: bool = False,
     ) -> ProofFeedbackReplay:
+        """Read archived records, or select one partition with consistent groups.
+
+        A store may retain several partition policies. A partitioned replay
+        checks group assignments before applying version and trust filters,
+        within the explicitly selected policy if one was supplied.
+        """
+        if partition_policy is not None and type(partition_policy) is not ProofFeedbackPartitionPolicy:
+            raise TypeError("a typed proof-feedback partition policy is required")
         selected_partition = ProofFeedbackPartition(partition) if partition is not None else None
-        records = (
-            record
-            for record in self
-            if (selected_partition is None or record.partition == selected_partition)
-            and (versions is None or record.versions == versions)
-            and (not trusted_only or record.eligible_for_training)
-        )
-        return ProofFeedbackReplay.create(records)
+
+        def selected_records() -> Iterator[LegalIRProofFeedbackRecord]:
+            groups: dict[str, ProofFeedbackPartition] = {}
+            for record in self:
+                if partition_policy is not None and record.partition_policy != partition_policy:
+                    continue
+                if selected_partition is not None:
+                    assigned = groups.setdefault(record.partition_key_digest, record.partition)
+                    if assigned != record.partition:
+                        raise ProofFeedbackPartitionError(
+                            "proof-feedback group has conflicting partitions"
+                        )
+                    if record.partition != selected_partition:
+                        continue
+                if (versions is None or record.versions == versions) and (
+                    not trusted_only or record.eligible_for_training
+                ):
+                    yield record
+
+        return ProofFeedbackReplay.create(selected_records())
 
     def export_jsonl(
         self,
         path: str | os.PathLike[str],
         *,
         partition: Optional[ProofFeedbackPartition | str] = None,
+        partition_policy: Optional[ProofFeedbackPartitionPolicy] = None,
         versions: Optional[ProofFeedbackVersions] = None,
         trusted_only: bool = False,
     ) -> ProofFeedbackReplay:
-        replay = self.replay(partition=partition, versions=versions, trusted_only=trusted_only)
+        replay = self.replay(
+            partition=partition,
+            partition_policy=partition_policy,
+            versions=versions,
+            trusted_only=trusted_only,
+        )
         _write_feedback_replay(Path(path), replay)
         return replay
 

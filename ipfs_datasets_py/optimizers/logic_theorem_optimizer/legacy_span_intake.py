@@ -230,7 +230,8 @@ def iter_joined_section_batches(
     counts to reconstruct the same ordinals; it never borrows IDs from progress.
     ``include_candidates=True`` additionally exposes every regenerated source
     occurrence and its join disposition, including duplicates and unmatched
-    candidates. The default matched-only interface is unchanged.
+    candidates. Its counts distinguish normalized source text, legacy citation
+    fallbacks, and physical rows omitted by historical extraction.
     """
     if not isinstance(source_revision, str) or not _REVISION.fullmatch(source_revision):
         raise SpanIntakeError("source revision must be a complete commit SHA")
@@ -277,6 +278,11 @@ def iter_joined_section_batches(
         candidates: list[dict[str, Any]] = []
         empty_sections = 0
         candidate_bytes = 0
+        origin_counts = {
+            "normalized_source_text_section_count": 0, "legacy_citation_fallback_section_count": 0,
+            "excluded_without_cid_section_count": 0, "excluded_without_text_section_count": 0,
+            "normalized_source_text_occurrence_count": 0, "legacy_citation_fallback_occurrence_count": 0,
+        }
         for local_index, raw in enumerate(arrow_batch.to_pylist()):
             section_offset = batch_start + local_index
             record = USCodeParquetRecord.from_row(raw)
@@ -286,6 +292,7 @@ def iter_joined_section_batches(
             if not record.ipfs_cid:
                 if section_offset >= start_section:
                     empty_sections += 1
+                    origin_counts["excluded_without_cid_section_count"] += 1
                 continue
             raw_text = raw.get("text")
             if not isinstance(raw_text, str):
@@ -295,6 +302,7 @@ def iter_joined_section_batches(
             if not record.text:
                 if section_offset >= start_section:
                     empty_sections += 1
+                    origin_counts["excluded_without_text_section_count"] += 1
                 continue
             if valid_documents % HISTORICAL_DOCUMENT_BATCH_SIZE == 0:
                 group_span_ordinal = 0
@@ -310,6 +318,10 @@ def iter_joined_section_batches(
             group_span_ordinal += len(spans)
             if section_offset < start_section:
                 continue
+            if include_candidates:
+                origin = "normalized_source_text" if raw_text.strip() else "legacy_citation_fallback"
+                origin_counts[origin + "_section_count"] += 1
+                origin_counts[origin + "_occurrence_count"] += len(spans)
             for local_span_ordinal, span in enumerate(spans):
                 text = span["text"]
                 source_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -348,6 +360,8 @@ def iter_joined_section_batches(
                   "duplicate_candidate_count": 0, "unlisted_source_count": 0,
                   "source_hash_mismatch_count": 0, "legal_id_mismatch_count": 0,
                   "empty_section_count": empty_sections}
+        if include_candidates:
+            counts.update(origin_counts)
         rows: list[dict[str, Any]] = []
         candidate_rows: list[dict[str, Any]] = []
         if candidates:

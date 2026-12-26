@@ -2012,7 +2012,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before atomic and unambiguous proof-fixture imports: d3dc13ce0fffcad7b3377632a993ec4875436f8f34406d1115a8dab641d94a35
 # Before translation input identity controls: 4bd6d1a445e8a1827bba4974677ad0851480910f1ddbd582240af7ef4b2aa52e
 # Before the v13 archive and v17 coverage retirement checks: 11736812a59346f266b2884f399c1f79217f0f626ceb4d89a51a45d23876b4e9
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "4ee90153a4ebc0f163fd67164e14fc52509f1069f305fc5ed1a5c92770dad54e"
+# Before the nested record directory export controls: 4ee90153a4ebc0f163fd67164e14fc52509f1069f305fc5ed1a5c92770dad54e
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "b819cffc94b5b020908f8e2de84755e9be54f9f3af7a7a127a3dcf6eb6068396"
 
 
 def _load_native_proof_cache_fixture_owner():

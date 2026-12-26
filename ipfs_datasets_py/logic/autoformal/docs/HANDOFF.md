@@ -1,5 +1,28 @@
 # Current handoff
 
+### Reopen census and proof records on the same evidence
+
+During reconciliation with the recovered development
+branch, 23 local controls failed on the existing code. Four showed that
+unsigned Title 10 definition addenda could pass as independent process
+evidence. Other failures involved census recovery, proof record storage
+and partition selection. Keep unsigned materials in review preparation.
+
+The integrated checks passed 2,611 distinct local software cases across
+four selections. Of those, 23 proof fixture cases first lacked their
+manifest in the isolated checkout and passed after restoring the exact
+published fixtures. A separate offline CLI check reopened a synthetic
+inventory and selected one entry. An installed Lean 4.34.1 cache test
+used one version probe and two compiles on a fictional obligation. It
+reopened the cache and rejected mismatches without another native call.
+An earlier wrapper changed CPU affinity after opening the scheduler
+and stopped before Lean ran. The successful run kept the host profile.
+
+The inventory and receipt checks grant no legal review, approved training
+labels or production census coverage. Preserve earlier databases with
+their original code. Start a fresh census when a database lacks the
+matching input manifest.
+
 ### Definition scope and decoder replay in IPFSLogic 0.28
 
 Start with [the definition scope guide](guides/uscode_source_coordinates.md#check-definition-scope-and-recovery). It links the fixed GraphRAG survey, the price tables, the GPU policy archive and the Lean replay by immutable revision. Keep the physical addresses, all competing ordinals and the exact reverse table. A copy can preserve a paragraph while contributing no structural coverage.

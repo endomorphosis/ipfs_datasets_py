@@ -6018,7 +6018,9 @@ def test_cache_cannot_assign_a_restored_index_to_its_own_selection(
     assert cache.get(bound.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
 
 
-@pytest.mark.parametrize("destination", ["selected", "older", "new-json", "alias", "index", "separate"])
+@pytest.mark.parametrize("destination", [
+    "selected", "older", "new-json", "alias", "nested-json", "records", "index", "separate",
+])
 def test_compatibility_export_preserves_the_proof_record_directory(
     tmp_path: Path, destination: str,
 ) -> None:
@@ -6032,6 +6034,8 @@ def test_compatibility_export_preserves_the_proof_record_directory(
         "selected": records / f"{current.content_cid}.json",
         "older": records / f"{prior.content_cid}.json",
         "new-json": records / "backup.json",
+        "nested-json": records / "subdirectory.json" / "index.json",
+        "records": records,
         "index": index,
         "separate": tmp_path / "archive" / "index.json",
     }
@@ -6057,6 +6061,28 @@ def test_compatibility_export_preserves_the_proof_record_directory(
     restored = LegalProofCache(root=cache.root)
     assert restored.get_by_source_digest(prior.source_digest) == current
     assert restored.get(prior.content_cid).theorem_receipt_results(expected_context=context) == (receipt,)
+
+
+@pytest.mark.parametrize("destination_type", ("external_link", "separate_subdirectory"))
+def test_compatibility_export_keeps_cache_records_for_separate_snapshots(tmp_path: Path, destination_type: str) -> None:
+    root = tmp_path / "cache"
+    cache = LegalProofCache(root=root)
+    record = cache.put(_legal_artifact(), profile="legal-strict", jurisdiction="fictional")
+    proof_path = root / "records" / f"{record.content_cid}.json"
+    committed = proof_path.read_bytes()
+    if destination_type == "external_link":
+        external = tmp_path / "index-snapshot.json"
+        external.symlink_to(proof_path)
+    else:
+        external = root / "records" / "exports" / "index-snapshot.json"
+
+    receipt = cache.export_index_json_compat(external)
+
+    assert receipt["path"] == str(external)
+    assert not external.is_symlink()
+    assert _load_json(external)["record_cids"] == [record.content_cid]
+    assert proof_path.read_bytes() == committed
+    assert LegalProofCache(root=root).get_by_profile(record.profile) == record
 
 
 @pytest.mark.parametrize("redirect", ["none", "live", "record"])

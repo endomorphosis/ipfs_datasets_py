@@ -746,6 +746,43 @@ def test_official_history_reopens_single_cutoff_predecessor_lineage(owner, monke
         validate(owner, corrupt, data, [second, third])
 
 
+def test_official_v2_genesis_remains_historical_candidate_evidence(owner, official_history_case):
+    data = official_history_case
+    report = assess(owner, data, [])
+    assert data["preparation"]["manifest"]["schema"] == source_owner.OFFICIAL_MANIFEST_SCHEMA
+    assert epoch_report(report, GENESIS_ID) == data["genesis_report"]
+    assert report["manifest"]["preparation_manifest_sha256"] == ref(data["preparation"]["manifest"])["sha256"]
+    assert report["manifest"]["counts"]["historical_activated_groups_at_selected_epoch_times"] == 1
+    assert report["manifest"]["counts"]["current_eligible_groups"] == 0
+    assert all(row["current_active_answer_variant_refs"] == [] for row in report["records"])
+    assert_narrow_history(owner, report)
+    assert owner.validate_source_history(
+        report=report, genesis_report=data["genesis_report"], genesis_inputs=genesis_inputs(data),
+        revision_steps=[], **assessment_arguments(data, []),
+    ) == report
+
+
+def test_official_v2_history_refuses_legacy_revision_inputs_before_replay(
+    owner, official_history_case, baseline_step, monkeypatch
+):
+    guard_indexed_body_hashes(monkeypatch, owner, genesis_inputs(official_history_case), [baseline_step])
+    monkeypatch.setattr(genesis_owner, "validate_source_applications", refuse_replay)
+    with pytest.raises(ValueError, match="source preparation migration rejected before historical replay"):
+        assess(owner, official_history_case, [baseline_step])
+
+
+def test_official_v2_history_refuses_stale_genesis_pin_before_replay(
+    owner, official_history_case, fixture_data, monkeypatch
+):
+    guard_indexed_body_hashes(monkeypatch, owner, genesis_inputs(official_history_case), [])
+    monkeypatch.setattr(genesis_owner, "validate_source_applications", refuse_replay)
+    with pytest.raises(ValueError, match="independent complete genesis snapshot root differs"):
+        assess(
+            owner, official_history_case, [],
+            expected_genesis_manifest_sha256=ref(fixture_data["genesis_report"]["manifest"])["sha256"],
+        )
+
+
 def test_signed_official_history_replays_without_parent_alignment(owner, official_history_case):
     data = official_history_case
     at_time = data["at_time_utc"]
@@ -761,6 +798,11 @@ def test_signed_official_history_replays_without_parent_alignment(owner, officia
     assert all(row["current_active_answer_variant_refs"] == [] for row in revised[1:])
     current = epoch_report(report, REVISION_ID)
     assert current["records"][0]["authority_assessment"]["authenticated_evidence_count"] == 2
+    assert current["manifest"]["snapshot_descriptor"] == step["descriptor"]
+    assert current["records"][0]["previous_snapshot_group_ref"] == ref(data["genesis_report"]["records"][0])
+    assert revised[0]["current_active_answer_variant_refs"] == (
+        data["genesis_report"]["records"][0]["activated_answer_variant_refs"]
+    )
     assert [
         group["original_contexts_remain_required_unavailable"] for group in current["records"]
     ] == [

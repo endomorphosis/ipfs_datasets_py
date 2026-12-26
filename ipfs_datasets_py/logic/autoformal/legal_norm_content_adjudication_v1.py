@@ -703,6 +703,7 @@ _REVIEW_INPUT_SCHEMAS = frozenset({
     "legal-reviewed-corpus-training-handoff/v1",
     "legal-reviewed-corpus-evaluation-handoff/v1",
     "legal-corpus-source-review-blank-response-guide/v1",
+    "unsigned-title10-related-definition-review-addendum/v1",
     "legal-source-sampling-review-blank-guide/v1",
     "legal-corpus-legacy-source-response-template/v1",
     "legal-corpus-legacy-source-adjudication-template/v1",

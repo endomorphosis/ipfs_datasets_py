@@ -80,6 +80,7 @@ def _tokenizer(path: str | None, sha256: str | None, producer_id: str | None,
     pin = intake._file_identity(path, sha256, max_bytes=64 * 1024 * 1024)
     from tokenizers import Tokenizer
     tokenizer = Tokenizer.from_file(pin["path"])
+    intake._unchanged(pin)
     if tokenizer.truncation is not None:
         raise intake.SpanIntakeError("complete-span token census forbids configured truncation")
     tokenizer.no_truncation()
@@ -89,7 +90,16 @@ def _tokenizer(path: str | None, sha256: str | None, producer_id: str | None,
                        "add_special_tokens": True, "padding": False, "truncation": False}
 
 
-def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.ProgressIndex:
+def _initialize(connection, progress, *, manifest_sha256: str,
+                max_row_group_bytes: int) -> intake.ProgressIndex:
+    tables = {table for (table,) in connection.execute("SHOW TABLES").fetchall()}
+    if tables and (
+        tables != {"census_state", "source_occurrences"}
+        or connection.execute(
+            "SELECT value FROM census_state WHERE key='manifest_sha256'"
+        ).fetchall() != [(manifest_sha256,)]
+    ):
+        raise intake.SpanIntakeError("database generation does not match this census manifest")
     parquet = intake._parquet(progress["path"], max_rows=2_000_000,
                               max_row_group_bytes=max_row_group_bytes)
     required = {"record_kind", "dataset_id", "source_span_id", "source_sha256", "legal_id"}
@@ -98,7 +108,6 @@ def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.Pro
     import pyarrow as pa
     if any(not pa.types.is_string(parquet.schema_arrow.field(n).type) for n in required):
         raise intake.SpanIntakeError("progress identity columns must be strings")
-    connection.execute("CREATE TABLE IF NOT EXISTS census_state (key VARCHAR PRIMARY KEY, value VARCHAR)")
     # The immutable queue is already durable. Rebuild inexpensive TEMP indexes
     # instead of persisting duplicate identity/hash strings on every generation.
     connection.execute("CREATE TEMP TABLE ledger_rows AS SELECT row_number() OVER ()-1 AS ledger_row, "
@@ -112,16 +121,22 @@ def _initialize(connection, progress, *, max_row_group_bytes: int) -> intake.Pro
         "count(*) FILTER (WHERE NOT coalesce((" + VALID + "),FALSE)) AS invalid_rows, "
         "count(DISTINCT coalesce(source_sha256,''))>1 OR count(DISTINCT coalesce(legal_id,''))>1 AS conflict "
         "FROM ledger_rows WHERE record_kind='span' GROUP BY source_span_id")
-    if connection.execute("SELECT count(*) FROM census_state WHERE key='initialized'").fetchone()[0] == 0:
+    intake._unchanged(progress)
+    if not tables:
         connection.execute("BEGIN")
         try:
+            connection.execute("CREATE TABLE census_state (key VARCHAR PRIMARY KEY, value VARCHAR)")
             connection.execute("CREATE TABLE source_occurrences (occurrence_id BLOB PRIMARY KEY, "
                 "source_span_id VARCHAR, source_sha256 VARCHAR, legal_id VARCHAR, entry_cid VARCHAR, "
                 "title VARCHAR, section VARCHAR, citation VARCHAR, source_section_offset BIGINT, "
                 "historical_document_batch_index BIGINT, historical_span_ordinal BIGINT, "
                 "utf8_bytes BIGINT, unicode_characters BIGINT, token_count BIGINT, "
                 "byte_cohort VARCHAR, token_cohort VARCHAR, source_join_disposition VARCHAR)")
-            connection.execute("INSERT INTO census_state VALUES ('initialized','true'),('next_section','0'),('done','false'),('intake_counts','{}')")
+            connection.execute(
+                "INSERT INTO census_state VALUES ('manifest_sha256',?),('initialized','true'),"
+                "('next_section','0'),('done','false'),('intake_counts','{}')",
+                [manifest_sha256],
+            )
             connection.execute("COMMIT")
         except Exception:
             connection.execute("ROLLBACK")
@@ -175,6 +190,16 @@ def _storage(directory: Path, limit: int) -> int:
 
 
 def _report(connection, directory, manifest, completed, *, storage_max_bytes, export_full_parquet):
+    next_section = int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])
+    occurrence_count = connection.execute("SELECT count(*) FROM source_occurrences").fetchone()[0]
+    intake_counts = json.loads(connection.execute("SELECT value FROM census_state WHERE key='intake_counts'").fetchone()[0])
+    text_origins = ("normalized_source_text", "legacy_citation_fallback")
+    occurrence_origins = {origin: intake_counts.get(origin + "_occurrence_count", 0) for origin in text_origins}
+    section_dispositions = {origin: intake_counts.get(origin + "_section_count", 0) for origin in (
+        *text_origins, "excluded_without_cid", "excluded_without_text",
+    )}
+    if sum(occurrence_origins.values()) != occurrence_count or sum(section_dispositions.values()) != next_section:
+        raise intake.SpanIntakeError("durable source origin accounting differs from the committed census")
     unmatched = "unresolved_source" if completed else "pending_source_scan"
     connection.execute("CREATE OR REPLACE TEMP VIEW ledger_dispositions AS SELECT r.*, CASE "
         "WHEN r.record_kind IS DISTINCT FROM 'span' THEN 'excluded_nonspan' "
@@ -211,20 +236,22 @@ def _report(connection, directory, manifest, completed, *, storage_max_bytes, ex
         "distinct_nonempty_ledger_span_id_count":connection.execute("SELECT count(*) FROM ledger_identities WHERE source_span_id IS NOT NULL AND source_span_id<>''").fetchone()[0],
         "ledger_conflicting_id_count":connection.execute("SELECT count(*) FROM ledger_identities WHERE conflict").fetchone()[0],
         "ledger_invalid_record_count":connection.execute("SELECT count(*) FROM ledger_rows WHERE record_kind='span' AND NOT coalesce(("+VALID+"),FALSE)").fetchone()[0],
-        "source_occurrence_count":connection.execute("SELECT count(*) FROM source_occurrences").fetchone()[0],
+        "source_occurrence_count": occurrence_count,
+        "source_text_origins": occurrence_origins,
+        "source_section_disposition_counts": section_dispositions,
         "distinct_source_section_offset_count":connection.execute("SELECT count(DISTINCT source_section_offset) FROM source_occurrences").fetchone()[0],
         "distinct_regenerated_span_id_count":connection.execute("SELECT count(DISTINCT source_span_id) FROM source_occurrences").fetchone()[0],
         "ledger_disposition_counts":counts("ledger_dispositions", "disposition"),
         "source_disposition_counts":counts("source_occurrences", "source_join_disposition"),
         "byte_cohorts":counts("source_occurrences", "byte_cohort"),
         "token_cohorts":counts("source_occurrences", "token_cohort") if manifest["tokenizer"] else None,
-        "next_section":int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])}
+        "next_section": next_section}
     length_row = connection.execute("SELECT coalesce(sum(utf8_bytes),0),coalesce(max(utf8_bytes),0),"
         "coalesce(sum(unicode_characters),0),coalesce(max(unicode_characters),0),"
         "count(*) FILTER (WHERE unicode_characters>32768),count(*) FILTER (WHERE utf8_bytes>1048576) FROM source_occurrences").fetchone()
     stats["source_lengths"] = dict(zip(("total_utf8_bytes","max_utf8_bytes","total_unicode_characters",
         "max_unicode_characters","above_historical_32768_characters","above_new_1048576_utf8_bytes"),length_row))
-    stats["intake_control_counts"] = json.loads(connection.execute("SELECT value FROM census_state WHERE key='intake_counts'").fetchone()[0])
+    stats["intake_control_counts"] = intake_counts
     largest = connection.execute("SELECT source_span_id,source_sha256,source_section_offset,legal_id,"
         "utf8_bytes,unicode_characters,token_count FROM source_occurrences ORDER BY utf8_bytes DESC,source_span_id LIMIT 10").fetchall()
     stats["largest_occurrences"] = [dict(zip(("source_span_id","source_sha256","source_section_offset","legal_id",
@@ -236,7 +263,7 @@ def _report(connection, directory, manifest, completed, *, storage_max_bytes, ex
         "full_parquet_exported":export_full_parquet,
         "durable_inventory":"census.duckdb/source_occurrences; ledger indexes are TEMP and rebuilt from the pinned queue",
         "source_text_storage":"No copied source text; occurrence hashes and physical source-row references bind the pinned original artifact",
-        "extraction_text_scope":"Exact historical normalized sentence bytes; original section bytes remain in the pinned source artifact",
+        "extraction_text_scope":"Historical normalized sentences and citation fallbacks are counted separately",
         "output_bytes_before_report":_storage(directory, storage_max_bytes)}
     _durable_json(directory / "report.json", report)
     _storage(directory, storage_max_bytes)
@@ -257,6 +284,8 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
 
     ``max_batches`` deliberately stops after committed source batches. Changing
     output batch size is safe; changing source/code/tokenizer pins is refused.
+    Completion requires the physical Parquet row count, including excluded
+    rows. An empty source with the required schema completes at cursor zero.
     ``_before_commit`` is an interruption-test hook, never a CLI option.
     """
     for revision in (progress_revision, source_revision):
@@ -305,10 +334,19 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
             spill_mb = max(1,min(128,storage_max_bytes//(4*1024*1024)))
             connection.execute(f"SET max_temp_directory_size='{spill_mb}MB'")
             connection.execute("SET checkpoint_threshold='8MB'")
-            index = _initialize(connection,progress,max_row_group_bytes=max_row_group_bytes)
+            index = _initialize(connection, progress, manifest_sha256=_digest(manifest),
+                                max_row_group_bytes=max_row_group_bytes)
             _storage(directory,storage_max_bytes)
             cursor = int(connection.execute("SELECT value FROM census_state WHERE key='next_section'").fetchone()[0])
             completed = connection.execute("SELECT value FROM census_state WHERE key='done'").fetchone()[0] == "true"
+            with intake._parquet(source["path"], max_rows=2_000_000,
+                                 max_row_group_bytes=max_row_group_bytes) as parquet:
+                source_row_count = parquet.metadata.num_rows
+            intake._unchanged(source)
+            if not 0 <= cursor <= source_row_count:
+                raise intake.SpanIntakeError("census cursor is outside the pinned source row count")
+            if completed and cursor != source_row_count:
+                raise intake.SpanIntakeError("completed census cursor differs from the pinned source row count")
             batches = 0
             if not completed:
                 iterator = intake.iter_joined_section_batches(index,source["path"],expected_laws_sha256=source_sha256,
@@ -350,6 +388,8 @@ def run_source_census(*, progress_parquet: str, progress_sha256: str, progress_r
                         connection.execute("UPDATE census_state SET value=? WHERE key='intake_counts'",[_json(cumulative)])
                         if _before_commit:
                             _before_commit(batch)
+                        intake._unchanged(source)
+                        intake._unchanged(progress)
                         connection.execute("COMMIT")
                     except Exception:
                         connection.execute("ROLLBACK")

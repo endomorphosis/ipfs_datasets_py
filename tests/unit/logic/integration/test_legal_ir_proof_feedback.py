@@ -28,6 +28,7 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_feedback import
     ProofFeedbackIntegrityError,
     ProofFeedbackLabel,
     ProofFeedbackPartition,
+    ProofFeedbackPartitionError,
     ProofFeedbackPartitionPolicy,
     ProofFeedbackReplay,
     ProofFeedbackStore,
@@ -660,6 +661,58 @@ def test_store_preserves_record_published_by_another_writer(tmp_path, monkeypatc
             store.put(record)
     assert winner_bytes is not None and record_path.read_bytes() == winner_bytes
     assert list(store.records_path.iterdir()) == [record_path]
+
+
+@pytest.mark.parametrize("hidden_by", [None, "versions", "trusted_only"])
+def test_partitioned_store_refuses_conflicts_before_filters_or_writes(tmp_path, hidden_by) -> None:
+    train_policy = ProofFeedbackPartitionPolicy(holdout_fraction=0.0, salt="same-corpus")
+    holdout_policy = ProofFeedbackPartitionPolicy(holdout_fraction=1.0, salt="same-corpus")
+    first = _trusted_record(partition_policy=train_policy)
+    second = _trusted_record(
+        partition_policy=holdout_policy,
+        versions=_versions("older-compiler") if hidden_by == "versions" else _versions(),
+        deterministic_trusted=hidden_by != "trusted_only",
+    )
+    assert first.partition_key_digest == second.partition_key_digest
+    assert first.partition is ProofFeedbackPartition.TRAIN
+    assert second.partition is ProofFeedbackPartition.HOLDOUT
+    store = ProofFeedbackStore(tmp_path / "proof-feedback")
+    assert store.put_many([first, second]) == 2
+    snapshot = {path.name: path.read_bytes() for path in store.records_path.iterdir()}
+    assert store.replay().records == tuple(sorted((first, second), key=lambda row: row.record_id))
+    destination = tmp_path / "existing.jsonl"
+    destination.write_bytes(b"prior output\n")
+    filters = {"versions": _versions(), "trusted_only": True}
+    for partition in (ProofFeedbackPartition.TRAIN, ProofFeedbackPartition.HOLDOUT):
+        with pytest.raises(ProofFeedbackPartitionError, match="conflicting partitions"):
+            store.replay(partition=partition, **filters)
+        with pytest.raises(ProofFeedbackPartitionError, match="conflicting partitions"):
+            store.export_jsonl(destination, partition=partition, **filters)
+        assert destination.read_bytes() == b"prior output\n"
+    assert snapshot == {path.name: path.read_bytes() for path in store.records_path.iterdir()}
+
+
+def test_store_replays_explicit_policy_without_relabeling_archived_rows(tmp_path) -> None:
+    train_policy = ProofFeedbackPartitionPolicy(holdout_fraction=0.0, salt="same-corpus")
+    holdout_policy = ProofFeedbackPartitionPolicy(holdout_fraction=1.0, salt="same-corpus")
+    first = _trusted_record(partition_policy=train_policy)
+    second = _trusted_record(partition_policy=holdout_policy)
+    assert first.record_id != second.record_id
+    store = ProofFeedbackStore(tmp_path / "proof-feedback")
+    assert store.put_many([first, second]) == 2
+    unfiltered = store.replay()
+
+    for record in (first, second):
+        view = store.replay(partition=record.partition, partition_policy=record.partition_policy)
+        assert view.records == (record,)
+        path = tmp_path / f"{record.partition.value}.jsonl"
+        assert store.export_jsonl(
+            path, partition=record.partition, partition_policy=record.partition_policy,
+        ) == view
+        assert load_proof_feedback_jsonl(path) == (record,)
+        other_policy = holdout_policy if record is first else train_policy
+        assert store.replay(partition=record.partition, partition_policy=other_policy).records == ()
+    assert store.replay() == unfiltered
 
 
 def test_verified_artifact_types_round_trip_without_witness_values() -> None:

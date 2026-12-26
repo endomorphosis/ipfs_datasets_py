@@ -2157,10 +2157,17 @@ class LegalProofCache:
                 index_path is not None and index_path.parent.resolve() != cache_root
             ):
                 raise LegalProofCacheError("proof index export destination changed")
-            # Reload treats every JSON file here as a proof, even a new
-            # filename that does not yet correspond to a content ID.
-            if cache_root is not None and target.match("*.json") and directory == (cache_root / "records").resolve():
-                raise LegalProofCacheError("cannot export a proof index into the record directory")
+            # _record_inventory inspects each immediate *.json entry, even
+            # when writing a nested snapshot would create it as a directory.
+            if cache_root is not None:
+                records = cache_root / "records"
+                resolved = records.resolve()
+                if destination in (records, resolved):
+                    raise LegalProofCacheError("cannot replace the proof record directory")
+                if destination.is_relative_to(resolved):
+                    first = destination.relative_to(resolved).parts[0]
+                    if Path(first).match("*.json"):
+                        raise LegalProofCacheError("cannot export a proof index into the record directory")
 
         def write_export(snapshot: Mapping[str, Any]) -> tuple[int, ...] | None:
             generations = {} if cache_root is None else self._index_record_generations(cache_root, snapshot)

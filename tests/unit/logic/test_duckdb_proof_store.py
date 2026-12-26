@@ -941,23 +941,34 @@ def test_exact_verification_cache_interop_bridge() -> None:
     assert hit.entry_digest == ventry.entry_digest
 
 
+@pytest.mark.parametrize("cache_type", [DuckDBProofStore, ExactVerificationCache])
 @pytest.mark.parametrize("warm", [False, True])
-def test_invalidate_retires_only_the_selected_producer_before_publication(warm):
-    store = DuckDBProofStore()
-    key = _unified_key()
+def test_invalidate_retires_only_the_selected_producer_before_publication(warm, cache_type):
+    store = cache_type()
+    unified_key = _unified_key()
+    key = unified_key.to_verification_cache_key() if cache_type is ExactVerificationCache else unified_key
     other = _unified_key(assumptions=("independent",))
+    if cache_type is ExactVerificationCache:
+        other = other.to_verification_cache_key()
     store.put_result(other, _theorem(result_id="independent"), now=100.0)
     if warm:
-        store.put(UnifiedProofEntry(
-            key=key, outcome=ProofOutcomeKind.UNKNOWN, trust_level=ProofTrustLevel.NONE,
+        candidate = UnifiedProofEntry(
+            key=unified_key, outcome=ProofOutcomeKind.UNKNOWN, trust_level=ProofTrustLevel.NONE,
             status=ResultStatus.CANDIDATE, result_authority=ResultAuthority.CANDIDATE,
             evidence_authority=EvidenceAuthority.NONE, result_payload={"candidate": True},
             polarity=CachePolarity.NEGATIVE, created_at=100.0,
-        ), now=100.0)
+        )
+        store.put(
+            candidate.to_verification_cache_entry() if cache_type is ExactVerificationCache else candidate,
+            now=100.0,
+        )
+
+    invalidated = []
 
     def pending():
         # The candidate can be upgraded, but an invalidation retires the upgrade.
-        store.invalidate(key.to_verification_cache_key() if warm else key)
+        target = key.to_verification_cache_key() if warm and cache_type is DuckDBProofStore else key
+        invalidated.append(store.invalidate(target))
         assert store.get(key, now=101.0) is None
         store.put_result(key, _theorem(result_id="replacement"), now=101.0)
         return _theorem(result_id="retired")
@@ -966,8 +977,77 @@ def test_invalidate_retires_only_the_selected_producer_before_publication(warm):
         key, pending, require_result_authority=ResultAuthority.THEOREM, now=101.0,
     )
     assert reply.entry is None and reply.reason is CacheLookupReason.MISS
+    assert invalidated == [True]
     assert store.get(key, now=102.0).result_id == "replacement"
     assert store.get(other, now=102.0).result_id == "independent"
+
+
+def test_exact_invalidation_wakes_waiters_and_preserves_replacement_flight(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    store, key = _clear_flight_fixture(ExactVerificationCache)
+    other = _unified_key(assumptions=("independent",)).to_verification_cache_key()
+    old_entered, old_release, waiter_entered = Event(), Event(), Event()
+    replacement_entered, replacement_release = Event(), Event()
+
+    def old_producer():
+        old_entered.set()
+        assert old_release.wait(timeout=5)
+        return _theorem(result_id="retired")
+
+    def replacement_producer():
+        replacement_entered.set()
+        assert replacement_release.wait(timeout=5)
+        return _theorem(result_id="replacement")
+
+    def unexpected_producer():
+        pytest.fail("caller should join the active flight")
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        leader = pool.submit(store.get_or_compute, key, old_producer, now=100.0)
+        try:
+            assert old_entered.wait(timeout=5)
+            with store._lock:
+                old_event = store._flights[key.digest].event
+            original_wait = old_event.wait
+
+            def observe_wait():
+                waiter_entered.set()
+                assert original_wait(timeout=5)
+
+            monkeypatch.setattr(old_event, "wait", observe_wait)
+            waiter = pool.submit(store.get_or_compute, key, unexpected_producer, now=100.0)
+            assert waiter_entered.wait(timeout=5)
+
+            def unrelated_producer():
+                assert store.invalidate(key)
+                assert old_event.is_set()
+                return _theorem(result_id="independent")
+
+            assert store.get_or_compute(other, unrelated_producer, now=101.0).usable
+            cancelled = waiter.result(timeout=5)
+            replacement = pool.submit(store.get_or_compute, key, replacement_producer, now=102.0)
+            assert replacement_entered.wait(timeout=5)
+            with store._lock:
+                replacement_flight = store._flights[key.digest]
+            old_release.set()
+            retired = leader.result(timeout=5)
+            with store._lock:
+                assert store._flights[key.digest] is replacement_flight
+                assert not replacement_flight.event.is_set()
+        finally:
+            old_release.set()
+            replacement_release.set()
+        current = replacement.result(timeout=5)
+
+    assert cancelled.single_flight_shared and cancelled.reason is CacheLookupReason.MISS
+    assert cancelled.entry is None and not cancelled.usable
+    assert retired.entry is None and retired.reason is CacheLookupReason.MISS and not retired.usable
+    assert current.usable and current.entry.result_id == "replacement"
+    assert store.get(key, now=103.0).result_id == "replacement"
+    assert store.get(other, now=103.0).result_id == "independent"
+    assert store.stats()["writes"] == 2
 
 
 def test_invalidate_and_clear() -> None:
