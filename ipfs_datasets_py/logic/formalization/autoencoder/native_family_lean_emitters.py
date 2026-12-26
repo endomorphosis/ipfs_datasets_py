@@ -555,6 +555,8 @@ def emit_projection(row):
         return relevance_paraconsistent_document(payload)
     if family=='dependent_type' and isinstance(payload,dict):
         return dependent_type_document(payload)
+    if family=='first_order' and isinstance(payload,dict):
+        return first_order_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -2514,3 +2516,188 @@ def sorted_relational_document(renderer_ast, *, predicate_sorts):
             'Ambient Nat trace time is independent of authored TimeFrame; no civil-time or modal axioms are supplied.',
         ],
     }
+
+
+_FOL_SINGLE_SORT_PROFILE = 'fol_single_sort'
+
+
+def _fol_identifier(value, field):
+    require(type(value) is str and value.strip() and len(value.encode()) <= 1024, field + '_required')
+    body = value.strip()
+    require(all(ch.isalnum() or ch == '_' for ch in body), field + '_shape_required')
+    return body
+
+
+def _fol_signature(spec):
+    from ...syntax_core.signatures import BOOL_SORT_NAME, atomic_sort, many_sorted_fol_signature
+    require(type(spec) is dict, 'fol_signature_required')
+    require(set(spec) <= {'sorts', 'constants', 'functions', 'predicates'}, 'fol_signature_keys_required')
+    raw_sorts = spec.get('sorts', [])
+    require(type(raw_sorts) is list and len(raw_sorts) <= 1, 'fol_single_sort_required')
+    names = [_fol_identifier(entry, 'fol_sort') for entry in raw_sorts]
+    require(BOOL_SORT_NAME not in names, 'fol_bool_sort_reserved')
+    by_name = {name: atomic_sort(name) for name in names}
+
+    def one_sort(value, field):
+        name = _fol_identifier(value, field)
+        require(name in by_name, field + '_undeclared_sort')
+        return by_name[name]
+
+    def domain(value, field):
+        require(type(value) is list and len(value) <= 16, field + '_arity')
+        return [one_sort(entry, field) for entry in value]
+
+    raw_constants = spec.get('constants', [])
+    require(type(raw_constants) is list, 'fol_constants_required')
+    constants = []
+    for entry in raw_constants:
+        require(type(entry) is dict, 'fol_constant_required')
+        constants.append((_fol_identifier(entry.get('name'), 'fol_constant'),
+                          one_sort(entry.get('sort'), 'fol_constant_sort')))
+    raw_functions = spec.get('functions', [])
+    require(type(raw_functions) is list, 'fol_functions_required')
+    functions = []
+    for entry in raw_functions:
+        require(type(entry) is dict, 'fol_function_required')
+        functions.append((_fol_identifier(entry.get('name'), 'fol_function'),
+                          domain(entry.get('domain', []), 'fol_function_domain'),
+                          one_sort(entry.get('range'), 'fol_function_range')))
+    raw_predicates = spec.get('predicates', [])
+    require(type(raw_predicates) is list, 'fol_predicates_required')
+    predicates = []
+    for entry in raw_predicates:
+        require(type(entry) is dict, 'fol_predicate_required')
+        predicates.append((_fol_identifier(entry.get('name'), 'fol_predicate'),
+                           domain(entry.get('domain', []), 'fol_predicate_domain')))
+    require(len(constants) + len(functions) + len(predicates) <= 64, 'fol_signature_symbol_bound')
+    return many_sorted_fol_signature('sig:fol:single-sort:1', sorts=[by_name[name] for name in names],
+        constants=constants, functions=functions, predicates=predicates,
+        family='first_order', profile=_FOL_SINGLE_SORT_PROFILE)
+
+
+class _FOLSingleSortRenderer:
+    def __init__(self, sort):
+        self.sort = sort
+        self.nodes = 0
+        self.counter = 0
+        self.signatures = {}
+        self.operators = []
+
+    def step(self, depth):
+        self.nodes += 1
+        require(self.nodes <= 4096 and depth <= 64, 'bounded_fol_AST_required')
+
+    def check_sort(self, node):
+        require(self.sort is not None and node.sort is not None and node.sort.name == self.sort,
+                'fol_single_carrier_sort_required')
+
+    def signature(self, name, arity):
+        require(name not in self.signatures or self.signatures[name] == arity, 'inconsistent_fol_symbol_arity')
+        self.signatures[name] = arity
+
+    def term(self, node, environment, depth=0):
+        self.step(depth)
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        if kind == 'variable':
+            self.check_sort(node)
+            require(node.symbol in environment, 'free_fol_variable_requires_explicit_binding')
+            return environment[node.symbol]
+        if kind == 'constant':
+            self.check_sort(node)
+            return '(i.constant ' + string(node.symbol) + ')'
+        if kind == 'application':
+            self.check_sort(node)
+            self.signature('function:' + node.symbol, len(node.arguments))
+            terms = [self.term(child, environment, depth + 1) for child in node.arguments]
+            return '(i.function ' + string(node.symbol) + ' [' + ', '.join(terms) + '])'
+        raise UnsupportedNativeLean('unsupported_fol_term:' + str(kind))
+
+    def formula(self, node, environment=None, depth=0):
+        self.step(depth)
+        environment = {} if environment is None else environment
+        kind = node.kind.value if hasattr(node.kind, 'value') else node.kind
+        self.operators.append(kind)
+        if kind == 'predicate':
+            self.signature('predicate:' + node.symbol, len(node.arguments))
+            args = [self.term(child, environment, depth + 1) for child in node.arguments]
+            return '(fun t => i.atom ' + string(node.symbol) + ' [' + ', '.join(args) + '] t)'
+        if kind == 'equality':
+            require(len(node.arguments) == 2, 'fol_equality_arity')
+            left = self.term(node.arguments[0], environment, depth + 1)
+            right = self.term(node.arguments[1], environment, depth + 1)
+            return '(fun t => ' + left + ' = ' + right + ')'
+        if kind == 'true':
+            return '(fun t => True)'
+        if kind == 'false':
+            return '(fun t => False)'
+        if kind == 'not':
+            require(len(node.arguments) == 1, 'fol_negation_arity')
+            return '(fun t => ¬ (' + self.formula(node.arguments[0], environment, depth + 1) + ' t))'
+        if kind in ('and', 'or', 'implies', 'iff'):
+            symbol = {'and': '∧', 'or': '∨', 'implies': '→', 'iff': '↔'}[kind]
+            require(len(node.arguments) >= 2 and (symbol in ('∧', '∨') or len(node.arguments) == 2),
+                    'unsupported_fol_connective_arity')
+            values = [self.formula(child, environment, depth + 1) + ' t' for child in node.arguments]
+            return '(fun t => ' + (' ' + symbol + ' ').join('(' + value + ')' for value in values) + ')'
+        if kind in ('forall', 'exists'):
+            require(len(node.arguments) == 1, 'fol_quantifier_body_arity')
+            require(node.binders, 'fol_quantifier_binder_required')
+            quant = '∀' if kind == 'forall' else '∃'
+            names = []
+            for binder in node.binders:
+                require(self.sort is not None and binder.sort is not None and binder.sort.name == self.sort,
+                        'fol_quantified_sort_requires_carrier')
+                fresh = 'v' + str(self.counter)
+                self.counter += 1
+                environment = {**environment, binder.name: fresh}
+                names.append(fresh)
+            wrapped = self.formula(node.arguments[0], environment, depth + 1) + ' t'
+            for fresh in reversed(names):
+                wrapped = quant + ' ' + fresh + ' : Entity, ' + wrapped
+            return '(fun t => ' + wrapped + ')'
+        raise UnsupportedNativeLean('unsupported_fol_formula:' + str(kind))
+
+
+def first_order_document(payload):
+    """Lower single-sort canonical FOL to a recorded declaration.
+
+    The caller supplies the closed signature; undeclared symbols, sorts
+    and arities are refused by the canonical parser, never inferred.
+    Parse/print/parse must be alpha-equivalent and re-render identically.
+    The single declared sort maps to the Entity carrier; multisorted
+    input, let-bindings and extension nodes are refused. Quantifiers,
+    equality and connectives are recorded shapes; no inference is
+    performed here.
+    """
+    from ...parsers import fol as textbox
+    from ...syntax_core.algebra import alpha_equivalent
+    from ...syntax_core.contracts import ParseLimits
+    from ...syntax_core.signatures import BOOL_SORT_NAME
+    require(type(payload) is dict, 'fol_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_fol_formula_required')
+    require(payload.get('profile_id', _FOL_SINGLE_SORT_PROFILE) == _FOL_SINGLE_SORT_PROFILE,
+            'fol_named_profile_required')
+    signature = _fol_signature(payload.get('signature', {}))
+    syntax = textbox.CanonicalFOLSyntax(signature)
+    limits = ParseLimits(max_input_bytes=16384, max_tokens=2048, max_depth=64,
+        max_diagnostics=8, max_ambiguities=8, max_time_ms=1000, max_memory_bytes=8388608)
+    first = syntax.parse_text(formula, document_id='doc:fol:first', expression_id='expr:fol:first', limits=limits)
+    require(first.ok and first.root is not None and not first.errors, 'strict_fol_parse_failed')
+    printed = syntax.print(first.root)
+    second = syntax.parse_text(printed, document_id='doc:fol:second', expression_id='expr:fol:second', limits=limits)
+    require(second.ok and second.root is not None and not second.errors, 'fol_reparse_failed')
+    require(syntax.print(second.root) == printed, 'fol_print_not_stable')
+    require(alpha_equivalent(first.root, second.root), 'fol_reparse_not_alpha_equivalent')
+    sorts = [item.name for item in signature.sorts if item.name != BOOL_SORT_NAME]
+    renderer = _FOLSingleSortRenderer(sorts[0] if sorts else None)
+    body = renderer.formula(first.root)
+    replay = _FOLSingleSortRenderer(sorts[0] if sorts else None)
+    require(replay.formula(second.root) == body, 'fol_reparse_changed_tree')
+    line = ('def formula_0 {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := ' + body)
+    return line, {'validator': 'fol_parse_print_parse_single_sort_identity_replay',
+        'operators': renderer.operators,
+        'assumptions': ['The caller-supplied closed signature declares every sort and symbol; undeclared input is refused, never inferred.',
+            'The single declared sort maps to the Entity carrier; multisorted input, let-bindings and extension nodes are refused.',
+            'Quantifiers, equality and connectives record source shapes; no inference is performed here.']}
