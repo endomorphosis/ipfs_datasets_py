@@ -2248,6 +2248,7 @@ def test_legal_shadow_keeps_its_own_source_when_obligation_names_repeat(legal_pr
     "bound-v2-coherent-coverage/v14",
     "bound-v2-coherent-coverage/v15",
     "bound-v2-coherent-coverage/v16",
+    "bound-v2-coherent-coverage/v17",
 ])
 def test_retired_aggregate_cannot_be_relabelled_as_a_standalone_summary(legal_projection_rows, version):
     from dataclasses import replace

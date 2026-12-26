@@ -89,13 +89,18 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v13"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v14"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
-LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
+_PRE_V13_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
     "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
     "lean-kernel-verification/v7", "lean-kernel-verification/v8", "lean-kernel-verification/v9",
     "lean-kernel-verification/v10", "lean-kernel-verification/v11", "lean-kernel-verification/v12",
+)
+# Replay v13 with its original Name lexer, policy checks and namespace
+# resolution. Only older profiles use the legacy receipt rules.
+LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
+    *_PRE_V13_VERIFICATION_PROFILES, "lean-kernel-verification/v13",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -464,26 +469,31 @@ class LeanKernelReceipt:
             raise LeanKernelError("submitted_source must be exact Lean text")
         submitted = _source_text(self.submitted_source) if self.submitted_source else ""
         object.__setattr__(self, "submitted_source", submitted)
+        archived_profile = None
+        legacy_profile = False
         if self.accepted:
             profile = self.toolchain.metadata.get("verification_profile")
             allowed_profiles = (LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES if _archived_profile
                                 else (LEAN_KERNEL_VERIFICATION_PROFILE,))
             if type(profile) is not str or profile not in allowed_profiles:
                 raise LeanKernelError("accepted receipts require the current explicit verification profile")
-            if self.translation is not None and not _archived_profile:
+            if _archived_profile:
+                archived_profile = profile
+                legacy_profile = profile in _PRE_V13_VERIFICATION_PROFILES
+            if self.translation is not None and not legacy_profile:
                 _check_generated_source_digest(self.translation, self.theorem_digest)
-            if not _archived_profile and self.authority_disposition is LeanAuthorityDisposition.DOWNGRADE:
+            if not legacy_profile and self.authority_disposition is LeanAuthorityDisposition.DOWNGRADE:
                 raise LeanKernelError("accepted receipts cannot carry a downgrade disposition")
-            if self.diagnostics and not _archived_profile:
+            if self.diagnostics and not legacy_profile:
                 raise LeanKernelError("accepted receipts cannot carry failure diagnostics")
         if submitted:
-            # Only storage replay of a retired profile can use its lexical rules.
-            archival = self.accepted and _archived_profile
             if content_digest(submitted) != self.source_binding.source_digest:
                 raise LeanKernelError("submitted source text differs from its exact source binding")
-            if _source_imports(submitted, archival=archival) != imports:
+            if _source_imports(submitted, archival=legacy_profile) != imports:
                 raise LeanKernelError("receipt imports differ from the complete submitted source header")
-            if _selected_proof(submitted, self.theorem_name, archival=archival) != self.generated_proof:
+            if _selected_proof(
+                submitted, self.theorem_name, archived_profile=archived_profile,
+            ) != self.generated_proof:
                 raise LeanKernelError("generated proof differs from the selected source declaration")
             instrumented = instrument_lean_source_for_axioms(submitted, self.theorem_name,
                 expected_proposition=proposition)
@@ -507,7 +517,7 @@ class LeanKernelReceipt:
         if self.expected_proposition_checked and (not proposition or not self.compiled_source_digest):
             raise LeanKernelError("type checking requires an explicit expected proposition and compiled source identity")
         if self.accepted:
-            if submitted and _source_findings(submitted, archival=_archived_profile):
+            if submitted and _source_findings(submitted, archival=legacy_profile):
                 raise LeanKernelError("accepted receipts cannot bypass the supported source verification profile")
             if (not submitted or self.source_binding.source_format != "lean4"
                     or self.source_tree.primary_path != "Main.lean"
@@ -536,14 +546,14 @@ class LeanKernelReceipt:
                     or self.toolchain.kernel_id != "lean"
                     or self.toolchain.metadata.get("axiom_policy_digest") != policy_digest):
                 raise LeanKernelError("accepted receipts require the exact native toolchain and approved-axiom profile")
-            if (not _archived_profile and
+            if (not legacy_profile and
                     _unambiguous_lean_version(self.native_identity.version_stdout) != self.native_identity.actual_version):
                 raise LeanKernelError("accepted receipts require one unambiguous Lean version observation")
             # FrozenMap stores JSON arrays as tuples. Never interpret object
             # keys, string characters or a missing field as a current policy.
             for field, expected in (("approved_axioms", approved), ("approved_imports", approved_imports)):
                 observed = self.toolchain.metadata.get(field)
-                if _archived_profile:
+                if legacy_profile:
                     observed = tuple(self.toolchain.metadata.get(field, ()))
                 if type(observed) is not tuple or observed != expected:
                     raise LeanKernelError(f"accepted receipts require the exact {field} policy array")
@@ -1083,7 +1093,10 @@ def _expected_proposition(value: object) -> str:
     return text
 
 
-def _declared_theorems(source: str, *, archival: bool = False) -> tuple[tuple[str, int], ...]:
+def _declared_theorems(
+    source: str, *, archived_profile: str | None = None,
+) -> tuple[tuple[str, int], ...]:
+    archival = archived_profile in _PRE_V13_VERIFICATION_PROFILES
     masked = _mask_lean_comments_and_strings(source, mark_tokens=not archival)
     namespace, scopes, declarations, offset = "", [], [], 0
     for line in masked.splitlines(keepends=True):
@@ -1091,6 +1104,11 @@ def _declared_theorems(source: str, *, archival: bool = False) -> tuple[tuple[st
         opening = re.fullmatch(r"namespace\s+([A-Za-z_][A-Za-z0-9_'.]*)", stripped)
         if opening:
             name = opening.group(1)
+            # Lean opens literal components here. In a reference, however,
+            # _root_.Law.wanted selects the global Law.wanted. Stripping
+            # the prefix could credit an unrelated definition with a proof.
+            if archived_profile is None and name.partition(".")[0] == "_root_":
+                raise LeanKernelError("unsupported _root_ prefix in Lean namespace header")
             scopes.append((namespace, name))
             namespace = name.removeprefix("_root_.") if name.startswith("_root_.") else ".".join(filter(None, (namespace, name)))
         elif section := re.fullmatch(r"(?:public\s+|private\s+)?section(?:\s+([A-Za-z_][A-Za-z0-9_']*))?", stripped):
@@ -1191,11 +1209,11 @@ def extract_lean_theorem_name(source: str) -> str:
 def extract_generated_proof(source: str, declaration: str | None = None) -> str:
     """Bind the selected declaration's source suffix, retaining its context."""
     selected = declaration if declaration is not None else extract_lean_theorem_name(source)
-    return _selected_proof(source, selected, archival=False)
+    return _selected_proof(source, selected, archived_profile=None)
 
 
-def _selected_proof(source: str, selected: str, *, archival: bool) -> str:
-    declarations = _declared_theorems(source, archival=archival)
+def _selected_proof(source: str, selected: str, *, archived_profile: str | None) -> str:
+    declarations = _declared_theorems(source, archived_profile=archived_profile)
     matches = [offset for name, offset in declarations if name == selected]
     if len(matches) != 1:
         raise LeanKernelError("expected declaration must identify one source theorem")

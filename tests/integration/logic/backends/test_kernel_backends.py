@@ -2011,7 +2011,8 @@ def test_lean_v3_version_output_charge_preserves_complete_source_input_capacity(
 # Before the bound Lean result diagnostics controls: b5d92dc7dfa471142feb1a8c5636bcaaf7e796c65fda05ad170d12c0d10cc4a0
 # Before atomic and unambiguous proof-fixture imports: d3dc13ce0fffcad7b3377632a993ec4875436f8f34406d1115a8dab641d94a35
 # Before translation input identity controls: 4bd6d1a445e8a1827bba4974677ad0851480910f1ddbd582240af7ef4b2aa52e
-_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "11736812a59346f266b2884f399c1f79217f0f626ceb4d89a51a45d23876b4e9"
+# Before the v13 archive and v17 coverage retirement checks: 11736812a59346f266b2884f399c1f79217f0f626ceb4d89a51a45d23876b4e9
+_NATIVE_PROOF_CACHE_FIXTURE_SHA256 = "fb276506f77aa93e5944228f7cc46fca7d83ccc7d3d7c48c334aab8da7fe7aa9"
 
 
 def _load_native_proof_cache_fixture_owner():
@@ -2901,7 +2902,8 @@ def test_lean_fresh_backend_receipt_explicitly_binds_current_verification_profil
                                     "lean-kernel-verification/v5", "lean-kernel-verification/v6",
                                     "lean-kernel-verification/v7", "lean-kernel-verification/v8",
                                     "lean-kernel-verification/v9", "lean-kernel-verification/v10",
-                                    "lean-kernel-verification/v11", "lean-kernel-verification/v12"])
+                                    "lean-kernel-verification/v11", "lean-kernel-verification/v12",
+                                    "lean-kernel-verification/v13"])
 def test_lean_old_or_wrong_verification_profile_cannot_be_reissued_as_current(profile):
     outcome, _, _ = _bound_lean_outcome()
     value = copy.deepcopy(outcome.receipt.to_dict())
@@ -5737,3 +5739,118 @@ def test_lean_failed_diagnostics_cannot_move_between_requested_goals(field, othe
     with pytest.raises(LeanKernelError, match="outcome .*receipt .*request"):
         _rebind_lean_outcome(outcome, request, source)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("opening", "closing", "target"), [
+    ("namespace _root_.Law", "end _root_.Law", "Law.wanted"),
+    ("namespace Outer\nnamespace _root_.Law", "end _root_.Law\nend Outer", "Law.wanted"),
+    ("namespace /- note -/ _root_.Law.Inner", "end _root_.Law.Inner", "Law.Inner.wanted"),
+])
+def test_lean_namespace_header_cannot_substitute_a_definition(opening, closing, target):
+    from ipfs_datasets_py.logic.backends.kernel import lean
+
+    source = (f"def {target} : True := True.intro\n{opening}\n"
+              f"theorem wanted : False → False := fun h => h\n{closing}\n")
+    with pytest.raises(LeanKernelError, match="namespace"):
+        lean.extract_lean_theorem_name(source)
+    with pytest.raises(LeanKernelError, match="namespace"):
+        lean.extract_generated_proof(source, target)
+    with pytest.raises(LeanKernelError, match="namespace"):
+        _bound_lean_outcome(source=source, name=target)
+
+
+def test_lean_root_namespace_text_outside_an_opening_is_inert():
+    source = (
+        '-- namespace _root_.Decoy\n'
+        'def tag := "namespace _root_.Other"\n'
+        'namespace _rooted.Law\n'
+        'theorem wanted : True := _root_.True.intro\n'
+        'end _rooted.Law\n'
+    )
+    outcome, calls, _ = _bound_lean_outcome(source=source, name="_rooted.Law.wanted")
+    assert calls and outcome.receipt.accepted
+    assert LeanKernelReceipt.from_dict(outcome.receipt.to_dict()) == outcome.receipt
+
+
+def test_lean_reserved_namespace_replay_is_archival_only():
+    from ipfs_datasets_py.logic.backends.kernel import lean
+    from ipfs_datasets_py.logic.backends.kernel.wasm import KernelSourceTreeBinding
+
+    # Reconstruct the old selection with fictional observations. The recorded
+    # proof suffix belongs to the inner theorem, the clean report to the def.
+    source = ("def Law.wanted : True := True.intro\n"
+              "namespace _root_.Law\n"
+              "theorem wanted : False → False := fun h => h\n"
+              "end _root_.Law\n")
+    proof = source[source.index("theorem wanted"):].strip()
+    name = "Law.wanted"
+    outcome, _, _ = _bound_lean_outcome(source="theorem Law.wanted : True := True.intro\n", name=name)
+    wire = outcome.receipt.to_dict()
+    request = _request(family="lean4", encoding="lean4", source=source,
+                       expected_declaration=name, expected_proposition="True")
+    compiled = instrument_lean_source_for_axioms(source, name, expected_proposition="True")
+    guard = lean.lean_expected_obligation_declaration(source, name, "True")
+    wire.update(
+        request_digest=request.digest, submitted_source=source,
+        source_binding=lean.LeanSourceBinding.bind(request, source).to_dict(),
+        source_tree=KernelSourceTreeBinding.from_files({"Main.lean": source}, primary_path="Main.lean").to_dict(),
+        theorem_digest=lean.content_digest(source), generated_proof=proof,
+        generated_proof_digest=lean.content_digest(proof), compiled_source_digest=lean.content_digest(compiled),
+        expected_obligation_declaration=guard,
+    )
+    wire["axiom_report"].update(
+        declaration=guard, report_text=f"'{guard}' does not depend on any axioms",
+        source_line=compiled[:compiled.rfind("#print axioms")].count("\n") + 1,
+    )
+    wire["receipt_id"] = "lean-kernel-receipt:" + stable_digest(
+        {k: v for k, v in wire.items() if k != "receipt_id"}
+    )
+    with pytest.raises(LeanKernelError, match="namespace"):
+        LeanKernelReceipt.from_dict(wire)
+    wire["toolchain"]["metadata"]["verification_profile"] = "lean-kernel-verification/v13"
+    wire["receipt_id"] = "lean-kernel-receipt:" + stable_digest(
+        {k: v for k, v in wire.items() if k != "receipt_id"}
+    )
+    retained = copy.deepcopy(wire)
+    assert LeanKernelReceipt.from_dict(wire, _archived_profile=True).to_dict() == retained
+    with pytest.raises(LeanKernelError, match="current explicit verification profile"):
+        LeanKernelReceipt.from_dict(wire)
+    assert wire == retained
+
+    # Archiving v13 retains its own wire checks. The exception is limited
+    # to the historical interpretation of namespace commands.
+    retained["diagnostics"] = ["compiler error"]
+    retained["receipt_id"] = "lean-kernel-receipt:" + stable_digest(
+        {k: v for k, v in retained.items() if k != "receipt_id"}
+    )
+    with pytest.raises(LeanKernelError, match="failure diagnostics"):
+        LeanKernelReceipt.from_dict(retained, _archived_profile=True)
+
+
+@pytest.mark.skipif(
+    os.environ.get("IPFS_DATASETS_RUN_NATIVE_LEAN") != "1",
+    reason="explicit native Lean resource authorization required",
+)
+def test_lean_native_root_prefixed_namespace_must_not_change_theorem_identity(tmp_path):
+    backend, bounds = _native_registry_kernel(tmp_path)
+    target = "Law.wanted"
+    theorem = "theorem wanted : False → False := fun h => h\n"
+    normal = "namespace Law\n" + theorem + "end Law\n"
+    valid = backend.run(_request(
+        family="lean4", encoding="lean4", source=normal, bounds=bounds,
+        expected_declaration=target, expected_proposition="False → False",
+    ))
+    assert valid.result.status is ResultStatus.PROVED and valid.receipt.accepted
+    assert valid.receipt.axiom_report.axioms == ()
+    commands = tmp_path / "commands.jsonl"
+    before = commands.read_bytes()
+    assert [json.loads(line)["command"][-1] for line in before.splitlines()] == ["--version", "Main.lean"]
+
+    source = ("def Law.wanted : True := True.intro\n"
+              "namespace _root_.Law\n" + theorem + "end _root_.Law\n")
+    with pytest.raises(LeanKernelError, match="namespace"):
+        backend.run(_request(
+            family="lean4", encoding="lean4", source=source, bounds=bounds,
+            expected_declaration=target, expected_proposition="True",
+        ))
+    assert commands.read_bytes() == before
