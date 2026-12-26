@@ -3368,7 +3368,8 @@ def _reviewed_checkpoint_report(retrieval, report, checkpoint, checkpoint_sha):
             or _complete_norm_payload_wire({k: report[k] for k in expected}) != _complete_norm_payload_wire(expected)
             or type(report.get("elapsed_seconds")) is not float or report["elapsed_seconds"] < 0
             or type(report.get("losses")) is not list or len(report["losses"]) != steps
-            or not all(type(loss) is float for loss in report["losses"])):
+            or not all(type(loss) is float and math.isfinite(loss) and loss >= 0
+                       for loss in report["losses"])):
         raise ValueError("reviewed report and checkpoint metadata differ")
     cuda_profile = "reviewed-v4-resident-cuda-fp32/v1"
     if version == "v4" and config.get("fit_execution_profile") == cuda_profile:

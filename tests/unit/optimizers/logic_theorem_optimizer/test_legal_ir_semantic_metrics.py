@@ -4853,3 +4853,23 @@ def test_temporal_agreement_ignores_dates_and_durations_in_graph_surfaces(surfac
     assert result.complete
     assert result.scores[GRAPH_ISOMORPHISM] < 1.0
     assert result.scores[TEMPORAL_WINDOW_AGREEMENT] == 1.0
+
+
+@pytest.mark.parametrize("loss", [-1.0, -(2.0 ** -149), -0.0, 0.0])
+def test_checkpoint_separation_rejects_negative_contrastive_loss_before_projection(
+        saved_reviewed_training_pair, monkeypatch, loss):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_joint_retrieval as joint
+
+    pair = deepcopy(saved_reviewed_training_pair)
+    assert len(pair["report"]["losses"]) == 1
+    pair["report"]["losses"][0] = loss
+    # The helper repins the offered report. We can check the objective's
+    # range without reconstructing the earlier optimizer trajectory.
+    if loss < 0:
+        monkeypatch.setattr(joint, "_model", lambda *a, **kw: pytest.fail("invalid loss reached projection"))
+        with pytest.raises(ValueError, match="metadata"):
+            _score_reviewed_pair(pair)
+    else:
+        result = _score_reviewed_pair(pair)
+        assert result["optimizer_steps_in_checkpoint"] == 1
+        assert result["training_executed"] is False

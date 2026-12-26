@@ -1053,6 +1053,15 @@ had a negative. That leaves one hit in two. A direction without such
 anchors has no measured rate. This is a training diagnostic. Evaluate
 generalization separately on a held-out group.
 
+For a saved model, `evaluate_reviewed_checkpoint_separation` first
+checks the report and checkpoint against independent digests. Each
+optimizer step must have a finite, nonnegative floating-point loss.
+The masked objective includes every positive in the denominator, so
+adding a permitted negative cannot make the loss negative. Either
+sign of zero is valid. A zero-step baseline has an empty loss list.
+The evaluator recomputes rankings from the saved parameters. It cannot
+establish the optimizer trajectory from these values.
+
 In `evaluate_complete_norm_retrieval_rankings`, source identity must agree
 for each shared query. Match all supplied input, vector, split, sample and
 exposure identities across methods. A source-only abstention still counts

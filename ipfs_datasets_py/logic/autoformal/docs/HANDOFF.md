@@ -1,5 +1,16 @@
 # Current handoff
 
+### Check the saved contrastive loss before comparing projections
+
+For LIR-17 and LIR-19, use [checkpoint separation](ARCHITECTURE.md#compare-methods-on-the-same-evidence)
+to compare the raw, seeded and saved projections on the permitted training
+pairs. A new digest can accurately identify a report with an impossible
+loss. The reader now rejects negative values before it builds the model.
+An unchanged three-step V4 report passed the metadata check. Changing any
+one of its losses to −1 failed. All 684 local evaluator tests passed,
+including four new cases covering negative and signed zero values.
+These checks leave held-out performance and statutory review open.
+
 ### Check the source before signing a review and the premises before reusing a proof
 
 For LIR-06, run the [typed response recorder](guides/corpus_source_review_responses.md)
