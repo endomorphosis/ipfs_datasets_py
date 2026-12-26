@@ -67,6 +67,8 @@ from ipfs_datasets_py.logic.integration.reasoning.legal_ir_proof_router import (
     LegalIRProofRouteResult,
     ProofTrustLevel,
     _require_matching_goal,
+    _require_matching_premises,
+    _selected_proof_premises,
 )
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import (
     GlobalResourceScheduler,
@@ -90,7 +92,7 @@ LEGAL_IR_HISTORICAL_HAMMER_EXECUTION_RESULT_SCHEMA_VERSION = (
 
 # This fixed profile versions the authority-validation contract, independently
 # of preserved transport schemas and historical receipt/source identities.
-LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v9"
+LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE = "strict-proof-boolean-authority-v10"
 
 
 CANONICAL_HISTORICAL_CYCLE_FILE_COUNT = 115
@@ -1386,10 +1388,17 @@ class CurrentLegalIRHammerExecutor:
                    if key in selected.execution_metadata},
             },
         )
+        # Bind the returned proof to the offered premises even when a
+        # custom router returns a result from an earlier replay.
+        expected_premises = _selected_proof_premises(inputs.premises)
         route_result = inputs.router.route(
             selected.to_legal_ir_obligation(), goal, inputs.premises, sample_or_document=inputs.document,
         )
         self._check_selection(selected, inputs)
+        try:
+            _require_matching_premises(route_result.hammer_result, expected_premises)
+        except ValueError as exc:
+            raise _HistoricalHammerRouteBindingError(str(exc)) from exc
         return ReplayExecutorResult.from_route_result(
             route_result,
             candidate=selected,

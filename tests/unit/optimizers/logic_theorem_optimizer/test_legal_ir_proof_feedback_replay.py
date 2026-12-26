@@ -1966,3 +1966,143 @@ def test_cache_resealing_cannot_move_a_result_to_other_assumptions(tmp_path):
     report = replay.run([cycles])
     assert report.outcomes[0].failure_class is ReplayFailureClass.STALE_RECEIPT
     assert not report.feedback_replay.records
+
+
+@pytest.mark.parametrize("case", [
+    "typed", "mapping", "text", "none", "unoffered", "same-name", "different-metadata",
+    "foreign-translation", "unselected-translation", "foreign-reconstruction",
+])
+def test_current_replay_validates_returned_premise_selection(tmp_path, case):
+    """The current router can select a subset, never an assumption from another run."""
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPremise
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    (candidate,) = inventory.obligations
+    chosen = HammerPremise("filing", "valid_filing(a)", metadata={"smt_lib": "(valid_filing a)"})
+    unused = HammerPremise("applicant", "eligible(a)")
+    offered = [chosen, unused]
+    if case == "mapping":
+        offered[0] = {"name": chosen.name, "formula": chosen.statement, "metadata": dict(chosen.metadata)}
+    if case == "text":
+        offered[0] = chosen.statement
+        chosen = HammerPremise("premise_1", chosen.statement)
+    if case == "none":
+        offered = []
+    other = HammerPremise("elsewhere", "different(a)")
+    calls = []
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        calls.append(submitted)
+        result = _fixture_verified_route(candidate)
+        hammer = result.hammer_result
+        if case == "none":
+            return result
+        selected = chosen
+        if case == "unoffered":
+            selected = other
+        if case == "same-name":
+            selected = replace(chosen, statement="invalid_filing(a)")
+        if case == "different-metadata":
+            selected = replace(chosen, metadata={"smt_lib": "(invalid_filing a)"})
+        hammer.premise_selection = PremiseSelection([selected], {}, len(submitted), 1)
+        translated = {"foreign-translation": other, "unselected-translation": unused}.get(case, selected)
+        hammer.translations["smt-lib"].selected_premises = [translated]
+        hammer.reconstruction.used_premises = [other.name if case == "foreign-reconstruction" else selected.name]
+        return result
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=offered, trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    valid = case in {"typed", "mapping", "text", "none"}
+    for repeated in (False, True):
+        report = replay.run([cycles])
+        (outcome,) = report.outcomes
+        assert outcome.cache_hit is (valid and repeated)
+        assert outcome.trusted_feedback_emitted is valid
+        assert bool(report.feedback_replay.records) is valid
+        assert replay.cache.path_for(outcome.execution_key).exists() is valid
+        if not valid:
+            assert outcome.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+            assert outcome.feedback_record is None
+            assert not list(replay.feedback_store)
+    assert len(calls) == (1 if valid else 2)
+
+
+def test_current_replay_refuses_previous_selected_premise_after_fresh_dispatch(tmp_path):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.logic.integration.reasoning.hammer import HammerPremise
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.legal_ir_proof_feedback_replay import (
+        CurrentLegalIRHammerExecutor,
+    )
+
+    cycles, inventory = _inventory(tmp_path)
+    (candidate,) = inventory.obligations
+    offered = [HammerPremise("filing", "valid_filing(a)")]
+    original = _fixture_verified_route(candidate)
+    original.hammer_result.premise_selection = PremiseSelection(list(offered), {}, 1, 1)
+    original.hammer_result.reconstruction.used_premises = ["filing"]
+    calls = []
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        calls.append(submitted[0].statement)
+        return original
+
+    executor = CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=offered, trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    (first,) = replay.run([cycles]).outcomes
+    assert first.trusted_feedback_emitted and not first.cache_hit
+    path = replay.cache.path_for(first.execution_key)
+    saved = path.read_bytes()
+    offered[0] = replace(offered[0], statement="invalid_filing(a)")
+    for _ in range(2):
+        report = replay.run([cycles])
+        (changed,) = report.outcomes
+        assert changed.execution_key != first.execution_key
+        assert changed.failure_class is ReplayFailureClass.RECEIPT_MISMATCH
+        assert not changed.cache_hit and not changed.trusted_feedback_emitted
+        assert not report.feedback_replay.records
+        assert not replay.cache.path_for(changed.execution_key).exists()
+    assert calls == ["valid_filing(a)", "invalid_filing(a)", "invalid_filing(a)"]
+    assert path.read_bytes() == saved
+    assert len(list(replay.feedback_store)) == 1
+
+
+def test_current_replay_retains_but_cannot_use_v9_premise_cache(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_ir_proof_feedback_replay as owner
+
+    cycles, inventory = _inventory(tmp_path)
+    (candidate,) = inventory.obligations
+    calls = []
+
+    def route(obligation, goal, submitted, *, sample_or_document):
+        calls.append(submitted)
+        return _fixture_verified_route(candidate)
+
+    executor = owner.CurrentLegalIRHammerExecutor(
+        SimpleNamespace(route=route), premises=["filing_ok"], trust_root_id="production-root-v3",
+    )
+    replay = HistoricalHammerProofFeedbackReplay(executor, state_dir=tmp_path / "state", policy=_policy())
+    # V9 cached the submitted population but could not establish membership
+    # of returned selections, translations and reconstruction premises.
+    with monkeypatch.context() as legacy:
+        legacy.setattr(owner, "LEGAL_IR_HISTORICAL_HAMMER_AUTHORITY_PROFILE", "strict-proof-boolean-authority-v9")
+        (old,) = replay.run([cycles]).outcomes
+        path = replay.cache.path_for(old.execution_key)
+        saved = path.read_bytes()
+    (current,) = replay.run([cycles]).outcomes
+    assert current.execution_key != old.execution_key and not current.cache_hit
+    assert old.trusted_feedback_emitted and current.trusted_feedback_emitted
+    assert replay.run([cycles]).outcomes[0].cache_hit
+    assert len(calls) == 2
+    assert path.read_bytes() == saved

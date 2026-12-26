@@ -23,8 +23,14 @@ The recorder accepts exact request and subject pairs from legacy paired source
 review and official source review V2. Official records keep their original
 schema, profile and identities in the typed record's references.
 
-Authoring checks the supplied identities and declarations. Complete source
-replay and reviewer authentication are part of the assessment below.
+The recorder requires the request and subject to name the same source review
+profile and scope. It recomputes the source binding and scope from the request.
+For an official request, it also reconstructs the review unit from the source
+occurrence, context, retained label, unanswered questions and input bindings.
+This catches a complete set of questions copied from another span of the same
+document, even if the file hashes were recomputed. A paired request refers to
+an external queue unit. Assessment still needs the original queue to establish
+that unit's identity. Neither path authenticates a reviewer during authoring.
 
 The response input has exactly these fields:
 
