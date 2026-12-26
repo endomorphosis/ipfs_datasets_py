@@ -665,8 +665,8 @@ def test_reviewed_complete_target_is_preserved_and_admission_replayed_at_dispatc
     assert receipt["proof_authority"] is receipt["lean_corpus_authority"] is receipt["corpus_admitted"] is False
     received = []
     result = reviewed_consume(binding, rows, options, lambda batch: received.append(deepcopy(batch)))
-    assert result is None and received == [rows] and len(replays) == 2
-    assert replays[1]["source_inputs"][0]["raw_bytes"] == b"fictional exact UTF8 source\x00"
+    assert result is None and received == [rows] and len(replays) == 3
+    assert replays[1:] == [options["admission_inputs"]] * 2
     assert (rows, options) == originals
 
 
@@ -730,8 +730,8 @@ def test_reviewed_updated_clock_can_replay_the_same_stable_admission(monkeypatch
     options["admission_inputs"]["at_time_utc"] = "2026-11-08T08:01:00Z"
     calls = []
     reviewed_consume(binding, rows, options, calls.append)
-    assert calls == [rows] and len(replays) == 2
-    assert replays[-1]["at_time_utc"] == "2026-11-08T08:01:00Z"
+    assert calls == [rows] and len(replays) == 3
+    assert [replay["at_time_utc"] for replay in replays[1:]] == ["2026-11-08T08:01:00Z"] * 2
 
 
 @pytest.mark.parametrize("damage", ["raw_source", "request_raw"])
@@ -901,6 +901,49 @@ def reviewed_public_heldout_case():
         exposure["target_exposure"] = owner.REVIEWED_HELDOUT_EXPOSURE
     options["expected_exposure_sha256"] = digest(options["exposure_records"])
     return helper, admission, current, rows, options
+
+
+@pytest.mark.parametrize("operation", ["training", "heldout_evaluation"])
+@pytest.mark.parametrize("outcome", ["revoked", "success", "callback_error"])
+def test_reviewed_v2_callback_exit_replays_signed_admission(operation, outcome):
+    fixture = reviewed_public_consumer_case if operation == "training" else reviewed_public_heldout_case
+    helper, admission, case, rows, options = fixture()
+    revoked_at = "2026-10-15T12:04:00Z"
+    case["registry"]["keys"][0]["revoked_at_utc"] = revoked_at
+    case["registry"]["revocation_generation"] += 1
+    helper.reviewed_resign_v2(case)
+    replay = reviewed_public_admission_inputs(helper, admission, case)
+    options.update(admission_inputs=replay,
+                   expected_admission_inputs_sha256=owner.reviewed_admission_inputs_sha256(replay))
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **options)
+    original_receipt = binding.receipt()
+    assert original_receipt["status"] == "ready"
+    calls, marker = [], object()
+    original_error = PermissionError("fictional callback refusal")
+
+    def callback(received):
+        calls.append(deepcopy(received))
+        if outcome == "revoked":
+            replay["at_time_utc"] = revoked_at
+        if outcome == "callback_error":
+            raise original_error
+        return marker
+
+    if outcome == "revoked":
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="batch is blocked") as refusal:
+            reviewed_consume(binding, rows, options, callback)
+        receipt = refusal.value.receipt
+        assert receipt["status"] == "blocked"
+        assert receipt["ready_row_count"] == receipt["training_mask"] == receipt["evaluation_gold_mask"] == 0
+        assert any(item["reason"] == "semantic_admission_not_eligible" for item in receipt["blockers"])
+    elif outcome == "callback_error":
+        with pytest.raises(PermissionError) as refusal:
+            reviewed_consume(binding, rows, options, callback)
+        assert refusal.value is original_error
+    else:
+        assert reviewed_consume(binding, rows, options, callback) is marker
+    assert calls == [rows]
+    assert binding.receipt() == original_receipt
 
 
 def test_reviewed_explicit_heldout_complete_component_retains_actual_dependency_closure():
@@ -1425,9 +1468,12 @@ def test_reviewed_heldout_replays_explicit_unicode_split_fingerprints():
     with pytest.raises(owner.SourceSpanConsumerBindingError, match="reviewed source fingerprint differs"):
         owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **offered_options(changed))
 
-    for metadata in ({"campaign_split_profile": "unknown/test-fixture"},
+    # Keep valid guard parameters so serialization reaches the consumer's profile check.
+    missing_profile = dict(manifest.metadata)
+    del missing_profile["campaign_split_profile"]
+    for metadata in ({**manifest.metadata, "campaign_split_profile": "unknown/test-fixture"},
                      {**manifest.metadata, "unicode_data_version": "0.0.0"},
-                     {"unicode_data_version": manifest.metadata["unicode_data_version"]}):
+                     missing_profile):
         candidate = replace(manifest, metadata=metadata)
         with pytest.raises(owner.SourceSpanConsumerBindingError, match="invalid reviewed split fingerprint profile"):
             owner.prepare_reviewed_source_span_consumer_binding_v2(rows, **offered_options(candidate))
@@ -1617,6 +1663,224 @@ def test_current_signed_v3_source_and_meaning_reach_existing_consumer(current_mi
             consumer=lambda batch: observed.append(batch) or "fixture-output",
         ) == "fixture-output"
         assert observed == [rows]
+
+
+@pytest.fixture(scope="module")
+def nested_governing_correction(tmp_path_factory):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from tests.unit.logic.autoformal.test_corpus_source_bindings import (
+        _lir02_complete_case, _lir02_corrected_governing_case,
+    )
+
+    original = _lir02_complete_case(tmp_path_factory.mktemp("governing-change"), sources, mixed=True, nested=True)
+    corrected = _lir02_corrected_governing_case(original)
+    return original, corrected
+
+
+def _component_inputs(fixture):
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as sources
+    from ipfs_datasets_py.logic.autoformal import legal_norm_interpretation_review_v1 as norm
+
+    report = sources.prepare_bound_norm_component_v2(**fixture["arguments"])
+    return {"report": report, "expected_report_sha256": norm.norm_review_sha256(report),
+            "preparation_inputs": fixture["arguments"]}
+
+
+def test_governing_ir_invalidates_the_signed_component_without_invalidating_signatures(nested_governing_correction):
+    from ipfs_datasets_py.logic.autoformal import legal_graph_dependencies as dependencies
+
+    original, corrected = (item["case"] for item in nested_governing_correction)
+    _, admission, _, _, options = reviewed_public_mixed_consumer_case(current=original)
+    inputs = options["admission_inputs"]
+    declaration = original["declaration"]
+    parent = declaration["units"][1]
+    root, ir = declaration["component_id"], parent["ir_artifact_id"]
+    revised = corrected["observed_artifacts"][ir]
+    assert revised == hashlib.sha256(corrected["relational_inputs"][parent["unit_id"]]["request_raw"]).hexdigest()
+    prior = admission.assess_reviewed_norm_admission_v3(**inputs)
+    assert prior["semantic_use_eligible"] is True
+    for value, code in ((revised, "artifact_changed"), (None, "artifact_missing")):
+        observations = {**inputs["observed_artifact_sha256s"], ir: value}
+        args = dict(expected_manifest_sha256=inputs["preparation_inputs"]["expected_manifest_sha256"],
+                    observed_artifact_sha256s=observations, observed_pins=inputs["observed_pins"])
+        manifest = inputs["preparation_inputs"]["dependency_manifest"]
+        change = dependencies.invalidate_dependencies(manifest, **args)
+        assert dependencies.validate_invalidation(change, manifest, **args) == change
+        assert change["seed_artifact_ids"] == [ir]
+        assert change["seed_reasons"] == {ir: [{"code": code}]}
+        # The review manifest links each artifact directly to the declaration.
+        # It is the entire reviewed component that loses eligibility.
+        assert set(change["stale_artifact_ids"]) == {ir, root}
+        assert change["propagation_witnesses"] == [{"dependency_id": ir, "dependent_id": root}]
+        blocked = admission.assess_reviewed_norm_admission_v3(
+            **{**inputs, "observed_artifact_sha256s": observations})
+        authority = blocked["review_authority"]
+        assert authority["dependency_invalidation_sha256"] == change["invalidation_sha256"]
+        assert authority["reviews"] == prior["review_authority"]["reviews"]
+        assert authority["evidence_assessment_status"] == "authenticated"
+        assert blocked["blockers"] == ["required_dependency_closure_not_current"]
+        assert blocked["semantic_use_eligible"] is False and blocked["permitted_uses"] == []
+        assert blocked["training_mask"] == blocked["evaluation_gold_mask"] == 0
+
+
+def _nested_consumer_batch(original, operation):
+    _, _, _, rows, options = reviewed_public_mixed_consumer_case(current=original, operation=operation)
+    dependent, parent, duty, permission = original["declaration"]["units"]
+    assert dependent["parent_unit_ids"] == [parent["unit_id"]]
+    if operation == "training":
+        # Neither definition is in the batch. Both the indirect and direct uses are.
+        selected = {duty["unit_id"], permission["unit_id"]}
+        rows = [row for row in rows if row["unit_id"] in selected]
+        assert len(rows) == len(selected) == 2 and {row["unit_id"] for row in rows} == selected
+        manifest = manifest_for(rows, "train")
+        exposure = [item for item in options["exposure_records"] if item["id"] in {row["id"] for row in rows}]
+        options.update(expected_rows_sha256=digest(rows), split_manifest=manifest,
+                       expected_split_manifest_sha256=digest(manifest), exposure_records=exposure,
+                       expected_exposure_sha256=digest(exposure))
+    else:
+        expected = {unit["unit_id"] for unit in original["declaration"]["units"]}
+        assert len(rows) == len(expected) == 4 and {row["unit_id"] for row in rows} == expected
+    return rows, options
+
+
+def test_corrected_governing_ir_requires_fresh_binding_for_both_unchanged_norms(nested_governing_correction):
+    seed, successor = nested_governing_correction
+    rows, initial = _nested_consumer_batch(seed["case"], "training")
+    old = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, bound_component_inputs=_component_inputs(seed), **initial)
+    prior = old.receipt()
+    assert prior["status"] == "ready"
+
+    same_rows, updated = _nested_consumer_batch(successor["case"], "training")
+    assert rows == same_rows
+    handoff = _component_inputs(successor)
+    fresh = owner.prepare_reviewed_source_span_consumer_binding_v3(
+        rows, bound_component_inputs=handoff, **updated)
+    current = fresh.receipt()
+    assert current["status"] == "ready" and current["ready_row_count"] == 2
+    assert prior["input_sha256s"] == current["input_sha256s"]  # rows, split and declared exposure
+    assert prior["bound_component_identity"] != current["bound_component_identity"]
+    assert prior["admission_identity_sha256"] != current["admission_identity_sha256"]
+    assert current["training_mask"] == current["evaluation_gold_mask"] == 0
+    assert not current["training_executed"] and not current["corpus_admitted"]
+
+    calls = []
+    inputs = reviewed_validation_inputs(updated)
+    with pytest.raises(owner.SourceSpanConsumerBindingError) as refused:
+        owner.consume_reviewed_source_span_binding_v3(
+            old, rows, **inputs, bound_component_inputs=handoff, consumer=calls.append)
+    assert calls == []
+    assert {"reason": "reviewed_admission_identity_changed"} in refused.value.receipt["blockers"]
+    owner.consume_reviewed_source_span_binding_v3(
+        fresh, rows, **inputs, bound_component_inputs=handoff, consumer=calls.append)
+    assert calls == [rows] and old.receipt() == prior
+
+    # A consumer that sees just these two rows cannot infer the meaning of
+    # their governing definitions. Join each review to its own Lean inputs.
+    before = _checked_training_expansions(seed, prior, rows)
+    after = _checked_training_expansions(successor, current, calls[0])
+    for row in rows:
+        unit_id = row["unit_id"]
+        assert before[unit_id] != after[unit_id]
+
+
+def _checked_training_expansions(fixture, receipt, rows):
+    from ipfs_datasets_py.utils.cid_utils import canonical_dag_json_bytes
+    from tests.unit.logic.autoformal.test_legal_corpus_definition_use_native_v2 import (
+        _prepare_source_bound_realization,
+    )
+
+    operands, options = _prepare_source_bound_realization(fixture, nested=True)
+    project, _, graph, admission = operands[:4]
+    manifest = project.to_dict()
+    assert receipt["admission_assessment_sha256"] == options["expected_admission_sha256"]
+    assert receipt["permitted_uses"] == admission["permitted_uses"]
+    assert {"training", "formalization", "proof_obligation"} <= set(receipt["permitted_uses"])
+    for field in ("bound_component_identity", "bound_component_inputs_sha256"):
+        assert receipt[field] == graph["admission_record"][field] == manifest[field]
+
+    units = {unit["unit_id"]: unit for unit in manifest["units"]}
+    applications = {item["unit_id"]: item for item in manifest["definition_applications"]}
+    expanded = {}
+    for row in rows:
+        uid = row["unit_id"]
+        unit = units[uid]
+        assert unit["source_text_sha256"] == source_digest(row["source_text"])
+        ir = row["canonical_ir"]
+        assert unit["complete_ir_sha256"] == hashlib.sha256(canonical_dag_json_bytes(ir)).hexdigest()
+        application = applications[uid]
+        assert json.loads(application["original_typed_expression"]) == ir["typed_expression"]
+        assert application["original_argument_roles"] == ir["argument_roles"]
+        expanded[uid] = application["expanded_typed_expression_sha256"]
+
+    assert manifest["proof_status"] == "not_executed"
+    assert manifest["training_mask"] == receipt["training_mask"] == 0
+    assert receipt["proof_authority"] is receipt["training_executed"] is False
+    assert not any(manifest["authority"].values())
+    return expanded
+
+
+@pytest.mark.parametrize("operation", ["training", "heldout_evaluation"])
+def test_reviewed_nested_source_rechecks_governing_dependency(nested_governing_correction, operation):
+    from tests.unit.optimizers.logic_theorem_optimizer import test_legal_ir_evaluation_artifacts as evaluation
+
+    seed, successor = nested_governing_correction
+    original, corrected = seed["case"], successor["case"]
+    rows, options = _nested_consumer_batch(original, operation)
+    parent = original["declaration"]["units"][1]
+    handoff = _component_inputs(seed)
+    binding = owner.prepare_reviewed_source_span_consumer_binding_v3(rows, bound_component_inputs=handoff, **options)
+    saved = binding.receipt()
+    assert saved["status"] == "ready" and saved["ready_row_count"] == len(rows)
+    assert saved["training_mask"] == saved["evaluation_gold_mask"] == 0
+    # Only mutate a private copy of the live observations. Retain both signed histories.
+    observed = options["admission_inputs"]["observed_artifact_sha256s"].copy()
+    options["admission_inputs"] = dict(options["admission_inputs"], observed_artifact_sha256s=observed)
+    inputs = reviewed_validation_inputs(options)
+    key = parent["ir_artifact_id"]
+    original_pin, new_pin = observed[key], corrected["observed_artifacts"][key]
+    assert new_pin != original_pin
+    seen = []
+
+    def dispatch(during):
+        def callback(batch):
+            seen.append([item["id"] for item in batch])
+            if during:
+                observed[key] = new_pin
+            if operation == "training":
+                assert batch == rows
+                return "fixture only"
+            assert all(set(item) == {"id", "source_text", "context"} for item in batch)
+            return evaluation._producer_exact_outputs(rows)
+
+        if operation == "training":
+            return owner.consume_reviewed_source_span_binding_v3(
+                binding, rows, **inputs, bound_component_inputs=handoff, consumer=callback)
+        kwargs = evaluation._producer_bridge_options((binding, rows, options, None))
+        kwargs.update(allow_heldout_evaluation=True, bound_component_inputs=handoff)
+        return evaluation._producer_evaluate(kwargs, callback)
+
+    assert dispatch(False) is not None
+    assert seen == [[row["id"] for row in rows]]
+    error = (owner.SourceSpanConsumerBindingError if operation == "training"
+             else evaluation._producer_owner.InvalidEvaluationArtifactError)
+    observed[key] = new_pin
+    with pytest.raises(error, match="batch is blocked|ready reviewed binding"):
+        dispatch(False)
+    assert len(seen) == 1
+    observed[key] = original_pin
+    with pytest.raises(error, match="batch is blocked|no longer ready"):
+        dispatch(True)
+    assert seen == [seen[0], seen[0]]
+    blocked = owner.validate_reviewed_source_span_consumer_binding_v3(
+        binding, rows, **inputs, bound_component_inputs=handoff)
+    assert blocked["status"] == "blocked" and blocked["ready_row_count"] == 0
+    assert blocked["blocked_row_count"] == len(rows)
+    assert [(row["id"], row["status"]) for row in blocked["rows"]] == [(row["id"], "blocked") for row in rows]
+    assert {"reason": "semantic_admission_not_eligible",
+            "details": ["required_dependency_closure_not_current"]} in blocked["blockers"]
+    assert blocked["training_mask"] == blocked["evaluation_gold_mask"] == 0
+    assert binding.receipt() == saved and original["observed_artifacts"][key] == original_pin
 
 
 def test_current_signed_v3_source_handoff_is_required_and_replayed_on_exit(current_mixed_source_handoff):
@@ -1824,3 +2088,76 @@ def test_threshold_only_split_replays_consumed_source_fingerprint(version, prote
         assert binding.receipt()["status"] == "ready"
         dispatch(binding, rows, options, calls.append)
         assert calls == [rows]
+
+
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("exit_offset", [0, 1, 2])
+def test_reviewed_consumer_exit_cannot_precede_callback_entry(version, exit_offset):
+    from datetime import datetime, timedelta
+
+    if version == "v2":
+        _, _, _, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        consume = owner.consume_reviewed_source_span_binding_v2
+    else:
+        _, _, _, rows, options = reviewed_public_mixed_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        consume = owner.consume_reviewed_source_span_binding_v3
+    binding = prepare(rows, **options)
+    assert binding.receipt()["status"] == "ready"
+    current = reviewed_validation_inputs(options)
+    replay = current["admission_inputs"] = dict(current["admission_inputs"])
+    prepared = datetime.fromisoformat(replay["at_time_utc"].replace("Z", "+00:00"))
+
+    def instant(seconds):
+        return (prepared + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    replay["at_time_utc"] = instant(1)
+    callbacks = []
+
+    def observe(detached):
+        callbacks.append(detached)
+        replay["at_time_utc"] = instant(exit_offset)
+        return "observed"
+
+    if exit_offset == 0:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="review evaluation time rollback"):
+            consume(binding, rows, **current, consumer=observe)
+    else:
+        assert consume(binding, rows, **current, consumer=observe) == "observed"
+    assert callbacks == [rows]
+    assert binding.receipt()["training_mask"] == binding.receipt()["evaluation_gold_mask"] == 0
+
+
+@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("as_tuple", [True, False])
+def test_reviewed_consumer_exit_requires_ordinary_json_even_with_identical_digest(version, as_tuple):
+    if version == "v2":
+        _, _, _, rows, options = reviewed_public_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v2
+        consume = owner.consume_reviewed_source_span_binding_v2
+    else:
+        _, _, _, rows, options = reviewed_public_mixed_consumer_case()
+        prepare = owner.prepare_reviewed_source_span_consumer_binding_v3
+        consume = owner.consume_reviewed_source_span_binding_v3
+    binding = prepare(rows, **options)
+    assert binding.receipt()["status"] == "ready"
+    calls = []
+
+    def replace_roles(detached):
+        ir = detached[0]["canonical_ir"]
+        roles = ir["argument_roles"]
+        assert type(roles) is list and roles
+        ir["argument_roles"] = tuple(roles) if as_tuple else list(roles)
+        assert digest(detached) == digest(rows)
+        calls.append(True)
+        return "observed"
+
+    inputs = reviewed_validation_inputs(options)
+    if as_tuple:
+        with pytest.raises(owner.SourceSpanConsumerBindingError, match="ordinary built-in JSON"):
+            consume(binding, rows, **inputs, consumer=replace_roles)
+    else:
+        assert consume(binding, rows, **inputs, consumer=replace_roles) == "observed"
+    assert calls == [True]
+    assert type(rows[0]["canonical_ir"]["argument_roles"]) is list
