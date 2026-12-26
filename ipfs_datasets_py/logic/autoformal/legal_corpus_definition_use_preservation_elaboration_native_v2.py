@@ -399,6 +399,357 @@ def _type_capture_payload(types):
     return raw, compact
 
 
+def _read_nested_fol_type_capture(stdout_raw, stderr_raw, *, theorem, alias,
+                                  expected_stdout_sha256, expected_stderr_sha256):
+    """Read exactly the three records of a direct nested probe, without authenticating execution."""
+    _pin(expected_stdout_sha256, "nested standard output")
+    _pin(expected_stderr_sha256, "nested standard error")
+    _need(type(stdout_raw) is bytes and 0 < len(stdout_raw) <= MAX_RECORD_BYTES
+          and type(stderr_raw) is bytes and stderr_raw == b""
+          and _sha(stdout_raw) == expected_stdout_sha256 and _sha(stderr_raw) == expected_stderr_sha256,
+          "exact bounded nested output and empty error stream required")
+    lines = stdout_raw.split(b"\n")
+    _need(len(lines) == 4 and not lines[-1] and b"\r" not in stdout_raw,
+          "three complete direct Lean output lines required")
+    for line, name in zip(lines[:2], (theorem, alias), strict=True):
+        _need(line == ("'" + name + "' does not depend on any axioms").encode("utf-8"),
+              "ordered empty axiom reports required for the original theorem and alias")
+    prefix = b"CORPUS_TYPE_CHECK:"
+    _need(lines[2].startswith(prefix), "exact nested type report required")
+    capture = _parse(lines[2][len(prefix):])
+    _, observations = _type_capture_payload({theorem: capture})
+    _need(capture["alias_name"] == alias, "nested probe alias differs")
+    return capture, observations[theorem]
+
+
+def read_source_bound_nested_fol_kernel_replay_v2(
+        project, report_stdout, report_stderr, *, expected_request_sha256,
+        expected_preparation_sha256, expected_report_sha256, expected_error_sha256,
+        **request_inputs):
+    """Read a request-specific raw heartbeat interval from a retained Lean report.
+
+    Matching text cannot authenticate execution, prove aggregate memory usage,
+    or issue a theorem receipt. The original type and dependency evidence must
+    occur byte for byte before the one additional kernel readback line.
+    """
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+
+    _pin(expected_request_sha256, "planned nested request")
+    _pin(expected_preparation_sha256, "nested body replay preparation")
+    _pin(expected_report_sha256, "nested body replay standard output")
+    _pin(expected_error_sha256, "nested body replay standard error")
+    prior = request_inputs.get("stdout_raw")
+    _need(type(prior) is bytes and type(report_stdout) is bytes and type(report_stderr) is bytes
+          and 0 < len(prior) < len(report_stdout) <= MAX_RECORD_BYTES and report_stderr == b""
+          and _sha(report_stdout) == expected_report_sha256 and _sha(report_stderr) == expected_error_sha256
+          and report_stdout.startswith(prior),
+          "exact nested probe output followed by a single replay observation required")
+    match = re.fullmatch(
+        rb"NESTED_KERNEL_REPLAY:([0-9a-f]{64}):(0|[1-9][0-9]{0,18}):(0|[1-9][0-9]{0,18})\n",
+        report_stdout[len(prior):])
+    _need(match is not None and match[1].decode("ascii") == expected_request_sha256,
+          "single request-bound nested kernel replay line required")
+    start, end = int(match[2]), int(match[3])
+    _need(start < end < 2**63, "positive bounded raw heartbeat interval required")
+    probe = preparer.prepare_source_bound_nested_fol_kernel_replay_v2(
+        project, expected_request_sha256=expected_request_sha256, **request_inputs)
+    _need(preparer.preparation_sha256(probe) == expected_preparation_sha256,
+          "independent nested kernel replay preparation pin differs")
+    manifest = probe.to_dict()
+    bounds = manifest["bounds"]
+    _need(end - start <= bounds["max_steps"] and len(report_stdout) <= bounds["max_output_bytes"],
+          "nested kernel replay observation exceeds requested limits")
+    _need(_sha(Path(__file__).read_bytes()) == _SELF_PIN, "nested kernel replay reader changed")
+    return {
+        "schema": "legal-corpus-source-bound-nested-fol-kernel-replay-observation/v1",
+        "profile": manifest["profile"], "fixture_only": manifest["fixture_only"],
+        "request_sha256": expected_request_sha256, "preparation_sha256": expected_preparation_sha256,
+        "theorem": manifest["original_theorem"], "replay_source_sha256": manifest["replay_source_sha256"],
+        "stdout_sha256": expected_report_sha256, "stderr_sha256": expected_error_sha256,
+        "step_scope": "Lean.Kernel.Environment.addDeclCore and theorem readback",
+        "step_unit": "raw allocation heartbeats", "start": start, "end": end, "steps": end - start,
+        "peak_memory_bytes": None, "execution_profile_qualified": False,
+        "native_execution_authenticated": False, "proof_usable": False,
+        "training_mask": 0, "evaluation_gold_mask": 0, "authority": dict(AUTHORITY),
+    }
+
+
+def _nested_replay_attempt(request, *, request_digest, returned_bytes, elapsed_ns,
+                           peak_memory_bytes, steps, evidence):
+    """Size the typed envelopes, including both copies of the final output count.
+
+    This is accounting, not a theorem verifier. Even a complete invocation
+    has an UNKNOWN verdict in the unqualified measurement profile.
+    """
+    from . import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from ..ir_core import protocols
+    from ..ir_core.claims import stable_digest
+
+    _need(type(request) is protocols.BackendRequest and request.digest == request_digest
+          and request.requested_backend_id == planner.BACKEND_ID
+          and request.query_kind is protocols.QueryKind.THEOREM_PROOF,
+          "exact selected nested request required")
+    target = request.to_dict()["payload"]
+    _need(target["schema"] == "legal-corpus-source-bound-nested-fol-kernel-request/v1"
+          and target["fixture_only"] is True and target["dispatch_qualified"] is False
+          and target["execution_profile_qualified"] is False and target["premises_remain_quantified"] is True,
+          "only a planned fictional nested request can be measured")
+    _need(all(type(n) is int and n > 0 for n in (elapsed_ns, peak_memory_bytes, steps, returned_bytes)),
+          "complete positive nested invocation measurements required")
+    elapsed_ms = (elapsed_ns + 999_999) // 1_000_000
+    bounds = request.bounds
+    _need(elapsed_ms <= bounds.timeout_ms and steps <= bounds.max_steps
+          and peak_memory_bytes <= bounds.max_memory_bytes, "nested invocation exceeded the selected bounds")
+    payload = {
+        "schema": "legal-corpus-nested-kernel-measurement/v1", "request_sha256": request_digest,
+        "kernel_proposition_json": target["kernel_proposition_json"],
+        "kernel_projection_sha256": target["kernel_projection_sha256"],
+        "kernel_context_sha256": target["kernel_context_sha256"],
+        "source_refs": target["source_refs"], "premises_remain_quantified": True,
+        "invocation_elapsed_ns": elapsed_ns, "returned_files_and_log_bytes": returned_bytes,
+        "peak_memory_bytes": peak_memory_bytes, "steps": steps, "evidence": evidence,
+        "fixture_only": True, "execution_profile_qualified": False, "proof_receipt_issued": False,
+        "training_mask": 0, "evaluation_gold_mask": 0, "authority": dict(AUTHORITY),
+    }
+    output_digest = stable_digest({"output": payload})
+    authority = protocols.ResultAuthority(
+        kind=protocols.AuthorityKind.THEOREM_PROOF, issuer=planner.BACKEND_ID,
+        method=payload["schema"], scope_digest=request_digest,
+        evidence_digests=(output_digest,), configuration_digest=_SELF_PIN)
+    # Digests have fixed width. Only the decimal length of output_bytes
+    # can grow, so convergence takes at most one pass per possible digit.
+    size = returned_bytes
+    for _ in range(len(str(bounds.max_output_bytes)) + 1):
+        _need(size <= bounds.max_output_bytes, "nested invocation and result exceed output bound")
+        usage = protocols.ResourceUsage(elapsed_ms=elapsed_ms, steps=steps,
+                                        peak_memory_bytes=peak_memory_bytes, output_bytes=size)
+        attempt = protocols.BackendAttempt(
+            attempt_id="nested-measurement:" + output_digest, request_digest=request_digest,
+            backend_id=planner.BACKEND_ID, backend_version=target["retained_capture_provenance"]["toolchain"],
+            status=protocols.AttemptStatus.SUCCEEDED, bounds=bounds, usage=usage, output_digest=output_digest)
+        result = protocols.ProofResult.for_attempt(
+            request, attempt, result_id="nested-observation:" + attempt.digest,
+            authority=authority, status=protocols.ResultStatus.UNKNOWN, payload=payload)
+        charged = returned_bytes + len(_wire({"attempt": attempt.to_dict(), "result": result.to_dict()}))
+        if charged == size:
+            return attempt, result
+        size = charged
+    raise ValueError("nested output accounting did not converge")
+
+
+def _nested_scope_peak(start, active, stop, *, pid, birth, parent_pid, memory_limit):
+    """Check three observations from the same held cgroup. No RSS substitution."""
+    peak = 0
+    for sample, members in ((start, [parent_pid]), (active, sorted((parent_pid, pid))), (stop, [parent_pid])):
+        _need(sample["simulation"] is False and sample["process_ids"] == members
+              and sample["process_count"] == len(members)
+              and sample["expected_process"]["pid"] == parent_pid
+              and sample["expected_process"]["birth"] == start["expected_process"]["birth"]
+              and sample["directory_identity"] == start["directory_identity"]
+              and sample["memory_events"] == start["memory_events"]
+              and sample["memory_max_bytes"] == memory_limit,
+              "nested measurement requires the same held scope and selected processes")
+        current = sample["memory_peak_bytes"]
+        _need(type(current) is int and 0 < current <= memory_limit and current >= peak,
+              "nested aggregate memory peak missing, regressed or exceeded the bound")
+        peak = current
+    _need(active["child_birth"] == birth, "nested child identity changed")
+    return peak
+
+
+def _check_nested_leases(parent, child, scope_path):
+    """Verify the existing reservations without reopening admission in the capped scope."""
+    from ...optimizers.logic_theorem_optimizer.resource_scheduler import ResourceLane, ResourceLease
+
+    pid = os.getpid()
+    _need(type(parent) is ResourceLease and parent.owner_pid == pid
+          and parent.lane == ResourceLane.HAMMER_LEAN.value
+          and not parent.released and not parent.cancelled, "live original parent lease required")
+    _need(type(child) is ResourceLease and child.owner_pid == pid and child._scheduler is parent._scheduler
+          and child.parent_lease_id == parent.lease_id and child.lane == ResourceLane.VALIDATION.value
+          and child.cpu_slots == 1 and child.memory_mb == 1536 and child.child_process_slots == 1
+          and not child.released and not child.cancelled, "live nested validation lease required")
+    row = parent._scheduler.inspect_lease(
+        parent.lease_id, expected_request_id=scope_path.name, expected_lane=parent.lane, expected_owner_pid=pid)
+    _need(row["status"] == "present" and row["lease"]["owner_alive"] is True
+          and row["descendant_count"] == 1, "exclusive nested validation reservation required")
+    reserved, = row["descendants"]
+    _need(reserved["lease_id"] == child.lease_id and reserved["parent_lease_id"] == parent.lease_id
+          and reserved["status"] == "present" and reserved["lane"] == child.lane
+          and reserved["owner_pid"] == pid and reserved["owner_alive"] is True,
+          "nested validation reservation changed")
+
+
+def _run_nested_measurement(tool, *, validation_lease, scope_path, scope_root, memory_limit):
+    import time
+    from ...optimizers.logic_theorem_optimizer import autoencoder_kernel_custody as custody
+    from ..backends import process
+    from . import legal_corpus_definition_use_native_v2 as native
+
+    # The existing scheduler has already admitted this serial native child.
+    # Its cancellation signal covers both current and ancestor reservations.
+    runner = process.BoundedToolRunner()
+    parent = os.getpid()
+    with custody.bind_cgroup(
+            scope_path, expected_root=scope_root, expected_owner_uid=os.geteuid(), expected_pid=parent,
+            required_memory_max=memory_limit, required_pids_max=16,
+            required_cpu_quota_us=100_000, required_cpu_period_us=100_000) as held:
+        start = held.observe()
+        _need(start["simulation"] is False and start["process_ids"] == [parent]
+              and type(start["memory_peak_bytes"]) is int and 0 < start["memory_peak_bytes"] <= memory_limit,
+              "nested measurement requires an isolated live scope with a memory peak")
+
+        class Watch:
+            active = None
+            previous = 0
+            invalid = False
+
+            def is_set(self):
+                if self.invalid:
+                    return True
+                now = time.monotonic_ns()
+                if now - self.previous < 30_000_000:
+                    return False
+                self.previous = now
+                try:
+                    sample = held.observe()
+                    if sample["process_ids"] == [parent]:
+                        return False
+                    _need(parent in sample["process_ids"] and sample["process_count"] == 2,
+                          "unrelated nested measurement process")
+                    child, = set(sample["process_ids"]) - {parent}
+                    if self.active is None:
+                        stat = (Path("/proc") / str(child) / "stat").read_text().rsplit(")", 1)[1].split()
+                        _need(int(stat[1]) == parent, "nested process is not our child")
+                        self.active = dict(sample, child_birth=int(stat[19]))
+                    else:
+                        _need(sample["process_ids"] == self.active["process_ids"], "nested child changed")
+                except (ValueError, OSError, IndexError, custody.KernelCustodyError):
+                    self.invalid = True
+                return self.invalid
+
+        watch = Watch()
+        before_ns = time.monotonic_ns()
+        run = runner.run(tool, cancellation=validation_lease.combined_cancellation_signal(watch))
+        stop = held.observe()
+    elapsed_ns = time.monotonic_ns() - before_ns
+    _need(type(run) is process.ToolRunResult and run.runtime is process.ToolRuntime.NATIVE
+          and type(run.returncode) is int and run.returncode == 0 and run.ok
+          and run.workspace_cleaned is True and tuple(run.command) == tool.argv
+          and not (run.timed_out or run.cancelled or run.resource_exhausted or run.workspace_limit_exceeded
+                   or run.unavailable or run.output_truncated or run.error)
+          and run.resource_observation is not None and run.resource_observation.dispatched is True
+          and native._observed_process_scope(run.native_lifecycle, run.pid, process),
+          "complete successful nested process and cleanup required")
+    _need(not watch.invalid and watch.active is not None, "nested child scope observation missing")
+    metadata = run.to_dict()
+    leader = metadata["native_lifecycle"]["leader"]
+    peak = _nested_scope_peak(start, watch.active, stop, pid=run.pid, birth=leader["birth_ticks"],
+                              parent_pid=parent, memory_limit=memory_limit)
+    for name in ("stdout", "stderr", "output_files"):
+        del metadata[name]
+    return run, elapsed_ns, peak, {
+        "scope_open": start, "scope_child": watch.active, "scope_closed": stop,
+        "memory_scope": "cgroup v2 peak charge through cleanup, including observer, setup and charged cache",
+        "continuous_child_observation": False, "process": metadata,
+    }
+
+
+def measure_source_bound_nested_fol_kernel_replay_v2(
+        handle, packet_files, realization, preservation, graph, admission, *review_args,
+        nested_fol_target, expected_nested_request_sha256, expected_replay_preparation_sha256,
+        parent_lease, validation_lease, scope_path, scope_root, **review_inputs):
+    """Measure one conditional theorem recheck on the original fictional build.
+
+    First reserve the parent (request ID is the scope name) and its single
+    validation child (one CPU, 1536 MiB, one subprocess) on the host. Then
+    enter a dedicated cgroup-v2 scope. The caller holds both through cleanup.
+    Accept only the live source-bound project, never a saved observation or
+    caller-supplied output. The result remains UNKNOWN for proof eligibility.
+    """
+    from . import legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from . import legal_corpus_definition_use_preservation_kernel_requests_v2 as planner
+    from . import legal_release_coordinator_v1 as release
+    from ..backends import process
+
+    _pin(expected_nested_request_sha256, "nested request")
+    _pin(expected_replay_preparation_sha256, "nested kernel replay")
+    _need(type(packet_files) is tuple and all(type(pair) is tuple and len(pair) == 2
+          and type(pair[0]) is str and type(pair[1]) is bytes for pair in packet_files),
+          "immutable original compiled packet required")
+    _check_nested_leases(parent_lease, validation_lease, scope_path)
+
+    def check_component():
+        return release.observe_reviewed_source_bound_native_component_v1(
+            handle, packet_files, realization, preservation, graph, admission, *review_args,
+            nested_fol_target=nested_fol_target, expected_nested_request_sha256=expected_nested_request_sha256,
+            **review_inputs)
+
+    checked = check_component()
+    _need(checked["fixture_only"] is True, "nested measurement supports fictional components only")
+    selection = checked["nested_fol_request_observation"]
+    whole = checked["checked_whole_project_observation"]
+    request = planner.prepare_source_bound_nested_fol_kernel_request_v2(realization, **nested_fol_target)
+    _need(selection["request_digest"] == request.digest == expected_nested_request_sha256
+          and request.bounds.to_dict() == {
+              "timeout_ms": 60_000, "max_steps": 100_000,
+              "max_memory_bytes": 2 * 1024**3, "max_output_bytes": 4 * 1024**2},
+          "the selected nested measurement request or bounds differ")
+    replay = preparer.prepare_source_bound_nested_fol_kernel_replay_v2(
+        realization, expected_request_sha256=request.digest, **nested_fol_target)
+    _need(preparer.preparation_sha256(replay) == expected_replay_preparation_sha256,
+          "independent nested replay source pin differs")
+    (script, text), = replay.files
+    files = {script: text.encode("utf-8")}
+    packet = dict(packet_files)
+    for artifact in whole["compiled_artifacts"]:
+        path = artifact["path"]
+        _need(path not in files and path in packet and _sha(packet[path]) == artifact["sha256"],
+              "nested measurement compiled module differs")
+        files[path] = packet[path]
+    binaries = whole["compiler_binary_sha256"]
+    lean, = (name for name in binaries if Path(name).name == "lean")
+    _need(len(files) == 12 and sum(map(len, files.values())) <= MAX_PROJECT_BYTES
+          and native._binary_recheck(binaries), "nested measurement modules or toolchain differ")
+    tool = process.ToolRunRequest(
+        # The scope also contains the caller and its two lease heartbeats.
+        # Keep elaboration synchronous as well as limiting the Lean workers.
+        argv=(lean, "-j1", "-DElab.async=false", script),
+        input_files=dict(files), output_paths=tuple(sorted(files)),
+        environment={"ELAN_TOOLCHAIN": whole["toolchain"], "LEAN_NUM_THREADS": "1", "LEAN_PATH": "compiled"},
+        owned_process_observation=True, limits=process.ToolRunLimits(
+            timeout_seconds=60, cpu_seconds=60, resident_memory_bytes=1536 * 1024**2,
+            max_input_bytes=MAX_PROJECT_BYTES, max_workspace_bytes=MAX_PROJECT_BYTES,
+            max_output_bytes=2 * MAX_RECORD_BYTES, max_output_files=len(files)))
+    _check_nested_leases(parent_lease, validation_lease, scope_path)
+    run, elapsed, peak, evidence = _run_nested_measurement(
+        tool, validation_lease=validation_lease, scope_path=scope_path, scope_root=scope_root,
+        memory_limit=request.bounds.max_memory_bytes)
+    _need(run.output_files == files and native._binary_recheck(binaries),
+          "nested execution source, modules or toolchain changed")
+    out, err = run.stdout.encode("utf-8"), run.stderr.encode("utf-8")
+    observation = read_source_bound_nested_fol_kernel_replay_v2(
+        realization, out, err, expected_request_sha256=request.digest,
+        expected_preparation_sha256=expected_replay_preparation_sha256,
+        expected_report_sha256=_sha(out), expected_error_sha256=_sha(err), **nested_fol_target)
+    evidence.update(selection=selection, replay=observation, binary_sha256=binaries,
+                    receipt_sha256=whole["retained_receipt_sha256"], packet_sha256=whole["retained_packet_sha256"],
+                    returned={path: {"bytes": len(raw), "sha256": _sha(raw)} for path, raw in files.items()})
+    attempt, result = _nested_replay_attempt(
+        request, request_digest=expected_nested_request_sha256, evidence=evidence,
+        returned_bytes=sum(map(len, files.values())) + len(out) + len(err),
+        elapsed_ns=elapsed, peak_memory_bytes=peak, steps=observation["steps"])
+    current = check_component()
+    _check_nested_leases(parent_lease, validation_lease, scope_path)
+    _need(_wire(selection) == _wire(current["nested_fol_request_observation"])
+          and _wire(whole) == _wire(current["checked_whole_project_observation"])
+          and _sha(Path(__file__).read_bytes()) == _SELF_PIN
+          and native._binary_recheck(binaries),
+          "nested measurement changed before return")
+    return attempt, result, out, err
+
+
 def _axiom_observations(stdout, stderr, manifest):
     expected = manifest["theorems"]
     _need(type(expected) is list and len(expected) == MAX_THEOREMS
@@ -623,7 +974,8 @@ def build_definition_use_preservation_elaboration_native_v2(
     return receipt
 
 
-__all__ = ["preparation_sha256", "validate_definition_use_preservation_elaboration_native_v2",
+__all__ = ["measure_source_bound_nested_fol_kernel_replay_v2",
+           "read_source_bound_nested_fol_kernel_replay_v2", "preparation_sha256", "validate_definition_use_preservation_elaboration_native_v2",
            "build_definition_use_preservation_elaboration_native_v2"]
 
 
@@ -634,7 +986,8 @@ def read_planned_physical_whole_norm_type_capture_v2(
 
     The two complete closed types can differ in raw expression identity.
     The retained observation must report kernel definitional equality, both
-    constant checks, and both types' proposition status.
+    constant checks, and both types' proposition status. A located Lean
+    error in either selected input invalidates the capture.
     """
     from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
 
@@ -691,6 +1044,14 @@ def read_planned_physical_whole_norm_type_capture_v2(
     original_axiom_line, = original_lines
     probe_path = re.escape(name)
     source_path = re.escape(manifest["source_path"])
+    location = rf"(?:\./)*(?:{probe_path}|{source_path}):[0-9]+:[0-9]+:"
+    severity = r"error(?:\([^()\r\n]+\))?:"
+    selected_error = re.compile(rf"[ \t]*(?:{severity}[ \t]+{location}|{location}[ \t]*{severity})")
+    stdout_lines = re.split(r"\r?\n", stdout)
+    stderr_lines = re.split(r"\r?\n", stderr)
+    _need(not any(selected_error.match(line) for stream in (stdout_lines, stderr_lines) for line in stream),
+          "Lean error in a selected physical elaboration input")
+
     info = r"info: (?:\./)*"
     type_report = re.compile(info + probe_path + rf":{type_line}:0: CORPUS_TYPE_CHECK:(.+)")
     axiom_reports = {
@@ -706,7 +1067,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
     probe_location = re.compile(info + probe_path + r":[1-9][0-9]*:[0-9]+: ")
     value = None
     empty_axioms = set()
-    for line in re.split(r"\r?\n", stdout):
+    for line in stdout_lines:
         if "CORPUS_TYPE_CHECK" in line:
             match = type_report.fullmatch(line)
             _need(value is None and match is not None and "\r" not in line,
@@ -719,7 +1080,7 @@ def read_planned_physical_whole_norm_type_capture_v2(
             empty_axioms.add(matched[0])
     _need(not any("CORPUS_TYPE_CHECK" in line
                   or axioms_word.search(line) and (selected_names.search(line) or probe_location.match(line))
-                  for line in re.split(r"\r?\n", stderr)),
+                  for line in stderr_lines),
           "stderr cannot establish physical theorem type or axiom observations")
     _need(value is not None and empty_axioms == set(axiom_reports),
           "missing exact physical theorem type or empty axiom observation")
@@ -957,3 +1318,173 @@ def read_checked_release_physical_whole_norm_type_capture_v2(
 
 
 __all__ += ["read_checked_release_physical_whole_norm_type_capture_v2"]
+
+
+def read_retained_source_bound_modal_type_capture_v2(
+        planned_request, original_files, stdout_raw, stderr_raw, *,
+        observer_report_raw, expected_observer_report_sha256, expected_request_sha256,
+        expected_retained_receipt_sha256, expected_retained_packet_sha256,
+        expected_preparation_sha256, expected_stdout_sha256, expected_stderr_sha256):
+    """Bind pinned, retained type logs to a V7 modal release observation.
+
+    The report pin selects the original observer output. The request, original
+    packet and probe have separate pins. Reading these records neither opens
+    a live handle nor authenticates execution of the type probe.
+    """
+    from . import corpus_contracts as contracts, corpus_qualification as qualification
+    from . import legal_corpus_definition_use_native_v2 as native
+    from . import legal_corpus_definition_use_preservation_elaboration_v2 as preparer
+    from . import legal_release_coordinator_v1 as release
+    from ..ir_core.protocols import BackendRequest
+
+    report = contracts.load_record_bytes(observer_report_raw, expected_sha256=expected_observer_report_sha256)
+    records = {
+        "modal_whole_norm_request_observation": "legal-corpus-source-bound-physical-modal-request-observation/v1",
+        "current_review_observation": "legal-corpus-source-bound-physical-current-review-observation/v1",
+        "checked_whole_project_observation": "legal-corpus-source-bound-physical-checked-whole-project-observation/v1",
+        "native_opening": "legal-reviewed-source-bound-physical-definition-realization-live-success/v3",
+    }
+    masks = ("training_mask", "evaluation_gold_mask")
+    flags = ("release_ready", "admitted", "Lean_admitted")
+    contracts.require_keys(report, {*records, "declared_qualification", "declared_eligibility",
+                                    "fixture_only", *flags, *masks}, "retained physical modal observation")
+    _need(type(report["fixture_only"]) is bool and all(report[k] is False for k in flags)
+          and all(type(report[k]) is int and report[k] == 0 for k in masks),
+          "retained modal report cannot widen authority or masks")
+
+    def checked_record(key):
+        value = report[key]
+        _need(type(value) is dict, "sealed retained modal observation required")
+        return contracts.validate_record(value, schema=records[key],
+            fields=set(value) - {"schema", "record_cid", "cid_scope"})
+
+    modal, review, compiled, opened = (checked_record(key) for key in records)
+    _pin(expected_request_sha256, "selected modal request")
+    _pin(expected_retained_receipt_sha256, "original retained receipt")
+    _pin(expected_retained_packet_sha256, "original retained packet inventory")
+    _need(modal.get("planned_request_sha256") == expected_request_sha256
+          and modal.get("checked_whole_project_cid") == compiled["record_cid"]
+          and modal.get("current_review_observation_cid") == compiled.get("current_review_observation_cid") == review["record_cid"]
+          and compiled.get("live_result_cid") == opened["record_cid"]
+          and compiled.get("retained_receipt_sha256") == opened.get("retained_receipt_sha256") == expected_retained_receipt_sha256
+          and compiled.get("retained_packet_sha256") == opened.get("retained_packet_sha256") == expected_retained_packet_sha256,
+          "modal request, review or packet differs from the selected retained observation")
+    _need(all(opened.get(key) is True for key in ("native_execution_authenticated",
+              "live_native_success_authenticated", "retained_observations_consistent", "current_complete_semantics_replayed"))
+          and compiled.get("native_execution_authenticated") is True
+          and compiled.get("checked_under_explicit_hypotheses") is True
+          and compiled.get("source_definition_premise_required") is True
+          and compiled.get("original_admitted_parent_custody_authenticated") is False
+          and all(compiled.get(key) is False for key in ("proof_receipt_issued", "proof_authority"))
+          and all(review.get(key) is False for key in ("evaluation_clock_authenticated", "registry_freshness_authenticated"))
+          and all(opened.get(key) is False for key in ("release_ready", "Lean_admitted"))
+          and type(opened.get("authority")) is dict and set(opened["authority"]) == set(AUTHORITY)
+          and all(value is False for value in opened["authority"].values())
+          and all(type(opened.get(key)) is int and opened[key] == 0 for key in masks)
+          and compiled.get("definition_application_profile") == opened.get("definition_application_profile")
+              == "modal-whole-norm-definition-expansion/v1",
+          "retained modal opening must preserve conditional compilation and zero authority")
+
+    plan = native._physical_whole_norm_request_wire(planned_request, expected_request_sha256)
+    _need(_sha(plan[1]) == expected_request_sha256, "exact detached modal request required")
+    request = native._parse(plan[1], native.MAX_RECORD_BYTES)
+    joins = {
+        "realization_sha256": "preparation_sha256", "preservation_sha256": "reviewed_preservation_sha256",
+        "graph_sha256": "graph_sha256", "admission_sha256": "admission_sha256",
+        "physical_context_sha256": "physical_context_sha256",
+        "bound_component_inputs_sha256": "bound_component_inputs_sha256",
+    }
+    for compiled_key, opening_key in joins.items():
+        _need(compiled.get(compiled_key) == review.get(compiled_key) == opened.get(opening_key),
+              "retained modal context differs across original observations")
+        _pin(compiled.get(compiled_key), compiled_key)
+    physical = opened.get("physical_context")
+    _need(type(physical) is dict
+          and compiled.get("physical_request_sha256") == review.get("physical_request_sha256") == physical.get("physical_request_sha256")
+          and physical.get("bound_component_inputs_sha256") == compiled["bound_component_inputs_sha256"]
+          and type(compiled.get("bound_component_identity")) is dict
+          and compiled["bound_component_identity"] == review.get("bound_component_identity")
+              == opened.get("bound_component_identity") == physical.get("bound_component_identity"),
+          "retained modal observation differs from the original source binding")
+    premises = ("source_definition_premise_all_times", "pointwise_modal_congruence_premise_required")
+    inventory = opened.get("packet_inventory")
+    _need(type(inventory) is list and inventory
+          and _sha(native._wire(inventory, native.MAX_RECORD_BYTES)) == expected_retained_packet_sha256,
+          "retained modal packet inventory differs from the independent digest")
+    by_path = {}
+    for row in inventory:
+        contracts.require_keys(row, {"path", "bytes", "sha256"}, "retained packet member")
+        path = contracts.require_text(row["path"], "retained packet path")
+        _pin(row["sha256"], "retained packet member")
+        contracts.require_int(row["bytes"], "retained packet bytes", minimum=0)
+        _need(path not in by_path, "retained modal packet has duplicate paths")
+        by_path[path] = row
+    _need(by_path.get("build-receipt.json", {}).get("sha256") == expected_retained_receipt_sha256,
+          "retained modal packet does not contain the independently pinned receipt")
+    try:
+        _need(all(opened["support_profile"].get(key) is True for key in premises)
+              and compiled["executed_source_sha256"] == opened["file_sha256"]
+              and compiled["ordered_unit_ids"] == [row["unit_id"] for row in opened["units"]]
+              and compiled["definition_application_obligations"] == opened["definition_application_obligations"]
+              and compiled["formal_assumptions"] == opened["formal_assumptions"],
+              "retained modal coverage differs from the original opening")
+        fields = release._source_bound_modal_request_fields(request, compiled, opened)
+        artifact_pins = {path: row for path, row in by_path.items() if path.startswith("compiled/")}
+        executed_pins = {path.removeprefix("executed-inputs/"): row["sha256"] for path, row in by_path.items()
+                         if path.startswith("executed-inputs/")}
+        _need(len(artifact_pins) == len(compiled["compiled_artifacts"]) == len(compiled["compiled_modules"])
+              and set(artifact_pins) == {
+                  "compiled/" + name.replace(".", "/") + ".olean" for name in compiled["compiled_modules"]}
+              and artifact_pins == {row["path"]: row for row in compiled["compiled_artifacts"]}
+              and executed_pins == compiled["executed_source_sha256"],
+              "retained modal coverage differs from the exact packet artifacts or executed source")
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("invalid retained modal projection") from error
+    expected_modal = {
+        **fields, **dict.fromkeys(premises, True), "planned_request_sha256": expected_request_sha256,
+        "checked_whole_project_cid": compiled["record_cid"], "current_review_observation_cid": review["record_cid"],
+        "fixture_only": report["fixture_only"], "checked_under_explicit_hypotheses": True,
+        "elaborated_type_verified": False, "request_dispatched": False, "proof_receipt_issued": False,
+        "proof_authority": False, "training_mask": 0, "evaluation_gold_mask": 0,
+    }
+    _need(_wire({key: value for key, value in modal.items() if key not in ("schema", "record_cid", "cid_scope")})
+          == _wire(expected_modal), "selected modal request projection differs from the checked declaration")
+
+    declared = report["declared_qualification"]
+    _need(type(declared) is dict, "modal declared qualification required")
+    scope = {"artifact_cid": declared.get("artifact_cid"),
+             "profile": "reviewed-source-bound-physical-conditional-component/v1"}
+    declared = qualification.validate_qualification(declared, **scope)
+    eligibility = qualification.validate_eligibility(report["declared_eligibility"], declared, **scope)
+    _need(declared["theorem_requested"] is True and declared["dimensions"]["proof"]["status"] == "pending"
+          and eligibility["views"]["checked_lean"]["declared_eligible"] is False
+          and all(declared["dimensions"][key]["evidence_cids"] == [compiled["record_cid"]]
+                  for key in ("representation", "native_translation", "lean_compilation"))
+          and all(declared["dimensions"][key]["evidence_cids"] == [review["record_cid"]]
+                  for key in ("processing", "source_integrity", "interpretation", "dependency")),
+          "modal declared qualification must retain the exact evidence and pending proof")
+
+    prepared = preparer.prepare_planned_physical_whole_norm_type_probe_v2(
+        BackendRequest.from_dict(request), original_files, expected_request_sha256=expected_request_sha256)
+    capture = read_planned_physical_whole_norm_type_capture_v2(prepared, stdout_raw, stderr_raw,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_stdout_sha256=expected_stdout_sha256, expected_stderr_sha256=expected_stderr_sha256)
+    return {"type_capture": capture, "provenance": contracts.seal_record({
+        "schema": "legal-corpus-source-bound-physical-modal-type-capture-provenance/v1",
+        "observer_report_sha256": expected_observer_report_sha256,
+        "modal_request_observation_cid": modal["record_cid"],
+        "checked_whole_project_cid": compiled["record_cid"], "current_review_observation_cid": review["record_cid"],
+        "retained_live_result_cid": opened["record_cid"],
+        "retained_receipt_sha256": expected_retained_receipt_sha256,
+        "retained_packet_sha256": expected_retained_packet_sha256,
+        "planned_request_sha256": expected_request_sha256,
+        "declared_qualification_cid": declared["record_cid"], "declared_eligibility_cid": eligibility["record_cid"],
+        **fields, **dict.fromkeys(premises, True), "fixture_only": report["fixture_only"],
+        "probe_preparation_sha256": expected_preparation_sha256, "probe_stdout_sha256": expected_stdout_sha256,
+        "probe_stderr_sha256": expected_stderr_sha256, "type_capture_sha256": _sha(capture),
+        "fresh_native_execution_performed": False, "proof_receipt_issued": False, "authority": dict(AUTHORITY),
+        "training_mask": 0, "evaluation_gold_mask": 0,
+    })}
+
+
+__all__ += ["read_retained_source_bound_modal_type_capture_v2"]
