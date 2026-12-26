@@ -25,7 +25,9 @@ PARENT_SOURCE_SCHEMA = "legal-semantic-parent-literal-source/v1"
 PARENT_SCOPE_SCHEMA = "legal-semantic-parent-declared-scope/v1"
 DOCUMENTARY_PARENT_SCHEMA = "legal-documentary-parent-subspan/v1"
 DOCUMENTARY_PARENT_REPORTS = ("parent_text_views", "documentary_unit_selection")
-PROFILES = ("canonical_rules_v1", "normative_scope_v1", "relational_norm_v1", "mixed_relational_norm_v1")
+DURATION_RULE_PROFILE = "canonical_rules_with_durations_v1"
+PROFILES = ("canonical_rules_v1", "normative_scope_v1", "relational_norm_v1", "mixed_relational_norm_v1",
+            DURATION_RULE_PROFILE)
 MAX_BYTES = 1024 * 1024
 MAX_NODES = 4096
 MAX_DEPTH = 24
@@ -522,6 +524,11 @@ def _validate_ast(ast, profile, source, scope_request):
     raw = _ast_wire(ast, profile)
     if profile == "canonical_rules_v1":
         CanonicalRoundTripIR.from_dict(ast)  # Type validation only; do not apply its sorting/deduplication.
+        require(scope_request is None, "flat rules cannot carry an undeclared scope request")
+    elif profile == DURATION_RULE_PROFILE:
+        from .span_agreement import validate_duration_rules
+
+        validate_duration_rules(ast)
         require(scope_request is None, "flat rules cannot carry an undeclared scope request")
     elif profile == "normative_scope_v1":
         source_text = source["selector"]["span_text" if source["schema"] == PARENT_SOURCE_SCHEMA else "text"]

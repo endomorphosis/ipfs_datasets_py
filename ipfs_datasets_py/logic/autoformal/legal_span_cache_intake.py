@@ -146,7 +146,7 @@ def _strict_rule_json(raw):
                       parse_constant=lambda value: (_ for _ in ()).throw(ValueError("nonfinite rule JSON: " + value)))
 
 
-def _rule(row):
+def _rule(row, *, allow_durations=False):
     """Return original typed structure; never serialize the validator's sorting."""
     channels = []
     for key in ("rule_json", "rule"):
@@ -169,13 +169,20 @@ def _rule(row):
         return {"status": "unsupported_rule_ast", "decoded_rule": value, "ast": None,
                 "issues": [{"code": "rule_is_not_an_object"}]}
     ast = deepcopy(value) if set(value) == {"rules"} else {"rules": [deepcopy(value)]}
+    from .span_agreement import has_duration_records, validate_duration_rules
+
+    durations = allow_durations and has_duration_records(ast)
     try:
-        CanonicalRoundTripIR.from_dict(ast)  # Type-only check; do NOT use to_dict().
+        if durations:
+            validate_duration_rules(ast)
+        else:
+            CanonicalRoundTripIR.from_dict(ast)  # Type-only check; do NOT use to_dict().
         graphs.wire(ast)  # Existing graph depth/JSON type constraints, still no projection.
     except (ValueError, TypeError, UnicodeError, RecursionError) as exc:
         return {"status": "unsupported_rule_ast", "decoded_rule": value, "ast": None,
                 "issues": [{"code": "canonical_rule_contract_refused", "message": str(exc)[:512]}]}
     return {"status": "typed_unreviewed_rule", "decoded_rule": value, "ast": ast,
+            **({"graph_profile": graphs.DURATION_RULE_PROFILE} if durations else {}),
             "transport": "canonical_rule_list" if set(value) == {"rules"} else "single_rule_wrapped_once",
             "issues": []}
 
@@ -286,7 +293,7 @@ def prepare_span_cache_intake(rows, *, cache_identity, expected_row_sha256s,
     for index, row in enumerate(rows):
         raw_row = json.loads(_wire(row, MAX_ROW_BYTES))
         paired = _paired_observation(raw_row)
-        rule = (_rule(raw_row) if paired is None else {
+        rule = (_rule(raw_row, allow_durations=True) if paired is None else {
             "status": "unsupported_paired_observation_transport", "decoded_rule": None, "ast": None,
             "issues": paired[1]})
         source, binding, issues = _bound_source(raw_row if paired is None else paired[0], source_bindings)
@@ -302,7 +309,8 @@ def prepare_span_cache_intake(rows, *, cache_identity, expected_row_sha256s,
             issues.append({"code": rule["status"]})
         graph_request, graph = None, None
         if not issues and source is not None and binding is not None:
-            graph_request = {"ast": rule["ast"], "profile": "canonical_rules_v1", "source": source,
+            graph_request = {"ast": rule["ast"], "source": source,
+                             "profile": rule.get("graph_profile", "canonical_rules_v1"),
                              "scope": binding["scope"], "dependency_refs": binding.get("dependency_refs", []),
                              "evidence_refs": binding.get("evidence_refs", [])}
             try:

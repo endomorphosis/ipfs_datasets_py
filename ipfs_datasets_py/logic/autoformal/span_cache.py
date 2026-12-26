@@ -507,7 +507,13 @@ SPAN_EXPORT_COLUMNS = (
 
 
 def _validate_cached_rule(rule: Mapping[str, Any]) -> None:
-    if "rules" in rule:
+    from .span_agreement import has_duration_records, validate_duration_rules
+
+    if "temporal_records" in rule:
+        validate_duration_rules({"rules": [rule]})
+    elif has_duration_records(rule):
+        validate_duration_rules(rule)
+    elif "rules" in rule:
         # Validate the canonical envelope without reserializing the contract's
         # sorted representation. The original order and repeats are evidence.
         from ..legal_ir.canonical_contracts import CanonicalRoundTripIR
@@ -1547,6 +1553,11 @@ class SpanCache:
         ])
         writes: list[Mapping[str, Any]] = []
         for row in rows:
+            if row.get("agrees") is True:
+                try:
+                    _validate_cached_rule(compiler_rule_payload(row))
+                except (ValueError, TypeError, RecursionError):
+                    row = {**row, "agrees": False, "reason": "invalid_compiler_rules"}
             span_id = str(row.get("source_span_id") or row.get("id") or "")
             text = str(row.get("text") or row.get("source_text") or "")
             inserted = row.get("agrees") is True or (enqueue and bool(text))

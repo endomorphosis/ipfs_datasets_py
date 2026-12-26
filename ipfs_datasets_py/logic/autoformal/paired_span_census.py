@@ -170,36 +170,11 @@ def _canonical_core(output):
     a limited representation comparison, never semantic equivalence evidence.
     """
     payload = json.loads(output["payload_json"])
-    fields = {"modality", "actor", "action", "object", "conditions", "exceptions", "temporal"}
-    if (output["format"] != FORMAL_FORMAT or output["family"] not in {"typed_deontic", "deontic"}
-            or not isinstance(payload, dict) or set(payload) != fields | {"temporal_records"}):
+    from .span_agreement import canonical_duration_core
+
+    if output["format"] != FORMAL_FORMAT or output["family"] not in {"typed_deontic", "deontic"}:
         return payload, False
-    core = {key: value for key, value in payload.items() if key != "temporal_records"}
-    try:
-        from ..legal_ir.canonical_contracts import CanonicalRule
-        if CanonicalRule.from_dict(core).to_dict() != core:
-            return payload, False
-    except (TypeError, ValueError):
-        return payload, False
-    records = payload["temporal_records"]
-    if type(records) is not list or not records or len(records) != len(core["temporal"]):
-        return payload, False
-    for atom, record in zip(core["temporal"], records):
-        if type(record) is not dict or set(record) != {"temporal_kind", "quantity", "value"}:
-            return payload, False
-        value, quantity = record["value"], record["quantity"]
-        if (type(value) is not str or type(quantity) is not int or quantity < 0
-                or re.fullmatch(str(quantity) + r" (?:business |calendar )?(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?)", value) is None):
-            return payload, False
-        if record["temporal_kind"] == "within_duration":
-            redundant = atom == "within " + value
-        elif record["temporal_kind"] == "minimum_duration":
-            redundant = atom == "at least " + value or (atom == value and core["object"].endswith(" for at least " + value))
-        else:
-            redundant = False
-        if not redundant:
-            return payload, False
-    return core, True
+    return canonical_duration_core(payload)
 
 
 def compare_formal_outputs(autoencoder: Mapping, compiler: Mapping) -> dict:

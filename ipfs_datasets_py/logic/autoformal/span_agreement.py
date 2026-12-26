@@ -97,6 +97,72 @@ def rule_members(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return rules
 
 
+def canonical_duration_core(payload: Any) -> tuple[Any, bool]:
+    """Validate only a redundant duration alongside the seven canonical facets.
+
+    Comparisons can use this view. Persistence and graph transport retain every
+    original field and the exact occurrence order, including repeated terms.
+    """
+    import re
+
+    fields = {"modality", "actor", "action", "object", "conditions", "exceptions", "temporal"}
+    if not isinstance(payload, dict) or set(payload) != fields | {"temporal_records"}:
+        return payload, False
+    core = {key: value for key, value in payload.items() if key != "temporal_records"}
+    try:
+        from ..legal_ir.canonical_contracts import CanonicalRule
+        if CanonicalRule.from_dict(core).to_dict() != core:
+            return payload, False
+    except (TypeError, ValueError):
+        return payload, False
+    records = payload["temporal_records"]
+    if type(records) is not list or not records or len(records) != len(core["temporal"]):
+        return payload, False
+    for atom, record in zip(core["temporal"], records):
+        if type(record) is not dict or set(record) != {"temporal_kind", "quantity", "value"}:
+            return payload, False
+        value, quantity = record["value"], record["quantity"]
+        if (type(value) is not str or type(quantity) is not int or quantity < 0
+                or re.fullmatch(str(quantity) + r" (?:business |calendar )?(?:days?|weeks?|months?|years?|hours?|minutes?|seconds?)", value) is None):
+            return payload, False
+        if record["temporal_kind"] == "within_duration":
+            redundant = atom == "within " + value
+        elif record["temporal_kind"] == "minimum_duration":
+            redundant = atom == "at least " + value or (atom == value and core["object"].endswith(" for at least " + value))
+        else:
+            redundant = False
+        if not redundant:
+            return payload, False
+    return core, True
+
+
+def validate_duration_rules(ast: Mapping[str, Any]) -> None:
+    """Require one or more explicitly bound duration records, with no extra facets."""
+    from ..legal_ir.canonical_contracts import CanonicalRoundTripIR
+
+    if not isinstance(ast, Mapping) or set(ast) != {"rules"}:
+        raise ValueError("expected an ordered compiler rule envelope")
+    cores = []
+    found = False
+    for member in rule_members(ast):
+        if "temporal_records" in member:
+            member, validated = canonical_duration_core(member)
+            if not validated:
+                raise ValueError("unbound temporal records")
+            found = True
+        cores.append(member)
+    if not found:
+        raise ValueError("duration transport requires an explicit duration")
+    CanonicalRoundTripIR.from_dict({"rules": cores})
+
+
+def has_duration_records(ast: Mapping[str, Any]) -> bool:
+    members = ast.get("rules")
+    return isinstance(members, list) and any(
+        isinstance(rule, Mapping) and "temporal_records" in rule for rule in members
+    )
+
+
 def span_rule_occurrences(span: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Project one row per rule for renderers, preserving the source occurrence."""
     payload = span.get("rule")
