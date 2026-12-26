@@ -575,6 +575,8 @@ def emit_projection(row):
         return authorization_document(payload)
     if family=='concurrency' and isinstance(payload,dict):
         return concurrency_document(payload)
+    if family=='cryptographic_protocol' and isinstance(payload,dict):
+        return cryptographic_protocol_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -3571,3 +3573,24 @@ def concurrency_document(payload):
     require('interpretation' not in payload, 'concurrency_interpreted_run_not_routed')
     inner = {key: value for key, value in payload.items() if key != 'profile_id'}
     return concurrent.emit_concurrency(inner)
+
+
+_CRYPTO_PROTOCOL_NATIVE_PROFILE = 'cryptographic_protocol_native'
+
+
+def cryptographic_protocol_document(payload):
+    """Route protocol IR through the closed-fragment lowering.
+
+    Only the equivalence-free fragment is routed; interpreted runs
+    stay outside this path. The envelope validates the dispatch shape
+    and strips it; exact validation and the observational-equivalence
+    block stay in the protocol lowering.
+    """
+    from . import native_protocol_lean as protocols
+    require(type(payload) is dict, 'protocol_payload_required')
+    require(payload.get('profile_id', _CRYPTO_PROTOCOL_NATIVE_PROFILE) == _CRYPTO_PROTOCOL_NATIVE_PROFILE,
+            'protocol_named_profile_required')
+    require(payload.get('schema_version') == 'protocol-ir/v1', 'protocol_schema_required')
+    require('interpretation' not in payload, 'protocol_interpreted_run_not_routed')
+    inner = {key: value for key, value in payload.items() if key != 'profile_id'}
+    return protocols.emit_protocol(inner)
