@@ -1,0 +1,37 @@
+{
+ "run": "track-a bilateral epoch1 (new lineage from fitted v5)",
+ "hub": "Publicus/legal-ir-autoencoder:experiments/20261226-smollm2-bilateral-epoch1-tracka-v1",
+ "init_sha256": "d8c047565bafb6ffbcd32815054af9aa425f604fff9229335026289bc6046dfd",
+ "train_examples": 220104,
+ "val_examples": 12030,
+ "steps": 13757,
+ "first_loss": 2.2091448307037354,
+ "final": {
+  "step": 13757,
+  "loss": 0.0056142485700547695,
+  "val_loss": 0.003164014506182866,
+  "probe_exact": 1.0,
+  "probe_len_ratio": 1.0,
+  "probe_by_direction": {
+   "formalize": {
+    "exact": 1.0,
+    "len_ratio": 1.0
+   },
+   "verbalize": {
+    "exact": 1.0,
+    "len_ratio": 1.0
+   }
+  }
+ },
+ "final_sha256": {
+  "model.pt": "ba86f6de1d3b8d5c9cd205f20e8046c99f7662690284637ee97e6f5701707333",
+  "optimizer.pt": "7098815a74519b2ecfc5c24a33721d106aceecb3f49b2727fc66d66d0c6d05b7"
+ },
+ "torch": "2.14.1+cu130",
+ "device": "NVIDIA GB10",
+ "heldout_verify": {
+  "formalize": "14/16",
+  "verbalize": "16/16",
+  "seed": 999
+ }
+}
