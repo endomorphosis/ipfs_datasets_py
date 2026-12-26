@@ -9,15 +9,19 @@ from __future__ import annotations
 import json
 
 from ..TDFOL.compiler_repairs import render_temporal_deadline
+from .canonical_contracts import CanonicalRule
 from .extended_contracts import (
     DefinitionV2, EffectiveFrom, EffectiveThrough, ExtendedDeadlineLegalIR,
-    ExtendedEffectiveDateLegalIR, ExtendedLegalIR, NormV2, PolicyV2,
+    ExtendedEffectiveDateLegalIR, ExtendedLegalIR, MAX_STATEMENTS, NormV2, PolicyV2,
 )
 
 EXTENDED_REALIZER_PROFILE = "source-withheld-quoted-legal-clauses/v2"
 TYPED_DEADLINE_PROSE_PROFILE = "source-withheld-typed-legal-deadlines/v1"
 EFFECTIVE_DATE_PROSE_PROFILE = "source-withheld-typed-legal-effective-dates/v1"
+FLAT_DEONTIC_PROSE_PROFILE = "source-withheld-quoted-flat-deontic/v1"
 MAX_RENDERED_UTF8_BYTES = 1024 * 1024
+_FLAT_CLAUSE_LABELS = (("conditions", "Conditions"), ("exceptions", "Exceptions"), ("temporal", "Temporal"))
+_EXTENDED_CLAUSE_LABELS = (("scope", "Scope"), *_FLAT_CLAUSE_LABELS)
 
 
 def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_PROFILE) -> str:
@@ -37,6 +41,24 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
     if type(ir) is not expected:
         raise ValueError("extended IR type differs from selected prose profile")
     ExtendedLegalIR.__post_init__(ir)
+    return _decompile_statements(ir.statements)
+
+
+def decompile_flat_rules(rules: tuple[CanonicalRule, ...]) -> str:
+    """Render ordered flat rules with quoted slots, including an empty object."""
+    if type(rules) is not tuple or not 1 <= len(rules) <= MAX_STATEMENTS:
+        raise ValueError("flat prose requires a bounded nonempty tuple of rules")
+    for rule in rules:
+        if type(rule) is not CanonicalRule:
+            raise ValueError("flat prose requires exact canonical rules")
+        validated = CanonicalRule(rule.modality, rule.actor, rule.action, rule.object,
+                                  rule.conditions, rule.exceptions, rule.temporal)
+        if validated != rule or (rule.object and not rule.object.strip()):
+            raise ValueError("flat prose requires canonical rules and an exact empty object for absence")
+    return _decompile_statements(rules)
+
+
+def _decompile_statements(statements):
     parts, size = [], 0
 
     def write(value):
@@ -65,10 +87,10 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
             else:
                 write(render_temporal_deadline(value))
 
-    for index, statement in enumerate(ir.statements):
+    for index, statement in enumerate(statements):
         if index:
             write("\n")
-        if type(statement) is NormV2:
+        if type(statement) in (NormV2, CanonicalRule):
             write("Norm: ")
             atom(statement.actor)
             write(" " + {"O": "must", "P": "may", "F": "must not"}[statement.modality] + " ")
@@ -88,8 +110,8 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
         else:
             raise ValueError("unsupported extended statement type")
         write(".")
-        for field, label in (("scope", "Scope"), ("conditions", "Conditions"),
-                             ("exceptions", "Exceptions"), ("temporal", "Temporal")):
+        labels = _FLAT_CLAUSE_LABELS if type(statement) is CanonicalRule else _EXTENDED_CLAUSE_LABELS
+        for field, label in labels:
             values = getattr(statement, field)
             if values:
                 write(" " + label + ": ")
@@ -101,6 +123,7 @@ def decompile_extended(ir: ExtendedLegalIR, *, profile: str = EXTENDED_REALIZER_
 # Separate opt-in contracts: these do not widen the literal-slot v2 default.
 RELATIONAL_PROSE_PROFILE = "source-withheld-typed-relational-legal-prose/v1"
 ALPHA_RELATIONAL_PROSE_PROFILE = "source-withheld-alpha-normalized-typed-relational-legal-prose/v1"
+RELATIONAL_STRING_LITERAL_PROSE_PROFILE = "source-withheld-typed-relational-legal-prose-string-literals/v1"
 COUNTED_PROSE_PROFILE = "source-withheld-fixed-three-counted-legal-prose/v1"
 PARAMETRIC_COUNTED_PROSE_PROFILE = "source-withheld-authored-parametric-counted-legal-prose/v1"
 POSITIVE_QUANTITY_PROSE_PROFILE = "source-withheld-authored-positive-counted-legal-prose/v1"
@@ -195,7 +218,7 @@ def _relational_prose_input(expression, argument_roles, profile, *, capacity_pro
     """Reuse canonical authored-fragment validation, without a native operation.
 
     No original text, source binding, source range or arbitrary metadata channel
-    is accepted. Identifiers are predicate/type/variable names, not prose slots.
+    is accepted. The opt-in literal profile accepts only declared String values.
     The existing relational profiles require all predicates to occur, one binder
     per quantifier, and globally distinct binders; unsupported declarations are
     refused in their entirety rather than dropped from the realization.
@@ -207,14 +230,20 @@ def _relational_prose_input(expression, argument_roles, profile, *, capacity_pro
     if type(expression) is not ast.TypedExpression:
         raise ValueError("canonical TypedExpression required")
     if type(profile) is not str or profile not in (
-            RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE,
+            RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE, RELATIONAL_STRING_LITERAL_PROSE_PROFILE,
             COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE,
             POSITIVE_QUANTITY_PROSE_PROFILE):
         raise ValueError("explicit supported relational prose profile required")
     if type(argument_roles) is not list:
         raise ValueError("complete ordinary ordered argument role ledger required")
+    literal_profile = profile == RELATIONAL_STRING_LITERAL_PROSE_PROFILE
+    if literal_profile:
+        from ..autoformal import legal_relational_string_literals_v1 as string_literals
+
     try:
         request = {"expression": expression.to_dict(), "argument_roles": argument_roles}
+        if literal_profile:
+            request["profile"] = string_literals.MIXED_STRING_LITERAL_PROFILE
         if capacity_options:
             _prose_capacity_json(request, **capacity_options)
         else:
@@ -236,7 +265,9 @@ def _relational_prose_input(expression, argument_roles, profile, *, capacity_pro
     if (profile == POSITIVE_QUANTITY_PROSE_PROFILE and
             argument_roles != [{"symbol": "Member", "roles": ["object", "event", "time"]}]):
         raise ValueError("exact counted membership roles required")
-    if len(expression.signature.sorts) == 2:
+    if literal_profile:
+        checked, _, _ = string_literals._strict_string_expression(request, ast, signatures)
+    elif len(expression.signature.sorts) == 2:
         checked, _ = relational._strict_expression(request, ast, signatures)
     else:
         checked, _, _ = relational._mixed_strict_expression(request, ast, signatures)
@@ -255,6 +286,8 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
     AST/depth/byte limits and refuses other syntax instead of dropping clauses.
     The positive quantity profile recognizes complete v4 lower bounds and exact
     enumerations within their separate producer capacities.
+    The String literal profile renders named values once and refers to them
+    only as declared predicate arguments.
     The relational profile also retains supported generic quantifier/equality
     expansions, without assigning them a new counting interpretation.
     The opt-in alpha profile replaces bound-variable spellings with predictable
@@ -265,7 +298,15 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
 
     capacity_options = _prose_capacity_options(profile, capacity_profile)
     checked, roles, maximum = _relational_prose_input(expression, argument_roles, profile, **capacity_options)
-    predicates = {symbol.name: symbol for symbol in checked.signature.symbols}
+    literal_profile = profile == RELATIONAL_STRING_LITERAL_PROSE_PROFILE
+    predicates = {symbol.name: symbol for symbol in checked.signature.symbols
+                  if symbol.kind is signatures.SymbolKind.PREDICATE}
+    literals = {symbol.name: symbol for symbol in checked.signature.symbols
+                if symbol.kind is signatures.SymbolKind.CONSTANT}
+    term_kinds = {ast.NodeKind.VARIABLE}
+    if literal_profile:
+        term_kinds.add(ast.NodeKind.CONSTANT)
+    used_literals = set()
     alpha_binders = profile == ALPHA_RELATIONAL_PROSE_PROFILE
     # The existing node bound limits this many binder introductions. Allow for
     # any generated names reserved by meaningful predicate declarations.
@@ -289,6 +330,12 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
             if binding is None or node.sort != binding[0]:
                 raise ValueError("explicitly bound same-sort variable required")
             return binding[1] + " of type " + node.sort.name
+        if kind == "constant" and literal_profile:
+            literal = literals.get(node.symbol)
+            if literal is None or node.sort != literal.range:
+                raise ValueError("declared String literal required")
+            used_literals.add(node.symbol)
+            return "string literal " + node.symbol
         if node.sort != signatures.BOOL_SORT:
             raise ValueError("formula Bool sort required")
         if kind == "predicate":
@@ -296,9 +343,10 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
                 raise ValueError("declared predicate required")
             symbol = predicates[node.symbol]
             if (len(node.arguments) != symbol.arity
-                    or any(child.kind is not ast.NodeKind.VARIABLE for child in node.arguments)
+                    or any(child.kind not in term_kinds for child in node.arguments)
                     or tuple(child.sort for child in node.arguments) != symbol.domain):
-                raise ValueError("complete ordered typed variable arguments required")
+                raise ValueError("complete ordered typed predicate arguments required" if literal_profile
+                                 else "complete ordered typed variable arguments required")
             used.add(node.symbol)
             values = [role + ": " + visit(child, bound, depth + 1)
                       for role, child in zip(roles[node.symbol], node.arguments, strict=True)]
@@ -324,7 +372,7 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
                 raise ValueError("exactly one binder per quantifier required")
             binder = node.binders[0]
             relational._safe_name(binder.name)
-            if (binder.name in seen_binders or binder.name in predicates
+            if (binder.name in seen_binders or binder.name in predicates or binder.name in literals
                     or binder.sort.name not in {"Object", "EventFrame", "TimeFrame"}):
                 raise ValueError("globally distinct nonshadowing typed binder required")
             seen_binders.add(binder.name)
@@ -367,9 +415,14 @@ def decompile_relational(expression, *, argument_roles, profile: str, capacity_p
         body = visit(checked.root, {}, 0)
         if used != set(predicates) or not seen_binders:
             raise ValueError("all declarations must occur in a closed quantified rule")
+        if used_literals != set(literals):
+            raise ValueError("every declared String literal must occur in the rule")
     lines = ["Typed legal rule: " + checked.family.value + "/" + checked.profile.value + ".",
              "Types: " + ", ".join(sorted(sort.name for sort in checked.signature.sorts
                                            if not sort.is_bool)) + "."]
+    for name in sorted(literals):
+        value = json.dumps(literals[name].metadata["literal"], ensure_ascii=False)
+        lines.append("String literal " + name + ": " + value + ".")
     for name in sorted(predicates):
         values = [role + " of type " + sort.name for role, sort in zip(
             roles[name], predicates[name].domain, strict=True)]

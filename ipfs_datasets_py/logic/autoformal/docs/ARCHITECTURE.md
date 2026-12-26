@@ -1,5 +1,21 @@
 # Architecture and owner map
 
+## Reading compiled rules without source text
+
+The calendar reader imports the retained artifacts under the selected
+toolchain and reconstructs the supported value from Lean. The flat
+prose profile also parses its controlled rendering and checks the
+reconstructed semantics. The counted trace reader retains its own
+profile. The relational reader checks literal String arguments and
+their ordered roles against typed values and theorem premises.
+
+Keep build identity, independent interpretation, source coordinates
+and statutory review separate. A successful readback can show which
+rule was compiled. It cannot establish that a clause was interpreted
+correctly. The score consumer verifies the recorded execution before
+crediting it. Use the producer and reader matching each historical
+record. Preserve the original bytes when generating new evaluations.
+
 ## Incremental evidence and formula decoder inputs
 
 For strict incremental builds the cache and receipt form a required

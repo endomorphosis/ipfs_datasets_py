@@ -143,6 +143,131 @@ current review, it reopens the selected rows, verifies the retained source
 signatures, and checks both the live producer generation and the sealed map.
 A restored opening follows the same readback before it is reused.
 
+## Exact String operands in authored mixed rules
+
+Use `legal_relational_string_literals_v1.prepare_mixed_string_literal_norm_v1`
+with the mixed request schema and the explicit profile
+`authored-many-sorted-relational-deontic-string-literals/v1`. Add an atomic
+`String` sort and a nullary String declaration such as
+`RequiredLabel` with metadata `{"literal": "NORTH—OPEN"}`. A String
+position in a declared predicate can then refer to that constant. Every
+literal declaration must occur, and its value must contain between 1 and
+512 UTF-8 bytes. String quantification, equality and functions remain
+outside the profile.
+
+The profile uses the existing mixed lowerer with fresh temporary binders
+for the named literals. That projection must fit the existing bounds.
+Specialization removes the temporary binders and puts the exact String
+values in their declared predicate positions. The original typed
+expression, ordered roles and literal names retain their identities.
+Use `validate_mixed_string_literal_norm_v1` with independent request and
+report hashes to replay the result. Existing mixed and compact consumers
+retain their producer identities.
+
+For controlled prose and the existing round-trip scorer, select
+`source-withheld-typed-relational-legal-prose-string-literals/v1`.
+The text carries each literal in a named declaration with canonical JSON
+string escaping. Its occurrences use that same name in the predicate
+arguments. The inverse preserves String values and implication direction
+without access to the original source prose.
+
+An authored applicability predicate can guard a necessary condition
+such as `ExternalLawApplies(x) → (Classified(x) → BearsLabel(x, RequiredLabel))`.
+The applicability predicate still needs a reviewed statutory binding.
+Preparation supplies no statutory interpretation, training eligibility or
+native preservation admission.
+
+### Propose quoted String rules from source text
+
+`legal_quoted_relational_source_v1.prepare_quoted_relational_candidate_v1`
+takes the original source bytes and a reusable predicate lexicon, each
+with its independently supplied SHA-256. The supported construction is
+`For each A and B, if G, L only if R.` or
+`For each A and B, if G, L whenever R.` Both quantify over the two named
+participants. The inner implication is `L → R` for `only if` and
+`R → L` for `whenever`. Exactly one matched curly quotation supplies a
+String payload. Punctuation, ASCII quotes and Unicode code points inside
+it are literal data.
+
+Use the `legal-quoted-relational-predicate-lexicon/v1` schema. Entries
+declare a predicate `symbol`, a lexical `pattern`, the argument
+`roles`, and an optional `literal_symbol`. A pattern such as
+`{subject} displays {literal} to {object}` consumes its entire clause.
+The semantic slots are subject, object, and then the String, even
+when the text places the quotation between the two participants.
+Explicit phrases such as `the sampling probe` or `the probe` refer to
+the previously declared participant if there is one unambiguous match.
+
+The result carries the exact request and grounding ranges when the
+whole input is supported. Character and UTF-8 byte intervals are
+half-open and refer to the original text. Unknown phrases, ambiguous
+participants, multiple lexical matches, and unsupported punctuation
+abstain. Freeze the lexicon and predictions before opening reference
+targets. The output is an unreviewed authored-profile candidate.
+Statutory qualification still requires independent evidence.
+
+#### Inspect the written clauses before resolving predicates
+
+`inspect_quoted_relational_surface_v1(source_raw, expected_source_sha256=...)`
+uses the same quote-aware scope grammar and takes only the pinned
+source bytes. It returns original character and byte ranges for the
+two binder declarations, the three written clauses, the connector,
+and the literal payload. Written participant mentions carry indices
+in declaration order. Mentions inside the quotation are ignored.
+
+Use these ranges to give a local model separate clause inputs without
+exposing the predicate lexicon or a reference action frame. A surface
+observation can include an unknown predicate phrase. It supplies no
+typed request or ordered argument roles. Apply the existing full-frame
+validator to the model's raw combined output before Lean.
+
+#### Inspect a pinned chapeau and adjacent quoted label
+
+`inspect_linked_label_surface_v1` takes the original concatenated bytes
+of two adjacent OLRC selections and the independently pinned custody
+record. The record supplies the source-version and distinct occurrence
+identities. The observer checks text hashes, direct chapeau/level
+selectors, and adjacency in original XML, character and byte
+coordinates. Its returned ranges are relative to the supplied slice.
+
+The bounded label shape retains the written external-law scope,
+treatment, qualifier cue, label introduction, display phrase and
+literal byte range. These observations supply no applicability
+decision or formal rule. Unsupported shapes and invalid custody stay
+visible separately.
+
+#### Validate decoder actions for this construction
+
+The numerical decoder can emit
+`source-bound-quoted-relational-actions/v1` through
+`legal_quoted_relational_decoder_output_v1`. Its 12-token frame
+contains BOS, an operator, three ordered triples for guard/left/right,
+and EOS. Each triple gives the predicate's ordinal in the pinned
+lexicon and the two participant indices in source binder order.
+`encode_quoted_relational_actions_v1` supplies diagnostic supervision
+from the fixed source parser.
+
+`decode_quoted_relational_actions_v1` checks the entire offered frame
+against the pinned source grounding. It supplies the exact typed
+request only for a complete match and keeps the original IDs on every
+disposition. Frame validation precedes typed lowering. Literal
+contents stay in the original UTF-8 source. The vocabulary and
+grounding give a finite action space for this construction.
+
+For a decoder that generates the written pieces separately, use
+`decode_quoted_relational_action_components_v1` with the closed keys
+`cue`, `guard`, `left`, and `right`. All four pieces must carry their
+own BOS and EOS, with expected lengths 3, 5, 5, and 5. The join retains
+the exact raw components and each boundary decision. It assembles a
+whole action frame only when all four components are structurally
+complete, then applies the same pinned source and lexicon checks.
+Incomplete or malformed pieces produce no typed request.
+
+For a model comparison, freeze raw generated frames before opening
+reference targets. The validator keeps incomplete, rejected, and
+abstained frames visible. A source-matching frame remains a candidate
+for independent compiled evaluation.
+
 ## Bounded candidate interface census
 
 The existing owner also exposes `prepare_candidate_ir_interface_v1`,

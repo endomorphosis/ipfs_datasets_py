@@ -1461,6 +1461,33 @@ def build_mixed_native(captured, preparation, executable, output, **overrides):
             timeout_seconds=12) | overrides))
 
 
+@pytest.mark.parametrize("negations", (27, 29))
+def test_mixed_native_preflight_replays_deep_prepared_source(
+        relational_preservation_fixtures, negations):
+    fixtures = relational_preservation_fixtures
+    ast, signatures, builder = fixtures.ast, fixtures.signatures, fixtures.Builder()
+    obj, event, time = (signatures.LogicSort(name) for name in ("Object", "EventFrame", "TimeFrame"))
+    subject = ast.mk_variable(builder.nid(), "subject", obj)
+    body = ast.mk_predicate(builder.nid(), "Observed", [subject])
+    for _ in range(negations):
+        body = ast.mk_not(builder.nid(), body)
+    root = ast.mk_forall(builder.nid(), [ast.Binder("subject", obj)], body)
+    signature = signatures.LogicSignature(
+        "fixture:mixed-depth", family="tdfol", profile="tdfol_default", sorts=(obj, event, time),
+        symbols=(signatures.declare_predicate("Observed", (obj,)),),
+    )
+    request = {
+        "schema": fixtures.bridge.MIXED_REQUEST_SCHEMA, "profile": fixtures.bridge.MIXED_PROFILE,
+        "interpretation_status": "authored_unreviewed_declaration",
+        "expression": ast.TypedExpression("fixture:mixed-depth", root, signature).to_dict(),
+        "argument_roles": [{"symbol": "Observed", "roles": ["subject"]}], "source_binding": None,
+    }
+    captured = mixed_native_capture(fixtures, request)
+    preparation = mixed_native_preparation(captured)
+
+    assert validate_mixed_native(captured, preparation) == preparation
+
+
 def assert_mixed_native_scope(receipt, *, passed):
     assert receipt["profile"] == native.MIXED_PROFILE
     assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is passed
@@ -1679,6 +1706,7 @@ def test_mixed_native_changed_offered_project_refuses_before_lazy_owners(mixed_n
 @pytest.mark.parametrize("damage", [
     "report_nonfinite", "report_not_dict", "request_mutable",
     "request_duplicate", "request_nonfinite", "request_oversize",
+    "report_overdepth", "request_overdepth",
 ])
 def test_mixed_native_ordinary_bounds_refuse_before_operation_owner_loading(mixed_native_base, damage):
     captured, preparation = mixed_native_base
@@ -1688,6 +1716,16 @@ def test_mixed_native_ordinary_bounds_refuse_before_operation_owner_loading(mixe
         report = {"bad": float("nan")}
     elif damage == "report_not_dict":
         report = []
+    elif damage in ("report_overdepth", "request_overdepth"):
+        too_deep = 0
+        for _ in range(96):
+            too_deep = [too_deep]
+        if damage == "report_overdepth":
+            report = {"nested": too_deep}
+            kwargs["expected_report_sha256"] = sha(canonical(report))
+        else:
+            raw = canonical({"nested": too_deep})
+            kwargs["expected_request_sha256"] = sha(raw)
     elif damage == "request_mutable":
         raw = bytearray(raw)
     else:
@@ -2980,3 +3018,267 @@ def test_native_report_physical_separators(base, separator):
     assert passed is (separator in ("\n", "\r\n"))
     assert bool(errors) is not passed
     assert not native._axiom_observations(log + "\r", "", meta(preparation))[2]
+
+
+@pytest.fixture(scope="module")
+def string_literal_native_base(relational_preservation_fixtures):
+    fixtures = relational_preservation_fixtures
+    request = fixtures._mixed_literal_label_request(
+        label='“Café” — "AIR" \\ return\nnext\rtab\tend', two_labels=True)
+    captured = fixtures._mixed_literal_prepare(request), canonical(request)
+    report, raw = captured
+    preparation = preparer.prepare_string_literal_relational_ast_preservation(
+        report, raw, expected_report_sha256=sha(canonical(report)),
+        expected_request_sha256=sha(raw), toolchain=TOOLCHAIN)
+    return captured, preparation
+
+
+def validate_string_literal_native(captured, preparation, **overrides):
+    report, raw = captured
+    return native.validate_string_literal_relational_ast_preservation(
+        preparation, report, raw, **(mixed_native_arguments(captured, preparation) | overrides))
+
+
+def build_string_literal_native(captured, preparation, executable, output, *, timeout_seconds=12):
+    report, raw = captured
+    return native.build_string_literal_relational_ast_preservation(
+        preparation, report, raw, **mixed_native_arguments(captured, preparation),
+        lake_executable=str(executable), output_directory=output, timeout_seconds=timeout_seconds)
+
+
+def assert_string_literal_native_scope(receipt, *, passed):
+    assert receipt["profile"] == "replayed-typed-many-sorted-relational-deontic-string-literal-preservation/v1"
+    assert receipt["typed_string_literal_count"] == 2
+    assert receipt["build_passed"] is receipt["kernel_proofs_checked"] is passed
+    assert all(receipt[field] is passed for field in MIXED_NATIVE_PROOF_FIELDS)
+    assert receipt["native_ast"] is None
+    assert receipt["native_ast_value_preservation_proved"] is False
+    assert receipt["native_TDFOL_route_used"] is receipt["native_parser_roundtrip"] is False
+    original = receipt["original_preparation_state"]
+    assert original["profile"] == "typed-many-sorted-relational-deontic-string-literal-preservation/v1"
+    assert original["preparation_only"] is True
+    assert original["source_custody"]["reviewed_admission_or_graph_replayed"] is False
+    assert not any(original["authority"].values())
+    assert_no_authority(receipt)
+
+
+@pytest.mark.parametrize("field", [
+    "expected_preparation_sha256", "expected_report_sha256", "expected_request_sha256",
+])
+def test_string_literal_native_requires_each_independent_pin_before_loading_owners(
+        string_literal_native_base, field):
+    captured, preparation = string_literal_native_base
+    with patch.object(native, "_owners", side_effect=AssertionError("operation owners reached")):
+        with pytest.raises(ValueError, match="pin differs"):
+            validate_string_literal_native(captured, preparation, **{field: "0" * 64})
+
+
+def test_string_literal_native_routes_cannot_exchange_existing_mixed_preparations(
+        mixed_native_base, string_literal_native_base):
+    with patch.object(native, "_owners", side_effect=AssertionError("operation owners reached")):
+        with pytest.raises(ValueError, match="explicit native preservation preparation profile differs"):
+            validate_string_literal_native(*mixed_native_base)
+        with pytest.raises(ValueError, match="explicit native preservation preparation profile differs"):
+            validate_mixed_native(*string_literal_native_base)
+
+
+@pytest.fixture
+def admitted_string_compiler(synthetic_compiler, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import legal_counted_relation_trace_readback_v1 as guarded
+    from ipfs_datasets_py.logic.backends import resource_admission
+    from ipfs_datasets_py.logic.backends.kernel import lean as kernel
+
+    def install(preparation, *, damage=None, stdout=None):
+        executable, calls = synthetic_compiler(preparation, stdout=stdout,
+            result_changes={"process_tree_terminated": damage == "stopped"})
+        paths = (executable, executable.with_name("lean"))
+        assert all(path.is_file() for path in paths)
+        version = TOOLCHAIN.rsplit(":v", 1)[1]
+        banners = {"lake": f"Lake version 5.0.0-src+fixture (Lean version {version})\n",
+                   "lean": f"Lean (version {version}, authored fixture)\n"}
+        selected = []
+        # The existing bounded tool fixture checks the exact 12s compiler
+        # ceiling. Freeze the caller clock only for these no-runtime samples.
+        started = native.monotonic()
+        monkeypatch.setattr(native, "monotonic", lambda: started)
+
+        def fake_binaries(lake, expected):
+            assert lake == executable
+            assert expected == {str(path): sha(path.read_bytes()) for path in paths}
+            return tuple(kernel._native_executable_snapshot(str(path)) for path in paths)
+
+        caught = process.BoundedToolRunner.run
+
+        def admitted_run(self, request, *, cancellation=None):
+            selected.append(self)
+            assert self.cpu_slots == 1 and self.child_process_slots == 1
+            if request.argv[-1] != "--version":
+                assert len(selected) == 3
+                result = caught(self, request, cancellation=cancellation)
+                if damage == "replaced":
+                    # A new inode with exactly the same digest is a new compiler.
+                    compiler = paths[1]
+                    replacement = compiler.with_name("new-lean")
+                    replacement.write_bytes(compiler.read_bytes())
+                    replacement.replace(compiler)
+                return result
+            expected = paths[len(selected) - 1]
+            assert request.argv == (str(expected), "--version")
+            assert request.owned_process_observation and request.limits.resident_memory_bytes == 512 << 20
+            assert 0 < request.limits.timeout_seconds <= 5
+            return process.ToolRunResult(
+                interface_version="synthetic-unit-boundary/v1", runtime=process.ToolRuntime.NATIVE,
+                command=request.argv, returncode=0, stdout=banners[expected.name], stderr="",
+                elapsed_seconds=0.01, output_files={}, pid=123, native_lifecycle=lifecycle(
+                    leader_reaped=damage != "unreaped"))
+
+        monkeypatch.setattr(guarded, "_binaries", fake_binaries)
+        monkeypatch.setattr(resource_admission.ResourceAdmittedToolRunner, "run", admitted_run)
+        return executable, calls, selected
+    return install
+
+
+@pytest.mark.parametrize("synthetic_compiler", [("lake", "lean")], indirect=True)
+@pytest.mark.parametrize("damage", ["clean", "unreaped", "stopped", "replaced"])
+def test_string_literal_admitted_compiler_custody(
+        string_literal_native_base, admitted_string_compiler, tmp_path, damage):
+    captured, preparation = string_literal_native_base
+    executable, calls, selected = admitted_string_compiler(preparation, damage=damage)
+    output = tmp_path / damage
+    if damage == "unreaped":
+        with pytest.raises(RuntimeError, match="version"):
+            build_string_literal_native(captured, preparation, executable, output)
+        assert len(selected) == 1 and not calls and not output.exists()
+        return
+    receipt = build_string_literal_native(captured, preparation, executable, output)
+    assert len(calls) == 1 and len(selected) == 3 and all(r is selected[0] for r in selected)
+    assert_string_literal_native_scope(receipt, passed=damage == "clean")
+    observations = receipt["native_observations"]
+    assert observations["binaries_unchanged"] is (damage != "replaced")
+    assert set(observations["version_probes"]) == {"lake", "lean"}
+    assert all(v["lifecycle"]["leader_reaped"] for v in observations["version_probes"].values())
+    if damage != "clean":
+        return
+    artifacts = {name: (output / relative).read_bytes() for name, relative in observations["artifact_files"].items()}
+    raw = (output / "build-receipt.json").read_bytes()
+    pins = observations["binary_sha256"]
+    foreign = pins | {str(executable): "f" * 64}
+    with pytest.raises(ValueError, match="independently pinned String build"):
+        native.readback_compiled_string_literal_relational_ast_preservation(
+            artifacts, raw, expected_build_receipt_sha256=sha(raw), expected_binary_sha256=foreign,
+            lake_executable=executable)
+    altered = canonical(receipt | {"training_mask": 1})
+    with pytest.raises(ValueError, match="conditional String proof scope"):
+        native.readback_compiled_string_literal_relational_ast_preservation(
+            artifacts, altered, expected_build_receipt_sha256=sha(altered), expected_binary_sha256=pins,
+            lake_executable=executable)
+    assert len(selected) == 3
+
+
+@pytest.mark.parametrize("synthetic_compiler", [("lake", "lean")], indirect=True)
+@pytest.mark.parametrize("damage", ["missing", "aliased_legacy_namespace"])
+def test_string_literal_native_refuses_missing_or_aliased_qualified_axiom_observations(
+        mixed_native_base, string_literal_native_base, admitted_string_compiler, tmp_path, damage):
+    captured, preparation = string_literal_native_base
+    lines = axiom_stdout(preparation).splitlines()
+    lines.pop()
+    if damage == "aliased_legacy_namespace":
+        previous = meta(mixed_native_base[1])["theorems"][-1]
+        lines.append(f"'{previous}' does not depend on any axioms")
+    executable, calls, selected = admitted_string_compiler(preparation, stdout="\n".join(lines) + "\n")
+    receipt = build_string_literal_native(captured, preparation, executable, tmp_path / damage)
+    assert len(calls) == 1 and len(selected) == 3 and all(r is selected[0] for r in selected)
+    observed = receipt["native_observations"]
+    assert observed["manifest_coverage_passed"] and observed["executed_project_readback_passed"]
+    assert observed["axiom_observations_passed"] is False
+    required = meta(preparation)["theorems"]
+    assert all(observed["theorem_axiom_dependencies"][name] == [] for name in required[:-1])
+    assert required[-1] not in observed["theorem_axiom_dependencies"]
+    assert_string_literal_native_scope(receipt, passed=False)
+
+
+def test_installed_lean_string_literal_relational_preservation(string_literal_native_base, tmp_path):
+    executable, binaries = _installed_lean_campaign_binaries()
+    captured, preparation = string_literal_native_base
+    output = tmp_path / "actual-string-literal-preservation"
+    receipt = build_string_literal_native(captured, preparation, executable, output, timeout_seconds=30)
+    _assert_installed_lean_preservation(receipt, preparation, executable, binaries, native.STRING_LITERAL_PROFILE)
+    assert_string_literal_native_scope(receipt, passed=True)
+    manifest = meta(preparation)
+    assert [name.rsplit(".", 1)[1] for name in manifest["theorems"]] == list(MIXED_NATIVE_THEOREM_SUFFIXES)
+    for field in MIXED_NATIVE_SUBJECT_FIELDS:
+        assert receipt[field] == manifest[field]
+    for path, digest in manifest["mixed_producer_pins"].items():
+        assert receipt["native_observations"]["producer_pins"][path] == digest
+    for name, text in preparation.files:
+        assert (output / "project" / name).read_bytes() == text.encode()
+        assert (output / "executed-inputs" / name).read_bytes() == text.encode()
+    assert json.loads((output / "build-receipt.json").read_bytes()) == receipt
+
+
+def test_installed_lean_string_literal_compiled_readback(string_literal_native_base, tmp_path):
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer.resource_scheduler import (
+        GlobalResourceScheduler, ResourceSchedulerConfig,
+    )
+
+    executable, binaries = _installed_lean_campaign_binaries()
+    captured, preparation = string_literal_native_base
+    output = tmp_path / "readback-build"
+    receipt = build_string_literal_native(captured, preparation, executable, output, timeout_seconds=30)
+    assert_string_literal_native_scope(receipt, passed=True)
+    observations = receipt["native_observations"]
+    raw_receipt = (output / "build-receipt.json").read_bytes()
+    artifacts = {name: (output / relative).read_bytes()
+                 for name, relative in observations["artifact_files"].items()}
+    from functools import partial
+    readback = partial(native.readback_compiled_string_literal_relational_ast_preservation,
+                       expected_binary_sha256=binaries)
+    receipt_pin = sha(raw_receipt)
+
+    # The reverse entry accepts four artifacts and a detached receipt. A source
+    # file cannot substitute for an artifact, even when the other three match.
+    with pytest.raises(ValueError, match="receipt pin differs"):
+        readback(artifacts, raw_receipt + b" ", expected_build_receipt_sha256=receipt_pin, lake_executable=executable)
+    with pytest.raises(ValueError, match="artifact inventory"):
+        readback(artifacts | {"preservation-inputs.json": captured[1]}, raw_receipt,
+                 expected_build_receipt_sha256=receipt_pin, lake_executable=executable)
+    instance = next(name for name in artifacts if "/Instance" in name)
+    altered = bytes([artifacts[instance][0] ^ 1]) + artifacts[instance][1:]
+    with pytest.raises(ValueError, match="artifact identity"):
+        readback(artifacts | {instance: altered}, raw_receipt,
+                 expected_build_receipt_sha256=receipt_pin, lake_executable=executable)
+    with pytest.raises(ValueError, match="qualified String preservation"):
+        foreign = canonical(receipt | {"profile": native.MIXED_PROFILE})
+        readback(artifacts, foreign, expected_build_receipt_sha256=sha(foreign), lake_executable=executable)
+    truncated = canonical(receipt | {"native_observations": observations | {"output_truncated": True}})
+    with pytest.raises(ValueError, match="complete String build observations"):
+        readback(artifacts, truncated, expected_build_receipt_sha256=sha(truncated), lake_executable=executable)
+
+    scheduler = GlobalResourceScheduler(ResourceSchedulerConfig.for_proof_host(
+        state_path=tmp_path / "readback-resources.json", total_cpu_slots=1, total_memory_mb=2048,
+        total_child_process_slots=1, lane_reservations={}))
+    result = readback(artifacts, raw_receipt, expected_build_receipt_sha256=receipt_pin,
+                      lake_executable=executable, timeout_seconds=45, scheduler=scheduler)
+    assert result["status"] == "passed"
+    assert result["source_text_staged"] is False and result["build_receipt_sha256"] == receipt_pin
+    assert result["observed_typed_expression"] == captured[0]["typed_expression"]
+    assert result["observed_argument_roles"] == captured[0]["argument_roles"]
+    for key in ("observation", "exact_value"):
+        assert result["execution"][key]["returncode"] == 0
+        life = result["execution"][key]["lifecycle"]
+        assert life["leader_reaped"] and life["cleanup_confirmed"]
+        assert not (life["remaining_group_members"] or life["remaining_tracked_descendants"])
+    assert len(result["execution"]["observation"]["axiom_free_theorems"]) == 5
+    assert result["execution"]["exact_value"]["axiom_free_theorems"] == ["legalStringReadbackExact"]
+    prose = result["prose_reconstruction"]
+    assert prose["measurements"]["typed_structure_equal"]
+    assert prose["measurements"]["canonical_prose_fixed_point"]
+    assert prose["measurements"]["original_utf8_exact"] is None
+    assert prose["original_source_available_to_realizer"] is prose["serialized_ast_available_to_inverse"] is False
+    assert "Café" in prose["normalized_prose"]
+    assert not any(result["authority"].values())
+    assert result["training_mask"] == result["evaluation_gold_mask"] == 0
+    state = json.loads(scheduler.state_path.read_bytes())
+    assert not state["leases"] and not state["waiters"]
+    # Two admitted compiler probes, observation and exact-value recheck.
+    assert state["metrics"]["acquisitions_total"] == state["metrics"]["releases_total"] == 4

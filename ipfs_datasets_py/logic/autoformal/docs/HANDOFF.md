@@ -1,5 +1,30 @@
 # Current handoff
 
+### Read back compiled calendar rules
+
+Call `legal_calendar_lake.build_qualified_legal` with
+`retain_compiled_modules=True` and retain the verified digests separately.
+Give `readback_compiled_calendar` the artifact bytes keyed by relative
+path and the independently selected artifact and compiler digests.
+The default reads effective dates and event deadlines. Select
+`compiled-flat-deontic-readback/v1` for literal flat rules, or
+`compiled-flat-deontic-prose-replay/v1` to reparse the controlled
+rendering before kernel checking. Compare normalized typed rules.
+Original spelling and surface order can be lost.
+
+The current reconciliation keeps the existing counted profile and
+separates flat execution checks from saved decoder scoring. The
+relational String path checks the retained module chain and the
+independent typed source. See [the native preservation guide](guides/legal_native_ast_preservation.md).
+
+Local software checks passed 2,780 distinct cases. An additional
+selection passed 461 cases, 49 new to that count. Separately, 36
+opt-in cases passed with Lean 4.34.1, including 18 counted compatibility
+cases. Another 70 opt-in tests were skipped. The roster checks used
+local collection and deliberate XML mutations. The Lean checks used
+fictional inputs and establish only the tested conditional statements.
+They grant no legal review, training label or model promotion.
+
 ## IPFSLogic 0.30 reads proposed rules and checks physical byte coverage
 
 Start with [the replay instructions and denominators](guides/uscode_source_coordinates.md#check-passage-bytes-and-replay-proposed-rules).

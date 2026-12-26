@@ -22,12 +22,19 @@ from . import legal_flat_scope_dependencies_v2 as previous_v2
 
 SCHEMA = 'legal-flat-scope-dependency-evidence/v3'
 PROFILE = 'declared-local-flat-surface-grammar/v3'
+COPULAR_STATE_PROFILE = 'declared-local-flat-copular-state-grammar/v1'
+COPULAR_STATE_ATOM_GRAMMAR = 'bounded-local-copular-state-atoms/v1'
+_ADDITIONAL_COPULAR_STATE = re.compile(
+    rf'(?P<subject>{previous_v2.SUBJECT})\s+(?:is|are|was|were)\s+(?:not\s+)?(?:intact|dry|empty)', re.I,
+)
+_QUALIFIER_SEPARATOR = re.compile(r'[\s,.;!?]*')
 CAPTION_GRAMMAR = 'explicit-editorial-cross-reference-caption/v1'
 LOCATOR = r'[1-9][0-9]{0,5}(?:\.[0-9]{1,6}){0,2}(?:\([A-Za-z0-9]{1,4}\)){0,2}'
 CAPTION = re.compile(r'(?<!\S)Editorial[ \t]+cross-reference:[ \t]+section[ \t]+'
                      rf'(?P<locator>{LOCATOR})\.(?=$|\s)', re.I)
 GOVERNED_CAPTION = re.compile(r'\b(?:under|pursuant\s+to|subject\s+to|in\s+accordance\s+with|'
                               r'as\s+(?:provided|defined)\s+(?:in|by))(?:\s+the)?\s*$', re.I)
+DISJUNCTION = re.compile(r'\b(?:or|nor)\b', re.I)
 MAX_SOURCE_BYTES = 40000
 MAX_TOKENS = 512
 MAX_NORMS = 8
@@ -40,7 +47,12 @@ TEMPORAL = re.compile(r'\b(?:within\s+\d+(?:\.\d+)?\s+(?:days?|hours?)|(?:before
 ABBREVIATION = re.compile(r'\b(?:U\.S\.C\.|U\.S\.|Dept\.|Sec\.|No\.|Co\.|Corp\.|Inc\.|Ltd\.|Jr\.|Sr\.|Art\.)', re.I)
 DECIMAL = re.compile(r'\b\d+(?:\.\d+)+\b')
 MAY_DATE = re.compile(r'\bMay\s+\d{1,2}(?:,\s*\d{4})?\b')
-REFERENCE = re.compile(r'\b(?:section|subsection|paragraph|chapter)\s+\d|\b(?:subject\s+to|pursuant\s+to|as\s+defined\s+in|in\s+accordance\s+with)\b', re.I)
+REFERENCE = re.compile(
+    r'\b(?:section|subsection|paragraph|chapter)\s+\d'
+    r'|\b(?:subject\s+to|pursuant\s+to|as\s+defined\s+in|in\s+accordance\s+with)\b'
+    r'|\bfor\s+(?:the\s+)?purposes\s+of\s+(?:a|any|another|the)\s+provisions?\s+of\s+law\b',
+    re.I,
+)
 ANAPHORA = re.compile(r'\b(?:the\s+foregoing|as\s+above|such\s+(?:condition|exception|requirement)|following\s+(?:rules|requirements))\b', re.I)
 HEADING_PATTERNS = (
     re.compile(r'\(\d{1,3}\)\s+[A-Z][A-Za-z -]{0,60}:\s*'),
@@ -278,9 +290,36 @@ def _prepare_caption_structure(source,source_plan,*,expected_plan_sha256,profile
     return deepcopy(value)
 
 
-def validate_flat_scope_dependencies(source,source_plan,evidence,*,expected_plan_sha256):
+def _extend_local_copular_states(text, structure, atoms):
+    qualifiers = {node['node_id']: node for node in structure['qualifier_nodes']
+                  if node['attachment_status'] == 'local_declared_atom'}
+    norms = {node['node_id']: node for node in structure['modal_nodes']}
+    for atom in atoms:
+        atom['grammar'] = COPULAR_STATE_ATOM_GRAMMAR
+        if atom['within_declared_atom_grammar']:
+            continue
+        matched = _ADDITIONAL_COPULAR_STATE.fullmatch(atom['source_text'])
+        if not matched or previous_v2.SUBJECT_RESERVED.search(matched['subject']) or MODAL.search(matched['subject']):
+            continue
+        cue = qualifiers[atom['qualifier_id']]
+        norm = norms[atom['owner_norm_id']]
+        if cue['char_start'] >= norm['char_end']:
+            # The original recognizer clips at commas. A newly matched atom
+            # must account for the suffix up to the next cue or sentence end.
+            suffix_end = min((following['char_start'] for following in qualifiers.values()
+                if following['owner_norm_id'] == norm['node_id'] and following['char_start'] >= atom['char_end']),
+                default=norm['segment_span'][1])
+            if not _QUALIFIER_SEPARATOR.fullmatch(text[atom['char_end']:suffix_end]):
+                continue
+        atom.update(matched_rule='copular_state', within_declared_atom_grammar=True)
+
+
+def validate_flat_scope_dependencies(source, source_plan, evidence, *, expected_plan_sha256, profile=PROFILE):
     _require(type(evidence) is dict,'closed dependency evidence required')
-    expected=prepare_flat_scope_dependencies(source,source_plan,expected_plan_sha256=expected_plan_sha256)
+    options = {'expected_plan_sha256': expected_plan_sha256}
+    if profile != PROFILE:
+        options['profile'] = profile
+    expected = prepare_flat_scope_dependencies(source, source_plan, **options)
     _require(composition._wire(evidence)==composition._wire(expected),'dependency evidence differs from authoritative regeneration')
     return expected
 
@@ -290,16 +329,17 @@ def prepare_flat_scope_dependencies(source, source_plan, *, expected_plan_sha256
 
     The whole source and every supplied cut remain authoritative. Caption
     recovery is an explicit surface convention, never statutory interpretation.
-    Copular/time attachment and the finite v2 local-atom grammar are unchanged.
+    The optional copular-state profile extends the finite atom vocabulary.
     """
-    _require(profile == PROFILE, 'explicit supported dependency v3 profile required')
+    _require(profile in (PROFILE, COPULAR_STATE_PROFILE), 'explicit supported dependency v3 profile required')
     structure = _prepare_caption_structure(source, source_plan, expected_plan_sha256=expected_plan_sha256)
     old = previous_v2.prepare_flat_scope_dependencies(source, source_plan, expected_plan_sha256=expected_plan_sha256)
     text = structure['source']['source_text']
     captions = [p for p in structure['protected_spans'] if p['kind'] == 'editorial_cross_reference']
     quoted = [p for p in structure['protected_spans'] if p['kind'] == 'quoted_literal']
     masked = _mask(text, quoted + captions)
-    cue_findings = [_node(text, reason, *m.span()) for reason, pattern in previous_v2.UNCLASSIFIED
+    cue_patterns = (*previous_v2.UNCLASSIFIED, ('unclassified_disjunction', DISJUNCTION))
+    cue_findings = [_node(text, reason, *m.span()) for reason, pattern in cue_patterns
                     for m in pattern.finditer(masked)]
     governed = []
     for caption in captions:
@@ -310,18 +350,24 @@ def prepare_flat_scope_dependencies(source, source_plan, *, expected_plan_sha256
                                   caption_span=[caption['char_start'], caption['char_end']]))
     editorial = previous_v2._editorial_findings(text, structure)
     atoms = previous_v2._local_atom_findings(text, structure)
+    extended = profile == COPULAR_STATE_PROFILE
+    if extended:
+        _extend_local_copular_states(text, structure, atoms)
     extra = sorted({p['kind'] for p in cue_findings + governed + editorial} |
         ({'local_qualifier_atom_outside_declared_grammar'} if any(not p['within_declared_atom_grammar'] for p in atoms) else set()))
     reasons = sorted(set(structure['reasons'] + extra))
     result = {k: deepcopy(v) for k, v in structure.items() if k != 'evidence_sha256'}
-    result.update(status='deferred' if reasons else 'structurally_flat', allows_flat_composition=not reasons,
+    result.update(profile=profile, status='deferred' if reasons else 'structurally_flat', allows_flat_composition=not reasons,
         reasons=reasons, previous_v2_evidence=old, recomputed_caption_evidence=structure,
         explicit_caption_spans=captions, governed_caption_findings=governed, additional_reasons=extra,
         unclassified_cue_findings=cue_findings, editorial_findings=editorial, local_atom_checks=atoms,
-        local_atom_grammar=previous_v2.ATOM_GRAMMAR, caption_grammar=CAPTION_GRAMMAR,
+        local_atom_grammar=COPULAR_STATE_ATOM_GRAMMAR if extended else previous_v2.ATOM_GRAMMAR,
+        caption_grammar=CAPTION_GRAMMAR,
         previous_deferral_recovered=not old['allows_flat_composition'] and not reasons,
         monotone_veto_over_v2=False, scope_or_clause_model_changed=False,
         claim='Declared editorial-caption protection and unchanged local-predicate grammar; no verified statutory scope or source semantics.',
-        coverage_limit='Only the exact caption marker with bounded locator is protected. Governed references, malformed captions, nested norms and ambiguous qualifier/time attachment defer.')
+        coverage_limit='Only the exact caption marker with bounded locator is protected. Governed references, malformed captions, nested norms, unquoted disjunction and ambiguous qualifier/time attachment defer.')
+    if extended:
+        result['claim'] = 'Declared editorial-caption protection and bounded local copular states; no verified statutory scope or source semantics.'
     result['evidence_sha256'] = digest(result)
     return deepcopy(result)

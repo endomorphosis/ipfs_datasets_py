@@ -13,16 +13,16 @@ DEADLINE = 'within 7 calendar days after event "new_court_notice"'
 SLOTS = ("actor", "action", "object", "conditions", "exceptions", "temporal")
 
 
-def _source(envelope, *, condition="application_received", object_name="récord"):
+def _source(envelope, *, condition="application_received", object_name="récord", action="retain"):
     return (
-        f'Norm: "agency" must "retain" "{object_name}". '
+        f'Norm: "agency" must "{action}" "{object_name}". '
         f'Conditions: "{condition}". Exceptions: "waiver". Temporal: {envelope}.'
     )
 
 
-def _canonical(*temporal, condition="application_received", object_name="récord"):
+def _canonical(*temporal, condition="application_received", object_name="récord", action="retain"):
     return {"rules": [{
-        "modality": "O", "actor": "agency", "action": "retain", "object": object_name,
+        "modality": "O", "actor": "agency", "action": action, "object": object_name,
         "conditions": [condition], "exceptions": ["waiver"], "temporal": sorted(temporal),
     }]}
 
@@ -32,8 +32,8 @@ def _pointer(source, value, *, start=None):
     return {"present": True, "text": value, "char_start": start, "char_end": start + len(value)}
 
 
-def _prediction(source, envelope, *, condition="application_received", object_name="récord"):
-    canonical = _canonical(envelope, condition=condition, object_name=object_name)
+def _prediction(source, envelope, *, condition="application_received", object_name="récord", action="retain"):
+    canonical = _canonical(envelope, condition=condition, object_name=object_name, action=action)
     rule, = canonical["rules"]
     facets = {
         field: _pointer(source, rule[field][0] if type(rule[field]) is list else rule[field])
@@ -57,6 +57,25 @@ def test_training_projection_preserves_the_complete_source_envelope_in_source_or
         "canonical_ir": _canonical(envelope),
     }
     assert example == original
+
+
+def test_training_and_source_only_replay_keep_the_full_action_phrase():
+    action = "submit a notice"
+    envelope = "; ".join((DATE, DEADLINE))
+    source = _source(envelope, action=action)
+    expected = _canonical(DATE, DEADLINE, action=action)
+    projected = subject.project_training_example({"id": "action-phrase", "source_text": source, "canonical_ir": expected})
+    audit = subject.span.audit_examples([projected])
+    assert audit["all_supported"] and audit["accepted_ids"] == ["action-phrase"]
+    assert projected["canonical_ir"] == _canonical(envelope, action=action)
+
+    proposed = _prediction(source, envelope, action=action)
+    expanded = subject.expand_prediction(source, proposed)
+    assert expanded["status"] == "decoded" and expanded["canonical_ir"] == expected
+    assert expanded["target_access"] is expanded["teacher_forcing"] is False
+
+    truncated = _prediction(source, envelope, action="submit")
+    assert subject.expand_prediction(source, truncated)["status"] == "abstained"
 
 
 @pytest.mark.parametrize("parts", [(DATE, DEADLINE), (DEADLINE, DATE)])

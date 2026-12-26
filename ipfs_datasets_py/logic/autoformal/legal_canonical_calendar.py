@@ -28,6 +28,10 @@ EFFECTIVE_SCHEMA = "legal-canonical-effective-date/v1"
 EFFECTIVE_INTERPRETATION_SCHEMA = "legal-canonical-effective-date-interpretation/v1"
 EFFECTIVE_PROFILE = "canonical-explicit-effective-date/v1"
 DECLARATION_SCOPE = previous.DECLARATION_SCOPE
+FLAT_ACTION_SCHEMA = "legal-canonical-flat-action-phrase/v1"
+FLAT_ACTION_INTERPRETATION_SCHEMA = "legal-canonical-flat-action-phrase-interpretation/v1"
+FLAT_ACTION_PROFILE = "canonical-explicit-flat-action-phrase/v1"
+
 _CALENDAR = re.compile(r"before ([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _CALENDAR_CHOICES = {"temporal_kind": "before_calendar_date", "calendar": "proleptic_gregorian",
     "ordinal_epoch": "0001-01-01", "ordinal_epoch_value": 1, "time_domain": "discrete_nat_days",
@@ -60,6 +64,9 @@ _CIVIL_COMPARISON_CHOICES = {
 _CIVIL_COMPARISON_FIELDS = (
     "comparison", "anchor_dates", "workday_calendar", "alternative_cutoffs", "date", "date_ordinal",
 )
+_ACTION_SEMANTICS = "opaque_source_action_predicate"
+_QUALIFIER_SEMANTICS = "opaque_source_qualifier_predicate"
+_NORM_CUES = {"O": "must", "P": "may", "F": "must not"}
 _EFFECTIVE_PLACEMENT = "activation_at_evaluation_origin_before_modality"
 _EFFECTIVE_CHOICES = {
     "effective_from": {"placement": _EFFECTIVE_PLACEMENT, "lower_inclusive": True},
@@ -350,6 +357,39 @@ def _check_quoted_absolute_source(candidate):
     return checked, pins
 
 
+def _qualifier_phrase_spans(statement, line, line_start, source_index):
+    """Bind a supported phrase to its quoted slot in the replayed source norm."""
+    fields = (("conditions", "Conditions"), ("exceptions", "Exceptions"))
+    if not any(base._is_action_phrase(literal) for field, _ in fields for literal in getattr(statement, field)):
+        return []
+    actor, action, obj = (json.dumps(value, ensure_ascii=False)
+                          for value in (statement.actor, statement.action, statement.object))
+    head = f"Norm: {actor} {_NORM_CUES[statement.modality]} {action} {obj}."
+    if not line.startswith(head):
+        raise ValueError("qualifier phrases require the exact source norm")
+    cursor = len(head)
+    spans = []
+    for field, label in fields:
+        literals = getattr(statement, field)
+        if not literals:
+            continue
+        prefix = f" {label}: "
+        if not line.startswith(prefix, cursor):
+            raise ValueError("qualifier phrase differs from its exact source section")
+        cursor += len(prefix)
+        for index, literal in enumerate(literals):
+            quoted = json.dumps(literal, ensure_ascii=False)
+            suffix = "; " if index + 1 < len(literals) else "."
+            if not line.startswith(quoted + suffix, cursor):
+                raise ValueError("qualifier phrase differs from its exact quoted source slot")
+            if base._is_action_phrase(literal):
+                start = line_start + cursor + 1
+                spans.append({"source_statement_index": source_index, "facet": field, "source_text": literal,
+                              "source_span": {"char_start": start, "char_end": start + len(literal)}})
+            cursor += len(quoted) + len(suffix)
+    return spans
+
+
 def _typed_event_deadline_spans(typed, source_text):
     from ..TDFOL.compiler_repairs import TemporalDeadline, render_temporal_deadline
 
@@ -396,6 +436,25 @@ def _typed_calendar_source_candidate(source_text, candidate_id):
         effective=True)
     evidence = {"typed_source_ir": typed.to_dict(), "canonical_to_source_statement_index": source_order}
     evidence["typed_event_deadline_spans"] = _typed_event_deadline_spans(typed, source_text)
+    action_phrases, qualifier_phrases = [], []
+    line_start = 0
+    for source_index, (statement, line) in enumerate(zip(typed.statements, source_text.split("\n"), strict=True)):
+        qualifier_phrases.extend(_qualifier_phrase_spans(statement, line, line_start, source_index))
+        if base._is_action_phrase(statement.action):
+            # Exact renderer replay fixes the quoted actor and modality prefix.
+            # The same words in other slots cannot supply the action span.
+            actor = json.dumps(statement.actor, ensure_ascii=False)
+            prefix = f'Norm: {actor} {_NORM_CUES[statement.modality]} "'
+            if not line.startswith(prefix + statement.action + '" '):
+                raise ValueError("action phrase differs from its exact source slot")
+            start = line_start + len(prefix)
+            action_phrases.append({"source_statement_index": source_index, "source_text": statement.action,
+                "source_span": {"char_start": start, "char_end": start + len(statement.action)}})
+        line_start += len(line) + 1
+    if action_phrases:
+        evidence["typed_action_phrase_spans"] = action_phrases
+    if qualifier_phrases:
+        evidence["typed_qualifier_phrase_spans"] = qualifier_phrases
     return candidate, evidence
 
 
@@ -425,7 +484,7 @@ def _checked_calendar_candidate(candidate, effective):
     return checked, typed
 
 
-def _candidate(candidate, *, effective=False):
+def _candidate(candidate, *, effective=False, allow_action_phrases=False):
     previous._closed(candidate, {"candidate_id", "source_text", "source_sha256", "canonical_ir"}, "candidate")
     base._text(candidate["candidate_id"], "candidate_id")
     source = candidate["source_text"]
@@ -465,7 +524,8 @@ def _candidate(candidate, *, effective=False):
             elif native.parse_duration_literal(literal, allow_bare_minimum=True) is None:
                 raise ValueError("unsupported temporal atom")
         base._predicate({"name": rule["action"], "arguments": [rule["actor"]] +
-                         ([rule["object"]] if rule["object"] != "" else [])})
+                         ([rule["object"]] if rule["object"] != "" else [])},
+                        allow_action_phrase=effective or allow_action_phrases)
     if contracts.CanonicalRoundTripIR.from_dict(ir).to_dict() != ir:
         raise ValueError("canonical IR must already be ordered and deduplicated")
     if len(previous._wire(ir)) > previous.MAX_IR_BYTES:
@@ -541,6 +601,19 @@ def _interpretation_skeleton(candidate, projection, mapping, typed, *, event_win
         result.update(schema=EFFECTIVE_INTERPRETATION_SCHEMA,
             typed_source_ir_sha256=digest(typed["typed_source_ir"]),
             canonical_to_source_statement_index=typed["canonical_to_source_statement_index"])
+        actions = {row["source_statement_index"]: row for row in typed.get("typed_action_phrase_spans", [])}
+        qualifiers = {(row["source_statement_index"], row["facet"], row["source_text"]): row["source_span"]
+                      for row in typed.get("typed_qualifier_phrase_spans", [])}
+        for declaration, source_index in zip(result["formulas"], result["canonical_to_source_statement_index"], strict=True):
+            if source_index in actions:
+                row = actions[source_index]
+                declaration["action"] = {"source_text": row["source_text"], "source_span": row["source_span"],
+                                         "semantics": None}
+            for field in ("conditions", "exceptions"):
+                for binding in declaration[field]:
+                    span = qualifiers.get((source_index, field, binding["source_text"]))
+                    if span is not None:
+                        binding.update(source_span=span, semantics=None)
     return result
 
 
@@ -556,10 +629,64 @@ def interpretation_skeleton(candidate, *, event_windows=False):
         return previous.interpretation_skeleton(candidate)
     try:
         candidate, typed = _checked_calendar_candidate(candidate, effective)
-        projection, mapping, _ = previous._mapping(candidate)
+        projection, mapping, _ = previous._mapping(candidate, allow_action_phrases=effective)
         return _interpretation_skeleton(candidate, projection, mapping, typed, event_windows=event_windows)
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid canonical calendar candidate") from error
+
+
+def _flat_action_inputs(candidate, source_plan, clause_predictions, expected_plan_sha256, dependency_profile):
+    # The checked composer imports this bridge for producer pins.
+    from . import legal_checked_flat_composition_v3 as checked
+    from . import legal_flat_scope_dependencies_v3 as dependencies
+    from . import legal_rule_list_composition as composition
+
+    if _has_typed_calendar_source(candidate) or _has_calendar(candidate):
+        raise ValueError("flat action phrases require instantaneous or explicit day/hour duration rules")
+    candidate = _candidate(candidate, allow_action_phrases=True)
+    source = {key: candidate[key] for key in ("candidate_id", "source_text", "source_sha256")}
+    pins = checked.producer_pins()
+    selected_profile = dependencies.PROFILE if dependency_profile is None else dependency_profile
+    report = checked.compose_checked_flat(source, source_plan, clause_predictions,
+        expected_plan_sha256=expected_plan_sha256, profile=composition.FLAT_ACTION_PHRASE_PROFILE,
+        dependency_profile=selected_profile)
+    value = report["composition"]
+    if value is None:
+        raise ValueError("checked flat action composition deferred: " + report["reason"])
+    if value["canonical_ir"] != candidate["canonical_ir"]:
+        raise ValueError("flat action composition differs from the supplied candidate")
+    projection, mapping, source_ref = previous._mapping(candidate, allow_action_phrases=True)
+    skeleton = _interpretation_skeleton(candidate, projection, mapping, None)
+    skeleton.update(schema=FLAT_ACTION_INTERPRETATION_SCHEMA, checked_flat_source={
+        "source_plan": value["source_plan"], "clause_predictions": value["clause_predictions"],
+        "source_plan_sha256": expected_plan_sha256, "checked_report_sha256": report["report_sha256"]})
+    if selected_profile != dependencies.PROFILE:
+        skeleton["checked_flat_source"]["dependency_profile"] = selected_profile
+    for declaration, rule, ordinal in zip(skeleton["formulas"], candidate["canonical_ir"]["rules"],
+            value["canonical_to_source_ordinal"], strict=True):
+        if base._is_action_phrase(rule["action"]):
+            action, = value["occurrences"][ordinal]["attachments"]["action"]
+            declaration["action"] = {"source_text": rule["action"],
+                "source_span": {key: action[key] for key in ("char_start", "char_end")}, "semantics": None}
+    if checked.producer_pins() != pins:
+        raise ValueError("flat action source producers changed during replay")
+    return candidate, projection, mapping, source_ref, skeleton, pins
+
+
+def flat_action_interpretation_skeleton(candidate, source_plan, clause_predictions, *, expected_plan_sha256,
+                                        dependency_profile=None):
+    """Bind exact action spans under the checked flat profile.
+
+    The caller supplies the independently selected plan digest and must still
+    select the opaque action semantics and the condition, waiver and duration
+    interpretation. The source attachment alone carries no review authority.
+    """
+    try:
+        _, _, _, _, skeleton, _ = _flat_action_inputs(
+            candidate, source_plan, clause_predictions, expected_plan_sha256, dependency_profile)
+        return skeleton
+    except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
+        raise ValueError("invalid flat action candidate or source attachment") from error
 
 
 def _explicit_civil_date(text):
@@ -665,7 +792,8 @@ def _civil_comparison_interpretation(temporal, comparison):
             "date_literal": temporal["source_text"]}
 
 
-def _calendar_body(formula, declaration, literal_bindings, *, civil=None):
+def _calendar_body(formula, declaration, literal_bindings, *, civil=None,
+                   allow_action_phrase=False, qualifier_phrase_indices=None):
     temporal = declaration["temporal"]
     if civil is not None:
         from ..TDFOL.compiler_repairs import TemporalDeadlineComparison
@@ -690,13 +818,16 @@ def _calendar_body(formula, declaration, literal_bindings, *, civil=None):
         evidence = {**expected_date, "origin_domain": "Nat_day_ordinals_at_least1",
             "interval": "origin_inclusive_deadline_exclusive", "expired_interval": "empty_witness_set",
             "date_literal": temporal["source_text"]}
-    atom, guards, modality = _calendar_terms(formula, declaration, literal_bindings)
+    atom, guards, modality = _calendar_terms(
+        formula, declaration, literal_bindings, allow_action_phrase=allow_action_phrase,
+        qualifier_phrase_indices=qualifier_phrase_indices)
     # The interval is evaluated at the origin selected by the modality.
     interval = f"(fun origin => 1 ≤ origin ∧ ∃ u, origin ≤ u ∧ {witness_bound} ∧ {atom} u)"
     return _calendar_modal_body(interval, guards, modality), evidence
 
 
-def _calendar_terms(formula, declaration, literal_bindings):
+def _calendar_terms(formula, declaration, literal_bindings, *, allow_action_phrase=False,
+                    qualifier_phrase_indices=None):
     temporal = declaration["temporal"]
     if declaration["activation_scope"] != "all_conditions_at_evaluation_origin":
         raise ValueError("explicit activation-at-evaluation-origin scope required")
@@ -712,19 +843,24 @@ def _calendar_terms(formula, declaration, literal_bindings):
             or conditions[deadline_index] != temporal["source_text"]):
         raise ValueError("calendar deadline source index differs")
     activation_indices = [index for index in range(len(conditions)) if index != deadline_index]
+    phrase_indices = qualifier_phrase_indices or {}
     activations = native._bindings(conditions, declaration["conditions"], label="condition",
-        indices=activation_indices, literal_bindings=literal_bindings)
+        indices=activation_indices, literal_bindings=literal_bindings,
+        phrase_indices=phrase_indices.get("conditions", ()))
     exemptions = native._bindings(formula["exceptions"], declaration["exceptions"], label="exception",
-        indices=list(range(len(formula["exceptions"]))), literal_bindings=literal_bindings)
+        indices=list(range(len(formula["exceptions"]))), literal_bindings=literal_bindings,
+        phrase_indices=phrase_indices.get("exceptions", ()))
     # Existing duration-looking qualifiers must not bypass native duration checks
     # by entering the calendar route as ordinary conditions.
     if any(native._DURATION.fullmatch(conditions[index]) or _CALENDAR.fullmatch(conditions[index])
            or _TYPED_DEADLINE_PREFIX.match(conditions[index]) for index in activation_indices):
         raise ValueError("temporal literal cannot be hidden as an activation condition")
-    atom = base._predicate({key: formula["predicate"][key] for key in ("name", "arguments")})
-    guards = [native._expression(expression, "t") for expression in activations]
+    atom = base._predicate({key: formula["predicate"][key] for key in ("name", "arguments")},
+                           allow_action_phrase=allow_action_phrase)
+    guards = [native._expression(expression, "t", allow_root_phrase=phrase) for expression, phrase in activations]
     if exemptions:
-        guards.append("(¬ (" + " ∨ ".join(native._expression(expression, "t") for expression in exemptions) + "))")
+        guards.append("(¬ (" + " ∨ ".join(native._expression(expression, "t", allow_root_phrase=phrase)
+                                            for expression, phrase in exemptions) + "))")
     return atom, guards, native.string("deontic:" + formula["operator"]["symbol"])
 
 
@@ -796,27 +932,72 @@ def _effective_lowering_copy(formula, declaration, declared):
     return lowered_formula, adjusted, bounds
 
 
+def _qualifier_lowering_copy(declaration, expected):
+    """Validate optional source-slot declarations and authorize their root atoms."""
+    copy = dict(declaration)
+    phrase_indices = {}
+    for field in ("conditions", "exceptions"):
+        clean, selected = [], set()
+        if type(copy[field]) is not list or len(copy[field]) != len(expected[field]):
+            raise ValueError("exhaustive " + field + " bindings required")
+        for binding, slot in zip(copy[field], expected[field], strict=True):
+            fields = {"source_index", "source_text", "expression"}
+            if type(binding) is not dict or not ({"source_span", "semantics"} & set(binding)):
+                clean.append(binding)
+                continue
+            previous._closed(binding, fields | {"source_span", "semantics"}, "qualifier phrase binding")
+            if ("source_span" not in slot or previous._wire(binding["source_span"]) != previous._wire(slot["source_span"])):
+                raise ValueError("qualifier phrase requires its exact source span")
+            semantics = binding["semantics"]
+            if semantics is not None:
+                if semantics != _QUALIFIER_SEMANTICS:
+                    raise ValueError("explicit opaque qualifier predicate semantics required")
+                selected.add(slot["source_index"])
+            clean.append({key: binding[key] for key in fields})
+        copy[field] = clean
+        if selected:
+            phrase_indices[field] = selected
+    return copy, phrase_indices
+
+
 def prepare_canonical_qualified(candidate, interpretation):
-    """Emit explicit calendar semantics; delegate noncalendar inputs unchanged."""
+    """Emit explicit calendar or source-bound flat action semantics."""
     producer_pins()
-    explicit = type(interpretation) is dict and interpretation.get("schema") == EFFECTIVE_INTERPRETATION_SCHEMA
+    schema_name = interpretation.get("schema") if type(interpretation) is dict else None
+    flat = schema_name == FLAT_ACTION_INTERPRETATION_SCHEMA
+    explicit = schema_name == EFFECTIVE_INTERPRETATION_SCHEMA
     effective = explicit or _has_typed_calendar_source(candidate)
     absolute_pins = None
     if not effective:
         candidate, absolute_pins = _check_quoted_absolute_source(candidate)
-    if not effective and not _has_calendar(candidate):
+    if not flat and not effective and not _has_calendar(candidate):
         return previous.prepare_canonical_qualified(candidate, interpretation)
     try:
-        pins = _effective_producer_pins() if effective else (absolute_pins or producer_pins())
-        candidate, typed_source = _checked_calendar_candidate(candidate, effective)
-        projection, mapping, source_ref = previous._mapping(candidate)
-        skeleton = _interpretation_skeleton(candidate, projection, mapping, typed_source)
+        if flat:
+            binding = interpretation["checked_flat_source"]
+            binding_fields = {"source_plan", "clause_predictions", "source_plan_sha256", "checked_report_sha256"}
+            if type(binding) is dict and "dependency_profile" in binding:
+                binding_fields.add("dependency_profile")
+            previous._closed(binding, binding_fields, "flat action source binding")
+            candidate, projection, mapping, source_ref, skeleton, pins = _flat_action_inputs(
+                candidate, binding["source_plan"], binding["clause_predictions"], binding["source_plan_sha256"],
+                binding.get("dependency_profile"))
+            typed_source = None
+        else:
+            pins = _effective_producer_pins() if effective else (absolute_pins or producer_pins())
+            candidate, typed_source = _checked_calendar_candidate(candidate, effective)
+            projection, mapping, source_ref = previous._mapping(candidate, allow_action_phrases=effective)
+            skeleton = _interpretation_skeleton(candidate, projection, mapping, typed_source)
         previous._closed(interpretation, set(skeleton), "calendar interpretation")
         if effective:
             source_indices = interpretation["canonical_to_source_statement_index"]
             if type(source_indices) is not list or any(type(index) is not int for index in source_indices):
                 raise ValueError("exact canonical-to-source statement indices required")
-        if any(interpretation[key] != skeleton[key] for key in skeleton if key != "formulas"):
+        expected_binding = {key: value for key, value in skeleton.items() if key != "formulas"}
+        supplied_binding = {key: interpretation[key] for key in expected_binding}
+        # Exact JSON comparison also rejects bool/int aliases within the stored flat plan.
+        if (previous._wire(supplied_binding) != previous._wire(expected_binding) if flat
+                else supplied_binding != expected_binding):
             raise ValueError("calendar interpretation candidate/source/canonical/mapping binding differs")
         interpretation_wire = previous._wire(interpretation)
         if len(interpretation_wire) > previous.MAX_IR_BYTES:
@@ -825,6 +1006,7 @@ def prepare_canonical_qualified(candidate, interpretation):
         if type(declarations) is not list or len(declarations) != len(formulas):
             raise ValueError("complete ordered formula declarations required")
         lines, typed_temporal, bindings, operators = [], [], {}, []
+        opaque_qualifiers = False
         typed_bounds = {field: [] for field in _EFFECTIVE_CHOICES}
         bound_events = []
         source_events = {detail["source_statement_index"]: detail
@@ -834,6 +1016,13 @@ def prepare_canonical_qualified(candidate, interpretation):
             if (type(declaration["formula_index"]) is not int or declaration["formula_index"] != index or
                     declaration["original_formula_sha256"] != native.digest(formula)):
                 raise ValueError("ordered native formula hash binding differs")
+            allow_action_phrase = "action" in declared
+            if allow_action_phrase:
+                action = declaration["action"]
+                expected_action = dict(declared["action"], semantics=_ACTION_SEMANTICS)
+                if previous._wire(action) != previous._wire(expected_action):
+                    raise ValueError("action phrase requires its exact source span and explicit opaque predicate semantics")
+                declaration = {key: value for key, value in declaration.items() if key != "action"}
             temporal, expected_temporal = declaration["temporal"], declared["temporal"]
             if expected_temporal is not None:
                 if (type(temporal) is not dict or type(temporal.get("source_index")) is not int or
@@ -843,7 +1032,10 @@ def prepare_canonical_qualified(candidate, interpretation):
             elif temporal is not None:
                 raise ValueError("activation condition cannot become temporal")
             bounds = {}
+            qualifier_phrase_indices = None
             if effective:
+                declaration, qualifier_phrase_indices = _qualifier_lowering_copy(declaration, declared)
+                opaque_qualifiers |= bool(qualifier_phrase_indices)
                 formula, declaration, bounds = _effective_lowering_copy(formula, declaration, declared)
             civil = _civil_deadline(temporal["source_text"]) if effective and temporal is not None else None
             calendar_event = None
@@ -856,7 +1048,9 @@ def prepare_canonical_qualified(candidate, interpretation):
                 bound_events.append(source_event)
             if calendar_event is None and temporal is not None and (
                     civil is not None or temporal["source_text"].startswith("before ")):
-                body, typed = _calendar_body(formula, declaration, bindings, civil=civil)
+                body, typed = _calendar_body(
+                    formula, declaration, bindings, civil=civil, allow_action_phrase=allow_action_phrase,
+                    qualifier_phrase_indices=qualifier_phrase_indices)
                 native_index = temporal["source_index"]
                 if "comparison" in typed:
                     typed.update(original_canonical_temporal_index=expected_temporal["source_index"] -
@@ -869,7 +1063,8 @@ def prepare_canonical_qualified(candidate, interpretation):
                 operators.extend(["activation_all", "activation_time_waiver", kind, formula["operator"]["symbol"]])
             else:
                 body, ops = native._formula(formula, declaration, "deontic", bindings,
-                                            calendar_event=calendar_event)
+                                            calendar_event=calendar_event, allow_action_phrase=allow_action_phrase,
+                                            qualifier_phrase_indices=qualifier_phrase_indices)
                 operators.extend(ops)
             active_guards = []
             for field, bound in bounds.items():
@@ -921,7 +1116,23 @@ def prepare_canonical_qualified(candidate, interpretation):
                 "or later cutoff is inclusive. The declared witness begins at the modal origin.")
         schema, profile, profile_path = SCHEMA, PROFILE, "/explicit-calendar/v1"
         evidence = {}
-        if effective:
+        if flat:
+            from . import legal_checked_flat_composition_v3 as checked
+
+            schema, profile, profile_path = FLAT_ACTION_SCHEMA, FLAT_ACTION_PROFILE, "/explicit-flat-action-phrase/v1"
+            evidence = {"checked_flat_source_report_sha256": skeleton["checked_flat_source"]["checked_report_sha256"]}
+            lowered.update(supported_family_profile="deontic/" + profile,
+                           origin_provenance_scope="whole_source_with_checked_action_occurrence",
+                           checked_flat_source_report_sha256=evidence["checked_flat_source_report_sha256"],
+                           action_phrase_source_spans_bound=any("action" in row for row in skeleton["formulas"]),
+                           assumptions=[
+                               "Each declared action phrase is the exact uninterpreted predicate with ordered arguments.",
+                               "The caller supplies all predicate meanings, conditions, waivers and clock semantics.",
+                               "The checked source slots establish textual binding under the declared flat profile."
+                           ])
+            if checked.producer_pins() != pins:
+                raise ValueError("flat action source producers changed before lowering completed")
+        elif effective:
             schema, profile, profile_path = EFFECTIVE_SCHEMA, EFFECTIVE_PROFILE, "/explicit-effective-date/v1"
             evidence = {"typed_source_ir": typed_source["typed_source_ir"],
                         "canonical_to_source_statement_index": typed_source["canonical_to_source_statement_index"],
@@ -942,6 +1153,14 @@ def prepare_canonical_qualified(candidate, interpretation):
                 lowered["event_deadline_source_spans_bound"] = True
                 lowered["assumptions"].append(
                     "Each named event triggers a closed response window on the same declared Gregorian day ordinals.")
+            if typed_source.get("typed_action_phrase_spans"):
+                lowered["action_phrase_source_spans_bound"] = True
+                lowered["assumptions"].append(
+                    "Each declared action phrase is the exact uninterpreted predicate string with the original ordered arguments.")
+            if opaque_qualifiers:
+                lowered["qualifier_phrase_source_spans_bound"] = True
+                lowered["assumptions"].append(
+                    "Each explicitly opaque qualifier phrase is the exact uninterpreted nullary predicate string at its declared source slot.")
         if (effective or absolute_pins) and _effective_producer_pins() != pins:
             raise ValueError("calendar source or lowering producer pins changed")
         if previous._wire(interpretation) != interpretation_wire:
@@ -960,7 +1179,7 @@ def prepare_canonical_qualified(candidate, interpretation):
             "qualified_projection": {"projection_id": projection["projection_id"] + profile_path,
                 "logic_family": "deontic", "profile": profile, "payload": payload, "producer_id": __name__},
             "lean_body": "\n".join(lines), "lowering_details": lowered,
-            "producer_pins": pins if effective or absolute_pins else producer_pins(),
+            "producer_pins": pins if effective or flat or absolute_pins else producer_pins(),
             "source_semantics_verified": False, "source_text_inference_executed": False, "admitted": False}))
     except (KeyError, IndexError, TypeError, UnicodeError, RecursionError) as error:
         raise ValueError("invalid calendar candidate or explicit interpretation") from error

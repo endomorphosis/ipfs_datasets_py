@@ -24,7 +24,7 @@ admission retain their existing owners and states.
 
 ## Explicit preservation profiles
 
-The two existing owners now provide four separately dispatched profiles. The
+The two existing owners dispatch the profiles below separately. The
 October 15 unary qualification below remains historical evidence on its original
 source generation. Current mixed delivery has its own [qualification](../../../../../workspace/test-logs/federal-corpus-audits/legal-ir-mixed-renderer-preservation-20261111-v01/qualification-summary-v02.json)
 and [exact four-source adoption](../../../../../workspace/test-logs/federal-corpus-audits/legal-ir-mixed-renderer-preservation-20261111-v01/source-installation-v01.json).
@@ -35,6 +35,7 @@ and [exact four-source adoption](../../../../../workspace/test-logs/federal-corp
 | Typed Object-relational native AST | `prepare_relational_ast_preservation` / `validate_relational_ast_preservation`; native `validate_relational_ast_preservation` / `build_relational_ast_preservation` | Five native/typed/ordered-role obligations in its separate native-AST domain. |
 | Fixed-three counted IR | `prepare_counted_ast_preservation` / `validate_counted_ast_preservation`; native `validate_counted_ast_preservation` / `build_counted_ast_preservation` | Complete sorted value, closedness and denotation, plus cap-two and cap-four counterexamples. |
 | Three-carrier mixed renderer | `prepare_mixed_relational_ast_preservation` / `validate_mixed_relational_ast_preservation`; native `validate_mixed_relational_ast_preservation` / `build_mixed_relational_ast_preservation` | Five complete typed/renderer/closedness/direct-denotation/ordered-role obligations below. |
+| Mixed renderer with String operands | `prepare_string_literal_relational_ast_preservation` / `validate_string_literal_relational_ast_preservation`, native `validate_string_literal_relational_ast_preservation` / `build_string_literal_relational_ast_preservation` | The five mixed obligations with independent lookup of exact named String declarations. |
 
 ### Unary clock operators in sorted native TDFOL
 
@@ -127,6 +128,48 @@ commitments and engineering checks. Mixed receipts keep `native_ast=None`,
 `native_ast_value_preservation_proved=False`, `native_TDFOL_route_used=False`
 and `native_parser_roundtrip=False`. All legal, training, model and admission
 authorities remain false, with zero training/evaluation masks.
+
+### Mixed preservation with String operands
+
+For a report from `prepare_mixed_string_literal_norm_v1`, select the
+String preservation API with the same independent report, request, and
+preparation commitments. The preparation profile is
+`typed-many-sorted-relational-deontic-string-literal-preservation/v1`.
+The native receipt uses its separate
+`replayed-typed-many-sorted-relational-deontic-string-literal-preservation/v1`
+profile. The shared proof vocabulary and the String-specific witness use
+separate modules in the same four-module project. The executor retains
+the mixed resource bounds.
+
+The proof-side term carries the constant's declaration name. The Lean
+witness resolves its value independently from the complete original
+declaration table. The value proofs compare the exact original typed
+expression and ordered roles and the renderer record. The closedness
+check verifies term sorts and bindings, including the String slots.
+The two denotation proofs compare the independent source interpreter
+with the generated formula under both ordinary and ordered-role
+interpretations. The five named declarations must each have an empty
+axiom report for the build to pass.
+
+#### Recover controlled prose from the checked modules
+
+`readback_compiled_string_literal_relational_ast_preservation` accepts
+the successful native build receipt bytes, their independently retained
+SHA-256, and the four `.olean` files keyed by the receipt's artifact
+names. Select the same installed Lake executable. The observed Lean and
+Lake hashes must match the build receipt. The optional `scheduler`
+argument selects an existing resource owner.
+
+The observer reads the independent `typedMixedSourceValue` from the
+compiled instance and checks the retained module chain and theorem
+axioms. The canonical typed record preserves original IDs and ordered
+roles. A fresh Lean check binds this exact recovered value back to that
+compiled definition. The controlled-prose driver consumes the recovered
+expression and roles. Its inverse receives only the emitted prose and
+compares typed structure separately from transport identities. The
+operation stages only the compiled artifacts and its generated checks.
+Original-source byte restoration and legal source correspondence
+remain separate measurements.
 
 ### Current bounded qualification
 

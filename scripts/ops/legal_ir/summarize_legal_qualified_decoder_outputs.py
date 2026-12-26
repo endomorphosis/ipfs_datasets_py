@@ -39,9 +39,16 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def read(path):
+def _read_bounded(path):
     path = Path(path)
     require(path.is_file() and path.stat().st_size <= MAX_BYTES, "bounded completed JSON required: " + str(path))
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_BYTES + 1)
+    require(len(raw) <= MAX_BYTES, "bounded completed JSON required: " + str(path))
+    return raw
+
+
+def _decode_json(raw):
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -50,12 +57,18 @@ def read(path):
         return result
     def reject(value):
         raise ValueError("nonfinite JSON: " + value)
-    return json.loads(path.read_bytes(), object_pairs_hook=unique, parse_constant=reject)
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=reject)
+
+
+def read(path):
+    return _decode_json(_read_bounded(path))
 
 
 def read_ref(reference):
-    require(sha(reference["path"]) == reference["sha256"], "artifact hash differs: " + reference["path"])
-    return read(reference["path"])
+    path = reference["path"]
+    raw = _read_bounded(path)
+    require(hashlib.sha256(raw).hexdigest() == reference["sha256"], "artifact hash differs: " + path)
+    return _decode_json(raw)
 
 
 def _expected_event_clock(source_text, literal, source_index, parsed):

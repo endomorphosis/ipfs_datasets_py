@@ -3,6 +3,7 @@ import builtins
 import copy
 import hashlib
 import itertools
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -10,6 +11,7 @@ import sys
 
 import pytest
 
+from ipfs_datasets_py.logic.autoformal import legal_checked_flat_composition_v3 as rosters
 from ipfs_datasets_py.logic.legal_ir import joint_span_selection as subject
 from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_formula as owner
 
@@ -270,6 +272,348 @@ def test_branch_bound_best_and_runner_up_match_independent_exhaustive_oracle():
     assert result["search"]["runner_up_score"] == assignments[1][0]
     assert result["search"]["visited_nodes"] <= 50000
     assert result["search"]["bound_pruned_nodes"] > 0
+
+
+def test_checked_roster_reuses_score_validation_without_a_second_selection(monkeypatch):
+    scores = packet()
+    expected = subject.select_joint_spans("alpha beta gamma", scores, top_k=16)
+    original = subject._validated
+    calls = []
+
+    def validate(source, saved):
+        calls.append((source, saved))
+        return original(source, saved)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("a candidate roster cannot spend a second single-selection budget")
+
+    monkeypatch.setattr(subject, "_validated", validate)
+    monkeypatch.setattr(subject, "select_joint_spans", forbidden)
+    result = rosters.propose_joint_span_candidates("alpha beta gamma", scores, top_k=16)
+    assert calls == [("alpha beta gamma", scores)]
+    assert result["candidates"][0]["canonical_ir"] == expected["canonical_ir"]
+    assert result["independent_greedy"] == expected["independent_greedy"]
+    assert "canonical_ir" not in result
+
+
+def test_joint_roster_matches_ranked_compatible_assignments_with_exact_offsets():
+    source = "État archive 文書"
+    fields = ("actor", "action", "object")
+    scores = packet(source, present=("object",))
+    before = copy.deepcopy(scores)
+    # Three present facets and three tokens force one distinct token per facet.
+    exact = [(sum(scores["start_logits"][field][token] + scores["end_logits"][field][token]
+                  for field, token in zip(fields, permutation, strict=True)), permutation)
+             for permutation in itertools.permutations(range(3))]
+    exact.sort(key=lambda item: (-item[0], item[1]))
+    result = rosters.propose_joint_span_candidates(source, scores, top_k=16)
+    assert scores == before
+    assert result["schema"] == "joint-copied-span-candidates/v1" and result["status"] == "proposed"
+    assert "canonical_ir" not in result
+    assert result["search"]["completed"] and result["search"]["full_domain_optimality_established"]
+    assert result["roster_truncated"] and not result["cutoff_tied_within_guard"]
+    assert [row["rank"] for row in result["candidates"]] == [1, 2, 3, 4]
+    for choice, (score, permutation) in zip(result["candidates"], exact[:4], strict=True):
+        assert choice["objective_score"] == score
+        assert all(choice[field] is False and result[field] is False for field in subject.FALSE)
+        rule = owner.codec_module._rule(choice["canonical_ir"])
+        for field, token in zip(fields, permutation, strict=True):
+            span = choice["span_diagnostics"][field]["span"]
+            assert coordinates(choice, field) == (token, token)
+            assert source[span["char_start"]:span["char_end"]] == rule[field]
+            assert source.encode()[span["utf8_byte_start"]:span["utf8_byte_end"]].decode() == rule[field]
+        for field in subject.QUALIFIERS:
+            assert choice["span_diagnostics"][field] == {"present": False, "span": None}
+
+
+def test_joint_roster_reports_coordinate_ties_without_selecting_a_winner():
+    source = "alpha beta"
+    scores = packet(source)
+    for field in ("actor", "action"):
+        scores["start_logits"][field] = scores["end_logits"][field] = [0.0, 0.0]
+    complete = rosters.propose_joint_span_candidates(source, scores, top_k=16, candidate_limit=2)
+    limited = rosters.propose_joint_span_candidates(source, scores, top_k=16, candidate_limit=1)
+    assert complete["status"] == limited["status"] == "proposed"
+    assert [coordinates(choice, "actor") for choice in complete["candidates"]] == [(0, 0), (1, 1)]
+    assert limited["candidates"] == complete["candidates"][:1]
+    assert not complete["roster_truncated"]
+    assert limited["roster_truncated"] and limited["cutoff_tied_within_guard"]
+    assert not complete["search"]["unique_within_guard"] and not limited["search"]["unique_within_guard"]
+    assert subject.select_joint_spans(source, scores, top_k=16)["reason"] == "ambiguous_joint_scores"
+
+
+def test_joint_roster_refuses_incomplete_search_or_ambiguous_fixed_heads():
+    source = "alpha beta gamma"
+    scores = packet(source)
+    incomplete = rosters.propose_joint_span_candidates(source, scores, max_search_nodes=2)
+    assert incomplete["search"]["best_observed_spans"] is not None
+    assert incomplete["reason"] == "search_budget_exhausted"
+    assert incomplete["status"] == "abstained" and incomplete["candidates"] == []
+    scores["presence_logits"]["conditions"] = [0.0, 0.0]
+    ambiguous = rosters.propose_joint_span_candidates(source, scores)
+    assert ambiguous["reason"] == "ambiguous_fixed_head_decision"
+    assert ambiguous["search"]["visited_nodes"] == 0
+    assert ambiguous["status"] == "abstained" and ambiguous["candidates"] == []
+
+
+def test_joint_roster_requires_bounded_limit_and_validates_the_entire_emission(monkeypatch):
+    source = "alpha beta"
+    scores = packet(source)
+    for limit in (0, 17, 1.0, True):
+        with pytest.raises(ValueError, match="candidate_limit"):
+            rosters.propose_joint_span_candidates(source, scores, candidate_limit=limit)
+    original = owner.codec_module._rule
+
+    def reject_second(ir):
+        rule = original(ir)
+        if rule["actor"] == "beta":
+            raise ValueError("second candidate failed typed codec")
+        return rule
+
+    monkeypatch.setattr(owner.codec_module, "_rule", reject_second)
+    result = rosters.propose_joint_span_candidates(source, scores, candidate_limit=2)
+    assert result["status"] == "abstained" and result["reason"] == "generated_ir_rejected"
+    assert result["candidates"] == []
+
+
+def test_conditioned_roster_pins_exact_spans_outside_learned_top_k():
+    source = "État archive dossier si \t approuvé sauf demain"
+    scores = packet(source, present=("object", "exceptions", "temporal"))
+    scores["modality_logits"] = [4.0, 4.0, -4.0]
+    scores["presence_logits"]["conditions"] = [0.0, 0.0]
+    point(scores, "conditions", 5, 25.0)
+    intervals = {
+        "temporal": [{"char_start": source.index("demain"), "char_end": len(source)}],
+        "conditions": [{"char_start": source.index(" si ") + 1, "char_end": source.index(" sauf")}],
+        "exceptions": [],
+    }
+    before = copy.deepcopy(scores)
+    ordinary = rosters.propose_joint_span_candidates(source, scores, top_k=1)
+    result = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="F", qualifier_spans=intervals, top_k=1)
+    assert scores == before
+    assert rosters.propose_joint_span_candidates(source, scores, top_k=1) == ordinary
+    assert result["status"] == "proposed"
+    assert result["schema"] == "joint-copied-span-conditioned-candidates/v1"
+    assert result["origin"] == "bounded_source_conditioned_joint_span_candidate_roster"
+    assert result["search_domain_scope"] == "exact_conditioning"
+    assert result["conditioning"] == {"modality": "F", "qualifier_spans": intervals}
+    assert result["conditioning_sha256"] == hashlib.sha256(json.dumps(
+        result["conditioning"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert result["conditioning"]["qualifier_spans"] is not intervals
+    for key in ("source_sha256", "scores_sha256", "independent_greedy"):
+        assert result[key] == ordinary[key]
+    assert result["fixed_decisions"]["learned_modality"] == "O"
+    assert result["fixed_decisions"]["facets"]["exceptions"]["learned_present"] is True
+    assert result["fixed_decisions"]["facets"]["exceptions"]["present"] is False
+    assert result["candidate_summary"]["conditions"]["valid_span_count"] == 1
+    assert result["candidate_summary"]["conditions"]["truncated"] is False
+    assert result["search"]["full_domain_optimality_established"] is False
+    candidate, = result["candidates"]
+    rule, = candidate["canonical_ir"]["rules"]
+    assert rule == {"modality": "F", "actor": "État", "action": "archive", "object": "dossier",
+                    "conditions": ["si \t approuvé"], "exceptions": [], "temporal": ["demain"]}
+    assert candidate["objective_score"] == 90.0
+    span = candidate["span_diagnostics"]["conditions"]["span"]
+    assert span["span_score_float32"] == -40.0
+    assert source.encode()[span["utf8_byte_start"]:span["utf8_byte_end"]].decode() == rule["conditions"][0]
+    assert all(result[field] is False and candidate[field] is False for field in subject.FALSE)
+
+
+def test_conditioned_roster_can_retain_learned_temporal_decisions():
+    source = "alpha beta gamma"
+    scores = packet(source, present=("temporal",))
+    spans = {"conditions": [], "exceptions": [], "temporal": None}
+    learned = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans=spans, top_k=1)
+    ordinary = rosters.propose_joint_span_candidates(source, scores, top_k=1)
+    assert learned["conditioning"]["qualifier_spans"]["temporal"] is None
+    assert learned["fixed_decisions"]["facets"]["temporal"] == ordinary["fixed_decisions"]["facets"]["temporal"]
+    assert learned["candidates"][0]["canonical_ir"]["rules"][0]["temporal"] == ["gamma"]
+    scores["presence_logits"]["temporal"] = [0.0, 0.0]
+    tied = rosters.propose_conditioned_joint_span_candidates(source, scores, modality="P", qualifier_spans=spans)
+    omitted = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans={**spans, "temporal": []}, top_k=1)
+    assert tied["reason"] == "ambiguous_fixed_head_decision" and tied["candidates"] == []
+    assert omitted["candidates"][0]["canonical_ir"]["rules"][0]["temporal"] == []
+    assert omitted["conditioning_sha256"] != tied["conditioning_sha256"] == learned["conditioning_sha256"]
+
+
+@pytest.mark.parametrize("qualifier_spans", [
+    {"conditions": [], "exceptions": []},
+    {"conditions": [], "exceptions": [], "temporal": [], "actor": []},
+    {"conditions": (), "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 1}] * 2, "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": True, "char_end": 5}], "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 4}], "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 99}], "exceptions": [], "temporal": []},
+    {"conditions": [{"char_start": 0, "char_end": 5, "text": "alpha"}], "exceptions": [], "temporal": []},
+])
+def test_conditioned_roster_rejects_inexact_qualifier_intervals(qualifier_spans):
+    source = "alpha beta gamma"
+    with pytest.raises(subject.JointSelectionError, match="conditioned qualifier"):
+        rosters.propose_conditioned_joint_span_candidates(
+            source, packet(source), modality="F", qualifier_spans=qualifier_spans)
+
+
+def test_conditioned_roster_refuses_fixed_head_ambiguity_or_search_cutoff():
+    source = "alpha beta gamma"
+    scores = packet(source)
+    spans = {"conditions": [{"char_start": 11, "char_end": 16}], "exceptions": [], "temporal": []}
+    with pytest.raises(subject.JointSelectionError, match="conditioned modality"):
+        rosters.propose_conditioned_joint_span_candidates(source, scores, modality="f", qualifier_spans=spans)
+    incomplete = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="F", qualifier_spans=spans, max_search_nodes=3)
+    assert incomplete["search"]["best_observed_spans"] is not None
+    assert incomplete["status"] == "abstained" and incomplete["candidates"] == []
+    assert incomplete["reason"] == "search_budget_exhausted"
+    assert incomplete["search"]["full_domain_optimality_established"] is False
+    scores["presence_logits"]["object"] = [0.0, 0.0]
+    ambiguous = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="F", qualifier_spans=spans)
+    assert ambiguous["status"] == "abstained" and ambiguous["candidates"] == []
+    assert ambiguous["reason"] == "ambiguous_fixed_head_decision"
+    assert ambiguous["search"]["visited_nodes"] == 0
+
+
+def test_conditioned_roster_keeps_nonoverlap_and_discloses_tied_winners():
+    source = "alpha beta gamma"
+    scores = packet(source)
+    for field in ("actor", "action"):
+        scores["start_logits"][field] = scores["end_logits"][field] = [0.0, 0.0, 0.0]
+    interval = {"char_start": 11, "char_end": 16}
+    spans = {"conditions": [interval], "exceptions": [interval], "temporal": []}
+    incompatible = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans=spans, top_k=16)
+    assert incompatible["status"] == "abstained" and incompatible["candidates"] == []
+    assert incompatible["reason"] == "no_compatible_assignment_in_retained_domain"
+    spans["exceptions"] = []
+    compatible = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="P", qualifier_spans=spans, top_k=16, candidate_limit=1)
+    assert compatible["status"] == "proposed" and len(compatible["candidates"]) == 1
+    assert compatible["search"]["full_domain_optimality_established"] is True
+    assert compatible["search"]["unique_within_guard"] is False
+    assert compatible["cutoff_tied_within_guard"] is True
+    assert compatible["conditioning_sha256"] != incompatible["conditioning_sha256"]
+
+
+def _object_alternatives(source, scores, **kwargs):
+    return rosters.propose_conditioned_joint_span_candidates(
+        source, scores, modality="O",
+        qualifier_spans={"conditions": [], "exceptions": [], "temporal": []},
+        object_presence_alternatives=True, **kwargs)
+
+
+@pytest.mark.parametrize("learned_present", [False, True])
+def test_conditioned_object_alternatives_keep_both_source_assignments(learned_present):
+    source = "Agency files notices"
+    scores = packet(source, present=("object",) if learned_present else ())
+    point(scores, "object", 2, 31.0)
+    scores["presence_logits"]["object"] = [-20.0, 20.0] if learned_present else [20.0, -20.0]
+    before = copy.deepcopy(scores)
+    result = _object_alternatives(source, scores, top_k=1, candidate_limit=2)
+    assert scores == before and result == _object_alternatives(source, scores, top_k=1, candidate_limit=2)
+    assert result["status"] == "proposed"
+    assert result["conditioning"]["object_presence_alternatives"] is True
+    assert result["object_presence_alternatives"]["learned_argmax_object_present"] is learned_present
+    assert [entry["rank"] for entry in result["candidates"]] == [1, 2]
+    assert [entry["object_present"] for entry in result["candidates"]] == [learned_present, not learned_present]
+    assert [entry["object_presence_logit"] for entry in result["candidates"]] == [20.0, -20.0]
+    assert [entry["object_presence_score"] for entry in result["candidates"]] == [0.0, -40.0]
+    first, second = result["candidates"]
+    assert first["objective_score"] - second["objective_score"] == 40.0
+    for entry in result["candidates"]:
+        present = entry["object_present"]
+        assert entry["canonical_ir"]["rules"][0]["object"] == ("notices" if present else "")
+        assert entry["span_diagnostics"]["object"]["present"] is present
+        assert entry["span_objective_score"] == (182.0 if present else 120.0)
+        assert entry["proof_authority"] is entry["admitted"] is entry["model_execution_performed"] is False
+
+
+def test_conditioned_object_alternatives_reserve_the_lower_scoring_branch():
+    source = "Agency files notices now"
+    scores = packet(source)
+    point(scores, "object", 2, 20.0)
+    point(scores, "object", 3, 19.0)
+    point(scores, "action", 3, 15.0)
+    scores["presence_logits"]["object"] = [1000.0, -1000.0]
+    result = _object_alternatives(source, scores, top_k=16, candidate_limit=2)
+    assert result["roster_truncated"] is True
+    assert [entry["object_present"] for entry in result["candidates"]] == [False, True]
+    assert result["search"]["runner_up_score"] > result["candidates"][1]["objective_score"]
+    assert result["search"]["unique_within_guard"] is False
+
+
+def test_conditioned_object_alternatives_handle_ties_and_logit_offsets():
+    source = "Agency files notices"
+    scores = packet(source)
+    point(scores, "object", 2, 20.0)
+    scores["presence_logits"]["object"] = [0.0, 0.0]
+    result = _object_alternatives(source, scores, top_k=1, candidate_limit=2)
+    assert result["status"] == "proposed"
+    assert result["independent_greedy"]["status"] == "abstained"
+    assert result["search"]["joint_score_margin"] == 0.0
+    assert result["search"]["unique_within_guard"] is False
+    assert [entry["object_present"] for entry in result["candidates"]] == [False, True]
+    shifted = copy.deepcopy(scores)
+    shifted["presence_logits"]["object"] = [16.0, 16.0]
+    shifted["start_logits"]["object"] = [value + 32.0 for value in scores["start_logits"]["object"]]
+    rerun = _object_alternatives(source, shifted, top_k=1, candidate_limit=2)
+    assert [entry["objective_score"] for entry in result["candidates"]] == [
+        entry["objective_score"] for entry in rerun["candidates"]]
+    assert result["scores_sha256"] != rerun["scores_sha256"]
+
+
+@pytest.mark.parametrize("budget", [1, 2, 4])
+def test_conditioned_object_alternatives_share_one_budget_and_withhold_partial_rosters(budget):
+    source = "Agency files notices"
+    scores = packet(source)
+    point(scores, "object", 2, 20.0)
+    cutoff = _object_alternatives(source, scores, top_k=1, candidate_limit=2, max_search_nodes=budget)
+    assert cutoff["reason"] == "search_budget_exhausted" and cutoff["candidates"] == []
+    branches = cutoff["object_presence_alternatives"]["branches"]
+    assert cutoff["search"]["visited_nodes"] == sum(branch["search"]["visited_nodes"] for branch in branches) == budget
+    assert cutoff["search"]["completed"] is cutoff["search"]["retained_domain_optimality_established"] is False
+    assert branches[0]["search"]["completed"] is (budget >= 2)
+    completed = _object_alternatives(source, scores, top_k=1, candidate_limit=2, max_search_nodes=5)
+    assert completed["status"] == "proposed" and completed["search"]["visited_nodes"] == 5
+    assert all(branch["search"]["completed"] for branch in completed["object_presence_alternatives"]["branches"])
+
+
+def test_conditioned_object_alternatives_allow_one_completed_feasible_branch():
+    source = "Agency acts"
+    scores = packet(source, present=("object",))
+    result = _object_alternatives(source, scores, top_k=16, candidate_limit=2)
+    assert result["status"] == "proposed" and result["search"]["completed"] is True
+    assert {entry["object_present"] for entry in result["candidates"]} == {False}
+    absent, present = result["object_presence_alternatives"]["branches"]
+    assert absent["search"]["feasible_assignments"] > 0
+    assert present["search"]["completed"] is True and present["search"]["feasible_assignments"] == 0
+
+
+@pytest.mark.parametrize("invalid", [0, 1, None, "true"])
+def test_conditioned_object_alternatives_require_exact_opt_in(invalid):
+    with pytest.raises(subject.JointSelectionError, match="object_presence_alternatives"):
+        rosters.propose_conditioned_joint_span_candidates(
+            "Agency acts", packet("Agency acts"), modality="O",
+            qualifier_spans={"conditions": [], "exceptions": [], "temporal": []},
+            object_presence_alternatives=invalid)
+
+
+def test_conditioned_object_alternatives_require_two_slots_and_other_heads_stay_fixed():
+    source = "Agency files notices"
+    scores = packet(source)
+    with pytest.raises(subject.JointSelectionError, match="candidate_limit"):
+        _object_alternatives(source, scores, candidate_limit=1)
+    scores["presence_logits"]["temporal"] = [0.0, 0.0]
+    kwargs = {"modality": "O", "qualifier_spans": {"conditions": [], "exceptions": [], "temporal": None}}
+    old = rosters.propose_conditioned_joint_span_candidates(source, scores, **kwargs)
+    assert old == rosters.propose_conditioned_joint_span_candidates(
+        source, scores, object_presence_alternatives=False, **kwargs)
+    result = rosters.propose_conditioned_joint_span_candidates(
+        source, scores, object_presence_alternatives=True, **kwargs)
+    assert result["reason"] == "ambiguous_fixed_head_decision" and result["candidates"] == []
+    assert result["search"]["visited_nodes"] == 0
 
 
 @pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -float("inf"),

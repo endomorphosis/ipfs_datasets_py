@@ -13,12 +13,15 @@ owned validation resources.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import sys
+from time import monotonic
 
 BUILD_SCHEMA = "legal-native-ast-preservation-native-build/v1"
 PROFILE = "replayed-unary-definition-native-ast-concrete-preservation/v1"
@@ -26,6 +29,7 @@ SORTED_NATIVE_PROFILE = "replayed-many-sorted-tdfol-native-ast-concrete-preserva
 RELATIONAL_PROFILE = "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1"
 COUNTED_PROFILE = "replayed-typed-many-sorted-fixed-three-counted-preservation/v1"
 MIXED_PROFILE = "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1"
+STRING_LITERAL_PROFILE = "replayed-typed-many-sorted-relational-deontic-string-literal-preservation/v1"
 QUANTITY_PROFILE = "replayed-typed-many-sorted-positive-quantity-preservation/v4"
 THRESHOLD_PROFILE = "replayed-typed-many-sorted-parametric-counted-preservation/v3"
 POINTWISE_RELATION_PROFILE = "replayed-typed-same-frame-counted-relation-preservation/v1"
@@ -34,6 +38,7 @@ _SORTED_NATIVE_PREPARATION_PROFILE = "native-many-sorted-tdfol-json-value-preser
 _RELATIONAL_PREPARATION_PROFILE = "typed-relational-deontic-native-preservation/v1"
 _COUNTED_PREPARATION_PROFILE = "typed-many-sorted-fixed-three-counted-preservation/v1"
 _MIXED_PREPARATION_PROFILE = "typed-many-sorted-relational-deontic-renderer-preservation/v1"
+_STRING_LITERAL_PREPARATION_PROFILE = "typed-many-sorted-relational-deontic-string-literal-preservation/v1"
 _QUANTITY_PREPARATION_PROFILE = "typed-many-sorted-positive-quantity-preservation/v4"
 _THRESHOLD_PREPARATION_PROFILE = "typed-many-sorted-parametric-counted-preservation/v3"
 _THRESHOLD_EXPANDED_CAPACITY = "counted-nat-expanded-capacity/v1"
@@ -72,6 +77,9 @@ MAX_PROJECT_BYTES = 8 * MAX_RECORD_BYTES
 MAX_PREPARATION_BYTES = 20 * MAX_RECORD_BYTES
 MAX_RELATIONAL_REPORT_BYTES = 8 * MAX_RECORD_BYTES
 MAX_RELATIONAL_REQUEST_BYTES = MAX_RECORD_BYTES // 2
+# The mixed owner and its independent preparation both bound the nested
+# typed source and renderer trees at 96 JSON levels.
+_MIXED_JSON_DEPTH = 96
 MAX_CAPTURE_BYTES = 2 * MAX_RECORD_BYTES
 MAX_LOG_PREVIEW_BYTES = 32768
 MAX_RECEIPT_BYTES = MAX_RECORD_BYTES
@@ -176,7 +184,7 @@ def _wire(value, maximum, *, max_depth=64):
     return raw
 
 
-def _parse(raw, maximum):
+def _parse(raw, maximum, *, max_depth=64):
     _need(type(raw) is bytes and 0 < len(raw) <= maximum, "bounded original JSON bytes required")
 
     def pairs(items):
@@ -195,7 +203,7 @@ def _parse(raw, maximum):
     except (ValueError, UnicodeError, RecursionError) as error:
         raise ValueError("duplicate-free finite native preservation JSON required") from error
     _need(type(result) is dict, "native preservation JSON object required")
-    _wire(result, maximum)
+    _wire(result, maximum, max_depth=max_depth)
     return result
 
 
@@ -279,7 +287,7 @@ def _relational_preflight(preparation, report, request_raw,
 def _report_preflight(preparation, report, request_raw,
                       expected_preparation_sha256, expected_report_sha256,
                       expected_request_sha256, toolchain, profile,
-                      report_limit, request_limit, *, max_report_depth=64):
+                      report_limit, request_limit, *, max_report_depth=64, max_request_depth=64):
     _preparation_preflight(preparation, expected_preparation_sha256, toolchain, profile)
     _pin(expected_report_sha256, "complete semantic report")
     _pin(expected_request_sha256, "original semantic request")
@@ -287,16 +295,16 @@ def _report_preflight(preparation, report, request_raw,
     report_raw = _wire(report, report_limit, max_depth=max_report_depth)
     _need(_sha(report_raw) == expected_report_sha256,
           "independent complete semantic report pin differs")
-    _parse(request_raw, request_limit)
+    _parse(request_raw, request_limit, max_depth=max_request_depth)
     _need(_sha(request_raw) == expected_request_sha256,
           "original semantic request pin differs")
 
 
 def _profile(manifest):
     # These are closed proof domains, never caller-configurable route labels.
-    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE, QUANTITY_PROFILE, THRESHOLD_PROFILE,
-           _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE,
-           _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE,
+    _need((PROFILE, RELATIONAL_PROFILE, COUNTED_PROFILE, MIXED_PROFILE, STRING_LITERAL_PROFILE,
+           QUANTITY_PROFILE, THRESHOLD_PROFILE, _PREPARATION_PROFILE, _RELATIONAL_PREPARATION_PROFILE,
+           _COUNTED_PREPARATION_PROFILE, _MIXED_PREPARATION_PROFILE, _STRING_LITERAL_PREPARATION_PROFILE,
            _QUANTITY_PREPARATION_PROFILE, _THRESHOLD_PREPARATION_PROFILE,
            _THRESHOLD_EXPANDED_CAPACITY, POINTWISE_RELATION_PROFILE,
            _POINTWISE_RELATION_PREPARATION_PROFILE,
@@ -305,12 +313,14 @@ def _profile(manifest):
         "replayed-typed-relational-deontic-native-ast-concrete-preservation/v1",
         "replayed-typed-many-sorted-fixed-three-counted-preservation/v1",
         "replayed-typed-many-sorted-relational-deontic-renderer-preservation/v1",
+        "replayed-typed-many-sorted-relational-deontic-string-literal-preservation/v1",
         "replayed-typed-many-sorted-positive-quantity-preservation/v4",
         "replayed-typed-many-sorted-parametric-counted-preservation/v3",
         "native-unary-boolean-fol-json-value-preservation/v1",
         "typed-relational-deontic-native-preservation/v1",
         "typed-many-sorted-fixed-three-counted-preservation/v1",
         "typed-many-sorted-relational-deontic-renderer-preservation/v1",
+        "typed-many-sorted-relational-deontic-string-literal-preservation/v1",
         "typed-many-sorted-positive-quantity-preservation/v4",
         "typed-many-sorted-parametric-counted-preservation/v3",
         "counted-nat-expanded-capacity/v1",
@@ -319,6 +329,10 @@ def _profile(manifest):
         "replayed-many-sorted-tdfol-native-ast-concrete-preservation/v1",
         "native-many-sorted-tdfol-json-value-preservation/v1"),
         "native preservation proof-domain policy changed")
+    _need(_MIXED_THEOREM_SUFFIXES == (
+        "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
+        "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering"),
+        "mixed preservation theorem policy changed")
     _need(_QUANTITY_THEOREM_SUFFIXES == (
         "mixed_typed_value_exact", "mixed_renderer_value_exact", "mixed_ast_closed",
         "mixed_denotation_matches_lowering", "mixed_role_denotation_matches_lowering",
@@ -342,6 +356,8 @@ def _profile(manifest):
         return RELATIONAL_PROFILE, _RELATIONAL_THEOREM_SUFFIXES
     if selected == _MIXED_PREPARATION_PROFILE:
         return MIXED_PROFILE, _MIXED_THEOREM_SUFFIXES
+    if selected == _STRING_LITERAL_PREPARATION_PROFILE:
+        return STRING_LITERAL_PROFILE, _MIXED_THEOREM_SUFFIXES
     if selected == _QUANTITY_PREPARATION_PROFILE:
         return QUANTITY_PROFILE, _QUANTITY_THEOREM_SUFFIXES
     if selected == _THRESHOLD_PREPARATION_PROFILE:
@@ -374,10 +390,18 @@ def _pins(owners, manifest):
         pins.update(manifest["counted_producer_pins"])
     elif manifest["profile"] == _POINTWISE_RELATION_PREPARATION_PROFILE:
         pins.update(manifest["relation_producer_pins"])
-    elif manifest["profile"] == _MIXED_PREPARATION_PROFILE:
+    elif manifest["profile"] in (_MIXED_PREPARATION_PROFILE, _STRING_LITERAL_PREPARATION_PROFILE):
         pins.update(manifest["mixed_producer_pins"])
     else:
         pins.update(manifest["native_producer_pins"])
+    if manifest["profile"] == _STRING_LITERAL_PREPARATION_PROFILE:
+        from . import legal_counted_relation_trace_readback_v1 as readback
+
+        guards = readback._producer_pins()
+        _need(guards == readback._IMPORTED_PINS
+              and all(pins.get(name, digest) == digest for name, digest in guards.items()),
+              "String toolchain probe owners changed")
+        pins.update(guards)
     pins.update(owners[1]._pins())
     pins.update({str(Path(module.__file__).resolve()): _sha(Path(module.__file__).read_bytes())
                  for module in (*owners, lean_kernel)})
@@ -461,12 +485,35 @@ def validate_mixed_relational_ast_preservation(preparation, report, request_raw,
     _report_preflight(preparation, report, request_raw,
         expected_preparation_sha256, expected_report_sha256, expected_request_sha256,
         toolchain, _MIXED_PREPARATION_PROFILE,
-        MAX_RELATIONAL_REPORT_BYTES, MAX_RELATIONAL_REQUEST_BYTES)
+        MAX_RELATIONAL_REPORT_BYTES, MAX_RELATIONAL_REQUEST_BYTES,
+        max_report_depth=_MIXED_JSON_DEPTH, max_request_depth=_MIXED_JSON_DEPTH)
     owners = _owners()
     preparer = owners[0]
     _need(type(preparation) is preparer.NativeAstPreservationPreparation,
           "exact existing native AST preservation preparation type required")
     checked = preparer.validate_mixed_relational_ast_preservation(
+        preparation, report, request_raw,
+        expected_preparation_sha256=expected_preparation_sha256,
+        expected_report_sha256=expected_report_sha256,
+        expected_request_sha256=expected_request_sha256,
+        toolchain=toolchain)
+    _pins(owners, checked.to_dict())
+    return checked
+
+
+def validate_string_literal_relational_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain):
+    """Replay the independently committed sorted String preparation."""
+    _report_preflight(preparation, report, request_raw,
+        expected_preparation_sha256, expected_report_sha256, expected_request_sha256,
+        toolchain, _STRING_LITERAL_PREPARATION_PROFILE,
+        MAX_RELATIONAL_REPORT_BYTES, MAX_RELATIONAL_REQUEST_BYTES)
+    owners = _owners()
+    preparer = owners[0]
+    _need(type(preparation) is preparer.NativeAstPreservationPreparation,
+          "exact existing native AST preservation preparation type required")
+    checked = preparer.validate_string_literal_relational_ast_preservation(
         preparation, report, request_raw,
         expected_preparation_sha256=expected_preparation_sha256,
         expected_report_sha256=expected_report_sha256,
@@ -672,6 +719,12 @@ def _original_preparation_state(manifest):
         result["trust_boundary_present"] = "trust_boundary" in manifest
     if quantity_domain:
         result["genuine_mixed_preparation_sha256"] = manifest["genuine_mixed_preparation_sha256"]
+    if manifest["profile"] == _STRING_LITERAL_PREPARATION_PROFILE:
+        _need(all(result["source_custody"].get(flag) is False for flag in (
+            "original_source_bundle_replayed", "source_prose_to_ast_proved",
+            "reviewed_admission_or_graph_replayed")),
+            "String literal preservation requires original authored-only source custody")
+        result["profile"] = _STRING_LITERAL_PREPARATION_PROFILE
     return result
 
 
@@ -790,7 +843,8 @@ def _build_ast_preservation(preparation, replay, *,
     profile, suffixes = _profile(manifest)
     preparation_domain = manifest["profile"]
     counted_domain = preparation_domain == _COUNTED_PREPARATION_PROFILE
-    mixed_domain = preparation_domain == _MIXED_PREPARATION_PROFILE
+    string_literal_domain = preparation_domain == _STRING_LITERAL_PREPARATION_PROFILE
+    mixed_domain = string_literal_domain or preparation_domain == _MIXED_PREPARATION_PROFILE
     quantity_domain = preparation_domain == _QUANTITY_PREPARATION_PROFILE
     threshold_domain = preparation_domain == _THRESHOLD_PREPARATION_PROFILE
     pointwise_domain = preparation_domain == _POINTWISE_RELATION_PREPARATION_PROFILE
@@ -849,6 +903,8 @@ def _build_ast_preservation(preparation, replay, *,
             "typed_expression_content_digest", "argument_roles_sha256",
             "renderer_ast_sha256", "lean_body_sha256", "typed_ast_node_count",
         )}
+        if string_literal_domain:
+            source_bindings["typed_string_literal_count"] = manifest["typed_string_literal_count"]
         refusal_bindings = dict(source_bindings)
         profile_flags = {"typed_ast_value_preservation_proved": False,
                          "renderer_ast_value_preservation_proved": False,
@@ -877,7 +933,24 @@ def _build_ast_preservation(preparation, replay, *,
     transport._check_directories(output.parent, allow_missing=True)
     _need(not output.exists() and not output.is_symlink(),
           "fresh native preservation output directory required")
-    executable, binaries, probes = _installed_toolchain(lake_executable, toolchain)
+    if string_literal_domain:
+        from . import legal_counted_relation_trace_readback_v1 as readback
+        from ..backends import resource_admission
+        from ..backends.kernel import lean as lean_kernel
+
+        deadline = monotonic() + timeout_seconds
+        executable = Path(lake_executable).expanduser().absolute()
+        paths = (executable, executable.with_name("lean"))
+        _need(executable.name == "lake" and all(path.resolve(strict=True) == path for path in paths),
+              "explicit installed sibling Lake and Lean paths required")
+        snapshots = tuple(lean_kernel._native_executable_snapshot(str(path)) for path in paths)
+        binaries = {name: digest for name, digest, _, _ in snapshots}
+        runner = resource_admission.ResourceAdmittedToolRunner(cpu_slots=1, child_process_slots=1)
+        observed, probes = readback._probe(executable, toolchain, binaries, deadline, runner)
+        _need(observed == snapshots, "installed String compiler identity changed before probing")
+    else:
+        executable, binaries, probes = _installed_toolchain(lake_executable, toolchain)
+        runner = process.BoundedToolRunner()
     _need(_binary_recheck(binaries), "installed compiler binaries changed during version probes")
     command = (str(executable), "--offline", "--no-cache", "build", "legal")
     modules = manifest["expected_modules"]
@@ -888,6 +961,9 @@ def _build_ast_preservation(preparation, replay, *,
                            for name in modules)
     source_files = {name: body.encode("utf-8") for name, body in checked.files}
     output_paths = artifact_paths + tuple(source_files)
+    if string_literal_domain:
+        timeout_seconds = deadline - monotonic()
+        _need(timeout_seconds > 0, "String compilation deadline exhausted before Lake")
     invocation = process.ToolRunRequest(
         argv=command, input_files=dict(checked.files), output_paths=output_paths,
         owned_process_observation=True,
@@ -898,7 +974,7 @@ def _build_ast_preservation(preparation, replay, *,
             max_input_bytes=MAX_PROJECT_BYTES, max_workspace_bytes=128 * MAX_RECORD_BYTES,
             max_output_files=MAX_FILES + MAX_MODULES))
     try:
-        run = process.BoundedToolRunner().run(invocation, cancellation=cancellation)
+        run = runner.run(invocation, cancellation=cancellation)
     except process.OwnedToolCleanupError as error:
         try:
             refusal = transport.contracts.seal_record({
@@ -934,6 +1010,8 @@ def _build_ast_preservation(preparation, replay, *,
         post_error = {"type": type(error).__name__, "message": str(error)[:2048]}
     try:
         unchanged = _binary_recheck(binaries)
+        if string_literal_domain:
+            unchanged = unchanged and readback._binaries(executable, binaries) == snapshots
     except (ValueError, TypeError, OSError) as error:
         unchanged = False
         binary_error = {"type": type(error).__name__, "message": str(error)[:2048]}
@@ -958,6 +1036,8 @@ def _build_ast_preservation(preparation, replay, *,
         and run.workspace_cleaned is True and type(run.process_tree_terminated) is bool
         and not run.error
     )
+    if string_literal_domain:
+        completed = completed and run.process_tree_terminated is False
     passed = bool(completed and native_runtime and tuple(run.command) == command
                   and coverage and source_readback and unchanged and post_error is None
                   and cleanup_confirmed and process_scope and axiom_passed)
@@ -1032,6 +1112,8 @@ def _build_ast_preservation(preparation, replay, *,
             if pointwise_domain else
             "Eight exact concrete positive-quantity checks: the five mixed sorted-AST/renderer/denotation/ordered-role obligations plus exact lowering to the quantity expansion, constructive equivalence to the independent injective Fin witness or enumeration contract, and source denotation versus that finite contract. Original at_least/exactly declaration, threshold, request and seven-file preparation are regenerated. No native TDFOL/parser roundtrip, universal compiler theorem, legal meaning, source review or model equivalence is established."
             if quantity_domain else
+            "Five concrete sorted String checks cover the exact typed expression and ordered roles, the renderer record, source AST sorting and closedness, independent source denotation and ordered-role denotation against the emitted formula. String operands preserve their authored Unicode scalar sequence; the checks confer no source, legal, or admission authority."
+            if string_literal_domain else
             "Five exact concrete mixed-sort checks: complete serialized typed-expression and ordered-role values, complete renderer-record value, source closedness and sorting, independent source AST denotation versus the unchanged sorted formula, and ordered-role denotation versus that same formula. Arbitrary including empty Object/EventFrame/TimeFrame carriers are retained. No native TDFOL/parser roundtrip, JSON hashing/parser proof, general compiler theorem, legal meaning or model equivalence is established."
             if mixed_domain else
             "Five exact concrete typed counted checks: complete serialized typed-expression value, sorted AST closedness, independent counted AST denotation versus the unchanged fixed-three lowering, and genuine finite cap-two/cap-four counterexamples. No native TDFOL fragment, universal compiler correctness or statutory counting interpretation is established."
@@ -1109,6 +1191,308 @@ def build_mixed_relational_ast_preservation(preparation, report, request_raw, *,
 __all__ += ["MIXED_PROFILE", "validate_mixed_relational_ast_preservation",
             "build_mixed_relational_ast_preservation"]
 
+
+
+def build_string_literal_relational_ast_preservation(preparation, report, request_raw, *,
+        expected_preparation_sha256, expected_report_sha256,
+        expected_request_sha256, toolchain, lake_executable, output_directory,
+        timeout_seconds=60, cancellation=None):
+    """Check the five concrete sorted String obligations using the existing runner."""
+    def replay():
+        return validate_string_literal_relational_ast_preservation(
+            preparation, report, request_raw,
+            expected_preparation_sha256=expected_preparation_sha256,
+            expected_report_sha256=expected_report_sha256,
+            expected_request_sha256=expected_request_sha256,
+            toolchain=toolchain)
+    return _build_ast_preservation(
+        preparation, replay,
+        expected_preparation_sha256=expected_preparation_sha256,
+        toolchain=toolchain, lake_executable=lake_executable,
+        output_directory=output_directory, timeout_seconds=timeout_seconds,
+        cancellation=cancellation)
+
+
+__all__ += ["STRING_LITERAL_PROFILE", "validate_string_literal_relational_ast_preservation",
+            "build_string_literal_relational_ast_preservation"]
+
+
+_STRING_READBACK_ROOT = "LegalMixedRelationalAstPreservation"
+_STRING_READBACK_INSTANCE = re.compile(re.escape(_STRING_READBACK_ROOT) + r"\.Instance[0-9a-f]{64}\Z")
+_STRING_READBACK_OBSERVATION = "observed-string-expression.json"
+_STRING_READBACK_THEOREM = "legalStringReadbackExact"
+_STRING_READBACK_OBSERVER = r'''
+set_option maxRecDepth 1024
+open Lean in
+private def legalStringReadbackList (value : Expr) (limit : Nat) :
+    MetaM (Array Expr) := do
+  let mut tail := value
+  let mut values := #[]
+  for _ in [:limit + 1] do
+    tail ← Meta.whnf tail
+    let ctor := tail.getAppFn
+    let args := tail.getAppArgs
+    if ctor.isConstOf ``List.nil && args.size == 1 then
+      return values
+    unless ctor.isConstOf ``List.cons && args.size == 3 && values.size < limit do
+      throwError "expected a bounded literal list in compiled LegalIR"
+    values := values.push args[1]!
+    tail := args[2]!
+  throwError "compiled LegalIR list exceeds its bound"
+
+open Lean in
+private def legalStringReadbackString (value : Expr) : MetaM String := do
+  let value ← Meta.zetaReduce value
+  let value ← if (Meta.getStringValue? value).isSome || value.getAppFn.isConstOf ``String.ofList then
+    pure value
+  else
+    Meta.whnf value
+  if let some text := Meta.getStringValue? value then
+    return text
+  let_expr String.ofList chars := value |
+    throwError "expected a literal compiled String, got {value.getAppFn}"
+  let chars ← legalStringReadbackList chars 4096
+  let chars ← chars.mapM fun item => do
+    let_expr Char.ofNat raw := item | throwError "expected a literal Unicode scalar"
+    let some code ← Meta.getNatValue? raw | throwError "expected a Unicode scalar value"
+    unless code <= 0x10ffff && (code < 0xd800 || 0xdfff < code) do
+      throwError "invalid Unicode scalar in compiled LegalIR"
+    return Char.ofNat code
+  return String.ofList chars.toList
+
+open Lean LegalMixedRelationalAstPreservation in
+private partial def legalStringReadbackJson (value : Expr) (fuel : Nat) : MetaM Json := do
+  if fuel == 0 then
+    throwError "compiled LegalIR exceeds the value depth bound"
+  let value ← Meta.whnf value
+  let ctor := value.getAppFn
+  let args := value.getAppArgs
+  if ctor.isConstOf ``NativeValue.null && args.isEmpty then
+    return Json.null
+  if ctor.isConstOf ``NativeValue.string && args.size == 1 then
+    return toJson (← legalStringReadbackString args[0]!)
+  if ctor.isConstOf ``NativeValue.array && args.size == 1 then
+    let values ← legalStringReadbackList args[0]! 1024
+    return Json.arr (← values.mapM fun item => legalStringReadbackJson item (fuel - 1))
+  if ctor.isConstOf ``NativeValue.object && args.size == 1 then
+    let pairs ← legalStringReadbackList args[0]! 64
+    let mut fields : List (String × Json) := []
+    for pair in pairs do
+      let_expr Prod.mk _ _ key field := (← Meta.whnf pair) |
+        throwError "expected a named compiled LegalIR field"
+      let key ← legalStringReadbackString key
+      if (fields.lookup key).isSome then
+        throwError "duplicate compiled LegalIR field"
+      fields := (key, ← legalStringReadbackJson field (fuel - 1)) :: fields
+    return Json.mkObj fields
+  throwError "unexpected compiled LegalIR value constructor"
+
+open Lean in
+private def observeLegalStringReadback (modules : List (Name × List Name))
+    (instanceModule : Name) (path : String) : Elab.Term.TermElabM Unit := do
+  let env ← getEnv
+  for (name, expected) in modules do
+    let some owner := env.getModuleIdx? name | throwError "missing compiled LegalIR module"
+    let imports := env.header.moduleData[owner.toNat]!.imports.toList.map (·.module)
+    unless imports.filter (· != `Init) == expected do
+      throwError "compiled LegalIR direct imports differ"
+  let name := Name.str instanceModule "typedMixedSourceValue"
+  let some owner := env.getModuleIdx? instanceModule | throwError "missing LegalIR instance"
+  unless env.getModuleIdxFor? name == some owner do
+    throwError "compiled LegalIR value is not owned by its instance"
+  let .defnInfo info ← getConstInfo name | throwError "expected a compiled LegalIR definition"
+  if info.value.hasLooseBVars || info.value.hasFVar || info.value.hasMVar then
+    throwError "compiled LegalIR value is not closed"
+  let value ← Meta.withTransparency .all <| legalStringReadbackJson info.value 65
+  IO.FS.writeFile path (value.compress ++ "\n")
+'''
+
+
+def _string_readback_inputs(compiled_modules, build_receipt_raw, expected_build_receipt_sha256):
+    _pin(expected_build_receipt_sha256, "complete String build receipt")
+    _need(type(build_receipt_raw) is bytes and 0 < len(build_receipt_raw) <= MAX_RECEIPT_BYTES
+          and _sha(build_receipt_raw) == expected_build_receipt_sha256,
+          "independent String build receipt pin differs")
+    receipt = _parse(build_receipt_raw, MAX_RECEIPT_BYTES)
+    _need(type(receipt) is dict and receipt.get("schema") == BUILD_SCHEMA
+          and receipt.get("profile") == STRING_LITERAL_PROFILE
+          and receipt.get("status") == "concrete_native_preservation_checks_passed"
+          and receipt.get("build_passed") is True and receipt.get("kernel_proofs_checked") is True,
+          "qualified String preservation build required")
+    observed = receipt.get("native_observations")
+    _need(type(observed) is dict and type(observed.get("returncode")) is int and observed["returncode"] == 0
+          and observed.get("termination_reason") in ("", "completed")
+          and all(observed.get(field) is False for field in (
+              "output_truncated", "timed_out", "cancelled", "unavailable", "workspace_limit_exceeded",
+              "resource_exhausted", "process_tree_terminated"))
+          and all(observed.get(field) is True for field in (
+              "cleanup_confirmed", "manifest_coverage_passed", "executed_project_readback_passed",
+              "axiom_observations_passed", "post_run_validation_passed", "observed_process_scope_passed",
+              "native_runtime_verified", "workspace_cleaned", "binaries_unchanged", "installed_toolchain_verified")),
+          "complete String build observations required")
+    from . import corpus_contracts as contracts
+
+    flags = {**FALSE_FLAGS, "backend_executed": True, "lean_compilation_verified": True,
+             "proof_checked": True, "kernel_proofs_checked": True,
+             "typed_ast_value_preservation_proved": True, "renderer_ast_value_preservation_proved": True,
+             "mixed_ast_denotation_preservation_proved": True, "ordered_role_denotation_preservation_proved": True,
+             "native_ast": None, "native_TDFOL_route_used": False, "native_parser_roundtrip": False}
+    _need(all(name in receipt and receipt[name] is flag for name, flag in flags.items())
+          and type(receipt.get("authority")) is dict and set(receipt["authority"]) == set(AUTHORITY)
+          and all(flag is False for flag in receipt["authority"].values())
+          and all(type(receipt.get(k)) is int and receipt[k] == 0 for k in ("training_mask", "evaluation_gold_mask")),
+          "exact conditional String proof scope required")
+    contracts.validate_record(receipt, schema=BUILD_SCHEMA, fields=(
+        "profile", "preparation_cid", "preparation_full_canonical_sha256", "preparation_manifest_sha256",
+        "mixed_report_sha256", "original_request_sha256", "typed_expression_sha256",
+        "typed_expression_content_digest", "argument_roles_sha256", "renderer_ast_sha256", "lean_body_sha256",
+        "typed_ast_node_count", "typed_string_literal_count", "toolchain", "original_preparation_state",
+        "native_observations", "build_passed", "status", "authority", "training_mask", "evaluation_gold_mask",
+        "proof_scope", *flags))
+    modules = observed.get("compiled_modules")
+    root = _STRING_READBACK_ROOT
+    _need(type(modules) is list and len(modules) == 4 and modules == observed.get("expected_modules")
+          and modules[:2] == [root + ".Prelude", root + ".Semantics"] and modules[3] == root
+          and type(modules[2]) is str and _STRING_READBACK_INSTANCE.fullmatch(modules[2]),
+          "exact compiled String module inventory required")
+    theorems = [modules[2] + "." + name for name in _MIXED_THEOREM_SUFFIXES]
+    _need(observed.get("theorem_axiom_dependencies") == dict.fromkeys(theorems, []),
+          "exact axiom-free String build evidence required")
+    expected = [name.replace(".", "/") + ".olean" for name in modules]
+    prefix = ".lake/build/lib/lean/"
+    pins = observed.get("artifact_sha256")
+    sizes = observed.get("artifact_bytes")
+    _need(isinstance(compiled_modules, Mapping) and len(compiled_modules) == len(expected)
+          and type(pins) is dict and type(sizes) is dict
+          and set(compiled_modules) == set(pins) == set(sizes) == {prefix + name for name in expected},
+          "exact compiled String artifact inventory required")
+    staged = {}
+    for name in expected:
+        key = prefix + name
+        raw = compiled_modules[key]
+        _need(type(raw) is bytes and 0 < len(raw) <= MAX_CAPTURE_BYTES
+              and type(sizes[key]) is int and len(raw) == sizes[key] and _sha(raw) == pins[key],
+              "compiled String artifact identity differs")
+        staged[name] = raw
+    _need(sum(map(len, staged.values())) <= MAX_PROJECT_BYTES, "compiled String artifacts exceed the existing bound")
+    return receipt, modules, staged, theorems
+
+
+def _string_readback_producers(owners):
+    return {str(path): _sha(path.read_bytes())
+            for path in (Path(module.__file__).resolve() for module in owners)}
+
+
+def readback_compiled_string_literal_relational_ast_preservation(
+        compiled_modules, build_receipt_raw, *, expected_build_receipt_sha256, expected_binary_sha256,
+        lake_executable,
+        timeout_seconds=60, scheduler=None):
+    """Reconstruct from the independently pinned native build and its four .olean files.
+
+    Only import trusted compiled modules. Select the compiler pins independently
+    of the build receipt. No original request, source prose, expected expression or prepared project is
+    accepted. The compiler recovers the independent witness and checks the exact
+    Python reification against that same compiled declaration.
+    """
+    _need(type(timeout_seconds) in (int, float) and 0 < timeout_seconds <= 60,
+          "timeout_seconds must be in (0, 60]")
+    deadline = monotonic() + timeout_seconds
+    receipt, modules, staged, theorem_names = _string_readback_inputs(
+        compiled_modules, build_receipt_raw, expected_build_receipt_sha256)
+    observed_build = receipt["native_observations"]
+    toolchain = receipt.get("toolchain")
+    _need(type(toolchain) is str and _TOOLCHAIN.fullmatch(toolchain), "exact installed String toolchain required")
+    lake = Path(lake_executable).expanduser()
+    lean = lake.with_name("lean")
+    binary_paths = (lake, lean)
+    _need(isinstance(expected_binary_sha256, Mapping), "independent Lean and Lake pins required")
+    binaries = dict(expected_binary_sha256)
+    _need(lake.is_absolute() and set(binaries) == set(map(str, binary_paths))
+          and binaries == observed_build.get("binary_sha256"),
+          "Lean and Lake differ from the independently pinned String build")
+    for digest in binaries.values():
+        _pin(digest, "independent String compiler binary")
+
+    from . import _legal_calendar_readback as compiled
+    from . import legal_counted_relation_trace_readback_v1 as guarded
+    from . import legal_corpus_lake, legal_native_ast_preservation as preparer, legal_pilot_lake as pilot
+    from . import legal_relational_reconstruction_v1 as reconstruction
+    from ..backends import process, resource_admission
+    from ..legal_ir import extended_compiler, extended_decompiler
+    from ..syntax_core import ast
+
+    owners = (sys.modules[__name__], compiled, guarded, legal_corpus_lake, preparer, pilot, reconstruction,
+              process, resource_admission, extended_compiler, extended_decompiler, ast)
+    pins = _string_readback_producers(owners)
+    guards = guarded._producer_pins()
+    _need(pins[str(Path(__file__).resolve())] == _SELF_PIN and guards == guarded._IMPORTED_PINS
+          and all(pins.get(name, digest) == digest for name, digest in guards.items()),
+          "String readback owner changed since import")
+    runner = resource_admission.ResourceAdmittedToolRunner(
+        scheduler=scheduler, cpu_slots=1, child_process_slots=1)
+    snapshots, probes = guarded._probe(lake, toolchain, binaries, deadline, runner)
+
+    prelude, semantics, instance, root = modules
+    chain = f"[(`{prelude}, []), (`{semantics}, [`{prelude}]), (`{instance}, [`{semantics}]), (`{root}, [`{instance}])]"
+    observer_name, checker_name = "ReadStringPreservation.lean", "CheckStringPreservation.lean"
+    observer = "\n".join(("import Lean", f"import {root}", _STRING_READBACK_OBSERVER,
+        f'run_elab observeLegalStringReadback {chain} `{instance} "{_STRING_READBACK_OBSERVATION}"',
+        *(f"#print axioms {name}" for name in theorem_names), ""))
+    observation = compiled._run(lake.with_name("lean"), observer_name, observer, staged,
+                                (_STRING_READBACK_OBSERVATION,), deadline, runner)
+    axioms, _, valid = legal_corpus_lake._empty_axiom_observations(
+        observation.stdout, observation.stderr, theorem_names,
+        source_overrides=dict.fromkeys(theorem_names, observer_name))
+    _need(valid and axioms == dict.fromkeys(theorem_names, []), "compiled String witness lacks its axiom-free evidence")
+    observed_raw = observation.output_files[_STRING_READBACK_OBSERVATION]
+    value = _parse(observed_raw, MAX_RELATIONAL_REQUEST_BYTES)
+    _need(type(value) is dict and set(value) == {"typed_expression", "argument_roles"}
+          and type(value["typed_expression"]) is dict and type(value["argument_roles"]) is list,
+          "complete compiled typed String expression and roles required")
+    expression = ast.TypedExpression.from_dict(value["typed_expression"])
+    expression_raw = _wire(value["typed_expression"], MAX_RELATIONAL_REQUEST_BYTES)
+    roles = value["argument_roles"]
+    _need(_wire(expression.to_dict(), MAX_RELATIONAL_REQUEST_BYTES) == expression_raw
+          and _sha(expression_raw) == receipt.get("typed_expression_sha256")
+          and expression.content_digest == receipt.get("typed_expression_content_digest")
+          and _sha(_wire(roles, MAX_RELATIONAL_REQUEST_BYTES)) == receipt.get("argument_roles_sha256"),
+          "compiled String expression or roles differ from the verified build")
+    prose = reconstruction.prepare_relational_prose_reconstruction_v1(expression, argument_roles=roles,
+        profile=extended_decompiler.RELATIONAL_STRING_LITERAL_PROSE_PROFILE)
+
+    checker = "\n".join((f"import {root}", "open LegalMixedRelationalAstPreservation",
+        f"theorem {_STRING_READBACK_THEOREM} : {instance}.typedMixedSourceValue =",
+        "  " + preparer._counted_json_value(value) + " := by rfl",
+        f"#print axioms {_STRING_READBACK_THEOREM}", ""))
+    _need(guarded._binaries(lake, binaries) == snapshots, "String compiler changed during observation")
+    checked = compiled._run(lake.with_name("lean"), checker_name, checker, staged, (), deadline, runner)
+    axioms, _, valid = legal_corpus_lake._empty_axiom_observations(
+        checked.stdout, checked.stderr, [_STRING_READBACK_THEOREM],
+        source_overrides={_STRING_READBACK_THEOREM: checker_name})
+    _need(valid and axioms == {_STRING_READBACK_THEOREM: []}, "String readback exact value lacks an axiom-free check")
+    _need(_string_readback_producers(owners) == pins and guarded._producer_pins() == guards
+          and guarded._binaries(lake, binaries) == snapshots,
+          "String readback producers or binaries changed during execution")
+    _need(monotonic() < deadline, "String readback deadline exhausted")
+
+    return {"schema": "legal-compiled-relational-string-readback/v1", "status": "passed",
+        "toolchain": toolchain, "build_receipt_sha256": expected_build_receipt_sha256,
+        "artifact_sha256": observed_build["artifact_sha256"], "compiled_modules": modules,
+        "binary_sha256": binaries, "version_probes": probes, "producer_pins": {**pins, **guards},
+        "observed_typed_expression": value["typed_expression"], "observed_argument_roles": roles,
+        "prose_reconstruction": prose, "source_text_staged": False,
+        "execution": {
+            "observation": {"source_sha256": _sha(observer.encode("utf-8")), "output_sha256": _sha(observed_raw),
+                "axiom_free_theorems": theorem_names, "returncode": observation.returncode,
+                "lifecycle": observation.native_lifecycle.to_dict()},
+            "exact_value": {"source_sha256": _sha(checker.encode("utf-8")),
+                "axiom_free_theorems": [_STRING_READBACK_THEOREM], "returncode": checked.returncode,
+                "lifecycle": checked.native_lifecycle.to_dict()}},
+        "authority": dict(AUTHORITY), "training_mask": 0, "evaluation_gold_mask": 0,
+    }
+
+
+__all__ += ["readback_compiled_string_literal_relational_ast_preservation"]
 
 
 def build_counted_quantity_ast_preservation(preparation, report, request_raw, *,

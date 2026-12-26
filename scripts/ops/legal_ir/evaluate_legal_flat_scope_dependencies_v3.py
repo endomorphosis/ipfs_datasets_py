@@ -112,6 +112,7 @@ def filter_saved(generation, sources, cache, plan_evidence):
     result = []; calls = aliases = 0
     for row, source, _ in joined_rows(generation, sources):
         value = row['composition']; evidence_key = None; report_key = None; reasons = []
+        reason = row['reason']
         if value is not None:
             require(value['source_plan']['source'] == source, 'saved composition source differs')
             expected = value['source_plan_sha256']
@@ -143,12 +144,13 @@ def filter_saved(generation, sources, cache, plan_evidence):
             else:
                 require(report['status'] == 'deferred' and report['composition'] is None and report['canonical_ir'] is None,
                         'veto leaked composed formula')
+                reason = report['reason']
                 value = None
         deferred = row['composition'] is not None and value is None
         # Raw predictions remain solely in the authenticated original reference.
         result.append({'candidate_id': row['candidate_id'], 'source_sha256': row['source_sha256'],
             'status': 'composed' if value is not None else 'abstained',
-            'reason': 'source_dependency_outside_declared_flat_profile' if deferred else row['reason'],
+            'reason': reason,
             'composition': value, 'clause_generation': None,
             'segmentation_status': row['segmentation_status'],
             'structural_veto_applied': deferred, 'dependency_evidence_key': evidence_key,

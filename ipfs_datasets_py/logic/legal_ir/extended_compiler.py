@@ -10,14 +10,15 @@ import json
 import re
 
 from ..TDFOL.compiler_repairs import parse_temporal_deadline, parse_temporal_deadline_comparison
+from .canonical_contracts import CanonicalRule
 from .extended_contracts import (
     DefinitionV2, EffectiveFrom, EffectiveThrough, ExtendedDeadlineLegalIR,
     ExtendedEffectiveDateLegalIR, ExtendedLegalIR, MAX_STATEMENTS, NormV2, PolicyV2,
 )
 from .extended_decompiler import (
     EFFECTIVE_DATE_PROSE_PROFILE, EXTENDED_REALIZER_PROFILE, MAX_RENDERED_UTF8_BYTES,
-    TYPED_DEADLINE_PROSE_PROFILE,
-    decompile_extended,
+    TYPED_DEADLINE_PROSE_PROFILE, _EXTENDED_CLAUSE_LABELS, _FLAT_CLAUSE_LABELS,
+    decompile_extended, decompile_flat_rules,
 )
 
 _DEADLINE_CLAUSE = re.compile(r"[^.;]+")
@@ -84,7 +85,7 @@ class _ClauseReader:
         raise ValueError("unknown statement operator")
 
 
-def _statement(text, *, typed_deadlines, typed_effective_dates=False):
+def _statement(text, *, typed_deadlines=False, typed_effective_dates=False, flat=False):
     reader = _ClauseReader(text)
     if reader.starts("Norm: "):
         reader.take("Norm: ")
@@ -92,7 +93,10 @@ def _statement(text, *, typed_deadlines, typed_effective_dates=False):
         modality = reader.choice(((" must not ", "F"), (" must ", "O"), (" may ", "P")))
         action = reader.atom()
         reader.take(" ")
-        values, kind = dict(modality=modality, actor=actor, action=action, object=reader.atom()), NormV2
+        values = dict(modality=modality, actor=actor, action=action, object=reader.atom())
+        kind = CanonicalRule if flat else NormV2
+    elif flat:
+        raise ValueError("flat prose requires a norm")
     elif reader.starts("Definition: "):
         reader.take("Definition: ")
         term = reader.atom()
@@ -106,8 +110,7 @@ def _statement(text, *, typed_deadlines, typed_effective_dates=False):
     else:
         raise ValueError("unsupported statement kind")
     reader.take(".")
-    for field, label in (("scope", "Scope"), ("conditions", "Conditions"),
-                         ("exceptions", "Exceptions"), ("temporal", "Temporal")):
+    for field, label in (_FLAT_CLAUSE_LABELS if flat else _EXTENDED_CLAUSE_LABELS):
         prefix = " " + label + ": "
         if reader.starts(prefix):
             reader.take(prefix)
@@ -124,6 +127,28 @@ def _statement(text, *, typed_deadlines, typed_effective_dates=False):
     return kind(**values)
 
 
+def _bounded_lines(text):
+    if len(text) > MAX_RENDERED_UTF8_BYTES or len(text.encode("utf-8")) > MAX_RENDERED_UTF8_BYTES:
+        raise ValueError("controlled prose exceeds the UTF-8 byte bound")
+    lines = text.split("\n", MAX_STATEMENTS)
+    if len(lines) > MAX_STATEMENTS:
+        raise ValueError("controlled prose exceeds the statement bound")
+    return lines
+
+
+def compile_flat_rules(text: str) -> tuple[CanonicalRule, ...] | None:
+    """Read only complete canonical quoted flat prose, preserving rule order."""
+    if type(text) is not str or not text.strip():
+        raise ValueError("source must be nonempty text")
+    try:
+        rules = tuple(_statement(line, flat=True) for line in _bounded_lines(text))
+        # CanonicalRule normalizes qualifier order and duplicates. Require an
+        # exact rendering match so that normalization cannot erase input.
+        return rules if decompile_flat_rules(rules) == text else None
+    except (ValueError, UnicodeError, RecursionError):
+        return None
+
+
 def compile_extended(text: str, *, profile: str = EXTENDED_REALIZER_PROFILE) -> ExtendedLegalIR | None:
     """Compile the whole supported controlled span; otherwise abstain.
 
@@ -135,14 +160,8 @@ def compile_extended(text: str, *, profile: str = EXTENDED_REALIZER_PROFILE) -> 
         raise ValueError("supported extended prose profile required")
     if type(text) is not str or not text.strip():
         raise ValueError("source must be nonempty text")
-    if len(text) > MAX_RENDERED_UTF8_BYTES:
-        return None
     try:
-        if len(text.encode("utf-8")) > MAX_RENDERED_UTF8_BYTES:
-            return None
-        lines = text.split("\n", MAX_STATEMENTS)
-        if len(lines) > MAX_STATEMENTS:
-            return None
+        lines = _bounded_lines(text)
         typed_deadlines = profile == TYPED_DEADLINE_PROSE_PROFILE
         typed_effective_dates = profile == EFFECTIVE_DATE_PROSE_PROFILE
         statements = tuple(_statement(line, typed_deadlines=typed_deadlines,
@@ -161,11 +180,13 @@ def compile_extended(text: str, *, profile: str = EXTENDED_REALIZER_PROFILE) -> 
 class _RelationalProseReader(_ClauseReader):
     """Bounded grammar reader building the existing syntax-core AST directly."""
 
-    def __init__(self, text, ast, signatures):
+    def __init__(self, text, ast, signatures, *, allow_string_literals=False):
         super().__init__(text)
         self.ast, self.signatures = ast, signatures
         self.serial, self.formulas = 0, 0
         self.sorts, self.predicates, self.roles = {}, {}, {}
+        self.allow_string_literals = allow_string_literals
+        self.literals = {}
 
     def name(self):
         import re
@@ -193,9 +214,12 @@ class _RelationalProseReader(_ClauseReader):
 
     def declarations(self, family, logic_profile):
         self.take("Typed legal rule: " + family + "/" + logic_profile + ".\nTypes: ")
+        allowed_sorts = {"Object", "EventFrame", "TimeFrame"}
+        if self.allow_string_literals:
+            allowed_sorts.add("String")
         while True:
             name = self.name()
-            if name not in {"Object", "EventFrame", "TimeFrame"} or name in self.sorts:
+            if name not in allowed_sorts or name in self.sorts:
                 raise ValueError("distinct supported atomic type declaration required")
             self.sorts[name] = self.signatures.LogicSort(name)
             if not self.starts(", "):
@@ -203,13 +227,32 @@ class _RelationalProseReader(_ClauseReader):
             self.take(", ")
         self.take(".\n")
         symbols = []
+        if self.allow_string_literals:
+            from ..formalization.autoencoder.native_family_lean_emitters import sorted_string_literal
+
+            while self.starts("String literal "):
+                if len(symbols) >= 64:
+                    raise ValueError("String literal declaration bound exceeded")
+                self.take("String literal ")
+                name = self.name()
+                if name in self.literals:
+                    raise ValueError("duplicate String literal declaration")
+                self.take(": ")
+                value = self.atom()
+                sorted_string_literal(value)
+                self.take(".\n")
+                symbol = self.signatures.SymbolDeclaration(
+                    name=name, kind=self.signatures.SymbolKind.CONSTANT,
+                    range=self.sorts["String"], metadata={"literal": value})
+                symbols.append(symbol)
+                self.literals[name] = symbol
         while self.starts("Predicate "):
             if len(symbols) >= 64:
                 raise ValueError("predicate declaration bound exceeded")
             self.take("Predicate ")
             name = self.name()
             self.take(": ")
-            if name in self.predicates:
+            if name in self.predicates or name in self.literals:
                 raise ValueError("duplicate predicate declaration")
             labels, domain = [], []
             while True:
@@ -277,11 +320,16 @@ class _RelationalProseReader(_ClauseReader):
                 self.take(" holds for ")
                 symbol = self.predicates[name]
                 arguments = []
-                for index, role in enumerate(self.roles[name]):
+                for index, (role, sort) in enumerate(zip(self.roles[name], symbol.domain, strict=True)):
                     if index:
                         self.take("; ")
                     self.take(role + ": ")
-                    arguments.append(self.variable())
+                    if sort.name == "String":
+                        self.take("string literal ")
+                        literal = self.literals[self.name()]
+                        arguments.append(ast.mk_constant(self.nid(), literal.name, literal.range))
+                    else:
+                        arguments.append(self.variable())
                 if tuple(child.sort for child in arguments) != symbol.domain:
                     raise ValueError("predicate argument types differ from declared ordered types")
                 node = ast.mk_predicate(self.nid(), name, tuple(arguments))
@@ -303,12 +351,14 @@ def compile_relational(text: str, *, profile: str, capacity_profile=None):
     signature is available to this inverse. Declaration/scope/type mismatches,
     unsupported clauses and every unconsumed character refuse the whole input.
     """
-    from .extended_decompiler import (RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE, COUNTED_PROSE_PROFILE,
-        PARAMETRIC_COUNTED_PROSE_PROFILE, POSITIVE_QUANTITY_PROSE_PROFILE,
-        _COUNTED_PROSE_SENTENCE, _prose_capacity_options, decompile_relational)
+    from .extended_decompiler import (
+        COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE, POSITIVE_QUANTITY_PROSE_PROFILE,
+        RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE, RELATIONAL_STRING_LITERAL_PROSE_PROFILE,
+        _COUNTED_PROSE_SENTENCE, _prose_capacity_options, decompile_relational,
+    )
 
     if type(profile) is not str or profile not in (
-            RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE,
+            RELATIONAL_PROSE_PROFILE, ALPHA_RELATIONAL_PROSE_PROFILE, RELATIONAL_STRING_LITERAL_PROSE_PROFILE,
             COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE,
             POSITIVE_QUANTITY_PROSE_PROFILE):
         raise ValueError("explicit supported relational prose profile required")
@@ -321,7 +371,8 @@ def compile_relational(text: str, *, profile: str, capacity_profile=None):
         if len(text.encode("utf-8")) > MAX_RENDERED_UTF8_BYTES:
             return None
         from ..syntax_core import ast, signatures
-        reader = _RelationalProseReader(text, ast, signatures)
+        reader = _RelationalProseReader(text, ast, signatures,
+            allow_string_literals=profile == RELATIONAL_STRING_LITERAL_PROSE_PROFILE)
         family, logic_profile = (("first_order", "many_sorted") if profile in (
                                     COUNTED_PROSE_PROFILE, PARAMETRIC_COUNTED_PROSE_PROFILE)
                                  else ("tdfol", "tdfol_default"))
