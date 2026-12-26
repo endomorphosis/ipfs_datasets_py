@@ -1193,7 +1193,7 @@ def _check_native_recipes(tmp_path, backend):
     bootstrap = pr.check_statement(prob, backend).receipt
     pr._checked(bootstrap, submitted=prob.generate(pr.STRATEGIES["product"]), proposition=prob.statement)
     # A readable historical receipt cannot be used to pay a current reward.
-    for previous in ("v7","v11","v12"):
+    for previous in ("v7","v11","v12","v13"):
         old_metadata = bootstrap.toolchain.metadata.to_dict()
         old_metadata["verification_profile"] = "lean-kernel-verification/" + previous
         retired = replace(bootstrap, _archived_profile=True,
@@ -3260,7 +3260,7 @@ def test_ground_projection_never_admits_teacher_forcing_or_substitution():
             pr._projection_rows([source], [dict(current, encode={**current["encode"], **change})], 12)
 
 
-@pytest.mark.parametrize("verifier", ["v9", "v10", "v11", "v12", "v13"])
+@pytest.mark.parametrize("verifier", ["v9", "v10", "v11", "v12", "v13", "v14"])
 def test_refreshed_proofs_are_bound_to_the_original_arm_cohort_profile_and_policy(verifier):
     original = dict(verifier="lean-kernel-verification/v8", evidence_sha256="1"*64,
                     proof_source_revision="a"*40, policy_sha256="2"*64,
@@ -3291,12 +3291,12 @@ def test_refreshed_proofs_are_bound_to_the_original_arm_cohort_profile_and_polic
                                archive=(None, fresh, data, None),
                                policy=(None, head, policy, {path: checkpoint} if rows is None else rows))
 
-    if verifier in {"v9", "v10", "v11", "v12"}:
+    if verifier in {"v9", "v10", "v11", "v12", "v13"}:
         with pytest.raises(ValueError, match="different training or verifier binding"):
             check()
         return
     assert check() == (new, path)
-    for previous in ("v9", "v10", "v11", "v12"):
+    for previous in ("v9", "v10", "v11", "v12", "v13"):
         with pytest.raises(ValueError, match="different ground policy"):
             check(rows={f"proof-policy-{previous}-01/policy.json": checkpoint})
     for k in (*pins, "refresh"):
@@ -3323,7 +3323,7 @@ def test_ground_incomplete_refresh_or_missing_lake_argument_refuses_before_readi
 
 
 def test_ground_completed_roster_excludes_unlisted_proofs_and_bad_cache_index(tmp_path):
-    folder = tmp_path/"feedback-v13-train-01"
+    folder = tmp_path/"feedback-v14-train-01"
     cids = ["bafkrei" + c*52 for c in ("z", "a")]
     selected = {k: dict(selected=dict(cid=v)) for k, v in zip(pr.STRATEGIES, cids, strict=True)}
     profile = {pr.PROFILE: cids[1]}

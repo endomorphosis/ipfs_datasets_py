@@ -4842,10 +4842,10 @@ def _ground_snapshot_rows(base, *, source_entries, cohort, splits):
 
 _GROUND_PROFILE = "uslm-ground-verified-forecast/v1"
 # Keep each verifier's training observations and derived policy in separate
-# archives. The v12 verifier predates the current native observation checks.
+# archives. The v13 verifier predates literal namespace declaration checks.
 # Bump only after checking the new verifier and cold-cache controls. Never
 # reuse an archived reward by changing the profile string in its receipt.
-_GROUND_REFRESH_VERIFIER = "v13"
+_GROUND_REFRESH_VERIFIER = "v14"
 _GROUND_REFRESH_DIRECTORY = f"feedback-{_GROUND_REFRESH_VERIFIER}-train-01"
 
 
