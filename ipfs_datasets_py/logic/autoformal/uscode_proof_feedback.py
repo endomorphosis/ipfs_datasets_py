@@ -2571,6 +2571,7 @@ def prove_clause_strategies(directory, *, manifest_sha256, partitions, parent_re
 
 def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitions_sha256, bodies=None):
     from ..modal.leanstral import LeanstralProofPolicy, LeanstralProofReward, _update_proof_policy
+    from .corpus_contracts import require_sha256
 
     partition_sha256 = _policy_update_partition(source_partitions_sha256)
     if bodies is None:
@@ -2583,43 +2584,66 @@ def _strategy_policy(attempts, *, proof_pin, binary_pin, design, source_partitio
             "unknown proof catalog")
     require(len({body.replace("\r\n", "\n").replace("\r", "\n") for body in bodies.values()}) == len(bodies),
             "repeated proof body")
+    # Validate the full comparison roster before awarding even the first
+    # length reward. Exact eligibility and a complete set of bodies travel together.
+    require_sha256(proof_pin, "proof receipt")
+    require_sha256(binary_pin, "proof toolchain")
+    require(type(design["eligible"]) is int and design["eligible"] > 0, "missing proof evidence")
+    eligible, seen = [], set()
+    for item in attempts:
+        bindings = item["bindings"]
+        require(type(bindings) is dict and type(item["both_exact"]) is type(item["duplicate"]) is bool
+                and bool(bindings) == (item["both_exact"] and not item["duplicate"]),
+                "incomplete proof comparison")
+        if not bindings:
+            continue
+        source = require_sha256(item["source"], "proof source")
+        require(source not in seen and set(bindings) == set(bodies), "incomplete proof comparison")
+        seen.add(source)
+        require_sha256(item["comparison"], "proof comparison")
+        submitted = set()
+        for key, body in bodies.items():
+            binding = bindings[key]
+            size = len(body.encode())
+            require(type(binding["proof_utf8_bytes"]) is int and binding["proof_utf8_bytes"] == size > 0,
+                    "incomplete proof bytes")
+            submitted.add(require_sha256(binding["submitted"], "submitted proof"))
+        require(len(submitted) == len(bodies), "repeated proof submission")
+        eligible.append(item)
+    require(len(eligible) == design["eligible"], "missing proof evidence")
     policy = LeanstralProofPolicy(strategies=tuple(bodies))
     before, updates = policy.probabilities(), []
-    for item in attempts:
-        if not item["bindings"]:
-            continue
-        require(item["both_exact"] and not item["duplicate"] and item["source"] not in policy.source_sha256s
-                and set(item["bindings"]) == set(policy.strategies), "incomplete proof comparison")
-        require(len({entry["submitted"] for entry in item["bindings"].values()}) == len(bodies),
-                "repeated proof submission")
+    for item in eligible:
         comparison = sha(wire([item["comparison"], binary_pin, proof_pin]))
-        rewards = {}
-        for k in policy.strategies:
-            binding = item["bindings"][k]
-            size = len(bodies[k].encode())
-            require(binding["proof_utf8_bytes"] == size > 0, "incomplete proof bytes")
-            rewards[k] = LeanstralProofReward(comparison, binding["submitted"], 1, size)
+        rewards = {k: LeanstralProofReward(comparison, item["bindings"][k]["submitted"], 1,
+                                          item["bindings"][k]["proof_utf8_bytes"])
+                   for k in policy.strategies}
         policy = _update_proof_policy(
             policy, item["source"], binary_pin, [r.score for r in rewards.values()], partition_sha256=partition_sha256
         )
         updates.append({"id": item["id"], "rewards": {k: v.to_dict() for k, v in rewards.items()},
                         "probabilities": policy.probabilities()})
-    require(len(updates) == design["eligible"] > 0, "missing proof evidence")
     return {**design, "evidence": proof_pin, "before": before, "after": policy.probabilities(),
             "policy": _proof_policy_state(policy, partition_sha256), "events": updates, "updates": len(updates)}
+
+
+def _same_proof_batch(evidence, receipt, design, forecasts, attempts, inputs):
+    """Compare the producer's canonical bytes, including JSON number and flag types."""
+    return (type(receipt["imported_objects"]) is int and receipt["imported_objects"] == len(inputs)
+            and wire({k: receipt[k] for k in design}) == wire(design)
+            and receipt["design_sha256"] == sha(wire(design)) == file_sha(evidence/"design.json")
+            and design["predictions_sha256"] == sha(wire(forecasts)) == file_sha(evidence/"predictions.json")
+            and design["attempts_sha256"] == sha(wire(attempts)) == file_sha(evidence/"attempts.json"))
 
 
 def _cached_clause_policy(read_training_data, evidence, pin, *, source_partitions_sha256):
     from . import uscode_definitions as defs
 
-    proof = _pinned(evidence/"receipt.json", pin)
+    proof = _pinned(evidence/"receipt.json", pin, canonical=True)
     binaries, inputs, _, source, paths, forecasts, attempts, design = read_training_data()
     require(proof["module"] == "USCodeClauseDecoder" and proof["source_sha256"] == sha(source.encode())
-            and proof["imported_objects"] == len(inputs) and proof["theorems_sha256"] == sha(wire(paths))
-            and all(proof[k] == v for k, v in design.items()) and proof["design_sha256"] == sha(wire(design))
-            and _pinned(evidence/"design.json", proof["design_sha256"]) == design
-            and _pinned(evidence/"predictions.json", design["predictions_sha256"]) == forecasts
-            and _pinned(evidence/"attempts.json", design["attempts_sha256"]) == attempts, "incorrect proof batch")
+            and proof["theorems_sha256"] == sha(wire(paths))
+            and _same_proof_batch(evidence, proof, design, forecasts, attempts, inputs), "incorrect proof batch")
     defs._checked_module(evidence, proof, binaries)
     return _strategy_policy(attempts, proof_pin=pin, binary_pin=sha(wire(binaries)), design=design,
                             source_partitions_sha256=source_partitions_sha256)
@@ -2989,7 +3013,7 @@ def _checked_numbered_readback(directory, proof, expected, executable, *, action
     if collection:
         script,message=pairs._collection_readback(),"checked group alternatives\n"
     result = proof["dispatch"]
-    obs = _pinned(directory/"replay.json",result["process_sha256"])
+    obs = _pinned(directory/"replay.json", result["process_sha256"], canonical=True)
     defs._require_clean_native_observation(
         obs, [str(executable), "--run", "Replay.lean"], "different argument replay",
     )
@@ -3007,18 +3031,15 @@ def _cached_list_policy(data, evidence, pin, *, source_partitions_sha256,
     from . import uscode_definitions as defs
 
     inputs,exe,binaries,forecasts,code,paths,attempts,expected,design = data
-    receipt = _pinned(evidence/"receipt.json",pin)
+    receipt = _pinned(evidence/"receipt.json", pin, canonical=True)
     require(sum((actions,attribution,quantity,chain,classes,nouns,trees,enumeration,collection))<=1,"ambiguous decoder family")
     module=("USCodeCollectionDecoder" if collection else "USCodeTreeDecoder" if trees else "USCodeNounDecoder" if nouns else "USCodeClassDecoder" if classes else "USCodeChainDecoder" if chain else "USCodeQuantityDecoder" if quantity else
             "USCodeAttributionDecoder" if attribution else
             "USCodeActions" if actions else "USCodeNumbered")
     require(receipt["module"]==module and receipt["import_passed"] is True
-            and receipt["source_sha256"]==sha(code.encode()) and receipt["imported_objects"]==len(inputs)
-            and receipt["theorems_sha256"]==sha(wire(paths)) and receipt["design_sha256"]==sha(wire(design))
-            and all(receipt[k]==v for k,v in design.items())
-            and _pinned(evidence/"design.json",receipt["design_sha256"])==design
-            and _pinned(evidence/"attempts.json",design["attempts_sha256"])==attempts
-            and _pinned(evidence/"predictions.json",design["predictions_sha256"])==forecasts,
+            and receipt["source_sha256"] == sha(code.encode())
+            and receipt["theorems_sha256"] == sha(wire(paths))
+            and _same_proof_batch(evidence, receipt, design, forecasts, attempts, inputs),
             "incomplete numbered proof cache")
     defs._checked_module(evidence,receipt,binaries)
     _checked_numbered_readback(evidence,receipt,expected,exe,actions=actions,attribution=attribution,
@@ -4818,10 +4839,10 @@ def _ground_snapshot_rows(base, *, source_entries, cohort, splits):
 
 _GROUND_PROFILE = "uslm-ground-verified-forecast/v1"
 # Keep each verifier's training observations and derived policy in separate
-# archives. The v11 verifier predates the Lean Name literal change.
+# archives. The v12 verifier predates the current native observation checks.
 # Bump only after checking the new verifier and cold-cache controls. Never
 # reuse an archived reward by changing the profile string in its receipt.
-_GROUND_REFRESH_VERIFIER = "v12"
+_GROUND_REFRESH_VERIFIER = "v13"
 _GROUND_REFRESH_DIRECTORY = f"feedback-{_GROUND_REFRESH_VERIFIER}-train-01"
 
 
