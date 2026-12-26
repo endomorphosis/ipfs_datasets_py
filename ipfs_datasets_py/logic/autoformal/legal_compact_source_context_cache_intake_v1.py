@@ -42,14 +42,14 @@ _ROOT_RELATIVE = "logic/autoformal/"
 # capable paired owners. Historical pin values remain in the captured source
 # receipt; they are not an alternate allowlist or a claim of old qualification.
 _SOURCE_PINS = {
-    "legal_compact_source_context_inventory_v1": "076720b62178d8bba1cda2caa2f4d1ee7872badd6b410e70ca226fa60f1a490d",
+    "legal_compact_source_context_inventory_v1": "d8ac157b7f95629847dff26d2ae0eeee833149076b4ea9796cea985901a1839a",
     "legal_paired_manifest_inventory_v1": "f5778bbb6f2fef41a45057ce45ca2f409f0f27647c39e538b21909dd38a1990b",
     "legal_paired_payload_intake_v1": "46ba5a39dce8d37543b57794fbf0bbbd44b50e25f5cb8ad4bb895f10a65e15fb",
     "span_cache_feed": "60d515f24bec614413021f9efbf4b708e79e0a1f98d408fb686c89023aa40d8a",
-    "paired_span_census": "d6d14e652a79140f81156d0cbfbf3644441dc9780d3e2407e08905403f555bdb",
-    "span_cache_exchange": "8e0ef17956770be35a4dcf7201e906ce60c530f1ce5678bb6b80af2e2b385948",
-    "span_evidence": "b15e1f975594c07d29f1ee6afb664160f21657723637c056a768e86a64d9f408",
-    "supervisor_queue": "337d0be3871d671d162d93a45260ac1e4f1ad7d98aa6dae495a114a2e9100b11",
+    "paired_span_census": "2bceb954075050c788a21231f04b7ee935827e6cd3db2dfda913ef40bf23fb17",
+    "span_cache_exchange": "8b76895d3f2c1a7629fe753ffd5e73db124f02ab2b428095bc8d34cb3420a0b4",
+    "span_evidence": "42ac7b1e6f58a79bf9766c06d8d0c342d064e41b6386777e72d98549ddca3ed4",
+    "supervisor_queue": "62b2ab3563d185cda7984d8fae5899140da1127611ab669ad0bb70a3534428c7",
     "supervisor_todo": "6c8947222de36c9ad9533cf2989e8ff92bf0cb57661dbd249849c11d2fe9c4f5",
     "corpus_contracts": "93744561d2c9b0afc64e9e754e2899ce6fb092da5ed1476672c964db9d92a205",
     "corpus_graph": "8a1dc03ee39962baf784ac780ed2c8286b8e2e3998ec6677db281e81adc04409",
@@ -58,7 +58,7 @@ _SOURCE_PINS = {
     "learned_formula_observation": "75f241160e1e09d8414fbf43d7effc0f615f821a5de91b91f0e8447eb7fe04ad",
 }
 _COORDINATE_SOURCE_PINS = {
-    "span_cache": "90a06170a90269311360ef26203663e250d9b796aaf323a403f72262424c3d69",
+    "span_cache": "cb2a2a841ace0e48335537f7769eefc1fb9f9ec0a981b94e78bc79adfc473640",
     "uscode_ingest": "f890b64ba551e21679056d3cd1792f4cc935bfb163f3e0048d0def46ce2170e8",
 }
 _INVENTORY_KEYS = {"population_raw", "occurrences_raw", "catalog_raw", "access_raw",

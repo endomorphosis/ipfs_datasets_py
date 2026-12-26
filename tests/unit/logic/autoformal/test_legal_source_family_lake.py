@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 7331 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 7584 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4808,7 +4808,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 7331
+    assert len(verified) == len(set(verified)) >= 7584
     _exercise_until_emitter(executable, run)
 
 
@@ -6924,3 +6924,105 @@ def test_lean_logic_library_rejects_clause_judgment_drift():
     assert changed != observed[page] and len(changed) == len(observed[page])
     with pytest.raises(AssertionError):
         _check_library_readback(request, {**observed, page: changed}, original=audit)
+
+
+def test_lean_logic_library_checks_definition_scope_and_decoder_inventory():
+    """Bind every public declaration to its module and its ordered audit page."""
+    import hashlib
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 28, 0)
+    modules = {
+        "": {"roundtrip", "different_unit", "no_exchange"},
+        "Site": {"newline", "recovered_bytes", "fixed_offset"},
+        "Pair": {"full", "list_needs_review", "distinct"},
+        "Region": {"identical", "unresolved", "conflicting_spans"},
+        "Docket": {"multiple", "applicable", "excluded", "right_unit"},
+        "Evidence": {"physical", "noGrant", "expires"},
+        "Frame": {"visible_iff", "compiled", "consequence"},
+        "Program": {"faithful", "no_omission", "no_alias"},
+        "Accounting": {"counts", "every", "uncovered"},
+        "Reward": {"acceptance", "shorter_proof", "shorter_clause"},
+        "Decode": {"exact_symbol", "baseline", "no_padding", "no_fallback"},
+        "Readback": {"evidence", "all_bytes", "alternatives", "shared_output"},
+        "Formula": {"no_bare_claim", "decoded", "excerpt", "retained"},
+        "Return": {"missing", "exact_price", "iff_paid", "proof_cost", "clause_cost"},
+        "Meaning": {"quantified", "conditional", "no_unresolved_peer"},
+        "Margin": {"stable", "above_null", "below_null", "no_stale", "no_grant"},
+    }
+    imports = data["IPFSLogic.lean"].splitlines()
+    audit = [name for _, names in _library_audit_parts(data["Tests/Axioms.lean"]) for name in names]
+    exports, proofs = [], []
+    for leaf, expected in modules.items():
+        module = "IPFSLogic.USCode.DefinitionScope" + leaf
+        assert imports.count("import " + module) == 1
+        body = data[module.replace(".", "/") + ".lean"]
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == [module]
+        declarations = re.findall(r"^(def|theorem|inductive|structure|instance|abbrev) ([\w.]+)", body, re.M)
+        names = [name for kind, name in declarations if kind == "theorem"]
+        assert expected <= set(names)
+        proofs.extend(names)
+        exports.extend(module + "." + name for _, name in declarations)
+    assert len(audit) == len(set(audit)) and set(exports) <= set(audit)
+    if version == (0, 28, 0):
+        assert len(data) == 353 and len(audit) == 7584
+        assert audit[7331:] == exports and len(proofs) == 125
+        for path, size, digest in (
+            ("IPFSLogic.lean", 12027, "470d79c8cb0ed50494d6e9c126d2423f1f55ca4ceecd692d5e976ace9333da3c"),
+            ("Tests/Axioms.lean", 408731, "4da9e52020ed36944c09b037bade4893c1895474c87152b38e6aefbf3bafbd7d"),
+        ):
+            assert hashlib.sha256(data[path].encode()[:size]).hexdigest() == digest
+
+
+def test_lean_logic_library_checks_definition_scope_forecast_files():
+    """Keep no-credit examples and bind the two forecast clients to their inputs."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    for name, count, cases in (
+        ("DefinitionScope", 66, {"wrong_unit", "early", "no_claim", "both_retained",
+                                 "no_payment_for_stale_review", "no_payment_for_omitted_reference"}),
+        ("DefinitionScopeDecode", 29, {"first_and_final_lf", "missing", "extra_negative",
+                                       "illegal_unused", "reverse_ambiguous", "no_body_replacement"}),
+    ):
+        body = (root / "Tests" / (name + ".lean")).read_text(encoding="utf-8")
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == ["IPFSLogic.Tests." + name]
+        proved = re.findall(r"^theorem (\w+) ", body, re.M)
+        queried = re.findall(r"^#print axioms (\S+)$", body, re.M)
+        assert len(proved) == len(set(proved)) == count and cases <= set(proved)
+        assert queried == ["IPFSLogic.Tests." + name + "." + key for key in proved]
+
+    def client(leaf):
+        return (root / "Tools" / ("InspectDefinitionScope" + leaf + ".lean")).read_text(encoding="utf-8")
+
+    decode, choose = client("Decode"), client("Decision")
+    assert "DefinitionScopeReadback.accept" in decode and "DefinitionScopeFormula.extract" in decode
+    assert "DefinitionScopeProgram.build" not in decode
+    assert "DefinitionScopeReturn.submit" in choose and "DefinitionScopeReturn.program" in choose
+    for body in (decode, choose):
+        assert "DefinitionScopeReadback.wellFormed bank" in body
+        assert 'ensure (last ≤ raw.size) "truncated forecast"' in body
+        assert body.index('ensure (cursor == raw.size) "trailing forecast"') < body.index("IO.FS.withFile out")
+    assert "DefinitionScopeProgram.build" in client("")
+    assert "DefinitionScopePair.all" in client("Credit")
+
+
+def test_lean_logic_library_rejects_definition_scope_readback_substitution():
+    """Both gate and inverse matter, even in an otherwise intact batch."""
+    data = gate.lean_logic_sources()
+    query = "IPFSLogic.USCode.DefinitionScopeReturn.iff_paid"
+    request, = [r for r, goals, first in _library_audit_jobs("lake", data) if first and query in goals]
+    observed = {key: value if isinstance(value, bytes) else value.encode()
+                for key, value in request.input_files.items() if key in request.output_paths}
+    original = data["Tests/Axioms.lean"]
+    _check_library_readback(request, observed, original=original)
+    page = "ProofAudit.lean"
+    before = b"#print axioms " + query.encode() + b"\n"
+    assert observed[page].count(before) == 1
+    for after in (b"\n", before + before, before.replace(b"iff_paid", b"no_grant")):
+        with pytest.raises(AssertionError):
+            _check_library_readback(request, {**observed, page: observed[page].replace(before, after)},
+                                    original=original)

@@ -1,5 +1,41 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check definition scope and recovery
+
+Use this check when a term has several linked definitions or when a decoder claims a short, exact proof. Start from the edition, the source identifier, the half-open byte interval and the complete ordered list of readings. A nearby heading such as `In this section,` supplies a candidate boundary. Deciding which unit governs still requires independent evidence.
+
+### Follow a prediction through Lean
+
+IPFSLogic 0.28 keeps the existing US Code and Constitution modules. Its 16 additional modules under `IPFSLogic/USCode/DefinitionScope*.lean` connect the following checks.
+
+1. `DefinitionScopeSite` enumerates the start of a supplied view and the position after every line feed. This includes the final empty line. `DefinitionScopePair` keeps the ordinal of every direct attachment. A view can start inside a sentence, so the first position needs the same review as any other.
+2. `DefinitionScopeDecode` accepts one prediction per position. Zero means absence. Codes 1 through 192 encode four opening phrases, sixteen units and three separators. `DefinitionScopeReadback` requires a complete reverse table and the exact inverse for each used code. The checker rejects a wrong label even when a copy could restore the same prose.
+3. `DefinitionScopeFormula` connects the attachment to its temporal deontic first-order statement and back to its source fragment. Keep the heading, exact text and alternative ordinal with the formula. This prevents two alternatives with similar formulas from collapsing into one.
+4. `DefinitionScopeRegion`, `DefinitionScopeDocket` and `DefinitionScopeEvidence` retain unit, time, review and region conditions. `DefinitionScopeMeaning.conditional` states the explicit hypotheses required for the conclusion. An unresolved relevant peer blocks a payment. No assertion of legal applicability follows solely from a parser match or a checked Lean proof.
+5. `DefinitionScopeReturn.submit` checks the ordered alternatives, recovered bytes, evidence and proof before calculating the cost. Removing content, including one byte or one reading, cannot earn a brevity bonus. Replaying a cached proof requires the same task. `DefinitionScopeMargin` bounds residual changes in an integer scoring model under explicit hypotheses. Checking these inequalities alone does not certify floating-point execution.
+
+Try `In this section, “x” means y and z.` with both the literal reading and the joint reading. Examine `Tests/DefinitionScope.lean` and `Tests/DefinitionScopeDecode.lean` for the exact fixtures. Give each alternative an explicit disposition. A missing peer or an expired ruling leaves the question unresolved. Use the same policy for a term that has no recognized heading.
+
+### Inspect the local evidence
+
+| Tool under `lean/Tools/` | Inputs and output |
+| --- | --- |
+| `InspectDefinitionScope.lean` | Ordered views and addresses yield a ledger of structured and copied byte counts, heading intervals and attached ordinals. |
+| `InspectDefinitionScopeCredit.lean` | Constructed cases enumerate conditional derivation and cache payments. |
+| `InspectDefinitionScopeDecode.lean` | Supply views, addresses, a forward byte per physical start, 192 reverse bytes and a fresh output path. The result for a failed view is `!`. |
+| `InspectDefinitionScopeDecision.lean` | Supply constructed passages, forecasts, reverse codes, the action matrix and a fresh output path. The checker compares policies on the same evidence. |
+
+The [pinned GraphRAG source](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9) supplies the input identifiers. The source comparison is `b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`. Follow each archive's usage file with the exact index below. Verify the reader independently before running it.
+
+* [Heading survey](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/4aefecfbdb898b64775a6e90d07c013014410912/experiments/20261226-ipfs-uscode-definition-scope-v1) has index `686ebee8a2b03e8894318dcbf18e53e8bcbe7df0c415e4be291a62f2c759ed24`. Across 541,565 views it found 13,794 headings. Only 4,124 of 33,678 candidate readings attached directly. Some alternatives had a recognized cue and others did not at 1,517 use sites. Keep all candidates at these sites.
+* [Anchors and costs](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/12d75be88dce3de47e7403c4b3cfb5a6e29721c1/experiments/20261226-ipfs-uscode-logic-scope-credit-v1) has index `2305b61e65e83bbbe046881e39d27570b98d2d16048a999dc9c26c3fa6b2c6cf`. It separates the 8,511 previously examined TRAIN views from the 768 generated views.
+* [Local GPU study](https://huggingface.co/Publicus/legal-ir-autoencoder/tree/ccb20152286d415335cf307a4f67517b7107b0f0/experiments/20261226-ipfs-uscode-packed-logic-scope-credit-gb10-v1) has restored index `3327f87b1a7212ab5073fdc4a4de93a8a36233652d43b0b28188c2af093a46ac` and packed payload `df1a0d42f9e93508caf4cc5fcedd93e31a3c835b7285678913e853ad02823ea8`. Compare the learned and edited states on identical inputs. The data do not establish a benefit from increasing width.
+* [Lean replay](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/fd46898df85dc2da57626c572e79f0b25dff2a8d/experiments/20261226-ipfs-uscode-definition-transcripts-v1) has index `40ed987845f8dd40a9b278ea574c76d026ee0550f5e4441f834204ec939d0f97`. All 63 saved states are identified. The 45 final states share one exact pair of tapes per group. Only 3,477 of 2,199,871 real bytes are represented structurally in this scope task. There are 2,048 distinct constructed proof questions behind the 92,160 policy decisions.
+
+### Preserve historical identities
+
+The six current source dependencies include the split policy and five span or cache producers. Compare the complete earlier and current source trees with `scripts/ops/legal_ir/preview_compact_producer_pins.py`. An inventory-only check can miss transitive inputs. Recheck the inventory, cache intake and candidate crosswalk after an approved update. The eight changed source literals in this edition leave historical data, proof and checkpoint identities untouched. A new producer identity calls for fresh execution before its outputs can be claimed.
+
 ## Check reconstruction before rewarding a proof
 
 A decoder can recover a quotation after translating it to the wrong rule. It can also give a short proof of a fragment while omitting an exception. IPFSLogic 0.27 separates these failures. Its reference is a specific proposal and its source bytes. A pass establishes agreement with that reference. An independent review of the proposed legal reading remains essential.

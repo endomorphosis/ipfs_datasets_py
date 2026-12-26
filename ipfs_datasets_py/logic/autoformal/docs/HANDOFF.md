@@ -1,5 +1,13 @@
 # Current handoff
 
+### Definition scope and decoder replay in IPFSLogic 0.28
+
+Start with [the definition scope guide](guides/uscode_source_coordinates.md#check-definition-scope-and-recovery). It links the fixed GraphRAG survey, the price tables, the GPU policy archive and the Lean replay by immutable revision. Keep the physical addresses, all competing ordinals and the exact reverse table. A copy can preserve a paragraph while contributing no structural coverage.
+
+The new `DefinitionScope*` modules and four tools check the finite heading language, the conditional temporal deontic bridge and the cost of complete replies. The constructed cache trials contain no official rulings. The 8,511 previously inspected real TRAIN views support a byte-level diagnostic. For a new scope decision supply independent unit and region evidence, a versioned review and answers for all relevant peers. Preserve unresolved readings explicitly.
+
+The source inventory, cache intake and crosswalk follow eight reviewed source digest updates. Re-run their owning checks when split or span logic changes. Keep prior reports attached to their original code. The earlier [nine trials](https://github.com/endomorphosis/lift_coding/tree/1cadda36fc0dd7711d1ec29732e47bda6de2400c/docs/reconciliation/definition-scope-drafts) and the first failed decision client in the replay are retained as historical data.
+
 ### Verify every reconstructed rule before reusing a proof
 
 Use [ordered span reconstruction](ARCHITECTURE.md#check-every-rule-occurrence-before-reuse)
