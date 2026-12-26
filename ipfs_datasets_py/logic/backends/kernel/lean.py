@@ -42,9 +42,12 @@ from ...ir_core.protocols import (
     QueryKind,
     ResourceUsage,
 )
+from ..cache_protocol import authority_rank
 from ..process import (
     BoundedToolRunner,
     CancellationSignal,
+    NativeProcessIdentity,
+    NativeToolLifecycleObservation,
     ToolRunLimits,
     ToolRunRequest,
     ToolRunResult,
@@ -78,11 +81,11 @@ LEAN_KERNEL_RECEIPT_VERSION: Final = "lean-kernel-receipt/v3"
 # Version this token whenever trust-relevant source, obligation, dependency,
 # native-identity or diagnostic acceptance rules change. It names the verifier
 # rules, not an execution grant; never infer it when decoding old receipts.
-LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v5"
+LEAN_KERNEL_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v7"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE: Final = "lean-kernel-verification/v2"
 LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES: Final = (
     LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILE, "lean-kernel-verification/v3",
-    "lean-kernel-verification/v4",
+    "lean-kernel-verification/v4", "lean-kernel-verification/v5", "lean-kernel-verification/v6",
 )
 LEAN_SOURCE_BINDING_VERSION: Final = "lean-source-binding/v1"
 LEAN_AXIOM_REPORT_VERSION: Final = "lean-axiom-report/v2"
@@ -110,13 +113,29 @@ _INTERPOLATING_SYNTAX = frozenset({
     "throwNamedError", "throwNamedErrorAt", "logNamedError", "logNamedErrorAt",
     "logNamedWarning", "logNamedWarningAt", "throwError", "throwErrorAt",
 })
-_DECL = re.compile(r"^\s*(?:theorem|lemma)\s+([^\s:(=]+)", re.MULTILINE)
+_DECL = re.compile(r"^\s*(?:theorem|lemma)\s+([^\s:(=\[{⦃]+)", re.MULTILINE)
 _LEAN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z0-9_][A-Za-z0-9_']*)*\Z")
 _AXIOM_MARKER = re.compile(r"\b(?:axioms?|sorryAx)\b")
 _AXIOM_MESSAGE = re.compile(
     r"'(?P<name>[A-Za-z_][A-Za-z0-9_'.]*)' "
     r"(?:(?P<empty>does not depend on any axioms)|depends on axioms:\s*\[(?P<deps>[^\[\]]*)\])\Z",
     re.DOTALL,
+)
+_LINTER_VARIABLE = r"[A-Za-z_][A-Za-z0-9_'!?]*"
+_UNUSED_VARIABLE_NOTE = re.escape(
+    "\n\nNote: This linter can be disabled with `set_option linter.unusedVariables false`"
+)
+_UNUSED_VARIABLE_HINT = re.escape(
+    "\n\nHint: The binding can be removed (if unused) or named `_` (if used implicitly). "
+    "Alternatively, prefix the name with `_` to silence this warning:\n"
+    "  [apply] _"
+)
+# Older Lean emits a short message. The pinned compiler emits the named
+# variable, its exact replacement suggestion and the linter option note.
+_UNUSED_VARIABLE_WARNING = re.compile(
+    rf"unused variable `{_LINTER_VARIABLE}`(?:{_UNUSED_VARIABLE_NOTE})?"
+    rf"|Variable name `(?P<variable>{_LINTER_VARIABLE})` is not explicitly referenced\."
+    rf"{_UNUSED_VARIABLE_HINT}(?P=variable){_UNUSED_VARIABLE_NOTE}"
 )
 
 _GENERATED_PROOF = re.compile(
@@ -437,12 +456,22 @@ class LeanKernelReceipt:
             raise LeanKernelError("submitted_source must be exact Lean text")
         submitted = _source_text(self.submitted_source) if self.submitted_source else ""
         object.__setattr__(self, "submitted_source", submitted)
+        if self.accepted:
+            profile = self.toolchain.metadata.get("verification_profile")
+            allowed_profiles = (LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES if _archived_profile
+                                else (LEAN_KERNEL_VERIFICATION_PROFILE,))
+            if type(profile) is not str or profile not in allowed_profiles:
+                raise LeanKernelError("accepted receipts require the current explicit verification profile")
+            if self.diagnostics and not _archived_profile:
+                raise LeanKernelError("accepted receipts cannot carry failure diagnostics")
         if submitted:
+            # Only storage replay of a retired profile can use its lexical rules.
+            archival = self.accepted and _archived_profile
             if content_digest(submitted) != self.source_binding.source_digest:
                 raise LeanKernelError("submitted source text differs from its exact source binding")
-            if extract_lean_imports(submitted) != imports:
+            if _source_imports(submitted, archival=archival) != imports:
                 raise LeanKernelError("receipt imports differ from the complete submitted source header")
-            if extract_generated_proof(submitted, self.theorem_name) != self.generated_proof:
+            if _selected_proof(submitted, self.theorem_name, archival=archival) != self.generated_proof:
                 raise LeanKernelError("generated proof differs from the selected source declaration")
             instrumented = instrument_lean_source_for_axioms(submitted, self.theorem_name,
                 expected_proposition=proposition)
@@ -466,12 +495,7 @@ class LeanKernelReceipt:
         if self.expected_proposition_checked and (not proposition or not self.compiled_source_digest):
             raise LeanKernelError("type checking requires an explicit expected proposition and compiled source identity")
         if self.accepted:
-            profile = self.toolchain.metadata.get("verification_profile")
-            allowed_profiles = (LEAN_KERNEL_ARCHIVED_VERIFICATION_PROFILES if _archived_profile
-                                else (LEAN_KERNEL_VERIFICATION_PROFILE,))
-            if type(profile) is not str or profile not in allowed_profiles:
-                raise LeanKernelError("accepted receipts require the current explicit verification profile")
-            if submitted and scan_lean_incomplete_or_unsafe(submitted):
+            if submitted and _source_findings(submitted, archival=_archived_profile):
                 raise LeanKernelError("accepted receipts cannot bypass the supported source verification profile")
             if (not submitted or self.source_binding.source_format != "lean4"
                     or self.source_tree.primary_path != "Main.lean"
@@ -498,10 +522,16 @@ class LeanKernelReceipt:
                 raise LeanKernelError("accepted v3 receipts require observed native executable/version identity and a post-compile check")
             if (self.plane is not CapabilityPlane.NATIVE or self.toolchain.plane is not self.plane
                     or self.toolchain.kernel_id != "lean"
-                    or self.toolchain.metadata.get("axiom_policy_digest") != policy_digest
-                    or tuple(self.toolchain.metadata.get("approved_axioms", ())) != approved
-                    or tuple(self.toolchain.metadata.get("approved_imports", ())) != approved_imports):
+                    or self.toolchain.metadata.get("axiom_policy_digest") != policy_digest):
                 raise LeanKernelError("accepted receipts require the exact native toolchain and approved-axiom profile")
+            # FrozenMap stores JSON arrays as tuples. Never interpret object
+            # keys, string characters or a missing field as a current policy.
+            for field, expected in (("approved_axioms", approved), ("approved_imports", approved_imports)):
+                observed = self.toolchain.metadata.get(field)
+                if _archived_profile:
+                    observed = tuple(self.toolchain.metadata.get(field, ()))
+                if type(observed) is not tuple or observed != expected:
+                    raise LeanKernelError(f"accepted receipts require the exact {field} policy array")
 
     @classmethod
     def from_dict(
@@ -509,6 +539,10 @@ class LeanKernelReceipt:
     ) -> LeanKernelReceipt:
         """Replay a v3 wire receipt; the cache can also validate a retired profile for storage."""
         data = _closed_mapping(value, {item.name for item in fields(cls)} | {"receipt_id"}, "Lean receipt")
+        try:
+            wire_digest = stable_digest(data)
+        except (TypeError, ValueError, RecursionError) as error:
+            raise LeanKernelError("Lean receipt identity requires canonical JSON") from error
         source = _closed_mapping(data["source_binding"],
             {"request_digest", "source_digest", "source_format", "schema_version"}, "source binding")
         tree = _closed_mapping(data["source_tree"],
@@ -546,7 +580,8 @@ class LeanKernelReceipt:
         for name in ("imports", "diagnostics", "approved_axioms", "approved_imports"):
             data[name] = tuple(data[name])
         result = cls(**data, _archived_profile=_archived_profile)
-        if result.receipt_id != identifier:
+        # Constructor defaults and sorted policies must not repair altered wire evidence.
+        if result.receipt_id != identifier or wire_digest != stable_digest(result.to_dict()):
             raise LeanKernelError("supplied Lean receipt identity does not match its exact contents")
         return result
 
@@ -605,6 +640,19 @@ class LeanKernelReceipt:
             "translation": self.translation.to_dict() if self.translation is not None else None,
             "axiom_report": self.axiom_report.to_dict() if self.axiom_report is not None else None,
         }
+
+
+def _lean_result_ceiling(authority: ResultAuthority, status: ResultStatus) -> EvidenceAuthority:
+    """Maximum evidence authority conveyed by this adapter's result."""
+    if authority is ResultAuthority.CANDIDATE:
+        return EvidenceAuthority.ADVISORY
+    if authority is not ResultAuthority.THEOREM:
+        raise LeanKernelError("outcome result authority is not issued by the Lean adapter")
+    if status is ResultStatus.DISPROVED:
+        raise LeanKernelError("outcome result status is not issued by the Lean adapter")
+    if status is ResultStatus.PROVED:
+        return EvidenceAuthority.INDEPENDENTLY_CHECKABLE
+    return EvidenceAuthority.BOUNDED
 
 
 @dataclass(frozen=True, slots=True)
@@ -678,19 +726,25 @@ class LeanKernelOutcome:
             )
         if (self.result.status is ResultStatus.PROVED) != self.receipt.accepted:
             raise LeanKernelError("outcome status does not match receipt acceptance")
+        ceiling = _lean_result_ceiling(self.result.authority, self.result.status)
+        if authority_rank(self.result.translation_ceiling) > authority_rank(ceiling):
+            raise LeanKernelError("outcome result exceeds the Lean translation ceiling")
+        if self.result.diagnostics != self.receipt.diagnostics:
+            raise LeanKernelError("outcome result diagnostics do not match its receipt")
         metadata = self.result.metadata.to_dict()
+        # Python equality aliases true with 1 and false with 0.
         if (
             metadata.get("adapter_interface") != self.interface_version
-            or metadata.get("capability") != self.capability.to_dict()
-            or metadata.get("kernel_receipt") != self.receipt.to_dict()
-            or metadata.get("source_binding") != self.source_binding.to_dict()
+            or stable_digest(metadata.get("capability")) != stable_digest(self.capability.to_dict())
+            or stable_digest(metadata.get("kernel_receipt")) != stable_digest(self.receipt.to_dict())
+            or stable_digest(metadata.get("source_binding")) != stable_digest(self.source_binding.to_dict())
         ):
             raise LeanKernelError("outcome result metadata does not match its proof evidence")
         witness = self.result.witness.to_dict()
         if (
             witness.get("receipt_id") != self.receipt.receipt_id
             or witness.get("theorem_name") != self.receipt.theorem_name
-            or (self.receipt.accepted and witness != self.receipt._theorem_witness())
+            or (self.receipt.accepted and stable_digest(witness) != stable_digest(self.receipt._theorem_witness()))
         ):
             raise LeanKernelError("outcome result witness does not match its receipt")
 
@@ -766,7 +820,9 @@ def _approved_axioms(values: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted(names))
 
 
-def _mask_lean_comments_and_strings(source: str, *, allow_comments: bool = True) -> str:
+def _mask_lean_comments_and_strings(
+    source: str, *, allow_comments: bool = True, mark_tokens: bool = False,
+) -> str:
     """Mask opaque Lean tokens, preserving offsets; elaboration checks dependencies.
 
     Token boundaries follow Lean 4.34.1 Parser.Basic and Init.Meta.Defs. Quoted
@@ -779,10 +835,13 @@ def _mask_lean_comments_and_strings(source: str, *, allow_comments: bool = True)
     i, length = 0, len(source)
     decimal, hexadecimal = "0123456789", "0123456789abcdefABCDEF"
 
-    def mask(start: int, stop: int) -> None:
+    def mask(start: int, stop: int, *, token: bool = False) -> None:
+        # A comment separates names. A quoted identifier or literal occupies
+        # a name position and must not disappear in a command header.
+        marker = "«" if token and mark_tokens else " "
         for index in range(start, stop):
             if chars[index] != "\n":
-                chars[index] = " "
+                chars[index] = marker
 
     def letter_like(char: str) -> bool:
         value = ord(char)
@@ -809,7 +868,7 @@ def _mask_lean_comments_and_strings(source: str, *, allow_comments: bool = True)
                 stop = source.find("»", cursor + 1)
                 if stop < 0:
                     raise LeanKernelError("unterminated Lean identifier escape")
-                mask(cursor, stop + 1)
+                mask(cursor, stop + 1, token=True)
                 cursor = stop + 1
             else:
                 cursor += 1
@@ -948,7 +1007,7 @@ def _mask_lean_comments_and_strings(source: str, *, allow_comments: bool = True)
         else:
             i += 1
             continue
-        mask(start, i)
+        mask(start, i, token=not source.startswith(("--", "/-"), start))
     return "".join(chars)
 
 
@@ -973,22 +1032,27 @@ def _expected_proposition(value: object) -> str:
     return text
 
 
-def _declared_theorems(source: str) -> tuple[tuple[str, int], ...]:
-    masked = _mask_lean_comments_and_strings(source)
+def _declared_theorems(source: str, *, archival: bool = False) -> tuple[tuple[str, int], ...]:
+    masked = _mask_lean_comments_and_strings(source, mark_tokens=not archival)
     namespace, scopes, declarations, offset = "", [], [], 0
     for line in masked.splitlines(keepends=True):
         stripped = line.strip()
         opening = re.fullmatch(r"namespace\s+([A-Za-z_][A-Za-z0-9_'.]*)", stripped)
         if opening:
-            scopes.append(namespace)
             name = opening.group(1)
+            scopes.append((namespace, name))
             namespace = name.removeprefix("_root_.") if name.startswith("_root_.") else ".".join(filter(None, (namespace, name)))
-        elif re.fullmatch(r"(?:public\s+|private\s+)?section(?:\s+[A-Za-z_][A-Za-z0-9_']*)?", stripped):
-            scopes.append(namespace)
+        elif section := re.fullmatch(r"(?:public\s+|private\s+)?section(?:\s+([A-Za-z_][A-Za-z0-9_']*))?", stripped):
+            scopes.append((namespace, section.group(1) or ""))
         elif re.fullmatch(r"end(?:\s+[A-Za-z_][A-Za-z0-9_'.]*)?", stripped):
             if not scopes:
                 raise LeanKernelError("unbalanced Lean namespace/section scope")
-            namespace = scopes.pop()
+            namespace, opened = scopes.pop()
+            closed = stripped[3:].strip()
+            if not archival and closed != opened and (closed or "." in opened):
+                raise LeanKernelError("ambiguous or mismatched Lean scope close")
+        elif not archival and re.search(r"(?<![\w'.!?])(?:namespace|section|end)(?![\w'.!?])", stripped):
+            raise LeanKernelError("unsupported Lean namespace/section command")
         match = _DECL.match(line)
         if match is not None:
             name = _lean_name(match.group(1), "source theorem")
@@ -1025,9 +1089,24 @@ def extract_lean_imports(source: str) -> tuple[str, ...]:
     Comments and strings are masked for diagnostics; Lean elaboration remains
     the authority for the supported source's meaning.
     """
+    return _source_imports(source, archival=False)
+
+
+# An import block ends at a recognizable command, never at a bare module
+# name on the next line. Independent source checks still apply to commands.
+_POST_IMPORT_COMMANDS = frozenset({
+    "namespace", "section", "open", "export", "variable", "variables", "universe", "universes",
+    "set_option", "noncomputable", "public", "protected", "private", "partial", "unsafe",
+    "theorem", "lemma", "def", "abbrev", "opaque", "example", "instance", "structure",
+    "inductive", "class", "mutual", "axiom", "constant", "local", "scoped", "attribute",
+    "syntax", "elab", "macro", "notation", "initialize",
+})
+
+
+def _source_imports(source: str, *, archival: bool) -> tuple[str, ...]:
     modules: list[str] = []
     header = True
-    for line in _mask_lean_comments_and_strings(source).splitlines():
+    for line in _mask_lean_comments_and_strings(source, mark_tokens=not archival).splitlines():
         text = line.strip()
         if not text:
             continue
@@ -1043,6 +1122,10 @@ def extract_lean_imports(source: str) -> tuple[str, ...]:
                     raise LeanKernelError("duplicate Lean imports are unsupported")
                 modules.append(module)
         else:
+            if (header and modules and not archival
+                    and text.split(maxsplit=1)[0] not in _POST_IMPORT_COMMANDS
+                    and not text.startswith(("#", "@["))):
+                raise LeanKernelError("unsupported multiline Lean import or unknown header boundary")
             header = False
     return tuple(modules)
 
@@ -1056,8 +1139,12 @@ def extract_lean_theorem_name(source: str) -> str:
 
 def extract_generated_proof(source: str, declaration: str | None = None) -> str:
     """Bind the selected declaration's source suffix, retaining its context."""
-    declarations = _declared_theorems(source)
     selected = declaration if declaration is not None else extract_lean_theorem_name(source)
+    return _selected_proof(source, selected, archival=False)
+
+
+def _selected_proof(source: str, selected: str, *, archival: bool) -> str:
+    declarations = _declared_theorems(source, archival=archival)
     matches = [offset for name, offset in declarations if name == selected]
     if len(matches) != 1:
         raise LeanKernelError("expected declaration must identify one source theorem")
@@ -1066,13 +1153,19 @@ def extract_generated_proof(source: str, declaration: str | None = None) -> str:
 
 def scan_lean_incomplete_or_unsafe(source: str) -> tuple[str, ...]:
     """Source diagnostics are separate from authoritative compiler dependencies."""
+    return _source_findings(source, archival=False)
+
+
+def _source_findings(source: str, *, archival: bool) -> tuple[str, ...]:
     masked = _mask_lean_comments_and_strings(source)
     findings: list[str] = []
     if _SORRY.search(masked):
         findings.append("lean_source_contains_sorry_or_admit")
     if _UNSAFE.search(masked):
         findings.append("lean_source_contains_unsafe_or_unreviewed_axiom")
-    if _UNSUPPORTED_COMMAND.search(masked):
+    # Syntax quotations may contain apparent declarations that do not exist
+    # at the enclosing scope. Quoted names and string contents are different.
+    if _UNSUPPORTED_COMMAND.search(masked) or (not archival and re.search(r"\x60\s*\(", masked)):
         findings.append("lean_source_contains_unsupported_metaprogramming_or_output")
     return tuple(findings)
 
@@ -1152,11 +1245,36 @@ def _load_lean_json_line(raw_line: str) -> Any:
         raise ValueError("excessive compiler JSON nesting") from error
 
 
+def _is_lean_unused_variable_warning(data: object, severity: object) -> bool:
+    """Recognize the ordinary linter message without hiding a report suffix."""
+    return (severity == "warning" and type(data) is str
+            and _UNUSED_VARIABLE_WARNING.fullmatch(data.strip()) is not None)
+
+
+def _stderr_has_lean_axiom_marker(stderr: str) -> bool:
+    """Retain the raw stderr check outside the recognized JSON warning data."""
+    for line in _lean_diagnostic_lines(stderr):
+        if not _AXIOM_MARKER.search(line):
+            continue
+        try:
+            message = _load_lean_json_line(line)
+            if type(message) is not dict or not _is_lean_unused_variable_warning(
+                message.get("data"), message.get("severity")
+            ):
+                return True
+            other_fields = {key: value for key, value in message.items() if key != "data"}
+            if _AXIOM_MARKER.search(json.dumps(other_fields, ensure_ascii=False)):
+                return True
+        except (ValueError, RecursionError):
+            return True
+    return False
+
+
 # A warning mentioning the word "error" is not an error diagnostic. The
 # optional location is Lean's ordinary file:line:column prefix, not arbitrary
 # prose before a later error word. JSON records are classified before this.
 _PLAIN_LEAN_ERROR = re.compile(
-    r"^\s*(?:(?:[A-Za-z]:)?[^:\r\n]+:[0-9]+:[0-9]+:\s*)?error:(?:\s|$)", re.IGNORECASE
+    r"^\s*(?:(?:[A-Za-z]:)?[^:\r\n]+:[0-9]+:[0-9]+:\s*)?error(?:\([^()\r\n]*\))?:(?:\s|$)", re.IGNORECASE
 )
 
 
@@ -1195,7 +1313,8 @@ def _lean_error_diagnostics(stdout: str, stderr: str) -> tuple[str, ...]:
                     errors.append(diagnostic)
                 elif severity == "error":
                     errors.append(data)
-                elif stream == "stderr" and _AXIOM_MARKER.search(data):
+                elif (stream == "stderr" and _AXIOM_MARKER.search(data)
+                      and not _is_lean_unused_variable_warning(data, severity)):
                     # JSON escapes can hide a second report from the raw
                     # stderr check. Only the one bound stdout report counts.
                     errors.append("stderr cannot establish or replace Lean dependency evidence")
@@ -1252,7 +1371,8 @@ def parse_lean_axiom_report(
         if type(message) is not dict:
             return None
         data = message.get("data", "")
-        if not isinstance(data, str) or not _AXIOM_MARKER.search(data):
+        if (not isinstance(data, str) or not _AXIOM_MARKER.search(data)
+                or _is_lean_unused_variable_warning(data, message.get("severity"))):
             continue
         match = _AXIOM_MESSAGE.fullmatch(data.strip())
         if match is None or match.group("name") != expected or message.get("severity") not in ("info", "information"):
@@ -1309,8 +1429,21 @@ def evaluate_lean_kernel_output(
     if process.cancelled:
         diagnostics.append("lean invocation was cancelled")
         return False, None, bound_diagnostics(diagnostics)
-    if process.resource_exhausted or process.output_truncated:
+    if process.resource_exhausted or process.output_truncated or process.workspace_limit_exceeded:
         diagnostics.append("lean invocation exceeded a resource or output bound")
+        return False, None, bound_diagnostics(diagnostics)
+    if process.workspace_cleaned is not True:
+        diagnostics.append("lean compiler workspace cleanup was not confirmed")
+        return False, None, bound_diagnostics(diagnostics)
+    lifecycle = process.native_lifecycle
+    if lifecycle is not None and (
+        type(lifecycle) is not NativeToolLifecycleObservation
+        or type(lifecycle.leader) is not NativeProcessIdentity
+        or type(lifecycle.leader.pid) is not int
+        or type(process.pid) is not int or process.pid <= 0
+        or lifecycle.leader.pid != process.pid or lifecycle.cleanup_confirmed is not True
+    ):
+        diagnostics.append("lean compiler process cleanup was not confirmed for the returned invocation")
         return False, None, bound_diagnostics(diagnostics)
 
     error_messages = _lean_error_diagnostics(process.stdout, process.stderr)
@@ -1341,7 +1474,7 @@ def evaluate_lean_kernel_output(
     if axiom_report is None:
         diagnostics.append("missing, ambiguous or incorrectly bound Lean declaration dependency report")
         return False, None, bound_diagnostics(diagnostics)
-    if _AXIOM_MARKER.search(process.stderr):
+    if _stderr_has_lean_axiom_marker(process.stderr):
         diagnostics.append("stderr cannot establish or replace Lean dependency evidence")
         return False, axiom_report, bound_diagnostics(diagnostics)
 
@@ -1554,7 +1687,8 @@ class LeanKernelBackend:
                 result = self._runner.run(version_request, cancellation=cancellation)
                 if observation_usage is not None:
                     observation_usage["output_bytes"] = len(result.stdout.encode("utf-8")) + len(result.stderr.encode("utf-8"))
-                if not result.ok or result.output_truncated or result.stderr:
+                if (not result.ok or result.error or result.output_truncated or result.stderr
+                        or result.workspace_limit_exceeded or not result.workspace_cleaned):
                     raise LeanKernelError("bounded native Lean version probe failed")
                 if result.runtime is not version_request.runtime:
                     raise LeanKernelError("returned Lean runtime differs from the selected version runtime")
@@ -1712,7 +1846,7 @@ class LeanKernelBackend:
         if candidate_kind:
             return CandidateResult(
                 authority=ResultAuthority.CANDIDATE,
-                translation_ceiling=EvidenceAuthority.ADVISORY,
+                translation_ceiling=_lean_result_ceiling(ResultAuthority.CANDIDATE, status),
                 witness={
                     "candidate_kind": candidate_kind,
                     "receipt_id": receipt.receipt_id,
@@ -1724,11 +1858,7 @@ class LeanKernelBackend:
             raise LeanKernelError("proved theorem results require an accepted receipt")
         return TheoremResult(
             authority=ResultAuthority.THEOREM,
-            translation_ceiling=(
-                EvidenceAuthority.INDEPENDENTLY_CHECKABLE
-                if status is ResultStatus.PROVED
-                else EvidenceAuthority.BOUNDED
-            ),
+            translation_ceiling=_lean_result_ceiling(ResultAuthority.THEOREM, status),
             witness=receipt._theorem_witness(),
             **common,
         )
@@ -1743,6 +1873,18 @@ class LeanKernelBackend:
         self._validate_request(request)
         execution_started = time.monotonic()
         request_deadline = execution_started + request.bounds.timeout_ms / 1000
+        # One policy governs source screening, native dispatch, the dependency
+        # report and the published receipt, even when probes call back into us.
+        approved_axioms = _approved_axioms(self.approved_axioms)
+        approved_imports = _approved_imports(self.approved_imports)
+        policy_digest = lean_axiom_policy_digest(approved_axioms, approved_imports)
+
+        def require_current_policy() -> None:
+            if (self.approved_axioms != approved_axioms or self.approved_imports != approved_imports
+                    or self.axiom_policy_digest != policy_digest):
+                raise LeanKernelError("Lean verification policy changed during the request")
+
+        require_current_policy()
         native_observation_usage: dict[str, int] = {}
         source, _source_format, translation = _payload_source(request)
         binding = LeanSourceBinding.bind(request, source)
@@ -1752,6 +1894,7 @@ class LeanKernelBackend:
                 reason="request cancelled before native identity or proof execution"),
             wasm=KernelCapabilityState.unavailable(plane=CapabilityPlane.WASM, kernel_id=self.backend_id,
                 reason="request cancelled before capability callbacks")) if pre_cancelled else self.probe_capabilities())
+        require_current_policy()
         resolved_plane = _enum(plane, CapabilityPlane, "plane")
 
         payload = request.payload.to_dict()
@@ -1770,9 +1913,9 @@ class LeanKernelBackend:
         receipt_bindings = dict(submitted_source=source, expected_obligation_declaration=guard,
             native_identity=None, native_identity_checked_after_compile=False, expected_proposition=expected_proposition,
             expected_proposition_digest=content_digest(expected_proposition), expected_proposition_checked=False,
-            compiled_source_digest=content_digest(instrumented_source), approved_axioms=self.approved_axioms,
-            approved_imports=self.approved_imports,
-            axiom_policy_digest=self.axiom_policy_digest)
+            compiled_source_digest=content_digest(instrumented_source), approved_axioms=approved_axioms,
+            approved_imports=approved_imports,
+            axiom_policy_digest=policy_digest)
         imports = extract_lean_imports(source)
         generated_proof = extract_generated_proof(source, theorem_name)
         source_tree = KernelSourceTreeBinding.from_files(
@@ -1780,7 +1923,7 @@ class LeanKernelBackend:
             primary_path="Main.lean",
         )
         incomplete = scan_lean_incomplete_or_unsafe(source)
-        if not set(imports).issubset(self.approved_imports) or "Main" in imports:
+        if not set(imports).issubset(approved_imports) or "Main" in imports:
             incomplete += ("lean_source_contains_unapproved_import",)
 
         identity: LeanNativeIdentity | None = None
@@ -1800,8 +1943,26 @@ class LeanKernelBackend:
                 capability = replace(capability, native=KernelCapabilityState.unavailable(
                     plane=CapabilityPlane.NATIVE, kernel_id=self.backend_id,
                     reason=str(error), executable=self.executable))
+        require_current_policy()
         if resolved_plane is CapabilityPlane.NATIVE:
             plane_state = capability.native
+            metadata = {
+                "approved_axioms": list(approved_axioms),
+                "approved_imports": list(approved_imports),
+                "native_identity_digest": identity.identity_digest if identity is not None else "",
+                "native_library_scope": LEAN_NATIVE_LIBRARY_SCOPE,
+                "verification_profile": LEAN_KERNEL_VERIFICATION_PROFILE,
+                "axiom_policy_digest": policy_digest,
+            }
+            if self._managed_resource_runner:
+                metadata["native_resource_profile"] = {
+                    "cpu_slots": self._runner.cpu_slots,
+                    "child_process_slots": self._runner.child_process_slots,
+                    "address_space_bytes": max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, request.bounds.max_memory_bytes),
+                    "resident_memory_bytes": request.bounds.max_memory_bytes,
+                    "environment": self._native_resource_environment(),
+                    "resident_memory_enforcement": "sampled_process_tree_rss",
+                }
             toolchain = KernelToolchainBinding(
                 toolchain_id=f"toolchain:lean:native:{self.backend_version}",
                 kernel_id=self.backend_id,
@@ -1810,22 +1971,7 @@ class LeanKernelBackend:
                 version=identity.actual_version if identity is not None else plane_state.version or self.backend_version,
                 command_template=" ".join(("{lean}", *self._native_resource_arguments(),
                                            "--json", "{source_file}")),
-                metadata=FrozenMap({"approved_axioms": list(self.approved_axioms),
-                    "approved_imports": list(self.approved_imports),
-                    "native_identity_digest": identity.identity_digest if identity is not None else "",
-                    "native_library_scope": LEAN_NATIVE_LIBRARY_SCOPE, "verification_profile": LEAN_KERNEL_VERIFICATION_PROFILE,
-                    "axiom_policy_digest": self.axiom_policy_digest, "native_resource_profile": {
-                    "cpu_slots": self._runner.cpu_slots,
-                    "child_process_slots": self._runner.child_process_slots,
-                    "address_space_bytes": max(LEAN_NATIVE_ADDRESS_SPACE_FLOOR_BYTES, request.bounds.max_memory_bytes),
-                    "resident_memory_bytes": request.bounds.max_memory_bytes,
-                    "environment": self._native_resource_environment(),
-                    "resident_memory_enforcement": "sampled_process_tree_rss",
-                }} if self._managed_resource_runner else {"approved_axioms": list(self.approved_axioms),
-                    "approved_imports": list(self.approved_imports),
-                    "native_identity_digest": identity.identity_digest if identity is not None else "",
-                    "native_library_scope": LEAN_NATIVE_LIBRARY_SCOPE, "verification_profile": LEAN_KERNEL_VERIFICATION_PROFILE,
-                    "axiom_policy_digest": self.axiom_policy_digest}),
+                metadata=FrozenMap(metadata),
             )
         else:
             plane_state = (
@@ -1996,6 +2142,7 @@ class LeanKernelBackend:
             executable=identity.resolved_executable if identity is not None else None)
         # Instrumentation and cancellation observation consume the same request budget.
         cancelled_before_compile = _tool_is_cancelled(cancellation)
+        require_current_policy()
         dispatch_time = time.monotonic()
         remaining_seconds = request_deadline - dispatch_time
         if remaining_seconds <= 0 or cancelled_before_compile:
@@ -2022,7 +2169,7 @@ class LeanKernelBackend:
             eval_diagnostics = ("returned Lean runtime differs from the selected compiler runtime",)
         else:
             accepted, axiom_report, eval_diagnostics = evaluate_lean_kernel_output(
-                process, declaration=guard or theorem_name, approved_axioms=self.approved_axioms,
+                process, declaration=guard or theorem_name, approved_axioms=approved_axioms,
                 expected_source_path=tool_request.argv[-1], expected_source_line=axiom_line,
             )
         diagnostics.extend(eval_diagnostics)
@@ -2030,6 +2177,7 @@ class LeanKernelBackend:
             identity_unchanged = identity is not None and self._recheck_native_identity(identity)
         except (LeanKernelError, OSError, ValueError):
             identity_unchanged = False
+        require_current_policy()
         receipt_bindings["native_identity_checked_after_compile"] = identity_unchanged
         request_deadline_expired = time.monotonic() >= request_deadline
         usage = replace(usage, elapsed_ms=max(0, round((time.monotonic() - execution_started) * 1000)),
@@ -2139,6 +2287,7 @@ class LeanKernelBackend:
             status = ResultStatus.ERROR
             reason = "backend request cancelled during final evidence validation"
         else:
+            require_current_policy()
             return outcome
 
         diagnostics.append(reason)

@@ -943,6 +943,14 @@ class DaemonResourceReservation:
                     native_deadline_monotonic=operation.native_deadline_monotonic):
                 yield
 
+    def _stopped_lease_cleanup_scope(self):
+        """For a failed entry or a confirmed empty process group only."""
+        # The original native deadline can expire before we reach release().
+        # Stop local renewal even then, leaving the persisted charge intact.
+        if isinstance(self._lease, native_deadlines.ResourceLease):
+            self._lease.stop_auto_renewal()
+        return self._admission_cleanup_scope()
+
     def __enter__(self):
         if self._entered:
             raise DaemonResourceError("reservation can only be entered once")
@@ -980,7 +988,7 @@ class DaemonResourceReservation:
             if self._entered:
                 cleanup_errors = []
                 try:
-                    with self._admission_cleanup_scope():
+                    with self._stopped_lease_cleanup_scope():
                         try:
                             self._retain("scheduler_admission_failed")
                         except BaseException as cleanup:
@@ -1280,18 +1288,23 @@ class DaemonResourceReservation:
             value['cleanup_failure_observation_overflow'] = self._cleanup_failure_observation_overflow
         return value
 
+    def _native_work_stopped(self):
+        return not _group_usage(self._child)["live_processes"]
+
     def __exit__(self, exc_type, exc, traceback):
         if self._record is not None and self._record["status"] != "released":
             try:
                 try:
-                    self._retain("context_failed" if exc_type else "explicit_release_required")
+                    with self._admission_cleanup_scope():
+                        self._retain("context_failed" if exc_type else "explicit_release_required")
                 except BaseException as cleanup:
                     self._remember_cleanup_failure('failure_retention', cleanup)
                     raise
                 finally:
                     try:
-                        if self._lease is not None and not _group_usage(self._child)["live_processes"]:
-                            self._lease.release()
+                        if self._lease is not None and self._native_work_stopped():
+                            with self._stopped_lease_cleanup_scope():
+                                self._lease.release()
                     except BaseException as cleanup:
                         self._remember_cleanup_failure('native_release', cleanup)
                         raise
