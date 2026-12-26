@@ -694,7 +694,10 @@ __all__ += ["prepare_counted_norm_review_evidence_v1", "validate_counted_norm_re
 # signing domains and the separate counted profile keep their closed contracts.
 PARENT_PREPARATION_SCHEMA = "legal-parent-norm-review-evidence/v1"
 PARENT_REVIEW_PROFILE = "unsigned-parent-literal-occurrence-review/v1"
+MIXED_PARENT_PREPARATION_SCHEMA = "legal-mixed-parent-norm-review-evidence/v1"
+MIXED_PARENT_REVIEW_PROFILE = "unsigned-mixed-parent-literal-occurrence-review/v1"
 _PARENT_REVIEW_OWNER_PINS = None
+_MIXED_PARENT_REVIEW_OWNER_PINS = None
 _PARENT_REVIEW_DEPENDENCIES_SHA256 = "6b89704a6521c04272c76c56f778151148ea2308e3a44181280ae816a183898a"
 _PARENT_CONTEXT_REQUIREMENTS = (
     "definition", "authority", "antecedent", "shared_qualifier", "temporal_origin", "referenced_provision",
@@ -759,15 +762,17 @@ def _parent_review_owners():
     return correspondence_owner, legal_graph_dependencies, legal_source_norm_scope_v1
 
 
-def _parent_review_pins(owners):
+def _parent_review_pins(owners, *, mixed=False):
     """Discover trusted selected owners; never open an offered producer path."""
-    global _PARENT_REVIEW_OWNER_PINS
+    global _PARENT_REVIEW_OWNER_PINS, _MIXED_PARENT_REVIEW_OWNER_PINS
     base, dependencies, source = owners
     _need(hashlib.sha256(Path(__file__).read_bytes()).hexdigest() == _SELF_PIN,
           "parent review producer changed since import")
     _need(hashlib.sha256(Path(base.__file__).read_bytes()).hexdigest() == _BASE_PIN,
           "parent correspondence producer changed since review import")
-    pins = base._parent_correspondence_pins(base._owners())
+    correspondence_pins = (base._mixed_parent_correspondence_pins if mixed
+                           else base._parent_correspondence_pins)
+    pins = correspondence_pins(base._owners())
     dependency_path = Path(__file__).resolve().with_name("legal_graph_dependencies.py")
     _need(Path(dependencies.__file__).resolve() == dependency_path
           and hashlib.sha256(dependency_path.read_bytes()).hexdigest() == _PARENT_REVIEW_DEPENDENCIES_SHA256,
@@ -776,22 +781,31 @@ def _parent_review_pins(owners):
           "genuine parent scope utility owner absent from selected closure")
     pins[str(dependency_path)] = _PARENT_REVIEW_DEPENDENCIES_SHA256
     pins[str(Path(__file__).resolve())] = _SELF_PIN
-    if _PARENT_REVIEW_OWNER_PINS is None:
-        _PARENT_REVIEW_OWNER_PINS = dict(pins)
-    _need(pins == _PARENT_REVIEW_OWNER_PINS,
-          "parent review selected producers changed since first use")
+    if mixed:
+        if _MIXED_PARENT_REVIEW_OWNER_PINS is None:
+            _MIXED_PARENT_REVIEW_OWNER_PINS = dict(pins)
+        expected = _MIXED_PARENT_REVIEW_OWNER_PINS
+    else:
+        if _PARENT_REVIEW_OWNER_PINS is None:
+            _PARENT_REVIEW_OWNER_PINS = dict(pins)
+        expected = _PARENT_REVIEW_OWNER_PINS
+    _need(pins == expected, "parent review selected producers changed since first use")
     return dict(pins)
 
 
-def _parent_review_preflight(correspondence, inputs):
+def _parent_review_preflight(correspondence, inputs, *, mixed=False):
     """Use only existing bounded pure parsers before operation dependencies."""
     base = correspondence_owner
     _keys(inputs, _REPLAY_FIELDS, "complete original parent correspondence inputs")
-    _need(type(correspondence) is dict and correspondence.get("schema") == base.SCHEMA_V2
-          and correspondence.get("profile") == "parent-literal-occurrence-authored-correspondence/v2",
-          "explicit parent correspondence v2 required")
+    schema, profile, request_schema, error = (
+        (base.MIXED_PARENT_SCHEMA, base.MIXED_PARENT_PROFILE, base.MIXED_PARENT_REQUEST_SCHEMA,
+         "explicit mixed parent correspondence required") if mixed else
+        (base.SCHEMA_V2, "parent-literal-occurrence-authored-correspondence/v2", base.REQUEST_SCHEMA_V2,
+         "explicit parent correspondence v2 required"))
+    _need(type(correspondence) is dict and correspondence.get("schema") == schema
+          and correspondence.get("profile") == profile, error)
     parsed = {"mapping_request": base._parse(inputs["mapping_request_raw"],
-        inputs["expected_mapping_request_sha256"], request_schema=base.REQUEST_SCHEMA_V2)}
+        inputs["expected_mapping_request_sha256"], request_schema=request_schema)}
     source, relational = base._owners()  # Both are stdlib-only public modules.
     copied, commitments = base._parent_correspondence_snapshot(
         inputs["scope_report"], inputs["relational_report"], inputs["scope_replay_inputs"], source)
@@ -809,7 +823,8 @@ def _parent_review_preflight(correspondence, inputs):
         replay["expected_scope_request_sha256"], "scope request")
     parsed["scope_declaration"] = source._load(replay["scope_declaration_raw"],
         replay["expected_scope_declaration_sha256"], "scope declaration")
-    parsed["relational_request"] = relational._parse(inputs["relational_request_raw"],
+    parse_relational = relational._mixed_parse if mixed else relational._parse
+    parsed["relational_request"] = parse_relational(inputs["relational_request_raw"],
         inputs["expected_relational_request_sha256"])
     _wire(parsed)
     return parsed
@@ -840,7 +855,7 @@ def _parent_review_identity(checked):
     return identity, context
 
 
-def _parent_review_obligations(checked, correspondence_sha256, identity, context):
+def _parent_review_obligations(checked, correspondence_sha256, identity, context, preparation_schema):
     obligations, seen = [], set()
 
     def append(row):
@@ -860,18 +875,21 @@ def _parent_review_obligations(checked, correspondence_sha256, identity, context
                 "requirement_ordinal": ordinal, "missing_requirement": requirement, "context": context}})
     for ordinal, issue in enumerate(checked["retained_unresolved"]):
         append({"slot_id": "parent-norm-issue:" + norm_review_sha256(
-            [PARENT_PREPARATION_SCHEMA, correspondence_sha256, ordinal, issue]),
+            [preparation_schema, correspondence_sha256, ordinal, issue]),
             "kind": "original_unresolved_issue", "original": issue})
     for ordinal, question in enumerate(SEMANTIC_QUESTIONS):
         append({"slot_id": "parent-norm-question:" + norm_review_sha256(
-            [PARENT_PREPARATION_SCHEMA, correspondence_sha256, ordinal, question]),
+            [preparation_schema, correspondence_sha256, ordinal, question]),
             "kind": "interpretation_question", "question": question})
     return obligations
 
 
-def _parent_review_render(checked, correspondence_sha256, pins, dependencies, returned):
+def _parent_review_render(checked, correspondence_sha256, pins, dependencies, returned, *, mixed=False):
+    schema, profile = ((MIXED_PARENT_PREPARATION_SCHEMA, MIXED_PARENT_REVIEW_PROFILE) if mixed else
+                       (PARENT_PREPARATION_SCHEMA, PARENT_REVIEW_PROFILE))
     identity, context = _parent_review_identity(checked)
-    obligations = _parent_review_obligations(checked, correspondence_sha256, identity, context)
+    obligations = _parent_review_obligations(checked, correspondence_sha256, identity, context, schema)
+    fragment = checked["relational_fragment"]
     root = "parent-norm-correspondence:" + correspondence_sha256
     artifacts = []
 
@@ -901,7 +919,7 @@ def _parent_review_render(checked, correspondence_sha256, pins, dependencies, re
     _need(_wire(verified) == raw, "parent review custody manifest replay differs")
     returned.append((verified, raw))
     manifest = json.loads(raw)
-    return {"schema": PARENT_PREPARATION_SCHEMA, "profile": PARENT_REVIEW_PROFILE,
+    return {"schema": schema, "profile": profile,
         "status": "unsigned_parent_literal_review_evidence_prepared",
         "correspondence": checked, "correspondence_sha256": correspondence_sha256,
         "source_identity": identity, "source_identity_sha256": norm_review_sha256(identity),
@@ -910,8 +928,8 @@ def _parent_review_render(checked, correspondence_sha256, pins, dependencies, re
         "context_obligation_ids": [row["slot_id"] for row in obligations[:6]],
         "typed_context_inventory": checked["typed_context_inventory"],
         "source_rows": checked["request"]["source_rows"],
-        "ast_sha256": norm_review_sha256(checked["relational_fragment"]["typed_expression"]),
-        "native_ast_sha256": norm_review_sha256(checked["relational_fragment"]["native_ast"]),
+        "ast_sha256": norm_review_sha256(fragment["typed_expression"]),
+        "native_ast_sha256": None if mixed else norm_review_sha256(fragment["native_ast"]),
         "dependency_manifest": manifest, "required_dependency_ids": identities,
         "input_commitments": checked["input_pins"]["replay_inputs"], "producer_pins": pins,
         "counts": {"original_parent_context": 6, "original_unresolved_issues": len(checked["retained_unresolved"]),
@@ -934,7 +952,7 @@ def _parent_review_render(checked, correspondence_sha256, pins, dependencies, re
 
 
 def _parent_review_operation(correspondence, expected_correspondence_sha256, correspondence_inputs,
-                             *, offered=None, expected_report_sha256=None, validating=False):
+                             *, offered=None, expected_report_sha256=None, validating=False, mixed=False):
     _sha(expected_correspondence_sha256, "complete parent correspondence")
     original = dict(correspondence=correspondence, expected_correspondence_sha256=expected_correspondence_sha256,
                     correspondence_inputs=correspondence_inputs, offered=offered,
@@ -948,18 +966,27 @@ def _parent_review_operation(correspondence, expected_correspondence_sha256, cor
         offered_raw = _wire(detached["offered"])
         _need(hashlib.sha256(offered_raw).hexdigest() == expected_report_sha256,
               "independently pinned unsigned parent review evidence differs")
-        _need(type(detached["offered"]) is dict
-              and detached["offered"].get("schema") == PARENT_PREPARATION_SCHEMA
-              and detached["offered"].get("profile") == PARENT_REVIEW_PROFILE,
+        schema, profile = ((MIXED_PARENT_PREPARATION_SCHEMA, MIXED_PARENT_REVIEW_PROFILE) if mixed else
+                           (PARENT_PREPARATION_SCHEMA, PARENT_REVIEW_PROFILE))
+        _need(type(detached["offered"]) is dict and detached["offered"].get("schema") == schema
+              and detached["offered"].get("profile") == profile,
               "explicit unsigned parent review evidence profile required")
     else:
         offered_raw = None
-    parsed = _parent_review_preflight(detached["correspondence"], detached["correspondence_inputs"])
+    parsed = _parent_review_preflight(detached["correspondence"], detached["correspondence_inputs"], mixed=mixed)
     parsed_raw = _wire(parsed)
     owners = _parent_review_owners()
     base, dependencies, source = owners
-    pins = _parent_review_pins(owners)
-    trusted = base._parent_correspondence_pins(base._owners())
+    mixed_validator = base.validate_mixed_norm_scope_correspondence_v1 if mixed else None
+    mixed_validator_code = getattr(mixed_validator, "__code__", None)
+
+    def current_pins():
+        return _parent_review_pins(owners, mixed=True) if mixed else _parent_review_pins(owners)
+
+    pins = current_pins()
+    correspondence_pins = (base._mixed_parent_correspondence_pins if mixed
+                           else base._parent_correspondence_pins)
+    trusted = correspondence_pins(base._owners())
     _need(_same(detached["correspondence"].get("producer_pins"), trusted),
           "parent correspondence producer commitments differ from trusted owners")
     opening = checked = result = serialized = opening_raw = None
@@ -975,8 +1002,15 @@ def _parent_review_operation(correspondence, expected_correspondence_sha256, cor
         _need(_parent_review_pure_wire(parsed) == parsed_raw,
               "parent review parsed requests changed during operation")
 
+    def mixed_validator_fence():
+        current = base.validate_mixed_norm_scope_correspondence_v1
+        _need(current is mixed_validator and getattr(current, "__code__", None) is mixed_validator_code,
+              "mixed parent correspondence validator changed during review preparation")
+
     def fence():
-        _need(_parent_review_pins(owners) == pins, "parent review producers changed during operation")
+        _need(current_pins() == pins, "parent review producers changed during operation")
+        if mixed:
+            mixed_validator_fence()
         input_fence()
 
     def pure_returned_fence():
@@ -995,10 +1029,14 @@ def _parent_review_operation(correspondence, expected_correspondence_sha256, cor
         for value, raw in returned:
             source._parent_serialized_fence(value, raw, MAX_BYTES, encoder)
 
+    def replay():
+        validate = mixed_validator if mixed else base.validate_norm_scope_correspondence_v2
+        return validate(detached["correspondence"], expected_report_sha256=expected_correspondence_sha256,
+                        **detached["correspondence_inputs"])
+
     def closing_replay():
         if replay_started:
-            closing = base.validate_norm_scope_correspondence_v2(detached["correspondence"],
-                expected_report_sha256=expected_correspondence_sha256, **detached["correspondence_inputs"])
+            closing = replay()
             source._parent_serialized_fence(closing, correspondence_raw, MAX_BYTES, encoder)
             returned.append((closing, correspondence_raw))
 
@@ -1006,7 +1044,8 @@ def _parent_review_operation(correspondence, expected_correspondence_sha256, cor
         if serialized is not None:
             def final_encoder(value, maximum):
                 raw = encoder(value, maximum)
-                input_fence()
+                # Recheck producer origins and bytes even if the validator is unchanged.
+                fence()
                 pure_returned_fence()
                 return raw
             source._parent_serialized_fence(result, serialized, MAX_BYTES, final_encoder)
@@ -1014,13 +1053,12 @@ def _parent_review_operation(correspondence, expected_correspondence_sha256, cor
     try:
         fence()
         replay_started = True
-        opening = base.validate_norm_scope_correspondence_v2(detached["correspondence"],
-            expected_report_sha256=expected_correspondence_sha256, **detached["correspondence_inputs"])
+        opening = replay()
         opening_raw = _wire(opening)
         _need(opening_raw == correspondence_raw, "validated parent correspondence changed after return")
         checked = json.loads(opening_raw)
         fence()
-        result = _parent_review_render(checked, expected_correspondence_sha256, pins, dependencies, returned)
+        result = _parent_review_render(checked, expected_correspondence_sha256, pins, dependencies, returned, mixed=mixed)
         serialized = _wire(result)
         _need(not validating or serialized == offered_raw,
               "unsigned parent review evidence differs from complete original regeneration")
@@ -1048,3 +1086,19 @@ def validate_parent_norm_review_evidence_v1(report, correspondence, *, expected_
 
 
 __all__ += ["prepare_parent_norm_review_evidence_v1", "validate_parent_norm_review_evidence_v1"]
+
+
+def prepare_mixed_parent_norm_review_evidence_v1(correspondence, *, expected_correspondence_sha256,
+                                                correspondence_inputs):
+    """Prepare unsigned review evidence for one exact mixed parent correspondence."""
+    return _parent_review_operation(correspondence, expected_correspondence_sha256, correspondence_inputs, mixed=True)
+
+
+def validate_mixed_parent_norm_review_evidence_v1(report, correspondence, *, expected_report_sha256,
+                                                 expected_correspondence_sha256, correspondence_inputs):
+    """Replay the unsigned mixed parent preparation against its original inputs."""
+    return _parent_review_operation(correspondence, expected_correspondence_sha256, correspondence_inputs,
+        offered=report, expected_report_sha256=expected_report_sha256, validating=True, mixed=True)
+
+
+__all__ += ["prepare_mixed_parent_norm_review_evidence_v1", "validate_mixed_parent_norm_review_evidence_v1"]
