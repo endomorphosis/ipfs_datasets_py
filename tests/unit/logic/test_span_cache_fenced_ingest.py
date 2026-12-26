@@ -67,7 +67,9 @@ def metadata_stager(destination, release="fixture-release", code=CODE, hashes=HA
             source_span_id=item["source_span_id"], legal_id=item["legal_id"], source_text=item["text"],
             source_text_sha256=_sha(item["text"]), input_json=exchange._json(item), comparison_json="{}",
             comparison_provenance_json="{}", admitted=False, formalized=False, wrote_compiler=False)
-        census.update(exchange._explicit_outputs(item, ""))
+        decoded = exchange._autoencoder_text(item)
+        census.update(exchange._bound_census_fields(item, decoded, exchange._scores(item)))
+        census.update(exchange._explicit_outputs(item, decoded))
         census["census_sha256"] = exchange._row_hash(census)
         fingerprint = exchange._fingerprint([census], [])
         receipt = exchange._save_bundle({"census_rows": [census], "goal_rows": []},
