@@ -7189,3 +7189,132 @@ ranking readback is
 These are previously observed development syntax hypotheses. The readback
 used saved forecasts and the original pinned parser. The artifact digest
 is `4cffe411d21f52c4d01f01071ff8f4d8775449d94b93777cbf74c098f3266699`.
+
+## Recovered calendar and proof experiments
+
+The [source and receipt archive](https://github.com/endomorphosis/lift_coding/tree/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1) and [saved model states](https://github.com/endomorphosis/lift_coding/tree/53e8886f036f995c0a53631cc4998af673aa35a3/docs/reconciliation/usc-structured-drafts/calendar-training-states-v1)
+cover historical experiments with fictional clauses. The studies below
+retain the producer and toolchain identities of their own runs. Several
+use overlapping panels or replay an earlier result. Count cases within
+each study. They do not establish readiness to translate statutes.
+
+### Which comparisons changed the result
+
+* **Decomposing a rule.** On the same eight quoted rules, both frozen
+  whole-sentence GRUs terminated, but the validator rejected every output.
+  The models that decoded separate clauses and a cue recovered 6/8 and
+  8/8 exact compiled expressions after training on eight and 48 rules,
+  respectively. The whole-sentence models used 8,295 parameters and
+  21,120 supervised tokens each. The factored models used 7,143 parameters
+  and 6,718 or 6,762 tokens. The comparison changes both architecture
+  and supervision.
+* **Paying for short proofs.** Lean accepted 16 conditional proofs for
+  eight learned outputs and rejected eight argument swaps. With one
+  attempt per goal, both the frozen policy and caller order got 8/8.
+  Mean proof size fell from 314.375 to 131 UTF-8 bytes. A retrospective
+  shortest-proposed baseline made the same eight choices as the policy.
+  The checked rule served as a premise in each proof.
+* **Free proof generation.** Two 21,432-parameter models received 640
+  updates each on ten fictional training obligations. On the supplied
+  alternatives, length-discounted proof feedback reached expected reward
+  0.98003 and token cross entropy 1.50488. Supervised training reached
+  0.96006 and 1.72886. Both generated zero accepted proofs on the eight
+  held-out prompts. All eight checker controls passed.
+* **Roles and modality.** On the separate 48-clause panel, the two
+  role-augmented parents got 21 and 20 exact matches. The binary and
+  length-shaped reward heads reached 23 and 28, while the supervised
+  heads reached 29 and 30. A shorter accepted proof can improve the
+  length score without repairing a wrong action or argument.
+* **Cache replay.** The two checked alternatives in the replay study
+  used 16 and 47 proof bytes. One update from the reopened cache raised
+  the shorter recipe's probability to 0.50356 with no additional Lean
+  call. Body substitution, source reuse, stale evidence and held-out
+  feedback were refused.
+
+### Read the original records
+
+Each link below points to an individual recorded result. The archive
+guide explains how to recover the original byte layout from the portable
+copies. The accompanying [source inventory](../../../../docs/autoencoders/uscode_source_census.md)
+separates the nine source studies from the 55 experiment records.
+
+#### Quoted rules and fixed recipes
+
+| Question or comparison | Records |
+| --- | --- |
+| Check fixed proof recipes on learned quoted-rule outputs | [Exact model-to-proof replay and native receipts](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/e7f91a20468cc23e30818b5ec2abd43edc5b5f03b65f485fe5833fa79d319bbb.json) · [One-attempt byte-length comparison](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/f8c0f079fc404836c6862c3fa9c695ebd4f055fcf8570a4cabf4add23b83811d.json) |
+| Compare frozen flat and factored GRUs on the same rules | [Frozen comparator](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/b37330b866da63b9ee1394903935cf64582ee8b06402d6ad6160ea99c58e000c.json) · [Production compilation and exact target comparison](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/bb5048ad1b020b70a4418bfbfab4399a4ca58d1873d6ccf10b63f299cff448c2.json) |
+| Learn quoted-rule actions one clause at a time | [Closed factored training and installed Lean qualification](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/34d6da411d81be7646a853a6a3887ddd670b0efb18de6b241267b6081c13fdc5.json) · [Per-case evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/3f347d83d8612f6a2b33846d0c032a64623049b450a851be5e2987afbab5c563.json) |
+| Test whether wider coverage improves quoted-rule decoding | [Matched numerical runs and Lean comparison](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/76159318b6c811830a9e79dd90d6949dd2ab8b5f8a6f197db77f923376b1d053.json) |
+| Compare two widths on source-conditioned quoted-rule actions | [Training and independent DEV evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/078f7dfb1e01b005b2d688dd50afc5bbb47bd978a9dad338e4b7da1c8bf28489.json) |
+
+#### Proof alternatives and free generation
+
+| Question or comparison | Records |
+| --- | --- |
+| Fit proof recipes after compiled String fidelity checks | [Matched inputs, policy weights, and exact native receipts](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/021a7ad4018679cb945cd47fa05ce79211f6eba647bf10ff210644cea6b8f20c.json) |
+| Measure four frozen proof candidates on fresh Lean goals | [Frozen choices, proof lengths and exact native receipts](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/8994d19c02e0aa7e3976e5e0fed1430f97668a2d721f29ee065542b1ca47639b.json) |
+| Continue training with two Lean-rejected model outputs | [Matched continuation and exact proof retention](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/ac5569f6490d0af78091dce49f7e7e44f0757120fa93267e4955ae415191f470.json) |
+| Compare hidden widths with the same checked proof feedback | [Width comparison, native feedback, and independent controls](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/fa8f57272a0234f4f786a01881f1672caff42d88ffb843bbd663d0bf614eb235.json) |
+| Test whether positive proof-prefix supervision improves free generation | [Matched training, frozen predictions and Lean checks](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/eec2a0b3b30648970e69cee07c3bd9bedd1225cf989d1639faa4d30b3acaf2c1.json) |
+| Verify shorter proof repair with a bounded Lean fallback | [Diagnostic, dependency groups, and retention readback](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/a365fda17b152228ec91befa74289109b23cb138fa4332a94c673db4b9092c00.json) |
+| Compare bounded proof routing with native feedback and length cost | [Exact matrix, frozen router runs, and independent Lean checks](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/16cf0e937d724e22ba7b96b596654e5fa7999e048223650b1451ace878b1f14f.json) |
+| Check the expanded fits on a new blind Lean proof panel | [Frozen protocol, model observations, and Lean receipts](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/412fb638964fcf9465d8f6bf2bf5df4efc75c40aa5ac335da79a46bc6f1061d5.json) |
+| Compare the frozen recipe rankers and fit an expanded candidate bank | [Native receipts, split audit, and matched checkpoints](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/77385754e536018a396835703bc7f43c47e379d4b2f13fbbbae9930c5ae858fd.json) |
+| Learn a proof ordering from a checked rejection | [Native training and held-out comparison](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/37e5e8b0d46c8e68c17188388e6c70b04f83502fa6c13c31bbb558759fe1e532.json) |
+| Train a small local proof model with checked length feedback | [Frozen training and native scoring](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/57d1fb7a6df00600a4a50a9a1fbd15389649e9f354edeed428f98b5a79987059.json) |
+| Current Lean proof length and cache replay | [Local proof and replay evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/ed095b869bc2657be93376a795672eceefdac75a42813a48cd67fae84c1539da.json) |
+
+#### Role boundaries and lexical tests
+
+| Question or comparison | Records |
+| --- | --- |
+| Replay four previously deferred clauses with frozen weights | [First-proposal replay](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/2f14b5bc6512c698fe731353a97c300e62053b25fe368538f6b8e8d4dbbf06c6.json) · [Exact alternatives in the frozen rosters](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/84a2145d1837b5ba6bf4d8e9553cee8dd99e52f020004691f5fad05525aff0ee.json) · [Frozen-policy replay](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/420893b5a7108cd935e3c9c3335405bf730501618bf3a9e0c829709ab8b92f3e.json) · [All twelve compiled rules and scores](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/4dd5d94bf9679aa73b24f907ac9cd0113c4f57861765eb0b8ffbf47add2183fb.json) |
+| Test a capitalized action and object split on a fresh panel | [Exact checked TRAIN replay](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/de3655dcc4cb502d30ef0d6c03143dbd0135360f7a2bb51103885d2295b7ade0.json) · [Fitted weights and resource receipt](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/d3bf37d8b564979d0695573d01be7e97a9b0b09abd471c0212b8a1669e2f13d1.json) · [Frozen fresh panel and compiled results](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/5931752da82bf26c0c4c3057c773cc7c59e4ee5da18e2a835f036976473ea817.json) |
+| Fit checked boundary contrasts on the existing local router | [Exact TRAIN fit, frozen choices, and retained outcomes](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/1a95df438dc6524276bbfb265ad03e416e3dbfd5d336f93bea2379724b439133.json) |
+| Compare bounded role-boundary weight edits on two frozen panels | [TRAIN fit, isolated reference scores, and archived comparison inputs](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/2f738d84859113a0a8b4092993269d4ed7df6ab0490f929efc538e5772e1cc74.json) |
+| Check fresh whole-clause reconstruction on frozen decoder heads | [Blind comparison and scoped loss](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/ac7b48f165b729f6435f0cbec8a1d6df331d98df7310b34f5713800e72439323.json) · [Separate reference-informed diagnostic](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/1d203fe63ae21e5a9a953fb635be6d615dc76f1fee4582a74a436ac32a2f0b54.json) |
+
+#### Ranking and controlled reconstruction
+
+| Question or comparison | Records |
+| --- | --- |
+| Fit a local ranker on wider checked rosters | [Training custody, frozen decisions, compiled readback and scores](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/9230d71516585a010806796e0a8eb06b531b152a6ff60ca63ce521d7464a2ee1.json) |
+| Check role-constrained rosters with a frozen local ranker | [Frozen decisions, checked receipts and scored retention](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/d17a4cc2e793ac83a673147f4cc1aa4f450b2d5092f64e06b44c13280d9f07c8.json) |
+| Verify scenario distinctions and score typed fields | [Compiled replay, full-denominator facet counts and separate proof checks](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/a27b93bd550f2047761bf0aaccb74d552c92e9f716edd69a4a39350582b13ac3.json) |
+| Replay compiled flat rules through source-withheld controlled prose | [Retained native and reference-score replay](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/1d94e9c27a2be391d08cfae2d14060ef5078d066f4c442263ed14b00b67619fb.json) |
+| Learn object presence from checked alternatives | [Frozen fits, independently authored references, and checked comparison](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/32bff6d904a9d45dc063197e5edddd49c24a98b6733be98884a3ff3f05f951da.json) |
+| Rank source-conditioned candidates using checked feedback | [Ranker weights, frozen selections, test receipt, and loss readback](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/f0a46d1e82dcf44c44ab541497fc433bf1ccc557f866a7a49e819e762d3e42c9.json) · [Proof-strategy training and held-out proof lengths](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/ccc46e052ff696e4f0a19255f0f42cc37aad85d3bc5a78afd9e3658123afe209.json) |
+| Frozen-model experiment with source-conditioned rosters | [Frozen rosters, reference comparisons, and test receipt](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/e69c3d4d9140d80452bba6f42afbfbfecc7815b97d02fe6d988509ef47bcdb68.json) |
+| Offline ranking with native readback and independent TRAIN targets | [Train ledger, fitted residuals, and independent results](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/5c2de921ff49495c50cc587f0b6207e548eb43e3d5452ec54b5a36d98ac0e83d.json) |
+| Retrospective action-phrase lowering on the frozen roster | [Retained phrase cases and independent scoring](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/b0d3b5b43141d49cc299b9bbdc2b5d3b9504b056ac72304f750da4d566de7c52.json) |
+| Source-only alternatives for actor and action span choices | [Blind compilation and independently scored results](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/f7495bc0753608791225006858593be9e372affefb091f4bf698b9aeefc1f3be.json) |
+| Matched source-grounding fit and artifact-only reverse pass | [Training, blind build, independent evaluation, and source-withheld readback](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/c03d37bd4a1024db8f1710c313970b4ce55b380fcd803ec62117d27772bbc327.json) |
+
+#### Calendar clauses, span prediction and modality
+
+| Question or comparison | Records |
+| --- | --- |
+| Natural-prose span continuation and compatible readout | [Checkpoints, frozen scores, retained-panel metrics, and Lean controls](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/094c1e8ba22c7e8fde4321f688b20f29e470f2c667f1948f40e675a7b96a75e2.json) |
+| Refit the existing clause-boundary decoder | [Training, checkpoint, and independent evaluation evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/5ccbaa77fe905d51ef904832551ec739062573f8e9e176b4dc47710473917cf7.json) |
+| Composing calendar rules with frozen weights | [Exact experiment and Lean evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/c471dea1ed68fc6d332706c4de84084c2c5ebe7120f5e2aed06f1b0cb34bb19e.json) |
+| Copying complete conditions and exceptions | [Matched qualifier fits and source-to-Lean evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/93ee3ccb47b1f46eba6cdb092c0bb94a9652b3b56d89c59fa028a7225d930a83.json) |
+| Lean feedback on the wider span encoder | [Exact fits, predictions, qualifier diagnostics and Lean receipts](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/b8fbddac6a145360d72cb80353ec6ac01df626752dd16aefc1345d98265fae32.json) |
+| Scaling the recurrent span encoder | [Matched fits, frozen predictions, and compiled readback](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/4c5afcd262777e50f9f20d87771f3d550ab7b92f315532b02a02d6336fe673f9.json) |
+| Repairing modality after action phrase training | [Matched heads, Lean rewards, fresh and retention verification](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/51c6c0ad915fa19738f7f537e663b72a8c8c652aa91eb10037c19e3960b05b3b.json) |
+| Learning to copy complete action phrases | [Frozen fits, source-only outputs, and native receipts](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/5e3a806c762224a0f0f0f094cf538ede487240a7edeebd21660d3f190ff2cdd8.json) |
+| Copying unseen multiword actor and object spans | [Local training, prediction, checked proofs and reverse outputs](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/1fb47e01ce627ef73337fd89ee21198c98c12fec167ebf8ddd3d4ebbca57eeb7.json) |
+| Combining role augmentation with Lean feedback | [Local fit, inference, Lean and compiled-only reverse evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/3a0647351762e3662f28258c736892da7a893dbfaa41a563ce52beebae81e70c.json) |
+| Training role copying with lexical replacement | [Local paired training, Lean checks, and restart handoff](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/ba221bad070593a6e0f22e09dbb1e41be10f98e8f0198b4ae300887c7d8c311b.json) |
+| Kernel-reward training of a modality head | [Local run, closed processes, and exact evidence](https://github.com/endomorphosis/lift_coding/blob/121591b90ad24ac1043b3b61476d046ea1d958ad/docs/reconciliation/usc-structured-drafts/calendar-training-recovery-v1/studies/5e77be25794197a0e85e774d4740ac64a9b890116a544586699ad72af0c1a7f6.json) |
+
+### Independent compact checkpoint control
+
+A [separate CPU replay](https://github.com/endomorphosis/lift_coding/tree/9475758ec169cc7008e05848270aaa5f21548e1f/docs/reconciliation/usc-structured-drafts/compact-legalir-replay-v2) used the trainer at
+`612d53141327b4d88eafbf3f13c0f3be0565e9e7`. On two fictional rows,
+two uninterrupted Adam steps and a one-step save followed by one resumed
+step yielded identical model and optimizer states. The parent checkpoint
+digests differ. Both branches reported token cross entropies of 6.20440
+and 6.21504 on the two different examples. All 37 local training checks
+passed. There was no held-out evaluation. Keep the October checkpoints
+with their original trainer implementations.

@@ -448,6 +448,21 @@ to review consecutive passages. Keep every occurrence of a repeated ID
 until a specific entry is selected. Reverse lookup can recover missing
 modal wording from the pinned index. It can also find multiple answers.
 
+## Reconstruct calendar rules from compiled Lean
+
+The [calendar build and readback API](docs/HANDOFF.md#read-back-compiled-calendar-rules)
+can reconstruct a normalized rule from the retained Lean definitions.
+Use the default profile for an inclusive Gregorian effective date and a
+closed response window after a named event. For literal activation
+qualifiers and an immediate or bounded day or hour response, select
+`profile="compiled-flat-deontic-readback/v1"`. Readback checks each
+recovered formula in Lean and reports unsupported modules. Preserve the
+original source for exact wording and clause order.
+
+The [source census](../../../docs/autoencoders/uscode_source_census.md)
+explains XML selection and review batches. The [experiment history](docs/TRAINING_HISTORY.md#recovered-calendar-and-proof-experiments)
+covers the corresponding decoder and proof tests.
+
 ## Current Lean verifier profile
 
 New proof receipts and cache reuse require `lean-kernel-verification/v14`.
