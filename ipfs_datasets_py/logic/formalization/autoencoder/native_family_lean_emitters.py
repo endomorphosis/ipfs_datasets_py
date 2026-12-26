@@ -571,6 +571,8 @@ def emit_projection(row):
         return propositional_document(payload)
     if family=='program' and isinstance(payload,dict):
         return program_document(payload)
+    if family=='authorization' and isinstance(payload,dict):
+        return authorization_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -3526,3 +3528,23 @@ def program_document(payload):
         inner = {key: value for key, value in payload.items() if key not in ('profile_id', 'paired_program')}
         return programs.emit_contract(inner, program_payload=paired)
     raise UnsupportedNativeLean('unsupported_program_schema:' + str(schema))
+
+
+_AUTHORIZATION_NATIVE_PROFILE = 'authorization_native'
+
+
+def authorization_document(payload):
+    """Route authorization IR through the decision-function lowering.
+
+    The envelope only validates the dispatch shape and strips it; all
+    fragment checks (exact roundtrip, bounds, rule kinds, no fixpoint
+    bodies) stay in the authorization lowering. The output records a
+    decision function, never an authorization verdict.
+    """
+    from . import native_authorization_lean as authz
+    require(type(payload) is dict, 'authorization_payload_required')
+    require(payload.get('profile_id', _AUTHORIZATION_NATIVE_PROFILE) == _AUTHORIZATION_NATIVE_PROFILE,
+            'authorization_named_profile_required')
+    require(payload.get('schema_version') == 'authorization-ir/v1', 'authorization_schema_required')
+    inner = {key: value for key, value in payload.items() if key != 'profile_id'}
+    return authz.emit_authorization(inner)
