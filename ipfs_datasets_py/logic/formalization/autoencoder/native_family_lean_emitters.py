@@ -561,6 +561,8 @@ def emit_projection(row):
         return datalog_document(payload)
     if family=='event_calculus' and isinstance(payload,dict):
         return event_calculus_document(payload)
+    if family=='horn_chc' and isinstance(payload,dict):
+        return horn_chc_document(payload)
     raise UnsupportedNativeLean('no_semantics_preserving_Lean_emitter_for_projection:'+pid)
 
 
@@ -2746,7 +2748,8 @@ _DATALOG_STRATIFIED_PROFILE = 'datalog_stratified'
 
 
 class _DatalogRenderer:
-    def __init__(self):
+    def __init__(self, prefix='datalog'):
+        self.prefix = prefix
         self.nodes = 0
         self.counter = 0
         self.signatures = {}
@@ -2784,7 +2787,7 @@ class _DatalogRenderer:
         require(head.is_ground, 'datalog_fact_ground_required')
         polarity = head.polarity.value if hasattr(head.polarity, 'value') else head.polarity
         require(polarity == 'positive', 'datalog_head_polarity_required')
-        return ('def datalog_fact_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
+        return ('def ' + self.prefix + '_fact_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
                 + '(fun t => ' + self.atom(head, {}) + ')')
 
     def rule(self, statement, index):
@@ -2811,27 +2814,52 @@ class _DatalogRenderer:
         wrapped = '(' + body + ') → (' + conclusion + ')'
         for fresh in reversed(list(environment.values())):
             wrapped = '∀ ' + fresh + ' : Entity, ' + wrapped
-        return ('def datalog_rule_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
+        return ('def ' + self.prefix + '_rule_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
+                + '(fun t => ' + wrapped + ')')
+
+    def query(self, statement, index):
+        head = statement.head
+        require(head is not None, 'datalog_query_shape_required')
+        polarity = head.polarity.value if hasattr(head.polarity, 'value') else head.polarity
+        require(polarity == 'positive', 'datalog_head_polarity_required')
+        require(not statement.body, 'datalog_query_body_not_lowered')
+        environment = {}
+        for term in head.arguments:
+            kind = term.kind.value if hasattr(term.kind, 'value') else term.kind
+            if kind == 'variable' and term.name not in environment:
+                fresh = 'v' + str(self.counter)
+                self.counter += 1
+                environment[term.name] = fresh
+        wrapped = self.atom(head, environment)
+        for fresh in reversed(list(environment.values())):
+            wrapped = '∃ ' + fresh + ' : Entity, ' + wrapped
+        return ('def ' + self.prefix + '_query_' + str(index) + ' {Entity Agent : Type} (i : Interpretation Entity Agent) : Nat → Prop := '
                 + '(fun t => ' + wrapped + ')')
 
 
-def _datalog_render(document):
-    renderer = _DatalogRenderer()
+def _datalog_render(document, prefix='datalog', allow_query=False):
+    renderer = _DatalogRenderer(prefix)
     lines, operators = [], []
-    fact_index, rule_index = 0, 0
+    fact_index, rule_index, query_index = 0, 0, 0
     for statement in document.statements:
         kind = statement.kind.value if hasattr(statement.kind, 'value') else statement.kind
         if kind == 'directive':
             require(statement.directive_name in ('world', 'stratum', 'profile'), 'datalog_directive_not_lowered')
             continue
+        effect = statement.effect.value if hasattr(statement.effect, 'value') else statement.effect
+        require(effect == 'derive', 'datalog_derive_effect_required')
         if kind == 'fact':
             lines.append(renderer.fact(statement, fact_index))
-            operators.append('datalog:fact')
+            operators.append(prefix + ':fact')
             fact_index += 1
-        elif kind == 'rule':
+        elif kind in ('rule', 'chc'):
             lines.append(renderer.rule(statement, rule_index))
-            operators.append('datalog:rule')
+            operators.append(prefix + ':rule')
             rule_index += 1
+        elif kind == 'query' and allow_query:
+            lines.append(renderer.query(statement, query_index))
+            operators.append(prefix + ':query')
+            query_index += 1
         else:
             raise UnsupportedNativeLean('unsupported_datalog_statement:' + str(kind))
     require(lines, 'datalog_statement_required')
@@ -2882,6 +2910,54 @@ def datalog_document(payload):
         'assumptions': ['Range restriction, stratification and the declared world policy are enforced by the rules frontend and re-checked at lowering time.',
             'Facts lower to ground atoms and rules to universally closed implications; no fixpoint is computed here.',
             'Directives other than world, stratum and profile are refused; queries, delegations and constraints are refused.']}
+
+
+_HORN_CHC_PROFILE = 'horn_chc'
+
+
+def horn_chc_document(payload):
+    """Lower Horn/CHC clauses and query goals to recorded declarations.
+
+    Facts and rules lower like the datalog path, sharing its renderer;
+    query goals lower to existentially closed goal declarations that
+    record the question shape without asserting derivability. Theory
+    constraints, delegations and non-derive effects are refused.
+    Parse/print/parse must be stable and re-render identically. No
+    solver is invoked here.
+    """
+    from ...parsers import rules as textbox
+    from ...syntax_core.contracts import ParseLimits
+    require(type(payload) is dict, 'chc_payload_required')
+    formula = payload.get('formula')
+    require(type(formula) is str and formula.strip() and len(formula.encode()) <= 16384,
+            'bounded_chc_formula_required')
+    require(payload.get('profile_id', _HORN_CHC_PROFILE) == _HORN_CHC_PROFILE,
+            'chc_named_profile_required')
+    limits = ParseLimits(max_input_bytes=16384, max_tokens=2048, max_depth=64,
+        max_diagnostics=8, max_ambiguities=8, max_time_ms=1000, max_memory_bytes=8388608)
+    first = textbox.parse_rules(formula, profile=textbox.RuleProfile.CHC, limits=limits)
+    require(first.ok and first.document is not None and not first.errors and not first.warnings,
+            'strict_chc_parse_failed')
+    require(len(first.document.unsupported) == 0, 'chc_unsupported_construct_refused')
+    printed = textbox.print_rules(first.document)
+    second = textbox.parse_rules(printed, profile=textbox.RuleProfile.CHC, limits=limits)
+    require(second.ok and second.document is not None and not second.errors and not second.warnings,
+            'chc_reparse_failed')
+    require(textbox.print_rules(second.document) == printed, 'chc_print_not_stable')
+    first_keys = [item.structural_key() for item in first.document.statements if item.kind is not textbox.RuleStatementKind.DIRECTIVE]
+    second_keys = [item.structural_key() for item in second.document.statements if item.kind is not textbox.RuleStatementKind.DIRECTIVE]
+    require(first_keys and first_keys == second_keys, 'chc_reparse_statements_differ')
+    lines, operators = _datalog_render(first.document, prefix='chc', allow_query=True)
+    replay_lines, _ = _datalog_render(second.document, prefix='chc', allow_query=True)
+    require(replay_lines == lines, 'chc_reparse_changed_tree')
+    world = first.document.world_policy
+    world_name = world.value if world is not None and hasattr(world, 'value') else 'undeclared'
+    return '\n'.join(lines), {'validator': 'chc_parse_print_parse_goal_identity_replay',
+        'operators': operators,
+        'world_policy': world_name,
+        'assumptions': ['Range restriction, stratification and the declared world policy are enforced by the rules frontend and re-checked at lowering time.',
+            'Facts and rules lower to ground atoms and universally closed implications; query goals lower to existentially closed goal declarations without asserting derivability.',
+            'Theory constraints, delegations and non-derive effects are refused; no solver is invoked here.']}
 
 
 _EC_CLASSICAL_PROFILE = 'ec_classical'
