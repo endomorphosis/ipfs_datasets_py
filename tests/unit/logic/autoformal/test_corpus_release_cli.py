@@ -1218,6 +1218,9 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             corpus_rows[0]["source_checksum"] = wrong
         elif packaged_corpus_variant == "published-schema-prefixed-source-checksum":
             corpus_rows[0]["source_checksum"] = "sha256:" + corpus_rows[0]["source_checksum"]
+        elif packaged_corpus_variant in ("published-schema-verification-failed",
+                                         "published-schema-verification-conflict"):
+            corpus_rows[0]["verification_result"] = packaged_corpus_variant.rsplit("-", 1)[1]
         elif packaged_corpus_variant == "published-schema-wrong-title":
             corpus_rows[0]["title"] = "998"
         elif packaged_corpus_variant == "published-schema-wrong-qualifier":
@@ -6914,6 +6917,8 @@ def test_physical_v4_requires_selected_viewer_release_point(physical_closure_mat
 @pytest.mark.parametrize("variant", [
     "published-schema-complete",
     "published-schema-prefixed-source-checksum",
+    "published-schema-verification-failed",
+    "published-schema-verification-conflict",
     "published-schema-wrong-source-checksum",
     "published-schema-view-checksum",
     "published-schema-foreign",
@@ -6931,6 +6936,10 @@ def test_physical_v4_checks_the_declared_selected_viewer_schema(tmp_path, varian
     raw, pin = request["physical_request_raw"], request["physical_request_sha256"]
     if variant in ("published-schema-wrong-source-checksum", "published-schema-view-checksum"):
         with pytest.raises(release.ReleaseCoordinatorError, match="published row source checksum differs"):
+            release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
+        return
+    if variant.startswith("published-schema-verification-"):
+        with pytest.raises(release.ReleaseCoordinatorError, match="published row source verification is not verified"):
             release.validate_uscode_release_closure_v4(raw, expected_request_sha256=pin)
         return
     if variant not in ("published-schema-complete", "published-schema-prefixed-source-checksum"):

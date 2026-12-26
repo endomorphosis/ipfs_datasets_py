@@ -441,7 +441,7 @@ def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=No
     """Check the selected row's published CorpusRecord and citation fields."""
     from dataclasses import replace
     from ...processors.legal_data import uscode_identity as identity_owner
-    from ...processors.legal_data.uscode_release_schema import CorpusRecord, SCHEMA_VERSION
+    from ...processors.legal_data.uscode_release_schema import CorpusRecord, SCHEMA_VERSION, VerificationResult
 
     error += ": invalid published row"
     _need(body.get("schema_version") == SCHEMA_VERSION, error + " schema version")
@@ -467,6 +467,8 @@ def _require_published_hf_corpus_row(body, *, error, expected_source_checksum=No
     if expected_source_checksum is not None:
         _need(record.source_checksum == expected_source_checksum,
               error + ": published row source checksum differs from the reviewed raw source")
+    _need(record.verification_result is VerificationResult.VERIFIED,
+          error + ": published row source verification is not verified")
 
 
 def _require_hf_reviewed_corpus_v4(package_row, reviewed_sources, *, reviewed_version, provenance_kind,
