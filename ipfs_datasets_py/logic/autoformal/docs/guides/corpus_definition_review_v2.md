@@ -13,6 +13,14 @@ source applicability, corpus admission and Lean qualification.
 
 ## Exact source contexts
 
+Capture the original selector, dependency requests and candidate packet
+before consulting the source. The V2 builder uses a detached copy of
+the requests. Validation compares the same captured values against the
+replayed source and checks the caller's inputs again before returning.
+A replacement during assembly or validation raises a context error.
+After a genuine change, build fresh evidence with current producer pins.
+The six context obligations remain open until separately resolved.
+
 ```python
 from ipfs_datasets_py.logic.autoformal import legal_statutory_context_v2 as contexts
 
