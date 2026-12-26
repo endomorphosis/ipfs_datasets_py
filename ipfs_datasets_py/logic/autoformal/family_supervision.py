@@ -124,34 +124,12 @@ def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
     stitch fixture. Nothing here is a Lake admit.
     """
 
-    from ipfs_datasets_py.logic.autoformal import AutoformalSession, compile_span
-    from ipfs_datasets_py.logic.autoformal.span_agreement import compilation_gap_reason
+    from .span_agreement import project_span_rules
     from ipfs_datasets_py.logic.bridge.cec_dcec import _dcec_records
     from ipfs_datasets_py.logic.bridge.fol_tdfol import _tdfol_formula_records
 
-    session = AutoformalSession()
-    outcome = compile_span(session, text, span_id or "span")
-    # A source ID can itself contain "-partial". Only the compiler knows
-    # which component was retried with partial projection enabled.
-    partial_ids = {
-        attempt["span_id"]
-        for component in outcome.get("components", ())
-        for attempt in component.get("attempts", ())
-        if attempt.get("allow_partial") is True
-    }
-    rules = [
-        dict(row.rule)
-        for row in session.rows
-        if row.status in {"compiled", "roundtrip_ok"}
-        and isinstance(row.rule, dict) and row.document_id not in partial_ids
-    ]
-    complete = (
-        outcome.get("compilation_complete") is True and not compilation_gap_reason(outcome)
-        and not partial_ids and bool(rules) and len(rules) == len(session.rows)
-        and rules == outcome.get("rules")
-    )
-    # compile_span's legacy roundtrip flag can describe just one clause.
-    checked = complete and all(row.status == "roundtrip_ok" for row in session.rows)
+    outcome = project_span_rules(text, span_id)
+    rules = outcome["rules"]
     rule = dict(rules[0]) if rules else {"action": "", "actor": "", "modality": "", "object": ""}
     selected = select_families(text, rule)
     actor, action, slots = _filled(rule, span_id)
@@ -207,15 +185,11 @@ def project_span_families(text: str, span_id: str = "span") -> dict[str, Any]:
     return {
         "admitted": False,
         "available_families": list(FAMILY_NAMES),
-        "compiler_status": str(outcome.get("compiler_status") or ""),
-        "compilation_complete": complete,
-        "roundtrip_complete": checked,
-        "decompiled": str(outcome.get("decompiled") or ""),
+        **outcome,
         "errors": errors,
         "families": families,
         "formalized": False,
         "missing_families": missing,
-        "rules": rules,
         "selected_families": selected,
         "span_id": span_id,
         "stitch": {
@@ -377,29 +351,18 @@ def replication_gap(source: Mapping[str, Any], replica: Mapping[str, Any] | None
     rule fields, including qualifiers and temporal records, must also match.
     This measures compiler output, without establishing legal equivalence.
     """
-    from .supervisor_queue import canonical_bytes
+    from .span_agreement import ordered_rule_gap
 
     if replica is None:
         return "missing_replica"
+    gap = ordered_rule_gap(source, replica)
+    if gap:
+        return gap
     for side, projection in (("source", source), ("replica", replica)):
-        rules = projection.get("rules")
-        if (projection.get("compilation_complete") is not True
-                or projection.get("roundtrip_complete") is not True
-                or not isinstance(rules, list) or not rules):
-            return side + "_incomplete"
-        if (projection.get("errors") or projection.get("missing_families")
-                or projection["stitch"]["open_slots"]
-                or any(open_slots(rule.get("actor"), rule.get("action")) for rule in rules)):
+        if projection["errors"] or projection["missing_families"] or projection["stitch"]["open_slots"]:
             return side + "_fragment"
     if source["selected_families"] != replica["selected_families"]:
         return "different_families"
-    # Use the existing strict wire format to distinguish booleans from numbers
-    # and retain the order and multiplicity of all rules.
-    try:
-        if canonical_bytes(source["rules"]) != canonical_bytes(replica["rules"]):
-            return "different_rules"
-    except (TypeError, ValueError, RecursionError):
-        return "invalid_rules"
     return ""
 
 

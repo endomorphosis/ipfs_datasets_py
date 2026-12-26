@@ -254,6 +254,14 @@ def _saved_rules_match(sample: Any, outcome: dict[str, Any]) -> bool:
         return False
 
 
+def _capture_output_matches(text: str, sample_id: str, capture: Mapping[str, Any]) -> bool:
+    """Check decoded text when present. Older ontology-only hints have no decode."""
+    from .span_agreement import reconstruction_gap
+
+    return ("autoencoder_output" not in capture
+            or not reconstruction_gap(text, capture["autoencoder_output"], sample_id))
+
+
 def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[str, Any]:
     """Score every span. One abstain does not hide the rest of the document."""
 
@@ -350,6 +358,9 @@ def agreement_census(samples: Sequence[Any], inference: dict[str, Any]) -> dict[
             agrees = False
             reason = "compiled_rule_mismatch"
         if _capture_matches(bound, text, require_text=False):
+            if agrees and not _capture_output_matches(text, sample_id, bound or {}):
+                agrees = False
+                reason = "strict_roundtrip_failed"
             capture = _capture_for_first_clause(text, bound or {})
         else:
             capture = {}
@@ -590,6 +601,8 @@ def agrees_with_compiler(samples: Sequence[Any], inference: dict[str, Any]) -> d
         capture = captures.get(sample_id, {})
         if capture is None or not _capture_matches(capture, text, require_text=False):
             return {"agrees": False, "reason": "capture_source_mismatch", "admitted": False}
+        if not _capture_output_matches(text, sample_id, capture):
+            return {"agrees": False, "reason": "strict_roundtrip_failed", "admitted": False}
         for triple in capture.get("triples") or []:
             obj = str(triple.get("object") or "").strip().lower()
             if obj and obj in text.lower() and obj not in decompiled:

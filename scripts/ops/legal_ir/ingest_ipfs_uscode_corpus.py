@@ -400,8 +400,11 @@ def _compile_claimed(item: dict) -> dict:
         repair = {
             "admitted": False,
             "autoencoder": {
-                "decoded_text": str(captured.get("decoded_text") or "")[:240],
+                "decoded_text": autoencoder_text[:240],
+                "decoded_text_measured": autoencoder_text,
+                "decoded_truncated": len(autoencoder_text) > 240,
                 "formulas": formula_evidence(captured),
+                "formulas_omitted": captured.get("formulas_omitted", 0),
             },
             "citations": [str(cite) for cite in captured.get("citations") or [] if str(cite)][:8],
             "formalized": False,

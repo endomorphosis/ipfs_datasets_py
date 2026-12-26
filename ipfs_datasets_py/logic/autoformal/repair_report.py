@@ -264,19 +264,19 @@ def codec_capture(text: str, *, include_full_evidence: bool = False) -> dict[str
 
     citations = bluebook_symbols(source)
     result = {
-        "cosine_loss": float(losses.get("source_decompiled_text_embedding_cosine_loss") or 0.0),
-        "cosine_similarity": float(losses.get("source_decompiled_text_embedding_cosine_similarity") or 0.0),
+        "cosine_loss": losses.get("source_decompiled_text_embedding_cosine_loss"),
+        "cosine_similarity": losses.get("source_decompiled_text_embedding_cosine_similarity"),
         "cross_entropy_loss": losses.get("cross_entropy_loss"),
-        "ir_compression_loss": float(losses.get("ir_compression_loss") or 0.0),
-        "ir_compression_ratio": float(losses.get("ir_compression_ratio") or 0.0),
-        "reconstruction_loss": float(losses.get("text_reconstruction_loss") or 0.0),
+        "ir_compression_loss": losses.get("ir_compression_loss"),
+        "ir_compression_ratio": losses.get("ir_compression_ratio"),
+        "reconstruction_loss": losses.get("text_reconstruction_loss"),
         "view_cross_entropy_loss": losses.get("guidance_legal_ir_view_cross_entropy_loss"),
         "citations": citations,
         "decoded_text": " ".join(str(getattr(encoded, "decoded_text", "") or "").split()),
         "formulas": formulas,
         "formulas_omitted": omitted,
         "structural": " ".join(str((encoded.metadata or {}).get("modal_decompiler_structural_text") or "").split())[:180],
-        "token_loss": float(losses.get("source_decompiled_text_token_loss") or 0.0),
+        "token_loss": losses.get("source_decompiled_text_token_loss"),
     }
     if include_full_evidence:
         metadata = dict(getattr(encoded, "metadata", {}) or {})

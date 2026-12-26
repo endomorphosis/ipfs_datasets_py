@@ -479,6 +479,7 @@ def replay_packet(packet: Mapping[str, Any], *, census: Callable[..., Mapping[st
         validate_baseline(packet)
     elif "revision" in packet:
         raise RepairQueueError("revision contract cannot reinterpret a legacy task")
+    custom_census = census is not None
     if census is None:
         from .autoencoder_router import agreement_census
         census = agreement_census
@@ -502,9 +503,15 @@ def replay_packet(packet: Mapping[str, Any], *, census: Callable[..., Mapping[st
         except RepairQueueError:
             reason = "census_source_mismatch"
         else:
-            if observed.get("agrees") is True and not observed.get("skipped"):
-                continue
             reason = observed.get("reason") or "census_disagreement"
+            if observed.get("agrees") is True and not observed.get("skipped"):
+                if not custom_census:
+                    continue  # agreement_census checked the saved decoder output.
+                from .autoencoder_router import _capture_output_matches
+
+                if _capture_output_matches(source["text"], source["source_span_id"], source["capture"]):
+                    continue
+                reason = "strict_roundtrip_failed"
         failures.append({"id": source["source_span_id"], "reason": reason})
 
     counts_match = all(type(actual.get(key)) is int and actual[key] == len(rows)

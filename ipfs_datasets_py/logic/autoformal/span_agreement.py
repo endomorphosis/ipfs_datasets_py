@@ -72,7 +72,7 @@ def incomplete_census_compilation(row: Mapping[str, Any]) -> bool:
     return bool(compiler and "status" in compiler and compiler["status"] not in ("compiled", "roundtrip_ok"))
 
 
-def checked_census_row(row: Mapping[str, Any]) -> dict[str, Any]:
+def _checked_flags(row: Mapping[str, Any]) -> dict[str, Any]:
     """Copy a census row, keeping malformed decisions visible for repair."""
     item = dict(row)
     if type(item.get("skipped", False)) is not bool:
@@ -83,6 +83,118 @@ def checked_census_row(row: Mapping[str, Any]) -> dict[str, Any]:
         item.update(agrees=False, reason="invalid_census_flag")
     elif item.get("agrees") is True and incomplete_census_compilation(item):
         item.update(agrees=False, reason="incomplete_compilation")
+    return item
+
+
+def project_span_rules(text: str, span_id: str) -> dict[str, Any]:
+    """Keep useful fragments for display and check every rule in a fresh session."""
+    from . import AutoformalSession, compile_span
+    from .supervisor_queue import canonical_bytes
+
+    session = AutoformalSession()
+    outcome = compile_span(session, text, span_id or "span")
+    # A source ID can itself contain "-partial". Only the compiler knows
+    # which component was retried with partial projection enabled.
+    partial_ids = {
+        attempt["span_id"]
+        for component in outcome.get("components", ())
+        for attempt in component.get("attempts", ())
+        if attempt.get("allow_partial") is True
+    }
+    rules = [
+        dict(row.rule)
+        for row in session.rows
+        if row.status in {"compiled", "roundtrip_ok"}
+        and isinstance(row.rule, dict) and row.document_id not in partial_ids
+    ]
+    complete = (
+        outcome.get("compilation_complete") is True and not compilation_gap_reason(outcome)
+        and not partial_ids and bool(rules) and len(rules) == len(session.rows)
+        and canonical_bytes(rules) == canonical_bytes(outcome.get("rules"))
+    )
+    # compile_span's legacy roundtrip flag can describe just one clause.
+    checked = complete and all(row.status == "roundtrip_ok" for row in session.rows)
+    return {
+        "compiler_status": str(outcome.get("compiler_status") or ""),
+        "decompiled": str(outcome.get("decompiled") or ""),
+        "compilation_complete": complete,
+        "roundtrip_complete": checked,
+        "rules": rules,
+    }
+
+
+def ordered_rule_gap(source: Mapping[str, Any], replica: Mapping[str, Any]) -> str:
+    """Compare complete ordered rule payloads, including repeats and timing."""
+    from .supervisor_queue import canonical_bytes
+
+    for side, projection in (("source", source), ("replica", replica)):
+        rules = projection.get("rules")
+        if (projection.get("compilation_complete") is not True
+                or projection.get("roundtrip_complete") is not True
+                or not isinstance(rules, list) or not rules):
+            return side + "_incomplete"
+        if any(not isinstance(rule, Mapping)
+               or any(not isinstance(rule.get(key), str) or not rule[key].strip()
+                      for key in ("actor", "action")) for rule in rules):
+            return side + "_fragment"
+    try:
+        if canonical_bytes(source["rules"]) != canonical_bytes(replica["rules"]):
+            return "different_rules"
+    except (TypeError, ValueError, RecursionError):
+        return "invalid_rules"
+    return ""
+
+
+def reconstruction_gap(text: str, decoded: str, span_id: str) -> str:
+    """Recompute rule identity without using saved equality flags or family labels."""
+    if not isinstance(text, str) or not text.strip():
+        return "missing_source"
+    if not isinstance(decoded, str) or not decoded.strip():
+        return "missing_replica"
+    source = project_span_rules(text, span_id)
+    replica = source if text == decoded else project_span_rules(decoded, span_id + ":replica")
+    return ordered_rule_gap(source, replica)
+
+
+def _decode_gap(row: Mapping[str, Any], decoded: str) -> str:
+    """Keep direct compilation and decoder fidelity as separate observations."""
+    text = row.get("text", row.get("source_text"))
+    mode = row.get("compiler_input_mode")
+    if text is None and mode is None:
+        # Older score-only records have no source against which to replay.
+        return ""
+    if mode == "decoded" and (row.get("compiler_input") != decoded
+                              or row.get("autoencoder_text", decoded) != decoded):
+        return "different_decoder_input"
+    if not decoded:
+        return "missing_replica"
+    result = row.get("compiler_result")
+    if text == decoded and not (isinstance(result, Mapping) and "components" in result):
+        # Legacy callbacks can return only status and text. Their original
+        # lexical check can compare identical bytes without claiming IR evidence.
+        return ""
+    return reconstruction_gap(text, decoded, str(row.get("source_span_id") or row.get("id") or "span"))
+
+
+def _check_compiler_input(item: dict[str, Any], gap: str) -> None:
+    """A cached rendering of a changed decode cannot seal the source."""
+    mode = item.get("compiler_input_mode")
+    if mode is None or item.get("agrees") is not True:
+        return
+    if mode in ("source", "source_fallback"):
+        if item.get("compiler_input") == item.get("text", item.get("source_text")):
+            return
+    elif mode == "decoded" and not gap:
+        return
+    item.update(agrees=False, reason="strict_roundtrip_failed")
+
+
+def checked_census_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate positive compiler decisions before cache writes and handoff."""
+    item = _checked_flags(row)
+    if item.get("agrees") is True and "compiler_input_mode" in item:
+        captured = (item.get("repair") or {}).get("autoencoder") or {}
+        _check_compiler_input(item, _decode_gap(item, measured_decode(captured)))
     return item
 
 
@@ -284,6 +396,12 @@ def result_alignment(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def encoding_consensus(row: Mapping[str, Any]) -> str:
+    """Keep the historical lexical score separate from rule reconstruction."""
+    captured = (row.get("repair") or {}).get("autoencoder") or {}
+    return _encoding_consensus(row, _decode_gap(row, measured_decode(captured)))
+
+
+def _encoding_consensus(row: Mapping[str, Any], gap: str) -> str:
     """Agree only when the round-trip text, the formula, and the two losses match.
 
     ``agree`` requires a compiler decompilation, a formula token in that text,
@@ -309,6 +427,7 @@ def encoding_consensus(row: Mapping[str, Any]) -> str:
     cross_entropy = alignment["cross_entropy_loss"]
     matched = (
         compiler_ok
+        and not gap
         and not _omitted_formulas(row, repair.get("autoencoder") or {})
         and alignment["formula_matches"]
         and float(alignment["cosine_similarity"]) >= MIN_COSINE_SIMILARITY
@@ -354,10 +473,12 @@ def decide_span(row: Mapping[str, Any], *, lake_ok: bool | None = None) -> dict[
     0.72 on the complete decode. Shorter outputs keep the existing limits.
     """
 
-    item = checked_census_row(row)
+    item = _checked_flags(row)
     repair = dict(item.get("repair") or {})
     captured = dict(repair.get("autoencoder") or {})
     decoded = measured_decode(captured)
+    gap = _decode_gap(item, decoded)
+    _check_compiler_input(item, gap)
     cosine_loss = _loss(item.get("cosine_loss"))
     if cosine_loss is None:
         cosine_loss = _loss(captured.get("cosine_loss"))
@@ -395,11 +516,12 @@ def decide_span(row: Mapping[str, Any], *, lake_ok: bool | None = None) -> dict[
     decoded_ok = bool(decoded.strip())
     if decoded_ok and len(decoded) > len(captured.get("decoded_text", "")):
         decoded_ok = float(result_alignment(item)["cosine_similarity"]) >= MIN_COSINE_SIMILARITY
-    agree = compiler_ok and decoded_ok and lake_accepts and not losses_high
+    agree = compiler_ok and decoded_ok and not gap and lake_accepts and not losses_high
     census = {
         "admitted": False,
         "agree": agree,
-        "consensus": encoding_consensus(item),
+        "consensus": _encoding_consensus(item, gap),
+        "replication_gap": gap,
         "cosine_loss": cosine_loss,
         "cosine_similarity": similarity,
         "cross_entropy_loss": cross_entropy,
@@ -555,7 +677,9 @@ def annotate_compiled_batch(
     """Check rejected rows first and compiled rows separately, preserving row order."""
     from .lake_probe import check_rendered_source, stored_formula_source
 
-    items = [checked_census_row(row) for row in rows]
+    # Choose the Lake sample by the original compiler outcome. decide_span
+    # checks the complete decode independently, once per row, after the probe.
+    items = [_checked_flags(row) for row in rows]
     outcomes: list[bool | None] = [None] * len(items)
     for compiled, limit in ((False, lake_limit), (True, lake_successes)):
         remaining = max(0, int(limit))

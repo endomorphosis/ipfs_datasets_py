@@ -322,6 +322,9 @@ def generate_span_evidence(
             {
                 "agrees": agrees,
                 "compiled": agrees,
+                "compiler_input_mode": compiler_input_mode,
+                "compiler_input": compiler_input,
+                "compiler_result": compiled,
                 "cosine_loss": captured.get("cosine_loss"),
                 "cosine_similarity": captured.get("cosine_similarity"),
                 "cross_entropy_loss": captured.get("cross_entropy_loss"),
