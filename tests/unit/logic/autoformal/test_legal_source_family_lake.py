@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 8319 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 8429 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4809,7 +4809,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 8319
+    assert len(verified) == len(set(verified)) >= 8429
     _exercise_until_emitter(executable, run)
 
 
@@ -7401,3 +7401,95 @@ def test_lean_logic_library_rejects_replacing_coverage_with_brevity():
         altered = {**observed, page: observed[page].replace(before, after)}
         with pytest.raises(AssertionError):
             _check_library_readback(request, altered, original=original)
+
+
+def test_lean_logic_library_checks_occurrence_inventory():
+    """Keep every previous query and all four record/site modules in import order."""
+    import hashlib
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 33, 0)
+    audit = [n for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for n in page]
+    assert len(audit) == len(set(audit))
+    imports = data["IPFSLogic.lean"].splitlines()
+    modules = ["IPFSLogic.USCode.PassageOccurrence" + suffix
+               for suffix in ("", "Views", "Trace", "Partition")]
+    queries, proofs, positions = [], [], []
+    for module in modules:
+        assert imports.count("import " + module) == 1
+        positions.append(imports.index("import " + module))
+        body = data[module.replace(".", "/") + ".lean"]
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == [module]
+        declarations = re.findall(r"^(def|structure|inductive|theorem) (\w+)", body, re.M)
+        names = [n for kind, n in declarations if kind == "theorem"]
+        proofs.extend(module + "." + n for n in names)
+        names += [n for kind, n in declarations if kind != "theorem"]
+        queries.extend(module + "." + n for n in names)
+    assert positions == sorted(positions)
+    assert set(queries) <= set(audit)
+    for name, required in zip(modules, (
+        ("inverse", "reciprocal", "isolated_site", "two_sites", "two_records"),
+        ("roundtrip", "same_ordinal", "belongs", "literal_width", "distinct_submission"),
+        ("every_body", "every_link", "witnessed", "decodes", "no_lost_term", "no_false_credit"),
+        ("cover", "across_sites", "across_records", "local_unique", "isolated", "dropped"),
+    ), strict=True):
+        assert all(name + "." + n in proofs for n in required)
+    if version == (0, 33, 0):
+        assert len(data) == 389 and len(proofs) == 70 and len(queries) == 110
+        assert audit[8319:] == queries
+        for path, size, digest in (
+            ("IPFSLogic.lean", 14144, "fbf18b3fed8c61be5680a7ccce2713bef86292a87efdfa2b7e65c9c0a9f2dd81"),
+            ("Tests/Axioms.lean", 467994, "5dc674f262fd7af0e41419e2f3a5312f2c737359423641e1d37be5fd34de01e7"),
+        ):
+            assert hashlib.sha256(data[path].encode()[:size]).hexdigest() == digest
+
+
+def test_lean_logic_library_checks_occurrence_reader_contract():
+    """Require independent rows, ordinals, inverse output and complete reads."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    source = (root / "Tests/PassageOccurrenceCases.lean").read_text(encoding="utf-8")
+    names = re.findall(r"^theorem (\w+)\b", source, re.M)
+    assert len(names) == len(set(names)) >= 15
+    assert {"accepts_block", "retains_site", "rejects_degree", "rejects_bad_order",
+            "retains_all_edges", "refuses_omission", "accepts_views", "rejects_alias",
+            "rejects_foreign", "rejects_gaps", "rejects_alternatives", "rejects_ordinal",
+            "rejects_extents", "gaps_after_layout"} <= set(names)
+    assert re.findall(r"^#print axioms (\S+)$", source, re.M) == [
+        "IPFSLogic.Tests.PassageOccurrence." + n for n in names
+    ]
+    client = (root / "Tools/InspectPassageOccurrences.lean").read_text(encoding="utf-8")
+    assert client.startswith("import IPFSLogic.USCode.PassageOccurrencePartition\n")
+    for guard in ("check c t", "let ps := pairs c", "ps.length == n", "!seenR[i]!",
+                  "!seenS[s]!", "accept c i j vs es.reverse refs", "reverseLinks opposite = refs",
+                  "((← get) == b.size)", "nl == links", 'IO.println "40 refusals"'):
+        assert guard in client
+    assert client.index("match parse bytes 0 with") < client.index("IO.FS.withFile dest .writeNew")
+
+
+def test_lean_logic_library_rejects_occurrence_query_loss():
+    """Dropping a gap check or substituting record uniqueness for site uniqueness must fail."""
+    data = gate.lean_logic_sources()
+    original = data["Tests/Axioms.lean"]
+    jobs = list(_library_audit_jobs("lake", data))
+    for suffix, wrong in (
+        (".two_sites", ".two_records"), ("Views.belongs", "Views.entries"),
+        ("Trace.no_false_credit", "Trace.decodes"), ("Partition.isolated", "Partition.cover"),
+    ):
+        stem = "IPFSLogic.USCode.PassageOccurrence"
+        query = stem + suffix
+        request, = [r for r, names, first in jobs if first and query in names]
+        observed = {name: v if isinstance(v, bytes) else v.encode()
+                    for name, v in request.input_files.items() if name in request.output_paths}
+        _check_library_readback(request, observed, original=original)
+        key = "ProofAudit.lean"
+        line = ("#print axioms " + query + "\n").encode()
+        assert observed[key].count(line) == 1
+        for replacement in (b"", line + line, ("#print axioms " + stem + wrong + "\n").encode()):
+            changed = {**observed, key: observed[key].replace(line, replacement)}
+            with pytest.raises(AssertionError):
+                _check_library_readback(request, changed, original=original)

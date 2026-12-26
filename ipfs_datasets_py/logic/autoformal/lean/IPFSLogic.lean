@@ -380,3 +380,7 @@ import IPFSLogic.Constitution.ElectionLimit
 import IPFSLogic.Constitution.IntervalCredit
 import IPFSLogic.Constitution.Compensation
 import IPFSLogic.Constitution.CompleteCredit
+import IPFSLogic.USCode.PassageOccurrence
+import IPFSLogic.USCode.PassageOccurrenceViews
+import IPFSLogic.USCode.PassageOccurrenceTrace
+import IPFSLogic.USCode.PassageOccurrencePartition

@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Check passage matches in both directions](docs/guides/uscode_source_coordinates.md#check-passage-matches-in-both-directions). IPFSLogic 0.33 keeps competing record and site matches, unresolved bodies and unmatched sites visible. A reversible address does not establish legal meaning.
+
 [Score complete Constitutional proposals before comparing length](docs/guides/uscode_source_coordinates.md#score-complete-constitutional-proposals-before-comparing-length). IPFSLogic 0.32 fixes the supplied case list, checks all proposed rules and charges for proof steps and bytes. Election and compensation examples still require review.
 
 [Compare definitions without choosing a reading](docs/guides/uscode_source_coordinates.md#compare-definitions-without-choosing-a-reading). IPFSLogic 0.31 checks implication and countermodels across six Lean fragments. Recheck source coverage and both translations before scoring compact replies.

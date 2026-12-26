@@ -1,5 +1,73 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Check passage matches in both directions
+
+IPFSLogic 0.33 retains each record and each parsed section site in the
+supplied correspondence. A single site can have multiple source records.
+A single record can have multiple candidate sites. Count a pair as unique
+only when both sides are singletons. Keep a site with no match in the
+inverse table. An empty list of matches does not establish that a law is
+missing or repealed.
+
+The structural replay uses [the GraphRAG revision](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9)
+and the House [119-102 USLM package](https://uscode.house.gov/download/releasepoints/us/pl/119/102/xml_uscAll@119-102.zip)
+with SHA-256 `55c8d19543c4a972a33e33532b592ac3984c83fdcb04de9f5a64ef1f8483d300`.
+The [previous proof archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/41b60dc2cbb470e8384265c8d341e106dcaa863e/experiments/20261226-ipfs-uscode-logic-library-v32)
+has index SHA-256 `ca446e3b182d47ff546b353b2a62dbe709f647e3f2b68e068b87adf2a6a67140`.
+Existing language proofs, constitutional controls and queries remain in order.
+The separate 37,323-case modality comparison remains pinned to
+`b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`.
+Its result does not increase passage coverage.
+
+| Observation | Count |
+| --- | ---: |
+| Physical records | 62,931 |
+| Parsed sites | 65,709 |
+| Sites with no matching record | 2,778 |
+| Unique record and site pairs | 62,794 |
+| Records in 45 ambiguous groups | 137 |
+| Candidate pairs in those groups | 527 |
+| All candidate pairs | 63,321 |
+| Nonempty passage bodies | 541,565 |
+| Links from bodies to parsed sites | 543,189 |
+
+The number of links counts all alternatives. The 597 bodies in ambiguous
+groups produce 2,221 links. Of all links, 178,892 have a contiguous
+byte match, 363,460 depend on nonspace support and 837 on Unicode support.
+Offsets are half-open UTF-8 byte intervals in the record and the parsed
+section text. They do not locate raw XML bytes. The publisher binds the
+XML member, parses the text, checks normalization and verifies the content
+digests. Lean checks the submitted address relation and the ordered
+intervals. It requires equal widths for literal matches.
+
+Use the [pinned occurrence replay](https://github.com/endomorphosis/lift_coding/blob/34987aabc7592a0861d9121c1d3b837a781e8373/docs/autoformalization-occurrences.md)
+to reconstruct the three ledgers and the portable view vector. Keep their
+decoded digests with the projection. The six OC1 batches have input manifest
+SHA-256 `088f61a56dadb35ae3a7355ee4fab7297aa8b0fbf3a778551ac74c060c838141`.
+Run `Tools/InspectPassageOccurrences.lean` with the batch path and a new
+output path under the native owner. Compare each OR1 output byte for byte
+against the expected inverse before combining the results. Check every
+record and site ID exactly once across batches, even when there is no
+incident pair. The external check of the complete partition matters.
+An isolated file can be internally consistent while omitting a group.
+
+- `PassageOccurrence` checks both adjacency tables, including empty lists,
+  and proves their equivalence and recovery within each group.
+- `PassageOccurrenceViews` binds numbered views to both endpoints. The
+  inverse retains order, alternatives, support mode and unresolved bodies.
+- `PassageOccurrenceTrace` connects a view to a literal source row **if**
+  `PassageCoverage.agrees` holds. The projected input lacks the original
+  term and source bytes. This run does not prove that premise for the corpus.
+- `PassageOccurrencePartition` proves pair coverage and states the
+  disjointness conditions needed to infer global uniqueness.
+
+The source view ledger has 187,099 bodies with reversible proposals,
+including 23,372 with several alternatives. Another 354,394 remain
+unresolved and 72 exceed the bounded reader. All are retained. A total of
+50,406 TRAIN, 6,240 validation, 3,092 holdout and 3,193 canary records
+participated in structural accounting only. There was no model execution,
+training decision, held-out score, legal review or authority grant.
+
 ## Score complete Constitutional proposals before comparing length
 
 IPFSLogic 0.32 adds six Constitution modules. The cumulative inventory

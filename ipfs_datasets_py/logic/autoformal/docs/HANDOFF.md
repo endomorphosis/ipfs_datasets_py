@@ -1,5 +1,15 @@
 # Current handoff
 
+## IPFSLogic 0.33 preserves ambiguous passage links
+
+[Check matches in both directions](guides/uscode_source_coordinates.md#check-passage-matches-in-both-directions)
+before using a site address. Keep 137 records in 45 ambiguous groups and
+2,778 unmatched sites visible. All six numerical batches round-tripped
+543,189 links. The Lean source-trace result requires a separate canonical
+passage witness. XML parsing, global coverage and legal interpretation have
+distinct evidence requirements. No training or evaluation is authorized
+by this replay.
+
 ## Replay the numbered clause drafts
 
 Use the [conditional pilots](https://github.com/endomorphosis/lift_coding/tree/60525fe8411d3f3b7f893d8e6aa5246dbfdaeb46/docs/reconciliation/uscode-constitution-drafts/conditional-pilots-v1)
