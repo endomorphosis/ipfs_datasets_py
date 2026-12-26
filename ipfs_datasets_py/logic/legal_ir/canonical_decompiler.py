@@ -290,7 +290,17 @@ def _decompile_rule(rule: CanonicalRule, *, named_calendar_dates: bool) -> str:
         )
     if not sentence.strip():
         raise CanonicalContractError("rule cannot produce a nonblank sentence")
-    return sentence[0].upper() + sentence[1:] + "."
+    rendered = sentence[0].upper() + sentence[1:] + "."
+    # Inspect the assembled rule so a sentence boundary spanning facets cannot
+    # introduce another rule. Reuse legal abbreviation and decimal handling.
+    from ipfs_datasets_py.logic.deontic.utils.deontic_parser import _split_legal_sentences
+
+    if len(_split_legal_sentences(rendered)) > 1:
+        raise _UnsupportedQualifierSurface(
+            "rule", "multiple_sentences",
+            message="one canonical rule cannot render as multiple legal sentences",
+        )
+    return rendered
 
 
 def _failure(
