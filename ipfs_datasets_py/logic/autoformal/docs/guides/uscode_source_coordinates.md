@@ -1,5 +1,125 @@
 # Exact supplied-text coordinates for U.S. Code spans
 
+## Compare definitions without choosing a reading
+
+IPFSLogic 0.31 preserves all 7,873 earlier audit requests in order. The
+19 new modules append 220 declarations. Among the resulting 8,093 queries
+are 3,946 library theorems. The 1,795 fixture queries are separate. There
+are 375 modules. These numbers measure the software under test. Keep them
+separate from the 37,323-case modality comparison, whose report digest is
+`b629f7d990daf3575ea3c63342345b5730e97c3e5614ce122bb21bf6fe37cb34`,
+and from counts of laws.
+
+### Preserve competing readings
+
+For example, take two hypothetical readings of “oak includes wood” and
+“oak means wood”. The second entails the first under the local translation.
+For the other direction a model with one individual in oak and outside
+wood suffices. It satisfies the inclusion and falsifies equivalence.
+This establishes a difference in truth conditions. A decision about which
+definition actually applies still requires evidence about scope.
+
+`DefinitionAssertion` to `DefinitionComparison` give a constructive
+decision procedure for this fragment. The comparison either proves
+implication for every interpretation of the labels or supplies a finite
+separating assignment. `DefinitionMask` and `DefinitionCertificate`
+check its width, consistency and denotation. `DefinitionAlternatives`
+compares distinct source addresses in a fixed order. Equal prose from
+one span may still represent different propositions.
+
+The separate [comparison archive](https://huggingface.co/datasets/Publicus/autoformalization-artifacts/tree/2ad00e7595959285ed2b1f38c651ddaecb4be221/experiments/20261226-ipfs-uscode-definition-alternatives-v1)
+uses the original 84-module dependency closure from 0.28 and nine new
+modules. Its index SHA-256 is
+`bcf9cc5368c4951d4a0842dfc2172e82102f3a6330a36809103758cd73bd10b8`.
+The input is [ipfs_uscode](https://huggingface.co/datasets/justicedao/ipfs_uscode/tree/91ca1838853ac82d7a12dd4ab47d9686f47667f9)
+at `91ca1838853ac82d7a12dd4ab47d9686f47667f9`.
+The full comparison includes multiple partitions. Keep its outputs out of
+training. Reconstruct training examples separately from the selected rows.
+
+| Observed quantity | Count |
+| --- | ---: |
+| Physical records | 62,931 |
+| Ordered views including 73 spill views | 541,565 |
+| Candidate readings | 33,678 |
+| Physical records contributing at least one pair | 3,369 |
+| Unordered pairs compared in two directions | 13,474 |
+| Equivalent in this fragment | 39 |
+| Reverse implication only, with direction fixed by source order | 300 |
+| Neither direction | 13,135 |
+| Directed implications | 378 |
+| Directed countermodels | 26,570 |
+
+Run `Tools/InspectDefinitionAlternatives.lean` with short text, short
+addresses, spill text, spill addresses and a new output path. Each string
+in the inputs is UTF-8 followed by NUL. The address stream starts with the
+edition, then one source identifier and two decimal byte offsets per view.
+The caller checks source hashes, complete group membership, spill assignment
+and the half-open byte intervals in the upstream release. A dash in a
+pair result means implication. Otherwise read a bit per label occurrence
+in order, starting with the antecedent and checking repeated labels agree.
+
+### Transfer the statement through Lean
+
+`DefinitionFirstOrder` proves the first-order fragment condition, including
+counting with distinct witnesses. `DefinitionProjection` preserves the
+encoded statement and inverse bytes for the selected reading across
+first-order, deontic first-order, temporal first-order, temporal deontic
+first-order, cognitive event calculus and deontic cognitive event calculus.
+The spelling “shall” remains recoverable. Its presence alone installs no
+duty. `DefinitionTransport` and `DefinitionWitness` prove the comparison
+for every ordered pair of those six embeddings under matched interpretations.
+Events and mental attitudes cannot add extra assumptions to the definition.
+
+`DefinitionPeer` uses the existing frame-to-Datalog derivation and keeps
+the review and trust premises explicit. `DefinitionEviction` uses the
+transition history and event calculus to invalidate earlier answers after
+a revision. The result about an agent’s knowledge assumes the agent knows
+both the original observation and the edit. No step gives an automated
+agent authority to approve a reading.
+
+### Recompute a reward locally
+
+Build the library with the pinned Lean toolchain. Run from the library
+directory with a private, new output path and pinned inputs.
+
+```sh
+lake env lean --run Tools/InspectDefinitionFeedback.lean views.bin addresses.bin TRAIN policy-v1 0 references.bin teach
+lake env lean --run Tools/InspectDefinitionFeedback.lean views.bin addresses.bin TRAIN policy-v1 0 grades.bin check predictions.bin
+```
+
+Use one NUL-framed tape and a parallel address stream with groups sorted
+by source identifier and nonoverlapping views in byte order. These are
+the caller’s complete selected views. The tool checks their layout. The
+caller independently authenticates the release, split, policy and revision.
+
+The first five prediction fields are `predictions/1`, edition, split, policy
+and revision. Include every group with at least one pair. Start a group
+with `G`, identifier, view count and pair count. Repeat the exact saved
+start, stop and text for each view. For each pair send `P`, both addresses
+(view start, reading ordinal), then a proof for each direction. Use `-`
+for implication, `F` followed by occurrence bits, or `S` followed by bits
+for the last occurrence of each distinct label in order. The checker
+reconstructs the full assignment. An empty proof cannot win by being short.
+
+For a separate rendering send `D` followed by two rows. Each row contains
+the local start, term, prose, prose decoded from the term and term decoded
+from the prose. A shared rendering starts with `T`, then the common start,
+prose and its reconstruction, then each term and its reconstruction.
+The four channels of each reading must match the target. Replaying a
+different split, policy, revision or view cannot pay. Any failed row
+withholds the whole group’s reward, even if a local row check succeeds.
+
+In the reference output, each `R` gives a view start, ordinal, local start,
+term and prose. Each pair has four variants in order, with shared then full
+proofs and, within each, shared-when-possible then separate prose. Each
+variant gives both claims, two costs, and the numerator and denominator.
+For baseline costs p and c and actual costs P and C, the price is
+`2pc / (Pc + pC)`. The symbolic costs include tags, boundaries and bytes.
+Shortening a proof by deleting premises or a clause by dropping words
+cannot improve this price. A positive score certifies structural replay
+in the selected fragment. The corresponding legal interpretation, corpus
+coverage and generalization to new text remain separate questions.
+
 ## Check passage bytes and replay proposed rules
 
 IPFSLogic 0.30 checks two places where a round trip can hide an omission.

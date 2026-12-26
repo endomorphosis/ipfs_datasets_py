@@ -1,5 +1,7 @@
 # Legal autoformalization
 
+[Compare definitions without choosing a reading](docs/guides/uscode_source_coordinates.md#compare-definitions-without-choosing-a-reading). IPFSLogic 0.31 checks implication and countermodels across six Lean fragments. Recheck source coverage and both translations before scoring compact replies.
+
 [Check passage bytes and replay proposed rules](docs/guides/uscode_source_coordinates.md#check-passage-bytes-and-replay-proposed-rules). IPFSLogic 0.30 keeps unresolved addresses and competing readings visible. A separate Lean reader checks proposed rules in both directions without consulting the register.
 
 [Check constitutional reconstruction and assembly dates](docs/guides/uscode_source_coordinates.md#check-constitutional-reconstruction-and-assembly-dates). IPFSLogic 0.29 checks both legs of byte recovery, counts ambiguous rows and prices complete proofs and clauses. A separate conditional model keeps the annual assembly rule, commencement and evidence of an exception distinct.

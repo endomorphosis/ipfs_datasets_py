@@ -4375,7 +4375,7 @@ def test_lean_logic_library_covers_theorem_queries_and_packaging():
         assert not scope
     queries = [line.removeprefix("#print axioms ") for line in sources["Tests/Axioms.lean"].splitlines()
                if line.startswith("#print axioms ")]
-    assert len(queries) == len(set(queries)) >= 7873 and expected <= set(queries)
+    assert len(queries) == len(set(queries)) >= 8093 and expected <= set(queries)
     patterns = tomllib.loads((root / "pyproject.toml").read_text())["tool"]["setuptools"]["package-data"]
     dist = (root / "MANIFEST.in").read_text().splitlines()
     setup = (root / "setup.py").read_text().splitlines()
@@ -4809,7 +4809,7 @@ def test_lean_logic_library_native_checks(module, old, new):
     assert returned == required | {source} | set(_OBJECT_PARTS)
     assert files == gate.lean_logic_sources()
     assert verified == [line.split()[-1] for line in original.splitlines() if line.startswith("#print axioms ")]
-    assert len(verified) == len(set(verified)) >= 7873
+    assert len(verified) == len(set(verified)) >= 8093
     _exercise_until_emitter(executable, run)
 
 
@@ -7212,6 +7212,95 @@ def test_lean_logic_library_rejects_passage_or_provision_query_loss():
         line = b"#print axioms " + query.encode() + b"\n"
         assert observed[key].count(line) == 1
         for replacement in (b"\n", line + line, b"#print axioms IPFSLogic.ProvisionTape.readRule\n"):
+            with pytest.raises(AssertionError):
+                _check_library_readback(request, {**observed, key: observed[key].replace(line, replacement)},
+                                        original=original)
+
+
+def test_lean_logic_library_checks_constructive_comparison_inventory():
+    """Keep every older query and cover each declaration of the nineteen definition modules."""
+    import hashlib
+    import re
+    import tomllib
+
+    data = gate.lean_logic_sources()
+    version = tuple(map(int, tomllib.loads(data["lakefile.toml"])["version"].split(".")))
+    assert version >= (0, 31, 0)
+    stems = (
+        "Assertion Basis Extension Consequence Separator Comparison Mask Certificate Alternatives "
+        "FirstOrder Projection Transport Answer Parallel Premium Replay Witness Peer Eviction"
+    ).split()
+    imports = data["IPFSLogic.lean"].splitlines()
+    queries = [n for _, page in _library_audit_parts(data["Tests/Axioms.lean"]) for n in page]
+    assert len(queries) == len(set(queries))
+    delta, proofs = [], []
+    for stem in stems:
+        ns = "IPFSLogic.USCode.Definition" + stem
+        assert imports.count("import " + ns) == 1
+        body = data[ns.replace(".", "/") + ".lean"]
+        assert re.findall(r"^namespace (\S+)$", body, re.M) == [ns]
+        declarations = re.findall(
+            r"^(def|abbrev|inductive|structure|instance|theorem) ([\w.]+)", body, re.M
+        )
+        delta.extend(ns + "." + name for _, name in declarations)
+        proofs.extend(stem + "." + name for kind, name in declarations if kind == "theorem")
+    assert set(delta) <= set(queries)
+    assert {
+        "Projection.source_bytes", "Projection.commuting", "FirstOrder.count_ok",
+        "Transport.relational", "Transport.dcec", "Witness.transfer", "Witness.refutes",
+        "Premium.proof_cost", "Premium.clause_cost", "Replay.no_omission",
+        "Replay.no_replacement", "Peer.consequence", "Eviction.changed", "Eviction.agents",
+    } <= set(proofs)
+    if version == (0, 31, 0):
+        assert len(data) == 379 and len(proofs) == 134 and len(delta) == 220
+        assert queries[7873:] == delta
+        for name, size, digest in (
+            ("IPFSLogic.lean", 13060, "82e89862470acfa58e56e59a592b71aa57f8401a1010b7c178f25052b190c988"),
+            ("Tests/Axioms.lean", 441541, "066a1ac330bca775db8a1b54370a29f262630b3a97ea5e6adee83df2506e4ce2"),
+        ):
+            assert hashlib.sha256(data[name].encode()[:size]).hexdigest() == digest
+
+
+def test_lean_logic_library_checks_constructive_feedback_fixtures():
+    """Require the independent fixtures and both client programs in the installed tree."""
+    import re
+
+    root = Path(gate.__file__).parent / "lean"
+    for stem, count, required in (
+        ("Comparison", 25, {"do_not_conflate", "self_refuting_subject", "no_substitution"}),
+        ("Certificates", 31, {"short", "padding", "swap", "no_applicability", "no_spill_loss"}),
+        ("Languages", 22, {"duty_outside", "all_languages", "cross", "separation"}),
+        ("Prices", 40, {"missing_row", "stale", "missing_forward", "erased_term", "strict_clause"}),
+        ("Agents", 19, {"bad_policy", "bad_split", "changed_view", "no_rollback", "missed_answer"}),
+    ):
+        module = "Definition" + stem
+        source = (root / "Tests" / (module + ".lean")).read_text(encoding="utf-8")
+        names = re.findall(r"^theorem (\w+)\b", source, re.M)
+        assert len(names) >= count and len(names) == len(set(names)) and required <= set(names)
+        assert re.findall(r"^#print axioms (\S+)$", source, re.M) == [
+            "IPFSLogic.Tests." + module + "." + n for n in names
+        ]
+    for name, top in (("Alternatives", "Alternatives"), ("Feedback", "Eviction")):
+        script = (root / "Tools" / f"InspectDefinition{name}.lean").read_text(encoding="utf-8")
+        assert script.startswith("import IPFSLogic.USCode.Definition" + top + "\n")
+        assert script.count("def main ") == 1 and "IO.FS.withFile out .writeNew" in script
+
+
+def test_lean_logic_library_rejects_lost_transport_and_cache_queries():
+    """A missing, duplicated or substituted price, projection or replay query fails readback."""
+    data = gate.lean_logic_sources()
+    original = data["Tests/Axioms.lean"]
+    jobs = list(_library_audit_jobs("lake", data))
+    for clause in ("Witness.iff_certified", "Premium.clause_cost", "Eviction.reuse_iff"):
+        query = "IPFSLogic.USCode.Definition" + clause
+        request, = [r for r, names, first in jobs if first and query in names]
+        observed = {name: value if isinstance(value, bytes) else value.encode()
+                    for name, value in request.input_files.items() if name in request.output_paths}
+        _check_library_readback(request, observed, original=original)
+        key = "ProofAudit.lean"
+        line = b"#print axioms " + query.encode() + b"\n"
+        assert observed[key].count(line) == 1
+        for replacement in (b"\n", line + line, b"#print axioms IPFSLogic.USCode.DefinitionAnswer.verified\n"):
             with pytest.raises(AssertionError):
                 _check_library_readback(request, {**observed, key: observed[key].replace(line, replacement)},
                                         original=original)

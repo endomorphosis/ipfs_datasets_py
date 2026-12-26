@@ -1,5 +1,18 @@
 # Current handoff
 
+## IPFSLogic 0.31 checks competing definitions and cached answers
+
+Use [the comparison and feedback guide](guides/uscode_source_coordinates.md#compare-definitions-without-choosing-a-reading)
+for the 13,474 recorded pairs, transport through six Lean fragments, exact
+countermodel masks and the format for local agent replies. The complete
+comparison mixes partitions. Rebuild any training subset from its own
+source selection. Never use the combined results as optimizer input.
+
+A cached score is recomputed against the ordered views, policy, partition
+and revision. All pairs must reconstruct both terms and both source
+readings before a group earns credit. A comparison may show that an
+alternative changes the proposition. It does not decide applicability.
+
 ### Distinguish a new ranking from a retrieval gain
 
 For LIR-20, call `evaluate_complete_norm_retrieval_rankings` with the
