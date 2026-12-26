@@ -3702,9 +3702,11 @@ def test_lean_compiler_requires_clean_final_custody(monkeypatch, process_changes
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"),
                     reason="owned native lifecycle observations are Linux-specific")
-@pytest.mark.parametrize("missing", [None, "version", "compile"])
+@pytest.mark.parametrize("missing", [None, "version", "compile", "version-output", "compile-output"])
 def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, missing):
     """Exercise the managed runner's result contract without executing Lean."""
+    from dataclasses import replace
+
     from ipfs_datasets_py.logic.backends.resource_admission import ResourceAdmittedToolRunner
 
     executable = tmp_path / "modeled-lean"
@@ -3720,10 +3722,13 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
         result = (_lean_output("Lean (version test)\n") if stage == "version"
                   else modeled.run(tool_request, **kwargs))
         lifecycle = _modeled_native_lifecycle()
-        return _with_observation_changes(
+        result = _with_observation_changes(
             result, command=tool_request.argv, pid=lifecycle.leader.pid,
             native_lifecycle=None if stage == missing else lifecycle, native_output_observation={},
         )
+        if missing == f"{stage}-output":
+            result = replace(result, native_output_observation=None)
+        return result
 
     monkeypatch.setattr(runner, "run", capture)
     backend = LeanKernelBackend(runner=runner, executable=str(executable),
@@ -3733,16 +3738,20 @@ def test_lean_managed_native_requires_returned_lifecycle(tmp_path, monkeypatch, 
         expected_declaration="wanted", expected_proposition="True",
     ))
 
-    if missing == "version":
+    if missing in ("version", "version-output"):
         assert stages == ["version"]
         assert outcome.result.status is ResultStatus.UNAVAILABLE
         assert outcome.receipt.native_identity is None
+        assert backend._native_identity_cache is None
         assert outcome.result.reason == "bounded native Lean version probe failed"
-    elif missing == "compile":
+    elif missing in ("compile", "compile-output"):
         assert stages == ["version", "compile"]
         assert outcome.result.status is ResultStatus.ERROR
         assert outcome.receipt.axiom_report is None
-        assert "cleanup was not confirmed" in outcome.result.reason
+        if missing == "compile":
+            assert "cleanup was not confirmed" in outcome.result.reason
+        else:
+            assert outcome.result.reason == "Lean compiler result conflicts with the observed completion or output"
     else:
         assert stages == ["version", "compile"]
         assert outcome.result.status is ResultStatus.PROVED
