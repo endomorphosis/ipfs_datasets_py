@@ -968,7 +968,7 @@ def bound_norm_installed_lake():
     archive = os.environ.get("IPFS_DATASETS_BOUND_NORM_NATIVE_ARCHIVE")
     if archive:
         return _bound_norm_installed_tools_from_archive(executable, Path(archive))
-    expected = Path("/home/barberb/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake")
+    expected = Path("<LOCAL_HOME>/.elan/toolchains/leanprover--lean4---v4.34.1/bin/lake")
     assert executable.is_absolute() and executable == executable.resolve() == expected
     pins = {
         str(executable): "f80f50cbab5322e35bcb0bf88937e22e9d908b5e4e336e83ddfc30eb1506aacf",
@@ -9448,3 +9448,136 @@ def test_modal_definition_packets_require_nonphysical_source_bound_source_use():
         native._live_handle_entry(object(), reviewed_version=4, **profiles)
     with pytest.raises(ValueError, match="not issued by this process and native thread"):
         native._live_handle_entry(object(), reviewed_version=6, **profiles)
+
+
+def test_reviewed_source_bound_nested_realization_keeps_two_signed_uses_in_one_duty(
+        tmp_path, monkeypatch):
+    from ipfs_datasets_py.logic.autoformal import corpus_norm_definition_adapter as graph_owner
+    from ipfs_datasets_py.logic.autoformal import corpus_source_bindings as source_owner
+    from ipfs_datasets_py.logic.autoformal import legal_corpus_shared_lake as shared
+    from ipfs_datasets_py.logic.autoformal import legal_reviewed_norm_admission_v3 as admission_owner
+    from ipfs_datasets_py.logic.syntax_core import ast, signatures
+    from ipfs_datasets_py.optimizers.logic_theorem_optimizer import legal_span_consumer_binding as consumer
+    from tests.unit.logic.autoformal import test_corpus_source_bindings as sources
+    from tests.unit.logic.autoformal import test_legal_corpus_incremental as incremental
+    from tests.unit.logic.autoformal import test_legal_reviewed_norm_admission_v3 as reviews
+
+    reviewed_retained_no_tools_v2(monkeypatch)
+    duty_text = ("Every covered officer appointed by the Board must file a report "
+                 "unless the Board expressly excuses that officer.")
+    seed = sources._lir02_complete_case(tmp_path, source_owner, mixed=True, nested=True, source_texts=[
+        "For this fictional Act, a covered officer means an officer appointed by the Board.",
+        duty_text,
+        ("For every officer, supervisor, event, and time, if both people are covered officers, "
+         "that officer may inspect the register under that supervisor at that event and time."),
+    ])
+    case = reviews.cloned(seed["case"])
+    dependent, governing, duty, _ = case["declaration"]["units"]
+    first_use, permission_use = case["declaration"]["definition_uses"]
+    assert first_use["definition_unit_id"] == dependent["unit_id"]
+    assert permission_use["definition_unit_id"] == governing["unit_id"]
+    duty_id = duty["unit_id"]
+    original_path, = first_use["target_typed_paths"]
+    request = json.loads(case["relational_inputs"][duty_id]["request_raw"])
+    parent_path, field, child_index = original_path.rsplit("/", 2)
+    assert field == "arguments"
+    siblings = shared._reviewed_definition_application_at(request["expression"], parent_path)[field]
+    original_atom = ast.LogicNode.from_dict(siblings[int(child_index)])
+    assert original_atom.symbol == first_use["defined_predicate"] == "CoveredOfficer"
+    officer, = original_atom.arguments
+    assert officer.symbol == "officer" and officer.sort == signatures.LogicSort("Object")
+
+    governing_symbol = permission_use["defined_predicate"]
+    assert governing_symbol == "AppointedByBoard"
+    second_atom = ast.mk_predicate(
+        "fixture:second-governing-atom", governing_symbol,
+        [ast.mk_variable("fixture:second-governing-argument", officer.symbol, officer.sort)])
+    siblings[int(child_index)] = ast.mk_and(
+        "fixture:both-governing-atoms", original_atom, second_atom).to_dict()
+    governing_request = json.loads(case["relational_inputs"][governing["unit_id"]]["request_raw"])
+    request["expression"]["signature"]["symbols"].append(next(
+        row for row in governing_request["expression"]["signature"]["symbols"]
+        if row["name"] == governing_symbol))
+    request["argument_roles"].append(next(
+        row for row in governing_request["argument_roles"] if row["symbol"] == governing_symbol))
+    second_use = dict(deepcopy(first_use), definition_unit_id=governing["unit_id"],
+                      defined_predicate=governing_symbol)
+    case["declaration"]["definition_uses"].insert(1, second_use)
+    incremental.reviewed_incremental_refresh_request_v3({"mixed_helper": reviews}, case, 2, request)
+    selected_paths = [original_path + "/arguments/0", original_path + "/arguments/1"]
+    assert [row["target_typed_paths"] for row in (first_use, second_use)] == [[p] for p in selected_paths]
+    case["preparation"] = reviews.prepare(admission_owner, case)
+    reviews.refresh_signed_reviews(case, admission_owner)
+    reviews.assert_signatures_valid(case)
+
+    source_inputs = sources._lir02_arguments(seed)
+    source_inputs["norm_preparation_inputs"] = {
+        "declaration": case["declaration"], **reviews.prepare_args(case)}
+    source_inputs = sources._lir02_repin(source_inputs)
+    source_report = source_owner.prepare_bound_norm_component_v2(**source_inputs)
+    args, replay = seed["norm_fixture"].reviewed_assessment_arguments_v2(admission_owner, case)
+    admission = admission_owner.assess_reviewed_norm_admission_v3(*args, **replay)
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    bound_inputs = {
+        "report": source_report,
+        "expected_report_sha256": admission_owner.norm.norm_review_sha256(source_report),
+        "preparation_inputs": source_inputs,
+    }
+    graph_options = {
+        "bound_component_inputs": bound_inputs,
+        "expected_bound_component_inputs_sha256": consumer.reviewed_admission_inputs_sha256(bound_inputs),
+        "expected_admission_sha256": admission_owner.norm_content_adjudication_sha256(admission),
+        **replay,
+    }
+    graph = graph_owner.build_reviewed_source_bound_norm_graph_v4(admission, *args, **graph_options)
+    admission_cid = graph["admission_record"]["record_cid"]
+    occurrence_cid = duty["occurrence"]["record_cid"]
+    occurrence, = [row for row in graph["source_occurrences"] if row["record_cid"] == occurrence_cid]
+    assert occurrence["span_text"] == duty_text
+    companion, = [row for row in graph["ast_records"] if row["unit_id"] == duty_id]
+    graph_ir = json.loads(companion["ast_json"])
+    admitted_duty, = [row for row in admission["units"] if row["unit_id"] == duty_id]
+    assert graph_ir == admitted_duty["canonical_ir"]
+    assert graph_ir["typed_expression"] == case["relational_inputs"][duty_id]["report"]["typed_expression"]
+    assert graph_ir["source_binding"]["occurrence_cid"] == companion["source_occurrence_cid"] == occurrence_cid
+    assert [shared._reviewed_definition_application_at(graph_ir["typed_expression"], path)["symbol"]
+            for path in selected_paths] == ["CoveredOfficer", governing_symbol]
+
+    nodes = {row["record_cid"]: row["stable_id"] for row in graph["graph"]["nodes"]}
+    direct_uses = [row for row in graph["definition_use_records"] if row["use_unit_id"] == duty_id]
+    duty_edges = sorted((row for row in graph["graph"]["edges"] if row["relation"] == "USES_DEFINITION"
+                         and nodes[row["src_cid"]] == duty_id), key=lambda row: row["ordinal"])
+    assert [edge["ordinal"] for edge in duty_edges] == [0, 1]
+    for actual, selected, edge in zip(direct_uses, (first_use, second_use), duty_edges, strict=True):
+        assert all(actual[key] == value for key, value in selected.items())
+        assert nodes[edge["dst_cid"]] == selected["definition_unit_id"]
+        assert edge["evidence_cids"] == [actual["record_cid"], admission_cid]
+
+    preservation_options = {
+        "expected_graph_sha256": graph_owner.norm_definition_graph_sha256(graph),
+        "toolchain": TOOLCHAIN,
+        "instance_identity_profile": shared.REVIEWED_SOURCE_USE_IDENTITY_PROFILE,
+        **graph_options,
+    }
+    preservation = shared.prepare_reviewed_source_bound_norm_preservation_corpus_v4(
+        graph, admission, *args, **preservation_options)
+    preservation_sha256 = shared.reviewed_preservation_corpus_sha256(preservation)
+    (tmp_path / "two-signed-use-preservation-milestones.json").write_bytes(canonical({
+        "admission_sha256": graph_options["expected_admission_sha256"],
+        "source_report_sha256": bound_inputs["expected_report_sha256"],
+        "graph_sha256": preservation_options["expected_graph_sha256"],
+        "preservation_sha256": preservation_sha256,
+        "source_occurrence_cid": occurrence_cid,
+        "source_span": duty_text,
+        "typed_expression": graph_ir["typed_expression"],
+        "complete_typed_ast_sha256": companion["ast_sha256"],
+        "direct_uses": direct_uses,
+        "direct_edges": duty_edges,
+    }))
+    realization = shared.prepare_reviewed_source_bound_definition_realization_corpus_v2(
+        preservation, graph, admission, *args, expected_preservation_sha256=preservation_sha256,
+        definition_application_profile="nested-whole-norm-definition-expansion/v1",
+        **preservation_options)
+    manifest = realization.to_dict()
+    assert manifest["proof_status"] == "not_executed"
+    assert manifest["training_mask"] == 0 and not any(manifest["authority"].values())
