@@ -831,8 +831,22 @@ def test_physical_source_review_requires_an_unambiguous_main_section(tmp_path, n
     archive = {key: inputs[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
     prepare = corpus_source_review.prepare_olrc_xml_source_review_requests
     selection_hash = corpus_source_review.olrc_xml_selection_sha256
-    documentary = prepare(**archive, selectors=selectors, expected_selection_sha256=selection_hash(selectors))
-    requests = documentary["preparation"]["requests"]
+    if nested:
+        documentary = prepare(**archive, selectors=selectors, expected_selection_sha256=selection_hash(selectors))
+        requests = documentary["preparation"]["requests"]
+    else:
+        # Both physical occurrences are addressable for documentary review. Their different
+        # views of one logical revision cannot share a review population without alignment.
+        with pytest.raises(corpus_contracts.CorpusContractError, match="same logical official revision.*alignment"):
+            prepare(**archive, selectors=selectors, expected_selection_sha256=selection_hash(selectors))
+        requests = []
+        for selector in selectors:
+            documentary = prepare(**archive, selectors=[selector], expected_selection_sha256=selection_hash([selector]))
+            request, = documentary["preparation"]["requests"]
+            requests.append(request)
+        with pytest.raises(UscodeReleaseCatalogError, match=message):
+            prepare(**archive, selectors=selectors, expected_selection_sha256=selection_hash(selectors),
+                    prepare_physical_source=True)
     assert [request["source_occurrence"]["span_text"] for request in requests] == ["Keep the log.", "Close the log."]
     assert len({request["source_occurrence_cid"] for request in requests}) == 2
     assert all(request["governing_edition"] is request["applicability"] is None for request in requests)
@@ -2327,3 +2341,37 @@ def test_literal_label_level_strict_selector_requires_linkage_and_exact_anchor(t
     selectors = [level] if invalid == "missing-chapeau" else [chapeau, level]
     with pytest.raises(UscodeReleaseCatalogError):
         materialize_official_xml_review_sources(**archive, selectors=selectors, require_operative=True)
+
+
+def test_review_materializer_joins_held_archive_before_reading_content(tmp_path, monkeypatch):
+    import hashlib
+    import os
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    archive, batches = _two_archive_batches(tmp_path)
+    path = archive["xml_archive"]
+    copy = tmp_path / "other.zip"
+    copy.write_bytes(path.read_bytes())
+    arguments = dict(archive, selectors=batches[0]["selectors"], require_operative=True)
+    materialize = catalog.materialize_official_xml_review_sources
+    original = materialize(**arguments)
+
+    digests = []
+    file_digest = hashlib.file_digest
+
+    def observe(stream, *args, **kwargs):
+        digests.append(os.fstat(stream.fileno()))
+        return file_digest(stream, *args, **kwargs)
+
+    monkeypatch.setattr(hashlib, "file_digest", observe)
+    with path.open("rb") as held:
+        opened = os.fstat(held.fileno())
+        assert materialize(**arguments, expected_archive_stat=opened) == original
+        assert len(digests) == 1 and os.path.samestat(opened, digests[0])
+        for selection, expected in ((copy, opened), (path, tuple(opened)), (path, False)):
+            with pytest.raises(UscodeReleaseCatalogError, match="held archive"):
+                materialize(**dict(arguments, xml_archive=selection), expected_archive_stat=expected)
+        os.utime(path, ns=(opened.st_atime_ns, opened.st_mtime_ns - 2_000_000_000))
+        with pytest.raises(UscodeReleaseCatalogError, match="held archive"):
+            materialize(**arguments, expected_archive_stat=opened)
+    assert len(digests) == 1

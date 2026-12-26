@@ -987,7 +987,7 @@ def main(argv=None):
                         **closure["source_history_replay"], "archive_sha256": args.source_history_archive_sha256,
                     }
                 if args.replay_retained_artifacts:
-                    result["physical_input_replay"] = "embedded-reviewed-artifacts"
+                    result["physical_input_replay"] = closure.get("physical_input_replay", "embedded-reviewed-artifacts")
                 if args.paired_cache_archive is not None:
                     result["paired_cache_replay"] = {
                         "archive_sha256": args.paired_cache_archive_sha256,

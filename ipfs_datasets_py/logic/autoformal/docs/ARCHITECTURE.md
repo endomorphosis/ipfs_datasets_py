@@ -1,5 +1,32 @@
 # Architecture and owner map
 
+## Binding an OLRC XML occurrence to a release
+
+The physical V4 release validator accepts a reviewed USLM archive alongside
+the law and entity inputs. The caller sets `physical_inputs.olrc_archive_path`
+to the literal absolute ZIP path. The signed crosswalk uses
+`legal-reviewed-physical-source-crosswalk/v3` and
+`olrc-uslm-complete-reviewed-graph/v1`. Its retained parent supplies
+`olrc_archive` with `release_point`, `bytes` and `sha256` in place of
+`official_views`. Leaving the new path out preserves the existing profiles.
+
+The [release coordinator](../legal_release_coordinator_v1.py) holds the
+archive open while the [catalog](../../../processors/legal_scrapers/federal_scrapers/uscode_release_catalog.py)
+replays the operative child. The catalog checks the held file identity
+before reading. The coordinator checks the release, member, document,
+raw XML digest, URL, section ID and exact law text. The signed character
+and UTF-8 ranges must match the selected child. Each unit retains its
+document and child byte ranges in `olrc_xml_range`. A cache span cannot cross
+the operative boundary. An editorial note, a sibling with the same text
+or a replacement file with the same bytes cannot stand in for that child.
+
+The original archive remains necessary when replaying retained Parquet
+data. The receipt identifies the combination as
+`embedded-reviewed-parquet-and-pinned-olrc-archive`. The caller must keep
+the archive in place through the closing identity check. This verifies
+source correspondence at the byte and occurrence level. Interpretation,
+proof and release approval each require their own evidence.
+
 ## What candidate overlap can establish
 
 The existing complete-norm evaluator in `legal_ir_semantic_metrics`

@@ -1,5 +1,32 @@
 # Current handoff
 
+## Replay a reviewed USLM source without the working Parquet files
+
+Keep the original OLRC ZIP at the path in the V4 request. The signed
+[archive descriptor and operative ranges](ARCHITECTURE.md#binding-an-olrc-xml-occurrence-to-a-release)
+must still agree with the source, viewer and cache. From the repository
+root, supply the already authenticated request and its expected digest.
+
+```sh
+python -m scripts.ops.legal_ir.validate_uscode_corpus_release validate-closure \
+  --profile reviewed-source-use-whole-norm-physical-source-replay/v1 \
+  --request "$request" --request-sha256 "$request_sha256" \
+  --replay-retained-artifacts
+```
+
+The XML case reports
+`physical_input_replay=embedded-reviewed-parquet-and-pinned-olrc-archive`.
+A missing ZIP or changed occurrence stops replay. For a worked example,
+see `test_physical_v4_replays_independently_signed_olrc_uslm_source` in
+[the release tests](../../../../tests/unit/logic/autoformal/test_corpus_release_cli.py).
+The test uses fictional laws and fixture signers. Its replay leaves
+proof and release admission pending.
+
+The offline checks passed 952 CLI cases in two groups of 596 and 356,
+plus 876 archive and source review cases. The full collection matched
+the ordered results. The projection tests now use canonical legal IDs
+and reject abbreviated IDs in either row position.
+
 ## IPFSLogic 0.32 checks whole Constitutional submissions
 
 Use [the ordered credit guide](guides/uscode_source_coordinates.md#score-complete-constitutional-proposals-before-comparing-length)

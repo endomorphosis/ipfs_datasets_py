@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import stat
 import sys as _sys
 import types as _types
@@ -1534,9 +1535,11 @@ REVIEWED_PHYSICAL_CROSSWALK_SCHEMA = "legal-reviewed-physical-source-crosswalk/v
 REVIEWED_PHYSICAL_CROSSWALK_PROFILE = "identity-text-complete-reviewed-graph/v1"
 REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA = "legal-reviewed-physical-source-crosswalk/v2"
 REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE = "official-html-dual-view-complete-reviewed-graph/v1"
+REVIEWED_OLRC_XML_CROSSWALK_SCHEMA = "legal-reviewed-physical-source-crosswalk/v3"
+REVIEWED_OLRC_XML_CROSSWALK_PROFILE = "olrc-uslm-complete-reviewed-graph/v1"
 
 
-def _retained_law_rows(parent, law_path, law_selection, pages, *, original_law_path=None):
+def _retained_law_rows(parent, law_path, law_selection, pages, *, original_law_path=None, olrc_xml=False):
     """Replay the exact parent descriptor and rows from the held law file."""
     descriptor = parent["descriptor"]
     descriptor_path = str(law_path) if original_law_path is None else original_law_path
@@ -1553,7 +1556,8 @@ def _retained_law_rows(parent, law_path, law_selection, pages, *, original_law_p
     selected = pages.read_selected_parent_rows(descriptor, expected_descriptor_sha256=pin,
         preflight_report=preflight, expected_preflight_sha256=parent["preflight_sha256"],
         row_ordinals=ordinals, expected_row_sha256s=parent["expected_row_sha256s"], **parser_options)
-    fields = {"legal_id", "title", "section", "law_name", "source_url", "raw_html_sha256", "cohort_id", "text"}
+    fields = {"legal_id", "title", "section", "law_name", "source_url", "cohort_id", "text"}
+    fields.add("raw_xml_sha256" if olrc_xml else "raw_html_sha256")
     documents, witnesses = [], []
     for row in selected["rows"]:
         doc = row["raw_row"]
@@ -1651,6 +1655,40 @@ def _physical_crosswalk_references(declaration, unit_ids, artifact_id, digest, p
           ("only the complete ordered physical evidence dependencies are supported" if require_only
            else "each complete reviewed unit must bind the exact versioned crosswalk dependency once"))
     return references
+
+
+def _olrc_physical_selector(unit, source, law, replay, selected):
+    """Join one signed source occurrence to its exact archived USLM child."""
+    document = replay["documents"][selected["document_index"]]
+    version, occurrence = unit["source_version"], unit["occurrence"]
+    try:
+        title, section = _olrc_source_review._olrc_main_section(document)
+    except _joined_owner_contracts_v1.CorpusContractError as error:
+        raise ReleaseCoordinatorError("exact main USLM section and archive member identity required") from error
+    _need(law["legal_id"] == f"usc:us:{title}:{section}", "USLM section differs from the physical law row")
+    _need((law["title"], law["section"]) == (title, section),
+          "USLM title or section metadata differs from the physical law row")
+    expected = _olrc_source_review._olrc_xml_source_document(
+        document, replay["release_point"], replay["archive"]["sha256"],
+        historical_aliases=version["historical_aliases"],
+    )
+    _need(expected["source_version"] == version
+          and expected["raw_bytes"] == source["raw_bytes"]
+          and expected["extracted_text"] == source["extracted_text"] == law["text"]
+          and version["source_id"] == law["source_url"]
+          and expected["expected_raw_sha256"] == law["raw_xml_sha256"],
+          "replayed USLM member source differs from signed source or retained law row")
+    coordinates = ("start_char", "end_char", "start_utf8", "end_utf8")
+    _need(all(selected[key] == occurrence[key] for key in coordinates),
+          "replayed operative USLM child differs from the signed source occurrence")
+    source_range = {
+        "member": document["member"], "member_sha256": document["member_sha256"],
+        "document_xml_start_byte": document["xml_start_byte"],
+        "document_xml_end_byte": document["xml_end_byte"],
+        "selected_xml_start_byte": selected["xml_start_byte"],
+        "selected_xml_end_byte": selected["xml_end_byte"],
+    }
+    return {key: selected[key] for key in coordinates}, source_range
 
 
 def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_request_sha256: str,
@@ -1783,6 +1821,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                  Path(coordinates.__file__), Path(entity_owner.__file__))
         if dual_view:
             paths += tuple(Path(owner.__file__) for owner in _DUAL_VIEW_OWNER_MODULES)
+        if olrc_xml:
+            paths += tuple(Path(owner.__file__) for owner in (*_OLRC_XML_OWNER_MODULES, xml_catalog))
         for source_path in paths:
             source_path = source_path.resolve(strict=True)
             info = source_path.lstat()
@@ -1813,6 +1853,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             callbacks += (sources._bound_norm_input_producer_pins, sources._bound_norm_source_pins,
                           sources._replay_is_official, sources._pins, sources.history._pins,
                           sources.validate_bound_norm_component_for_admission_v1)
+        if olrc_xml:
+            callbacks += _olrc_xml_callbacks(expected_catalog=xml_catalog)
         return callbacks
 
     def physical_owner_fence():
@@ -1862,7 +1904,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     if _bound_source_options is not None:
         _need(request["native"] is None, "signed source history replay cannot acquire Native authority")
     physical_inputs = request["physical_inputs"]
-    keys(physical_inputs, {"law_path", "entity_path"}, "retained physical inputs")
+    olrc_xml = type(physical_inputs) is dict and "olrc_archive_path" in physical_inputs
+    input_fields = {"law_path", "entity_path"}
+    if olrc_xml:
+        input_fields.add("olrc_archive_path")
+    keys(physical_inputs, input_fields, "retained physical inputs")
     if replay_retained_artifacts:
         _need(request["native"] is None, "retained physical artifact replay cannot acquire Native authority")
         for spelling in physical_inputs.values():
@@ -1871,6 +1917,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                   "literal absolute original physical path required")
     component, pins = request["component"], request["pins"]
     dual_view = type(component) is dict and "retained_law" in component
+    _need(not olrc_xml or (dual_view and reviewed_version == 4), "OLRC XML requires the retained physical V4 domain")
+    xml_catalog = _checked_olrc_xml_catalog() if olrc_xml else None
     extra_roles = {"reviewed_crosswalk", "entity_parquet"}
     if dual_view:
         _need(reviewed_version == 4, "official dual-view crosswalk requires V4")
@@ -1902,6 +1950,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     crosswalk_schema, crosswalk_profile = (
         (REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA, REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE) if dual_view
         else (REVIEWED_PHYSICAL_CROSSWALK_SCHEMA, REVIEWED_PHYSICAL_CROSSWALK_PROFILE))
+
+    if olrc_xml:
+        crosswalk_schema, crosswalk_profile = REVIEWED_OLRC_XML_CROSSWALK_SCHEMA, REVIEWED_OLRC_XML_CROSSWALK_PROFILE
 
     def decode_crosswalk(crosswalk_raw):
         _need(type(crosswalk_raw) is bytes and 0 < len(crosswalk_raw) <= _MAX_ARTIFACT_BYTES
@@ -1975,15 +2026,24 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
     integer(law_selection["rows"], 1, law_owner.RAW_USCODE_MAX_ROWS, "complete selected law rows")
     if dual_view:
         retained_parent = law_selection["retained_parent"]
+        source_field = "olrc_archive" if olrc_xml else "official_views"
         keys(retained_parent, {"descriptor", "descriptor_sha256", "preflight_sha256",
-            "expected_row_sha256s", "official_views"}, "retained physical parent selection")
-        official_views = retained_parent["official_views"]
-        _need(type(official_views) is list and len(official_views) == law_selection["rows"],
-              "complete ordered physical HTML view selection required")
-        for view in official_views:
-            keys(view, {"descriptor", "descriptor_sha256", "report_sha256", "limits"}, "official physical view selection")
-            for name in ("descriptor_sha256", "report_sha256"):
-                contracts.require_sha256(view[name], name)
+            "expected_row_sha256s", source_field}, "retained physical parent selection")
+        if olrc_xml:
+            olrc_archive = retained_parent["olrc_archive"]
+            keys(olrc_archive, {"release_point", "sha256", "bytes"}, "signed OLRC XML archive descriptor")
+            contracts.require_sha256(olrc_archive["sha256"], "signed OLRC XML archive SHA256")
+            integer(olrc_archive["bytes"], 1, _OLRC_ARCHIVE_BYTE_LIMIT, "signed OLRC XML archive bytes")
+            _need(law_selection["release_id"] == "olrc:" + text(olrc_archive["release_point"], "OLRC release point"),
+                  "physical law release differs from the signed OLRC release point")
+        else:
+            official_views = retained_parent["official_views"]
+            _need(type(official_views) is list and len(official_views) == law_selection["rows"],
+                  "complete ordered physical HTML view selection required")
+            for view in official_views:
+                keys(view, {"descriptor", "descriptor_sha256", "report_sha256", "limits"}, "official physical view selection")
+                for name in ("descriptor_sha256", "report_sha256"):
+                    contracts.require_sha256(view[name], name)
     integer(entity_selection["rows"], 1, 12_288, "complete selected entity rows")
     contracts.require_sha256(law_selection["coordinate_report_sha256"], "complete coordinate report SHA256")
     text(law_selection["release_id"], "source-coordinate release")
@@ -2082,11 +2142,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
         law_raw = law_artifact.content
 
     @contextmanager
-    def held_file(spelling, expected):
+    def held_file(spelling, expected, *, archive_bytes=None):
+        length = len(expected) if archive_bytes is None else archive_bytes
         _check_resource_operation_deadline()
         text(spelling, "retained local physical path")
         path = Path(spelling)
         _need(path.is_absolute() and path.resolve(strict=True) == path, "literal unaliased retained physical path required")
+        if archive_bytes is not None:
+            _need(str(path) == spelling, "literal OLRC archive path required")
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
         post_open_error = None
         try:
@@ -2098,10 +2161,14 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 return tuple(getattr(value, key) for key in identity_keys)
             before = os.fstat(fd)
             def check():
-                _need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size == len(expected),
+                _need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_size == length,
                       "exact bounded single-link retained physical file required")
                 _need(identity(before) == identity(os.fstat(fd)) == identity(path.lstat())
                       and path.resolve(strict=True) == path, "retained physical file generation changed")
+                if archive_bytes is not None:
+                    # The catalog opens its own stream. Bind that open to the
+                    # file held here, even during a temporary directory change.
+                    return before
                 os.lseek(fd, 0, os.SEEK_SET)
                 raw = bytearray()
                 while len(raw) <= len(expected):
@@ -2158,6 +2225,9 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     paths[role] = str(path)
             law_path, law_fence = stack.enter_context(held_file(paths["law_path"], law_raw))
             entity_path, entity_fence = stack.enter_context(held_file(paths["entity_path"], entity_raw))
+            if olrc_xml:
+                archive_path, archive_fence = stack.enter_context(held_file(
+                    physical_inputs["olrc_archive_path"], None, archive_bytes=olrc_archive["bytes"]))
             captured_context = []
             if _observe_checked_context is None:
                 opened = core_replay()
@@ -2211,7 +2281,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 _check_resource_operation_deadline()
                 if dual_view:
                     return _retained_law_rows(retained_parent, law_path, law_selection, parent_pages,
-                        original_law_path=physical_inputs["law_path"] if replay_retained_artifacts else None)
+                        original_law_path=physical_inputs["law_path"] if replay_retained_artifacts else None, olrc_xml=olrc_xml)
                 return law_owner.capture_uscode_source_documents_from_parquet(law_path,
                     source_revision=request["datasets"][0]["revision"],
                     source_path_in_repo=law_artifact.relative_path, expected_sha256=law_artifact.sha256,
@@ -2228,18 +2298,33 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
             coordinate_replay()
             unit_maps = crosswalk["units"]
             _need(type(unit_maps) is list and len(unit_maps) == len(unit_ids), "complete ordered reviewed unit crosswalk required")
+            if olrc_xml:
+                selectors = [unit.get("physical_selector") if type(unit) is dict else None for unit in unit_maps]
+                _check_resource_operation_deadline()
+                try:
+                    replayed_xml = xml_catalog.materialize_official_xml_review_sources(
+                        release_point=olrc_archive["release_point"], xml_archive=archive_path,
+                        expected_archive_sha256=olrc_archive["sha256"], selectors=selectors, require_operative=True,
+                        expected_archive_stat=archive_fence(),
+                    )
+                except (OSError, xml_catalog.UscodeReleaseCatalogError) as error:
+                    raise ReleaseCoordinatorError(f"OLRC XML archive replay failed: {error}") from error
+                _need(replayed_xml["archive"] == {key: olrc_archive[key] for key in ("bytes", "sha256")},
+                      "replayed OLRC XML archive differs from its signed descriptor")
+                archive_fence()
+                _check_resource_operation_deadline()
             unit_inputs = kwargs["preparation_inputs"]["source_inputs"]
             document_use = set()
             unit_lookup, unit_bindings = {}, []
             unit_corpus_keys = []
             reviewed_corpus_sources = {}
-            # Both V4 profiles verify the signed raw source and any known URL
+            # All V4 profiles verify the signed raw source and any known URL
             # on the captured physical row.
             reviewed_source_checksums = {} if reviewed_version == 4 else None
             reviewed_source_urls = {} if reviewed_version == 4 else None
             reviewed_source_packages = {} if reviewed_version == 4 and dual_view else None
             prepared_view, previous_row = [], None
-            for unit, selected in zip(declaration["units"], unit_maps, strict=True):
+            for unit_index, (unit, selected) in enumerate(zip(declaration["units"], unit_maps, strict=True)):
                 _check_resource_operation_deadline()
                 unit_fields = {"unit_id", "source_version_cid", "source_occurrence_cid", "document_revision",
                                "input_document_ordinal", "law_row_ordinal"}
@@ -2261,7 +2346,7 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     _need(version["release_id"] == document["release_id"],
                           "reviewed source release identity differs from the captured law release")
                 provision_id = version["provision_id"]
-                if provision_id.lstrip().lower().startswith("usc:"):
+                if not olrc_xml and provision_id.lstrip().lower().startswith("usc:"):
                     try:
                         reviewed_identity = identity_owner.parse_legal_id(provision_id, strict_qualifiers=True)
                         physical_identity = identity_owner.parse_legal_id(document["legal_id"], strict_qualifiers=True)
@@ -2269,14 +2354,18 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         raise ReleaseCoordinatorError("invalid U.S. Code provision or physical law row identity") from error
                     _need(reviewed_identity == physical_identity,
                           "reviewed U.S. Code provision identity differs from the captured law row")
-                else:
+                elif not olrc_xml:
                     _need(not dual_view and declaration["provenance_kind"] == "fictional_fixture",
                           f"canonical U.S. Code provision identity required for physical V{reviewed_version}")
                     _need(provision_id == document["entry_cid"],
                           "fictional reviewed provision identity differs from the captured law row")
                 source_input = unit_inputs[unit["unit_id"]]
                 occurrence = unit["occurrence"]
-                if dual_view:
+                if olrc_xml:
+                    physical_occurrence, xml_range = _olrc_physical_selector(
+                        unit, source_input, document, replayed_xml, replayed_xml["selections"][unit_index],
+                    )
+                elif dual_view:
                     row = (ordinal, witness["descriptor_sha256"], witness["physical_row_ordinal"],
                            witness["raw_row_sha256"], witness["raw_text_sha256"])
                     if row != previous_row:
@@ -2313,20 +2402,41 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                     _need(reviewed_source_urls.setdefault(key, source_url) == source_url,
                           "conflicting official URLs for one reviewed source")
                 if reviewed_source_packages is not None:
-                    package_id = official_views[ordinal]["descriptor"]["package_id"]
+                    # An OLRC archive member supplies no signed GovInfo package ID.
+                    # A corpus row claiming one must therefore fail the package check.
+                    package_id = None if olrc_xml else official_views[ordinal]["descriptor"]["package_id"]
                     _need(reviewed_source_packages.setdefault(key, package_id) == package_id,
                           "conflicting official package IDs for one reviewed source")
                 unit_bindings.append({**selected, "legal_id": document["legal_id"],
                     "source_witness": witness, "start_char": occurrence["start_char"],
                     "end_char": occurrence["end_char"], "start_utf8": occurrence["start_utf8"],
                     "end_utf8": occurrence["end_utf8"]})
+                if olrc_xml:
+                    unit_bindings[-1]["olrc_xml_range"] = xml_range
             prepared_view.clear()
             _need(document_use == set(range(len(captured["documents"]))),
                   "selected physical law row omitted from complete reviewed unit population")
+            if olrc_xml and coordinate_report["schema"] == coordinates.SOURCE_REGION_COORDINATE_SCHEMA:
+                signed_ranges = sorted(
+                    (ordinal, occurrence["start_char"], occurrence["end_char"])
+                    for ordinal, occurrence in unit_lookup.values()
+                )
+                expected_regions = [
+                    {"input_document_ordinal": ordinal, "start_char": start, "end_char": end}
+                    for ordinal, start, end in signed_ranges
+                ]
+                _need(same(coordinate_report["source_regions"], expected_regions),
+                      "OLRC source regions differ from the complete signed operative occurrence ranges")
             corpus_rows = _require_hf_reviewed_corpus_v4(materials[component["hf_package"]], reviewed_corpus_sources,
                 reviewed_version=reviewed_version, provenance_kind=declaration["provenance_kind"],
                 reviewed_source_checksums=reviewed_source_checksums, reviewed_source_urls=reviewed_source_urls,
                 reviewed_source_packages=reviewed_source_packages)
+            if olrc_xml:
+                # A resealed viewer can be internally consistent while claiming
+                # a release point different from the signed USLM source.
+                _need(corpus_rows and all(row["release_point"] == olrc_archive["release_point"]
+                                          for row in corpus_rows.values()),
+                      "viewer manifest release point differs from the signed OLRC release point")
             selected_spans, span_bindings = set(), []
             span_maps = crosswalk["span_rows"]
             physical_rows = join["physical_rows"]
@@ -2351,6 +2461,11 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 expected_units = _coordinate_unit_ids(span, unit_lookup)
                 _need(expected_units and same(selected["unit_ids"], expected_units),
                       "paired-cache row must bind every exact overlapping reviewed occurrence")
+                if olrc_xml:
+                    _need(all(unit_lookup[unit_id][1]["start_char"] <= span["source_char_start"]
+                              and span["source_char_end"] <= unit_lookup[unit_id][1]["end_char"]
+                              for unit_id in expected_units),
+                          "OLRC cache span crosses an operative occurrence")
                 selected_spans.add(index)
                 span_bindings.append({**selected, "source_span_id": span["source_span_id"],
                     "physical_identity": physical["physical_identity"]})
@@ -2482,8 +2597,10 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                           "physical custody rows differ from signed crosswalk order")
                     report["physical_custody_cross_references"] = {
                         "scope": "physical-source-cache-crosswalk-evidence-only/v1",
-                        "physical_input_replay": ("embedded-reviewed-artifacts" if replay_retained_artifacts
-                                                  else "live-physical-artifacts"),
+                        "physical_input_replay": (
+                            "live-physical-artifacts" if not replay_retained_artifacts else
+                            "embedded-reviewed-parquet-and-pinned-olrc-archive" if olrc_xml else
+                            "embedded-reviewed-artifacts"),
                         "original_physical_custody_reestablished": False,
                         "crosswalk_artifact": {field: descriptor[field]
                                                for field in ("artifact_id", "family", "bytes", "sha256")},
@@ -2494,8 +2611,12 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                             for unit, ref in zip(unit_bindings, references, strict=True)
                         ],
                     }
+                if olrc_xml:
+                    report["physical_crosswalk"]["olrc_archive"] = dict(olrc_archive)
+                    report["physical_owner_pin_scope"] = "named_physical_and_olrc_xml_sources_only_not_complete_execution_attestation"
                 if dual_view and replay_retained_artifacts:
-                    report.update(physical_input_replay="embedded-reviewed-artifacts",
+                    report.update(physical_input_replay=("embedded-reviewed-parquet-and-pinned-olrc-archive"
+                                  if olrc_xml else "embedded-reviewed-artifacts"),
                                   original_physical_custody_reestablished=False)
                 wire.encode_parent_replay_value_v1(report, max_bytes=MAX_CLOSURE_REQUEST_BYTES)
                 return report
@@ -2526,6 +2647,12 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                          law_raw),
                         (str(entity_path), tuple(getattr(entity_path.lstat(), key) for key in identity_keys),
                          entity_raw))
+                    if olrc_xml:
+                        held_archive = archive_fence()
+                        context["physical_olrc_archive"] = (
+                            str(archive_path), tuple(getattr(held_archive, key) for key in identity_keys),
+                            olrc_archive["bytes"], olrc_archive["sha256"],
+                        )
                     context_snapshot = _physical_replay_context_snapshot(context, **grouped_scope)
                 closed_state = {}
 
@@ -2586,7 +2713,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                         ("physical Source generation", physical_owner_fence),
                         ("complete observer inputs", close_context),
                         ("realization report equality", close_realization_report),
-                        ("loaded owners", observer_owner_fence)),
+                        ("loaded owners", observer_owner_fence),
+                        *((("OLRC archive descriptor", archive_fence),) if olrc_xml else ())),
                         primary=observer_error, _closing_failures=closing_failures)
                 if observer_error is not None:
                     raise observer_error
@@ -2606,8 +2734,8 @@ def _validate_uscode_release_physical_closure(request_raw: bytes, *, expected_re
                 ("post-close physical Source generation", physical_owner_fence),
                 ("post-close loaded owners", observer_owner_fence)),
                 primary=pending_error, _closing_failures=closing_failures)
-    # Both original physical file scopes have completed their final byte/stat
-    # checks and closed. Do the final source-generation check after that custody.
+    # All physical file scopes have completed their closing checks. Verify
+    # the final source generation after those descriptors are closed.
     if not has_observer:
         physical_owner_fence()
     return report
@@ -3131,6 +3259,17 @@ def _physical_replay_context_snapshot(context, *, _grouped_corpus_scope=None):
               and selected_profile and context.get("native") is None,
               "source-only joint physical V4 context required")
         selected_profiles = (context["instance_identity_profile"], context["definition_application_profile"])
+    archive_binding = ()
+    if selected_version == 4 and "physical_olrc_archive" in context:
+        fields.add("physical_olrc_archive")
+        row = context["physical_olrc_archive"]
+        _need(type(row) is tuple and len(row) == 4 and type(row[0]) is str
+              and type(row[1]) is tuple and len(row[1]) == 9
+              and all(type(value) is int for value in row[1])
+              and type(row[2]) is int and row[1][6] == row[2] and 0 < row[2] <= _OLRC_ARCHIVE_BYTE_LIMIT
+              and type(row[3]) is str and re.fullmatch(r"[0-9a-f]{64}", row[3]) is not None,
+              "closed bounded OLRC XML archive binding required")
+        archive_binding = (row,)
     _need(set(context) == fields,
           "closed complete physical V3 runtime context required")
     current = native._live_original_inputs(context["preparation"], context["graph"],
@@ -3161,7 +3300,7 @@ def _physical_replay_context_snapshot(context, *, _grouped_corpus_scope=None):
     result = (current, _canonical(context["pins"]), context["toolchain"],
         context["core_request_sha256"], context["physical_request_sha256"], native_binding,
         tuple(physical_binding))
-    return result if selected_version == 3 else (*result, selected_profiles)
+    return result if selected_version == 3 else (*result, selected_profiles, *archive_binding)
 
 
 def _physical_postclose_fence_v1(context):
@@ -3198,6 +3337,18 @@ def _physical_postclose_fence_v1(context):
                   "closed physical bytes or generation changed")
         finally:
             os.close(fd)
+    archive = context.get("physical_olrc_archive")
+    if archive is not None:
+        spelling, expected_identity, expected_size, expected_sha256 = archive
+        path = Path(spelling)
+        _need(path.is_absolute() and str(path) == spelling and path.resolve(strict=True) == path,
+              "same unaliased OLRC archive path required")
+        catalog = _checked_olrc_xml_catalog()
+        with catalog._pinned_catalog_input(path, expected_sha256, _OLRC_ARCHIVE_BYTE_LIMIT) as (stream, ref):
+            _need(ref["bytes"] == expected_size
+                  and tuple(getattr(os.fstat(stream.fileno()), key) for key in keys) == expected_identity
+                  and tuple(getattr(path.lstat(), key) for key in keys) == expected_identity,
+                  "same closed OLRC archive file generation required")
     _joined_release_guard()
 
 
@@ -6102,6 +6253,55 @@ def _source_bound_admission_replay_fence():
     _release_callback_fence_v3(_source_bound_admission_replay_callbacks(),
         _SOURCE_BOUND_ADMISSION_REPLAY_STATES)
 
+from . import corpus_source as _olrc_corpus_source
+from . import corpus_source_review as _olrc_source_review
+
+_OLRC_XML_OWNER_MODULES = (_olrc_corpus_source, _olrc_source_review)
+_OLRC_ARCHIVE_BYTE_LIMIT = 512 * 1024**2
+_OLRC_XML_CALLBACK_STATES = _release_callback_states_v3((
+    _olrc_physical_selector, _olrc_corpus_source.build_source_version,
+    _olrc_source_review._olrc_main_section, _olrc_source_review._olrc_xml_source_document,
+))
+
+
+def _checked_olrc_xml_catalog():
+    # Non-XML commands must not initialize optional scraper or web clients.
+    from ...processors.legal_scrapers.federal_scrapers import uscode_release_catalog as owner
+
+    name = "ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog"
+    _need(type(owner) is _types.ModuleType and _sys.modules.get(name) is owner,
+          "OLRC XML catalog module changed")
+    namespace = vars(owner)
+    origin = namespace.get("__file__")
+    limit = namespace.get("_MAX_ARCHIVE_BYTES")
+    states = namespace.get("_XML_REVIEW_REPLAY_BINDINGS")
+    _need(namespace.get("__name__") == name and type(origin) is str
+          and getattr(namespace.get("__spec__"), "origin", None) == origin
+          and type(limit) is int and limit == _OLRC_ARCHIVE_BYTE_LIMIT
+          and type(states) is tuple and len(states) == 7,
+          "OLRC XML catalog or archive bound changed")
+    opening = namespace.get("_open_official_xml_review_archive")
+    pinned = namespace.get("_pinned_catalog_input")
+    readers = (namespace.get("materialize_official_xml_review_sources"),
+               opening, getattr(opening, "__wrapped__", None),
+               pinned, getattr(pinned, "__wrapped__", None),
+               namespace.get("_xml_review_batch"), namespace.get("_materialize_xml_review_batches"))
+    _release_callback_fence_v3(readers, states)
+    return owner
+
+
+def _olrc_xml_callbacks(*, expected_catalog=None):
+    _need(all(_sys.modules.get(module.__name__) is module for module in _OLRC_XML_OWNER_MODULES),
+          "OLRC XML owner changed")
+    selected = (_olrc_physical_selector, _olrc_corpus_source.build_source_version,
+                _olrc_source_review._olrc_main_section, _olrc_source_review._olrc_xml_source_document)
+    _release_callback_fence_v3(selected, _OLRC_XML_CALLBACK_STATES)
+    catalog = _checked_olrc_xml_catalog()
+    _need(expected_catalog is None or catalog is expected_catalog,
+          "OLRC XML catalog changed during replay")
+    return selected + tuple(binding[0] for binding in catalog._XML_REVIEW_REPLAY_BINDINGS)
+
+
 _DUAL_VIEW_OWNER_MODULES = (_retained_law_pages, _review_html_views, _physical_html_views,
     _official_alignment_corpus, _official_alignment_corpus.base, _official_alignment_corpus.source,
     _physical_source_bindings)
@@ -6149,10 +6349,11 @@ _JOIN_LOADED_OWNER_GUARD_V1 = _joined_owner_contracts_v1._capture_loaded_owner_g
         "_BYTE_REQUEST_SCHEMA_V4", "_BYTE_SCHEMA_V4", "_BYTE_PROFILE_V4",
         "_SOURCE_BOUND_MULTI_USE_APPLICATION_PROFILE", "_SOURCE_BOUND_MULTI_PARENT_APPLICATION_PROFILE",
         "_SOURCE_BOUND_GROUPED_APPLICATION_PROFILES", "_RETAINED_HISTORICAL_REVIEW_FIELD",
-        "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA",
-        "REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA",
-        "REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_PROFILE", "CLOSURE_PROFILE_V3_DIRECT", "_BYTE_PROFILE_V3_DIRECT", "_BYTE_REQUEST_SCHEMA_V3", "_BYTE_SCHEMA_V3", "_BYTE_PROFILE_V3", "NATIVE_PACKET_INDEX_SCHEMA_V3", "NATIVE_PACKET_INDEX_PROFILE_V3", "NATIVE_PACKET_CODEC_V3", 'CLOSURE_PARENT_PROFILE_V3', '_BYTE_PARENT_PROFILE_V3'),
-    alias_names=("hashlib", "json", "Path", "_sys", "_types", "__builtins__", "__loader__", "__spec__",
+        "REVIEWED_PHYSICAL_CROSSWALK_SCHEMA", "REVIEWED_DUAL_VIEW_CROSSWALK_SCHEMA",
+        "REVIEWED_DUAL_VIEW_CROSSWALK_PROFILE", "REVIEWED_PHYSICAL_CROSSWALK_PROFILE",
+        "REVIEWED_OLRC_XML_CROSSWALK_SCHEMA", "REVIEWED_OLRC_XML_CROSSWALK_PROFILE", "_OLRC_ARCHIVE_BYTE_LIMIT", "CLOSURE_PROFILE_V3_DIRECT", "_BYTE_PROFILE_V3_DIRECT", "_BYTE_REQUEST_SCHEMA_V3", "_BYTE_SCHEMA_V3", "_BYTE_PROFILE_V3", "NATIVE_PACKET_INDEX_SCHEMA_V3", "NATIVE_PACKET_INDEX_PROFILE_V3", "NATIVE_PACKET_CODEC_V3", 'CLOSURE_PARENT_PROFILE_V3', '_BYTE_PARENT_PROFILE_V3'),
+    alias_names=("hashlib", "json", "re", "Path", "_olrc_corpus_source", "_olrc_source_review",
+        "_OLRC_XML_OWNER_MODULES", "_OLRC_XML_CALLBACK_STATES", "_sys", "_types", "__builtins__", "__loader__", "__spec__",
         "_joined_owner_contracts_v1", "_joined_law_owner_v1", "_joined_coordinate_owner_v1",
         "_joined_entity_owner_v1", "_joined_sentence_owner_v1", "_joined_byte_owner_v1",
         "_joined_meta_owner_v1", "_JOIN_RELEASE_OWNER_MODULES_V1", "_DUAL_VIEW_OWNER_MODULES",

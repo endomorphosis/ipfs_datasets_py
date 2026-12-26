@@ -2022,7 +2022,7 @@ def _catalog_closing_check(check_identity):
 
 
 @contextmanager
-def _pinned_catalog_input(path, expected_sha256, byte_limit, *, with_identity_check=False):
+def _pinned_catalog_input(path, expected_sha256, byte_limit, *, with_identity_check=False, expected_stat=None):
     if type(expected_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise UscodeReleaseCatalogError("an independently selected SHA-256 is required")
     path = Path(path).absolute()
@@ -2031,8 +2031,8 @@ def _pinned_catalog_input(path, expected_sha256, byte_limit, *, with_identity_ch
         raise UscodeReleaseCatalogError("catalog input must be a bounded ordinary file")
 
     def signature(result):
-        return (result.st_dev, result.st_ino, result.st_mode, result.st_size,
-                result.st_mtime_ns, result.st_ctime_ns)
+        return (result.st_dev, result.st_ino, result.st_mode, result.st_nlink, result.st_uid,
+                result.st_gid, result.st_size, result.st_mtime_ns, result.st_ctime_ns)
 
     def open_input(path, flags):
         return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
@@ -2043,6 +2043,11 @@ def _pinned_catalog_input(path, expected_sha256, byte_limit, *, with_identity_ch
                 raise UscodeReleaseCatalogError("catalog input changed during inventory")
 
         check_identity()
+        if expected_stat is not None and (
+            type(expected_stat) is not os.stat_result
+            or signature(os.fstat(stream.fileno())) != signature(expected_stat)
+        ):
+            raise UscodeReleaseCatalogError("catalog input differs from the held archive generation")
         if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha256:
             raise UscodeReleaseCatalogError("catalog input SHA-256 differs")
         check_identity()
@@ -3106,7 +3111,8 @@ def _read_xml_review_member(archive, entry, *, groups, member_sha256):
 
 
 def materialize_official_xml_review_sources(*, release_point, xml_archive,
-                                           expected_archive_sha256, selectors, require_operative=False):
+                                           expected_archive_sha256, selectors, require_operative=False,
+                                           expected_archive_stat=None):
     """Read selected USLM provisions and map sub-elements to their documentary text.
 
     A selector addresses a physical inventory occurrence and walks direct USLM
@@ -3121,9 +3127,13 @@ def materialize_official_xml_review_sources(*, release_point, xml_archive,
     Operative selection requires a section body child, with documentary and
     status-marked scopes excluded. A main-section identifier must identify one
     section throughout the member, and that section must not be nested.
+    Callers holding the archive open can supply its os.fstat result to require
+    the same file generation in addition to the independent content digest.
     """
     batch = _xml_review_batch(selectors, require_operative)
-    with _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256) as replay:
+    with _open_official_xml_review_archive(
+        release_point, xml_archive, expected_archive_sha256, expected_archive_stat=expected_archive_stat,
+    ) as replay:
         return replay([batch])[0]
 
 
@@ -3143,13 +3153,15 @@ def _xml_review_batch(selectors, require_operative):
 
 
 @contextmanager
-def _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256):
+def _open_official_xml_review_archive(release_point, xml_archive, expected_archive_sha256, *,
+                                      expected_archive_stat=None):
     canonical, congress, release = parse_release_point_id(release_point)
     if release_point != canonical:
         raise UscodeReleaseCatalogError("exact canonical release point required")
     try:
         with _pinned_catalog_input(
             xml_archive, expected_archive_sha256, _MAX_ARCHIVE_BYTES, with_identity_check=True,
+            expected_stat=expected_archive_stat,
         ) as (stream, archive_ref, check_identity):
             with ZipFile(stream) as archive:
                 entries = {entry.filename: (entry, code) for entry, code in _official_xml_entries(archive)}
@@ -3390,6 +3402,19 @@ def inventory_official_xml_archive(*, release_point, release_index, expected_ind
                 physical_span_count_profile=span_profile,
             )
     return result
+
+
+# The physical release reader loads this optional package only for XML
+# requests. Keep the original delegates here so a later caller cannot
+# accidentally take a substituted reader as its initial reference.
+_XML_REVIEW_REPLAY_BINDINGS = tuple(
+    (reader, reader.__code__, reader.__defaults__, reader.__kwdefaults__,
+     tuple((reader.__kwdefaults__ or {}).items()))
+    for reader in (materialize_official_xml_review_sources,
+                   _open_official_xml_review_archive, _open_official_xml_review_archive.__wrapped__,
+                   _pinned_catalog_input, _pinned_catalog_input.__wrapped__,
+                   _xml_review_batch, _materialize_xml_review_batches)
+)
 
 
 __all__ = [

@@ -812,10 +812,120 @@ def _source_history_physical_documents(case):
     return laws, official_views, selectors, ordinals
 
 
+def _fictional_uslm_documents(directory, quotes, instrument, *, boundary_crossing=False,
+                              inline_footnote=None, section_labels=("1", "2", "3")):
+    from xml.sax.saxutils import escape
+
+    from ipfs_datasets_py.logic.autoformal import corpus_source_review
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers.uscode_release_catalog import (
+        inventory_official_xml_archive,
+    )
+    from tests.unit.logic.test_uscode_official_xml_archive_inventory import _document, _footnote_xml, _write_inputs
+
+    def member(title, rows):
+        sections = []
+        for ordinal, (section, quote) in enumerate(rows, 1):
+            note = f"\n<notes><note>{escape(quote)}</note></notes>" if ordinal == 3 else ""
+            heading = "Fictional material: " if boundary_crossing and ordinal == 3 else "Fictional material. "
+            body = escape(quote)
+            if ordinal == 3 and inline_footnote is not None:
+                body += _footnote_xml()
+                if inline_footnote == "omitted-fragment":
+                    body += " Another operative sentence in the fictional provision."
+            sections.append(
+                f'<section identifier="/us/usc/t{title}/s{section}">'
+                f'<heading>§ {section}. {heading}</heading>'
+                f'<content>{body}</content>{note}</section>'
+            )
+        return _document("".join(sections), identifier=f"/us/usc/t{title}")
+
+    packet = _write_inputs(directory, [
+        ("usc01.xml", member(1, zip(section_labels, quotes, strict=True))),
+        ("usc02.xml", member(2, [(1, quotes[2])])),
+    ], title_codes=("01", "02"))
+    first, second = inventory_official_xml_archive(
+        **packet, include_footnote_segments=inline_footnote is not None,
+    )["member_inventory"]
+    assert first["member"] == "usc01.xml" and second["member"] == "usc02.xml"
+
+    def selector(document, section, element):
+        return {
+            "member": document["member"],
+            "occurrence_id": document["sections"][section - 1]["occurrence_id"],
+            "child_path": [{"element": element, "identifier": None}],
+        }
+
+    operative = [selector(first, section, "content") for section in (1, 2, 3)]
+    note = selector(first, 3, "notes")
+    foreign = selector(second, 1, "content")
+    selectors = [*operative, note, foreign]
+    if inline_footnote is not None:
+        region, = first["operative_sections"][2]["regions"]
+        operative[2] = {**operative[2], "child_path": region["child_path"], "footnote_segment": 0}
+        selectors = [*operative]
+        if inline_footnote == "omitted-fragment":
+            assert len(region["footnote_segments"]) == 2
+            selectors.append({**operative[2], "footnote_segment": 1})
+    archive = {key: packet[key] for key in ("release_point", "xml_archive", "expected_archive_sha256")}
+    prepared = corpus_source_review.prepare_olrc_xml_source_review_requests(
+        **archive, selectors=selectors,
+        expected_selection_sha256=corpus_source_review.olrc_xml_selection_sha256(selectors),
+    )
+    occurrences = [row["source_occurrence"] for row in prepared["inputs"]["occurrence_inputs"]]
+    assert occurrences[2]["span_text"] == quotes[2]
+    if inline_footnote is None:
+        assert occurrences[3]["span_text"] == occurrences[4]["span_text"] == quotes[2]
+        assert len({row["record_cid"] for row in occurrences[2:]}) == 3
+        assert occurrences[2]["source_version_cid"] == occurrences[3]["source_version_cid"]
+        assert occurrences[2]["source_version_cid"] != occurrences[4]["source_version_cid"]
+    custody = prepared["custody"]
+    ranges = [{
+        "member": document["member"], "member_sha256": document["member_sha256"],
+        "document_xml_start_byte": document["xml_start_byte"], "document_xml_end_byte": document["xml_end_byte"],
+        "selected_xml_start_byte": selection["xml_start_byte"], "selected_xml_end_byte": selection["xml_end_byte"],
+    } for document, selection in zip(custody["documents"][:3], custody["selections"][:3], strict=True)]
+    output = []
+    for index, (document, occurrence) in enumerate(zip(
+        prepared["inputs"]["document_inputs"][:3], occurrences[:3], strict=True,
+    ), 1):
+        source_version = document["source_version"]
+        unit_id = f"{instrument}/unit-{index}"
+        unit = {"unit_id": unit_id, "source_version": source_version, "occurrence": occurrence}
+        section = section_labels[index - 1]
+        view = {
+            "char_start": occurrence["start_char"],
+            "char_end": occurrence["end_char"],
+            "text": occurrence["span_text"],
+            "text_sha256": occurrence["span_sha256"],
+        }
+        fixture = {
+            "unit": unit,
+            "source_binding": {
+                "source_version": source_version, "occurrence": occurrence,
+                "raw_bytes": document["raw_bytes"], "extracted_text": document["extracted_text"],
+            },
+            "law": {
+                "legal_id": f"usc:us:1:{section}", "title": "1", "section": section,
+                "law_name": "Fictional USLM release fixture", "source_url": source_version["source_id"],
+                "raw_xml_sha256": document["expected_raw_sha256"],
+                "cohort_id": source_version["release_id"], "text": document["extracted_text"],
+            },
+            "selector": view,
+        }
+        output.append(fixture)
+    return output, {
+        "archive_path": str(archive["xml_archive"]),
+        "archive_descriptor": {"release_point": archive["release_point"], **custody["archive"]},
+        "operative": operative, "note": note, "foreign": foreign, "ranges": ranges,
+    }
+
+
 def _physical_source_material(directory, *, source_texts=None, shared_normative_row=False,
         with_foreign_dependency=False, provision_ids=None, source_release_ids=None,
         official_dual_view=False, nonoperative_text="", nested_case=None, entity_damage=None,
-        source_history_case=None, source_credit_unit_ordinal=None, six_occurrences=False):
+        source_history_case=None, source_credit_unit_ordinal=None, six_occurrences=False,
+        official_uslm=False, uslm_row_title=None, uslm_boundary_crossing=False,
+        uslm_coordinate_regions="signed", uslm_inline_footnote=None, uslm_literal_dash_case=None):
     import shutil
     from copy import deepcopy
     import pyarrow as pa
@@ -857,6 +967,9 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     assert type(nonoperative_text) is str and (official_dual_view or not nonoperative_text)
     if official_dual_view:
         assert not shared_normative_row and provision_ids is None and source_release_ids is None
+    if official_uslm:
+        assert official_dual_view and nested_case is None and not nonoperative_text
+        assert source_history_case is None and source_credit_unit_ordinal is None
     # The two normative units share the complete second law row. Their
     # occurrence selectors, rather than document/IR labels, distinguish uses.
     law_texts = [texts[0], texts[1] + "\n\n" + texts[2]] if shared_normative_row else texts
@@ -868,6 +981,19 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     units = []
     laws = []
     dual_documents = []
+    physical_release = instrument
+    if official_uslm:
+        section_labels = ("1", "3–1", "3-1") if uslm_literal_dash_case else ("1", "2", "3")
+        xml_documents, xml_inputs = _fictional_uslm_documents(
+            directory, law_texts, instrument, boundary_crossing=uslm_boundary_crossing,
+            inline_footnote=uslm_inline_footnote, section_labels=section_labels,
+        )
+        physical_release = xml_documents[0]["unit"]["source_version"]["release_id"]
+        if uslm_row_title is not None:
+            xml_documents[-1]["law"]["title"] = uslm_row_title
+        if uslm_literal_dash_case == "swapped":
+            en_dash, hyphen = (document["law"] for document in xml_documents[1:])
+            en_dash["legal_id"], hyphen["legal_id"] = hyphen["legal_id"], en_dash["legal_id"]
     if source_history_case is not None:
         assert nested_case is None
         laws, official_views, physical_occurrences, unit_document_ordinals = _source_history_physical_documents(
@@ -881,8 +1007,9 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         if nested_case is not None:
             identity = declaration["units"][index]["unit_id"]
         if official_dual_view:
-            dual = _fictional_dual_view_document(text, unit_id=identity, section=section,
-                release_id=instrument, nonoperative_text=nonoperative_text,
+            dual = xml_documents[index] if official_uslm else _fictional_dual_view_document(
+                text, unit_id=identity, section=section, release_id=instrument,
+                nonoperative_text=nonoperative_text,
                 source_credit_occurrence=index == source_credit_unit_ordinal)
             dual_documents.append(dual)
             units.append(dual["unit"])
@@ -955,7 +1082,11 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         row_hashes = [hashlib.sha256(_physical_wire(law)).hexdigest() for law in laws]
         retained_parent = dict(descriptor=parent, descriptor_sha256=parent_sha,
             preflight_sha256=parent_pages.parent_page_report_sha256(preflight),
-            expected_row_sha256s=row_hashes, official_views=[dual["official_view"] for dual in dual_documents])
+            expected_row_sha256s=row_hashes)
+        if official_uslm:
+            retained_parent["olrc_archive"] = xml_inputs["archive_descriptor"]
+        else:
+            retained_parent["official_views"] = [dual["official_view"] for dual in dual_documents]
         capture = {"documents": laws}
         if source_history_case is None:
             physical_occurrences = [dual["selector"] for dual in dual_documents]
@@ -967,8 +1098,21 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
             limit=len(laws), offset=0, release_id=instrument)
         physical_occurrences = [dict(char_start=unit["occurrence"]["start_char"],
                                      char_end=unit["occurrence"]["end_char"]) for unit in units]
+    coordinate_options = {}
+    if official_uslm and uslm_coordinate_regions != "legacy":
+        assert uslm_coordinate_regions in {"signed", "extra-whitespace"}
+        source_regions = [
+            {"input_document_ordinal": ordinal, "start_char": occurrence["char_start"],
+             "end_char": occurrence["char_end"]}
+            for ordinal, occurrence in enumerate(physical_occurrences)
+        ]
+        if uslm_coordinate_regions == "extra-whitespace":
+            end = source_regions[-1]["end_char"]
+            assert capture["documents"][-1]["text"][end] == "\n"
+            source_regions[-1]["end_char"] += 1
+        coordinate_options["source_regions"] = source_regions
     coordinates = ingest.inventory_uscode_source_coordinates(capture["documents"],
-        query="fictional-complete-physical-crosswalk", release_id=instrument)
+        query="fictional-complete-physical-crosswalk", release_id=physical_release, **coordinate_options)
     coordinate_pin = ingest.uscode_source_coordinates_sha256(coordinates)
     _, spans = span_cache._coordinate_replay(coordinates, coordinate_pin)
     def overlapping_units(index):
@@ -980,18 +1124,19 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
 
     observations = []
     for index, span in enumerate(spans):
-        if (nonoperative_text or source_history_case is not None or source_credit_unit_ordinal is not None) and not overlapping_units(index):
+        if (nonoperative_text or official_uslm or source_history_case is not None
+                or source_credit_unit_ordinal is not None) and not overlapping_units(index):
             continue
         reference = span_cache._coordinate_wire(
             span_cache._coordinate_reference(coordinates, spans, coordinate_pin, index),
             span_cache.MAX_SOURCE_COORDINATE_REFERENCE_BYTES).decode("utf-8")
         observed = source_row(span["source_span_id"], text=span["text"],
-                              release=instrument, guided=False)
+                              release=physical_release, guided=False)
         observed.update(legal_id=span["legal_id"], source_provenance_json=reference)
         observations.append(observed)
     bundle = paired.build_paired_census(observations, agent_id="fictional-physical-crosswalk",
         code_identity="authored:physical-crosswalk", model_identity="diagnostic:test",
-        release_id=instrument, source_coordinate_report=coordinates,
+        release_id=physical_release, source_coordinate_report=coordinates,
         expected_source_coordinate_report_sha256=coordinate_pin)
     written = paired.write_paired_census_bundle(bundle, directory / "producer")
     retained = directory / "retained" / span_revision
@@ -1159,7 +1304,7 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
     mapping = dict(schema="legal-reviewed-physical-source-crosswalk/v1",
         profile="identity-text-complete-reviewed-graph/v1", datasets=datasets,
         law=dict(artifact_path=artifact_path, file_sha256=hashlib.sha256(law_bytes).hexdigest(),
-            file_bytes=len(law_bytes), row_offset=0, rows=len(laws), release_id=instrument,
+            file_bytes=len(law_bytes), row_offset=0, rows=len(laws), release_id=physical_release,
             coordinate_report_sha256=coordinate_pin),
         entity=dict(file_sha256=hashlib.sha256(entity_bytes).hexdigest(), file_bytes=len(entity_bytes),
             rows=len(entity_rows), projection="complete_reviewed_norm_graph_nodes_and_edges/v1"),
@@ -1173,7 +1318,12 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         mapping["schema"] = "legal-reviewed-physical-source-crosswalk/v2"
         mapping["profile"] = "official-html-dual-view-complete-reviewed-graph/v1"
         mapping["law"]["retained_parent"] = retained_parent
-        for unit, selector in zip(mapping["units"], physical_occurrences, strict=True):
+        selectors = physical_occurrences
+        if official_uslm:
+            mapping["schema"] = "legal-reviewed-physical-source-crosswalk/v3"
+            mapping["profile"] = "olrc-uslm-complete-reviewed-graph/v1"
+            selectors = xml_inputs["operative"]
+        for unit, selector in zip(mapping["units"], selectors, strict=True):
             unit["physical_selector"] = selector
     return dict(namespace=namespace, instrument=instrument, texts=texts, units=units,
         laws=laws, law_bytes=law_bytes, law_path=law_path, capture=capture, datasets=datasets,
@@ -1183,7 +1333,9 @@ def _physical_source_material(directory, *, source_texts=None, shared_normative_
         source_bindings=source_bindings, unit_document_ordinals=unit_document_ordinals,
         law_texts=law_texts, with_foreign_dependency=with_foreign_dependency,
         official_dual_view=official_dual_view, dual_documents=dual_documents,
-        graph_entity_selector_inputs=selector_inputs, nested_case=nested_case, source_history_case=source_history_case)
+        graph_entity_selector_inputs=selector_inputs, nested_case=nested_case,
+        source_history_case=source_history_case,
+        **({"xml_inputs": xml_inputs} if official_uslm else {}))
 
 
 def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, return_control=False,
@@ -1351,11 +1503,19 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
                    if preservation_producer_pin_profile is not None else {}),
                 **source_options, **control["kwargs"])
 
+    viewer_release = hf.DEFAULT_APPROVED_RELEASE_POINT
+    if "xml_inputs" in material:
+        viewer_release = material["xml_inputs"]["archive_descriptor"]["release_point"]
+        if packaged_corpus_variant == "olrc-foreign-release":
+            # The package, manifest and rows can agree with each other but
+            # still disagree with the independently reviewed XML edition.
+            assert viewer_release != "us/pl/118/45"
+            viewer_release = "us/pl/118/45"
     corpus_rows = [dict(entry_cid=(unit["source_version"]["raw_artifact"]["cid"]
                         if material["official_dual_view"] else cid("viewer-entry:" + law["ipfs_cid"])),
         legal_id=document["legal_id"], text=law["text"],
         source_cid=unit["source_version"]["raw_artifact"]["cid"],
-        release_point=hf.DEFAULT_APPROVED_RELEASE_POINT)
+        release_point=viewer_release)
         for law, document, unit in zip(material["laws"], material["capture"]["documents"], material["units"])]
     if packaged_corpus_variant is not None and packaged_corpus_variant.startswith("published-schema-"):
         from ipfs_datasets_py.processors.legal_data.uscode_release_schema import SCHEMA_VERSION
@@ -1409,6 +1569,11 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             corpus_rows[0]["edition"] = "different-edition"
         else:
             assert packaged_corpus_variant == "published-schema-complete"
+    elif packaged_corpus_variant == "olrc-foreign-release":
+        assert "xml_inputs" in material
+    elif packaged_corpus_variant == "olrc-foreign-package":
+        assert "xml_inputs" in material
+        corpus_rows[0]["package_id"] = "USCODE-2024-title1"
     elif packaged_corpus_variant in ("compact-package-id-matching", "compact-package-id-wrong-edition"):
         descriptor = material["mapping"]["law"]["retained_parent"]["official_views"][0]["descriptor"]
         edition = descriptor["edition"]
@@ -1600,7 +1765,7 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
     legacy = hf.fixture_legacy_files()
     if not material["official_dual_view"]:
         legacy["uscode_parquet/laws.parquet"] = material["law_bytes"]
-    package = hf.build_uscode_hf_release(family_rows, legacy_files=legacy, dry_run=True,
+    package = hf.build_uscode_hf_release(family_rows, legacy_files=legacy, dry_run=True, release_point=viewer_release,
         source_revision="d" * 40, metadata_profile=hf.WIRE_METADATA_PROFILE)
     metadata = {name: package.artifact(name).content for name in source.FILES}
     manifest = package.manifest_dict()
@@ -1698,6 +1863,8 @@ def _physical_closure_request(material, *, map_damage=None, reviewed_version=2, 
             preservation=shared_fixture.shared.reviewed_preservation_corpus_sha256(control["preparation"]),
             reviewed_crosswalk=map_pin), native=None,
         physical_inputs=dict(law_path=str(material["law_path"]), entity_path=str(material["entity_path"])))
+    if "xml_inputs" in material:
+        request["physical_inputs"]["olrc_archive_path"] = material["xml_inputs"]["archive_path"]
     if whole_norm_profiles is not None:
         from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
         request.update(schema=release.CLOSURE_REQUEST_SCHEMA_V4, profile=release.CLOSURE_PROFILE_V4,
@@ -1863,7 +2030,9 @@ def test_physical_closure_late_equal_byte_entity_replacement_cannot_change_held_
 # V3 successors use the same physical owners and independently signed fiction.
 # Authored compiler observations exercise contracts, never actual Lean/parent proof.
 def _mixed_physical_material(directory, *, provision_ids=None, source_release_ids=None,
-        official_dual_view=False, nonoperative_text="", source_credit_unit_ordinal=None):
+        official_dual_view=False, nonoperative_text="", source_credit_unit_ordinal=None,
+        official_uslm=False, uslm_row_title=None, uslm_boundary_crossing=False,
+        uslm_coordinate_regions="signed", uslm_inline_footnote=None, uslm_literal_dash_case=None):
     texts = [
         "For this fictional Act, a covered officer means an officer appointed by the Board. Café.",
         "Every covered officer must file a report unless the Board expressly excuses that officer.",
@@ -1871,7 +2040,10 @@ def _mixed_physical_material(directory, *, provision_ids=None, source_release_id
     ]
     return _physical_source_material(directory, source_texts=texts, provision_ids=provision_ids,
         source_release_ids=source_release_ids, official_dual_view=official_dual_view,
-        nonoperative_text=nonoperative_text, source_credit_unit_ordinal=source_credit_unit_ordinal)
+        nonoperative_text=nonoperative_text, source_credit_unit_ordinal=source_credit_unit_ordinal,
+        official_uslm=official_uslm, uslm_row_title=uslm_row_title,
+        uslm_boundary_crossing=uslm_boundary_crossing, uslm_coordinate_regions=uslm_coordinate_regions,
+        uslm_inline_footnote=uslm_inline_footnote, uslm_literal_dash_case=uslm_literal_dash_case)
 
 
 @pytest.fixture(scope="module")
@@ -4180,8 +4352,12 @@ def reviewed_physical_whole_norm_control_v2(material, *, packaged_graph_variant=
         max_bytes=release.MAX_CLOSURE_REQUEST_BYTES_V3)
     request_sha = hashlib.sha256(raw).hexdigest()
     if not derive_realization:
-        return dict(physical_request=request, physical_request_raw=raw,
+        result = dict(physical_request=request, physical_request_raw=raw,
             physical_request_sha256=request_sha)
+        if "xml_inputs" in material:
+            # The XML replay also checks the independently selected review observations.
+            result["kwargs"] = control["kwargs"]
+        return result
     options = dict(physical_request_raw=raw,
         expected_physical_request_sha256=request_sha,
         expected_preservation_sha256=upstream_sha,
@@ -8219,14 +8395,29 @@ def test_physical_v4_refuses_viewer_text_different_from_reviewed_law(physical_cl
             physical_closure_material_v3, packaged_corpus_variant=damage)
 
 
-@pytest.mark.parametrize("change", [None, "sibling-source", "text"])
+@pytest.mark.parametrize("change", [
+    None, "sibling-source", "text", "shorthand-selected", "shorthand-unselected",
+])
 def test_verified_corpus_row_projection_uses_only_exact_selected_package_rows(change):
     from ipfs_datasets_py.logic.autoformal import legal_corpus_definition_use_lake_v2 as wire
     from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
     from ipfs_datasets_py.processors.legal_data import uscode_hf_release as hf
+    from ipfs_datasets_py.processors.legal_data.uscode_identity import build_legal_id
 
     families = hf.fixture_family_rows()
     selected, sibling = families["corpus"]
+    # The transport fixture uses t5:s552 shorthand. Reviewed rows require
+    # title and section to match the citation, including on sibling rows.
+    ids = {}
+    for label, row in (("selected", selected), ("unselected", sibling)):
+        title, section = row["title"], row["section"]
+        ids[row["entry_cid"]] = (
+            f"usc:us:t{title}:s{section}" if change == f"shorthand-{label}"
+            else build_legal_id(title=title, section=section)
+        )
+    for family in ("corpus", "bm25_documents", "vectors", "graph_nodes"):
+        for row in families[family]:
+            row["legal_id"] = ids[row["entry_cid"]]
     key = (selected["legal_id"], selected["source_cid"])
     captured = {key: selected["text"]}
     if change == "sibling-source":
@@ -8244,7 +8435,10 @@ def test_verified_corpus_row_projection_uses_only_exact_selected_package_rows(ch
     })
     package_row = {"payload": payload, "sha256": hashlib.sha256(payload).hexdigest()}
     if change is not None:
-        with pytest.raises(release.ReleaseCoordinatorError, match="HF corpus rows differ from the reviewed source"):
+        error = "HF corpus rows differ from the reviewed source"
+        if change.startswith("shorthand-"):
+            error += ": invalid published row legal identity"
+        with pytest.raises(release.ReleaseCoordinatorError, match=f"^{error}$"):
             release._require_hf_reviewed_corpus_v4(
                 package_row, captured, reviewed_version=4, provenance_kind="fictional_fixture")
         return
@@ -10853,6 +11047,272 @@ def test_physical_v4_replays_independently_signed_official_html_dual_view(tmp_pa
             mismatched_raw, expected_request_sha256=hashlib.sha256(mismatched_raw).hexdigest(),
             replay_retained_artifacts=True)
     assert not law_path.exists() and not entity_path.exists() and not wrong_law_path.exists()
+
+
+@pytest.mark.parametrize("damage,dash_case", [
+    pytest.param(None, None, id="exact"),
+    pytest.param("wrong-member", None, id="wrong-member"),
+    pytest.param("note", None, id="note"),
+    pytest.param("row-title", None, id="row-title"),
+    pytest.param(None, "matched", id="literal-en-dash"),
+    pytest.param("row-id", "swapped", id="swapped-dash-law-ids"),
+])
+def test_physical_v4_replays_independently_signed_olrc_uslm_source(tmp_path, damage, dash_case):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True,
+        uslm_row_title="99" if damage == "row-title" else None,
+        uslm_literal_dash_case=dash_case,
+    )
+    xml_inputs = material["xml_inputs"]
+    units = material["units"]
+    coordinates = material["coordinate_report"]
+    assert coordinates["schema"] == uscode_ingest.SOURCE_REGION_COORDINATE_SCHEMA
+    assert coordinates["source_regions"] == [
+        {"input_document_ordinal": ordinal, "start_char": unit["occurrence"]["start_char"],
+         "end_char": unit["occurrence"]["end_char"]}
+        for ordinal, unit in enumerate(units)
+    ]
+    if dash_case:
+        literal_provisions = [unit["source_version"]["provision_id"] for unit in units[1:]]
+        assert literal_provisions == ["/us/usc/t1/s3–1", "/us/usc/t1/s3-1"]
+        assert units[1]["source_version"]["record_cid"] != units[2]["source_version"]["record_cid"]
+        row_ids = [item["law"]["legal_id"] for item in material["dual_documents"][1:]]
+        assert row_ids == (
+            ["usc:us:1:3-1", "usc:us:1:3–1"] if dash_case == "swapped"
+            else ["usc:us:1:3–1", "usc:us:1:3-1"]
+        )
+    if damage in {"wrong-member", "note"}:
+        # Both substitutes are valid catalog selections with the same quote.
+        # Replace the selector before constructing the crosswalk signatures.
+        replacement = xml_inputs["foreign" if damage == "wrong-member" else "note"]
+        material["mapping"]["units"][2]["physical_selector"] = replacement
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    request, pin = control["physical_request_raw"], control["physical_request_sha256"]
+    body = control["physical_request"]
+    roles = {row["artifact_id"]: row["payload"] for row in body["artifacts"]}
+    # The fixture construction independently verifies Ed25519 reviews and
+    # regenerates the signed V3 graph before the physical request is offered.
+    admission = json.loads(roles[body["component"]["admission"]])
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    if damage:
+        message = {
+            "wrong-member": "USLM section differs from the physical law row",
+            "note": "operative USLM selection",
+            "row-title": "USLM title or section metadata differs from the physical law row",
+            "row-id": "USLM section differs from the physical law row",
+        }[damage]
+        with pytest.raises(release.ReleaseCoordinatorError, match=message):
+            release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
+        return
+
+    report = release.validate_uscode_release_closure_v4(
+        request, expected_request_sha256=pin, current_review=_physical_v4_review_observation_inputs(control),
+    )
+    assert_release_v3_byte_authority_only(report)
+    assert report["local_source_cache_entity_bindings_verified"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    crosswalk = report["physical_crosswalk"]
+    assert crosswalk["profile"] == "olrc-uslm-complete-reviewed-graph/v1"
+    assert crosswalk["counts"]["law_rows"] == crosswalk["counts"]["reviewed_units"] == 3
+    assert crosswalk["olrc_archive"] == xml_inputs["archive_descriptor"]
+    for unit, selector, expected_range, binding in zip(
+        units, xml_inputs["operative"], xml_inputs["ranges"], crosswalk["unit_bindings"], strict=True,
+    ):
+        assert binding["unit_id"] == unit["unit_id"]
+        assert binding["source_version_cid"] == unit["source_version"]["record_cid"]
+        assert binding["source_occurrence_cid"] == unit["occurrence"]["record_cid"]
+        assert binding["physical_selector"] == selector
+        assert binding["olrc_xml_range"] == expected_range
+        assert binding["source_coordinate_span_indices"]
+    if dash_case:
+        assert [row["legal_id"] for row in crosswalk["unit_bindings"]] == [
+            "usc:us:1:1", "usc:us:1:3–1", "usc:us:1:3-1",
+        ]
+    assert report["native_receipt_replayed"] is False
+
+    context = release.validate_reviewed_physical_realization_context_v2(request, expected_request_sha256=pin)
+    assert context["physical_source_bindings"] == crosswalk
+    assert context["proof_verified"] is context["release_ready"] is context["admitted"] is False
+
+    material["law_path"].unlink()
+    material["entity_path"].unlink()
+    retained = tmp_path / "retained-uslm-request.wire"
+    retained.write_bytes(request)
+    result, receipt = run_cli([
+        "validate-closure", "--profile", release.CLOSURE_PROFILE_V4,
+        "--request", str(retained), "--request-sha256", pin, "--replay-retained-artifacts",
+    ], cwd=tmp_path)
+    assert result.returncode == 0 and receipt["status"] == "success", receipt
+    assert receipt["physical_input_replay"] == "embedded-reviewed-parquet-and-pinned-olrc-archive"
+    replay = receipt["closure"]
+    assert_release_v3_byte_authority_only(replay)
+    assert replay["physical_crosswalk"] == crosswalk
+    assert replay["original_physical_custody_reestablished"] is False
+    assert replay["physical_input_replay"] == "embedded-reviewed-parquet-and-pinned-olrc-archive"
+
+
+@pytest.mark.parametrize("inline_footnote", ["trailing", "omitted-fragment"])
+def test_physical_v4_requires_complete_signed_olrc_footnote_segments(tmp_path, inline_footnote):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True,
+        uslm_inline_footnote=inline_footnote,
+    )
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    arguments = (control["physical_request_raw"],)
+    options = {"expected_request_sha256": control["physical_request_sha256"]}
+    if inline_footnote == "omitted-fragment":
+        # The synthetic reviews and report agree about the selected range.
+        # The signed list still cannot omit an operative fragment in the archive.
+        assert len(material["coordinate_report"]["source_regions"]) == 3
+        with pytest.raises(release.ReleaseCoordinatorError, match="complete operative footnote segments"):
+            release.validate_uscode_release_closure_v4(*arguments, **options)
+        return
+    report = release.validate_uscode_release_closure_v4(*arguments, **options)
+    assert_release_v3_byte_authority_only(report)
+    unit = report["physical_crosswalk"]["unit_bindings"][2]
+    assert unit["physical_selector"]["footnote_segment"] == 0
+    assert unit["source_occurrence_cid"] == material["units"][2]["occurrence"]["record_cid"]
+    assert unit["source_coordinate_span_indices"]
+
+
+def test_physical_v4_refuses_signed_olrc_span_that_crosses_the_operative_boundary(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True, uslm_boundary_crossing=True,
+        uslm_coordinate_regions="legacy",
+    )
+    third = material["units"][2]
+    occurrence = third["occurrence"]
+    coordinates = material["coordinate_report"]
+    assert coordinates["schema"] == uscode_ingest.SOURCE_COORDINATE_SCHEMA
+    candidate_spans = [coordinates["spans"][row["source_coordinate_span_index"]]
+                       for row in material["mapping"]["span_rows"] if third["unit_id"] in row["unit_ids"]]
+    assert any(span["source_char_start"] < occurrence["start_char"] < span["source_char_end"]
+               for span in candidate_spans)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    body = control["physical_request"]
+    roles = {row["artifact_id"]: row["payload"] for row in body["artifacts"]}
+    admission = json.loads(roles[body["component"]["admission"]])
+    assert admission["fixture_only"] is admission["semantic_use_eligible"] is True
+    with pytest.raises(release.ReleaseCoordinatorError, match="OLRC cache span crosses an operative occurrence"):
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+        )
+
+
+def test_physical_v4_keeps_complete_contained_olrc_legacy_coordinate_rows(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True, uslm_coordinate_regions="legacy",
+    )
+    assert material["coordinate_report"]["schema"] == uscode_ingest.SOURCE_COORDINATE_SCHEMA
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    report = release.validate_uscode_release_closure_v4(
+        control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+    )
+    assert_release_v3_byte_authority_only(report)
+    assert report["local_source_cache_entity_bindings_verified"] is True
+    assert report["independent_reviewed_crosswalk_verified"] is True
+    assert all(row["source_coordinate_span_indices"] for row in report["physical_crosswalk"]["unit_bindings"])
+
+
+def test_physical_v4_refuses_olrc_region_wider_than_signed_range_even_with_contained_rows(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release, uscode_ingest
+
+    material = _mixed_physical_material(
+        tmp_path / "material", official_dual_view=True, official_uslm=True,
+        uslm_coordinate_regions="extra-whitespace",
+    )
+    coordinates = material["coordinate_report"]
+    assert coordinates["schema"] == uscode_ingest.SOURCE_REGION_COORDINATE_SCHEMA
+    occurrences = {unit["unit_id"]: unit["occurrence"] for unit in material["units"]}
+    for row in material["mapping"]["span_rows"]:
+        span = coordinates["spans"][row["source_coordinate_span_index"]]
+        for unit_id in row["unit_ids"]:
+            occurrence = occurrences[unit_id]
+            assert occurrence["start_char"] <= span["source_char_start"] < span["source_char_end"] <= occurrence["end_char"]
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    with pytest.raises(release.ReleaseCoordinatorError, match="source regions differ from the complete signed operative"):
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+        )
+
+
+@pytest.mark.parametrize(("viewer", "refusal"), [
+    ("published-schema-complete", None),
+    ("olrc-foreign-release", "manifest release point differs from the signed OLRC"),
+    ("olrc-foreign-package", "package ID differs from the reviewed source"),
+    ("published-schema-view-checksum", "checksum differs from the reviewed raw source"),
+])
+def test_physical_v4_binds_olrc_archive_to_the_selected_viewer(tmp_path, viewer, refusal):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = _mixed_physical_material(tmp_path / "material", official_dual_view=True, official_uslm=True)
+    control = reviewed_physical_whole_norm_control_v2(
+        material, packaged_corpus_variant=viewer, derive_realization=False,
+    )
+    request = control["physical_request_raw"]
+    pin = control["physical_request_sha256"]
+    if refusal is not None:
+        with pytest.raises(release.ReleaseCoordinatorError, match=refusal):
+            release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
+        return
+    report = release.validate_uscode_release_closure_v4(request, expected_request_sha256=pin)
+    assert_release_v3_byte_authority_only(report)
+    assert report["physical_crosswalk"]["olrc_archive"] == material["xml_inputs"]["archive_descriptor"]
+
+
+def test_physical_v4_retained_parquet_cannot_replace_pinned_olrc_archive(tmp_path):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = _mixed_physical_material(tmp_path / "material", official_dual_view=True, official_uslm=True)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    material["law_path"].unlink()
+    material["entity_path"].unlink()
+    path = Path(material["xml_inputs"]["archive_path"])
+    raw = path.read_bytes()
+    path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    with pytest.raises(release.ReleaseCoordinatorError, match="OLRC XML archive replay failed.*SHA-256 differs"):
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+            replay_retained_artifacts=True,
+        )
+
+
+@pytest.mark.parametrize("observer_raises", [False, True])
+def test_physical_v4_closing_custody_refuses_equal_byte_olrc_replacement(tmp_path, observer_raises):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+
+    material = _mixed_physical_material(tmp_path / "material", official_dual_view=True, official_uslm=True)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    path = Path(material["xml_inputs"]["archive_path"])
+    raw = path.read_bytes()
+    seen = []
+
+    def replace_archive(context):
+        spelling, identity, size, digest = context["physical_olrc_archive"]
+        assert (spelling, size, digest) == (str(path), len(raw), hashlib.sha256(raw).hexdigest())
+        assert context["native"] is None
+        seen.append(identity[1])
+        replacement = path.with_suffix(".replacement")
+        replacement.write_bytes(raw)
+        os.replace(replacement, path)
+        if observer_raises:
+            raise RuntimeError("observer after OLRC replacement")
+
+    with pytest.raises(release.ReleaseCoordinatorError, match="retained physical file generation changed"):
+        release._validate_uscode_release_physical_closure(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+            reviewed_version=4, _native_transport="direct-packet/v1", _observe_checked_context=replace_archive,
+        )
+    assert len(seen) == 1 and seen[0] != path.stat().st_ino
+    assert path.read_bytes() == raw
 
 
 @pytest.fixture(scope="module", params=["repository", "revision"])
@@ -13707,3 +14167,88 @@ def test_retained_checked_corpus_reads_only_closed_observations(retained_grouped
     if profile == "modal":
         with pytest.raises(ValueError, match="modal.*premise"):
             replay({**checked, "pointwise_modal_congruence_premise_required": 1})
+
+
+def test_physical_v4_rejects_equal_byte_olrc_archive_opened_through_swapped_directory(tmp_path):
+    """Both names can be stable within their own read while the two descriptors disagree."""
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    material = _mixed_physical_material(tmp_path / "material", official_dual_view=True, official_uslm=True)
+    control = reviewed_physical_whole_norm_control_v2(material, derive_realization=False)
+    path = Path(material["xml_inputs"]["archive_path"])
+    original = path.stat()
+    raw = path.read_bytes()
+    saved = tmp_path / "saved-directory"
+    alternate = tmp_path / "other-directory"
+    alternate.mkdir()
+    (alternate / path.name).write_bytes(raw)
+    assert not os.path.samestat(original, (alternate / path.name).stat())
+
+    # Schedule a real directory exchange solely during the catalog call.
+    # Leave both validators, open(), the held descriptor and the archive bytes intact.
+    target = catalog.materialize_official_xml_review_sources.__code__
+    events = []
+
+    def exchange(frame, event, arg):
+        if frame.f_code is not target:
+            return
+        if event == "call":
+            path.parent.rename(saved)
+            alternate.rename(path.parent)
+            events.append(("open", path.stat().st_ino))
+        elif event == "return":
+            path.parent.rename(alternate)
+            sys.setprofile(previous)
+            saved.rename(path.parent)
+            events.append(("restored", path.stat().st_ino))
+
+    previous = sys.getprofile()
+    failure = None
+    try:
+        sys.setprofile(exchange)
+        release.validate_uscode_release_closure_v4(
+            control["physical_request_raw"], expected_request_sha256=control["physical_request_sha256"],
+        )
+    except release.ReleaseCoordinatorError as error:
+        failure = error
+    finally:
+        sys.setprofile(previous)
+    assert events == [("open", (alternate / path.name).stat().st_ino), ("restored", original.st_ino)]
+    assert path.stat().st_ctime_ns == original.st_ctime_ns
+    assert path.read_bytes() == raw
+    assert failure is not None, "accepted a different file during catalog replay"
+    assert "OLRC XML archive replay failed" in str(failure) and "held archive" in str(failure)
+
+
+def test_release_coordinator_import_defers_the_optional_xml_scraper_package(tmp_path):
+    # Existing graph and retained-kernel commands require a clean stderr.
+    # In a fresh process the common coordinator must not import online scrapers.
+    environment = dict(os.environ, IPFS_DATASETS_PY_MINIMAL_IMPORTS="1",
+                       PYTHONPATH=str(ROOT), PYTHONDONTWRITEBYTECODE="1")
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import sys\n"
+         "from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as r\n"
+         "print(r.__file__)\n"
+         "assert 'ipfs_datasets_py.processors.legal_scrapers' not in sys.modules\n"],
+        env=environment, cwd=tmp_path, capture_output=True, text=True, timeout=45,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout.strip() == str(ROOT / "ipfs_datasets_py/logic/autoformal/legal_release_coordinator_v1.py")
+
+
+@pytest.mark.parametrize("changed", ["reader", "opening", "archive-limit"])
+def test_physical_v4_olrc_binding_refuses_replaced_reader_before_replay(monkeypatch, changed):
+    from ipfs_datasets_py.logic.autoformal import legal_release_coordinator_v1 as release
+    from ipfs_datasets_py.processors.legal_scrapers.federal_scrapers import uscode_release_catalog as catalog
+
+    if changed == "reader":
+        monkeypatch.setattr(catalog, "materialize_official_xml_review_sources", lambda **kwargs: None)
+    elif changed == "opening":
+        monkeypatch.setattr(catalog, "_pinned_catalog_input", lambda *args, **kwargs: None)
+    else:
+        monkeypatch.setattr(catalog, "_MAX_ARCHIVE_BYTES", catalog._MAX_ARCHIVE_BYTES + 1)
+    with pytest.raises(release.ReleaseCoordinatorError):
+        release._olrc_xml_callbacks()
