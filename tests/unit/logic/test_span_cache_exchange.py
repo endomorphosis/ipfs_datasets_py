@@ -532,3 +532,44 @@ def test_invalid_goal_retains_data_without_committing_an_outbox_manifest(tmp_pat
     valid = publish_compiled_exchange([_observed("later-valid")], tmp_path)
     assert pending_exchange_manifests(tmp_path) == [Path(valid["manifest"]["path"])]
     assert all(path.read_bytes() == raw for path, raw in retained_bytes.items())
+
+
+@pytest.mark.parametrize("change", ["negation", "dropped_exception", "repeated", "score", "source"])
+def test_retained_text_comparison_does_not_suppress_current_gaps(change):
+    from ipfs_datasets_py.logic.autoformal.span_cache_exchange import exchange_from_compiled
+
+    source = "The officer shall retain records."
+    row = {**_span(source, source, _GOOD_SCORES), "agrees": True,
+           "comparison": {"agrees": True, "reason": "", "capture": {"replicated": True}}}
+    if change == "negation":
+        row["autoencoder_text"] = "The officer shall not retain records."
+    elif change == "dropped_exception":
+        row["text"] = "The officer shall retain records unless exempt."
+    elif change == "repeated":
+        row["autoencoder_text"] += " " + source
+    elif change == "score":
+        row["cosine_similarity"] = 0.01
+    elif change == "source":
+        row["compiler_result"] = {"compilation_complete": True, "unsupported_fields": ["recipient"]}
+    built = exchange_from_compiled([row], agent_id="test")
+    saved, = built["census_rows"]
+    assert json.loads(saved["comparison_json"]) == row["comparison"]
+    assert saved["agrees"] is False
+    assert saved["replicated"] is (change in {"source", "score"})
+    assert built["goal_rows"] and not built["enqueued"]
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("cosine_similarity", False), ("cosine_similarity", 1.1), ("reconstruction_loss", "0.0"),
+    ("reconstruction_loss", -1), ("cross_entropy_loss", -1), ("cross_entropy_loss", float("nan")),
+    ("cross_entropy_loss", 10 ** 400),
+])
+def test_invalid_exchange_score_is_neither_a_pass_nor_a_training_job(tmp_path, key, value):
+    from ipfs_datasets_py.logic.autoformal.span_evidence import SpanEvidenceError
+
+    text = "The officer shall retain records."
+    row = {**_span(text, text, _GOOD_SCORES), "agrees": True, key: value,
+           "comparison": {"agrees": True, "reason": "", "capture": {"replicated": True}}}
+    with pytest.raises(SpanEvidenceError):
+        publish_compiled_exchange([row], tmp_path, agent_id="test", upload=False)
+    assert not list(tmp_path.rglob("*.parquet"))

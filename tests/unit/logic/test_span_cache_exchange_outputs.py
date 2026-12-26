@@ -408,6 +408,10 @@ def test_rehashed_census_cannot_rebind_a_learned_receipt_to_another_model(tmp_pa
 def test_learned_paired_comparison_does_not_require_fabricated_text_or_vector_scores(tmp_path, agrees):
     original = _learned_observation()
     original.pop("strict_compiler_agreement")
+    if agrees:
+        # A positive control must actually contain the original complete rule.
+        decoded = original["learned_formula_observation"]["inference"]["rows"][0]
+        original["compiler_result"]["rules"] = copy.deepcopy(decoded["canonical_ir"]["rules"])
     original["comparison"] = {"agrees": agrees, "comparable": True,
         "reason": "identical_formal_representations" if agrees else "formal_output_mismatch",
         "status": "agree" if agrees else "disagree", "capture": {}}
@@ -454,3 +458,54 @@ def test_metadata_only_comparison_is_recomputed_before_suppressing_work(tmp_path
         assert row["agrees"] is None
         assert row["reason"] == "validated_temporal_metadata_only"
         assert not bundle["goal_rows"]
+
+
+@pytest.mark.parametrize("change", ["two_rules", "absent_exception", "repetition", "partial", "missing",
+                                    "changed_quantity", "incomplete_component", "unsupported"])
+def test_retained_formula_positive_cannot_hide_a_different_or_partial_ast(tmp_path, change):
+    original = _learned_observation()
+    original.pop("strict_compiler_agreement")
+    original["comparison"] = {"agrees": True, "comparable": True,
+        "reason": "identical_formal_representations", "status": "agree", "capture": {}}
+    compiler = original["compiler_result"]
+    decoded = original["learned_formula_observation"]["inference"]["rows"][0]
+    if change != "two_rules":
+        compiler["rules"] = copy.deepcopy(decoded["canonical_ir"]["rules"])
+    if change == "absent_exception":
+        compiler["rules"][0]["exceptions"] = ["emergency"]
+    elif change == "repetition":
+        compiler["rules"].append(copy.deepcopy(compiler["rules"][0]))
+    elif change == "partial":
+        compiler["compilation_complete"] = False
+    elif change == "missing":
+        compiler.pop("compilation_complete")
+    elif change == "changed_quantity":
+        compiler["rules"][0]["temporal"] = ["within 20 days"]
+    elif change == "incomplete_component":
+        compiler["components"][0]["compilation_complete"] = False
+    elif change == "unsupported":
+        compiler["unsupported_fields"] = ["recipient"]
+    _, bundle = _bundle(tmp_path, original)
+    row, = bundle["census_rows"]
+    assert json.loads(row["comparison_json"]) == original["comparison"]
+    assert row["agrees"] is False and row["reason"] == "strict_roundtrip_failed"
+    assert len(bundle["repair_packets"]) == len(bundle["training_goals"]) == 1
+    assert row["admitted"] is row["formalized"] is False
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("autoencoder_text", "Replaced after capture."), ("compiler_decompiled", "New rule."),
+    ("cosine_similarity", 1.0), ("reconstruction_loss", 0.0), ("cross_entropy_loss", 0.1),
+    ("holdout_scores_json", "{}"), ("strict_compiler_agreement", True), ("compiler_roundtrip", True),
+    ("comparison_json", '{"agrees":true}'), ("legal_id", "unrelated"),
+])
+def test_queryable_census_must_match_original_after_rehash(tmp_path, key, value):
+    built = exchange.exchange_from_compiled([_observation()], agent_id="test")
+    built["goal_rows"] = []
+    row, = built["census_rows"]
+    assert row[key] != value
+    row[key] = value
+    row["census_sha256"] = exchange._row_hash(row)
+    with pytest.raises(SpanEvidenceError, match="original observation"):
+        exchange._save_bundle(built, tmp_path / "census.parquet", tmp_path / "goals.parquet",
+                              repository_id=row["repository_id"], agent_id="test")
